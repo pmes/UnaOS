@@ -12,6 +12,7 @@
 //! returned values; there are no inverse ops). A refused edit leaves the state unchanged. No painter lives here.
 
 use alloc::vec::Vec;
+use alloc::{format, string::{String, ToString}}; // the fold: the text helpers several arcs' tail blocks use (no_std)
 
 use crate::{Clip, EditError, Timeline, Transition, edl};
 
@@ -41,15 +42,21 @@ pub struct EditorState {
     pub playhead: i64,
     /// Pixels per tick, `ZOOM_MIN..=ZOOM_MAX`.
     pub zoom: u32,
+    pub squeeze: u32, // STRIAZOOMFITTHREE (SR9040): ticks per `zoom` px, 1 except below ZOOM_MIN (file tail)
     undo: Vec<Timeline>,
-    redo: Vec<Timeline>,
+    redo: Vec<Timeline>, hist: UndoNames, // STRIAUNDOHISTORY (SR876): each undo / redo entry's word, moved with the stacks (file tail)
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>,
+    pub clipboard: Vec<(usize, crate::Kind, Clip)>, // STRIACOPYPASTE (SR854): the copied clips as (track, its kind, clip), replaced whole by `copy` / `cut` (file tail)
+    commits: usize, // STRIAAUTOSAVECAP (SR913): every timeline change (commit, undo, redo), monotonic past UNDO_MAX; read by `commits()` (file tail)
+    track_maps: (Vec<Option<TrackMap>>, Vec<Option<TrackMap>>), // STRIATRACKSMORE (SR955): the undo / redo entries' track maps, in lock-step with `undo` / `redo` (file tail)
+    pub target: Option<usize>, // STRIAINSERTMARKSKEYSNEXT (SR985): the insert words' target track, session state like `selection` (file tail)
+    pub source: Option<SourceMon>, // STRIASOURCEVIEWER (SR9045): the loaded source monitor, session state (file tail)
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, undo: Vec::new(), redo: Vec::new(), transition: None }
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None } // STRIASOURCEVIEWER (SR9045): no source loaded
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -73,7 +80,7 @@ impl EditorState {
         }
         self.selection = Some((track, idx));
         self.set.clear();
-        self.set.push((track, idx));
+        self.set.push((track, idx)); self.add_mates(); // STRIACLIPLINK (SR863): a linked clip brings its group into the set (file tail)
         Ok(())
     }
     /// Select the clip on `track` showing tick `t`.
@@ -98,20 +105,20 @@ impl EditorState {
     /// Cut the selected track's clip at the playhead (`Timeline::split`); the right half is selected.
     pub fn split_at_playhead(&mut self) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::NoClip)?;
-        let tl = self.timeline.split(track, self.playhead)?;
+        let tl = self.timeline.split_linked(track, self.playhead)?; // STRIACLIPLINK (SR863): the linked split, `split` for group 0 (lib.rs tail)
         self.commit(tl);
         self.select_at(track, self.playhead).unwrap_or_else(|_| self.deselect());
         Ok(())
     }
     /// Move the selected clip's in (`Timeline::trim_in`) or out (`Timeline::trim_out`) point by `delta` source ticks.
     pub fn trim(&mut self, edge: Edge, delta: i64) -> Result<(), EditError> {
-        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?; let (edge, delta) = timeline_edge(self.selected(), edge, delta); // STRIAREVERSEEDIT (SR9094): on a reversed clip the edge names the TIMELINE edge (file tail; SR9067's refusal lifted)
         let c = self.selected().ok_or(EditError::NoClip)?;
         let tl = match edge {
             Edge::In => self.timeline.trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.trim_out(track, idx, c.src_out + delta)?,
         };
-        self.commit(tl);
+        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.trim_in(k, i, m.src_in + delta), Edge::Out => t.trim_out(k, i, m.src_out + delta) })?; self.commit(tl); // STRIALINKTRIM (SR910): every link mate trims by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// Move the selected clip to `to_at` on `to_track` (`Timeline::move_clip`); the selection follows the clip.
@@ -136,7 +143,7 @@ impl EditorState {
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo.pop() else { return false };
         let cur = core::mem::replace(&mut self.timeline, prev);
-        self.redo.push(cur);
+        self.redo.push(cur); self.hist.undone(); self.commits = self.commits.wrapping_add(1); self.map_step(true); // STRIATRACKSMORE (SR955): the entry's track map, inverted, before settle (file tail)
         self.settle();
         true
     }
@@ -144,13 +151,13 @@ impl EditorState {
     pub fn redo(&mut self) -> bool {
         let Some(next) = self.redo.pop() else { return false };
         let cur = core::mem::replace(&mut self.timeline, next);
-        self.undo.push(cur);
+        self.undo.push(cur); self.hist.redone(); self.commits = self.commits.wrapping_add(1); self.map_step(false); // STRIATRACKSMORE (SR955): the entry's track map, forward, before settle (file tail)
         self.settle();
         true
     }
     /// Double (`step > 0`) or halve (`step < 0`) the zoom, `|step|` times, within `ZOOM_MIN..=ZOOM_MAX`.
     pub fn zoom_by(&mut self, step: i32) {
-        let mut z = self.zoom;
+        if self.squeeze_by(step) { return; } let mut z = self.zoom; // STRIAZOOMFITTHREE (SR9040): below the floor the squeeze steps (file tail)
         for _ in 0..step.unsigned_abs().min(8) {
             z = if step > 0 { z.saturating_mul(2) } else { z / 2 };
         }
@@ -159,11 +166,11 @@ impl EditorState {
     /// THE one edit path: the op's value replaces the timeline, the old one goes on the undo stack.
     fn commit(&mut self, tl: Timeline) {
         let old = core::mem::replace(&mut self.timeline, tl);
-        self.undo.push(old);
+        self.undo.push(old); self.hist.pushed();
         if self.undo.len() > UNDO_MAX {
             self.undo.remove(0);
         }
-        self.redo.clear();
+        self.redo.clear(); self.commits = self.commits.wrapping_add(1); self.map_commit(); // STRIATRACKSMORE (SR955): a `None` track map for the new entry (file tail)
         self.settle();
     }
     /// Keep the selection and the playhead valid for the current timeline.
@@ -193,7 +200,7 @@ impl EditorState {
         }
         self.selection = Some((track, idx));
         if !self.set.contains(&(track, idx)) {
-            self.set.push((track, idx));
+            self.set.push((track, idx)); self.add_mates(); // STRIACLIPLINK (SR863): a linked clip brings its group into the set (file tail)
             self.set.sort_unstable();
         }
         Ok(())
@@ -304,8 +311,8 @@ impl EditorState {
 /// face's, moved here unchanged. `None`: not an editor verb (the face's own transport, e.g. `play`, stays the face's).
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
-    pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } // NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+    fn verb_unnamed(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if let Some(r) = self.title_step_verb(v) { return Some(r); } if let Some(r) = self.title_style_verb(v) { return Some(r); } if let Some(r) = self.retitle_verb(v) { return Some(r); } if let Some(r) = self.freeze_verb(v) { return Some(r); } if let Some(r) = self.crop_face_verb(v) { return Some(r); } let ph = self.playhead; if let Some(r) = self.opacity_key_verb(v) { return Some(r); } if let Some(r) = self.crop_verb(v) { return Some(r); } if let Some(r) = self.opacity_verb(v) { return Some(r); } if let Some(r) = self.xform_verb(v) { return Some(r); } if let Some(r) = self.link_verb(v) { return Some(r); } if let Some(r) = self.grade_step_verb(v) { return Some(r); } if let Some(r) = self.grade_verb(v) { return Some(r); } if let Some(r) = self.alone_verb(v) { return Some(r); } if let Some(r) = self.target_verb(v) { return Some(r); } if let Some(r) = self.source_verb(v) { return Some(r); } if let Some(r) = self.env_curve_verb(v) { return Some(r); } if let Some(r) = self.env_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.gain_verb(v) { return Some(r); } if let Some(r) = self.track_verb(v) { return Some(r); } if let Some(r) = self.track_ch_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.roll_verb(v) { return Some(r); } if let Some(r) = self.insert_verb(v) { return Some(r); } if let Some(r) = self.transition_dur_verb(v) { return Some(r); } if let Some(r) = self.xfade_verb(v) { return Some(r); } if let Some(r) = self.clipboard_verb(v) { return Some(r); } if let Some(r) = self.gap_verb(v) { return Some(r); } if let Some(r) = self.tracks_verb(v) { return Some(r); } if let Some(r) = self.track_gain_ch_verb(v) { return Some(r); } if let Some(r) = self.track_gain_verb(v) { return Some(r); } if let Some(r) = self.pan_verb(v) { return Some(r); } if let Some(r) = self.track_order_verb(v) { return Some(r); } if let Some(r) = self.paste_mode_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.track_gain_step_verb(v) { return Some(r); } if let Some(r) = self.xfade_cycle_verb(v) { return Some(r); } if let Some(r) = self.rspeed_verb(v) { return Some(r); } if let Some(r) = self.rtrim_all_verb(v) { return Some(r); } if let Some(w) = slipslide_word(v) { return Some(self.slipslide_verb(&w)); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_marks_verb(v) { return Some(r); } if let Some(r) = self.pankey_verb(v) { return Some(r); } if let Some(r) = self.transition_step_verb(v) { return Some(r); } if let Some(r) = self.reverse_verb(v) { return Some(r); } // STRIASPEEDREVERSE (SR9067): `reverse` (file tail); STRIAPANAUTOMATION (SR9050): `pan-key [<x>]` / `pan-unkey` (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words (file tail); STRIATRANSITIONLENGTH (SR870): `dur <n>` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` (file tail); STRIAOPACITY (SR868): `opacity <pct>` (file tail); STRIACLIPLINK (SR863): `link` / `unlink` (file tail); STRIAGRADEFACE (SR899): the six grade step words (file tail); STRIACOLORLIFT (SR869): `color` (file tail); STRIAPAN (SR861): `pan <x>` (file tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` (file tail); STRIAPOSITIONSCALE (SR879): `pip` / `scale` (file tail); STRIACLIPSPEEDMORE (SR951): `rspeed <q>` (file tail); STRIARIPPLEMORE (SR953): `rtrim-all` (file tail); STRIALINKMORE (SR967): `alone` (file tail); STRIAKSLIP (SR9002): the faces' slip / slide step words `slip-` .. `slide+10` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail); STRIATRACKMUTESOLO (SR837): `mute` / `solo` (file tail); STRIAROLLEDIT (SR851): the `roll` words (file tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite (file tail); STRIACOPYPASTE (SR854): copy / cut / paste (file tail); STRIAGAPCLOSE (SR857): `close-gaps` / `gap <n>` (file tail); STRIATRACKADDREMOVE (SR856): `track+` / `track-` (file tail); STRIATRACKGAIN (SR864): `track-gain` (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (file tail); STRIAFREEZEFRAME (SR880): `freeze` (file tail); STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` (file tail); STRIAFREEZEMORE (SR970): `retitle` (file tail); STRIATRACKGAINKEYSNEXT (SR983): `mute <ch>` / `solo <ch>` (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIATRACKGAINTHREE (SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` (file tail); STRIAFREEZETHREE (SR9029): `title-style` (file tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (file tail); STRIAGAINENVELOPE (SR9047): the `env` words (file tail); STRIATITLESTYLEFACE (SR9077): the title step words (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -334,20 +341,20 @@ impl EditorState {
                 Ok(())
             }
             "zoom0" => {
-                self.zoom = ZOOM_DEFAULT;
+                self.zoom = ZOOM_DEFAULT; self.squeeze = 1; // STRIAZOOMFITTHREE (SR9040): the default has no squeeze
                 Ok(())
             }
-            "[" => self.trim(Edge::In, -1),
-            "]" => self.trim(Edge::In, 1),
-            "{" => self.trim(Edge::Out, -1),
-            "}" => self.trim(Edge::Out, 1),
+            "[" => self.key_trim(Edge::In, -1), // STRIACLIPSPEEDTHREE (SR9031): one timeline tick on a fast clip (file tail)
+            "]" => self.key_trim(Edge::In, 1), // STRIACLIPSPEEDTHREE (SR9031): one timeline tick on a fast clip (file tail)
+            "{" => self.key_trim(Edge::Out, -1), // STRIACLIPSPEEDTHREE (SR9031): one timeline tick on a fast clip (file tail)
+            "}" => self.key_trim(Edge::Out, 1), // STRIACLIPSPEEDTHREE (SR9031): one timeline tick on a fast clip (file tail)
             "lift" => self.lift_selected(),
             "mark-in" => match self.selected() {
-                Some(c) => self.trim(Edge::In, ph - c.at),
+                Some(c) => self.trim(Edge::In, edge_delta(&c, Edge::In, ph)), // STRIACLIPSPEED (SR829): the playhead's source tick (1x: ph - at); STRIAREVERSEEDIT (SR9094): either direction (file tail)
                 None => Err(EditError::NoClip),
             },
             "mark-out" => match self.selected() {
-                Some(c) => self.trim(Edge::Out, ph - c.end()),
+                Some(c) => self.trim(Edge::Out, edge_delta(&c, Edge::Out, ph)), // STRIACLIPSPEED (SR829): the playhead's source tick (1x: ph - end); STRIAREVERSEEDIT (SR9094): either direction (file tail)
                 None => Err(EditError::NoClip),
             },
             "home" => {
@@ -361,6 +368,7 @@ impl EditorState {
             }
             "nudge-" => self.move_set(-1),
             "nudge+" => self.move_set(1),
+            _ if nudge_words(v).is_some() => self.move_set(nudge_words(v).unwrap_or(0)), // STRIANUDGE (SR855): `nudge <d>` moves the set d ticks (file tail)
             _ if rtrim_words(v).is_some() => self.rtrim_verb(v),
             _ if slipslide_words(v).is_some() => self.slipslide_verb(v),
             _ if mark_words(v).is_some() => self.marks_verb(v),
@@ -430,8 +438,8 @@ impl EditorState {
     pub fn cycle_size(&mut self) -> Result<(), EditError> {
         let c = self.selected().ok_or(EditError::NoClip)?;
         let src = self.timeline.source(c.src).ok_or(EditError::NoSource)?;
-        let tl = self.timeline.set_size_policy(src.id, src.size_policy.next())?;
-        self.commit(tl);
+        let w = alloc::format!("size {} {}", src.reel, src.size_policy.next().name()); let tl = self.timeline.set_size_policy(src.id, src.size_policy.next())?; // STRIAHISTORYNAMES (SR9106): the cycle names its result (file tail)
+        let armed = self.arm_word(&w); self.commit(tl); self.disarm_word(armed);
         Ok(())
     }
     /// The `size` words of [`EditorState::verb`]; `None` when `v` is not a `size` verb.
@@ -462,13 +470,13 @@ impl EditorState {
     /// The ripple twin of [`EditorState::trim`]: the selected clip's in or out point by `delta` source ticks, keeping its
     /// start; the rest of its track follows.
     pub fn ripple_trim(&mut self, edge: Edge, delta: i64) -> Result<(), EditError> {
-        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?; let (edge, delta) = timeline_edge(self.selected(), edge, delta); // STRIAREVERSEEDIT (SR9094): on a reversed clip the edge names the TIMELINE edge (file tail; SR9067's refusal lifted)
         let c = self.selected().ok_or(EditError::NoClip)?;
         let tl = match edge {
             Edge::In => self.timeline.ripple_trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.ripple_trim_out(track, idx, c.src_out + delta)?,
         };
-        self.commit(tl);
+        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.ripple_trim_in(k, i, m.src_in + delta), Edge::Out => t.ripple_trim_out(k, i, m.src_out + delta) })?; self.commit(tl); // STRIALINKTRIM (SR910): every link mate ripple-trims by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// The set as a transitioned pair: `(track, outgoing index)` when it is exactly clips `i` and `i + 1` of one track,
@@ -514,14 +522,14 @@ impl EditorState {
     pub fn slip_selected(&mut self, delta: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.slip(track, idx, delta)?;
-        self.commit(tl);
+        let tl = tl.linked(track, idx, |t, k, i, _| t.slip(k, i, delta))?; self.commit(tl); // STRIALINKTRIM (SR910): every link mate slips by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// Slide the selected clip by `delta` timeline ticks (`Timeline::slide`); the selection stays on it.
     pub fn slide_selected(&mut self, delta: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.slide(track, idx, delta)?;
-        self.commit(tl);
+        let tl = tl.linked(track, idx, |t, k, i, _| t.slide(k, i, delta))?; self.commit(tl); // STRIALINKSLIDE (SR927): every link mate slides by the same timeline delta, all-or-nothing (lib.rs SR910 tail)
         Ok(())
     }
     /// The `slip` / `slide` words of [`EditorState::verb`].
@@ -619,7 +627,7 @@ impl EditorState {
             crate::TransitionKind::Wipe(d) => d.code(),
         };
         let next = (from.saturating_add(1)..=999).find_map(crate::WipeDir::from_code);
-        self.set_transition_kind(next.map_or(crate::TransitionKind::Dissolve, crate::TransitionKind::Wipe))
+        let k = next.map_or(crate::TransitionKind::Dissolve, crate::TransitionKind::Wipe); self.with_word(&alloc::format!("kind {}", edl::kind_code(k)), |s| s.set_transition_kind(k)) // STRIAHISTORYNAMES (SR9106): the cycle names its result (file tail)
     }
     /// The selected transition given `ease` (one commit of `remove_transition` + `put_transition`; the same ease again
     /// commits nothing).
@@ -639,7 +647,7 @@ impl EditorState {
         let x = self.selected_transition().ok_or(EditError::Transition)?;
         let all = crate::Ease::ALL;
         let i = all.iter().position(|&e| e == x.ease).unwrap_or(0);
-        self.set_transition_ease(all[(i + 1) % all.len()])
+        let e = all[(i + 1) % all.len()]; self.with_word(&alloc::format!("ease {}", e.name()), |s| s.set_transition_ease(e)) // STRIAHISTORYNAMES (SR9106): the cycle names its result (file tail)
     }
     /// The `kind` / `ease` words of [`EditorState::verb`]; `None` when `v` is neither.
     fn look_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -658,5 +666,5589 @@ impl EditorState {
             },
             _ => Err(EditError::Transition),
         })
+    }
+}
+
+// ---- STRIATITLECLIP (LEDGER SR828): a title card laid at the playhead as ONE commit (named tail block) ----
+impl EditorState {
+    /// A new generated title source (reel the first free `T<n>`, its text `text`, `dur` ticks) inserted at the playhead on
+    /// the first video track through `Timeline::place` (`Mode::Insert`): ONE commit, so undo removes the source and the clip;
+    /// the new clip is selected. Refused by name: no video track `EditError::NoTrack`; `dur < 1` `EditError::Empty`.
+    pub fn add_title(&mut self, text: &str, dur: i64) -> Result<(), EditError> {
+        let track = self.timeline.tracks.iter().position(|t| t.kind == crate::Kind::Video).ok_or(EditError::NoTrack)?;
+        let reel = (1u32..).map(|n| alloc::format!("T{n}")).find(|r| self.timeline.source_by_reel(r).is_none()).expect("a free T<n> reel");
+        let mut tl = self.timeline.clone();
+        let id = tl.add_source(&reel, dur.max(0));
+        if let Some(s) = tl.sources.last_mut() {
+            s.title = Some(alloc::string::String::from(text));
+        }
+        let at = self.playhead;
+        let tl = tl.place(track, crate::Clip::new(id, 0, dur, at), crate::Mode::Insert)?;
+        self.commit(tl);
+        let _ = self.select_at(track, at);
+        Ok(())
+    }
+}
+
+// ---- STRIACLIPGAINFACE (LEDGER SR838): the selected clip's gain and fades from the editor through the one commit (named tail block) ----
+// The NLE4 model and EDL already hold a clip's gain and fades; these words ride THE verb dispatch both faces call:
+// `gain-` / `gain+` step the selected clip's gain by [`GAIN_STEP_CDB`], bare `gain` puts it back to unity, `gain <dB>`
+// sets it; `fade-in <frames|tc>` / `fade-out <frames|tc>` set one fade keeping the other (`0` clears), bare `fade-in` /
+// `fade-out` run the fade to the playhead. Each is ONE commit through `Timeline::set_gain` / `Timeline::set_fades` (their
+// `validate`): a refusal (`EditError::Gain` out of range, `EditError::Fade` longer than the clip) leaves the state.
+/// STRIACLIPGAINFACE (SR838): one press of `gain-` / `gain+`, centi-dB (1 dB).
+pub const GAIN_STEP_CDB: i32 = 100;
+
+impl EditorState {
+    /// The selected clip's gain set to `cdb` centi-dB (`Timeline::set_gain`, ONE commit; the same gain commits nothing).
+    pub fn set_selected_gain(&mut self, cdb: i32) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if c.gain_cdb == cdb {
+            return Ok(());
+        }
+        let tl = self.timeline.set_gain(track, idx, cdb)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The selected clip's fades set to `fade_in` / `fade_out` ticks (`Timeline::set_fades`, ONE commit; the same fades
+    /// commit nothing).
+    pub fn set_selected_fades(&mut self, fade_in: i64, fade_out: i64) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if (c.fade_in, c.fade_out) == (fade_in, fade_out) {
+            return Ok(());
+        }
+        let tl = self.timeline.set_fades(track, idx, fade_in, fade_out)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `gain` / `fade` words of [`EditorState::verb`]; `None` when `v` is none of them.
+    fn gain_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let word = w.next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out"))?;
+        let (arg, extra) = (w.next(), w.next());
+        Some(self.gain_word(word, arg, extra.is_some()))
+    }
+    fn gain_word(&mut self, word: &str, arg: Option<&str>, extra: bool) -> Result<(), EditError> {
+        self.selected().ok_or(EditError::NoClip)?; // STRIAFADESET (SR906): the NoClip check stays; every word now reads the set's own clips (file tail)
+        let refused = if word.starts_with("gain") { EditError::Gain } else { EditError::Fade };
+        if extra {
+            return Err(refused);
+        }
+        let fps = self.timeline.fps().unwrap_or(25);
+        let ph = self.playhead;
+        match (word, arg) {
+            ("gain-", None) => self.gain_set(|g| g.saturating_sub(GAIN_STEP_CDB)), // STRIAMULTISELECT (SR853): every clip of the selection steps by its own gain (file tail)
+            ("gain+", None) => self.gain_set(|g| g.saturating_add(GAIN_STEP_CDB)), // STRIAMULTISELECT (SR853): the whole selection (file tail)
+            ("gain", None) => self.gain_set(|_| 0), // STRIAMULTISELECT (SR853): the whole selection (file tail)
+            ("gain", Some(db)) => match cdb_of(db) {
+                Some(cdb) => self.gain_set(|_| cdb), // STRIAMULTISELECT (SR853): the whole selection (file tail)
+                None => Err(refused),
+            },
+            ("fade-in", None) => self.fades_set(|k| (k.at..=k.end()).contains(&ph).then(|| (ph - k.at, k.fade_out))), // STRIAFADESET (SR906): every clip of the set the playhead is on; one off it is skipped, none on refused (file tail)
+            ("fade-out", None) => self.fades_set(|k| (k.at..=k.end()).contains(&ph).then(|| (k.fade_in, k.end() - ph))), // STRIAFADESET (SR906): the set, as fade-in (file tail)
+            ("fade-in", Some(n)) => match ticks_of(n, fps) {
+                Some(n) => self.fades_set(|k| Some((n, k.fade_out))), // STRIAFADESET (SR906): the whole selection, all-or-nothing (file tail)
+                None => Err(refused),
+            },
+            ("fade-out", Some(n)) => match ticks_of(n, fps) {
+                Some(n) => self.fades_set(|k| Some((k.fade_in, n))), // STRIAFADESET (SR906): the whole selection, all-or-nothing (file tail)
+                None => Err(refused),
+            },
+            _ => Err(refused),
+        } // STRIAPANFACE (SR897): and the face's `pan` / `pan-` / `pan+` (file tail)
+    }
+}
+
+/// A gain word in dB (`-3`, `2.5`) as centi-dB, rounded half away from zero; `None` for a word that is not a finite
+/// number. The cast saturates, so an absurd value is refused by `validate`'s `EditError::Gain`.
+pub fn cdb_of(s: &str) -> Option<i32> {
+    let db = s.parse::<f64>().ok().filter(|x| x.is_finite())?;
+    let v = db * 100.0;
+    Some((if v < 0.0 { v - 0.5 } else { v + 0.5 }) as i32)
+}
+
+/// A fade length: a timecode `HH:MM:SS:FF` (through `edl::parse_tc`, the EDL's one parser) or a whole number of frames.
+fn ticks_of(s: &str, fps: u32) -> Option<i64> {
+    if s.contains(':') { edl::parse_tc(s, fps, 0).ok() } else { s.parse::<i64>().ok() }
+}
+
+#[cfg(test)]
+mod striaclipgainface_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// One audio track: A 0..20 at 0 (a 20-tick clip), selected.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st
+    }
+
+    #[test]
+    fn gain_words_step_set_and_refuse_through_one_commit() {
+        let mut st = state();
+        assert_eq!(st.verb("gain+"), Some(Ok(())));
+        assert_eq!(st.verb("gain+"), Some(Ok(())));
+        assert_eq!(st.selected().unwrap().gain_cdb, 200);
+        assert_eq!(st.verb("gain-"), Some(Ok(())));
+        assert_eq!(st.selected().unwrap().gain_cdb, 100);
+        assert_eq!(st.verb("gain -3.5"), Some(Ok(())));
+        assert_eq!(st.selected().unwrap().gain_cdb, -350);
+        assert_eq!(st.undo_depth(), 4);
+        assert_eq!(st.verb("gain -200"), Some(Err(EditError::Gain)));
+        assert_eq!(st.verb("gain loud"), Some(Err(EditError::Gain)));
+        assert_eq!(st.verb("gain+ 3"), Some(Err(EditError::Gain)));
+        assert_eq!((st.selected().unwrap().gain_cdb, st.undo_depth()), (-350, 4));
+        assert_eq!(st.verb("gain"), Some(Ok(())));
+        assert_eq!(st.selected().unwrap().gain_cdb, 0);
+        assert_eq!(st.verb("gain"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 5, "the same gain commits nothing");
+        assert!(st.undo());
+        assert_eq!(st.selected().unwrap().gain_cdb, -350);
+        assert_eq!(st.verb("gainx"), None);
+        st.deselect();
+        assert_eq!(st.verb("gain+"), Some(Err(EditError::NoClip)));
+    }
+
+    #[test]
+    fn fade_words_frames_timecode_playhead_and_refusal() {
+        let mut st = state();
+        assert_eq!(st.verb("fade-in 10"), Some(Ok(())));
+        assert_eq!(st.verb("fade-out 15"), Some(Err(EditError::Fade)));
+        assert_eq!((st.selected().unwrap().fade_in, st.selected().unwrap().fade_out), (10, 0));
+        assert_eq!(st.verb("fade-out 00:00:00:05"), Some(Ok(())));
+        assert_eq!((st.selected().unwrap().fade_in, st.selected().unwrap().fade_out), (10, 5));
+        assert_eq!(st.verb("fade-in 0"), Some(Ok(())));
+        assert_eq!(st.selected().unwrap().fade_in, 0);
+        st.seek(4);
+        assert_eq!(st.verb("fade-in"), Some(Ok(())));
+        assert_eq!(st.selected().unwrap().fade_in, 4);
+        st.seek(12);
+        assert_eq!(st.verb("fade-out"), Some(Ok(())));
+        assert_eq!(st.selected().unwrap().fade_out, 8);
+        assert_eq!(st.verb("fade-in -1"), Some(Err(EditError::Fade)));
+        assert_eq!(st.verb("fade-in soon"), Some(Err(EditError::Fade)));
+        assert_eq!(st.verb("fade-in 1 2"), Some(Err(EditError::Fade)));
+        assert_eq!((st.selected().unwrap().fade_in, st.selected().unwrap().fade_out), (4, 8));
+    }
+}
+
+// ---- STRIATRACKMUTESOLO (LEDGER SR837): `mute` / `solo` on the selected clip's track through the one commit (named tail block) ----
+// The words ride THE verb dispatch both faces call. RULE: the word toggles the flag of the SELECTED clip's track (the
+// primary of the set); with nothing selected it is refused `EditError::NoTrack`. Each toggle is ONE `commit` (undo-able; it
+// dirties the document, and `edl::write` saves it as `* UNA MUTE` / `* UNA SOLO`); the selection stays.
+impl EditorState {
+    /// Toggle the selected clip's track's mute flag (one commit).
+    pub fn toggle_mute(&mut self) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoTrack)?;
+        let t = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let tl = self.timeline.set_track_flags(track, !t.muted, t.solo)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// Toggle the selected clip's track's solo flag (one commit).
+    pub fn toggle_solo(&mut self) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoTrack)?;
+        let t = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let tl = self.timeline.set_track_flags(track, t.muted, !t.solo)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `mute` / `solo` words of [`EditorState::verb`]; `None` for any other word.
+    fn track_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "mute" => Some(self.toggle_mute()),
+            "solo" => Some(self.toggle_solo()),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIACLIPSPEED (LEDGER SR829): the selected clip's speed as ONE commit (named tail block) ----
+impl EditorState {
+    /// The selected clip at speed `rate_q16` (Q16.16) through `Timeline::set_rate`: ONE commit, so undo restores the whole
+    /// pre-op timeline; a refusal (`Rate`, `Overlap`, `Transition`, `NoClip`) leaves the state.
+    pub fn set_speed(&mut self, rate_q16: u32) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.set_rate(track, idx, rate_q16)?;
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+// ---- STRIAMARKERS (LEDGER SR835): drop / remove a named marker at the playhead through the one commit (named tail block) ----
+// `mark [<name>]` drops a marker at the playhead (default name `Timeline::marker_name`, the first free `M<n>`), `unmark`
+// removes the one at the playhead; each is ONE `commit` (undo-able, it dirties the document, `edl::write` keeps it as
+// `* UNA MARKER`), riding THE verb dispatch both faces call. SR723's export words `mark in` / `mark out` / `mark clear` keep
+// their meaning (`mark_words` takes them first), so a marker cannot be named exactly `in`, `out` or `clear`. Refused by
+// name: a taken tick or nothing to remove `EditError::Marker`.
+
+/// STRIAMARKERS (SR835): a marker word of [`EditorState::verb`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerWord<'a> {
+    /// `mark` (`None`: the default name) or `mark <name>`.
+    Mark(Option<&'a str>),
+    /// `unmark`.
+    Unmark,
+    UnmarkAll, // STRIAMARKERRENAME (SR895): `unmark all` removes every marker in ONE commit (file tail)
+}
+
+/// STRIAMARKERS (SR835): `unmark`, `mark`, `mark <name>` (the rest trimmed); `None` for any other word, SR723's export
+/// words included.
+pub fn marker_word(v: &str) -> Option<MarkerWord<'_>> {
+    let v = v.trim();
+    match v {
+        "unmark" => return Some(MarkerWord::Unmark), "unmark all" => return Some(MarkerWord::UnmarkAll), // STRIAMARKERRENAME (SR895): exactly `unmark all` after the trim (file tail)
+        "mark" => return Some(MarkerWord::Mark(None)),
+        _ => {}
+    }
+    let rest = v.strip_prefix("mark")?;
+    if !rest.starts_with(char::is_whitespace) || mark_words(v).is_some() {
+        return None;
+    }
+    Some(MarkerWord::Mark(Some(rest.trim())))
+}
+
+impl EditorState {
+    /// A marker at the playhead named `name` (`None`: [`Timeline::marker_name`]): ONE commit. Refused: a marker already
+    /// there (`EditError::Marker`).
+    pub fn mark(&mut self, name: Option<&str>) -> Result<(), EditError> {
+        let name = name.map_or_else(|| self.timeline.marker_name(), alloc::string::String::from);
+        let tl = self.timeline.mark(self.playhead, &name)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The marker at the playhead removed: ONE commit. Refused: none there (`EditError::Marker`).
+    pub fn unmark(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.unmark(self.playhead).ok_or(EditError::Marker)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The marker words of [`EditorState::verb`]; `None` for any other word.
+    fn marker_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match marker_word(v)? {
+            MarkerWord::Mark(Some(n)) if self.timeline.marker_at(self.playhead).is_some() => self.rename_marker(n), MarkerWord::Mark(name) => self.mark(name), // STRIAMARKERRENAME (SR895): a named mark on a taken tick renames that marker (file tail)
+            MarkerWord::Unmark => self.unmark(), MarkerWord::UnmarkAll => self.unmark_all(), // STRIAMARKERRENAME (SR895): (file tail)
+        })
+    }
+}
+
+// ---- STRIAROLLEDIT (LEDGER SR851): the roll edit from the editor (named tail block) ----
+// `roll-` / `roll+` (one frame = one tick) and `roll <d>` (signed ticks) ride THE verb dispatch both faces call, so the
+// host face's buttons, `stria-view --do` and a future kernel EDIT_KEYS binding reach the same words. The rule: the roll
+// moves the cut at the SELECTED clip's OUT edge (`Timeline::roll` on the selected clip and its butted next clip), ONE
+// commit per word (undo restores the whole pre-op timeline); the selection stays on the selected clip. Refused by name:
+// nothing selected or no butted next clip `EditError::NoClip`, and whatever `Timeline::roll` refuses.
+impl EditorState {
+    /// Roll the cut at the selected clip's out edge by `d` ticks (`Timeline::roll`).
+    pub fn roll_selected(&mut self, d: i64) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.roll(track, idx, d)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `roll` words of [`EditorState::verb`]; `None` when `v` is not a roll word.
+    fn roll_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let d = roll_words(v)?;
+        Some(self.roll_selected(d))
+    }
+}
+
+/// `roll-` -> -1, `roll+` -> 1, `roll <d>` -> d (signed ticks); any other shape is not this verb.
+fn roll_words(v: &str) -> Option<i64> {
+    match v {
+        "roll-" => return Some(-1),
+        "roll+" => return Some(1),
+        _ => {}
+    }
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("roll") {
+        return None;
+    }
+    let d = w.next()?.parse::<i64>().ok()?;
+    w.next().is_none().then_some(d)
+}
+
+// ---- STRIAINSERTOVERWRITE (LEDGER SR852): insert / overwrite a source range at the playhead through place (named tail block) ----
+// `insert` / `overwrite` ride THE verb dispatch both faces call and lay a source range at the PLAYHEAD through
+// `Timeline::place` (`Mode::Insert` splits what spans the playhead and ripples THAT track only; `Mode::Overwrite` carves
+// the hole) and the ONE `commit` (undo restores the whole pre-op timeline). Three-point editing without a source viewer:
+// bare, the range is the SELECTED clip's `(src, src_in, src_out)` on its track (nothing selected: `EditError::NoClip`);
+// `insert <reel> <in> <out>` names it (frames or a non-drop `HH:MM:SS:FF` through `edl::parse_tc`) on the FIRST track
+// holding a clip of that reel (none: `EditError::NoTrack`; an unknown reel `EditError::NoSource`). The laid clip is a fresh
+// `Clip::new` (unity gain, no fades). The timeline's marks are the export range and are not consulted. After the edit
+// the laid clip is selected and the playhead sits at its end, so a repeat appends. A malformed shape is not this verb.
+impl EditorState {
+    /// Lay source `src` ticks `src_in..src_out` at the playhead on `track` (`Timeline::place` in `mode`, ONE commit); the
+    /// laid clip is selected and the playhead moves to its end.
+    pub fn place_at_playhead(&mut self, track: usize, src: crate::SourceId, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
+        self.place_tracks_at_playhead(&[track], src, src_in, src_out, mode) // STRIABINMORE (SR976): the one-track case of the several-track lay (file tail)
+    }
+    /// The selected clip's source range laid at the playhead on its own track.
+    pub fn insert_selected(&mut self, mode: crate::Mode) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoClip)?; let track = self.aim(track)?; // STRIAINSERTMARKSKEYSNEXT (SR985): the target track when set (file tail)
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        self.place_at_playhead(track, c.src, c.src_in, c.src_out, mode)
+    }
+    /// Reel `reel`'s ticks `src_in..src_out` laid at the playhead on the first track holding a clip of that reel.
+    pub fn insert_reel(&mut self, reel: &str, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
+        let src = self.timeline.source_by_reel(reel).ok_or(EditError::NoSource)?.id;
+        let track = self.timeline.tracks.iter().position(|t| t.clips.iter().any(|c| c.src == src)).ok_or(EditError::NoTrack)?; let track = self.aim(track)?; // STRIAINSERTMARKSKEYSNEXT (SR985): the target track when set (file tail)
+        self.place_at_playhead(track, src, src_in, src_out, mode)
+    }
+    /// The `insert` / `overwrite` words of [`EditorState::verb`]; `None` when `v` is neither (or malformed).
+    fn insert_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let Some((mode, range)) = insert_words(v, self.timeline.fps()) else { return self.marked_verb(v); }; // STRIAINSERTMARKS (SR905): else the marked words, a malformed insert shape refused by name (file tail)
+        Some(match range {
+            None => self.insert_source(mode).unwrap_or_else(|| self.insert_selected(mode)), // STRIASOURCEVIEWER (SR9045): a loaded source's marked range first (file tail)
+            Some((reel, a, b)) => self.insert_reel(reel, a, b, mode),
+        })
+    }
+}
+
+/// `insert` / `overwrite` bare -> `(mode, None)`; `insert <reel> <in> <out>` -> `(mode, Some((reel, in, out)))`; any other
+/// shape is not this verb.
+fn insert_words(v: &str, fps: Option<u32>) -> Option<(crate::Mode, Option<(&str, i64, i64)>)> {
+    let mut w = v.split_ascii_whitespace();
+    let mode = match w.next()? {
+        "insert" => crate::Mode::Insert,
+        "overwrite" => crate::Mode::Overwrite,
+        "insert-all" => crate::Mode::InsertAll, // STRIAINSERTMARKSKEYSNEXT (SR985): at the playhead, every track rippled
+        _ => return None,
+    };
+    let Some(reel) = w.next() else { return Some((mode, None)) };
+    let a = insert_tick(w.next()?, fps)?;
+    let b = insert_tick(w.next()?, fps)?;
+    w.next().is_none().then_some((mode, Some((reel, a, b))))
+}
+
+/// A source tick: an integer frame count, else a non-drop `HH:MM:SS:FF` at `fps` through the EDL's one parser.
+fn insert_tick(s: &str, fps: Option<u32>) -> Option<i64> {
+    s.parse::<i64>().ok().or_else(|| edl::parse_tc(s, fps?, 0).ok())
+}
+
+#[cfg(test)]
+mod striainsertoverwrite_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// `verb_tests`' cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striainsertoverwrite_insert_splits_ripples_the_track_and_undoes_once() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(15);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let want = tl0.place(0, Clip::new(SourceId(1), 0, 10, 15), Mode::Insert).unwrap();
+        assert_eq!(st.timeline, want);
+        let v1 = &st.timeline.tracks[0].clips;
+        assert_eq!(v1[1], Clip::new(SourceId(1), 0, 5, 10), "the spanned clip split at the playhead");
+        assert_eq!(v1[2], Clip::new(SourceId(1), 0, 10, 15), "the laid clip at the playhead");
+        assert_eq!(v1[3], Clip::new(SourceId(1), 5, 10, 25), "its tail moved later by the range's length");
+        assert_eq!(v1[4], Clip::new(SourceId(0), 23, 33, 35));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "insert ripples only the target track");
+        assert_eq!((st.selection, st.playhead), (Some((0, 2)), 25), "laid clip selected, playhead at its end");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "ONE undo restores");
+    }
+
+    #[test]
+    fn striainsertoverwrite_overwrite_cuts_the_hole_and_keeps_the_end() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("overwrite"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 10, 12), Mode::Overwrite).unwrap());
+        assert_eq!(st.timeline.end(), tl0.end(), "the range fits: the end is unchanged");
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(SourceId(1), 0, 2, 10));
+        assert_eq!(st.timeline.tracks[0].clips[2], Clip::new(SourceId(1), 0, 10, 12));
+        assert_eq!(st.playhead, 22);
+    }
+
+    #[test]
+    fn striainsertoverwrite_argument_form_by_frames_and_timecode() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(10);
+        assert_eq!(st.verb("insert A 40 45"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(0), 40, 45, 10), Mode::Insert).unwrap(), "reel A's first track is V1");
+        let mut tc = state();
+        tc.seek(10);
+        assert_eq!(tc.verb("insert A 00:00:01:15 00:00:01:20"), Some(Ok(())));
+        assert_eq!(tc.timeline, st.timeline, "the timecode form is the frame form");
+        let mut ow = state();
+        ow.seek(10);
+        assert_eq!(ow.verb("overwrite B 00:00:00:00 5"), Some(Ok(())));
+        assert_eq!(ow.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 5, 10), Mode::Overwrite).unwrap());
+    }
+
+    #[test]
+    fn striainsertoverwrite_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(10);
+        assert_eq!(st.verb("insert"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("overwrite"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("insert Z 0 5"), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("insert A 5 5"), Some(Err(EditError::Empty)));
+        assert_eq!(st.verb("insert A 9 3"), Some(Err(EditError::Empty)));
+        assert_eq!(st.verb("insert A 45 51"), Some(Err(EditError::OutOfSource)));
+        assert_eq!(st.verb("insert A -1 5"), Some(Err(EditError::Negative)));
+        assert_eq!(st.verb("insert C 0 5"), Some(Err(EditError::NoTrack)), "a reel on no track");
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.playhead), (tl0, 0, 10));
+        for v in ["insert A", "insert A 1", "insert A 1 x", "insert A 1 2 3", "inserts", "overwrite A 00:00:00:25 30"] {
+            assert_eq!(st.verb(v), if v == "inserts" { None } else { Some(Err(EditError::InsertForm)) }, "{v}: not this verb, or refused by name"); // STRIAINSERTMARKS (SR905)
+        }
+    }
+
+    #[test]
+    fn striainsertoverwrite_repeat_appends_and_edl_round_trips() {
+        let mut st = state();
+        st.select(0, 1).unwrap();
+        st.seek(35);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let v1 = &st.timeline.tracks[0].clips;
+        assert_eq!((v1[3], v1[4]), (Clip::new(SourceId(1), 0, 10, 35), Clip::new(SourceId(1), 0, 10, 45)));
+        assert_eq!(st.playhead, 55);
+        let text = edl::write(&st.timeline, "INSERT").unwrap();
+        assert_eq!(edl::parse(&text, 25).unwrap(), st.timeline);
+    }
+}
+
+// ---- STRIAZOOMTOFIT (LEDGER SR859): the fit zoom (named tail block) ----
+// A view change, not an edit: no `commit`, no undo step, the timeline untouched. The range is `0..end` (the whole
+// timeline) or `min at .. max end` over the selection SET; the zoom is the largest integer px-per-tick that puts the
+// range inside `w` px, within `ZOOM_MIN..=ZOOM_MAX`; a range wider than `w` ticks gets ZOOM_MIN and a squeeze (SR9040).
+// The origin (the range's start) is the caller's to anchor: the host face writes it into `Face.view`; the kernel
+// Player's fit is owed (NLE-ZOOMFIT-KERNEL). Nothing to fit (an empty timeline, an empty set): `EditError::NoClip`.
+impl EditorState {
+    /// Fit the whole timeline (`sel` false) or the selection set (`sel` true) into `w` px: sets the zoom, returns the
+    /// origin tick (the range's start).
+    pub fn fit(&mut self, w: u32, sel: bool) -> Result<i64, EditError> {
+        let (start, end) = self.fit_range(sel).ok_or(EditError::NoClip)?;
+        let span = end - start;
+        if span < 1 {
+            return Err(EditError::NoClip);
+        }
+        self.zoom = (w as i64 / span).clamp(ZOOM_MIN as i64, ZOOM_MAX as i64) as u32; self.squeeze = squeeze_of(w, span); // STRIAZOOMFITTHREE (SR9040): the ticks per px a range wider than `w` needs (file tail)
+        Ok(start)
+    }
+    /// The ticks a fit covers: `0..end`, or the selection set's `min at .. max end`.
+    fn fit_range(&self, sel: bool) -> Option<(i64, i64)> {
+        if !sel {
+            return Some((0, self.timeline.end()));
+        }
+        let clips = self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i));
+        clips.fold(None, |r, c| Some(r.map_or((c.at, c.end()), |(a, b): (i64, i64)| (a.min(c.at), b.max(c.end())))))
+    }
+}
+
+// ---- STRIAMULTISELECT (LEDGER SR853): gain over the whole selection (named tail block) ----
+// NLE2c's set already carries shift-click (`select_add`), the marquee (`select_many` over `view::Layout::crossing`), move
+// (`move_set`) and delete (`ripple_delete` / `lift_selected` over the set ops). Gain joins them: [`EditorState::gain_set`]
+// folds the existing per-clip `Timeline::set_gain` (its own `validate`) over every clip of `set` and lands as ONE `commit`;
+// any clip refused (`EditError::Gain`) refuses the whole edit and leaves the state, and a map that changes no clip commits
+// nothing. The set and its primary stay (no clip moves). SR838's `gain-` / `gain+` / `gain [<dB>]` words call it.
+impl EditorState {
+    /// Every selected clip's gain set to `gain(its own gain_cdb)` (ONE commit; refused whole; no change commits nothing).
+    pub fn gain_set(&mut self, gain: impl Fn(i32) -> i32) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let mut tl = self.timeline.clone();
+        let mut changed = false;
+        for &(t, i) in &self.set {
+            let c = tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied().ok_or(EditError::NoClip)?;
+            let g = gain(c.gain_cdb);
+            if g != c.gain_cdb {
+                tl = tl.set_gain(t, i, g)?;
+                changed = true;
+            }
+        }
+        if changed {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striamultiselect_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1: A 0..10 at 0, B 0..10 at 10; A1: A 0..20 at 0 at -3 dB. The set: V1's B (primary) and A1's clip.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10).gained(200)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0).gained(-300)];
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st.select_add(0, 1).unwrap();
+        st
+    }
+    fn gains(st: &EditorState) -> [i32; 3] {
+        let g = |t: usize, i: usize| st.timeline.tracks[t].clips[i].gain_cdb;
+        [g(0, 0), g(0, 1), g(1, 0)]
+    }
+
+    #[test]
+    fn striamultiselect_gain_steps_every_clip_of_the_set() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("gain+"), Some(Ok(())));
+        assert_eq!(gains(&st), [0, 300, -200], "each selected clip by its own gain; the unselected clip stays");
+        assert_eq!(st.undo_depth(), 1, "ONE commit for the whole set");
+        assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), alloc::vec![(0, 1), (1, 0)]));
+        assert_eq!(edl::parse(&edl::write(&st.timeline, "T").unwrap(), 25).unwrap(), st.timeline, "the EDL carries every gain");
+        assert_eq!(st.verb("gain -6"), Some(Ok(())));
+        assert_eq!(gains(&st), [0, -600, -600]);
+        assert_eq!(st.verb("gain"), Some(Ok(())));
+        assert_eq!(gains(&st), [0, 0, 0]);
+        assert_eq!(st.undo_depth(), 3);
+        assert!(st.undo() && st.undo() && st.undo());
+        assert_eq!(st.timeline, tl0, "one undo per word");
+    }
+
+    #[test]
+    fn striamultiselect_gain_refused_whole() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.gain_set(|g| g + crate::GAIN_MAX_CDB - 100), Err(EditError::Gain), "B lands over the max");
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "nothing of the set changed");
+        assert_eq!(st.gain_set(|g| g), Ok(()));
+        assert_eq!(st.undo_depth(), 0, "no change commits nothing");
+        st.deselect();
+        assert_eq!(st.gain_set(|_| 0), Err(EditError::NoClip));
+        assert_eq!(st.verb("gain+"), Some(Err(EditError::NoClip)));
+    }
+}
+
+// ---- STRIATRANSITIONLENGTH (LEDGER SR870): the `dur <n>` word (named tail block) ----
+// The edge drag (SR691's `Drag::begin_transition_edge`) and the host face's `[` / `]` change a transition's length by the
+// pointer or by one tick; `dur <n>` gives the selected transition exactly `n` ticks through THE length op
+// `set_transition_dur` (one commit; kind, ease and black kept; the ask fresh). The same length again commits nothing.
+// Refused as `EditError::Transition`: no transition selected, a bare `dur`, a count that is not an integer, extra words;
+// `validate` refuses `n < 1` (`Transition`) and a length past a handle (`Handle`).
+impl EditorState {
+    /// The `dur <n>` word of [`EditorState::verb`]; `None` when the first word is not `dur`.
+    fn transition_dur_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        w.next().filter(|&w| w == "dur")?;
+        Some(match (self.selected_transition(), w.next().map(|s| dur_count(s, self.timeline.fps())), w.next()) {
+            (Some(x), Some(Ok(n)), None) if n == x.dur => Ok(()),
+            (Some(_), Some(Ok(n)), None) => self.set_transition_dur(n),
+            _ => Err(EditError::Transition),
+        })
+    }
+}
+
+// ---- STRIAAUDIOCROSSFADE (LEDGER SR860): the audio crossfade word (named tail block) ----
+// NLEXFADEPOWER (SR678) built the explicit audio crossfade in the model (`Timeline::audio_xfades`, put / taken by
+// `Timeline::add_audio_xfade` / `remove_audio_xfade`), the EDL (`* UNA XFADE EQUAL`) and the schedule (THE curve,
+// `schedule::xfade_weight`, read into the runs both mixes play); no face reached it. `xfade [<ticks>]` rides THE verb
+// dispatch both faces call: the cut is the HEAD of the selected clip on its track. Bare `xfade` takes the explicit record
+// off that cut when one is there, else puts an equal-power one: the derived crossfade's length when a video transition
+// implies one there, else half a second clamped to the incoming clip and the outgoing source's handle (at least 1).
+// `xfade <n>` puts (replaces) an equal-power one of `n` ticks. Each change is ONE `commit`; refused by name: no selection
+// (`NoClip`), the clip not on an audio track or no clip of its track ending at its start (`Transition`), a non-number or
+// a third word (`Transition`), and the op's own `validate` (`n < 1`: `Transition`, past a handle: `Handle`).
+/// The bare word's default length: one second over this (half a second), clamped to the cut's handles.
+pub const XFADE_DEFAULT_S_DIV: u32 = 2;
+
+impl EditorState {
+    /// Put (`dur`: `Some(n)`) or toggle (`None`) the explicit audio crossfade on the selected clip's head cut; `curve` `None`: equal-power and the toggle, `Some(c)`: put `c`, never take off (STRIAXFADECURVE SR904).
+    pub fn toggle_audio_xfade(&mut self, dur: Option<i64>, curve: Option<crate::Curve>) -> Result<(), EditError> {
+        let (track, ci) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = &self.timeline;
+        let t = tl.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let i = *t.clips.get(ci).ok_or(EditError::NoClip)?;
+        if t.kind != crate::Kind::Audio {
+            return Err(EditError::Transition);
+        }
+        let o = *t.clips.iter().find(|c| c.end() == i.at).ok_or(EditError::Transition)?;
+        let next = match dur {
+            Some(n) => tl.add_audio_xfade(track, i.at, n, curve.unwrap_or(crate::Curve::EqualPower))?,
+            None if curve.is_none() && tl.audio_xfades.iter().any(|x| x.track == track && x.at == i.at) => tl.remove_audio_xfade(track, i.at)?,
+            None => {
+                let handle = tl.source(o.src).ok_or(EditError::NoSource)?.duration - o.src_out;
+                let half = (tl.fps().unwrap_or(25) / XFADE_DEFAULT_S_DIV) as i64;
+                let n = tl.crossfade_at(track, ci).map_or(half.min(i.len()).min(handle), |x| x.dur).max(1);
+                tl.add_audio_xfade(track, i.at, n, curve.unwrap_or(crate::Curve::EqualPower))?
+            }
+        };
+        self.commit(next);
+        Ok(())
+    }
+    /// The `xfade` words of [`EditorState::verb`]; `None` when `v` is not one.
+    fn xfade_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        w.next().filter(|&w| w == "xfade")?;
+        Some(match (w.next(), w.next()) {
+            (None, _) => self.toggle_audio_xfade(None, None),
+            (Some(n), None) => match n.parse::<i64>() {
+                Ok(n) => self.toggle_audio_xfade(Some(n), None),
+                Err(_) => self.xfade_curve_word(None, n, None),
+            },
+            (Some(n), Some(c)) => self.xfade_curve_word(Some(n), c, w.next()),
+        })
+    }
+}
+
+// ---- STRIACOPYPASTE (LEDGER SR854): copy / cut / paste of the selection at the playhead (named tail block) ----
+// `copy` / `cut` / `paste` ride THE verb dispatch both faces call. The clipboard is a value on the state beside the
+// selection, outside the Timeline: not undone, not in the EDL, not dirtying the document, replaced WHOLE by each `copy` /
+// `cut` (so it holds at most the set's clips; `view::Drag::shown` builds its scratch state through `EditorState::new`,
+// so the clipboard never rides a drag preview). `copy` takes the set's clips (no commit); `cut` takes them then lifts them
+// through `lift_selected` (ONE commit, the holes stay). `paste` keeps the copied layout, its lowest track on the
+// selected clip's track (none selected: where it was copied from) and its earliest clip at the playhead, through
+// `Timeline::paste` (THE `place` road, a paste never overwrites: `EditError::Overlap`) and ONE commit; the pasted clips
+// become the set and the playhead moves to their end, so a repeat appends. Refused by name: nothing selected / an empty
+// clipboard `EditError::NoClip`, `NoTrack`, `Kind`, `Overlap`.
+impl EditorState {
+    /// The set's clips as clipboard entries `(track, its kind, clip)`, in set order.
+    fn copied(&self) -> Result<Vec<(usize, crate::Kind, Clip)>, EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = &self.timeline;
+        self.set.iter().map(|&(t, i)| tl.tracks.get(t).and_then(|tr| Some((t, tr.kind, *tr.clips.get(i)?))).ok_or(EditError::NoClip)).collect()
+    }
+    /// The selected clips onto the clipboard (no edit).
+    pub fn copy_selected(&mut self) -> Result<(), EditError> {
+        self.clipboard = self.copied()?;
+        Ok(())
+    }
+    /// The selected clips onto the clipboard, then lifted (`lift_selected`, ONE commit); the clipboard changes only
+    /// when the lift lands.
+    pub fn cut_selected(&mut self) -> Result<(), EditError> {
+        let c = self.copied()?;
+        self.lift_selected()?;
+        self.clipboard = c;
+        Ok(())
+    }
+    /// The clipboard laid at the playhead on the selected track (see the block comment; ONE commit). STRIAPASTEINSERT (SR896): `mode` as `Timeline::paste_as` (None never overwrites, Insert ripples, Overwrite carves).
+    pub fn paste_as(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
+        let t0 = self.clipboard.iter().map(|e| e.0).min().ok_or(EditError::NoClip)?;
+        let a0 = self.clipboard.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
+        let base = self.selection.map_or(t0, |p| p.0);
+        let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().map(|&(t, k, c)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect();
+        let tl = self.timeline.paste_as(&items, mode)?;
+        self.commit(tl);
+        self.set.clear();
+        for &(t, _, c) in &items {
+            if let Some(i) = self.timeline.clip_at(t, c.at) {
+                self.set.push((t, i));
+            }
+        }
+        let first = items.first().and_then(|&(t, _, c)| self.timeline.clip_at(t, c.at).map(|i| (t, i)));
+        self.set.sort_unstable();
+        self.selection = first;
+        self.settle();
+        let end = items.iter().map(|e| e.2.end()).max().unwrap_or(self.playhead);
+        self.seek(end);
+        Ok(())
+    }
+    /// The `copy` / `cut` / `paste` words of [`EditorState::verb`]; `None` for any other word.
+    fn clipboard_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v {
+            "copy" => self.copy_selected(),
+            "cut" => self.cut_selected(),
+            "paste" => self.paste(),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod striacopypaste_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// `verb_tests`' cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striacopypaste_copy_paste_at_the_playhead_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "copy is no edit");
+        assert_eq!(st.clipboard, alloc::vec![(0, Kind::Video, Clip::new(SourceId(1), 0, 10, 10))]);
+        st.seek(35);
+        assert_eq!(st.verb("paste"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(SourceId(1), 0, 10, 35));
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the selected track");
+        assert_eq!((st.selection, st.set.clone(), st.playhead), (Some((0, 3)), alloc::vec![(0, 3)], 45));
+        assert_eq!(st.verb("paste"), Some(Ok(())), "a repeat appends");
+        assert_eq!(st.timeline.tracks[0].clips[4], Clip::new(SourceId(1), 0, 10, 45));
+        assert_eq!(st.undo_depth(), 2);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo per paste");
+        assert_eq!(st.clipboard.len(), 1, "the clipboard is not undone");
+    }
+
+    #[test]
+    fn striacopypaste_cut_lifts_and_paste_puts_it_back() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("cut"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.lift(0, 1).unwrap(), "the hole stays");
+        assert_eq!((st.selection, st.undo_depth()), (None, 1));
+        st.seek(10);
+        assert_eq!(st.verb("paste"), Some(Ok(())), "no selection: the track it was copied from");
+        assert_eq!(st.timeline, tl0);
+        assert_eq!(st.undo_depth(), 2);
+    }
+
+    #[test]
+    fn striacopypaste_set_keeps_its_layout_across_tracks() {
+        let mut st = state();
+        st.select_many(&[(0, 0), (1, 1)], false);
+        assert_eq!(st.verb("copy"), Some(Ok(())));
+        st.seek(35);
+        st.select(0, 2).unwrap();
+        assert_eq!(st.verb("paste"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[3], Clip::new(SourceId(0), 13, 23, 35));
+        assert_eq!(st.timeline.tracks[1].clips[3], Clip::new(SourceId(1), 0, 10, 45));
+        assert_eq!((st.set.clone(), st.playhead), (alloc::vec![(0, 3), (1, 3)], 55));
+    }
+
+    #[test]
+    fn striacopypaste_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        assert_eq!(st.verb("copy"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("cut"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("paste"), Some(Err(EditError::NoClip)), "empty clipboard");
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        let tl0 = st.timeline.clone();
+        st.seek(12);
+        assert_eq!(st.verb("paste"), Some(Err(EditError::Overlap)), "a paste never overwrites");
+        st.seek(35);
+        st.select(1, 0).unwrap();
+        assert_eq!(st.verb("paste"), Some(Err(EditError::Kind)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+        assert_eq!(st.verb("copyx"), None);
+    }
+}
+
+// ---- STRIAGAPCLOSE (LEDGER SR857): close-gaps / gap <n> from the editor through the one commit (named tail block) ----
+// `close-gaps` closes every gap on the selected clip's track (`Timeline::close_gaps`, the leading gap included); `gap <n>`
+// opens `n` ticks of gap at the playhead on that track (`Timeline::insert_gap`). They ride THE verb dispatch both faces call;
+// each is ONE `commit` (one undo step), an equal value commits nothing, nothing selected is `EditError::NoClip`. After a
+// `gap` that split a clip, the selected indices past it on that track step by one, so the selection follows its clip.
+impl EditorState {
+    /// Close every gap on the selected clip's track (one commit; no gap commits nothing).
+    pub fn close_gaps(&mut self) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.close_gaps(track)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// Open `n` ticks of gap at the playhead on the selected clip's track (one commit).
+    pub fn insert_gap(&mut self, n: i64) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoClip)?;
+        let ph = self.playhead;
+        let split = self.timeline.tracks.get(track).and_then(|t| t.clips.iter().position(|c| c.at < ph && ph < c.end()));
+        let tl = self.timeline.insert_gap(track, ph, n)?;
+        self.commit(tl);
+        if let Some(s) = split {
+            for p in self.set.iter_mut().chain(self.selection.iter_mut()).filter(|p| p.0 == track && p.1 > s) {
+                p.1 += 1;
+            }
+        }
+        Ok(())
+    }
+    /// The `close-gaps` / `gap <n>` words of [`EditorState::verb`]; `None` when `v` is neither.
+    fn gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if v.split_ascii_whitespace().eq(["close-gaps", "keep"]) { return Some(self.close_gaps_keep()); } if v.split_ascii_whitespace().eq(["close-gaps", "sync"]) { return Some(self.close_gaps_sync()); } if v.split_ascii_whitespace().eq(["close-gaps", "all"]) { return Some(self.close_gaps_all()); } if v.trim() == "gap" { let s = self.timeline.tb.from_ns(1_000_000_000).max(1); return Some(self.insert_gap(s)); } Some(match gap_words(v)? { // STRIAGAPSBLACK (SR909): a bare `gap` opens one second; STRIAGAPSALLTRACKS (SR929): `close-gaps all` (file tail); STRIAGAPSMORE (SR969): `close-gaps sync` (file tail); STRIAGAPSTHREE (SR9028): `close-gaps keep` (file tail)
+            None => self.close_gaps(),
+            Some(n) => self.insert_gap(n),
+        })
+    }
+}
+
+/// `close-gaps` -> `Some(None)`, `gap <n>` (n an unsigned 32-bit count) -> `Some(Some(n))`; any other shape is not this verb.
+fn gap_words(v: &str) -> Option<Option<i64>> {
+    let mut w = v.split_ascii_whitespace();
+    let n = match w.next()? {
+        "close-gaps" => None,
+        "gap" => Some(i64::from(w.next()?.parse::<u32>().ok()?)),
+        _ => return None,
+    };
+    w.next().is_none().then_some(n)
+}
+
+// ---- STRIANUDGE (LEDGER SR855): the nudge by a count (named tail block) ----
+// `nudge <d>` rides THE verb dispatch both faces call: the selection set moves `d` ticks (one tick is one frame) through
+// [`EditorState::move_set`], the same op and ONE commit `nudge-` / `nudge+` take; a refusal leaves the state unchanged.
+
+/// `nudge <d>` (signed, nonzero ticks) -> `d`; any other shape (`nudge 0`, `nudge x`, `nudge 1 2`) is not this verb.
+pub fn nudge_words(v: &str) -> Option<i64> {
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("nudge") {
+        return None;
+    }
+    let d = w.next()?.parse::<i64>().ok().filter(|&d| d != 0)?;
+    w.next().is_none().then_some(d)
+}
+
+// ---- STRIATRACKADDREMOVE (LEDGER SR856): `track+` / `track-` through the one commit, the selection remapped (named tail block) ----
+// The words ride THE verb dispatch both faces call. `track+ video` / `track+ audio` add an empty track at its canonical
+// slot (`Timeline::insert_track`); `track- <ch>` removes the track its channel word names (`V`, `V2`..`V9`, `A`, `A1`..`A9`,
+// the EDL's one channel parser), bare `track-` the primary selection's track, with its clips (`Timeline::remove_track`).
+// Each is ONE `commit` (undo restores the whole timeline). The selection, the set and the selected transition carry a track
+// index: they are remapped to the new layout BEFORE the commit (a removed track's entries are dropped), so `settle` checks
+// the new layout. Refused by name: a tenth track of a kind `EditError::Tracks`; bare `track-` with nothing selected, or a
+// channel word naming no track, `EditError::NoTrack`. Any other `track+` shape is not this verb.
+impl EditorState {
+    /// Add an empty track of `kind` at its canonical slot (one commit); later selected indices move up one track.
+    pub fn add_track(&mut self, kind: crate::Kind) -> Result<(), EditError> {
+        let slot = self.timeline.track_slot(kind);
+        let tl = self.timeline.insert_track(kind)?;
+        self.retrack(|t| Some(if t >= slot { t + 1 } else { t }));
+        self.commit(tl); self.tag_map(TrackMap::Insert(slot)); // STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        Ok(())
+    }
+    /// Remove track `track` with its clips (one commit); its selected entries go, later ones move down one track.
+    pub fn remove_track(&mut self, track: usize) -> Result<(), EditError> {
+        let tl = self.timeline.remove_track(track)?;
+        self.retrack(|t| match t {
+            t if t == track => None,
+            t if t > track => Some(t - 1),
+            t => Some(t),
+        });
+        self.commit(tl); self.tag_map(TrackMap::Remove(track)); // STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        Ok(())
+    }
+    /// The track `track-` words name: `Some(Ok(index))`, `Some(Err(NoTrack))` for none, `None` when `v` is no `track-` word.
+    /// A face reads it before the verb to name what went (the message line).
+    pub fn track_minus_target(&self, v: &str) -> Option<Result<usize, EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("track-") {
+            return None;
+        }
+        Some(match (w.next(), w.next()) {
+            (None, _) => self.selection.map(|p| p.0).filter(|&t| t < self.timeline.tracks.len()).ok_or(EditError::NoTrack),
+            (Some(ch), None) => edl::channel(ch).and_then(|(k, n)| self.timeline.track_of(k, n)).ok_or(EditError::NoTrack),
+            _ => Err(EditError::NoTrack),
+        })
+    }
+    /// Every held track index through `f` (`None`: dropped): the set, the primary, the selected transition.
+    fn retrack(&mut self, f: impl Fn(usize) -> Option<usize>) {
+        self.set = self.set.iter().filter_map(|&(t, i)| f(t).map(|t| (t, i))).collect();
+        self.set.sort_unstable();
+        self.selection = self.selection.and_then(|(t, i)| f(t).map(|t| (t, i)));
+        self.transition = self.transition.and_then(|(t, i)| f(t).map(|t| (t, i)));
+    }
+    /// The `track+` / `track-` words of [`EditorState::verb`]; `None` for any other word.
+    fn tracks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if let Some(target) = self.track_minus_target(v) {
+            return Some(target.and_then(|t| self.remove_track(t)));
+        }
+        match v {
+            "track+ video" => Some(self.add_track(crate::Kind::Video)),
+            "track+ audio" => Some(self.add_track(crate::Kind::Audio)),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIATRACKGAIN (LEDGER SR864): `track-gain` on the selected clip's track through the one commit (named tail block) ----
+// The word rides THE verb dispatch both faces call. RULE (SR837's): it acts on the SELECTED clip's track; with nothing
+// selected it is refused `EditError::NoTrack`. `track-gain <dB>` sets the track's gain (SR838's `cdb_of`: decimal dB,
+// rounded half away from zero), bare `track-gain` puts it back to unity (the stria-view button). A word that is not a
+// number, an extra word, or a gain outside the clip range is refused `EditError::Gain`; the state stays. Each change is ONE
+// `commit` (undo-able; it dirties the document, and `edl::write` saves it as `* UNA TGAIN`); the same gain commits nothing.
+impl EditorState {
+    /// The selected clip's track's gain set to `cdb` centi-dB (`Timeline::set_track_gain`, ONE commit; the same gain
+    /// commits nothing).
+    pub fn set_selected_track_gain(&mut self, cdb: i32) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoTrack)?;
+        self.set_track_gain_at(track, cdb) // STRIATRACKGAINTHREE (SR9024): the one mechanism (file tail)
+    }
+    /// The `track-gain` word of [`EditorState::verb`]; `None` for any other word.
+    fn track_gain_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("track-gain") {
+            return None;
+        }
+        if self.selection.is_none() {
+            return Some(Err(EditError::NoTrack));
+        }
+        Some(match (w.next(), w.next()) {
+            (None, _) => self.set_selected_track_gain(0),
+            (Some(db), None) => cdb_of(db).map_or(Err(EditError::Gain), |cdb| self.set_selected_track_gain(cdb)),
+            _ => Err(EditError::Gain),
+        })
+    }
+}
+
+#[cfg(test)]
+mod striatrackgain_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// A1: A 0..20 at 0, A2: A 0..20 at 0; the clip on A2 selected.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..2 {
+            let t = tl.add_track(Kind::Audio);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st
+    }
+
+    /// M3: `track-gain -6` sets the selected clip's track (not the other, not the clip) in ONE undo step; the same value
+    /// again pushes none; bare `track-gain` is unity; undo / redo walk it.
+    #[test]
+    fn striatrackgain_verb_sets_through_one_commit() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("track-gain -6"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.timeline.tracks[1].clips[0].gain_cdb), (-600, 0, 0));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("track-gain -6.0"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the same gain commits nothing");
+        assert_eq!(st.verb("track-gain 2.5"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[1].gain_cdb, st.undo_depth()), (250, 2));
+        assert_eq!(st.verb("track-gain"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[1].gain_cdb, st.undo_depth()), (0, 3));
+        st.undo();
+        assert_eq!(st.timeline.tracks[1].gain_cdb, 250);
+        st.undo();
+        st.undo();
+        assert_eq!(st.timeline, tl0);
+        st.redo();
+        assert_eq!(st.timeline.tracks[1].gain_cdb, -600);
+    }
+
+    /// M3: each refusal by name, the state and the undo depth untouched.
+    #[test]
+    fn striatrackgain_verb_refusals() {
+        let mut none = state();
+        none.selection = None;
+        let tl0 = none.timeline.clone();
+        assert_eq!(none.verb("track-gain -6"), Some(Err(EditError::NoTrack)));
+        assert_eq!(none.verb("track-gain"), Some(Err(EditError::NoTrack)));
+        let mut st = state();
+        for bad in ["track-gain x", "track-gain 1 2", "track-gain 30", "track-gain -145", "track-gain inf"] {
+            assert_eq!(st.verb(bad), Some(Err(EditError::Gain)), "{bad}");
+        }
+        assert_eq!((&st.timeline, st.undo_depth(), &none.timeline), (&tl0, 0, &tl0));
+        assert_eq!(st.verb("track-gainx"), None, "not this word");
+    }
+}
+
+// ---- STRIACROP (LEDGER SR867): the selected clip's crop through the one commit (named tail block) ----
+// `crop <l> <t> <r> <b>` (four integers, 1/1000 of the frame per side; `crop 0 0 0 0` clears) rides THE verb dispatch
+// ([`EditorState::verb`]), so the host face, `stria-view --do crop:l:t:r:b` and the kernel Player's keys reach it. ONE
+// `commit` of `Timeline::set_crop` (undo-able); the same crop again commits nothing. Refused: no clip selected
+// `EditError::NoClip`; an audio clip `EditError::Kind`; bare `crop`, a wrong word count, a non-number or a crop keeping no
+// picture `EditError::Crop`.
+impl EditorState {
+    /// The selected clip cropped by `crop` (one commit; the same crop again commits nothing).
+    pub fn set_crop(&mut self, crop: crate::Crop) -> Result<(), EditError> {
+        if self.set.len() > 1 { return self.crop_set(|_| crop); } let (track, idx) = self.selection.ok_or(EditError::NoClip)?; // STRIACROPFACE (SR900): a set of more than one clip crops through `crop_set` (file tail)
+        let tl = self.timeline.set_crop(track, idx, crop)?;
+        if tl == self.timeline {
+            return Ok(());
+        }
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `crop` words of [`EditorState::verb`]; `None` when `v` is not a `crop` word.
+    fn crop_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("crop") {
+            return None;
+        }
+        let n: Vec<Option<u16>> = w.map(|x| x.parse().ok()).collect();
+        Some(match n.as_slice() {
+            [Some(l), Some(t), Some(r), Some(b)] => self.set_crop(crate::Crop { l: *l, t: *t, r: *r, b: *b }),
+            _ => Err(EditError::Crop),
+        })
+    }
+}
+
+// ---- STRIAOPACITY (LEDGER SR868): the selection's opacity from the editor through the one commit (named tail block) ----
+// `opacity <pct>` (percent 0..=100) rides THE verb dispatch both faces call: every selected clip set through
+// `Timeline::set_opacity` as ONE commit (one undo step; `edl::write` keeps it as `* UNA ALPHA`). Refused by name: no
+// selection `EditError::NoClip`; a bare `opacity`, a word that is not 0..=100, or an audio clip `EditError::Opacity`.
+impl EditorState {
+    /// Every selected clip at opacity `pct` (percent), one commit; nothing commits when each already has it.
+    pub fn set_opacity(&mut self, pct: u8) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let picks = self.set.clone();
+        let tl = self.timeline.set_opacity(&picks, pct)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// The `opacity` word of [`EditorState::verb`]; `None` when `v` is not an `opacity` verb.
+    fn opacity_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if let Some(d) = opacity_step(v) { return Some(self.step_opacity_each(d)); } let mut w = v.split_ascii_whitespace(); // STRIAOPACITYFACE (SR898): the `opacity-` / `opacity+` step words (file tail); STRIAOPACITYMORE (SR958): each clip of the set from its own value (file tail)
+        if w.next() != Some("opacity") {
+            return None;
+        }
+        Some(match (w.next().and_then(|p| p.parse::<u8>().ok()).filter(|&p| p <= crate::OPAQUE), w.next()) {
+            (Some(p), None) => self.set_opacity(p),
+            _ => Err(EditError::Opacity),
+        })
+    }
+}
+
+// ---- STRIACLIPLINK (LEDGER SR863): link selection and the `link` / `unlink` words (named tail block) ----
+// Selecting a clip selects its whole link group (`Timeline::mates`), so the set ops already carry it: a move is ONE
+// `move_many`, `delete` / `lift` take every member, `split` cuts them all (`Timeline::split_linked`); trims, slip and
+// slide: trims and slip carry every mate by the same source delta (STRIALINKTRIM SR910), slide carries every mate by the same timeline delta (STRIALINKSLIDE SR927). `link` gives the set (two or more clips) ONE fresh group, `unlink` gives it 0; ONE commit
+// each through THE verb dispatch both faces call. Refused `EditError::NoClip`: nothing selected, `link` of one clip.
+impl EditorState {
+    /// The set grown by every pick's link mates (sorted, deduped).
+    fn add_mates(&mut self) {
+        let more: Vec<(usize, usize)> = self.set.iter().flat_map(|&(t, i)| self.timeline.mates(t, i)).collect();
+        self.set.extend(more);
+        self.set.sort_unstable();
+        self.set.dedup();
+    }
+    /// Link the selected clips into one fresh group (one commit).
+    pub fn link_selected(&mut self) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        if self.set.len() < 2 {
+            return Err(EditError::NoClip);
+        }
+        let tl = self.timeline.set_group(&self.set, self.timeline.next_group())?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// Unlink the selected clips (one commit; none linked commits nothing).
+    pub fn unlink_selected(&mut self) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = &self.timeline;
+        if !self.set.iter().any(|&(t, i)| tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.group != 0)) {
+            return Ok(());
+        }
+        let tl = self.timeline.set_group(&self.set, 0)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `link` / `unlink` words of [`EditorState::verb`]; `None` for any other word.
+    fn link_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "link" => Some(self.link_selected()), "link-av" => Some(self.link_av_all()), // STRIALINKAUTOFUZZ (SR928): link_av over the whole timeline, one commit (file tail)
+            "unlink" => Some(self.unlink_selected()), "unlink-all" => Some(self.unlink_all()), // STRIALINKAUTO (SR911): every link in the timeline parted, one commit (file tail)
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIACOLORLIFT (LEDGER SR869): the `color` word through the one commit (named tail block) ----
+// `color <b> <c> <s>` (three integers in 1/1000, each -1000..=1000) grades the selected clip ([`crate::Grade`]) through
+// `Timeline::set_grade` and the ONE `commit` (undo-able; `edl::write` saves it as `* UNA COLOR`); bare `color` clears it.
+// It rides THE verb dispatch both faces call. Refused by name: no clip selected `EditError::NoClip`; a misshapen word or a
+// value out of range `EditError::Grade`; a graded audio clip `EditError::Kind`. The same grade again commits nothing.
+impl EditorState {
+    /// The selected clip graded `g` (one commit; the same grade again commits nothing).
+    pub fn set_grade(&mut self, g: crate::Grade) -> Result<(), EditError> {
+        if self.set.len() > 1 { return self.grade_set(|_| g); } // STRIAGRADENEXT (SR992): `color` grades every video member of the set (file tail)
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if c.grade == g {
+            return Ok(());
+        }
+        let tl = self.timeline.set_grade(track, idx, g)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `color` words of [`EditorState::verb`]; `None` when `v` is not one.
+    fn grade_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next() != Some("color") {
+            return None;
+        }
+        let n: Vec<&str> = w.collect();
+        let vals: Option<Vec<i16>> = n.iter().map(|x| x.parse::<i16>().ok()).collect();
+        Some(match (n.len(), vals) {
+            (0, _) => self.set_grade(crate::Grade::IDENTITY),
+            (3, Some(x)) => self.set_grade(crate::Grade { brightness: x[0], contrast: x[1], saturation: x[2] }),
+            _ => Err(EditError::Grade),
+        })
+    }
+}
+
+// ---- STRIAPAN (LEDGER SR861): the clip's pan from the editor (named tail block) ----
+// `pan <x>` (x a decimal in -1..=1, `round(x * 127)` as `Clip::pan_cq8`) rides THE verb dispatch both faces call: it sets the
+// selected clip's pan through `Timeline::set_pan` and the ONE `commit` (one undo step; the same pan again commits nothing).
+// Refused by name: no clip selected `EditError::NoClip`. A malformed word (`pan`, `pan 2`, `pan x`, extra words) is not this
+// verb (`None`), the `slip` / `mark` parsers' rule.
+impl EditorState {
+    /// The selected clip's pan set to `pan_cq8` (one commit; the same pan again commits nothing).
+    pub fn set_selected_pan(&mut self, pan_cq8: i8) -> Result<(), EditError> {
+        if self.set.len() > 1 { return self.pan_whole_set(pan_cq8); } if let Some(r) = self.pankey_write(pan_cq8) { return r; } let (track, idx) = self.selection.ok_or(EditError::NoClip)?; // STRIAPANAUTOWRITE (SR9084): a keyed clip's pan writes the point at the playhead (file tail); STRIAPANMORE (SR959): a set of more than one pans its audio clips (file tail)
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if c.pan_cq8 == pan_cq8 {
+            return Ok(());
+        }
+        let tl = self.timeline.set_pan(track, idx, pan_cq8)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `pan <x>` word of [`EditorState::verb`]; `None` when `v` is not that shape.
+    fn pan_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        pan_words(v).or_else(|| self.pan_step(v)).map(|p| self.set_selected_pan(p)) // STRIAPANFACE (SR897): and the face's `pan` / `pan-` / `pan+` (file tail)
+    }
+}
+
+/// `pan <x>` with `x` a finite decimal in -1..=1 -> `round(x * 127)`; any other shape is not this verb.
+fn pan_words(v: &str) -> Option<i8> {
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("pan") {
+        return None;
+    }
+    let x = w.next()?.parse::<f64>().ok().filter(|x| (-1.0..=1.0).contains(x))?;
+    w.next().is_none().then_some(libm::round(x * 127.0) as i8)
+}
+
+// ---- STRIATRACKREORDER (LEDGER SR877): track-up / track-down through the one commit (named tail block) ----
+// `track-up` / `track-down` ride THE verb dispatch both faces call: the selected clip's track swaps with its nearest
+// same-kind neighbour (`Timeline::swap_track`; up = toward row 0 on screen = down in the video composite) as ONE `commit`
+// (undo-able, it dirties the document). The selection, the set and the selected transition carry track indices that
+// `settle` only bounds-checks, so `retrack_swap` remaps them BEFORE the commit: the selection follows its clip. FOLD NOTE:
+// SR856's `EditorState::retrack` remaps the same indices; `retrack_swap` and `retrack` MUST become ONE fn at the fold.
+// Refused by name: no clip selected `EditError::NoClip`, no same-kind track that way `EditError::NoTrack`.
+impl EditorState {
+    /// The selected clip's track swapped with its same-kind neighbour above (`up`) or below (one commit).
+    pub fn move_track(&mut self, up: bool) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoClip)?;
+        let j = self.timeline.track_neighbour(track, up)?;
+        let tl = self.timeline.swap_track(track, up)?;
+        self.retrack_swap(track, j);
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIATRACKREORDER: the selection, the set and the selected transition after tracks `a` and `b` swap.
+    fn retrack_swap(&mut self, a: usize, b: usize) {
+        let m = |t: usize| crate::track_swapped(t, a, b);
+        self.selection = self.selection.map(|(t, i)| (m(t), i));
+        for p in self.set.iter_mut() {
+            p.0 = m(p.0);
+        }
+        self.set.sort_unstable();
+        self.transition = self.transition.map(|(t, i)| (m(t), i));
+    }
+    /// The `track-up` / `track-down` words of [`EditorState::verb`]; `None` for any other word.
+    fn track_order_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        match v {
+            "track-up" => Some(self.move_track(true)),
+            "track-down" => Some(self.move_track(false)),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIAOPACITYFACE (LEDGER SR898): the opacity step words (named tail block) ----
+// `opacity-` / `opacity+` (the face's buttons) step the primary selected clip's opacity by [`OPACITY_STEP`] percent,
+// clamped to 0..=[`crate::OPAQUE`], and set the whole selection to it through SR868's `EditorState::set_opacity` (ONE
+// commit; at a bound nothing commits). Refused by name: no selection `EditError::NoClip`; an audio clip `EditError::Opacity`.
+
+/// STRIAOPACITYFACE: one opacity step (percent).
+pub const OPACITY_STEP: i16 = 10;
+
+/// STRIAOPACITYFACE: the step of an opacity step word; `None` for every other word.
+fn opacity_step(v: &str) -> Option<i16> {
+    match v {
+        "opacity-" => Some(-OPACITY_STEP),
+        "opacity+" => Some(OPACITY_STEP),
+        _ => None,
+    }
+}
+
+impl EditorState {
+    /// STRIAOPACITYFACE: the selection at the primary selected clip's opacity + `d` (percent, clamped), one commit.
+    pub fn step_opacity(&mut self, d: i16) -> Result<(), EditError> {
+        let base = self.selected().ok_or(EditError::NoClip)?.opacity;
+        let pct = (base as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
+        self.set_opacity(pct)
+    }
+}
+
+// ---- STRIAMARKERRENAME (LEDGER SR895): rename the playhead's marker / remove every marker through the one commit (named tail block) ----
+// `mark <name>` on a tick that already holds a marker RENAMES it (SR835 refused it); bare `mark` there is still refused (a
+// default `M<n>` would erase a chosen name). `unmark all` removes every marker. Each is ONE `commit` (one undo step; the
+// document dirty; `edl::write` keeps the new name in its `* UNA MARKER` line). Refused by name, no commit:
+// `EditError::Marker` for a rename to the name it already carries (or no marker there) and for `unmark all` with none.
+
+impl EditorState {
+    /// The marker at the playhead renamed `name`: ONE commit. Refused: no marker there, or it is already `name`
+    /// (`EditError::Marker`).
+    pub fn rename_marker(&mut self, name: &str) -> Result<(), EditError> {
+        let tl = self.timeline.rename_marker(self.playhead, name).ok_or(EditError::Marker)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// Every marker removed: ONE commit. Refused: no marker (`EditError::Marker`).
+    pub fn unmark_all(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.unmark_all().ok_or(EditError::Marker)?;
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+// ---- STRIAPASTEINSERT (LEDGER SR896): paste-insert / paste-over through the one paste walk (named tail block) ----
+// `paste-insert` lays the clipboard through `Timeline::place(.., Mode::Insert)` (each target track ripples) and `paste-over`
+// through `Mode::Overwrite` WITHOUT SR854's overlap refusal (it carves): the same anchor rule as `paste` (lowest copied
+// track on the selected clip's track, earliest clip at the playhead), the same walk (`paste_as`), ONE commit each,
+// all-or-nothing; the pasted clips become the set and the playhead moves to their end.
+impl EditorState {
+    /// SR854's paste: the clipboard laid at the playhead, never overwriting (`paste_as(None)`).
+    pub fn paste(&mut self) -> Result<(), EditError> {
+        self.paste_as(None)
+    }
+    /// The `paste-insert` / `paste-over` words of [`EditorState::verb`]; `None` for any other word.
+    fn paste_mode_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match v {
+            "paste-insert" => self.paste_as(Some(crate::Mode::Insert)),
+            "paste-over" => self.paste_as(Some(crate::Mode::Overwrite)),
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod striapasteinsert_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// SR854's fixture: A 13..23 at 0, B 0..10 at 10, A 23..33 at 25 on V1 and on A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striapasteinsert_paste_insert_ripples_the_track_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(b, 2, 10, 22), Clip::new(a, 23, 33, 35)]);
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "only the selected track ripples");
+        assert_eq!((st.selection, st.set.clone(), st.playhead, st.undo_depth()), (Some((0, 2)), alloc::vec![(0, 2)], 22, 1));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo per paste-insert");
+    }
+
+    #[test]
+    fn striapasteinsert_paste_over_carves_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        st.seek(12);
+        assert_eq!(st.verb("paste"), Some(Err(EditError::Overlap)), "the plain paste still never overwrites");
+        assert_eq!(st.verb("paste-over"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 2, 10), Clip::new(b, 0, 10, 12), Clip::new(a, 23, 33, 25)]);
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1]);
+        assert_eq!((st.selection, st.playhead, st.undo_depth()), (Some((0, 2)), 22, 1));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0);
+    }
+
+    #[test]
+    fn striapasteinsert_contiguous_set_inserts_contiguously() {
+        let mut st = state();
+        let (a, b) = (SourceId(0), SourceId(1));
+        st.select_many(&[(0, 1), (0, 0)], false);
+        st.verb("copy").unwrap().unwrap();
+        st.seek(25);
+        st.select(0, 2).unwrap();
+        assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips, alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 13, 23, 25), Clip::new(b, 0, 10, 35), Clip::new(a, 23, 33, 45)]);
+        assert_eq!((st.set.clone(), st.playhead, st.undo_depth()), (alloc::vec![(0, 2), (0, 3)], 45, 1));
+    }
+
+    #[test]
+    fn striapasteinsert_refusals_by_name_leave_the_state() {
+        let mut st = state();
+        assert_eq!(st.verb("paste-insert"), Some(Err(EditError::NoClip)), "empty clipboard");
+        assert_eq!(st.verb("paste-over"), Some(Err(EditError::NoClip)));
+        st.select(0, 1).unwrap();
+        st.verb("copy").unwrap().unwrap();
+        let tl0 = st.timeline.clone();
+        st.seek(35);
+        st.select(1, 0).unwrap();
+        assert_eq!(st.verb("paste-insert"), Some(Err(EditError::Kind)));
+        assert_eq!(st.verb("paste-over"), Some(Err(EditError::Kind)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+        assert_eq!(st.verb("paste-under"), None);
+    }
+}
+
+// ---- STRIAGRADEFACE (LEDGER SR899): the grade step words (named tail block) ----
+// `bright-` / `bright+`, `contrast-` / `contrast+`, `sat-` / `sat+` step the selected clip's brightness / contrast /
+// saturation by [`GRADE_STEP`] (1/1000) through SR869's `EditorState::set_grade` (ONE commit per press). Refused by name:
+// nothing selected `EditError::NoClip`; a step past -1000..=1000 `EditError::Grade` (validate; not clamped); an audio
+// clip `EditError::Kind`. The face's buttons fire these words (stria `nle_face::VERBS`).
+
+/// The step of one grade word, in 1/1000.
+pub const GRADE_STEP: i16 = 50;
+
+impl EditorState {
+    /// The grade step words of [`EditorState::verb`]; `None` when `v` is not one.
+    fn grade_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let (field, d) = match v {
+            "bright-" => (0, -GRADE_STEP),
+            "bright+" => (0, GRADE_STEP),
+            "contrast-" => (1, -GRADE_STEP),
+            "contrast+" => (1, GRADE_STEP),
+            "sat-" => (2, -GRADE_STEP),
+            "sat+" => (2, GRADE_STEP),
+            _ => return None,
+        };
+        let Some(c) = self.selected() else { return Some(Err(EditError::NoClip)) };
+        let mut g = c.grade;
+        let f = match field {
+            0 => &mut g.brightness,
+            1 => &mut g.contrast,
+            _ => &mut g.saturation,
+        };
+        *f = f.saturating_add(d);
+        Some(self.grade_step_to(g)) // STRIAGRADENEXT (SR992): a set steps every video member by the same delta (file tail)
+    }
+}
+
+// ---- STRIAGRADENEXT (LEDGER SR992): the grade over the selection set (named tail block) ----
+// NLE-GRADE-SET: with more than one clip selected (NLE2c's `set`), `color b c s` grades every VIDEO member to that grade
+// and a step word moves every video member by the primary's step (the same delta, relative), each through SR869's
+// `Timeline::set_grade` on one clone and ONE `commit` (one undo step). Audio members are skipped (none left:
+// `EditError::Kind`); a member stepped past -1000..=1000 refuses the whole edit (`EditError::Grade`, not clamped); nothing
+// changed commits nothing. A set of one keeps SR869 / SR899's primary road unchanged.
+impl EditorState {
+    /// Every video member of the set graded `f(its grade)`, ONE commit (see the block head).
+    fn grade_set(&mut self, f: impl Fn(crate::Grade) -> crate::Grade) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = &self.timeline;
+        let picks: Vec<(usize, usize, crate::Grade)> = self
+            .set
+            .iter()
+            .filter(|&&(t, i)| tl.tracks.get(t).is_some_and(|tr| tr.kind == crate::Kind::Video && i < tr.clips.len()))
+            .map(|&(t, i)| (t, i, f(tl.tracks[t].clips[i].grade)))
+            .collect();
+        if picks.is_empty() {
+            return Err(EditError::Kind);
+        }
+        if picks.iter().all(|&(t, i, g)| tl.tracks[t].clips[i].grade == g) {
+            return Ok(());
+        }
+        let mut next = self.timeline.clone();
+        for &(t, i, g) in &picks {
+            next = next.set_grade(t, i, g)?;
+        }
+        self.commit(next);
+        Ok(())
+    }
+    /// A step word's grade `g` (the primary's stepped): one clip through `set_grade`, a set through [`grade_shift`].
+    fn grade_step_to(&mut self, g: crate::Grade) -> Result<(), EditError> {
+        if self.set.len() <= 1 {
+            return self.set_grade(g);
+        }
+        let was = self.selected().map_or(g, |c| c.grade);
+        self.grade_set(|o| grade_shift(o, was, g))
+    }
+}
+
+/// `o` moved by `to - was`, field by field (saturating; the range is `validate`'s to refuse).
+fn grade_shift(o: crate::Grade, was: crate::Grade, to: crate::Grade) -> crate::Grade {
+    crate::Grade {
+        brightness: o.brightness.saturating_add(to.brightness.saturating_sub(was.brightness)),
+        contrast: o.contrast.saturating_add(to.contrast.saturating_sub(was.contrast)),
+        saturation: o.saturation.saturating_add(to.saturation.saturating_sub(was.saturation)),
+    }
+}
+
+// ---- STRIAAUTOSAVE (LEDGER SR883): a whole timeline restored through the one commit (named tail block) ----
+// The host face's `recover` word applies the document's autosave (`<stem>.autosave.edl`, parsed by `edl::parse`) as ONE
+// edit: the current timeline goes on the undo stack, so `undo` returns to the document as opened.
+
+impl EditorState {
+    /// Replace the timeline with `tl` through [`EditorState::commit`] (one undo step); false, and nothing pushed, when
+    /// `tl` is the current timeline.
+    pub fn restore(&mut self, tl: Timeline) -> bool {
+        if tl == self.timeline {
+            return false;
+        }
+        self.commit(tl);
+        true
+    }
+}
+
+// ---- STRIAUNDOHISTORY (LEDGER SR876): op names on the undo entries and the history line (named tail block) ----
+// The undo stack holds whole-timeline snapshots and no op name; [`UndoNames`] is its parallel stack of words, moved at the
+// stack's three mutation sites (`commit` pushes, `undo` / `redo` move the top entry across), so it stays in lockstep through
+// the UNDO_MAX cap and through every commit road. The word is known in ONE place, a verb call: the public
+// [`EditorState::verb`] arms it, runs the dispatch (`verb_unnamed`), disarms; `commit` takes the armed word (a second
+// commit in one call is unnamed). The OUTERMOST armed word wins (a face word that calls this dispatch keeps its own word).
+// A commit outside any verb (a drag's `Drag::finish`, a direct method call) is an unnamed step. Bounded: at most UNDO_MAX
+// entries across both stacks, each word clipped to [`WORD_MAX`] bytes on a char boundary.
+
+/// How many entries the history line lists (newest first).
+pub const HISTORY_N: usize = 10;
+/// The longest word kept on an undo entry (bytes; clipped on a char boundary).
+pub const WORD_MAX: usize = 32; // STRIAHISTORYNAMES (SR9106): a counted word with its amount reads whole (`drag move -1000 (3 clips)`)
+
+/// The words of the undo and redo entries (`None`: an unnamed step), and the word armed by the running verb call.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UndoNames {
+    undo: Vec<Option<alloc::string::String>>,
+    redo: Vec<Option<alloc::string::String>>,
+    word: Option<alloc::string::String>,
+}
+
+impl UndoNames {
+    /// `commit` pushed a snapshot: the armed word (taken) names it; the same cap; the redo words go with the redo stack.
+    fn pushed(&mut self) {
+        let w = self.word.take();
+        self.undo.push(w);
+        if self.undo.len() > UNDO_MAX {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+    /// `undo` moved the top snapshot to the redo stack.
+    fn undone(&mut self) {
+        let w = self.undo.pop().flatten();
+        self.redo.push(w);
+    }
+    /// `redo` moved the top snapshot back to the undo stack.
+    fn redone(&mut self) {
+        let w = self.redo.pop().flatten();
+        self.undo.push(w);
+    }
+}
+
+/// `v` clipped to [`WORD_MAX`] bytes on a char boundary.
+fn clip_word(v: &str) -> alloc::string::String {
+    let mut n = v.len().min(WORD_MAX);
+    while !v.is_char_boundary(n) {
+        n -= 1;
+    }
+    alloc::string::String::from(&v[..n])
+}
+
+impl EditorState {
+    /// THE verb dispatch both faces call (see `verb_unnamed`), with `v` armed as the name of any undo step it commits.
+    pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let armed = self.arm_word(v);
+        let r = self.verb_unnamed(v);
+        self.disarm_word(armed);
+        r
+    }
+    /// Arm `v` as the next commit's name; false (nothing armed) when a word is already armed (the outer word wins).
+    pub fn arm_word(&mut self, v: &str) -> bool {
+        if self.hist.word.is_some() {
+            return false;
+        }
+        let Some(w) = self.entry_word(v) else { return false }; self.hist.word = Some(clip_word(&self.counted_word(&w))); // STRIAHISTORYRIPPLE (SR9072): a set edit's word carries its clip count (file tail); STRIAHISTORYNAMES (SR9106): the word names what it commits, a bare cycle arms nothing (file tail)
+        true
+    }
+    /// Drop the armed word when this caller armed it ([`EditorState::arm_word`]'s result).
+    pub fn disarm_word(&mut self, armed: bool) {
+        if armed {
+            self.hist.word = None;
+        }
+    }
+    /// The top `n` undo entries, newest first: `(stack position, oldest kept = 1; its word, None when unnamed)`.
+    pub fn history(&self, n: usize) -> Vec<(usize, Option<&str>)> {
+        let depth = self.undo.len();
+        let names = &self.hist.undo;
+        (0..n.min(depth))
+            .map(|k| (depth - k, names.len().checked_sub(k + 1).and_then(|j| names[j].as_deref())))
+            .collect()
+    }
+    /// The message line: `history: 3 split | 2 (unnamed) | 1 mark in` (the top `n`, newest first), or
+    /// `history: nothing to undo`.
+    pub fn history_line(&self, n: usize) -> alloc::string::String {
+        let h = self.history(n);
+        if h.is_empty() {
+            return alloc::string::String::from("history: nothing to undo");
+        }
+        let items: Vec<alloc::string::String> = h.iter().map(|&(i, w)| alloc::format!("{i} {}", w.unwrap_or("(unnamed)"))).collect();
+        alloc::format!("history: {}", items.join(" | "))
+    }
+}
+
+// ---- STRIAFREEZEFRAME (LEDGER SR880): `freeze` holds the playhead's frame for FREEZE_SECS as ONE commit (named tail block) ----
+impl EditorState {
+    /// Hold the frame the preview shows at the playhead for `ticks` ticks through `Timeline::freeze` (a rated one-tick clip
+    /// laid by `place` Insert; STRIAFREEZELEN (SR916): `all` lays it through `Timeline::freeze_all`, every other track
+    /// rippled by the same length): ONE commit, so undo restores the whole pre-op timeline; the hold is selected. The op's
+    /// refusals (`Empty`, `NoClip`, `Rate`, `Hold`, `Transition`, ...) leave the state.
+    pub fn freeze(&mut self, ticks: i64, all: bool) -> Result<(), EditError> {
+        let ph = self.playhead;
+        let (tl, track) = if all { self.timeline.freeze_all(ph, ticks)? } else { self.timeline.freeze(ph, ticks)? };
+        self.commit(tl);
+        let _ = self.select_at(track, ph);
+        Ok(())
+    }
+    /// STRIAFREEZEFRAME: the `freeze` word (`None` for any other word); STRIAFREEZELEN (SR916): and `freeze-all`, each with an
+    /// optional length ([`freeze_words`]).
+    fn freeze_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        freeze_words(v, self.timeline.fps()).map(|w| w.and_then(|(n, all)| self.freeze(n, all)))
+    }
+}
+
+// ---- STRIAPANFACE (LEDGER SR897): the face's pan words — centre and a step of 1/8 on the eighth grid (named tail block) ----
+// `pan` centres the selected clip; `pan-` / `pan+` step it one eighth of the swing left / right on the grid
+// `round(k * 127 / 8)`, k in -8..=8 (0, 16, 32, 48, 64, 79, 95, 111, 127: the values `pan 0.125` ... `pan 1` give). An
+// off-grid pan steps from its nearest grid point. At a hard end the step repeats the value (Ok, no commit). All ride
+// SR861's `set_selected_pan` and its ONE `commit`; with nothing selected it refuses `EditError::NoClip`.
+impl EditorState {
+    /// The pan the word `v` sets (`pan`, `pan-`, `pan+`); `None` for any other word.
+    fn pan_step(&self, v: &str) -> Option<i8> {
+        let d: i32 = match v {
+            "pan" => return Some(0),
+            "pan-" => -1,
+            "pan+" => 1,
+            _ => return None,
+        };
+        let cur = self.selected().map_or(0, |c| c.pan_at(self.playhead)) as i32; // STRIAPANAUTOWRITE (SR9084): step from the pan shown at the playhead
+        let m = cur * 8;
+        let k = ((m + m.signum() * 63) / 127 + d).clamp(-8, 8);
+        let n = k * 127;
+        Some(((n + n.signum() * 4) / 8) as i8)
+    }
+}
+
+// ---- STRIACROPFACE (LEDGER SR900): the crop words and the crop over the whole selection set (named tail block) ----
+// SR867's crop reaches the face: bare `crop` clears it, `crop-l+` / `crop-l-` (and `t`, `r`, `b`) step one side by
+// [`CROP_STEP`] (1/1000 of the frame; a minus stops at 0). Every crop word, and `crop <l> <t> <r> <b>` on a set of more than
+// one clip (through [`EditorState::set_crop`]), acts on the whole selection SET by [`EditorState::crop_set`], the shape of
+// SR853's `gain_set`: `Timeline::set_crop` (its own refusals) folded over every VIDEO clip of `set` into ONE `commit`; the
+// set's audio clips are skipped (a crop has no audio meaning), a set with no video clip is `EditError::Kind`, any clip
+// refused refuses the whole edit and leaves the state, and an edit changing no clip commits nothing.
+/// STRIACROPFACE (SR900): one press of a `crop-<side>±` word, 1/1000 of the frame.
+pub const CROP_STEP: u16 = 10;
+
+impl EditorState {
+    /// Every selected video clip's crop set to `crop(its own crop)` (ONE commit; refused whole; no change commits nothing;
+    /// audio clips of the set skipped; no video clip in the set `EditError::Kind`).
+    pub fn crop_set(&mut self, crop: impl Fn(crate::Crop) -> crate::Crop) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let mut tl = self.timeline.clone();
+        let (mut video, mut changed) = (false, false);
+        for &(t, i) in &self.set {
+            if tl.tracks.get(t).ok_or(EditError::NoTrack)?.kind != crate::Kind::Video {
+                continue;
+            }
+            video = true;
+            let c = tl.tracks[t].clips.get(i).copied().ok_or(EditError::NoClip)?;
+            let k = crop(c.crop);
+            if k != c.crop {
+                tl = tl.set_crop(t, i, k)?;
+                changed = true;
+            }
+        }
+        if !video {
+            return Err(EditError::Kind);
+        }
+        if changed {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// The face's crop words of [`EditorState::verb`] (bare `crop`, `crop-[ltrb][+-]`); `None` when `v` is none of them.
+    fn crop_face_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if v == "crop" {
+            return Some(self.crop_set(|_| crate::Crop::NONE));
+        }
+        let (side, plus) = match v.strip_prefix("crop-")?.as_bytes() {
+            [s @ (b'l' | b't' | b'r' | b'b'), g @ (b'+' | b'-')] => (*s, *g == b'+'),
+            _ => return None,
+        };
+        Some(self.crop_set(|c| crop_step(c, side, plus)))
+    }
+}
+
+/// STRIACROPFACE: `c` with side `side` (`b'l'`, `b't'`, `b'r'`, `b'b'`) one [`CROP_STEP`] wider (`plus`) or narrower (stops
+/// at 0); a step keeping no picture is refused by `Timeline::set_crop`.
+fn crop_step(c: crate::Crop, side: u8, plus: bool) -> crate::Crop {
+    let f = |x: u16| if plus { x.saturating_add(CROP_STEP) } else { x.saturating_sub(CROP_STEP) };
+    let mut c = c;
+    match side {
+        b'l' => c.l = f(c.l),
+        b't' => c.t = f(c.t),
+        b'r' => c.r = f(c.r),
+        _ => c.b = f(c.b),
+    }
+    c
+}
+
+#[cfg(test)]
+mod striacropface_tests {
+    use super::*;
+    use crate::{Crop, Kind};
+
+    /// V1: A 0..10 at 0, B 0..10 at 10, C 0..10 at 20; A1: A 0..20 at 0. The set: V1's A (primary), V1's C and A1's clip.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 10, 20, 20)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.select_add(0, 2).unwrap();
+        st.select_add(1, 0).unwrap();
+        st
+    }
+    fn crops(st: &EditorState) -> [Crop; 3] {
+        let c = |i: usize| st.timeline.tracks[0].clips[i].crop;
+        [c(0), c(1), c(2)]
+    }
+
+    #[test]
+    fn striacropface_steps_and_clear_over_the_set_one_commit() {
+        let mut st = state();
+        let l = Crop { l: CROP_STEP, t: 0, r: 0, b: 0 };
+        assert_eq!(st.verb("crop-l+"), Some(Ok(())));
+        assert_eq!(crops(&st), [l, Crop::NONE, l], "every selected video clip; the unselected B stays");
+        assert_eq!(st.timeline.tracks[1].clips[0].crop, Crop::NONE, "the audio clip skipped");
+        assert_eq!(st.undo_depth(), 1, "ONE commit for the whole set");
+        assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), alloc::vec![(0, 0), (0, 2), (1, 0)]));
+        assert_eq!(st.verb("crop-l-"), Some(Ok(())));
+        assert_eq!(st.verb("crop-l-"), Some(Ok(())));
+        assert_eq!((crops(&st)[0], st.undo_depth()), (Crop::NONE, 2), "a minus stops at 0 and commits nothing more");
+        assert_eq!(st.verb("crop-b+"), Some(Ok(())));
+        assert_eq!(crops(&st)[2], Crop { l: 0, t: 0, r: 0, b: CROP_STEP });
+        assert_eq!(st.verb("crop"), Some(Ok(())));
+        assert_eq!((crops(&st), st.undo_depth()), ([Crop::NONE; 3], 4));
+        assert_eq!(st.verb("crop"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 4, "already clear: no step");
+        assert!(st.undo());
+        assert_eq!(crops(&st)[0], Crop { l: 0, t: 0, r: 0, b: CROP_STEP });
+        assert_eq!(st.verb("crop-x+"), None);
+        assert_eq!(st.verb("crop-l"), None);
+        st.deselect();
+        assert_eq!(st.verb("crop"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("crop-t+"), Some(Err(EditError::NoClip)));
+    }
+
+    #[test]
+    fn striacropface_set_crop_refusals_refuse_the_whole_set() {
+        let mut st = state();
+        assert_eq!(st.verb("crop 250 0 250 0"), Some(Ok(())));
+        let c = Crop { l: 250, t: 0, r: 250, b: 0 };
+        assert_eq!((crops(&st), st.undo_depth()), ([c, Crop::NONE, c], 1), "`crop l t r b` over the set");
+        assert_eq!(st.verb("crop 600 0 400 0"), Some(Err(EditError::Crop)));
+        let before = st.timeline.clone();
+        st.timeline = st.timeline.set_crop(0, 2, Crop { l: 250, t: 0, r: 745, b: 0 }).unwrap();
+        let before2 = st.timeline.clone();
+        assert_eq!(st.verb("crop-r+"), Some(Err(EditError::Crop)), "C would keep no picture");
+        assert_eq!(st.timeline, before2, "refused whole: A did not step either");
+        st.timeline = before;
+        st.select(1, 0).unwrap();
+        assert_eq!(st.verb("crop"), Some(Err(EditError::Kind)), "an audio-only set");
+        assert_eq!(st.undo_depth(), 1);
+    }
+}
+
+// ---- STRIAPOSITIONSCALE (LEDGER SR879): the selected clip's position / scale through the one commit (named tail block) ----
+// `pip` (the bottom-right quarter, [`crate::Xform::PIP`]), `pip off` (the whole frame), `pip <x> <y>` (the top-left, the
+// scale kept) and `scale <s>` (the scale, the top-left kept), each in 1/1000 of the frame, ride THE verb dispatch
+// ([`EditorState::verb`]), so the host face, `stria-view --do pip:x:y` / `scale:s` and the kernel Player's keys reach
+// them. ONE `commit` of `Timeline::set_xform` (undo-able); the same placement again commits nothing. Refused: no clip
+// selected `EditError::NoClip`; an audio clip `EditError::Kind`; a malformed word or a rect off the frame `EditError::Xform`.
+impl EditorState {
+    /// The selected clip placed by `xf` (one commit; the same placement again commits nothing).
+    pub fn set_xform(&mut self, xf: crate::Xform) -> Result<(), EditError> {
+        if let Some(r) = self.xkey_set(xf) { return r; } let (track, idx) = self.selection.ok_or(EditError::NoClip)?; // STRIAXFORMKEYS (SR9049): a keyed clip's placement word edits the point at the playhead (file tail)
+        let tl = self.timeline.set_xform(track, idx, xf)?;
+        if tl == self.timeline {
+            return Ok(());
+        }
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `pip` / `scale` words of [`EditorState::verb`]; `None` when `v` is neither.
+    fn xform_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if let Some(r) = self.xform_preset_verb(v) { return Some(r); } let w: Vec<&str> = v.split_ascii_whitespace().collect(); // STRIAXFORMPRESETS (SR938): `pip tl|tr|bl|br`, `scale-` / `scale+` (file tail)
+        let (Some(&word), args) = (w.first(), w.get(1..).unwrap_or(&[])) else { return None };
+        if word != "pip" && word != "scale" {
+            return None;
+        }
+        let Some(cur) = self.selected().map(|c| c.xform_at(self.playhead)) else { return Some(Err(EditError::NoClip)) };
+        let n: Vec<Option<u16>> = args.iter().map(|x| x.parse().ok()).collect();
+        let xf = match (word, args, n.as_slice()) {
+            ("pip", [], _) => crate::Xform::PIP,
+            ("pip", ["off"], _) => crate::Xform::NONE,
+            ("pip", _, [Some(x), Some(y)]) => crate::Xform { x: *x, y: *y, ..cur },
+            ("scale", _, [Some(s)]) => crate::Xform { s: *s, ..cur },
+            _ => return Some(Err(EditError::Xform)),
+        };
+        Some(self.set_xform(xf))
+    }
+}
+
+// ---- STRIAFADESET (LEDGER SR906): fades over the whole selection (named tail block) ----
+// SR838's `fade-in` / `fade-out` words act on every clip of NLE2c's `set`, in the shape of SR853's `gain_set`:
+// [`EditorState::fades_set`] folds the existing per-clip `Timeline::set_fades` (its own `validate`) over the set and lands
+// ONE `commit`; any clip refused (`EditError::Fade`) refuses the whole edit. The bare forms are playhead-relative PER CLIP:
+// a clip the playhead is on (`at <= playhead <= end`) fades to it, a clip the playhead is not on is SKIPPED, and a word
+// with the playhead on NO clip of the set is refused `EditError::Fade` (so a one-clip set behaves as SR838's did).
+impl EditorState {
+    /// Every selected clip's fades set to `fades(the clip)` (`None` skips that clip). ONE commit; refused whole; no clip
+    /// taken refuses `EditError::Fade`; no change commits nothing.
+    pub fn fades_set(&mut self, fades: impl Fn(Clip) -> Option<(i64, i64)>) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let mut tl = self.timeline.clone();
+        let (mut any, mut changed) = (false, false);
+        for &(t, i) in &self.set {
+            let c = tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).copied().ok_or(EditError::NoClip)?;
+            let Some((fi, fo)) = fades(c) else { continue };
+            any = true;
+            if (fi, fo) != (c.fade_in, c.fade_out) {
+                tl = tl.set_fades(t, i, fi, fo)?;
+                changed = true;
+            }
+        }
+        if !any {
+            return Err(EditError::Fade);
+        }
+        if changed {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striafadeset_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1: A 0..10 at 0, B 0..10 at 10; A1: A 0..20 at 0. The set: V1's B (primary, 10 ticks at 10) and A1's clip (20 at 0).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st.select_add(0, 1).unwrap();
+        st
+    }
+    fn fades(st: &EditorState) -> [(i64, i64); 3] {
+        let f = |t: usize, i: usize| (st.timeline.tracks[t].clips[i].fade_in, st.timeline.tracks[t].clips[i].fade_out);
+        [f(0, 0), f(0, 1), f(1, 0)]
+    }
+
+    #[test]
+    fn striafadeset_numeric_fades_every_clip_of_the_set_one_commit() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("fade-in 4"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (4, 0), (4, 0)], "both selected clips; the unselected clip stays");
+        assert_eq!(st.undo_depth(), 1, "ONE commit for the whole set");
+        assert_eq!(st.verb("fade-out 3"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (4, 3), (4, 3)], "each keeps its own fade-in");
+        assert_eq!(st.undo_depth(), 2);
+        assert_eq!(st.verb("fade-out 3"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 2, "the same fades commit nothing");
+        assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), alloc::vec![(0, 1), (1, 0)]));
+        assert_eq!(edl::parse(&edl::write(&st.timeline, "T").unwrap(), 25).unwrap(), st.timeline, "the EDL carries every fade");
+        assert!(st.undo() && st.undo());
+        assert_eq!(st.timeline, tl0, "one undo per word");
+    }
+
+    #[test]
+    fn striafadeset_numeric_fade_refused_whole() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("fade-in 15"), Some(Err(EditError::Fade)), "longer than B (10 ticks), not than A1's clip (20)");
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "nothing of the set changed");
+    }
+
+    #[test]
+    fn striafadeset_bare_fade_skips_clips_off_the_playhead() {
+        let mut st = state();
+        st.seek(15); // on B [10,20] and on A1's clip [0,20]
+        assert_eq!(st.verb("fade-in"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (5, 0), (15, 0)], "each clip fades to the playhead from its own start");
+        assert_eq!(st.undo_depth(), 1);
+        st.seek(5); // on A1's clip only: B is skipped
+        assert_eq!(st.verb("fade-out"), Some(Err(EditError::Fade)), "A1's clip would be 15 + 15 > 20: refused whole");
+        assert_eq!((fades(&st), st.undo_depth()), ([(0, 0), (5, 0), (15, 0)], 1));
+        assert_eq!(st.verb("fade-in 0"), Some(Ok(())));
+        assert_eq!(st.verb("fade-out"), Some(Ok(())));
+        assert_eq!(fades(&st), [(0, 0), (0, 0), (0, 15)], "B, off the playhead, skipped");
+        assert_eq!(st.undo_depth(), 3);
+        st.select(0, 0).unwrap(); // the set is V1's A [0,10] alone
+        st.seek(15); // on no clip of the set
+        assert_eq!(st.verb("fade-in"), Some(Err(EditError::Fade)), "a one-clip set off the playhead: refused, as SR838's");
+        assert_eq!(st.undo_depth(), 3, "refused: no commit");
+        st.deselect();
+        assert_eq!(st.verb("fade-in"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.fades_set(|k| Some((k.fade_in, k.fade_out))), Err(EditError::NoClip));
+    }
+}
+
+// ---- STRIAMARKERJUMP (LEDGER SR894): marker- / marker+ / cut- / cut+ jump the playhead (named tail block) ----
+// View words (no commit: no undo step, the document is not dirtied): `marker-` / `marker+` move the playhead to the
+// previous / next named marker (`Timeline.markers`, already sorted), `cut-` / `cut+` to the previous / next clip edge on any
+// track (`view::snap_targets`, THE clip-edge walk, called unchanged). The move is `seek` (THE clamped playhead road); a
+// target past `timeline.end()` is skipped; with nowhere to go the playhead stays (like `next` at the end).
+
+/// STRIAMARKERJUMP (SR894): what a jump word steps to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Jump {
+    /// The named markers.
+    Marker,
+    /// Every clip's `at` and `end` on any track.
+    Cut,
+}
+
+/// STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` (trimmed) as `(what, forward)`; `None` for any other word.
+pub fn jump_word(v: &str) -> Option<(Jump, bool)> {
+    match v.trim() {
+        "marker-" => Some((Jump::Marker, false)),
+        "marker+" => Some((Jump::Marker, true)),
+        "cut-" => Some((Jump::Cut, false)),
+        "cut+" => Some((Jump::Cut, true)),
+        _ => None,
+    }
+}
+
+impl EditorState {
+    /// The ticks a `j` jump may land on, sorted ascending: the markers' ticks, or the clip edges of
+    /// [`crate::view::snap_targets`] (no exclusion, no playhead).
+    pub fn jump_targets(&self, j: Jump) -> Vec<i64> {
+        match j {
+            Jump::Cut => crate::view::snap_targets(self, &[], false),
+            Jump::Marker => self.marker_jump_targets(), // STRIAMARKERRANGES (SR9052): a range end is a target too (file tail)
+        }
+    }
+    /// The playhead to the first target after it (`forward`, at most `timeline.end()`) or the last target before it,
+    /// through `seek`. False when there is none (the playhead stays).
+    pub fn jump(&mut self, j: Jump, forward: bool) -> bool {
+        let (ph, end) = (self.playhead, self.timeline.end().max(0));
+        let t = self.jump_targets(j);
+        let to = if forward { t.iter().copied().find(|&x| x > ph && x <= end) } else { t.iter().rev().copied().find(|&x| x < ph) };
+        match to {
+            Some(x) => {
+                self.seek(x);
+                true
+            }
+            None => false,
+        }
+    }
+    /// The jump words of [`EditorState::verb`] (always `Ok`: a view word); `None` for any other word.
+    fn jump_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let (j, forward) = jump_word(v)?;
+        self.jump(j, forward);
+        Some(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerjump_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// stria::nle_face's `synth_fixture` cut list on two tracks: edges 0, 10, 20, 25, 35.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striamarkerjump_cut_steps_every_clip_edge_and_stops_at_the_ends() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.jump_targets(Jump::Cut), alloc::vec![0, 10, 20, 25, 35]);
+        for want in [10, 20, 25, 35, 35] {
+            assert_eq!(st.verb("cut+"), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        for want in [25, 20, 10, 0, 0] {
+            assert_eq!(st.verb("cut-"), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        st.seek(12);
+        assert_eq!(st.verb("cut-"), Some(Ok(())));
+        assert_eq!(st.playhead, 10);
+        assert_eq!(st.timeline, tl0);
+        assert!(!st.undo(), "a jump is not an undo step");
+    }
+
+    #[test]
+    fn striamarkerjump_marker_steps_the_markers_and_skips_past_the_end() {
+        let mut st = state();
+        assert!(!st.jump(Jump::Marker, true), "no markers: nowhere to go");
+        assert_eq!(st.playhead, 0);
+        st.timeline = st.timeline.mark(5, "A").unwrap().mark(30, "B").unwrap().mark(99, "C").unwrap();
+        let tl0 = st.timeline.clone();
+        for want in [5, 30, 30] {
+            assert_eq!(st.verb("marker+"), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        assert_eq!(st.verb("marker-"), Some(Ok(())));
+        assert_eq!(st.playhead, 5);
+        assert!(!st.jump(Jump::Marker, false));
+        assert_eq!(st.playhead, 5);
+        assert_eq!(st.timeline, tl0);
+        assert!(!st.undo(), "a jump is not an undo step");
+    }
+
+    #[test]
+    fn striamarkerjump_words() {
+        assert_eq!(jump_word(" cut+ "), Some((Jump::Cut, true)));
+        assert_eq!(jump_word("marker-"), Some((Jump::Marker, false)));
+        for v in ["marker", "cut", "mark -", "markers+", "cut +"] {
+            assert_eq!(jump_word(v), None, "{v}");
+        }
+        assert_eq!(marker_word("marker+"), None, "SR835's mark road never takes a jump word");
+    }
+}
+
+// ---- STRIAINSERTMARKS (LEDGER SR905): three-point editing into the marked record range; the malformed insert shapes refused by name (named tail block) ----
+// `insert-marked` / `overwrite-marked` lay the SELECTED clip's source into the timeline's in / out marks (the export
+// range, `Timeline::marks`): the record range's length wins, the source range is taken from the selected clip's in point
+// for that length, laid on its track at the in mark through SR852's `place_at_playhead` (`Timeline::place`, the ONE
+// `commit`). Refused by name: a mark unset `EditError::NoMarks`, nothing selected `EditError::NoClip`, a source shorter
+// than the range `EditError::OutOfSource` (`Timeline::validate`); a refusal leaves the state (playhead included)
+// unchanged. The marks are kept. Any other shape after `insert` / `overwrite` (or words after a marked word) is
+// `EditError::InsertForm`, so the face names it instead of reading an unknown word.
+impl EditorState {
+    /// The selected clip's source from its in point, for the marked length, laid at the in mark on its track (`mode`).
+    pub fn place_marked(&mut self, mode: crate::Mode) -> Result<(), EditError> {
+        let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
+        let (track, _) = self.selection.ok_or(EditError::NoClip)?; let track = self.aim(track)?; // STRIAINSERTMARKSKEYSNEXT (SR985): the target track when set (file tail)
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let ph = core::mem::replace(&mut self.playhead, a);
+        let r = self.place_at_playhead(track, c.src, c.src_in, c.src_in.saturating_add(b - a), mode);
+        if r.is_err() {
+            self.playhead = ph;
+        }
+        r
+    }
+    /// The marked words, and the refusal of a malformed `insert` / `overwrite` shape; `None` for any other word.
+    fn marked_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let mode = match w.next()? {
+            "insert-marked" => crate::Mode::Insert,
+            "overwrite-marked" => crate::Mode::Overwrite,
+            "insert-marked-all" => crate::Mode::InsertAll, // STRIAINSERTMARKSKEYSNEXT (SR985): into the marks, every track rippled
+            "insert" | "overwrite" | "insert-all" => return Some(Err(EditError::InsertForm)),
+            _ => return None,
+        };
+        Some(if w.next().is_none() { self.place_marked(mode) } else { Err(EditError::InsertForm) })
+    }
+}
+
+#[cfg(test)]
+mod striainsertmarks_tests {
+    use alloc::string::ToString;
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// SR852's cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and A1, with the export marks `m`.
+    fn state(m: (Option<i64>, Option<i64>)) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl.set_marks(m).unwrap())
+    }
+
+    #[test]
+    fn striainsertmarks_insert_fills_the_marked_range_from_the_clip_in() {
+        let mut st = state((Some(5), Some(9)));
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(30);
+        assert_eq!(st.verb("insert-marked"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 4, 5), Mode::Insert).unwrap(), "B 0..4 at the in mark");
+        assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "insert ripples only the target track");
+        assert_eq!(st.selected(), Some(Clip::new(SourceId(1), 0, 4, 5)));
+        assert_eq!((st.playhead, st.undo_depth(), st.timeline.marks), (9, 1, (Some(5), Some(9))), "playhead at the out mark, marks kept");
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "ONE undo restores");
+    }
+
+    #[test]
+    fn striainsertmarks_overwrite_fills_the_marked_range_and_keeps_the_end() {
+        let mut st = state((Some(12), Some(20)));
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("overwrite-marked"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(0), 13, 21, 12), Mode::Overwrite).unwrap());
+        assert_eq!(st.timeline.end(), tl0.end());
+        assert_eq!((st.selected(), st.playhead), (Some(Clip::new(SourceId(0), 13, 21, 12)), 20));
+    }
+
+    #[test]
+    fn striainsertmarks_refusals_by_name_leave_the_state() {
+        let mut st = state((Some(0), Some(30)));
+        let tl0 = st.timeline.clone();
+        st.select(0, 2).unwrap();
+        st.seek(7);
+        assert_eq!(st.verb("insert-marked"), Some(Err(EditError::OutOfSource)), "A from 23 for 30 runs past 50");
+        assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl0, 7, 0));
+        for m in [(None, None), (Some(5), None), (None, Some(9))] {
+            let mut s = state(m);
+            s.select(0, 1).unwrap();
+            assert_eq!(s.verb("insert-marked"), Some(Err(EditError::NoMarks)), "{m:?}");
+            assert_eq!(s.verb("overwrite-marked"), Some(Err(EditError::NoMarks)), "{m:?}");
+        }
+        let mut s = state((Some(5), Some(9)));
+        assert_eq!(s.verb("insert-marked"), Some(Err(EditError::NoClip)));
+        s.select(0, 1).unwrap();
+        for v in ["insert A", "insert A 1", "insert A 1 x", "insert A 1 2 3", "overwrite A 00:00:00:25 30", "insert-marked now", "overwrite-marked 1"] {
+            assert_eq!(s.verb(v), Some(Err(EditError::InsertForm)), "{v}");
+        }
+        for v in ["inserts", "insert-mark", "marked"] {
+            assert_eq!(s.verb(v), None, "{v}: not this verb");
+        }
+        assert_eq!(s.undo_depth(), 0);
+        assert_eq!(EditError::NoMarks.to_string(), "no in / out marks set");
+    }
+}
+
+// ---- STRIAXFADECURVE (LEDGER SR904): the crossfade curve words and the audio refusal text (named tail block) ----
+// SR860's `xfade` put only the equal-power curve and its refusals read `EditError`'s video-transition text. `xfade
+// linear|equal` and `xfade <n> linear|equal` ride the same `toggle_audio_xfade` (its `curve` parameter): a curve word
+// puts that curve, keeping an existing record's length (else the parent's default length), and never takes one off.
+// `xfade_refusal` words an `xfade` refusal from the UNCHANGED state (a refusal commits nothing); the host face's one
+// error line reads it first, no new `EditError` variant.
+impl EditorState {
+    /// `xfade [<n>] <curve>`: `n` the optional tick count word, `c` the curve word, `extra` a third word (refused).
+    fn xfade_curve_word(&mut self, n: Option<&str>, c: &str, extra: Option<&str>) -> Result<(), EditError> {
+        if extra.is_some() {
+            return Err(EditError::Transition);
+        }
+        let curve = match c {
+            "linear" => crate::Curve::Linear,
+            "equal" => crate::Curve::EqualPower,
+            _ => return Err(EditError::Transition),
+        };
+        let dur = match n {
+            Some(n) => Some(n.parse::<i64>().map_err(|_| EditError::Transition)?),
+            None => None,
+        };
+        self.toggle_audio_xfade(dur, Some(curve))
+    }
+    /// The honest text of a refused `xfade` word `v` (`e` its error), read against the state the refusal left alone;
+    /// `None` when `v` is not an `xfade` word or `e` has no audio wording (the caller shows `e`'s own text).
+    pub fn xfade_refusal(&self, v: &str, e: EditError) -> Option<&'static str> {
+        if v.split_ascii_whitespace().next() != Some("xfade") {
+            return None;
+        }
+        match e {
+            EditError::NoClip if self.selection.is_none() => Some("no clip selected (select the incoming audio clip)"),
+            EditError::Transition => {
+                let (track, ci) = self.selection?;
+                let t = self.timeline.tracks.get(track)?;
+                let i = t.clips.get(ci)?;
+                Some(if t.kind != crate::Kind::Audio {
+                    "the selected clip is not on an audio track"
+                } else if !t.clips.iter().any(|c| c.end() == i.at) {
+                    "no clip ends where the selected clip starts"
+                } else {
+                    "usage: xfade [<ticks>] [linear|equal], ticks at least 1"
+                })
+            }
+            EditError::Handle => Some("the crossfade is longer than the incoming clip or the outgoing clip's handle"),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIATRACKGAINSTEP (LEDGER SR901): `track-gain-` / `track-gain+` step the selected clip's track by one dB (named tail block) ----
+// The step words ride THE verb dispatch: each is SR864's `set_selected_track_gain` of the track's gain one
+// [`GAIN_STEP_CDB`] down / up (SR838's step), so it is ONE commit, NoTrack with nothing selected, and a step past the
+// clip range is refused by `validate`'s `EditError::Gain` with the state kept. An extra word is refused `EditError::Gain`.
+impl EditorState {
+    /// The `track-gain-` / `track-gain+` words of [`EditorState::verb`]; `None` for any other word.
+    fn track_gain_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let up = match w.next()? {
+            "track-gain-" => false,
+            "track-gain+" => true,
+            _ => return None,
+        };
+        let Some(g) = self.selection.and_then(|(t, _)| self.timeline.tracks.get(t)).map(|t| t.gain_cdb) else {
+            return Some(Err(EditError::NoTrack));
+        };
+        if w.next().is_some() {
+            return Some(Err(EditError::Gain));
+        }
+        Some(self.set_selected_track_gain(if up { g.saturating_add(GAIN_STEP_CDB) } else { g.saturating_sub(GAIN_STEP_CDB) }))
+    }
+}
+
+#[cfg(test)]
+mod striatrackgainstep_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// A1: A 0..20 at 0, A2: A 0..20 at 0; the clip on A2 selected.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..2 {
+            let t = tl.add_track(Kind::Audio);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st
+    }
+
+    /// M3: each step moves the selected clip's track one dB in ONE undo step (not the other track, not the clip); undo
+    /// walks them back.
+    #[test]
+    fn striatrackgainstep_steps_one_db_each() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("track-gain-"), Some(Ok(())));
+        assert_eq!(st.verb("track-gain-"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.timeline.tracks[1].clips[0].gain_cdb, st.undo_depth()), (-200, 0, 0, 2));
+        assert_eq!(st.verb("track-gain+"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[1].gain_cdb, st.undo_depth()), (-100, 3));
+        st.undo();
+        st.undo();
+        st.undo();
+        assert_eq!(st.timeline, tl0);
+    }
+
+    /// M3: each refusal by name, the state and the undo depth untouched; a step past the clip range is `Gain`.
+    #[test]
+    fn striatrackgainstep_refusals() {
+        let mut none = state();
+        none.selection = None;
+        let tl0 = none.timeline.clone();
+        assert_eq!(none.verb("track-gain-"), Some(Err(EditError::NoTrack)));
+        assert_eq!(none.verb("track-gain+"), Some(Err(EditError::NoTrack)));
+        let mut st = state();
+        assert_eq!(st.verb("track-gain+ 3"), Some(Err(EditError::Gain)));
+        assert_eq!((&st.timeline, st.undo_depth(), &none.timeline), (&tl0, 0, &tl0));
+        assert_eq!(st.verb("track-gain 24"), Some(Ok(())));
+        let top = st.timeline.clone();
+        assert_eq!(st.verb("track-gain+"), Some(Err(EditError::Gain)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&top, 1));
+        assert_eq!(st.verb("track-gain-x"), None, "not this word");
+    }
+}
+
+// ---- STRIALINKAUTO (LEDGER SR911): the `unlink-all` word (named tail block) ----
+// Every linked clip of the timeline gets group 0 through SR863's `Timeline::set_group`, ONE commit through THE verb
+// dispatch (`link_verb`'s `unlink-all` arm); no linked clip commits nothing; no selection is needed and none moves.
+impl EditorState {
+    /// Unlink every clip in the timeline (one commit; none linked commits nothing).
+    pub fn unlink_all(&mut self) -> Result<(), EditError> {
+        let linked: Vec<(usize, usize)> = self.timeline.tracks.iter().enumerate().flat_map(|(t, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.group != 0).map(move |(i, _)| (t, i))).collect();
+        if linked.is_empty() {
+            return Ok(());
+        }
+        let tl = self.timeline.set_group(&linked, 0)?;
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+// ---- STRIAAUTOSAVECAP (LEDGER SR913): a monotonic count of timeline changes (named tail block) ----
+// `undo_depth()` stops moving at UNDO_MAX (each commit pushes one and drops the oldest), so a reader counting edits by it
+// goes blind there. `commits` moves by one at every `commit`, `undo` and `redo` (the three roads that change the timeline)
+// and never falls back; a reader keeps a mark and takes `commits().wrapping_sub(mark)`.
+
+impl EditorState {
+    /// Timeline changes since this state was built (`commit`, `undo`, `redo`; refused edits count nothing).
+    pub fn commits(&self) -> usize {
+        self.commits
+    }
+}
+
+// ---- STRIATRACKORDERKEYS (LEDGER SR922): the message row's line for a track move (named tail block) ----
+// Read from the state AFTER `track-up` / `track-down` committed: the moved track is the selection's (the selection follows
+// its clip), and the track it passed is its nearest same-kind neighbour the other way (nothing of their kind lies between
+// them, so that is the moved track's old slot). The line names both as they were BEFORE the move: `track-up: V2 above V1`,
+// `track-down: V1 below V2`. A pure read; no state, no undo step.
+impl EditorState {
+    /// STRIATRACKORDERKEYS: `track-up: V2 above V1` / `track-down: V1 below V2` after a move (`None`: nothing selected).
+    pub fn track_move_line(&self, up: bool) -> Option<alloc::string::String> {
+        let (n, _) = self.selection?;
+        let m = self.timeline.track_neighbour(n, !up).ok()?;
+        let (word, rel) = if up { ("track-up", "above") } else { ("track-down", "below") };
+        Some(alloc::format!("{word}: {} {rel} {}", self.timeline.track_name(m)?, self.timeline.track_name(n)?))
+    }
+}
+
+// ---- STRIAFREEZELEN (LEDGER SR916): the `freeze` / `freeze-all` words and their length (named tail block) ----
+/// STRIAFREEZELEN: a `freeze [<len>]` or `freeze-all [<len>]` word read at `fps` (the timeline's `Timeline::fps`) as `(ticks,
+/// all)`; `None`: not this word. No length is `FREEZE_SECS`; `<len>` is read by [`hold_ticks`]. Refused by name: a time base
+/// that is not `1/fps` `Rate`; more words, or a length neither reader reads, `Hold`. A 0-tick length is left to the op (`Empty`).
+pub fn freeze_words(v: &str, fps: Option<u32>) -> Option<Result<(i64, bool), EditError>> {
+    let mut w = v.split_ascii_whitespace();
+    let all = match w.next()? {
+        "freeze" => false,
+        "freeze-all" => true,
+        _ => return None,
+    };
+    let Some(fps) = fps else { return Some(Err(EditError::Rate)) };
+    let len = w.next();
+    if w.next().is_some() {
+        return Some(Err(EditError::Hold));
+    }
+    Some(match len {
+        None => Ok((crate::FREEZE_SECS * fps as i64, all)),
+        Some(s) => hold_ticks(s, fps).map(|n| (n, all)).ok_or(EditError::Hold),
+    })
+}
+
+/// STRIAFREEZELEN: a hold length in ticks at `fps`: with a `:` the EDL's timecode `HH:MM:SS:FF` (`edl::parse_tc`), else decimal
+/// seconds (THE decimal reader `speed_q16` with `per` = 1) rounded half up to a whole tick. `None`: neither reads it.
+pub fn hold_ticks(s: &str, fps: u32) -> Option<i64> {
+    if s.contains(':') {
+        return edl::parse_tc(s, fps, 0).ok();
+    }
+    let q = crate::speed_q16(s, 1)?;
+    Some(((q as i128 * fps as i128 + 0x8000) >> 16) as i64)
+}
+
+// ---- STRIAXFADECURVEBUTTON (LEDGER SR925): the crossfade curve cycle word and the xfade reading (named tail block) ----
+// `xfade-curve` (the face's `C` key and `Curve` button) swaps the curve of the crossfade on the selected clip's head cut
+// (explicit or derived, `crossfade_at` with a clip partner): equal-power -> linear, linear -> equal, at the same length,
+// through SR904's `xfade_curve_word` (ONE commit). No crossfade there: `Transition`, worded by `xfade_curve_refusal`
+// (every other refusal reads SR904's `xfade_refusal` text). `xfade_reading` is what the face's message row shows after
+// any xfade word succeeds: `<ticks> <linear|equal>` of the head cut's explicit record, `off` when it has none.
+impl EditorState {
+    /// The `xfade-curve` word of [`EditorState::verb`]; `None` when `v` is not it.
+    fn xfade_cycle_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if v != "xfade-curve" {
+            return None;
+        }
+        let Some((track, ci)) = self.selection else { return Some(Err(EditError::NoClip)) };
+        Some(match self.timeline.crossfade_at(track, ci) {
+            Some(x) if x.partner == crate::Partner::Clip => {
+                let next = if x.curve == crate::Curve::EqualPower { "linear" } else { "equal" };
+                self.xfade_curve_word(None, next, None)
+            }
+            _ => Err(EditError::Transition),
+        })
+    }
+    /// The honest text of a refused `xfade-curve` (`e` its error), read against the unchanged state: no crossfade on a
+    /// cut that has one to take, else SR904's [`EditorState::xfade_refusal`] text; `None` for any other word.
+    pub fn xfade_curve_refusal(&self, v: &str, e: EditError) -> Option<&'static str> {
+        if v != "xfade-curve" {
+            return None;
+        }
+        if e == EditError::Transition {
+            if let Some((track, ci)) = self.selection {
+                let t = self.timeline.tracks.get(track)?;
+                let i = t.clips.get(ci)?;
+                if t.kind == crate::Kind::Audio && t.clips.iter().any(|c| c.end() == i.at) {
+                    return Some("no crossfade on the selected clip's head cut (xfade puts one)");
+                }
+            }
+        }
+        self.xfade_refusal("xfade", e)
+    }
+    /// After an xfade word `v` (`xfade ...` or `xfade-curve`): the selected clip's head cut's explicit crossfade as
+    /// `<ticks> <linear|equal>`, `off` when it has none; `None` for any other word or no selected clip.
+    pub fn xfade_reading(&self, v: &str) -> Option<alloc::string::String> {
+        if v.split_ascii_whitespace().next() != Some("xfade") && v != "xfade-curve" {
+            return None;
+        }
+        let (track, ci) = self.selection?;
+        let i = self.timeline.tracks.get(track)?.clips.get(ci)?;
+        Some(match self.timeline.audio_xfades.iter().find(|x| x.track == track && x.at == i.at) {
+            Some(x) => alloc::format!("{} {}", x.dur, x.curve.word()), // STRIAXFADEMORE (SR980): the curve's one word (file tail)
+            None => alloc::string::String::from("off"),
+        })
+    }
+}
+
+// ---- STRIALINKAUTOFUZZ (LEDGER SR928): the `link-av` word (named tail block) ----
+// `Timeline::link_av` (exact pairs, then the near pass) over the current timeline as ONE commit through THE verb
+// dispatch (`link_verb`'s `link-av` arm): a document opened from an EDL has no auto-link. Nothing newly linked commits
+// nothing; no selection is needed; a selected clip that just got linked brings its mate into the set (as `select`).
+impl EditorState {
+    /// Link every V1 / A1 pair `Timeline::link_av` finds (one commit; none found commits nothing).
+    pub fn link_av_all(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.link_av();
+        if tl == self.timeline {
+            return Ok(());
+        }
+        self.commit(tl);
+        self.add_mates();
+        Ok(())
+    }
+}
+
+// ---- STRIAGAPSALLTRACKS (LEDGER SR929): `close-gaps all` through the one commit (named tail block) ----
+// Every track's gaps close as ONE commit (one undo step) through `Timeline::close_gaps_all`; no selection is needed, a
+// refusal by any track refuses the whole word and commits nothing, and no gap anywhere commits nothing.
+impl EditorState {
+    /// Close every gap on every track (one commit; no gap commits nothing).
+    pub fn close_gaps_all(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_gaps_all().map_err(|(_, e)| e)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+// ---- STRIAXFORMPRESETS (LEDGER SR938): the placement's corner presets and scale steps through the one commit (named tail block) ----
+// `pip tl|tr|bl|br` ([`crate::Xform::corner`]) and `scale-` / `scale+` ([`crate::Xform::stepped`] by
+// [`crate::Xform::SCALE_STEP`] about the rect's centre) on the selected clip, each ONE commit of SR879's
+// [`EditorState::set_xform`]. Refused: no clip selected `EditError::NoClip`; an audio clip `EditError::Kind`; a step that
+// would take the rect off the frame `EditError::Xform`. Any other word falls through to SR879's `pip` / `scale` arms.
+impl EditorState {
+    /// The preset / step words of [`EditorState::verb`]; `None` when `v` is none of them.
+    fn xform_preset_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if let Some(r) = self.xform_nudge_verb(v) { return Some(r); } let w: Vec<&str> = v.split_ascii_whitespace().collect(); // STRIAXFORMMORE (SR975): `pip left|right|up|down` (file tail)
+        let d = crate::Xform::SCALE_STEP as i32;
+        let xf = match w.as_slice() {
+            ["pip", c] => crate::Xform::corner(c)?,
+            [step @ ("scale-" | "scale+")] => {
+                let Some(cur) = self.selected().map(|c| c.xform_at(self.playhead)) else { return Some(Err(EditError::NoClip)) };
+                match cur.fit_step(if *step == "scale+" { d } else { -d }) { // STRIAXFORMMORE (SR975): a step at an edge clamps (file tail)
+                    Some(xf) => xf,
+                    None => return Some(Err(EditError::Xform)),
+                }
+            }
+            _ => return None,
+        };
+        Some(self.set_xform(xf))
+    }
+}
+
+// ---- STRIATRANSITIONMORE (LEDGER SR956): `dur` reads a timecode count too (named tail block) ----
+// `dur <n>` takes an integer tick count, or an EDL timecode `HH:MM:SS:FF` at the timeline's fps through THE one parser
+// `edl::parse_tc` (drop-frame `;`, malformed fields and FF >= fps refused). A timeline with no integer fps takes ticks only.
+/// The count of the `dur` word: ticks, else a timecode at `fps`; `Err` refuses it (`EditError::Transition` at the caller).
+fn dur_count(s: &str, fps: Option<u32>) -> Result<i64, ()> {
+    if let Ok(n) = s.parse::<i64>() {
+        return Ok(n);
+    }
+    fps.and_then(|f| edl::parse_tc(&dur_tc_full(s), f, 0).ok()).ok_or(())
+}
+
+// ---- STRIATRANSITIONNEXT (LEDGER SR991): `dur` short timecode forms (named tail block) ----
+// `dur SS:FF` and `dur MM:SS:FF` (every field exactly two ASCII digits) are padded with `00:` fields to the four-field
+// form, which THE one parser `edl::parse_tc` then reads with its own limits (SS / MM < 60, FF < fps). Any other text
+// passes through unchanged, so the full `HH:MM:SS:FF` form and the refusals are parse_tc's as before.
+/// `s` padded to `HH:MM:SS:FF` when it is a two- or three-field short form of two-digit fields; else `s` itself.
+fn dur_tc_full(s: &str) -> String {
+    let p: Vec<&str> = s.split(':').collect();
+    if (2..=3).contains(&p.len()) && p.iter().all(|x| x.len() == 2 && x.bytes().all(|b| b.is_ascii_digit())) {
+        return format!("{}{s}", "00:".repeat(4 - p.len()));
+    }
+    s.to_string()
+}
+
+// ---- STRIAOPACITYMORE (LEDGER SR958): each clip of a set stepped from its own opacity (named tail block) ----
+// `opacity-` / `opacity+` step EVERY selected clip from its OWN percent by `d` (clamped to 0..=[`crate::OPAQUE`]), folding
+// SR868's `Timeline::set_opacity` over the set into ONE timeline and ONE commit (nothing commits when no clip moves).
+// Refused by name: no selection `EditError::NoClip`; an audio clip stepped below opaque `EditError::Opacity` (validate).
+impl EditorState {
+    /// STRIAOPACITYMORE: every selected clip at its own opacity + `d` (percent, clamped), one commit.
+    pub fn step_opacity_each(&mut self, d: i16) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let mut tl = self.timeline.clone();
+        for &(track, idx) in &self.set {
+            let own = tl.tracks.get(track).and_then(|t| t.clips.get(idx)).ok_or(EditError::NoClip)?.opacity;
+            let pct = (own as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
+            tl = match key_step(&tl, (track, idx), self.playhead, d) { Some(r) => r?, None => tl.set_opacity(&[(track, idx)], pct)? }; // STRIAOPACITYKEYSFACE (SR9085): a keyed clip writes its point at the playhead (file tail)
+        }
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+// ---- STRIAPANMORE (LEDGER SR959): the pan on the whole selection set (named tail block) ----
+// A set of more than one clip (`EditorState::set`: shift-press, marquee) takes the pan on every clip of it on an AUDIO track,
+// through SR861's `Timeline::set_pan` and ONE `commit` (one undo step; nothing commits when every such clip already holds
+// the pan). A clip on a video track is left alone; a set with no audio clip is refused `EditError::NoClip` (no pan-kind
+// error exists: SR861's single-clip road does not refuse a video clip). SR897's `pan-` / `pan+` step from the primary's
+// pan and the whole set takes that value; `set_selected_pan` stays THE one road every pan word takes.
+impl EditorState {
+    /// Every audio clip of the set panned to `pan_cq8` (one commit); `NoClip` when the set holds no audio clip.
+    fn pan_whole_set(&mut self, pan_cq8: i8) -> Result<(), EditError> {
+        let mut tl = self.timeline.clone();
+        let (mut audio, mut changed) = (false, false);
+        for &(t, i) in &self.set {
+            let tr = self.timeline.tracks.get(t).ok_or(EditError::NoTrack)?;
+            if !matches!(tr.kind, crate::Kind::Audio) {
+                continue;
+            }
+            audio = true;
+            if let Some(k) = self.set_pankey_piece(&tl, t, i, pan_cq8)? { if let Some(n) = k { tl = n; changed = true; } continue; } if tr.clips.get(i).ok_or(EditError::NoClip)?.pan_cq8 != pan_cq8 { // STRIAPANDRAGPT (SR9112): a keyed clip of the set takes the point at the playhead (file tail)
+                tl = tl.set_pan(t, i, pan_cq8)?;
+                changed = true;
+            }
+        }
+        if !audio {
+            return Err(EditError::NoClip);
+        }
+        if changed {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+// ---- STRIAMULTISELECTMORE (LEDGER SR950): set toggle and the set's track move (named tail block) ----
+// `select_remove` is `select_add`'s inverse (view.rs `Drag::release_still` calls it for a shift-press released still on a
+// set member): view-only, no commit; a removed primary hands off to the set's first member (none left: nothing
+// selected). `move_set_track` is `move_set` with a track offset: ONE commit of `Timeline::move_many_track`, the set and
+// its primary re-found on the tracks they landed on.
+impl EditorState {
+    /// Take `(track, idx)` out of the set; `false` (nothing changes) when it is not in it.
+    pub fn select_remove(&mut self, track: usize, idx: usize) -> bool {
+        let Some(k) = self.set.iter().position(|&p| p == (track, idx)) else { return false };
+        self.set.remove(k);
+        if self.selection == Some((track, idx)) {
+            self.selection = self.set.first().copied();
+        }
+        true
+    }
+    /// Move every selected clip by `delta` ticks and `dtrack` tracks (ONE commit; refused whole). `dtrack == 0` is
+    /// [`EditorState::move_set`].
+    pub fn move_set_track(&mut self, dtrack: isize, delta: i64) -> Result<(), EditError> {
+        if dtrack == 0 {
+            return self.move_set(delta);
+        }
+        let primary = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.move_many_track(&self.set, dtrack, delta)?;
+        let to = |st: &EditorState, (t, i): (usize, usize)| (t.wrapping_add_signed(dtrack), st.timeline.tracks[t].clips[i].at + delta);
+        let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| to(self, p)).collect();
+        let p = to(self, primary);
+        self.commit(tl);
+        let picks: Vec<(usize, usize)> = landed.iter().filter_map(|&(t, a)| self.timeline.clip_at(t, a).map(|i| (t, i))).collect();
+        self.select_many(&picks, false);
+        if let Some(i) = self.timeline.clip_at(p.0, p.1) {
+            self.selection = Some((p.0, i));
+        }
+        self.settle();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striamultiselectmore_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1: A 0..10 at 0, B 0..10 at 10; A1: A 0..20 at 0; V2 (track 2) empty. The set: both V1 clips, primary V1's B.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.select_add(0, 1).unwrap();
+        st
+    }
+
+    #[test]
+    fn striamultiselectmore_toggle_removes_member_and_primary_moves() {
+        let mut st = state();
+        assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), alloc::vec![(0, 0), (0, 1)]));
+        assert!(!st.select_remove(1, 0), "a non-member");
+        assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), alloc::vec![(0, 0), (0, 1)]));
+        assert!(st.select_remove(0, 1), "the primary");
+        assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), alloc::vec![(0, 0)]));
+        assert!(st.select_remove(0, 0), "the last member");
+        assert_eq!((st.selection, st.set.len()), (None, 0));
+        assert_eq!(st.undo_depth(), 0, "view-only: no commit");
+    }
+
+    #[test]
+    fn striamultiselectmore_set_moves_down_a_track_one_commit() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.move_set_track(1, 5), Err(EditError::Kind), "A1 is audio");
+        assert_eq!(st.move_set_track(3, 5), Err(EditError::NoTrack));
+        assert_eq!(st.move_set_track(-1, 5), Err(EditError::NoTrack));
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "refused whole");
+        assert_eq!(st.move_set_track(2, 5), Ok(()));
+        assert_eq!(st.timeline, tl0.move_many_track(&[(0, 0), (0, 1)], 2, 5).unwrap());
+        assert!(st.timeline.tracks[0].clips.is_empty());
+        let ats: Vec<i64> = st.timeline.tracks[2].clips.iter().map(|c| c.at).collect();
+        assert_eq!(ats, alloc::vec![5, 15]);
+        assert_eq!((st.selection, st.set.clone()), (Some((2, 1)), alloc::vec![(2, 0), (2, 1)]), "the set and primary follow");
+        assert_eq!(st.undo_depth(), 1, "ONE commit");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0);
+        let mut same = state();
+        let mut plain = state();
+        assert_eq!(same.move_set_track(0, 5), plain.move_set(5));
+        assert_eq!(same, plain, "dtrack 0 is move_set");
+    }
+}
+
+// ---- STRIATRACKSMORE (LEDGER SR955): the track map an undo entry carries, so undo / redo remap the selection (named tail block) ----
+// A track op (`add_track`, `remove_track`; SR877's `move_track` tags `Swap` at the fold) moves track indices, and the
+// selection, the set and the selected transition hold them. The op remaps them before its commit; its undo / redo used to
+// restore only the timeline, and `settle` only bounds-checks, so a held `(track, clip)` then named ANOTHER track's clip.
+// Each undo entry now carries an `Option<TrackMap>` in `track_maps` (`.0` beside `undo`, `.1` beside `redo`), kept in
+// lock-step: `commit` pushes `None` (trimmed with UNDO_MAX, the redo side cleared), the op tags its own entry, undo applies
+// the map's INVERSE through `retrack`, redo the map FORWARD, both before `settle`. A selection on a removed track was dropped
+// at the removal and stays gone after its undo. Every other op's entry is `None`: undo behaves as before.
+
+/// STRIATRACKSMORE: how one edit moved the track indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackMap {
+    /// A track inserted at this index (later ones moved up one).
+    Insert(usize),
+    /// This track removed (later ones moved down one).
+    Remove(usize),
+    /// Two tracks swapped (SR877's `move_track`, tagged at the fold).
+    Swap(usize, usize),
+}
+
+impl TrackMap {
+    /// Where the edit took track `t` (`None`: it went).
+    pub fn fwd(self, t: usize) -> Option<usize> {
+        match self {
+            TrackMap::Insert(s) => Some(if t >= s { t + 1 } else { t }),
+            TrackMap::Remove(r) if t == r => None,
+            TrackMap::Remove(r) => Some(if t > r { t - 1 } else { t }),
+            TrackMap::Swap(a, b) => Some(if t == a { b } else if t == b { a } else { t }),
+        }
+    }
+    /// Where undoing the edit takes track `t` (`None`: the inserted track goes).
+    pub fn inv(self, t: usize) -> Option<usize> {
+        match self {
+            TrackMap::Insert(s) if t == s => None,
+            TrackMap::Insert(s) => Some(if t > s { t - 1 } else { t }),
+            TrackMap::Remove(r) => Some(if t >= r { t + 1 } else { t }),
+            TrackMap::Swap(..) => self.fwd(t),
+        }
+    }
+}
+
+impl EditorState {
+    /// Tag the entry the last `commit` pushed with the track map of its edit.
+    fn tag_map(&mut self, m: TrackMap) {
+        if let Some(last) = self.track_maps.0.last_mut() {
+            *last = Some(m);
+        }
+    }
+    /// `commit`'s side: a `None` map beside the new undo entry, trimmed with it; the redo side cleared with `redo`.
+    fn map_commit(&mut self) {
+        self.track_maps.0.push(None);
+        if self.track_maps.0.len() > UNDO_MAX {
+            self.track_maps.0.remove(0);
+        }
+        self.track_maps.1.clear();
+    }
+    /// `undo`'s side (`undo`: true) or `redo`'s: the entry's map moves to the other stack and remaps the held indices.
+    fn map_step(&mut self, undo: bool) {
+        let m = (if undo { self.track_maps.0.pop() } else { self.track_maps.1.pop() }).flatten();
+        if let Some(m) = m {
+            if undo { self.retrack(|t| m.inv(t)) } else { self.retrack(|t| m.fwd(t)) }
+        }
+        if undo { self.track_maps.1.push(m) } else { self.track_maps.0.push(m) }
+    }
+}
+
+// ---- STRIACLIPSPEEDMORE (LEDGER SR951): the drag's timeline delta through src_at, the rippling speed word (named tail block) ----
+// A drag moves a trim edge by TIMELINE ticks while `trim` takes SOURCE ticks; `trim_by_ticks` converts through THE
+// `Clip::src_at` (the source point that puts the edge at the moved tick; exactly `dt` at 1x) and calls THE `trim`, so the
+// edge lands under the pointer at any rate (NLE-SPEED-DRAG; the keys keep source ticks, NLE-SPEED-KEYS owed). `rspeed <q>`
+// (q a decimal read by `speed_q16`) sets the selected clip's speed through `Timeline::ripple_set_rate`: ONE commit.
+impl EditorState {
+    /// Move the selected clip's in or out edge by `dt` TIMELINE ticks through [`EditorState::trim`]: the source delta is
+    /// `src_at(edge + dt)` minus the source edge. A rated conversion that rounds to no source change (a 0.5x hold) commits
+    /// nothing.
+    pub fn trim_by_ticks(&mut self, edge: Edge, dt: i64) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let delta = match edge {
+            Edge::In => edge_delta(&c, Edge::In, c.at + dt), // STRIAREVERSEEDIT (SR9094): either direction (file tail)
+            Edge::Out => edge_delta(&c, Edge::Out, c.end() + dt), // STRIAREVERSEEDIT (SR9094): either direction (file tail)
+        };
+        if delta == 0 && dt != 0 {
+            return Ok(());
+        }
+        self.trim(edge, delta)
+    }
+    /// The selected clip at speed `rate_q16` (Q16.16) with the rest of its track following (`Timeline::ripple_set_rate`):
+    /// ONE commit; a refusal (`Rate`, `NoClip`, ...) leaves the state.
+    pub fn ripple_speed(&mut self, rate_q16: u32) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.ripple_set_rate(track, idx, rate_q16)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `rspeed <q>` word of [`EditorState::verb`]; `None`: not this word (an unreadable `q` included).
+    fn rspeed_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let q = crate::speed_q16(v.strip_prefix("rspeed ")?.trim(), 1)?;
+        Some(self.ripple_speed(q))
+    }
+}
+
+// ---- STRIARIPPLEMORE (LEDGER SR953): the ripple across every track from the editor (named tail block) ----
+// `rtrim-all <in|out> <delta>` rides THE verb dispatch both faces call (the host face's `Face::verb` falls through to it;
+// no VERBS button, no key: the word carries a delta): the selected clip's edge moves by `delta` source ticks through
+// `Timeline::ripple_all_in` / `ripple_all_out` (every track's twin trims the same, every track's later material follows;
+// ONE commit, one undo step). A refusal leaves the state and names its `EditError`.
+impl EditorState {
+    /// The all-tracks twin of [`EditorState::ripple_trim`].
+    pub fn ripple_trim_all(&mut self, edge: Edge, delta: i64) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let tl = match edge {
+            Edge::In => self.timeline.ripple_all_in(track, idx, c.src_in + delta)?,
+            Edge::Out => self.timeline.ripple_all_out(track, idx, c.src_out + delta)?,
+        };
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `rtrim-all` words of [`EditorState::verb`]; `None`: not this verb.
+    fn rtrim_all_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let (edge, delta) = rtrim_all_words(v)?;
+        Some(self.ripple_trim_all(edge, delta))
+    }
+}
+
+/// `rtrim-all in <delta>` / `rtrim-all out <delta>`: the `rtrim` shape ([`rtrim_words`]) under its own first word.
+fn rtrim_all_words(v: &str) -> Option<(Edge, i64)> {
+    let rest = v.strip_prefix("rtrim-all")?.strip_prefix(' ')?;
+    rtrim_words(&alloc::format!("rtrim {rest}"))
+}
+
+// ---- STRIAFREEZEMORE (LEDGER SR970): the retitle word as ONE commit (named tail block) ----
+impl EditorState {
+    /// STRIAFREEZEMORE: the selected clip's title source retyped to `text` through `Timeline::set_title`: ONE commit, so undo
+    /// restores the old text; every clip of that `T<n>` reel shows the new text. The same text is Ok with no commit (no undo
+    /// step). Refused by name: no selection `NoClip`; the selected clip's source is a media reel `NoSource`.
+    pub fn retitle(&mut self, text: &str) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if self.timeline.source(c.src).and_then(|s| s.title.as_deref()) == Some(text) {
+            return Ok(());
+        }
+        let tl = self.timeline.set_title(c.src, text)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAFREEZEMORE: the `retitle [<text...>]` word (`None` for any other word): the words after `retitle`, trimmed; bare
+    /// or empty is "Title" (stria's `title_text` default).
+    fn retitle_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let t = if v == "retitle" { "" } else { v.strip_prefix("retitle ")?.trim() };
+        Some(self.retitle(&title_lines(if t.is_empty() { "Title" } else { t }))) // STRIAFREEZETHREE (SR9029): a typed `\n` is a line break
+    }
+}
+
+#[cfg(test)]
+mod striafreezemore_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1 = A[0,10)@0 then a 25-tick title "Hello" laid at 10 (selected).
+    fn titled() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        assert_eq!(st.add_title("Hello", 25), Ok(()));
+        st
+    }
+
+    fn text(st: &EditorState) -> Option<&str> {
+        st.timeline.source_by_reel("T1").and_then(|s| s.title.as_deref())
+    }
+
+    /// `retitle Bye` retypes T1 in one undo step; one undo restores "Hello"; the same text pushes no step; bare is "Title".
+    #[test]
+    fn striafreezemore_retitle_one_undo_step() {
+        let mut st = titled();
+        let d = st.undo_depth();
+        assert_eq!(st.verb("retitle  Bye "), Some(Ok(())));
+        assert_eq!((text(&st), st.undo_depth()), (Some("Bye"), d + 1));
+        assert_eq!(st.verb("retitle Bye"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), d + 1, "the same text pushes no undo step");
+        assert!(st.undo());
+        assert_eq!(text(&st), Some("Hello"), "one undo restores the old text");
+        assert_eq!(st.verb("retitle"), Some(Ok(())));
+        assert_eq!(text(&st), Some("Title"));
+        assert_eq!(st.verb("retitled"), None, "not this word");
+    }
+
+    /// A media clip selected is `NoSource`; nothing selected is `NoClip`; neither pushes an undo step.
+    #[test]
+    fn striafreezemore_retitle_refuses_media_and_no_selection() {
+        let mut st = titled();
+        let d = st.undo_depth();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("retitle X"), Some(Err(EditError::NoSource)));
+        st.deselect();
+        assert_eq!(st.verb("retitle X"), Some(Err(EditError::NoClip)));
+        assert_eq!((text(&st), st.undo_depth()), (Some("Hello"), d));
+    }
+}
+
+// ---- STRIALINKMORE (LEDGER SR967): the `alone` word, one link mate selected without its group (named tail block) ----
+// `select` / `select_add` grow the set by the primary's link mates, and the set ops (`move_set`, `ripple_delete`,
+// `lift_selected`, the body drag) read the set; a press on a clip already in the set adds no mates. So `alone` narrows
+// the set to the primary and those ops then edit that clip by itself; a fresh `select` brings the mates back. A selection
+// word: no commit, no undo step, the document untouched. Trims, slip, slide and split stay group-wide (`Timeline::linked`,
+// `split_linked`; owed NLE-LINK-ALT-TRIM). The Alt-click is owed (NLE-LINK-ALT-GESTURE: every press modifier is spent).
+impl EditorState {
+    /// STRIALINKMORE: the set becomes the primary alone; refused `NoClip` with nothing selected.
+    pub fn select_alone(&mut self) -> Result<(), EditError> {
+        let p = self.selection.ok_or(EditError::NoClip)?;
+        self.set.clear();
+        self.set.push(p);
+        Ok(())
+    }
+    /// The `alone` word of [`EditorState::verb`]; `None` for any other word.
+    fn alone_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "alone").then(|| self.select_alone())
+    }
+}
+
+// ---- STRIAGAPSMORE (LEDGER SR969): `close-gaps sync` through the one commit (named tail block) ----
+// Only the spans empty on every track close, every track moving alike (`Timeline::close_gaps_sync`), as ONE commit (one
+// undo step); no selection is needed, and no such span commits nothing.
+impl EditorState {
+    /// Close every span empty on every track (one commit; none commits nothing).
+    pub fn close_gaps_sync(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_gaps_sync()?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+// ---- STRIAXFORMMORE (LEDGER SR975): the placement's nudge words through the one commit (named tail block) ----
+// `pip left|right|up|down` move the selected clip's rect by [`crate::Xform::NUDGE_STEP`], stopped at the frame's edges
+// ([`crate::Xform::nudged`]), each ONE commit of SR879's [`EditorState::set_xform`]. Refused: no clip selected
+// `EditError::NoClip`; an audio clip `EditError::Kind`; a rect that cannot move that way (at the edge, or the whole
+// frame) `EditError::Xform`, committing nothing. Any other word falls through to SR938's presets / steps.
+impl EditorState {
+    /// The nudge words of [`EditorState::verb`]; `None` when `v` is none of them.
+    fn xform_nudge_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if let Some(r) = self.xkey_verb(v) { return Some(r); } let n = crate::Xform::NUDGE_STEP as i32; // STRIAXFORMKEYS (SR9049): `pip key|unkey`, `pip unkey all` (file tail)
+        let (dx, dy) = match v.split_ascii_whitespace().collect::<Vec<&str>>().as_slice() {
+            ["pip", "left"] => (-n, 0),
+            ["pip", "right"] => (n, 0),
+            ["pip", "up"] => (0, -n),
+            ["pip", "down"] => (0, n),
+            _ => return None,
+        };
+        let Some(cur) = self.selected().map(|c| c.xform_at(self.playhead)) else { return Some(Err(EditError::NoClip)) };
+        Some(match cur.nudged(dx, dy) {
+            Some(xf) => self.set_xform(xf),
+            None => self.set_xform(cur).and(Err(EditError::Xform)),
+        })
+    }
+}
+
+// ---- STRIABINMORE (LEDGER SR976): one source range laid on several tracks in ONE commit (named tail block) ----
+// THE placing road: `Timeline::place` on each named track in turn (each track's own Insert ripple / Overwrite hole, the
+// same clip on every one, so the tracks stay in sync) and the ONE `commit`, so one undo restores all of them; any refusal
+// commits nothing. SR852's `place_at_playhead` is its one-track case; the bin's unused AV reel lays its video and audio.
+impl EditorState {
+    /// Lay source `src` ticks `src_in..src_out` at the playhead on every track of `tracks` (`Timeline::place` in `mode`
+    /// on each, ONE commit); the clip on the first track is selected and the playhead moves to its end. No track:
+    /// `EditError::NoTrack`.
+    pub fn place_tracks_at_playhead(&mut self, tracks: &[usize], src: crate::SourceId, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
+        let (&first, rest) = tracks.split_first().ok_or(EditError::NoTrack)?;
+        let clip = Clip::new(src, src_in, src_out, self.playhead);
+        let mut tl = self.timeline.place(first, clip, mode)?;
+        for &t in rest {
+            tl = tl.place(t, clip, mode)?;
+        }
+        self.commit(tl);
+        self.select_at(first, clip.at).unwrap_or_else(|_| self.deselect());
+        self.seek(clip.end());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striabinmore_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// A 13..23 at 0 on V1 and A1; C (50 ticks) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        }
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striabinmore_two_tracks_one_commit_one_undo() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(5);
+        let c = Clip::new(SourceId(2), 0, 50, 5);
+        assert_eq!(st.place_tracks_at_playhead(&[0, 1], SourceId(2), 0, 50, Mode::Insert), Ok(()));
+        let want = tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap();
+        assert_eq!(st.timeline, want);
+        assert_eq!(st.timeline.tracks[0].clips, st.timeline.tracks[1].clips, "both tracks carry the same cut");
+        assert_eq!((st.selection, st.selected(), st.playhead, st.undo_depth()), (Some((0, 1)), Some(c), 55, 1));
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "ONE undo restores both tracks");
+    }
+
+    #[test]
+    fn striabinmore_one_track_is_place_at_playhead() {
+        let mut a = state();
+        let mut b = state();
+        a.seek(5);
+        b.seek(5);
+        assert_eq!(a.place_at_playhead(1, SourceId(1), 0, 10, Mode::Overwrite), Ok(()));
+        assert_eq!(b.place_tracks_at_playhead(&[1], SourceId(1), 0, 10, Mode::Overwrite), Ok(()));
+        assert_eq!((a.timeline.clone(), a.selection, a.playhead), (b.timeline.clone(), b.selection, b.playhead));
+    }
+
+    #[test]
+    fn striabinmore_refusals_commit_nothing() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.seek(5);
+        assert_eq!(st.place_tracks_at_playhead(&[], SourceId(2), 0, 50, Mode::Insert), Err(EditError::NoTrack));
+        assert_eq!(st.place_tracks_at_playhead(&[0, 7], SourceId(2), 0, 50, Mode::Insert), Err(EditError::NoTrack), "a missing second track");
+        assert_eq!(st.place_tracks_at_playhead(&[0, 1], SourceId(2), 0, 51, Mode::Insert), Err(EditError::OutOfSource));
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.playhead), (tl0, 0, 5));
+    }
+}
+
+// ---- STRIATRACKGAINKEYSNEXT (LEDGER SR983): `mute <ch>` / `solo <ch>` on the NAMED track through the one commit (named tail block) ----
+// SR837's words with a channel word (`mute A2`, `solo V1`; [`Timeline::track_named`], uppercase only): they toggle that
+// track's flag with no selection needed (the selection stays), ONE `commit` each through `Timeline::set_track_flags` like
+// SR837's toggles. A word naming no track, or an extra word, is refused `EditError::NoTrack` with the state kept. Bare
+// `mute` / `solo` stay SR837's (`track_verb`, the selected clip's track).
+impl EditorState {
+    /// Toggle track `track`'s solo flag (`solo`) or mute flag (ONE commit; the selection untouched).
+    pub fn toggle_track_flag(&mut self, track: usize, solo: bool) -> Result<(), EditError> {
+        let t = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?;
+        let (m, s) = if solo { (t.muted, !t.solo) } else { (!t.muted, t.solo) };
+        let tl = self.timeline.set_track_flags(track, m, s)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `mute <ch>` / `solo <ch>` words of [`EditorState::verb`]; `None` for any other word.
+    fn track_ch_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let solo = match w.next()? {
+            "mute" => false,
+            "solo" => true,
+            _ => return None,
+        };
+        let ch = w.next()?;
+        Some(match (self.timeline.track_named(ch), w.next()) {
+            (Some(t), None) => self.toggle_track_flag(t, solo),
+            _ => Err(EditError::NoTrack),
+        })
+    }
+}
+
+#[cfg(test)]
+mod striatrackgainkeysnext_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1: A 0..20, A1: A 0..20, A2: A 0..20; nothing selected.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for k in [Kind::Video, Kind::Audio, Kind::Audio] {
+            let t = tl.add_track(k);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// M3: `mute A2` / `solo V1` toggle the named track with no selection, ONE undo step each; the selection stays; undo
+    /// restores; `mute V` names V1.
+    #[test]
+    fn striatrackgainkeysnext_mute_by_channel() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("mute A2"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[2].muted, st.timeline.tracks[1].muted, st.undo_depth()), (true, false, 1));
+        assert_eq!(st.verb("solo V1"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].solo, st.timeline.tracks[0].muted, st.undo_depth()), (true, false, 2));
+        assert_eq!(st.selection, None);
+        assert_eq!(st.verb("mute A2"), Some(Ok(())));
+        assert!(!st.timeline.tracks[2].muted, "a toggle");
+        st.undo();
+        st.undo();
+        st.undo();
+        assert_eq!(st.timeline, tl0);
+        st.select(1, 0).unwrap();
+        assert_eq!(st.verb("mute V"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].muted, st.timeline.tracks[1].muted, st.selection), (true, false, Some((1, 0))));
+    }
+
+    /// M3: each refusal is `NoTrack`, the state and the undo depth untouched; other words are not this one.
+    #[test]
+    fn striatrackgainkeysnext_channel_refusals() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        for bad in ["mute A3", "solo V2", "mute a2", "mute X", "mute A2 A1", "solo V1 x"] {
+            assert_eq!(st.verb(bad), Some(Err(EditError::NoTrack)), "{bad}");
+        }
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
+        assert_eq!(st.verb("mute"), Some(Err(EditError::NoTrack)), "bare: SR837's word, nothing selected");
+        assert_eq!(st.verb("muteA2"), None, "not this word");
+    }
+}
+
+// ---- STRIAXFADEMORE (LEDGER SR980): the curve's word (named tail block) ----
+// The one name of a crossfade curve, as the `xfade` words spell it (`xfade linear|equal`): the face's reading and the
+// bracket's label (view.rs `paint_xfade_name`) both read it.
+impl crate::Curve {
+    /// `linear` or `equal`.
+    pub fn word(self) -> &'static str {
+        match self {
+            crate::Curve::Linear => "linear",
+            crate::Curve::EqualPower => "equal",
+        }
+    }
+}
+
+// ---- STRIAINSERTMARKSKEYSNEXT (LEDGER SR985): the all-tracks insert words and the insert target track (named tail block) ----
+// `insert-all` (bare, or SR852's `<reel> <in> <out>`) and `insert-marked-all` are SR852's / SR905's roads in
+// `Mode::InsertAll`: THE one `Timeline::place` ripples every track, the ONE `commit` makes it one undo step. `target`
+// sets the insert words' target track: session state like `selection` (not in the Timeline, not in the EDL, no undo step,
+// the document stays clean). `target` alone cycles off -> track 0 -> ... -> the last -> off; `target V2` / `target A1` name
+// a track by its `Timeline::track_number` label; `target off` clears it; an unknown label (or more words) is
+// `EditError::NoTrack`. Every insert road (`insert_selected`, `insert_reel`, `place_marked`: all six insert words) lays on
+// the target when one is set; a target of another kind than the road's own track is `EditError::Kind` (`move_clip`'s rule).
+// Owed: NLE-INSERT-TARGET-PAINT (the band marks the target's header), NLE-INSERT-KERNEL (no key).
+impl EditorState {
+    /// The track an insert road lays on: the target when one is set (another kind than `track`'s: `Kind`; gone:
+    /// `NoTrack`), else `track`.
+    fn aim(&self, track: usize) -> Result<usize, EditError> {
+        let Some(t) = self.target else { return Ok(track) };
+        let to = self.timeline.tracks.get(t).ok_or(EditError::NoTrack)?.kind;
+        let from = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.kind;
+        if to != from {
+            return Err(EditError::Kind);
+        }
+        Ok(t)
+    }
+    /// Set (or clear) the insert words' target track; no such track: `NoTrack`. No undo step.
+    pub fn set_target(&mut self, target: Option<usize>) -> Result<(), EditError> {
+        if target.is_some_and(|t| t >= self.timeline.tracks.len()) {
+            return Err(EditError::NoTrack);
+        }
+        self.target = target;
+        Ok(())
+    }
+    /// The target track's label (`V2`, `A1`); `None` with no target.
+    pub fn target_label(&self) -> Option<alloc::string::String> {
+        let t = self.target?;
+        let k = self.timeline.tracks.get(t)?.kind;
+        let n = self.timeline.track_number(t)?;
+        Some(alloc::format!("{}{n}", if k == crate::Kind::Video { 'V' } else { 'A' }))
+    }
+    /// The `target` words of [`EditorState::verb`]; `None` for any other word.
+    fn target_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next()? != "target" {
+            return None;
+        }
+        let arg = w.next();
+        if w.next().is_some() {
+            return Some(Err(EditError::NoTrack));
+        }
+        let n = self.timeline.tracks.len();
+        let to = match arg {
+            None => match self.target {
+                None if n > 0 => Some(0),
+                Some(t) if t + 1 < n => Some(t + 1),
+                _ => None,
+            },
+            Some("off") => None,
+            Some(l) => match track_by_label(&self.timeline, l) {
+                Some(t) => Some(t),
+                None => return Some(Err(EditError::NoTrack)),
+            },
+        };
+        Some(self.set_target(to))
+    }
+}
+
+/// `V2` / `a1` -> the index of the second video / first audio track; `None` for any other word or a missing track.
+fn track_by_label(tl: &Timeline, l: &str) -> Option<usize> {
+    let k = match l.as_bytes().first()? {
+        b'V' | b'v' => crate::Kind::Video,
+        b'A' | b'a' => crate::Kind::Audio,
+        _ => return None,
+    };
+    let n = l.get(1..)?.parse::<usize>().ok()?.checked_sub(1)?;
+    tl.tracks.iter().enumerate().filter(|(_, t)| t.kind == k).nth(n).map(|(i, _)| i)
+}
+
+#[cfg(test)]
+mod striainsertmarkskeysnext_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// SR852's cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and A1, and an empty V2 (index 2).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// `insert-all` at 15 with B selected: V1 is place's Insert, A1 is split at 15 and rippled by 10; ONE undo restores.
+    #[test]
+    fn striainsertmarkskeysnext_insert_all_ripples_every_track_and_undoes_once() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.seek(15);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        let want = tl0.place(0, Clip::new(SourceId(1), 0, 10, 15), Mode::InsertAll).unwrap();
+        assert_eq!(st.timeline, want);
+        assert_eq!(st.timeline.tracks[0], tl0.place(0, Clip::new(SourceId(1), 0, 10, 15), Mode::Insert).unwrap().tracks[0]);
+        let a1 = &st.timeline.tracks[1].clips;
+        assert_eq!(a1[..], [Clip::new(SourceId(0), 13, 23, 0), Clip::new(SourceId(1), 0, 5, 10), Clip::new(SourceId(1), 5, 10, 25), Clip::new(SourceId(0), 23, 33, 35)]);
+        assert!(st.timeline.tracks[2].clips.is_empty());
+        assert_eq!((st.selection, st.playhead, st.undo_depth()), (Some((0, 2)), 25, 1));
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "ONE undo restores");
+    }
+
+    /// `insert-marked-all` into 5..9 ripples A1 by 4 from 5; `insert-all A 13 23` names the range; malformed shapes are
+    /// `InsertForm`.
+    #[test]
+    fn striainsertmarkskeysnext_marked_and_reel_shapes() {
+        let mut st = state();
+        st.timeline = st.timeline.set_marks((Some(5), Some(9))).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("insert-marked-all"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 4, 5), Mode::InsertAll).unwrap());
+        assert_eq!(st.timeline.tracks[1].clips[1], Clip::new(SourceId(0), 18, 23, 9), "A1's head split at 5, its tail at 9");
+        assert_eq!(st.timeline.marks, (Some(5), Some(9)), "marks kept");
+        let mut s = state();
+        s.seek(10);
+        assert_eq!(s.verb("insert-all A 0 5"), Some(Ok(())));
+        assert_eq!(s.timeline.tracks[1].clips[1], Clip::new(SourceId(1), 0, 10, 15), "A1's clip at 10 moved by 5");
+        for v in ["insert-all A", "insert-all A 1 2 3", "insert-marked-all now"] {
+            assert_eq!(s.verb(v), Some(Err(EditError::InsertForm)), "{v}");
+        }
+    }
+
+    /// `target V2` steers `insert` onto V2 (V1 untouched); a target of the other kind is `Kind`; the target words take no
+    /// undo step and leave the timeline; `target` alone cycles and wraps to off; unknown labels are `NoTrack`.
+    #[test]
+    fn striainsertmarkskeysnext_target_steers_the_insert_roads() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("target V2"), Some(Ok(())));
+        assert_eq!((st.target, st.target_label().as_deref(), st.undo_depth()), (Some(2), Some("V2"), 0));
+        assert_eq!(st.timeline, tl0, "the target is not the document");
+        st.select(0, 1).unwrap();
+        st.seek(5);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(2, Clip::new(SourceId(1), 0, 10, 5), Mode::Insert).unwrap());
+        assert_eq!(st.timeline.tracks[0], tl0.tracks[0], "V1 untouched");
+        assert_eq!(st.selection, Some((2, 0)), "the laid clip on V2 selected");
+        assert_eq!(st.verb("target a1"), Some(Ok(())));
+        st.select(0, 0).unwrap();
+        let before = st.timeline.clone();
+        assert_eq!(st.verb("insert"), Some(Err(EditError::Kind)));
+        assert_eq!(st.verb("insert A 0 5"), Some(Err(EditError::Kind)), "the reel's first track is V1");
+        assert_eq!(st.timeline, before);
+        assert_eq!(st.verb("target off"), Some(Ok(())));
+        assert_eq!(st.target, None);
+        for want in [Some(0), Some(1), Some(2), None] {
+            assert_eq!(st.verb("target"), Some(Ok(())));
+            assert_eq!(st.target, want);
+        }
+        for v in ["target V3", "target A0", "target X1", "target V1 now"] {
+            assert_eq!(st.verb(v), Some(Err(EditError::NoTrack)), "{v}");
+        }
+        assert_eq!(st.verb("targets"), None);
+    }
+}
+
+// ---- STRIAKSLIP (LEDGER SR9002): the face's slip / slide step words in THE dispatch (named tail block) ----
+// Lifted from stria's nle_face.rs (SR737 / SR752): a key or a button carries no number, so `slip-` / `slip+` / `slide-` /
+// `slide+` are SR704's `slip <d>` / `slide <d>` at one frame (the time base is `1/fps`: one frame is one tick), and
+// `slip-10` ... the same at [`SLIP_STEP`]. `EditorState::verb` takes them, so the host face and the kernel Player (its
+// `,` / `.` keys) reach ONE rule through ONE dispatch, one commit each.
+
+/// NLE3ESLIPSTEP (SR752): the coarse slip / slide step (frames = ticks), the Ctrl / Cmd chords' count.
+pub const SLIP_STEP: i64 = 10;
+
+/// `slip-` -> `slip -1`, `slip+` -> `slip 1`, `slide-` -> `slide -1`, `slide+` -> `slide 1` (one frame, in ticks);
+/// `slip-10` -> `slip -10` ... (the count exactly [`SLIP_STEP`]); None for any other word.
+pub fn slipslide_word(v: &str) -> Option<alloc::string::String> {
+    let (word, rest) = match v.strip_prefix("slip") {
+        Some(r) => ("slip", r),
+        None => ("slide", v.strip_prefix("slide")?),
+    };
+    let (sign, count) = match rest.as_bytes().first().copied()? {
+        b'-' => (-1i64, &rest[1..]),
+        b'+' => (1, &rest[1..]),
+        _ => return None,
+    };
+    let step = match count {
+        "" => 1,
+        c if c.bytes().all(|b| b.is_ascii_digit()) && c.parse::<i64>() == Ok(SLIP_STEP) => SLIP_STEP,
+        _ => return None,
+    };
+    Some(alloc::format!("{word} {}", sign * step))
+}
+
+// ---- STRIAKUNDOHIST (LEDGER SR9004): the count jump `undo <n>` / `redo <n>`, lifted from the host face (named tail block) ----
+// SR934's rule, moved here unchanged from `stria::nle_face` `Face::undo_jump_verb` so both faces run ONE copy (the host
+// face's word and the kernel Player's digit after `H`): `undo <n>` / `redo <n>` step the ONE `undo` / `redo` n times (n in
+// 1..=the stack's depth), so every step stays its own entry and `redo <n>` returns exactly. The line names where it landed
+// through SR876's names: the oldest of the n entries undone (`history(n)` read BEFORE stepping), or the newest entry after
+// a redo (`history(1)`); an unnamed step reads `(unnamed)`. Any other count is refused by name and nothing moves.
+impl EditorState {
+    /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal line; `None` for any other word.
+    pub fn undo_jump_word(&mut self, v: &str) -> Option<alloc::string::String> { // the fold: renamed from `jump` (SR894's `jump(Jump, bool)` keeps the name)
+        let (back, arg) = match (v.strip_prefix("undo "), v.strip_prefix("redo ")) {
+            (Some(a), _) => (true, a.trim()),
+            (_, Some(a)) => (false, a.trim()),
+            _ => return None,
+        };
+        let (word, depth) = if back { ("undo", self.undo_depth()) } else { ("redo", self.redo_depth()) };
+        let n = match arg.parse::<usize>() {
+            Ok(n) if depth > 0 && (1..=depth).contains(&n) => n,
+            _ if depth == 0 => return Some(alloc::format!("{word}: nothing to {word}")),
+            _ => return Some(alloc::format!("{word}: {arg:?} is not a count 1..={depth}")),
+        };
+        let name = |w: Option<&str>| w.map_or_else(|| alloc::string::String::from("(unnamed)"), |w| alloc::format!("{w:?}"));
+        Some(if back {
+            let at = name(self.history(n).last().and_then(|&(_, w)| w));
+            for _ in 0..n {
+                self.undo();
+            }
+            alloc::format!("undo {n}: back to before {at}")
+        } else {
+            for _ in 0..n {
+                self.redo();
+            }
+            let at = name(self.history(1).first().and_then(|&(_, w)| w));
+            alloc::format!("redo {n}: forward to after {at}")
+        })
+    }
+}
+
+// ---- STRIAMULTISELECTNEXT (LEDGER SR998): a set's transitioned cuts follow it across tracks (named tail block) ----
+// Tests only: the carry lives in lib.rs `Timeline::carry_cuts`, read by `move_many_track`'s one `retarget_transitions`.
+#[cfg(test)]
+mod striamultiselectnext_tests {
+    use super::*;
+    use crate::{Curve, Kind, TransitionKind};
+
+    /// V1: A 0..10 at 0, B 0..10 at 10, a 4-tick dissolve on the cut at 10; A1 empty; V2 (track 2) empty.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.select_add(0, 1).unwrap();
+        st
+    }
+
+    #[test]
+    fn striamultiselectnext_set_carries_its_dissolve_down_a_track() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.move_set_track(2, 5), Ok(()));
+        assert!(st.timeline.tracks[0].clips.is_empty() && st.timeline.tracks[0].transitions.is_empty());
+        let ats: Vec<i64> = st.timeline.tracks[2].clips.iter().map(|c| c.at).collect();
+        assert_eq!(ats, alloc::vec![5, 15]);
+        let xs: Vec<(i64, i64)> = st.timeline.tracks[2].transitions.iter().map(|x| (x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(15, 4)], "the dissolve rides with its two clips");
+        assert_eq!(st.undo_depth(), 1, "ONE commit");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0);
+    }
+
+    #[test]
+    fn striamultiselectnext_half_picked_cut_still_refused() {
+        let st = state();
+        assert_eq!(st.timeline.move_many_track(&[(0, 1)], 2, 5), Err(EditError::Transition), "the outgoing stays behind");
+        assert_eq!(st.timeline.move_many_track(&[(0, 0)], 2, 5), Err(EditError::Transition), "the incoming stays behind");
+    }
+
+    #[test]
+    fn striamultiselectnext_audio_xfade_follows_the_set() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        let tl = tl.add_audio_xfade(0, 10, 4, Curve::EqualPower).unwrap();
+        let moved = tl.move_many_track(&[(0, 0), (0, 1)], 2, 3).unwrap();
+        let xs: Vec<(usize, i64, i64)> = moved.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(2, 13, 4)]);
+        assert!(moved.tracks[0].clips.is_empty());
+        assert_eq!(tl.move_many_track(&[(0, 1)], 2, 3), Err(EditError::Transition), "half picked: refused");
+    }
+}
+
+// ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): `marker colour` / `marker range` through the one commit (named tail block) ----
+// `marker colour` cycles the colour of the marker AT the playhead to the next of `MARKER_COLOURS`, `marker colour <name>`
+// sets it (an unknown name is not a word); `marker range` gives the last marker at or before the playhead the length
+// playhead - at (on the marker's own tick: 0, a point marker again). Each is ONE commit (undo step, dirty); nothing to
+// change (no marker, the same colour / length) is `EditError::Marker` with no commit. Neither word starts `mark `, so
+// SR835's `marker_word` never takes it as a marker name, and neither is SR894's jump word.
+
+/// STRIAMARKERJUMPKEYSNEXT (SR984): a marker style word of [`EditorState::verb`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerStyle {
+    /// `marker colour` (`None`: the next colour) or `marker colour <name>`.
+    Colour(Option<u8>),
+    /// `marker range`.
+    Range,
+}
+
+/// STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour`, `marker colour <name>`, `marker range` (trimmed); `None` for any
+/// other word, an unknown colour name included.
+pub fn marker_style_word(v: &str) -> Option<MarkerStyle> {
+    let mut w = v.split_ascii_whitespace();
+    if w.next() != Some("marker") {
+        return None;
+    }
+    let s = match (w.next()?, w.next()) {
+        ("range", None) => MarkerStyle::Range,
+        ("colour", None) => MarkerStyle::Colour(None),
+        ("colour", Some(name)) => MarkerStyle::Colour(Some(crate::marker_colour(name)?)),
+        _ => return None,
+    };
+    if w.next().is_some() {
+        return None;
+    }
+    Some(s)
+}
+
+impl EditorState {
+    /// The marker at the playhead coloured `colour` (`None`: the next colour of the table, wrapping): ONE commit.
+    /// Refused: no marker there, or it already has the colour (`EditError::Marker`).
+    pub fn colour_marker(&mut self, colour: Option<u8>) -> Result<(), EditError> {
+        let m = self.timeline.marker_at(self.playhead).ok_or(EditError::Marker)?;
+        let c = colour.unwrap_or(((usize::from(m.colour) + 1) % crate::MARKER_COLOURS.len()) as u8);
+        let tl = self.timeline.colour_marker(self.playhead, c).ok_or(EditError::Marker)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The last marker at or before the playhead spanning to the playhead: ONE commit. Refused: no such marker, or it
+    /// already ends there (`EditError::Marker`).
+    pub fn range_marker(&mut self) -> Result<(), EditError> {
+        let at = self.timeline.marker_before(self.playhead).ok_or(EditError::Marker)?.at;
+        let tl = self.timeline.range_marker(at, self.playhead - at).ok_or(EditError::Marker)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The marker style words of [`EditorState::verb`]; `None` for any other word.
+    fn marker_style_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match marker_style_word(v)? {
+            MarkerStyle::Colour(c) => self.colour_marker(c),
+            MarkerStyle::Range => self.range_marker(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod striamarkerjumpkeysnext_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 35, 0)];
+        EditorState::new(tl.mark(12, "M1").unwrap())
+    }
+
+    /// STRIAMARKERJUMPKEYSNEXT M3: the words parse; no other word (a marker name, a jump word) is taken.
+    #[test]
+    fn striamarkerjumpkeysnext_words() {
+        assert_eq!(marker_style_word(" marker colour "), Some(MarkerStyle::Colour(None)));
+        assert_eq!(marker_style_word("marker colour green"), Some(MarkerStyle::Colour(Some(3))));
+        assert_eq!(marker_style_word("marker range"), Some(MarkerStyle::Range));
+        for v in ["marker colour mauve", "marker range 3", "marker", "marker+", "mark colour", "marker colour red x"] {
+            assert_eq!(marker_style_word(v), None, "{v}");
+        }
+        assert_eq!(marker_word("marker colour"), None, "SR835's mark road never takes a style word");
+        assert_eq!(jump_word("marker range"), None);
+    }
+
+    /// STRIAMARKERJUMPKEYSNEXT M3: `marker colour` cycles and `marker colour <name>` sets the playhead's marker, one undo
+    /// step each; with no marker there, or the same colour, nothing is committed.
+    #[test]
+    fn striamarkerjumpkeysnext_colour_is_one_commit() {
+        let mut st = state();
+        assert_eq!(st.verb("marker colour"), Some(Err(EditError::Marker)), "no marker at 0");
+        assert_eq!(st.undo_depth(), 0);
+        st.seek(12);
+        assert_eq!(st.verb("marker colour"), Some(Ok(())));
+        assert_eq!((st.timeline.markers[0].colour, st.undo_depth()), (1, 1));
+        assert_eq!(st.verb("marker colour green"), Some(Ok(())));
+        assert_eq!((st.timeline.markers[0].colour, st.undo_depth()), (3, 2));
+        assert_eq!(st.verb("marker colour green"), Some(Err(EditError::Marker)), "already green");
+        assert_eq!(st.undo_depth(), 2);
+        assert_eq!(st.verb("marker colour pink"), Some(Ok(())));
+        assert_eq!(st.verb("marker colour"), Some(Ok(())));
+        assert_eq!(st.timeline.markers[0].colour, 0, "the cycle wraps to orange");
+        assert!(st.undo());
+        assert_eq!(st.timeline.markers[0].colour, 7);
+    }
+
+    /// STRIAMARKERJUMPKEYSNEXT M3: `marker range` spans the last marker at or before the playhead to the playhead; on
+    /// its own tick it clears; before every marker, or unchanged, nothing is committed.
+    #[test]
+    fn striamarkerjumpkeysnext_range_is_one_commit() {
+        let mut st = state();
+        st.seek(5);
+        assert_eq!(st.verb("marker range"), Some(Err(EditError::Marker)), "no marker at or before 5");
+        st.seek(20);
+        assert_eq!(st.verb("marker range"), Some(Ok(())));
+        assert_eq!((st.timeline.markers[0].len, st.undo_depth()), (8, 1));
+        assert_eq!(st.verb("marker range"), Some(Err(EditError::Marker)), "already ends at 20");
+        assert_eq!(st.undo_depth(), 1);
+        st.seek(12);
+        assert_eq!(st.verb("marker range"), Some(Ok(())));
+        assert_eq!((st.timeline.markers[0].len, st.undo_depth()), (0, 2));
+        assert_eq!(st.timeline.validate(), Ok(()));
+    }
+}
+
+// ---- STRIATRACKGAINTHREE (LEDGER SR9024): `track-gain <ch> [<dB>]` / `track-gain- <ch>` / `track-gain+ <ch>` on the NAMED track (named tail block) ----
+// SR864 / SR901's words with a channel word (`track-gain A2 -6`, `track-gain- V1`; [`Timeline::track_named`], uppercase
+// only): they act on that track with no selection needed (the selection stays), through ONE mechanism,
+// [`EditorState::set_track_gain_at`] (SR864's `set_selected_track_gain` is that call on the selection's track): ONE `commit`,
+// the same gain commits nothing. `track-gain <ch>` is unity. A second word that is not a channel (`-6`) is not this
+// word (SR864 / SR901 read it); a channel naming no track is `EditError::NoTrack`; a bad number, an extra word or a gain
+// past the clip range is `EditError::Gain`; the state stays.
+impl EditorState {
+    /// Track `track`'s gain set to `cdb` centi-dB (`Timeline::set_track_gain`, ONE commit; the same gain commits
+    /// nothing; `NoTrack` for no such track).
+    pub fn set_track_gain_at(&mut self, track: usize, cdb: i32) -> Result<(), EditError> {
+        let t = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if t.gain_cdb == cdb {
+            return Ok(());
+        }
+        let tl = self.timeline.set_track_gain(track, cdb)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The channel forms of the track gain words of [`EditorState::verb`]; `None` for any other word.
+    fn track_gain_ch_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let step = match w.next()? {
+            "track-gain" => 0,
+            "track-gain-" => -GAIN_STEP_CDB,
+            "track-gain+" => GAIN_STEP_CDB,
+            _ => return None,
+        };
+        let ch = w.next()?;
+        edl::channel(ch)?;
+        let Some(t) = self.timeline.track_named(ch) else { return Some(Err(EditError::NoTrack)) };
+        let g = self.timeline.tracks[t].gain_cdb;
+        Some(match (step, w.next(), w.next()) {
+            (0, None, _) => self.set_track_gain_at(t, 0),
+            (0, Some(db), None) => cdb_of(db).map_or(Err(EditError::Gain), |cdb| self.set_track_gain_at(t, cdb)),
+            (s, None, _) if s != 0 => self.set_track_gain_at(t, g.saturating_add(s)),
+            _ => Err(EditError::Gain),
+        })
+    }
+}
+
+#[cfg(test)]
+mod striatrackgainthree_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1: A 0..20, A1: A 0..20, A2: A 0..20; the clip on V1 selected.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for k in [Kind::Video, Kind::Audio, Kind::Audio] {
+            let t = tl.add_track(k);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st
+    }
+
+    /// M3: the channel forms set / step the NAMED track (not the selection's), ONE undo step each, the same gain none;
+    /// `track-gain <ch>` is unity; undo restores; the bare forms stay SR864 / SR901's (the selection's track).
+    #[test]
+    fn striatrackgainthree_track_gain_by_channel() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("track-gain A2 -6"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[2].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (-600, 0, 1));
+        assert_eq!(st.verb("track-gain A2 -6.0"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the same gain commits nothing");
+        assert_eq!(st.verb("track-gain- A2"), Some(Ok(())));
+        assert_eq!(st.verb("track-gain+ A"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[2].gain_cdb, st.timeline.tracks[1].gain_cdb, st.undo_depth()), (-700, 100, 3));
+        assert_eq!(st.verb("track-gain A2"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[2].gain_cdb, st.undo_depth(), st.selection), (0, 4, Some((0, 0))));
+        assert_eq!(st.verb("track-gain -3"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].gain_cdb, -300, "bare: the selection's track");
+        for _ in 0..5 {
+            st.undo();
+        }
+        assert_eq!(st.timeline, tl0);
+        st.selection = None;
+        assert_eq!(st.verb("track-gain V1 2.5"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].gain_cdb, 250, "no selection needed");
+    }
+
+    /// M3: each refusal by name, the state and the undo depth untouched; other words are not this one.
+    #[test]
+    fn striatrackgainthree_track_gain_channel_refusals() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        for bad in ["track-gain A3 -6", "track-gain V2", "track-gain- A9", "track-gain+ V2"] {
+            assert_eq!(st.verb(bad), Some(Err(EditError::NoTrack)), "{bad}");
+        }
+        for bad in ["track-gain A2 x", "track-gain A2 -6 1", "track-gain A2 30", "track-gain- A2 1", "track-gain+ V1 x"] {
+            assert_eq!(st.verb(bad), Some(Err(EditError::Gain)), "{bad}");
+        }
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
+        assert_eq!(st.verb("track-gain a2"), Some(Err(EditError::Gain)), "lowercase: not a channel, SR864's number refusal");
+        assert_eq!(st.verb("track-gainA2"), None, "not this word");
+    }
+}
+
+// ---- STRIAUNDOTHREE (LEDGER SR9027): the redo entries' words (named tail block) ----
+// SR876's [`UndoNames`] keeps the redo entries' words in lockstep with the redo stack but only the undo side had a reader;
+// [`EditorState::redo_history`] is the ONE reader of the redo side (the host face's history note lists them).
+
+impl EditorState {
+    /// The top `n` redo entries, next first: `(the redo count that reaches it, 1 = the next redo; its word, None when
+    /// unnamed)`.
+    pub fn redo_history(&self, n: usize) -> Vec<(usize, Option<&str>)> {
+        let depth = self.redo.len();
+        let names = &self.hist.redo;
+        (0..n.min(depth)).map(|k| (k + 1, names.len().checked_sub(k + 1).and_then(|j| names[j].as_deref()))).collect()
+    }
+}
+
+// ---- STRIAGAPSTHREE (LEDGER SR9028): `close-gaps keep` through the one commit (named tail block) ----
+// The selected clip's track closes its gaps but leaves open an inner gap carrying a black fade (`Timeline::close_gaps_keep`),
+// as ONE commit (one undo step); nothing selected is `EditError::NoClip`, and nothing to close commits nothing.
+impl EditorState {
+    /// Close the selected clip's track's gaps, keeping each faded gap open (one commit; nothing to close commits nothing).
+    pub fn close_gaps_keep(&mut self) -> Result<(), EditError> {
+        let (track, _) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.close_gaps_keep(track)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+// ---- STRIACLIPSPEEDTHREE (LEDGER SR9031): the trim keys step one timeline tick on a fast clip (named tail block) ----
+// `[ ] { }` moved the edge one SOURCE tick, which on a clip faster than 1x can leave the drawn edge where it was (2x: half a
+// tick). On such a clip a key goes through THE `trim_by_ticks` (one TIMELINE tick through `src_at`, never 0 source ticks
+// above 1x); at 1x the two are the same and below 1x one source tick stays the step (a timeline tick can round to a hold).
+// `rtrim` keeps its documented source ticks.
+impl EditorState {
+    /// A trim key on the selected clip's `edge` by `d`: timeline ticks ([`EditorState::trim_by_ticks`]) on a clip faster
+    /// than 1x, else source ticks ([`EditorState::trim`]; nothing selected is its `NoClip`).
+    pub fn key_trim(&mut self, edge: Edge, d: i64) -> Result<(), EditError> {
+        match self.selected() {
+            Some(c) if c.rate_q16 > 0x1_0000 => self.trim_by_ticks(edge, d),
+            _ => self.trim(edge, d),
+        }
+    }
+}
+
+// ---- STRIAZOOMFITTHREE (LEDGER SR9040): the squeeze, a zoom below one px per tick (named tail block) ----
+// `EditorState.squeeze` is ticks per `zoom` px: 1 at every zoom from ZOOM_MIN up (every geometry then equals the old one),
+// above 1 only at ZOOM_MIN. A fit of a range wider than `w` ticks sets the smallest squeeze that puts it inside `w` px;
+// `zoom-` at ZOOM_MIN doubles it (to [`SQUEEZE_MAX`]), `zoom+` while squeezed halves it, `zoom0` resets it. View state,
+// like the zoom: no undo step, not in the EDL. The Layout copies it (view.rs `Layout.squeeze`).
+
+/// The widest squeeze (ticks per px).
+pub const SQUEEZE_MAX: u32 = 1 << 20;
+
+/// The squeeze a fit of `span` ticks into `w` px needs: 1 when it fits at one px per tick, else ceil(span / w).
+fn squeeze_of(w: u32, span: i64) -> u32 {
+    let w = w.max(1) as i64;
+    if span <= w {
+        return 1;
+    }
+    ((span + w - 1) / w).min(SQUEEZE_MAX as i64) as u32
+}
+
+impl EditorState {
+    /// The zoom step below the floor: true when it moved (or held) the squeeze, false for the old zoom rule.
+    fn squeeze_by(&mut self, step: i32) -> bool {
+        let n = step.unsigned_abs().min(8);
+        if step < 0 && self.zoom <= ZOOM_MIN {
+            self.zoom = ZOOM_MIN;
+            self.squeeze = (self.squeeze.max(1) as u64 * (1u64 << n)).min(SQUEEZE_MAX as u64) as u32;
+            return true;
+        }
+        if step > 0 && self.squeeze > 1 {
+            self.squeeze = (self.squeeze >> n).max(1);
+            return true;
+        }
+        false
+    }
+    /// The view scale `(zoom, squeeze)`: `zoom` px per `squeeze` ticks (what a "zoom changed" test compares).
+    pub fn scale(&self) -> (u32, u32) {
+        (self.zoom, self.squeeze)
+    }
+}
+
+// ---- STRIAFREEZETHREE (LEDGER SR9029): the typed line break and the title-style word as ONE commit (named tail block) ----
+// A face word is one line of text, so the `title` / `retitle` words read the two characters `\n` as a line break
+// (`title_lines`); the EDL's own quoting is unchanged. `title-style` sets the selected clip's title source's
+// [`crate::TitleStyle`] through `Timeline::set_title_style` in ONE commit: bare `title-style` is the default style,
+// `title-style size=N align=left|centre|right ink=RRGGBB` (any subset) changes those over the current style.
+
+/// STRIAFREEZETHREE: a typed title text with each two-character `\n` read as a line break (LF).
+pub fn title_lines(text: &str) -> alloc::string::String {
+    text.replace("\\n", "\n")
+}
+
+impl EditorState {
+    /// STRIAFREEZETHREE: the selected clip's title source styled `style`: ONE commit, so undo restores the old style; the same
+    /// style is Ok with no commit. Refused by name: no selection `NoClip`; a media reel `NoSource`.
+    pub fn title_style(&mut self, style: crate::TitleStyle) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if self.timeline.source(c.src).filter(|s| s.title.is_some()).map(|s| s.title_style) == Some(style) {
+            return Ok(());
+        }
+        let tl = self.timeline.set_title_style(c.src, style)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAFREEZETHREE: the `title-style [<key=value...>]` word (`None` for any other word); unreadable pairs `Style`.
+    fn title_style_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let words = if v == "title-style" { "" } else { v.strip_prefix("title-style ")?.trim() };
+        if words.is_empty() {
+            return Some(self.title_style(crate::TitleStyle::DEFAULT));
+        }
+        let now = match self.selected_title_style() { Ok(s) => s, Err(e) => return Some(Err(e)) }; // STRIATITLESTYLEFACE (SR9077): the one selected-title lookup (file tail)
+        Some(now.with_words(words).ok_or(EditError::Style).and_then(|s| self.title_style(s)))
+    }
+}
+
+#[cfg(test)]
+mod striafreezethree_tests {
+    use super::*;
+    use crate::{Kind, TitleAlign, TitleStyle};
+
+    /// V1 = A[0,10)@0 then a 25-tick title "Hello" laid at 10 (selected).
+    fn titled() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        assert_eq!(st.add_title("Hello", 25), Ok(()));
+        st
+    }
+
+    fn style(st: &EditorState) -> Option<TitleStyle> {
+        st.timeline.source_by_reel("T1").map(|s| s.title_style)
+    }
+
+    /// `title-style` pairs commit one undo step; the same style none; bare resets; bad pairs `Style`.
+    #[test]
+    fn striafreezethree_title_style_one_undo_step() {
+        let mut st = titled();
+        let d = st.undo_depth();
+        assert_eq!(st.verb("title-style size=15 align=left ink=FFCC00"), Some(Ok(())));
+        let s = TitleStyle { size: 15, align: TitleAlign::Left, ink: [0xFF, 0xCC, 0x00] };
+        assert_eq!((style(&st), st.undo_depth()), (Some(s), d + 1));
+        assert_eq!(st.verb("title-style align=left"), Some(Ok(())), "the same style");
+        assert_eq!(st.undo_depth(), d + 1, "no step for the same style");
+        assert_eq!(st.verb("title-style align=right"), Some(Ok(())));
+        assert_eq!(style(&st), Some(TitleStyle { align: TitleAlign::Right, ..s }), "a subset keeps the rest");
+        assert!(st.undo());
+        assert_eq!(style(&st), Some(s), "one undo restores");
+        assert_eq!(st.verb("title-style"), Some(Ok(())));
+        assert_eq!(style(&st), Some(TitleStyle::DEFAULT), "bare resets");
+        let d = st.undo_depth();
+        assert_eq!(st.verb("title-style size=99"), Some(Err(EditError::Style)));
+        assert_eq!(st.verb("title-style font=sans"), Some(Err(EditError::Style)));
+        assert_eq!(st.undo_depth(), d, "a refusal commits nothing");
+        assert_eq!(st.verb("title-styles"), None, "not this word");
+    }
+
+    /// A media reel is `NoSource`, no selection `NoClip`.
+    #[test]
+    fn striafreezethree_title_style_refusals() {
+        let mut st = titled();
+        assert_eq!(st.select_at(0, 3), Ok(()));
+        assert_eq!(st.verb("title-style size=20"), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("title-style"), Some(Err(EditError::NoSource)));
+        st.deselect();
+        assert_eq!(st.verb("title-style size=20"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("title-style"), Some(Err(EditError::NoClip)));
+    }
+
+    /// `retitle` reads a typed `\n` as a line break; a text with none is unchanged.
+    #[test]
+    fn striafreezethree_typed_line_break() {
+        assert_eq!(title_lines("Top\\nBottom"), "Top\nBottom");
+        assert_eq!(title_lines("Hello"), "Hello");
+        let mut st = titled();
+        assert_eq!(st.verb("retitle One\\nTwo"), Some(Ok(())));
+        assert_eq!(st.timeline.source_by_reel("T1").and_then(|s| s.title.as_deref()), Some("One\nTwo"));
+    }
+}
+
+// ---- STRIAMARKERRANGES (LEDGER SR9052): range ends as marker jump targets; marks to a marker's range (named tail block) ----
+// A ranged marker (`Marker.len > 0`, SR984) has two jump targets for SR894's `marker-` / `marker+`: its `at` and its end
+// `at + len` (`marker_jump_targets`, the `Jump::Marker` list `jump` walks, sorted, one entry per tick). `marker marks` sets
+// the export marks (`Timeline::marks`) to the range of the last marker at or before the playhead through SR723's
+// `set_marks` (ONE commit, or none when the marks already equal it). Refused as `EditError::Marker` with no commit: no
+// marker at or before the playhead, or that marker is a point (`len == 0`).
+
+/// STRIAMARKERRANGES (SR9052): exactly the two words `marker marks` (whitespace trimmed).
+pub fn marker_marks_word(v: &str) -> bool {
+    let mut w = v.split_ascii_whitespace();
+    w.next() == Some("marker") && w.next() == Some("marks") && w.next().is_none()
+}
+
+impl EditorState {
+    /// The marker jump targets: every marker's `at` and every ranged marker's end `at + len`, sorted ascending, deduped.
+    pub fn marker_jump_targets(&self) -> Vec<i64> {
+        let mut t: Vec<i64> = self.timeline.markers.iter().flat_map(|m| core::iter::once(m.at).chain((m.len > 0).then_some(m.at + m.len))).collect();
+        t.sort_unstable();
+        t.dedup();
+        t
+    }
+    /// The export marks set to the range of the last marker at or before the playhead (SR723's `set_marks`: one commit,
+    /// or none when the marks already equal it). Refused: no such marker, or it is a point marker (`EditError::Marker`).
+    pub fn marks_to_marker(&mut self) -> Result<(), EditError> {
+        let m = self.timeline.marker_before(self.playhead).ok_or(EditError::Marker)?;
+        if m.len <= 0 {
+            return Err(EditError::Marker);
+        }
+        let (a, b) = (m.at, m.at + m.len);
+        self.set_marks((Some(a), Some(b)))
+    }
+    /// The `marker marks` word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_marks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        marker_marks_word(v).then(|| self.marks_to_marker())
+    }
+}
+
+#[cfg(test)]
+mod striamarkerranges_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// One 35-tick clip; marker A at 5 spanning 4 (end 9), marker B at 12 (a point).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 35, 0)];
+        let tl = tl.mark(5, "A").unwrap().mark(12, "B").unwrap().range_marker(5, 4).unwrap();
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERRANGES M3: a range end is a `marker+` / `marker-` stop between the markers; an end on the next marker's
+    /// tick is one target; a jump is not an undo step.
+    #[test]
+    fn striamarkerranges_range_end_is_a_jump_target() {
+        let mut st = state();
+        assert_eq!(st.jump_targets(Jump::Marker), alloc::vec![5, 9, 12]);
+        for want in [5, 9, 12, 12] {
+            assert_eq!(st.verb("marker+"), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        for want in [9, 5, 5] {
+            assert_eq!(st.verb("marker-"), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        assert_eq!(st.undo_depth(), 0, "a jump is not an undo step");
+        st.timeline = st.timeline.range_marker(5, 7).unwrap();
+        assert_eq!(st.jump_targets(Jump::Marker), alloc::vec![5, 12], "A's end on B's tick: one target");
+    }
+
+    /// STRIAMARKERRANGES M3: `marker marks` sets the export marks to the range of the marker at or before the playhead in
+    /// ONE undo step; again, nothing; at a point marker or before every marker, `Marker` and no step.
+    #[test]
+    fn striamarkerranges_marks_to_marker_is_one_commit() {
+        let mut st = state();
+        assert_eq!(st.verb("marker marks"), Some(Err(EditError::Marker)), "no marker at or before 0");
+        st.seek(7);
+        assert_eq!(st.verb("marker marks"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(9)), 1));
+        assert_eq!(st.verb("marker marks"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the same marks commit nothing");
+        st.seek(20);
+        assert_eq!(st.verb("marker marks"), Some(Err(EditError::Marker)), "B is a point marker");
+        assert_eq!(st.undo_depth(), 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (None, None));
+    }
+
+    /// STRIAMARKERRANGES M3: the word parses exactly; no other parser takes it.
+    #[test]
+    fn striamarkerranges_word() {
+        assert!(marker_marks_word(" marker  marks "));
+        for v in ["marker marks x", "marks", "marker", "marker mark"] {
+            assert!(!marker_marks_word(v), "{v}");
+        }
+        assert_eq!(marker_word("marker marks"), None);
+        assert_eq!(marker_style_word("marker marks"), None);
+        assert_eq!(jump_word("marker marks"), None);
+        assert_eq!(mark_words("marker marks"), None);
+    }
+}
+
+// ---- STRIAXFORMKEYS (LEDGER SR9049): the placement keyframe words through the one commit (named tail block) ----
+// `pip key` adds (or replaces) a point at the playhead holding the placement shown there; `pip unkey` removes the point
+// at the playhead; `pip unkey all` clears every point. On a keyed clip every placement word (SR879 / SR938 / SR975) edits
+// the point at the playhead through [`EditorState::set_xform`]'s fold ([`EditorState::xkey_set`]); the placement shown
+// there unchanged commits nothing. Each ONE `commit` (undo-able). Refused: no clip selected `EditError::NoClip`; an audio
+// clip `EditError::Kind`; the playhead off the selected clip, a ninth point, no point to remove `EditError::XKey`.
+impl EditorState {
+    /// The selected clip with the points `keys` (one commit; the same points again commit nothing).
+    pub fn set_xkeys(&mut self, keys: crate::XKeys) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.set_xkeys(track, idx, keys)?;
+        if tl == self.timeline {
+            return Ok(());
+        }
+        self.commit(tl);
+        Ok(())
+    }
+    /// A placement on a KEYED selected clip: the point at the playhead set to `xf`; `None` when the selected clip has no
+    /// points (SR879's static placement, as before).
+    fn xkey_set(&mut self, xf: crate::Xform) -> Option<Result<(), EditError>> {
+        let c = self.selected().filter(|c| !c.xkeys.is_empty())?;
+        if !c.covers(self.playhead) {
+            return Some(Err(EditError::XKey));
+        }
+        if !xf.ok() {
+            return Some(Err(EditError::Xform));
+        }
+        if c.xform_at(self.playhead) == xf {
+            return Some(Ok(()));
+        }
+        Some(match c.xkeys.with(c.src_tick(self.playhead), xf) {
+            Some(k) => self.set_xkeys(k),
+            None => Err(EditError::XKey),
+        })
+    }
+    /// The key words of [`EditorState::verb`]; `None` when `v` is none of them.
+    fn xkey_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if let Some(r) = self.xease_verb(v) { return Some(r); } if let Some(r) = self.xkey_nav_verb(v) { return Some(r); } let w: Vec<&str> = v.split_ascii_whitespace().collect(); // STRIAXFORMKEYSNAV (SR9069): `pip prev|next` (file tail)
+        if !matches!(w.as_slice(), ["pip", "key"] | ["pip", "unkey"] | ["pip", "unkey", "all"]) {
+            return None;
+        }
+        let Some(c) = self.selected() else { return Some(Err(EditError::NoClip)) };
+        if self.selection.is_some_and(|(t, _)| self.timeline.tracks.get(t).is_some_and(|tr| tr.kind != crate::Kind::Video)) {
+            return Some(Err(EditError::Kind));
+        }
+        let ph = self.playhead;
+        let keys = match w.as_slice() {
+            ["pip", "unkey", "all"] if !c.xkeys.is_empty() => Some(crate::XKeys::NONE),
+            ["pip", "unkey", "all"] => None,
+            _ if !c.covers(ph) => None,
+            ["pip", "key"] => c.xkeys.with(c.src_tick(ph), c.xform_at(ph)),
+            _ => c.xkeys.without(c.src_tick(ph)),
+        };
+        Some(match keys {
+            Some(k) => self.set_xkeys(k),
+            None => Err(EditError::XKey),
+        })
+    }
+}
+
+// ---- STRIAOPACITYKEYS (LEDGER SR9048): the opacity point words through the one commit (named tail block) ----
+// `opacity-key [<pct>]` sets (or replaces) an opacity point at the playhead on every selected clip under it (bare: the
+// clip's own `opacity_at(playhead)`, pinning the curve there); `opacity-unkey` removes the point at the playhead. Each is
+// ONE commit through `Timeline::set_opacity_key` / `clear_opacity_key` (nothing commits when nothing changes). Refused by
+// name: no selection `EditError::NoClip`; no selected clip under the playhead, a full clip, or no point to clear
+// `EditError::OpacityKey`; a percent that is not 0..=100, an extra word, or an audio clip `EditError::Opacity`.
+impl EditorState {
+    /// STRIAOPACITYKEYS: an opacity point at the playhead on each selected clip under it, at `pct` (or its own value).
+    pub fn set_opacity_key(&mut self, pct: Option<u8>) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let tl = self.timeline.set_opacity_key(&self.set, self.playhead, pct)?;
+        if tl != self.timeline {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+    /// STRIAOPACITYKEYS: the opacity point at the playhead removed from each selected clip under it.
+    pub fn clear_opacity_key(&mut self) -> Result<(), EditError> {
+        if self.set.is_empty() {
+            return Err(EditError::NoClip);
+        }
+        let tl = self.timeline.clear_opacity_key(&self.set, self.playhead)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// STRIAOPACITYKEYS: the `opacity-key` / `opacity-unkey` words of [`EditorState::verb`]; `None` for any other word.
+    fn opacity_key_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        match w.next() {
+            Some("opacity-key") => Some(match (w.next(), w.next()) {
+                (None, _) => self.set_opacity_key(None),
+                (Some(p), None) => match p.parse::<u8>().ok().filter(|&p| p <= crate::OPAQUE) {
+                    Some(p) => self.set_opacity_key(Some(p)),
+                    None => Err(EditError::Opacity),
+                },
+                _ => Err(EditError::Opacity),
+            }),
+            Some("opacity-unkey") => Some(match w.next() {
+                None => self.clear_opacity_key(),
+                Some(_) => Err(EditError::Opacity),
+            }),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIASOURCEVIEWER (LEDGER SR9045): the source monitor, session state, and the three-point edit from it (named tail block) ----
+// A source is LOADED into [`EditorState::source`] ([`SourceMon`]: the reel, its own source playhead and its own in / out
+// marks, out exclusive like the timeline's): SESSION state, never the document's (no commit, no undo step, no dirty, no
+// EDL line; `Timeline::marks` stays the export range). The words ride THE dispatch both faces call: `source <reel>` (at 0),
+// bare `source` (the selected clip's reel at the source tick under the playhead: match frame), `unload`, `src-prev` /
+// `src-next` (one tick, clamped to the reel), `src-in` / `src-out` (at the source playhead, keeping the other; in not before
+// out: `EditError::Marks`; nothing loaded: `EditError::NoSource`). With a source loaded, bare `insert` / `overwrite` lay its
+// marked range (in or 0 .. out or the duration) at the TIMELINE playhead through SR976's `place_tracks_at_playhead` (ONE
+// commit): on each of its kinds' first track holding the reel, else that kind's first track. The source stays loaded.
+// The host face previews it through its one frame road over [`EditorState::source_view`] (a one-clip timeline).
+
+/// A loaded source: the reel, the source playhead (`0..duration`), its own in / out marks and the track kinds an insert
+/// lays it on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceMon {
+    pub src: crate::SourceId,
+    pub at: i64,
+    pub marks: (Option<i64>, Option<i64>),
+    pub kinds: Vec<crate::Kind>,
+}
+
+impl EditorState {
+    /// Load source `src` at its tick 0, no marks. `kinds`: the kinds an insert lays it on (empty: the kinds of the tracks
+    /// its clips sit on). Unknown `src`: `EditError::NoSource`. Pushes nothing.
+    pub fn load_source(&mut self, src: crate::SourceId, kinds: &[crate::Kind]) -> Result<(), EditError> {
+        self.load_source_at(src, 0, kinds)
+    }
+    /// [`EditorState::load_source`] at source tick `at` (clamped to the reel).
+    fn load_source_at(&mut self, src: crate::SourceId, at: i64, kinds: &[crate::Kind]) -> Result<(), EditError> {
+        let dur = self.timeline.source(src).ok_or(EditError::NoSource)?.duration;
+        let kinds: Vec<crate::Kind> = if kinds.is_empty() {
+            [crate::Kind::Video, crate::Kind::Audio].into_iter().filter(|k| self.timeline.tracks.iter().any(|t| t.kind == *k && t.clips.iter().any(|c| c.src == src))).collect()
+        } else {
+            kinds.to_vec()
+        };
+        self.source = Some(SourceMon { src, at: at.clamp(0, (dur - 1).max(0)), marks: (None, None), kinds });
+        Ok(())
+    }
+    /// The tracks a loaded source's insert lays on: for each of its kinds, the first track of that kind holding a clip of
+    /// the reel, else the first track of that kind (deduped, in kind order). Empty when nothing is loaded.
+    pub fn source_tracks(&self) -> Vec<usize> {
+        let Some(m) = self.source.as_ref() else { return Vec::new() };
+        let tracks = &self.timeline.tracks;
+        let mut out = Vec::new();
+        for k in &m.kinds {
+            let holding = tracks.iter().position(|t| t.kind == *k && t.clips.iter().any(|c| c.src == m.src));
+            if let Some(t) = holding.or_else(|| tracks.iter().position(|t| t.kind == *k)) {
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+        out
+    }
+    /// The loaded source's marked range laid at the playhead (ONE commit through `place_tracks_at_playhead`); `None` when
+    /// nothing is loaded (SR852's selected-clip road decides). No track for its kinds: `EditError::NoTrack`.
+    pub fn insert_source(&mut self, mode: crate::Mode) -> Option<Result<(), EditError>> {
+        let m = self.source.clone()?;
+        let Some(dur) = self.timeline.source(m.src).map(|s| s.duration) else { return Some(Err(EditError::NoSource)) };
+        let (a, b) = source_marked(&m, dur); // STRIASOURCEDRAG (SR9081): the one marked-range rule, shared with the drop (file tail)
+        let tracks = self.source_tracks();
+        Some(self.place_tracks_at_playhead(&tracks, m.src, a, b, mode))
+    }
+    /// The loaded source as a one-clip timeline: one video track showing source tick `at` at tick 0 (the face's frame road
+    /// renders its tick 0). `None` when nothing is loaded or the reel is gone.
+    pub fn source_view(&self) -> Option<Timeline> {
+        let m = self.source.as_ref()?;
+        self.timeline.source(m.src)?;
+        let mut v = self.timeline.clone();
+        v.tracks.clear();
+        v.audio_xfades.clear();
+        v.marks = (None, None);
+        let t = v.add_track(crate::Kind::Video);
+        v.tracks[t].clips.push(Clip::new(m.src, m.at, m.at + 1, 0));
+        Some(v)
+    }
+    /// The face's standing line while a source is loaded: `source A 00:00:00:12  in 00:00:00:05  out --` (ticks when the
+    /// timebase is not a whole fps).
+    pub fn source_line(&self) -> Option<alloc::string::String> {
+        let m = self.source.as_ref()?;
+        let reel = self.timeline.source(m.src).map_or_else(|| alloc::format!("{}", m.src.0), |s| s.reel.clone());
+        let fps = self.timeline.fps();
+        let tc = |t: Option<i64>| -> alloc::string::String {
+            match (t, fps) {
+                (None, _) => alloc::string::String::from("--"),
+                (Some(t), Some(f)) => edl::timecode(t, f),
+                (Some(t), None) => alloc::format!("{t}"),
+            }
+        };
+        Some(alloc::format!("source {reel} {}  in {}  out {}", tc(Some(m.at)), tc(m.marks.0), tc(m.marks.1)))
+    }
+    /// The selected clip's reel loaded at the source tick under the playhead (clamped into the clip).
+    fn load_selected(&mut self) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let at = c.src_in + (self.playhead - c.at).clamp(0, (c.src_out - c.src_in - 1).max(0));
+        self.load_source_at(c.src, at, &[])
+    }
+    /// The source playhead stepped `dt` ticks, clamped to the reel.
+    fn source_step(&mut self, dt: i64) -> Result<(), EditError> {
+        let src = self.source.as_ref().ok_or(EditError::NoSource)?.src;
+        let dur = self.timeline.source(src).ok_or(EditError::NoSource)?.duration;
+        let m = self.source.as_mut().ok_or(EditError::NoSource)?;
+        m.at = (m.at + dt).clamp(0, (dur - 1).max(0));
+        Ok(())
+    }
+    /// The source's `edge` mark set at the source playhead, keeping the other; in not before out: `EditError::Marks`.
+    fn source_mark(&mut self, edge: Edge) -> Result<(), EditError> {
+        let m = self.source.as_mut().ok_or(EditError::NoSource)?;
+        let marks = match edge {
+            Edge::In => (Some(m.at), m.marks.1),
+            Edge::Out => (m.marks.0, Some(m.at)),
+        };
+        if let (Some(a), Some(b)) = marks {
+            if a >= b {
+                return Err(EditError::Marks);
+            }
+        }
+        m.marks = marks;
+        Ok(())
+    }
+    /// The source monitor's words of [`EditorState::verb`]; `None` for any other word or shape.
+    fn source_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        Some(match source_words(v)? {
+            ("source", Some(reel)) => match self.timeline.source_by_reel(reel).map(|s| s.id) {
+                Some(id) => self.load_source(id, &[]),
+                None => Err(EditError::NoSource),
+            },
+            ("source", None) => self.load_selected(),
+            ("unload", None) => {
+                self.source = None;
+                Ok(())
+            }
+            ("src-prev", None) => self.source_step(-1),
+            ("src-next", None) => self.source_step(1),
+            ("src-in", None) => self.source_mark(Edge::In),
+            ("src-out", None) => self.source_mark(Edge::Out),
+            _ => return None,
+        })
+    }
+}
+
+/// `source [<reel>]`, `unload`, `src-prev`, `src-next`, `src-in`, `src-out` -> `(word, argument)`; any other word, or more
+/// than one argument, is not this verb.
+fn source_words(v: &str) -> Option<(&str, Option<&str>)> {
+    let mut w = v.split_ascii_whitespace();
+    let head = w.next()?;
+    let arg = w.next();
+    if w.next().is_some() || !matches!(head, "source" | "unload" | "src-prev" | "src-next" | "src-in" | "src-out") {
+        return None;
+    }
+    Some((head, arg))
+}
+
+#[cfg(test)]
+mod striasourceviewer_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// A 13..23 at 0 on V1 and A1; B and C (50 ticks each) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        }
+        EditorState::new(tl)
+    }
+
+    fn words(st: &mut EditorState, vs: &[&str]) {
+        for v in vs {
+            assert_eq!(st.verb(v), Some(Ok(())), "{v}");
+        }
+    }
+
+    /// Loading, stepping and marking push nothing: the timeline, undo, redo and playhead stay; the step clamps to the reel.
+    #[test]
+    fn striasourceviewer_load_step_mark_push_nothing() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("source A"), Some(Ok(())));
+        assert_eq!(st.source, Some(SourceMon { src: SourceId(0), at: 0, marks: (None, None), kinds: alloc::vec![Kind::Video, Kind::Audio] }));
+        words(&mut st, &["src-next", "src-next", "src-in", "src-next", "src-next", "src-next", "src-out", "src-prev"]);
+        assert_eq!(st.source.as_ref().map(|m| (m.at, m.marks)), Some((4, (Some(2), Some(5)))));
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.redo_depth(), st.playhead), (tl0, 0, 0, 0));
+        words(&mut st, &["source C", "src-prev"]);
+        assert_eq!(st.source.as_ref().map(|m| (m.src, m.at, m.marks, m.kinds.len())), Some((SourceId(2), 0, (None, None), 0)), "C on no track: no kinds");
+        for _ in 0..60 {
+            words(&mut st, &["src-next"]);
+        }
+        assert_eq!(st.source.as_ref().map(|m| m.at), Some(49), "clamped to the reel's last tick");
+        words(&mut st, &["unload", "unload"]);
+        assert_eq!(st.source, None);
+    }
+
+    /// With a source loaded, bare insert / overwrite lay its marked range at the timeline playhead on V1 and A1 in ONE
+    /// commit; the source stays loaded with its marks; one undo restores.
+    #[test]
+    fn striasourceviewer_insert_lays_the_marked_range() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.load_source(SourceId(2), &[Kind::Video, Kind::Audio]), Ok(()));
+        for _ in 0..10 {
+            words(&mut st, &["src-next"]);
+        }
+        words(&mut st, &["src-in"]);
+        for _ in 0..10 {
+            words(&mut st, &["src-next"]);
+        }
+        words(&mut st, &["src-out"]);
+        st.seek(5);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let c = Clip::new(SourceId(2), 10, 20, 5);
+        assert_eq!(st.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap());
+        assert_eq!((st.undo_depth(), st.playhead, st.selected()), (1, 15, Some(c)));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(10), Some(20))), "the source stays loaded, marks kept");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0);
+        let mut o = state();
+        assert_eq!(o.load_source(SourceId(1), &[Kind::Video]), Ok(()));
+        o.seek(2);
+        assert_eq!(o.verb("overwrite"), Some(Ok(())));
+        assert_eq!(o.timeline, state().timeline.place(0, Clip::new(SourceId(1), 0, 50, 2), Mode::Overwrite).unwrap(), "no marks: the whole reel, V1 only");
+    }
+
+    /// Refusals by name, each changing nothing; a malformed shape is not this verb.
+    #[test]
+    fn striasourceviewer_refusals() {
+        let mut st = state();
+        for v in ["src-in", "src-out", "src-prev", "src-next"] {
+            assert_eq!(st.verb(v), Some(Err(EditError::NoSource)), "{v}");
+        }
+        assert_eq!(st.verb("source Z"), Some(Err(EditError::NoSource)));
+        assert_eq!(st.verb("source A B"), None);
+        words(&mut st, &["source A", "src-next", "src-next", "src-next", "src-next", "src-next", "src-out", "src-next", "src-next", "src-next"]);
+        assert_eq!(st.verb("src-in"), Some(Err(EditError::Marks)));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, Some(5))));
+        words(&mut st, &["source B"]);
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("insert"), Some(Err(EditError::NoTrack)), "B sits on no track and names no kind");
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    }
+
+    /// Bare `source` is match frame: the selected clip's reel at the source tick under the playhead; none selected: NoClip.
+    #[test]
+    fn striasourceviewer_bare_source_matches_the_frame() {
+        let mut st = state();
+        assert_eq!(st.verb("source"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.select(0, 0), Ok(()));
+        st.seek(4);
+        assert_eq!(st.verb("source"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| (m.src, m.at)), Some((SourceId(0), 17)));
+    }
+
+    /// The one-clip view and the standing line follow the source; nothing loaded: neither.
+    #[test]
+    fn striasourceviewer_view_and_line() {
+        let mut st = state();
+        assert_eq!((st.source_view(), st.source_line()), (None, None));
+        words(&mut st, &["source A", "src-next", "src-next", "src-next"]);
+        let mut want = st.timeline.clone();
+        want.tracks.clear();
+        want.audio_xfades.clear();
+        want.marks = (None, None);
+        want.add_track(Kind::Video);
+        want.tracks[0].clips = alloc::vec![Clip::new(SourceId(0), 3, 4, 0)];
+        assert_eq!(st.source_view(), Some(want));
+        assert_eq!(st.source_line().as_deref(), Some("source A 00:00:00:03  in --  out --"));
+        words(&mut st, &["src-in"]);
+        assert_eq!(st.source_line().as_deref(), Some("source A 00:00:00:03  in 00:00:00:03  out --"));
+    }
+}
+
+// ---- STRIAPANAUTOMATION (LEDGER SR9050): the pan points at the playhead (named tail block) ----
+// `pan-key` sets a pan point on the selected clip at the playhead holding the clip's pan there (`Clip::pan_at`), `pan-key <x>`
+// sets it to `round(x * 127)` (SR861's `pan_words` parses the decimal, so there is one rule), `pan-unkey` clears the point
+// at the playhead. The point's tick is the SOURCE tick under the playhead. Each rides THE one `commit` (one undo step; a
+// point already holding the value commits nothing). Refused by name: no clip selected, or the playhead outside the selected
+// clip's `[at, end)`, `EditError::NoClip`; the points full, or no point to clear, `EditError::PanKey`. A malformed word is
+// not this verb (`None`).
+impl EditorState {
+    /// The `pan-key [<x>]` / `pan-unkey` words of [`EditorState::verb`]; `None` for any other word.
+    fn pankey_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let set = pankey_words(v)?;
+        Some(self.pan_key_at_playhead(set))
+    }
+    /// The pan point at the playhead on the selected clip: `Some(None)` sets it to the clip's pan there, `Some(Some(p))` to
+    /// `p`, `None` clears it (one commit).
+    pub fn pan_key_at_playhead(&mut self, set: Option<Option<i8>>) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if self.playhead < c.at || self.playhead >= c.end() {
+            return Err(EditError::NoClip);
+        }
+        let s = c.src_in + (self.playhead - c.at);
+        let tl = match set {
+            Some(p) => {
+                let p = p.unwrap_or(c.pan_at(self.playhead));
+                if c.pan_keys.points().iter().any(|&q| q == (s, p)) {
+                    return Ok(());
+                }
+                self.timeline.set_pan_key(track, idx, s, p)?
+            }
+            None => self.timeline.clear_pan_key(track, idx, s)?,
+        };
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+/// `pan-key` -> `Some(Some(None))`, `pan-key <x>` (x as `pan <x>` takes it) -> `Some(Some(Some(p)))`, `pan-unkey` ->
+/// `Some(None)`; any other shape is not this verb.
+fn pankey_words(v: &str) -> Option<Option<Option<i8>>> {
+    if v == "pan-unkey" {
+        return Some(None);
+    }
+    let rest = v.strip_prefix("pan-key")?;
+    if rest.is_empty() {
+        return Some(Some(None));
+    }
+    rest.starts_with(' ').then(|| pan_words(&alloc::format!("pan{rest}")))?.map(|p| Some(Some(p)))
+}
+
+// ---- STRIAKMARKERJUMP (LEDGER SR9064): the jump keys both faces bind (named tail block) ----
+// One character means one word on both faces: `;` / `'` are SR894's `marker-` / `marker+` (view words through
+// `EditorState::verb`). The kernel Player's key door reads this table (vplay.rs `edit_verb`); the host face's KEYS rows
+// are a literal slice and a test (stria tests/nle.rs) ties them to it.
+
+/// STRIAKMARKERJUMP (SR9064): the key bytes of the marker jump words.
+pub const JUMP_KEYS: [(u8, &str); 2] = [(b';', "marker-"), (b'\'', "marker+")];
+
+/// STRIAKMARKERJUMP (SR9064): the jump word a key byte names ([`JUMP_KEYS`]); `None` for any other byte.
+pub fn jump_key(b: u8) -> Option<&'static str> {
+    JUMP_KEYS.iter().find(|k| k.0 == b).map(|k| k.1).or_else(|| cut_jump_key(b)).or_else(|| end_jump_key(b)) // STRIAKCUTJUMP (LEDGER SR9091): Up / Down the cut jumps (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End (file tail)
+}
+
+#[cfg(test)]
+mod striakmarkerjump_tests {
+    use super::*;
+    use crate::Kind;
+
+    #[test]
+    fn striakmarkerjump_keys_name_the_marker_jump_words() {
+        assert_eq!(jump_key(b';').and_then(jump_word), Some((Jump::Marker, false)));
+        assert_eq!(jump_key(b'\'').and_then(jump_word), Some((Jump::Marker, true)));
+        for b in [b'm', b':', b'"', b',', b'.', b' ', 0u8] {
+            assert_eq!(jump_key(b), None, "{b}");
+        }
+    }
+
+    #[test]
+    fn striakmarkerjump_key_word_jumps_through_the_one_dispatch() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        let mut st = EditorState::new(tl);
+        st.timeline = st.timeline.mark(5, "A").unwrap().mark(30, "B").unwrap();
+        let tl0 = st.timeline.clone();
+        let (back, fwd) = (jump_key(b';').unwrap(), jump_key(b'\'').unwrap());
+        for want in [5, 30, 30] {
+            assert_eq!(st.verb(fwd), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        for want in [5, 5] {
+            assert_eq!(st.verb(back), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        assert_eq!(st.timeline, tl0);
+        assert!(!st.undo(), "a jump key is not an undo step");
+    }
+}
+
+// ---- STRIAKINSERT (LEDGER SR9062): the laying words, held once for both faces (named tail block) ----
+// The six words that LAY a clip (SR852 `insert` / `overwrite`, SR905 `insert-marked` / `overwrite-marked`, SR985
+// `insert-all` / `insert-marked-all`): after `Some(Ok(()))` from one of them the editor's playhead sits at the laid clip's
+// end (`place_at_playhead`), so a repeat appends. The host face's laid line (stria nle_face `laid_verb`) and the kernel
+// Player's restart (vplay.rs `edit_key`, its `w` / `d` / `W` / `D` keys) both read this list; neither keeps a copy.
+
+/// `v`'s first word is a laying word (the six insert / overwrite words), with or without arguments.
+pub fn lays(v: &str) -> bool {
+    matches!(v.split_ascii_whitespace().next(), Some("insert" | "overwrite" | "insert-marked" | "overwrite-marked" | "insert-all" | "insert-marked-all"))
+}
+
+#[cfg(test)]
+mod striakinsert_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// SR852's cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// The kernel Player's `edit_key` by hand: the playhead at `t`, the shown clip (V1 here) selected, then the word.
+    fn key(st: &mut EditorState, t: i64, word: &str) -> Option<Result<(), EditError>> {
+        st.seek(t);
+        match st.timeline.clip_at(0, t) {
+            Some(i) => st.select(0, i).unwrap(),
+            None => st.deselect(),
+        }
+        st.verb(word)
+    }
+
+    #[test]
+    fn striakinsert_lays_the_six_words() {
+        for v in ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "insert B 0 10", "overwrite-marked x"] {
+            assert!(lays(v), "{v}");
+        }
+        for v in ["split", "target", "target V2", "insertx", "inserts", "", "help"] {
+            assert!(!lays(v), "{v}");
+        }
+    }
+
+    /// `w` at 15 inserts the shown clip's source at 15 and lands at 25 (the restart); a second `w` there lays the clip shown at
+    /// 25 at 25: nothing is split, the first laid clip stands.
+    #[test]
+    fn striakinsert_player_sequence_w_then_w_appends() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(key(&mut st, 15, "insert"), Some(Ok(())));
+        let tl1 = tl0.place(0, Clip::new(SourceId(1), 0, 10, 15), Mode::Insert).unwrap();
+        assert_eq!(st.timeline, tl1);
+        assert!(lays("insert"));
+        assert_eq!(st.playhead, 25, "the Player restarts at the laid end");
+        assert_eq!(key(&mut st, st.playhead, "insert"), Some(Ok(())));
+        assert_eq!(st.timeline, tl1.place(0, Clip::new(SourceId(1), 5, 10, 25), Mode::Insert).unwrap());
+        assert_eq!(st.timeline.tracks[0].clips.iter().filter(|c| c.src == SourceId(1) && c.src_in == 0 && c.src_out == 10).count(), 1, "the first laid clip is not split");
+        assert_eq!(st.playhead, 30);
+        assert_eq!(st.undo_depth(), 2);
+    }
+
+    /// `W` with marks 5..9 lays the shown clip's source from its in point for 4 ticks at 5 and lands at 9; `D` with a mark
+    /// unset is refused by name and leaves the timeline and the playhead.
+    #[test]
+    fn striakinsert_player_sequence_marked() {
+        let mut st = state();
+        st.timeline.marks = (Some(5), Some(9));
+        let tl0 = st.timeline.clone();
+        assert_eq!(key(&mut st, 5, "insert-marked"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(0), 13, 17, 5), Mode::Insert).unwrap());
+        assert_eq!(st.playhead, 9);
+        let mut st = state();
+        st.timeline.marks = (Some(5), None);
+        let tl0 = st.timeline.clone();
+        assert_eq!(key(&mut st, 12, "overwrite-marked"), Some(Err(EditError::NoMarks)));
+        assert_eq!(st.timeline, tl0);
+        assert_eq!(st.playhead, 12);
+    }
+}
+
+// ---- STRIAGAINENVELOPE (LEDGER SR9047): the selected clip's gain envelope points at the playhead through the one commit (named tail block) ----
+// The words ride THE verb dispatch both faces call; each acts on the selected clip under the playhead, at the playhead's
+// SOURCE tick: `env` puts a point there at the envelope's current offset (the sound unchanged), `env <dB>` sets / adds
+// one, `env-` / `env+` step it by [`GAIN_STEP_CDB`] (added at the current offset if absent), `env-del` removes it,
+// `env-clear` removes every point (no playhead needed). Each is ONE commit through `Timeline::set_gain_env`; the same
+// envelope commits nothing. Refused: no selected clip, or the playhead outside it, `NoClip`; a bad number, an extra word, a
+// full envelope, an offset out of range or no point to remove, `Gain`.
+impl EditorState {
+    /// The selected clip's gain envelope set to `env` (`Timeline::set_gain_env`, ONE commit; the same commits nothing).
+    pub fn set_selected_gain_env(&mut self, env: crate::GainEnv) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if c.gain_env == env {
+            return Ok(());
+        }
+        let tl = self.timeline.set_gain_env(track, idx, env)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `env` words of [`EditorState::verb`]; `None` when `v` is none of them.
+    fn env_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let word = w.next().filter(|w| matches!(*w, "env" | "env-" | "env+" | "env-del" | "env-clear"))?;
+        let (arg, extra) = (w.next(), w.next());
+        Some(self.env_word(word, arg, extra.is_some()))
+    }
+    fn env_word(&mut self, word: &str, arg: Option<&str>, extra: bool) -> Result<(), EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        if extra || (arg.is_some() && word != "env") {
+            return Err(EditError::Gain);
+        }
+        if word == "env-clear" {
+            return self.set_selected_gain_env(crate::GainEnv::EMPTY);
+        }
+        if !c.covers(self.playhead) {
+            return Err(EditError::NoClip);
+        }
+        let s = c.src_tick(self.playhead);
+        let (e, cur) = (c.gain_env, c.gain_env.at(s));
+        let next = match (word, arg) {
+            ("env", None) => e.with(s, cur),
+            ("env", Some(db)) => cdb_of(db).ok_or(EditError::Gain).and_then(|cdb| e.with(s, cdb)),
+            ("env-", _) => e.with(s, cur.saturating_sub(GAIN_STEP_CDB)),
+            ("env+", _) => e.with(s, cur.saturating_add(GAIN_STEP_CDB)),
+            _ => e.without(s),
+        }?;
+        self.set_selected_gain_env(next)
+    }
+}
+
+#[cfg(test)]
+mod striagainenvelope_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// A1: A 10..30 at tick 5 (source tick = tick + 5), selected, the playhead at 10.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let t = tl.add_track(Kind::Audio);
+        tl.tracks[t].clips = alloc::vec![Clip::new(a, 10, 30, 5)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.seek(10);
+        st
+    }
+
+    fn pts(st: &EditorState) -> Vec<(i64, i32)> {
+        st.timeline.tracks[0].clips[0].gain_env.points().to_vec()
+    }
+
+    /// M3: each word one undo step at the playhead's SOURCE tick; the same envelope commits nothing; undo restores.
+    #[test]
+    fn striagainenvelope_words() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb("env -6"), Some(Ok(())));
+        assert_eq!((pts(&st), st.undo_depth()), (alloc::vec![(15, -600)], 1));
+        assert_eq!(st.verb("env -6.0"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the same envelope commits nothing");
+        st.seek(20);
+        assert_eq!(st.verb("env"), Some(Ok(())));
+        assert_eq!(pts(&st), alloc::vec![(15, -600), (25, -600)], "bare: the current (held) offset");
+        assert_eq!(st.verb("env+"), Some(Ok(())));
+        assert_eq!(pts(&st), alloc::vec![(15, -600), (25, -500)]);
+        assert_eq!(st.verb("env-"), Some(Ok(())));
+        assert_eq!(pts(&st), alloc::vec![(15, -600), (25, -600)]);
+        assert_eq!(st.verb("env-del"), Some(Ok(())));
+        assert_eq!(pts(&st), alloc::vec![(15, -600)]);
+        assert_eq!(st.verb("env-clear"), Some(Ok(())));
+        assert_eq!((pts(&st), st.undo_depth()), (alloc::vec![], 6));
+        assert_eq!(st.verb("env-clear"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 6, "nothing to clear commits nothing");
+        for _ in 0..6 {
+            st.undo();
+        }
+        assert_eq!(st.timeline, tl0);
+    }
+
+    /// M3: refusals by name leave the state.
+    #[test]
+    fn striagainenvelope_refusals() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        for (w, e) in [("env x", EditError::Gain), ("env -6 1", EditError::Gain), ("env- 3", EditError::Gain), ("env-del", EditError::Gain), ("env 25", EditError::Gain)] {
+            assert_eq!(st.verb(w), Some(Err(e)), "{w}");
+        }
+        st.seek(30);
+        assert_eq!(st.verb("env"), Some(Err(EditError::NoClip)), "the playhead past the clip");
+        st.deselect();
+        st.seek(10);
+        assert_eq!(st.verb("env"), Some(Err(EditError::NoClip)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0));
+        assert_eq!(st.verb("envelope"), None);
+    }
+}
+
+// ---- STRIATRANSITIONKERNEL (LEDGER SR9057): `dur-` / `dur+` the head cut's transition one tick (named tail block) ----
+// The kernel Player selects a clip (the shown one), never a transition; `dur-` / `dur+` give it a transition target: the
+// transition on the SELECTED CLIP's head cut (its track, `at == clip.at`, not `to_black`), else the selected transition,
+// selected by `select_transition` and given `dur - 1` / `dur + 1` through THE length op `set_transition_dur` (one commit).
+// Refused as `EditError::Transition` (no target, a length below 1) or `Handle`; a refusal leaves the state exactly as it was.
+impl EditorState {
+    /// The transition on the selected clip's head cut, `(track, index)`; else the selected transition; `None` without one.
+    pub fn head_transition(&self) -> Option<(usize, usize)> {
+        let Some((t, i)) = self.selection else { return self.transition };
+        let c = self.timeline.tracks.get(t)?.clips.get(i)?;
+        let x = self.timeline.tracks[t].transitions.iter().position(|x| x.at == c.at && !x.to_black).or_else(|| self.black_tail(t, c))?; // STRIAKDUR (SR9089): else the clip's fade to black (file tail)
+        Some((t, x))
+    }
+    /// The `dur-` / `dur+` words of [`EditorState::verb`]; `None` for any other word.
+    fn transition_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let d = match v {
+            "dur-" => -1,
+            "dur+" => 1,
+            _ => return None,
+        };
+        let Some((t, i)) = self.head_transition() else { return Some(Err(EditError::Transition)) };
+        let keep = (self.selection, self.set.clone(), self.transition);
+        let r = self.select_transition(t, i).and_then(|()| {
+            let x = self.selected_transition().ok_or(EditError::Transition)?;
+            self.set_transition_dur(x.dur + d)
+        });
+        if r.is_err() {
+            (self.selection, self.set, self.transition) = keep;
+        }
+        Some(r)
+    }
+}
+
+// ---- STRIAKSHUTTLE (LEDGER SR9061): the J / K / L shuttle ladder both faces call (named tail block) ----
+// The host face's rule, lifted from `stria::nle_face::Face::key` so the kernel Player's keys take the SAME ladder: the
+// face passes its own ceiling (the host 8, the Player 4). Transport only: no timeline change, no undo step.
+
+/// The shuttle rate after `word` (frames per clock tick, negative = backward): `shuttle+` doubles a forward play up to
+/// `max`, else (paused, or playing backward) gives 1; `shuttle-` is its mirror down to `-max`, else -1; `stop` and any other
+/// word give 1. The caller then plays (`shuttle+` / `shuttle-`) or pauses (`stop`).
+pub fn shuttle_rate(word: &str, playing: bool, rate: i64, max: i64) -> i64 {
+    match word {
+        "shuttle+" => if playing && rate > 0 { rate.saturating_mul(2).min(max) } else { 1 },
+        "shuttle-" => if playing && rate < 0 { rate.saturating_mul(2).max(-max) } else { -1 },
+        _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod striakshuttle_tests {
+    use super::shuttle_rate;
+
+    /// STRIAKSHUTTLE M3: the Player's ceiling: L from 1x doubles to 2x, 4x and holds at 4x.
+    #[test]
+    fn striakshuttle_ladder_kernel_ceiling() {
+        let mut r = 1;
+        let mut seen = alloc::vec::Vec::new();
+        for _ in 0..4 {
+            r = shuttle_rate("shuttle+", true, r, 4);
+            seen.push(r);
+        }
+        assert_eq!(seen, [2, 4, 4, 4]);
+    }
+
+    /// STRIAKSHUTTLE M3: the host's ceiling (SHUTTLE_MAX 8): 2, 4, 8, held at 8; the mirror goes to -8.
+    #[test]
+    fn striakshuttle_ladder_host_ceiling() {
+        let (mut f, mut b) = (1, -1);
+        for _ in 0..4 {
+            f = shuttle_rate("shuttle+", true, f, 8);
+            b = shuttle_rate("shuttle-", true, b, 8);
+        }
+        assert_eq!((f, b), (8, -8));
+    }
+
+    /// STRIAKSHUTTLE M3: from a paused face either word starts at 1x its way, whatever the rate held.
+    #[test]
+    fn striakshuttle_from_paused_is_one() {
+        assert_eq!(shuttle_rate("shuttle+", false, 4, 8), 1);
+        assert_eq!(shuttle_rate("shuttle-", false, -4, 8), -1);
+        assert_eq!(shuttle_rate("shuttle+", false, 1, 4), 1);
+    }
+
+    /// STRIAKSHUTTLE M3: a direction change restarts at 1x the other way.
+    #[test]
+    fn striakshuttle_direction_change() {
+        assert_eq!(shuttle_rate("shuttle-", true, 4, 8), -1);
+        assert_eq!(shuttle_rate("shuttle+", true, -8, 8), 1);
+    }
+
+    /// STRIAKSHUTTLE M3: `stop` (K) is 1x from any rate.
+    #[test]
+    fn striakshuttle_stop_is_one() {
+        for r in [-8, -1, 1, 2, 4, 8] {
+            assert_eq!(shuttle_rate("stop", true, r, 8), 1);
+        }
+    }
+}
+
+// ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the playhead to the selected clip's previous / next placement point (named tail block) ----
+// `pip prev` / `pip next` seek the playhead ([`EditorState::seek`]) to the nearest point the selected clip SHOWS
+// ([`crate::Clip::point_ticks`]) strictly before / after it. View-only: no commit, no undo step, the document unchanged.
+// Refused: no clip selected `EditError::NoClip`; no shown point that way (unkeyed, audio, past the last) `EditError::XKey`.
+impl EditorState {
+    /// The nav words of [`EditorState::verb`]; `None` when `v` is neither.
+    fn xkey_nav_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let next = match v.split_ascii_whitespace().collect::<Vec<&str>>().as_slice() {
+            ["pip", "prev"] => false,
+            ["pip", "next"] => true,
+            _ => return None,
+        };
+        let Some(c) = self.selected() else { return Some(Err(EditError::NoClip)) };
+        let ph = self.playhead;
+        let to = if next { c.point_ticks().filter(|&t| t > ph).min() } else { c.point_ticks().filter(|&t| t < ph).max() };
+        Some(match to {
+            Some(t) => {
+                self.seek(t);
+                Ok(())
+            }
+            None => Err(EditError::XKey),
+        })
+    }
+}
+
+// ---- STRIAHISTORYRIPPLE (LEDGER SR9072): a set edit's undo entry names its clip count (named tail block) ----
+// The words in [`SET_WORDS`] run their op over the whole selected set (`ripple_delete_many`, `lift_many`, `move_many` /
+// `move_pair`, a set body drag's `move_set`); every other word acts on the primary only. SR876's ONE name store
+// ([`EditorState::arm_word`]) arms such a word as `delete (3 clips)` when the set holds more than one clip, so the history
+// line reads what was done; a set of one keeps the bare word. Read at arm time: the set the op is about to run over.
+
+/// The words whose op runs over the whole selected set.
+pub const SET_WORDS: [&str; 5] = ["delete", "lift", "nudge-", "nudge+", "drag move"];
+
+impl EditorState {
+    /// `v` as an undo entry's word: `"<v> (<n> clips)"` when `v` is one of [`SET_WORDS`] and the set holds `n > 1`
+    /// clips, else `v` unchanged.
+    pub fn counted_word(&self, v: &str) -> alloc::string::String {
+        let n = self.set.len();
+        if n > 1 && SET_WORDS.iter().any(|w| v == *w || v.strip_prefix(w).is_some_and(|r| r.starts_with(' '))) { // STRIAHISTORYNAMES (SR9106): a set word with its amount (`drag move +5`) keeps its count
+            alloc::format!("{v} ({n} clips)")
+        } else {
+            alloc::string::String::from(v)
+        }
+    }
+}
+
+// ---- STRIAXFORMKEYSEASE (LEDGER SR9070): the placement points' ease words through the one key commit (named tail block) ----
+// `pip ease` steps the selected keyed clip's curve through [`crate::Ease::ALL`] (InOut wraps to Linear); `pip ease <name>`
+// ([`crate::Ease::from_name`]: linear / in / out / inout) sets it. Each ONE commit of SR9049's [`EditorState::set_xkeys`];
+// the same curve again commits nothing. Refused: no clip selected `EditError::NoClip`; an audio clip `EditError::Kind`;
+// a clip with no points, an unknown name or extra words `EditError::XKey`.
+impl EditorState {
+    /// The ease words of [`EditorState::verb`]; `None` when `v` is none of them.
+    fn xease_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let w: Vec<&str> = v.split_ascii_whitespace().collect();
+        if !matches!(w.as_slice(), ["pip", "ease", ..]) {
+            return None;
+        }
+        let Some(c) = self.selected() else { return Some(Err(EditError::NoClip)) };
+        if self.selection.is_some_and(|(t, _)| self.timeline.tracks.get(t).is_some_and(|tr| tr.kind != crate::Kind::Video)) {
+            return Some(Err(EditError::Kind));
+        }
+        let keys = c.xkeys;
+        let all = crate::Ease::ALL;
+        let e = match w.as_slice() {
+            ["pip", "ease"] => Some(all[(all.iter().position(|&e| e == keys.ease()).unwrap_or(0) + 1) % all.len()]),
+            ["pip", "ease", name] => crate::Ease::from_name(name),
+            _ => None,
+        };
+        Some(match e.and_then(|e| keys.eased(e)) {
+            Some(k) => self.set_xkeys(k),
+            None => Err(EditError::XKey),
+        })
+    }
+}
+
+// ---- STRIATITLESTYLEFACE (LEDGER SR9077): the face's title step words through the one title-style commit (named tail block) ----
+// Four bare words step the selected title's [`crate::TitleStyle`] through SR9029's `EditorState::title_style` (ONE commit; a
+// step that lands on the same style, at a size edge, is Ok with no step): `title-size-` / `title-size+` move the size by
+// [`TITLE_SIZE_STEP`] inside 1..=[`crate::TITLE_SIZE_MAX`], `title-align` cycles left -> centre -> right, `title-ink` cycles
+// [`TITLE_INKS`] (an ink off the table goes to the first). The face's buttons send exactly these words.
+
+/// STRIATITLESTYLEFACE: what `title-size-` / `title-size+` move the size by (percent of the frame height).
+pub const TITLE_SIZE_STEP: u8 = 5;
+
+/// STRIATITLESTYLEFACE: the inks `title-ink` cycles: white, yellow, black, red.
+pub const TITLE_INKS: [[u8; 3]; 4] = [[0xFF, 0xFF, 0xFF], [0xFF, 0xCC, 0x00], [0x00, 0x00, 0x00], [0xFF, 0x00, 0x00]];
+
+/// STRIATITLESTYLEFACE: the four step words (the face's buttons).
+pub const TITLE_STEP_WORDS: [&str; 4] = ["title-size-", "title-size+", "title-align", "title-ink"];
+
+/// STRIATITLESTYLEFACE: `now` stepped by the word `v` (pure); `None` for any other word.
+pub fn title_step(now: crate::TitleStyle, v: &str) -> Option<crate::TitleStyle> {
+    use crate::TitleAlign;
+    Some(match v {
+        "title-size-" => crate::TitleStyle { size: now.size.saturating_sub(TITLE_SIZE_STEP).max(1), ..now },
+        "title-size+" => crate::TitleStyle { size: now.size.saturating_add(TITLE_SIZE_STEP).min(crate::TITLE_SIZE_MAX), ..now },
+        "title-align" => crate::TitleStyle {
+            align: match now.align {
+                TitleAlign::Left => TitleAlign::Centre,
+                TitleAlign::Centre => TitleAlign::Right,
+                TitleAlign::Right => TitleAlign::Left,
+            },
+            ..now
+        },
+        "title-ink" => {
+            let i = TITLE_INKS.iter().position(|&k| k == now.ink).map_or(0, |i| (i + 1) % TITLE_INKS.len());
+            crate::TitleStyle { ink: TITLE_INKS[i], ..now }
+        }
+        _ => return None,
+    })
+}
+
+impl EditorState {
+    /// STRIATITLESTYLEFACE: the selected clip's title source's style. Refused by name: no selection `NoClip`; a media reel (or a
+    /// missing source) `NoSource`.
+    pub fn selected_title_style(&self) -> Result<crate::TitleStyle, EditError> {
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        self.timeline.source(c.src).filter(|s| s.title.is_some()).map(|s| s.title_style).ok_or(EditError::NoSource)
+    }
+    /// STRIATITLESTYLEFACE: a [`TITLE_STEP_WORDS`] word through [`EditorState::title_style`] (`None` for any other word).
+    fn title_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !TITLE_STEP_WORDS.contains(&v) {
+            return None;
+        }
+        let now = match self.selected_title_style() { Ok(s) => s, Err(e) => return Some(Err(e)) };
+        Some(title_step(now, v).ok_or(EditError::Style).and_then(|s| self.title_style(s)))
+    }
+}
+
+#[cfg(test)]
+mod striatitlestyleface_tests {
+    use super::*;
+    use crate::{Kind, TitleAlign, TitleStyle};
+
+    /// V1 = A[0,10)@0 then a 25-tick title "Hello" laid at 10 (selected).
+    fn titled() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        assert_eq!(st.add_title("Hello", 25), Ok(()));
+        st
+    }
+
+    /// The pure steps: size clamps at 1 and the maximum, align and ink cycle, an ink off the table goes to white.
+    #[test]
+    fn striatitlestyleface_title_step_math() {
+        let d = TitleStyle::DEFAULT;
+        assert_eq!(title_step(d, "title-size+").map(|s| s.size), Some(15));
+        assert_eq!(title_step(d, "title-size-").map(|s| s.size), Some(5));
+        assert_eq!(title_step(TitleStyle { size: 48, ..d }, "title-size+").map(|s| s.size), Some(crate::TITLE_SIZE_MAX));
+        assert_eq!(title_step(TitleStyle { size: 3, ..d }, "title-size-").map(|s| s.size), Some(1));
+        assert_eq!(title_step(TitleStyle { size: 1, ..d }, "title-size-").map(|s| s.size), Some(1));
+        assert_eq!(title_step(d, "title-align").map(|s| s.align), Some(TitleAlign::Right));
+        assert_eq!(title_step(TitleStyle { align: TitleAlign::Right, ..d }, "title-align").map(|s| s.align), Some(TitleAlign::Left));
+        assert_eq!(title_step(TitleStyle { align: TitleAlign::Left, ..d }, "title-align").map(|s| s.align), Some(TitleAlign::Centre));
+        assert_eq!(title_step(d, "title-ink").map(|s| s.ink), Some(TITLE_INKS[1]));
+        assert_eq!(title_step(TitleStyle { ink: TITLE_INKS[3], ..d }, "title-ink").map(|s| s.ink), Some(TITLE_INKS[0]));
+        assert_eq!(title_step(TitleStyle { ink: [1, 2, 3], ..d }, "title-ink").map(|s| s.ink), Some(TITLE_INKS[0]));
+        assert_eq!(title_step(d, "title-size"), None);
+        assert_eq!(title_step(d, "title-style"), None);
+    }
+
+    /// Each word is one undo step through `verb`; a step at the edge is Ok with no step; undo restores.
+    #[test]
+    fn striatitlestyleface_one_step_each() {
+        let mut st = titled();
+        let style = |st: &EditorState| st.selected_title_style();
+        let d = st.undo_depth();
+        for (i, w) in TITLE_STEP_WORDS.iter().enumerate() {
+            assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+            assert_eq!(st.undo_depth(), d + i + 1, "{w} is one step");
+        }
+        let s = TitleStyle { size: 10, align: TitleAlign::Right, ink: TITLE_INKS[1] };
+        assert_eq!(style(&st), Ok(s), "size - then + is back at 10");
+        assert!(st.undo());
+        assert_eq!(style(&st), Ok(TitleStyle { ink: TITLE_INKS[0], ..s }), "one undo restores the ink");
+        assert_eq!(st.verb("title-style size=50"), Some(Ok(())));
+        let d = st.undo_depth();
+        assert_eq!(st.verb("title-size+"), Some(Ok(())), "at the edge");
+        assert_eq!(st.undo_depth(), d, "no step at the edge");
+    }
+
+    /// A media reel is `NoSource`, no selection `NoClip`; nothing is committed.
+    #[test]
+    fn striatitlestyleface_refusals() {
+        let mut st = titled();
+        assert_eq!(st.select_at(0, 3), Ok(()));
+        let d = st.undo_depth();
+        for w in TITLE_STEP_WORDS {
+            assert_eq!(st.verb(w), Some(Err(EditError::NoSource)), "{w}");
+        }
+        st.deselect();
+        for w in TITLE_STEP_WORDS {
+            assert_eq!(st.verb(w), Some(Err(EditError::NoClip)), "{w}");
+        }
+        assert_eq!(st.undo_depth(), d, "a refusal commits nothing");
+    }
+}
+
+// ---- STRIAKCUTJUMP (LEDGER SR9091): the clip-edge jump keys both faces bind (named tail block) ----
+// One key means one word on both faces: Up / Down are SR894's `cut-` / `cut+` (view words through `EditorState::verb`).
+// The kernel Player gets the arrows as single bytes (una_abi `KEY_UP` 0x1F / `KEY_DOWN` 0x1E; player.rs `key_route`
+// hands every byte but Space / Left / Right to `edit_post`) and reads them through [`jump_key`]; the host face gets the
+// named keys (`Up` / `Down`) through its KEYS slice, which a test (stria tests/nle.rs) ties to this table. timeline_core
+// does not link una_abi: vplay.rs asserts the bytes at compile time.
+
+/// STRIAKCUTJUMP (SR9091): `(Player byte, host key name, word)` of the clip-edge jump words.
+pub const CUT_JUMP_KEYS: [(u8, &str, &str); 2] = [(0x1F, "Up", "cut-"), (0x1E, "Down", "cut+")];
+
+/// STRIAKCUTJUMP (SR9091): the cut jump word a Player byte names ([`CUT_JUMP_KEYS`]); `None` for any other byte.
+pub fn cut_jump_key(b: u8) -> Option<&'static str> {
+    CUT_JUMP_KEYS.iter().find(|k| k.0 == b).map(|k| k.2)
+}
+
+#[cfg(test)]
+mod striakcutjump_tests {
+    use super::*;
+    use crate::Kind;
+
+    #[test]
+    fn striakcutjump_arrow_bytes_name_the_cut_words() {
+        assert_eq!(jump_key(0x1F).and_then(jump_word), Some((Jump::Cut, false)));
+        assert_eq!(jump_key(0x1E).and_then(jump_word), Some((Jump::Cut, true)));
+        assert_eq!(jump_key(b';').and_then(jump_word), Some((Jump::Marker, false)));
+        assert_eq!(jump_key(b'\'').and_then(jump_word), Some((Jump::Marker, true)));
+        for b in [0x1Cu8, 0x1D, 0x1B, b'm', 0u8] {
+            assert_eq!(cut_jump_key(b), None, "{b}");
+            assert_eq!(jump_key(b), None, "{b}");
+        }
+    }
+
+    #[test]
+    fn striakcutjump_arrow_key_jumps_through_the_one_dispatch() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 30, 10)];
+        let mut st = EditorState::new(tl);
+        let tl0 = st.timeline.clone();
+        let (back, fwd) = (jump_key(0x1F).unwrap(), jump_key(0x1E).unwrap());
+        for want in [10, 30, 30] {
+            assert_eq!(st.verb(fwd), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        for want in [10, 0, 0] {
+            assert_eq!(st.verb(back), Some(Ok(())));
+            assert_eq!(st.playhead, want);
+        }
+        assert_eq!(st.timeline, tl0);
+        assert!(!st.undo(), "a jump key is not an undo step");
+    }
+}
+
+// ---- STRIASPEEDREVERSE (LEDGER SR9067): the `reverse` word — the selected clip plays backwards, ONE commit (named tail block) ----
+// `reverse` toggles the selected clip's `reverse` through `Timeline::set_reverse` (its `at`, window, rate and length stay):
+// ONE commit, so undo restores the whole pre-op timeline; a refusal (`NoClip`, `Rate` for a reversed outgoing of a handle)
+// leaves the state. `trim` / `ripple_trim` on a reversed selection: STRIAREVERSEEDIT (SR9094) tail block (NLE-REVERSE-EDIT).
+impl EditorState {
+    /// Toggle the selected clip between forward and backward play (ONE commit).
+    pub fn reverse_selected(&mut self) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let tl = self.timeline.set_reverse(track, idx, !c.reverse)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// The `reverse` word of [`EditorState::verb`]; `None`: not this word.
+    fn reverse_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        (v == "reverse").then(|| self.reverse_selected())
+    }
+}
+
+// ---- STRIASOURCEPLAY (LEDGER SR9080): the loaded source as a playable reel, its seek and the tick the preview shows (named tail block) ----
+// The face plays a loaded source through its ONE play road over [`EditorState::source_reel`] (the whole reel at tick 0, one
+// track per kind, so a reel tick is a timeline tick): a second playhead, never a second play road. The stopped preview
+// renders the same reel at the source playhead. [`EditorState::source_seek`] is the source ruler's seek; session state:
+// no commit, no undo step, no dirty, no EDL line.
+
+impl EditorState {
+    /// The loaded source as a timeline: the document's clone with its tracks, audio crossfades and marks cleared, then one
+    /// track per kind of `kinds` (none: one video track) carrying the whole reel `0..duration` at tick 0. `None` when
+    /// nothing is loaded or the reel is gone.
+    pub fn source_reel(&self) -> Option<Timeline> {
+        let m = self.source.as_ref()?;
+        let dur = self.timeline.source(m.src)?.duration;
+        let mut v = self.timeline.clone();
+        v.tracks.clear();
+        v.audio_xfades.clear();
+        v.marks = (None, None);
+        let kinds: Vec<crate::Kind> = if m.kinds.is_empty() { alloc::vec![crate::Kind::Video] } else { m.kinds.clone() };
+        for k in kinds {
+            let t = v.add_track(k);
+            v.tracks[t].clips.push(Clip::new(m.src, 0, dur, 0));
+        }
+        Some(v)
+    }
+    /// The source playhead moved to source tick `t`, clamped to the reel; nothing loaded: `EditError::NoSource`. Pushes
+    /// nothing.
+    pub fn source_seek(&mut self, t: i64) -> Result<(), EditError> {
+        let src = self.source.as_ref().ok_or(EditError::NoSource)?.src;
+        let dur = self.timeline.source(src).ok_or(EditError::NoSource)?.duration;
+        let m = self.source.as_mut().ok_or(EditError::NoSource)?;
+        m.at = t.clamp(0, (dur - 1).max(0));
+        Ok(())
+    }
+    /// The tick the preview shows: the source playhead while a source is loaded, else the timeline playhead.
+    pub fn shown_tick(&self) -> i64 {
+        self.source.as_ref().map_or(self.playhead, |m| m.at)
+    }
+}
+
+#[cfg(test)]
+mod striasourceplay_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A 13..23 at 0 on V1 and A1; B (40 ticks) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        }
+        tl.marks = (Some(2), Some(9));
+        EditorState::new(tl)
+    }
+
+    /// The reel: one track per loaded kind carrying the whole reel at 0, marks cleared; no kinds: one video track; nothing
+    /// loaded: `None`. The document is untouched.
+    #[test]
+    fn striasourceplay_reel_is_the_whole_source_per_kind() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.source_reel(), None);
+        assert_eq!(st.verb("source A"), Some(Ok(())));
+        let r = st.source_reel().unwrap();
+        assert_eq!(r.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>(), alloc::vec![(Kind::Video, alloc::vec![Clip::new(SourceId(0), 0, 50, 0)]), (Kind::Audio, alloc::vec![Clip::new(SourceId(0), 0, 50, 0)])]);
+        assert_eq!((r.marks, r.end(), r.sources.len()), ((None, None), 50, 2));
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        let r = st.source_reel().unwrap();
+        assert_eq!(r.tracks.iter().map(|t| (t.kind, t.clips.clone())).collect::<Vec<_>>(), alloc::vec![(Kind::Video, alloc::vec![Clip::new(SourceId(1), 0, 40, 0)])], "B on no track: one video track");
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    }
+
+    /// The seek clamps to the reel and pushes nothing; the shown tick is the source playhead while loaded, else the
+    /// timeline's; nothing loaded: refused by name.
+    #[test]
+    fn striasourceplay_seek_clamps_and_shown_tick_follows() {
+        let mut st = state();
+        st.seek(7);
+        assert_eq!(st.source_seek(3), Err(EditError::NoSource));
+        assert_eq!(st.shown_tick(), 7);
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.shown_tick(), 0);
+        assert_eq!(st.source_seek(12), Ok(()));
+        assert_eq!((st.shown_tick(), st.playhead), (12, 7));
+        assert_eq!(st.source_seek(400), Ok(()));
+        assert_eq!(st.shown_tick(), 39);
+        assert_eq!(st.source_seek(-5), Ok(()));
+        assert_eq!(st.shown_tick(), 0);
+        assert_eq!((st.undo_depth(), st.redo_depth()), (0, 0));
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        assert_eq!(st.shown_tick(), 7);
+    }
+}
+
+// ---- STRIAKDUR (LEDGER SR9089): a selected clip's fade to black is a dur- / dur+ target (named tail block) ----
+// [`EditorState::head_transition`] falls back to the `to_black` transition at the selected clip's END when the clip has
+// no head transition (the head wins). With no clip at the playhead, [`EditorState::gap_select`] (the kernel Player's
+// `edit_key` pick) gives `dur-` / `dur+` the transition to black whose span covers the playhead (schedule.rs's ONE
+// `black_over` rule: the highest video track); every other word deselects as before.
+impl EditorState {
+    /// The index of the `to_black` transition at the end of clip `c` on track `t`.
+    fn black_tail(&self, t: usize, c: &Clip) -> Option<usize> {
+        self.timeline.tracks.get(t)?.transitions.iter().position(|x| x.to_black && x.at == c.end())
+    }
+    /// The transition to black whose span covers tick `at`, `(track, index)` (the schedule's pick).
+    pub fn black_at(&self, at: i64) -> Option<(usize, usize)> {
+        let (t, x) = crate::schedule::black_over(&self.timeline, at, None)?;
+        Some((t, self.timeline.tracks[t].transitions.iter().position(|y| *y == x)?))
+    }
+    /// No clip shown at `at`: deselect; for `dur-` / `dur+` the selected transition becomes [`EditorState::black_at`].
+    pub fn gap_select(&mut self, verb: &str, at: i64) {
+        self.deselect();
+        if verb == "dur-" || verb == "dur+" {
+            self.transition = self.black_at(at);
+        }
+    }
+}
+
+// ---- STRIAGAINENVCURVE (LEDGER SR9083): the selected clip's envelope curve through the one commit (named tail block) ----
+// `env-curve` toggles the selected clip's gain envelope between linear and equal-power; `env-curve linear` / `env-curve
+// equal` set it. ONE commit through `set_selected_gain_env`; the same curve commits nothing. Refused: no selected clip
+// `NoClip`; an envelope with no point (it is always linear), an unknown or extra word `Gain`. The playhead plays no part.
+impl EditorState {
+    /// The `env-curve` word of [`EditorState::verb`]; `None` for any other word.
+    fn env_curve_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        w.next().filter(|w| *w == "env-curve")?;
+        let (arg, extra) = (w.next(), w.next());
+        Some(self.env_curve_word(arg, extra.is_some()))
+    }
+    fn env_curve_word(&mut self, arg: Option<&str>, extra: bool) -> Result<(), EditError> {
+        let e = self.selected().ok_or(EditError::NoClip)?.gain_env;
+        if extra || e.is_empty() {
+            return Err(EditError::Gain);
+        }
+        let c = match arg {
+            None if e.curve() == crate::Curve::Linear => crate::Curve::EqualPower,
+            None => crate::Curve::Linear,
+            Some("linear") => crate::Curve::Linear,
+            Some("equal") => crate::Curve::EqualPower,
+            Some(_) => return Err(EditError::Gain),
+        };
+        self.set_selected_gain_env(e.curved(c))
+    }
+}
+
+#[cfg(test)]
+mod striagainenvcurve_tests {
+    use super::*;
+    use crate::{Curve, Kind};
+
+    /// A1: A 10..30 at tick 5, selected, one point at the playhead (source tick 15) and one at source tick 25.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let t = tl.add_track(Kind::Audio);
+        tl.tracks[t].clips = alloc::vec![Clip::new(a, 10, 30, 5)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.seek(10);
+        assert_eq!(st.verb("env -6"), Some(Ok(())));
+        st.seek(20);
+        assert_eq!(st.verb("env 0"), Some(Ok(())));
+        st
+    }
+
+    fn curve(st: &EditorState) -> Curve {
+        st.timeline.tracks[0].clips[0].gain_env.curve()
+    }
+
+    /// M3: bare toggles, the words set, one undo step each, the same curve commits nothing; undo restores.
+    #[test]
+    fn striagainenvcurve_words() {
+        let mut st = state();
+        let (tl0, d0) = (st.timeline.clone(), st.undo_depth());
+        assert_eq!(st.verb("env-curve"), Some(Ok(())));
+        assert_eq!((curve(&st), st.undo_depth()), (Curve::EqualPower, d0 + 1));
+        assert_eq!(st.verb("env-curve equal"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), d0 + 1, "the same curve commits nothing");
+        assert_eq!(st.verb("env-curve"), Some(Ok(())));
+        assert_eq!(curve(&st), Curve::Linear);
+        assert_eq!(st.verb("env-curve equal"), Some(Ok(())));
+        assert_eq!(st.verb("env-curve linear"), Some(Ok(())));
+        assert_eq!((curve(&st), st.undo_depth()), (Curve::Linear, d0 + 4));
+        for _ in 0..4 {
+            st.undo();
+        }
+        assert_eq!(st.timeline, tl0);
+    }
+
+    /// M3: refusals by name leave the state; other words are not this one.
+    #[test]
+    fn striagainenvcurve_refusals() {
+        let mut st = state();
+        let (tl0, d0) = (st.timeline.clone(), st.undo_depth());
+        for w in ["env-curve x", "env-curve equal 1"] {
+            assert_eq!(st.verb(w), Some(Err(EditError::Gain)), "{w}");
+        }
+        assert_eq!(st.verb("env-clear"), Some(Ok(())));
+        assert_eq!(st.verb("env-curve"), Some(Err(EditError::Gain)), "no point: always linear");
+        st.undo();
+        st.deselect();
+        assert_eq!(st.verb("env-curve"), Some(Err(EditError::NoClip)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, d0));
+        assert_eq!(st.verb("env-curves"), None);
+    }
+}
+
+// ---- STRIAKINSERTALL (LEDGER SR9090): the laid line both faces show (named tail block) ----
+// After a laying word (`lays`, SR9062) the selected clip is the laid one: [`EditorState::laid_line`] is its one line,
+// `<word>: <reel> <length> at <record in>` (timecode at the timeline's rate, frames for a non-integer time base). The host
+// face shows it on its message row (stria nle_face.rs SR924 `laid_verb`); the kernel Player paints it in its band's ruler
+// row through the band's label hook (vplay.rs `band_note_paint`). Neither face keeps a copy of the format.
+
+impl EditorState {
+    /// The selected (laid) clip as `<w>: <reel> <length> at <record in>`; `None` with no clip selected.
+    pub fn laid_line(&self, w: &str) -> Option<alloc::string::String> {
+        let c = self.selected()?;
+        let fps = self.timeline.fps();
+        let tc = |t: i64| fps.map_or_else(|| alloc::format!("{t}"), |f| edl::timecode(t, f));
+        let name = self.timeline.source(c.src).map_or_else(|| alloc::format!("{}", c.src.0), |x| x.reel.clone());
+        Some(alloc::format!("{w}: {name} {} at {}", tc(c.len()), tc(c.at)))
+    }
+}
+
+#[cfg(test)]
+mod striakinsertall_tests {
+    use super::*;
+    use crate::{Kind, Timebase};
+
+    /// SR852's cut list (A 13..23 at 0, B 0..10 at 10, A 23..33 at 25) on V1 and A1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        EditorState::new(tl)
+    }
+
+    /// No selection: no line. B selected, the playhead at 15, `insert` lays B 0..10 at 15: the host's SR924 string.
+    #[test]
+    fn striakinsertall_laid_line_names_the_laid_clip() {
+        let mut st = state();
+        assert_eq!(st.laid_line("insert"), None);
+        st.select(0, 1).unwrap();
+        st.seek(15);
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert_eq!(st.laid_line("insert").as_deref(), Some("insert: B 00:00:00:10 at 00:00:00:15"));
+    }
+
+    /// A non-integer time base (1001/30000) names the length and the record in as frames.
+    #[test]
+    fn striakinsertall_laid_line_frames_off_integer_rate() {
+        let mut st = state();
+        st.timeline.tb = Timebase { num: 1001, den: 30000 };
+        st.select(0, 1).unwrap();
+        st.seek(15);
+        assert_eq!(st.verb("overwrite"), Some(Ok(())));
+        assert_eq!(st.laid_line("overwrite").as_deref(), Some("overwrite: B 10 at 15"));
+    }
+}
+
+// ---- STRIASOURCEDRAG (LEDGER SR9081): the loaded source dropped on a track at a tick through the one placing road (named tail block) ----
+// THE drag model's `DragKind::Source` (view.rs) finishes here: the loaded source's marked range (`source_marked`, the rule
+// `insert_source` reads too) laid at the drop tick through SR976's `place_tracks_at_playhead` (ONE commit, one undo) on
+// `source_tracks` with the dropped row in place of its kind's track (an AV reel dropped on V2 lays V2 and A1). The tick
+// is reached by `seek` (clamped to the timeline: a drop past the end lays at the end); after the drop the playhead sits at
+// the laid clip's end, as after an insert; refused: the playhead restored and nothing committed.
+
+/// A loaded source's marked range: in or 0 .. out or the reel's duration `dur`.
+fn source_marked(m: &SourceMon, dur: i64) -> (i64, i64) {
+    (m.marks.0.unwrap_or(0), m.marks.1.unwrap_or(dur))
+}
+
+impl EditorState {
+    /// Lay the loaded source's marked range at tick `at` with `track` as its kind's track (`mode`, ONE commit). Nothing
+    /// loaded: `EditError::NoSource`; `track` missing or of a kind the source is not laid on: `EditError::NoTrack`.
+    pub fn drop_source(&mut self, track: usize, at: i64, mode: crate::Mode) -> Result<(), EditError> {
+        let m = self.source.clone().ok_or(EditError::NoSource)?;
+        let dur = self.timeline.source(m.src).ok_or(EditError::NoSource)?.duration;
+        let kind = self.timeline.tracks.get(track).ok_or(EditError::NoTrack)?.kind;
+        if !m.kinds.contains(&kind) {
+            return Err(EditError::NoTrack);
+        }
+        let tracks: Vec<usize> = self.source_tracks().into_iter().map(|t| if self.timeline.tracks[t].kind == kind { track } else { t }).collect();
+        let (a, b) = source_marked(&m, dur);
+        let ph = self.playhead;
+        self.seek(at);
+        let r = self.place_tracks_at_playhead(&tracks, m.src, a, b, mode);
+        if r.is_err() {
+            self.seek(ph);
+        }
+        r
+    }
+}
+
+#[cfg(test)]
+mod striasourcedrag_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// A 13..23 at 0 on V1, V2 and A1; B (50 ticks) on no track, loaded for video and audio.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..3 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        }
+        let mut st = EditorState::new(tl);
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st
+    }
+
+    /// Dropped on V2 at 4, B's marked range overwrites V2 and A1 (V1 untouched) in ONE undo step; the source stays loaded.
+    #[test]
+    fn striasourcedrag_drop_on_the_named_row_one_commit() {
+        let mut st = state();
+        st.source.as_mut().unwrap().marks = (Some(2), None);
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.drop_source(1, 4, Mode::Overwrite), Ok(()));
+        let c = Clip::new(SourceId(1), 2, 50, 4);
+        assert_eq!(st.timeline, tl0.place(1, c, Mode::Overwrite).unwrap().place(2, c, Mode::Overwrite).unwrap());
+        assert_eq!((st.undo_depth(), st.playhead, st.source.is_some()), (1, 52, true));
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0);
+    }
+
+    /// Refusals commit nothing and leave the playhead: nothing loaded, no such track, a kind the source is not laid on.
+    #[test]
+    fn striasourcedrag_drop_refusals() {
+        let mut st = state();
+        st.seek(7);
+        st.source.as_mut().unwrap().kinds = alloc::vec![Kind::Video];
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.drop_source(2, 3, Mode::Insert), Err(EditError::NoTrack), "A1 with a video-only source");
+        assert_eq!(st.drop_source(9, 3, Mode::Insert), Err(EditError::NoTrack));
+        st.source = None;
+        assert_eq!(st.drop_source(0, 3, Mode::Insert), Err(EditError::NoSource));
+        assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl0, 0, 7));
+    }
+}
+
+// ---- STRIAPANAUTOWRITE (LEDGER SR9084): a keyed clip's pan words write the point at the playhead (named tail block) ----
+// On a selected clip WITH pan points every pan word (`pan <x>`, `pan` / `pan-` / `pan+`, the grip drag and its preview, all
+// of which end in [`EditorState::set_selected_pan`]) writes the point at the playhead's source tick through SR9050's
+// [`EditorState::pan_key_at_playhead`] (its one `commit`; off the clip `EditError::NoClip`, full `EditError::PanKey`). The
+// pan shown there unchanged commits nothing. A clip without points keeps SR861's static pan road.
+impl EditorState {
+    /// A pan on a KEYED selected clip: the point at the playhead set to `pan_cq8`; `None` when the selected clip has no
+    /// points (the static pan, as before).
+    fn pankey_write(&mut self, pan_cq8: i8) -> Option<Result<(), EditError>> {
+        let c = self.selected().filter(|c| c.pan_keys.n > 0)?;
+        if c.covers(self.playhead) && c.pan_at(self.playhead) == pan_cq8 {
+            return Some(Ok(()));
+        }
+        Some(self.pan_key_at_playhead(Some(Some(pan_cq8))))
+    }
+}
+
+// ---- STRIAOPACITYKEYSFACE (LEDGER SR9085): the opacity step on a keyed clip writes the point at the playhead (named tail block) ----
+// `opacity-` / `opacity+` (SR958's `step_opacity_each`) on a clip WITH opacity points step the curve, not the static
+// percent the points override: the point at the playhead is set (replaced, or inserted there) to the clip's
+// `opacity_at(playhead)` + `d`, clamped to 0..=[`crate::OPAQUE`], through SR9048's `Timeline::set_opacity_key`. A keyed
+// clip not under the playhead, or full, is refused by name (`EditError::OpacityKey`); an unkeyed clip keeps SR958's road.
+
+/// STRIAOPACITYKEYSFACE: the step of `pick` on `tl` when it carries opacity points; `None` for an unkeyed clip.
+fn key_step(tl: &crate::Timeline, pick: (usize, usize), ph: i64, d: i16) -> Option<Result<crate::Timeline, EditError>> {
+    let c = tl.tracks.get(pick.0)?.clips.get(pick.1)?;
+    if c.opacity_keys.is_empty() {
+        return None;
+    }
+    let pct = (c.opacity_at(ph) as i16 + d).clamp(0, crate::OPAQUE as i16) as u8;
+    Some(tl.set_opacity_key(&[pick], ph, Some(pct)))
+}
+
+// ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): every listed clip's gain in ONE commit (named tail block) ----
+
+impl EditorState {
+    /// STRIANORMALIZELUFSMORE (SR9086): each `((track, clip index), gain_cdb)` set through `Timeline::set_gain`'s
+    /// validate, ONE commit (one undo step) when any gain moved; none moved commits nothing; a refusal commits nothing.
+    pub fn set_gains(&mut self, gains: &[((usize, usize), i32)]) -> Result<(), EditError> {
+        let mut tl = self.timeline.clone();
+        let mut moved = false;
+        for &((t, i), cdb) in gains {
+            let c = tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).ok_or(EditError::NoClip)?;
+            if c.gain_cdb == cdb {
+                continue;
+            }
+            tl = tl.set_gain(t, i, cdb)?;
+            moved = true;
+        }
+        if moved {
+            self.commit(tl);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod strianormalizelufsmore_tests {
+    use super::*;
+    use crate::Kind;
+
+    #[test]
+    fn strianormalizelufsmore_set_gains_one_commit() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+        let mut st = EditorState::new(tl);
+        let depth = st.undo_depth();
+        assert_eq!(st.set_gains(&[((0, 0), -300), ((0, 1), 250)]), Ok(()));
+        assert_eq!((st.timeline.tracks[0].clips[0].gain_cdb, st.timeline.tracks[0].clips[1].gain_cdb), (-300, 250));
+        assert_eq!(st.undo_depth(), depth + 1, "one undo step");
+        assert_eq!(st.set_gains(&[((0, 0), -300), ((0, 1), 250)]), Ok(()));
+        assert_eq!(st.undo_depth(), depth + 1, "the same gains commit nothing");
+        let before = st.timeline.clone();
+        assert_eq!(st.set_gains(&[((0, 0), -600), ((0, 9), 0)]), Err(EditError::NoClip));
+        assert_eq!(st.timeline, before, "a refusal commits nothing");
+        assert!(st.undo());
+        assert_eq!((st.timeline.tracks[0].clips[0].gain_cdb, st.timeline.tracks[0].clips[1].gain_cdb), (0, 0));
+    }
+}
+
+// ---- STRIAKSHUTTLEHOLD (LEDGER SR9105): the shuttle ceiling's lag rule (named tail block) ----
+// The kernel Player's 8x ceiling (vplay.rs `shuttle_top`): a face whose decode keeps up at its base ceiling may climb to
+// its top. The measure is the lag of each shown frame behind the clock (summed), not the drop count: at Nx frames are
+// passed over by design, and a decode that falls behind drops FEWER (each late frame shows alone) while its lag grows.
+
+/// Frames a face must show at a rate before the lag rule judges it.
+pub const SHUTTLE_KEEP_SHOWN: u64 = 12;
+/// The mean lag (ms) behind the clock a decode that keeps up stays within.
+pub const SHUTTLE_KEEP_LAG_MS: u64 = 100;
+
+/// The shuttle ceiling: `top` when `shown` frames (at least [`SHUTTLE_KEEP_SHOWN`]) lagged the clock by `lag_sum_ms` in
+/// all, a mean within [`SHUTTLE_KEEP_LAG_MS`]; else `base`.
+pub fn shuttle_ceiling(shown: u64, lag_sum_ms: u64, base: i64, top: i64) -> i64 {
+    if shown >= SHUTTLE_KEEP_SHOWN && lag_sum_ms <= SHUTTLE_KEEP_LAG_MS.saturating_mul(shown) { top } else { base }
+}
+
+#[cfg(test)]
+mod striakshuttlehold_tests {
+    use super::{shuttle_ceiling, shuttle_rate};
+
+    /// STRIAKSHUTTLEHOLD M3: twelve frames shown 20 ms behind the clock open the ceiling to 8x.
+    #[test]
+    fn striakshuttlehold_ceiling_opens() {
+        assert_eq!(shuttle_ceiling(12, 12 * 20, 4, 8), 8);
+    }
+
+    /// STRIAKSHUTTLEHOLD M3: eleven frames are too few to judge: the ceiling stays 4x.
+    #[test]
+    fn striakshuttlehold_ceiling_few_frames() {
+        assert_eq!(shuttle_ceiling(11, 0, 4, 8), 4);
+    }
+
+    /// STRIAKSHUTTLEHOLD M3: a mean lag past 100 ms keeps the ceiling at 4x.
+    #[test]
+    fn striakshuttlehold_ceiling_lags() {
+        assert_eq!(shuttle_ceiling(12, 12 * 101, 4, 8), 4);
+        assert_eq!(shuttle_ceiling(12, 12 * 100, 4, 8), 8);
+    }
+
+    /// STRIAKSHUTTLEHOLD M3: the ONE ladder takes the ceiling: 4x climbs to 8x when it opens, holds at 4x when not.
+    #[test]
+    fn striakshuttlehold_ladder_to_eight() {
+        assert_eq!(shuttle_rate("shuttle+", true, 4, shuttle_ceiling(12, 0, 4, 8)), 8);
+        assert_eq!(shuttle_rate("shuttle+", true, 4, shuttle_ceiling(3, 0, 4, 8)), 4);
+        assert_eq!(shuttle_rate("shuttle+", true, 8, 4), 4);
+    }
+}
+
+// ---- STRIASEQFACE (LEDGER SR9088): a sequence reel's rate and length as ONE commit (named tail block) ----
+impl EditorState {
+    /// Source `src`'s image-sequence rate `rate` (reduced frames a second, `edl`'s `* UNA SEQRATE`) and its length `dur` in
+    /// ticks at that rate (the host knows the file count, so it computes `dur`), set in ONE commit: undo restores both. The same
+    /// rate and length again commits nothing. Refused by name: no such source `EditError::NoSource`; a clip past the new
+    /// length `EditError::OutOfSource` (`Timeline::validate`), the timeline unchanged.
+    pub fn set_seq_rate(&mut self, src: crate::SourceId, rate: (u64, u64), dur: i64) -> Result<(), EditError> {
+        let mut tl = self.timeline.clone();
+        let s = tl.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?;
+        if s.seq_rate == Some(rate) && s.duration == dur {
+            return Ok(());
+        }
+        s.seq_rate = Some(rate);
+        s.duration = dur;
+        tl.validate()?;
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+// ---- STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End both faces bind (named tail block) ----
+// One key means one word on both faces: Home / End are `verb`'s existing view words `home` / `end` (`seek` to 0 / to
+// `timeline.end()`, no commit). The host face binds the named keys (`Home` / `End`, AppKit U+F729 / U+F72B) through its KEYS
+// slice, which a test (stria tests/nle.rs) ties to this table. The kernel Player reads the bytes through [`jump_key`] and
+// routes every [`seek_word`] through its seek door (no save, no undo step). The bytes are PROPOSED: una_abi has no Home / End
+// byte yet and the HID table presses none (owed NLE-JUMP-ENDS-KERNEL-BYTES), so the Player sees them once that lands.
+
+/// STRIAKCUTJUMPMORE (SR9108): the Player byte proposed for Home (the next free chord-range byte after una_abi `KEY_PGDN`).
+pub const KEY_HOME_BYTE: u8 = 0x91;
+/// STRIAKCUTJUMPMORE (SR9108): the Player byte proposed for End.
+pub const KEY_END_BYTE: u8 = 0x92;
+
+/// STRIAKCUTJUMPMORE (SR9108): `(Player byte, host key name, word)` of the timeline start / end jumps.
+pub const END_JUMP_KEYS: [(u8, &str, &str); 2] = [(KEY_HOME_BYTE, "Home", "home"), (KEY_END_BYTE, "End", "end")];
+
+/// STRIAKCUTJUMPMORE (SR9108): the start / end word a Player byte names ([`END_JUMP_KEYS`]); `None` for any other byte.
+pub fn end_jump_key(b: u8) -> Option<&'static str> {
+    END_JUMP_KEYS.iter().find(|k| k.0 == b).map(|k| k.2)
+}
+
+/// STRIAKCUTJUMPMORE (SR9108): a word that only moves the playhead (a [`jump_word`] or an [`END_JUMP_KEYS`] word): no save,
+/// no undo step, no reselect. THE predicate the kernel Player's seek door reads.
+pub fn seek_word(v: &str) -> bool {
+    jump_word(v).is_some() || END_JUMP_KEYS.iter().any(|k| k.2 == v.trim())
+}
+
+#[cfg(test)]
+mod striakcutjumpmore_tests {
+    use super::*;
+    use crate::Kind;
+
+    #[test]
+    fn striakcutjumpmore_bytes_name_home_and_end() {
+        assert_eq!(jump_key(KEY_HOME_BYTE), Some("home"));
+        assert_eq!(jump_key(KEY_END_BYTE), Some("end"));
+        assert_eq!(end_jump_key(0x1F), None);
+        assert_eq!(end_jump_key(0x90), None);
+        assert_eq!(jump_key(0x1F), Some("cut-"), "the cut jumps keep their bytes");
+        for w in ["home", "end", " end ", "cut-", "cut+", "marker-", "marker+"] {
+            assert!(seek_word(w), "{w}");
+        }
+        for w in ["split", "mark", "unmark", "zoom+", "delete", ""] {
+            assert!(!seek_word(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn striakcutjumpmore_home_end_move_the_playhead_only() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 30, 10)];
+        let mut st = EditorState::new(tl);
+        let tl0 = st.timeline.clone();
+        let (home, end) = (jump_key(KEY_HOME_BYTE).unwrap(), jump_key(KEY_END_BYTE).unwrap());
+        st.seek(12);
+        assert_eq!(st.verb(end), Some(Ok(())));
+        assert_eq!(st.playhead, st.timeline.end());
+        assert_eq!(st.verb(home), Some(Ok(())));
+        assert_eq!(st.playhead, 0);
+        assert_eq!(st.verb(home), Some(Ok(())));
+        assert_eq!(st.playhead, 0);
+        assert_eq!(st.timeline, tl0);
+        assert!(!st.undo(), "Home / End are not an undo step");
+    }
+}
+
+// ---- STRIAHISTORYNAMES (LEDGER SR9106): readable undo words with their amount (named tail block) ----
+// SR876's ONE name store ([`EditorState::arm_word`]) reads [`EditorState::entry_word`] before SR9072's `counted_word`: the
+// glyph trims (`[` `]` `{` `}`) name what they commit (`trim in -1` ... `trim out +1`; the face's `[` / `]` on a selected
+// transition `transition -1` / `transition +1`), `mark-in` / `mark-out` the trim they commit with its amount (`trim in +3`),
+// and a bare cycle (`kind`, `ease`, `size`) arms nothing so the cycle names its result through [`EditorState::with_word`]
+// (`kind W001`, `ease inout`, `size A fill`). A drag's word carries its delta (`Drag::word`: `drag slip -5`).
+
+impl EditorState {
+    /// `v` as the word an undo entry is armed with: the commit it names, with its amount; `None` for a bare cycle word.
+    pub fn entry_word(&self, v: &str) -> Option<alloc::string::String> {
+        let trim = |edge: &str, d: i64| Some(alloc::format!("trim {edge} {d:+}"));
+        let on_transition = self.selected_transition().is_some();
+        match v {
+            "kind" | "ease" | "size" => None,
+            "[" if on_transition => Some(alloc::string::String::from("transition -1")),
+            "]" if on_transition => Some(alloc::string::String::from("transition +1")),
+            "[" => trim("in", -1),
+            "]" => trim("in", 1),
+            "{" => trim("out", -1),
+            "}" => trim("out", 1),
+            "mark-in" if self.selected().is_some() => trim("in", self.playhead - self.selected().map_or(0, |c| c.at)),
+            "mark-out" if self.selected().is_some() => trim("out", self.playhead - self.selected().map_or(0, |c| c.end())),
+            _ => Some(alloc::string::String::from(v)),
+        }
+    }
+    /// Run `f` with `w` armed as the name of the commit it makes (an outer armed word wins, as in [`EditorState::verb`]).
+    pub fn with_word<R>(&mut self, w: &str, f: impl FnOnce(&mut EditorState) -> R) -> R {
+        let armed = self.arm_word(w);
+        let r = f(self);
+        self.disarm_word(armed);
+        r
+    }
+}
+
+// ---- STRIAREVERSEEDIT (LEDGER SR9094): on a reversed selection the trim's edge names the TIMELINE edge (named tail block) ----
+// A reversed clip shows `src_out` at its start and `src_in` at its end, so `trim` / `ripple_trim` map `Edge::In` (the
+// start: keys `[` `]`, `mark-in`, the in handle's drag, `rtrim in`) to its `src_out` and `Edge::Out` to its `src_in`, the
+// source delta negated (`[` still grows the start by one tick). `edge_delta` is the source delta that puts an edge at a
+// tick in that frame (forward: exactly the old `src_at(t) - edge`). One commit per word or drag, as before.
+
+/// STRIAREVERSEEDIT: `(edge, delta)` as the source-edge trim of `c`: unchanged for a forward clip (or none), swapped and
+/// negated for a reversed one.
+fn timeline_edge(c: Option<Clip>, edge: Edge, delta: i64) -> (Edge, i64) {
+    match (c.is_some_and(|c| c.reverse), edge) {
+        (false, _) => (edge, delta),
+        (true, Edge::In) => (Edge::Out, -delta),
+        (true, Edge::Out) => (Edge::In, -delta),
+    }
+}
+
+/// STRIAREVERSEEDIT: the [`EditorState::trim`] delta that puts `c`'s `edge` at timeline tick `t`:
+/// `src_in + floor((t - at) * rate)` minus that edge's source tick (forward: `src_at(t) - edge`; `timeline_edge` maps it).
+fn edge_delta(c: &Clip, edge: Edge, t: i64) -> i64 {
+    let k = c.src_in + crate::scale_q16(t - c.at, crate::eff_rate(c.rate_q16));
+    k - match edge {
+        Edge::In => c.src_in,
+        Edge::Out => c.src_out,
+    }
+}
+
+// ---- STRIAPANDRAGPT (LEDGER SR9112): move a pan point; the set road writes keyed points (named tail block) ----
+// `move_pan_key` moves the selected clip's pan point at source tick `s0` to `s1` holding `pan`: SR9050's
+// `Timeline::clear_pan_key` then `set_pan_key` under ONE `commit` (the view's `DragKind::PanPoint` release is its caller).
+// Refused by name: no clip selected `NoClip`; no point at `s0`, or another point already at `s1`, `PanKey`; `s1` outside the
+// clip's source window `OutOfSource`. The point unchanged commits nothing. SR959's set road (`pan_whole_set`) asks
+// `set_pankey_piece` per audio clip: a KEYED clip takes the point at the playhead's source tick (a keyed clip not under the
+// playhead, or already showing that pan there, is left alone), an unkeyed clip keeps the static pan; still one commit.
+impl EditorState {
+    /// The selected clip's pan point at source tick `s0` moved to `s1` with pan `pan` (one commit).
+    pub fn move_pan_key(&mut self, s0: i64, s1: i64, pan: i8) -> Result<(), EditError> {
+        let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
+        let c = self.selected().ok_or(EditError::NoClip)?;
+        let p0 = c.pan_keys.points().iter().find(|q| q.0 == s0).ok_or(EditError::PanKey)?.1;
+        if (s1, pan) == (s0, p0) {
+            return Ok(());
+        }
+        if s1 < c.src_in || s1 >= c.src_out {
+            return Err(EditError::OutOfSource);
+        }
+        if s1 != s0 && c.pan_keys.points().iter().any(|q| q.0 == s1) {
+            return Err(EditError::PanKey);
+        }
+        let tl = self.timeline.clear_pan_key(track, idx, s0)?.set_pan_key(track, idx, s1, pan)?;
+        self.commit(tl);
+        Ok(())
+    }
+    /// SR959's set road, per audio clip `(t, i)` of `tl`: `None` when the clip has no pan points (the static pan, as before);
+    /// `Some(None)` when it is keyed but the playhead is off it or it already shows `pan` there; else `Some(Some(_))`, `tl`
+    /// with the point at the playhead's source tick set to `pan`.
+    fn set_pankey_piece(&self, tl: &Timeline, t: usize, i: usize, pan: i8) -> Result<Option<Option<Timeline>>, EditError> {
+        let c = *tl.tracks.get(t).ok_or(EditError::NoTrack)?.clips.get(i).ok_or(EditError::NoClip)?;
+        if c.pan_keys.n == 0 {
+            return Ok(None);
+        }
+        if !c.covers(self.playhead) || c.pan_at(self.playhead) == pan {
+            return Ok(Some(None));
+        }
+        Ok(Some(Some(tl.set_pan_key(t, i, c.src_in + (self.playhead - c.at), pan)?)))
     }
 }

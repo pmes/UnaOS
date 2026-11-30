@@ -146,3 +146,513 @@ fn nlexfadepower_xfade_weight_tracks_sine_and_cosine() {
     // clamped past the end; linear the identity
     assert_eq!((xfade_weight(Curve::EqualPower, ENV_ONE + 9), xfade_weight(Curve::Linear, ENV_ONE + 9)), (ENV_ONE, ENV_ONE));
 }
+
+// ---- STRIAOPACITY (LEDGER SR868): a non-opaque winner mixes the video track below (named tail block) ----
+
+/// V1 A[0,30)@0; V2 B[0,10)@10 at `pct` percent (sources 50 ticks, a keyframe every 10).
+fn striaopacity_stack(pct: u8) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 10, 10).with_opacity(pct)];
+    tl
+}
+
+/// An opaque clip over a lower one schedules byte-identically to the same timeline with the lower track's clips under
+/// it gone: the lower clip is NOT scheduled at all (no hidden decode), and no step carries a mix.
+#[test]
+fn striaopacity_opaque_top_schedules_as_today() {
+    let tl = striaopacity_stack(timeline_core::OPAQUE);
+    assert_eq!(Clip::new(SourceId(0), 0, 1, 0).opacity, timeline_core::OPAQUE);
+    let steps = schedule(&tl, 0..30, &Gop { dur: 50 }).unwrap();
+    let mut alone = tl.clone();
+    alone.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 10, 0), Clip::new(SourceId(0), 20, 30, 20)];
+    let ref_steps = schedule(&alone, 0..30, &Gop { dur: 50 }).unwrap();
+    assert_eq!(steps[10..20], ref_steps[10..20], "the overlay span is V2's own steps, step for step");
+    assert!(steps.iter().all(|s| s.vmix.is_none()));
+    assert!(steps[10..20].iter().all(|s| s.src == Some(SourceId(1)) && s.track == Some(1)));
+}
+
+/// 50%: each overlay tick is V2's own step with a Dissolve mix of V1 at its own tick, weight 50/100; the lower run
+/// continues V1's live run at the first tick (no seek: the mix slot takes it) and itself after; V1 reseeks after.
+#[test]
+fn striaopacity_half_top_mixes_the_track_below() {
+    use timeline_core::TransitionKind;
+    use timeline_core::schedule::Frac;
+    let tl = striaopacity_stack(50);
+    let steps = schedule(&tl, 0..30, &Gop { dur: 50 }).unwrap();
+    for (t, s) in steps.iter().enumerate().take(20).skip(10) {
+        let m = s.vmix.expect("an overlay tick mixes");
+        assert_eq!((s.src, s.src_t, s.track), (Some(SourceId(1)), t as i64 - 10, Some(1)));
+        assert_eq!((m.kind, m.src, m.src_t, m.t), (TransitionKind::Dissolve, Some(SourceId(0)), t as i64, Frac { num: 50, den: 100 }));
+        assert_eq!(m.seek, None, "tick {t}: the lower run continues");
+        assert_eq!(s.seek.is_some(), t == 10, "tick {t}: the top opens once");
+    }
+    assert!(steps[..10].iter().chain(&steps[20..]).all(|s| s.vmix.is_none()));
+    assert_eq!(steps[20].seek, None, "V1 continues its run after the overlay"); // STRIAOPACITYNEXT (SR993): NLE-OPACITY-HANDBACK built
+    assert_eq!(steps[21].seek, None);
+}
+
+/// 0% schedules the lower clip with fraction 0; nothing below mixes over black.
+#[test]
+fn striaopacity_zero_and_over_black() {
+    use timeline_core::schedule::Frac;
+    let steps = schedule(&striaopacity_stack(0), 10..12, &Gop { dur: 50 }).unwrap();
+    let m = steps[0].vmix.unwrap();
+    assert_eq!((m.src, m.src_t, m.t), (Some(SourceId(0)), 10, Frac { num: 0, den: 100 }));
+    assert_eq!(m.seek, Some(10 * NS), "a first tick with no run before it seeks the lower source");
+    let mut tl = striaopacity_stack(25);
+    tl.tracks[0].clips.clear();
+    let steps = schedule(&tl, 10..11, &Gop { dur: 50 }).unwrap();
+    let m = steps[0].vmix.unwrap();
+    assert_eq!((m.src, m.seek, m.t), (None, None, Frac { num: 25, den: 100 }));
+}
+
+/// Two layers only: each stack the shape cannot serve is refused by name.
+#[test]
+fn striaopacity_refusals_are_named() {
+    use timeline_core::TransitionKind;
+    let g = Gop { dur: 50 };
+    let refused = Err(ScheduleError::Opacity(SourceId(1)));
+    // a non-opaque clip over a second non-opaque one: STRIASTACK (SR9066) schedules it, black under the lower at 40/100
+    let mut tl = striaopacity_stack(50);
+    tl.tracks[0].clips[0].opacity = 40;
+    assert_eq!(schedule(&tl, 0..30, &g).map(|s| s[10].stack[0].map(|m| (m.src, m.t.num))), Ok(Some((None, 40))));
+    // a transition on the non-opaque clip's own cut: V2 B[0,10)@10 then B[10,20)@20 at 50%, a dissolve at 20
+    let mut tl = striaopacity_stack(timeline_core::OPAQUE);
+    tl.tracks[1].clips.push(Clip::new(SourceId(1), 20, 25, 20).with_opacity(50));
+    let tl = tl.add_transition(1, 20, TransitionKind::Dissolve, 3).unwrap();
+    assert_eq!(schedule(&tl, 0..30, &g), refused);
+    // the lower clip inside its own transition: V1 A[0,15)@0, A[20,35)@15 with a dissolve at 15
+    let mut tl = striaopacity_stack(50);
+    tl.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 15, 0), Clip::new(SourceId(0), 20, 35, 15)];
+    let tl = tl.add_transition(0, 15, TransitionKind::Dissolve, 3).unwrap();
+    assert_eq!(schedule(&tl, 0..30, &g), refused);
+    assert_eq!(ScheduleError::Opacity(SourceId(1)).to_string(), "source 1 is not opaque over a transition, or tops a stack of more than four layers");
+}
+
+/// validate: above 100 percent, or a non-opaque audio clip, is `EditError::Opacity`.
+#[test]
+fn striaopacity_validate_refuses_by_name() {
+    let mut tl = striaopacity_stack(101);
+    assert_eq!(tl.validate(), Err(EditError::Opacity));
+    tl.tracks[1].clips[0].opacity = 100;
+    let a = tl.add_track(Kind::Audio);
+    tl.tracks[a].clips = vec![Clip::new(SourceId(0), 0, 5, 0).with_opacity(50)];
+    assert_eq!(tl.validate(), Err(EditError::Opacity));
+    assert_eq!(tl.set_opacity(&[(a, 0)], 100).map(|t| t.tracks[a].clips[0].opacity), Ok(100));
+    assert_eq!(EditError::Opacity.to_string(), "opacity is a percent 0..=100, and video only");
+}
+
+// ---- STRIAPOSITIONSCALE (LEDGER SR879): a placed (picture-in-picture) winner schedules the video track below (named tail block) ----
+
+/// An opaque placed V2 clip rides STRIAOPACITY's two-layer step: each overlay tick is V2's own step with a Dissolve mix of
+/// V1 at its own tick at weight 100/100 (the renderer places the top over it); unplaced, the same stack schedules as today.
+#[test]
+fn striapositionscale_placed_top_schedules_the_track_below() {
+    use timeline_core::schedule::Frac;
+    use timeline_core::{TransitionKind, Xform};
+    let g = Gop { dur: 50 };
+    let plain = striaopacity_stack(timeline_core::OPAQUE);
+    let tl = plain.set_xform(1, 0, Xform::PIP).unwrap();
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    for (t, s) in steps.iter().enumerate().take(20).skip(10) {
+        let m = s.vmix.expect("a placed tick carries the track below");
+        assert_eq!((s.src, s.src_t, s.track), (Some(SourceId(1)), t as i64 - 10, Some(1)));
+        assert_eq!((m.kind, m.src, m.src_t, m.t), (TransitionKind::Dissolve, Some(SourceId(0)), t as i64, Frac { num: 100, den: 100 }));
+        assert_eq!(m.seek, None, "tick {t}: the lower run continues");
+    }
+    assert!(steps[..10].iter().chain(&steps[20..]).all(|s| s.vmix.is_none()));
+    assert!(schedule(&plain, 0..30, &g).unwrap().iter().all(|s| s.vmix.is_none()), "unplaced: no mix, as today");
+    let mut alone = tl.clone();
+    alone.tracks[0].clips.clear();
+    let m = schedule(&alone, 10..11, &g).unwrap()[0].vmix.unwrap();
+    assert_eq!((m.src, m.seek, m.t), (None, None, Frac { num: 100, den: 100 }), "nothing below: over black");
+}
+
+/// Two layers only: a placed clip over a transition, or a placed clip under another layer, is refused as `Xform`.
+#[test]
+fn striapositionscale_refusals_are_named() {
+    use timeline_core::{TransitionKind, Xform};
+    let g = Gop { dur: 50 };
+    // a placed clip on a transition's cut: V2 B[0,10)@10 then B[10,15)@20 placed, a dissolve at 20
+    let mut tl = striaopacity_stack(timeline_core::OPAQUE);
+    tl.tracks[1].clips.push(Clip::new(SourceId(1), 20, 25, 20));
+    let tl = tl.add_transition(1, 20, TransitionKind::Dissolve, 3).unwrap().set_xform(1, 1, Xform::PIP).unwrap();
+    assert_eq!(schedule(&tl, 0..30, &g), Err(ScheduleError::Xform(SourceId(1))));
+    // a placed lower clip under a 50% top
+    let tl = striaopacity_stack(50).set_xform(0, 0, Xform::PIP).unwrap();
+    assert_eq!(schedule(&tl, 0..30, &g), Err(ScheduleError::Xform(SourceId(1))));
+    // a placed clip with nothing above it over a lower placed clip: V2 placed over V1 placed
+    let tl = striaopacity_stack(timeline_core::OPAQUE).set_xform(0, 0, Xform::PIP).unwrap().set_xform(1, 0, Xform::PIP).unwrap();
+    assert_eq!(schedule(&tl, 0..30, &g), Err(ScheduleError::Xform(SourceId(1))));
+    assert_eq!(ScheduleError::Xform(SourceId(1)).to_string(), "source 1 is placed (pip / scale) over a transition or under another layer (two layers only)");
+}
+
+// ---- STRIAOPACITYNEXT (LEDGER SR993): the lower run hands back after an opacity overlay (named tail block) ----
+
+/// 50 % B over A: the first tick after the overlay is A's own step at its own tick with NO seek (the run the overlay
+/// positioned continues), and the tick after it too; the same stack of ONE reel on both tracks still seeks there (the
+/// live run is that reel's too); an opaque stack schedules as before (A reopens at 20).
+#[test]
+fn striaopacitynext_lower_run_hands_back() {
+    let g = Gop { dur: 50 };
+    let steps = schedule(&striaopacity_stack(50), 0..30, &g).unwrap();
+    assert_eq!((steps[20].src, steps[20].src_t, steps[20].track), (Some(SourceId(0)), 20, Some(0)));
+    assert_eq!((steps[20].seek, steps[20].vmix), (None, None));
+    assert_eq!(steps[21].seek, None);
+    let mut one = striaopacity_stack(50);
+    one.tracks[1].clips = vec![Clip::new(SourceId(0), 0, 10, 10).with_opacity(50)];
+    let steps = schedule(&one, 0..30, &g).unwrap();
+    assert_eq!(steps[20].seek, Some(20 * NS), "one reel on both tracks: the live run is not the lower one");
+    let steps = schedule(&striaopacity_stack(timeline_core::OPAQUE), 0..30, &g).unwrap();
+    assert_eq!(steps[20].seek, Some(20 * NS), "opaque: no overlay ran the lower clip");
+}
+
+/// `vmix::take_outgoing` outside a mix: a step with no seek on the mix run's source (the live run another's) takes the
+/// mix run as its live run; with a seek, or the live run already its source's, the mix run is dropped as before.
+#[test]
+fn striaopacitynext_take_outgoing_hands_back() {
+    use timeline_core::vmix::take_outgoing;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let step = |seek: Option<i64>| Step { kind: Kind::Video, track: Some(0), src: Some(a), src_t: 20, out_t: 20, len: 1, seek, vmix: None, stack: timeline_core::schedule::NO_STACK };
+    let (mut live, mut mix) = (Some(b), Some(a));
+    assert!(!take_outgoing(&step(None), &mut live, &mut mix, |r| *r));
+    assert_eq!((live, mix), (Some(a), None));
+    let (mut live, mut mix) = (Some(b), Some(a));
+    assert!(!take_outgoing(&step(Some(0)), &mut live, &mut mix, |r| *r));
+    assert_eq!((live, mix), (Some(b), None));
+    let (mut live, mut mix) = (Some(a), Some(a));
+    assert!(!take_outgoing(&step(None), &mut live, &mut mix, |r| *r));
+    assert_eq!((live, mix), (Some(a), None));
+    println!("striaopacitynext: the mix run hands back to the live slot");
+}
+
+// ---- STRIAKMUTE (LEDGER SR9017): the schedule's winner, now pub, is the kernel Player's shown clip (named tail block) ----
+
+/// M3: `schedule::top` follows `Timeline::active_tracks`: unflagged -> the top video track; V2 muted -> V1; V1 solo -> V1;
+/// both video tracks muted -> none; the audio winner is A1; a gap tick -> none.
+#[test]
+fn striakmute_top_follows_active_tracks() {
+    use timeline_core::schedule::top;
+    let mut tl = Timeline::new(25);
+    let (a, b) = (tl.add_source("A", 50), tl.add_source("B", 50));
+    let (v1, v2, a1) = (tl.add_track(Kind::Video), tl.add_track(Kind::Video), tl.add_track(Kind::Audio));
+    tl.tracks[v1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[v2].clips = vec![Clip::new(b, 0, 10, 0)];
+    tl.tracks[a1].clips = vec![Clip::new(a, 0, 10, 0)];
+    assert_eq!(top(&tl, Kind::Video, 3), Some((v2, 0)), "unflagged: the top track");
+    let m = tl.set_track_flags(v2, true, false).unwrap();
+    assert_eq!(top(&m, Kind::Video, 3), Some((v1, 0)), "V2 muted: V1 is shown");
+    let s = tl.set_track_flags(v1, false, true).unwrap();
+    assert_eq!(top(&s, Kind::Video, 3), Some((v1, 0)), "V1 solo: V1 is shown");
+    let none = m.set_track_flags(v1, true, false).unwrap();
+    assert_eq!(top(&none, Kind::Video, 3), None, "every video track muted: nothing shown");
+    assert_eq!(top(&tl, Kind::Audio, 3), Some((a1, 0)));
+    assert_eq!(top(&tl, Kind::Video, 12), None, "a gap");
+    println!("striakmute: top follows active_tracks");
+}
+
+// ---- STRIAKSPEED (SR9012): the speed a layer plays at and its effective rate, lifted from Stria's render for the kernel Player.
+
+#[test]
+fn striakspeed_layer_rate_rated_under_and_handle() {
+    use timeline_core::schedule::{AudioRun, ENV_ONE, Layer, audio_runs};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0).at_rate(0x2_0000), Clip::new(a, 30, 40, 10)];
+    let runs = audio_runs(&tl, 0..20, &Gop { dur: 50 }).unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!((runs[0].out_t, runs[0].len, runs[0].layer_rate(&tl, 0)), (0, 10, 0x2_0000), "the 2x clip's layer plays at 2x");
+    assert_eq!((runs[1].out_t, runs[1].layer_rate(&tl, 0)), (10, 0x1_0000), "a 1x clip's layer plays at 1x");
+    assert_eq!(runs[0].layer_rate(&tl, 7), 0x1_0000, "no such layer: 1x");
+    // a crossfade's under layer (the next layer is of the same track) plays its handle at 1x
+    let l = Layer { track: 0, src: a, src_t: 0, seek: None, gain_cdb: 0, env: [ENV_ONE, ENV_ONE] };
+    let run = AudioRun { out_t: 0, len: 4, layers: vec![l, l] };
+    assert_eq!((run.layer_rate(&tl, 0), run.layer_rate(&tl, 1)), (0x1_0000, 0x2_0000));
+    // a layer no clip of its source covers at the run's first tick (a handle past the clip's end) plays 1x
+    let past = AudioRun { out_t: 25, len: 2, layers: vec![l] };
+    assert_eq!(past.layer_rate(&tl, 0), 0x1_0000);
+}
+
+#[test]
+fn striakspeed_rated_hz_rounds_and_1x_is_identity() {
+    use timeline_core::schedule::rated_hz;
+    assert_eq!((rated_hz(48_000, 0x1_0000), rated_hz(48_000, 0)), (48_000, 48_000), "1x and the unset rate are the rate");
+    assert_eq!((rated_hz(48_000, 0x2_0000), rated_hz(48_000, 0x8000), rated_hz(44_100, 0x3_0000)), (24_000, 96_000, 14_700));
+    assert_eq!(rated_hz(3, 0x2_0000), 2, "1.5 rounds half up");
+    assert_eq!(rated_hz(1, 0x10_0000), 1, "never below 1 Hz");
+}
+
+// ---- STRIAOPACITYKEYS (LEDGER SR9048): the opacity points drive the mix per tick (named tail block) ----
+
+/// STRIAOPACITYKEYS: `striaopacity_stack(OPAQUE)` with the top clip's opacity points `pts` (source tick, percent).
+fn striaopacitykeys_stack(pts: &[(i64, u8)]) -> Timeline {
+    let mut tl = striaopacity_stack(timeline_core::OPAQUE);
+    let keys = pts.iter().fold(timeline_core::OpacityKeys::NONE, |k, &(t, p)| k.with(t, p).unwrap());
+    tl.tracks[1].clips[0] = tl.tracks[1].clips[0].with_opacity_keys(keys);
+    tl.validate().unwrap();
+    tl
+}
+
+/// A ramp 0 -> 90 over the top clip's ticks mixes at 10 % per tick; a ramp that reaches 100 stops mixing there; one
+/// point at 50 schedules exactly as SR868's static 50 %.
+#[test]
+fn striaopacitykeys_ramp_mixes_per_tick() {
+    use timeline_core::schedule::Frac;
+    let g = Gop { dur: 50 };
+    let steps = schedule(&striaopacitykeys_stack(&[(0, 0), (9, 90)]), 0..30, &g).unwrap();
+    for (t, s) in steps.iter().enumerate().take(20).skip(10) {
+        let m = s.vmix.expect("a ramp tick below opaque mixes");
+        assert_eq!(m.t, Frac { num: 10 * (t as i64 - 10), den: 100 }, "tick {t}");
+        assert_eq!(m.src, Some(SourceId(0)));
+    }
+    let steps = schedule(&striaopacitykeys_stack(&[(0, 50), (5, 100)]), 0..30, &g).unwrap();
+    for (t, s) in steps.iter().enumerate().take(20).skip(10) {
+        match t {
+            10..=14 => assert_eq!(s.vmix.map(|m| m.t), Some(Frac { num: 50 + 10 * (t as i64 - 10), den: 100 }), "tick {t}"),
+            _ => assert_eq!(s.vmix, None, "tick {t}: opaque, no mix"),
+        }
+    }
+    assert_eq!(
+        schedule(&striaopacitykeys_stack(&[(3, 50)]), 0..30, &g).unwrap(),
+        schedule(&striaopacity_stack(50), 0..30, &g).unwrap(),
+        "one point is a constant"
+    );
+    assert_eq!(striaopacitykeys_stack(&[(0, 0), (9, 90)]).tracks[1].clips[0].opacity_at(14), 40);
+    assert_eq!(striaopacitykeys_stack(&[(0, 0), (3, 10)]).tracks[1].clips[0].opacity_at(11), 3, "3.33 rounds to 3");
+    assert_eq!(striaopacitykeys_stack(&[(0, 0), (3, 10)]).tracks[1].clips[0].opacity_at(12), 7, "6.67 rounds to 7");
+    println!("striaopacitykeys: ramp weights per tick");
+}
+
+/// A split mid-ramp keeps the curve: both halves carry the points on their source ticks, the weights are unchanged.
+#[test]
+fn striaopacitykeys_split_keeps_the_curve() {
+    let g = Gop { dur: 50 };
+    let tl = striaopacitykeys_stack(&[(0, 0), (9, 90)]);
+    let cut = tl.split(1, 15).unwrap();
+    assert_eq!(cut.tracks[1].clips.len(), 2);
+    let w = |tl: &Timeline| schedule(tl, 0..30, &g).unwrap().iter().map(|s| s.vmix.map(|m| m.t)).collect::<Vec<_>>();
+    assert_eq!(w(&cut), w(&tl));
+}
+
+/// `validate` refuses points on an audio clip and a percent above opaque by name; a ninth point does not fit.
+#[test]
+fn striaopacitykeys_validate_refuses() {
+    use timeline_core::OpacityKeys;
+    let mut tl = striaopacity_stack(timeline_core::OPAQUE);
+    tl.tracks[1].clips[0] = tl.tracks[1].clips[0].with_opacity_keys(OpacityKeys::NONE.with(0, 101).unwrap());
+    assert_eq!(tl.validate(), Err(EditError::Opacity));
+    let mut tl = striaopacity_stack(timeline_core::OPAQUE);
+    tl.add_track(Kind::Audio);
+    tl.tracks[2].clips = vec![Clip::new(SourceId(0), 0, 10, 0).with_opacity_keys(OpacityKeys::NONE.with(0, 50).unwrap())];
+    assert_eq!(tl.validate(), Err(EditError::Opacity));
+    let full = (0..timeline_core::OPACITY_KEYS_MAX as i64).fold(OpacityKeys::NONE, |k, t| k.with(t, 50).unwrap());
+    assert_eq!(full.len(), timeline_core::OPACITY_KEYS_MAX);
+    assert_eq!(full.with(99, 50), None);
+    assert_eq!(full.with(3, 20).map(|k| k.len()), Some(timeline_core::OPACITY_KEYS_MAX), "a point at a held tick replaces");
+    assert_eq!(full.without(99), None);
+    assert_eq!(full.without(3).map(|k| k.iter().any(|(t, _)| t == 3)), Some(false));
+}
+
+// ---- STRIAKOPACITY (LEDGER SR9013): a step's layer opacity, the read the kernel Player names its mix by (named tail block) ----
+
+/// 50%: `step_opacity` is `Some(50)` on the overlay ticks 10..20 and `None` outside; an opaque top is `None` everywhere;
+/// 0% is `Some(0)`; a transition's mixed steps (V1 alone, a dissolve at 15) are `None`.
+#[test]
+fn striakopacity_step_opacity_names_the_layer() {
+    use timeline_core::TransitionKind;
+    use timeline_core::schedule::step_opacity;
+    let g = Gop { dur: 50 };
+    let tl = striaopacity_stack(50);
+    for s in schedule(&tl, 0..30, &g).unwrap() {
+        assert_eq!(step_opacity(&tl, &s), (10..20).contains(&s.out_t).then_some(50), "tick {}", s.out_t);
+    }
+    let op = striaopacity_stack(timeline_core::OPAQUE);
+    assert!(schedule(&op, 0..30, &g).unwrap().iter().all(|s| step_opacity(&op, s).is_none()));
+    let zero = striaopacity_stack(0);
+    assert_eq!(schedule(&zero, 10..11, &g).unwrap().iter().map(|s| step_opacity(&zero, s)).collect::<Vec<_>>(), [Some(0)]);
+    let mut tl = striaopacity_stack(timeline_core::OPAQUE);
+    tl.tracks[1].clips.clear();
+    tl.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 15, 0), Clip::new(SourceId(0), 20, 35, 15)];
+    let tl = tl.add_transition(0, 15, TransitionKind::Dissolve, 3).unwrap();
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    assert!(steps.iter().any(|s| s.vmix.is_some()), "the dissolve mixes");
+    assert!(steps.iter().all(|s| step_opacity(&tl, s).is_none()), "a transition is not an opacity layer");
+    println!("striakopacity: 50% overlay ticks 10..20 Some(50); opaque, transition None; 0% Some(0)");
+}
+
+// ---- STRIASTACK (LEDGER SR9066): the full visible stack, bottom to top (named tail block) ----
+
+/// V1 A[0,30)@0 opaque, V2 B[0,30)@0 at 40 %, V3 C[0,10)@10 at 50 %.
+fn striastack_three() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 30, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 30, 0).with_opacity(40)];
+    tl.tracks[2].clips = vec![Clip::new(c, 0, 10, 10).with_opacity(50)];
+    tl
+}
+
+/// Ticks 10..20: C's own step, vmix B at C's 50/100 continuing B's run, stack[0] A at its own tick at B's 40/100 (its
+/// run handed over from the mix slot: no seek, STRIASTACKKERNEL SR9092), stack[1] empty; outside the overlay no stack; the SR868 two-layer
+/// stack carries NO_STACK on every step.
+#[test]
+fn striastack_three_layers_bottom_to_top() {
+    use timeline_core::schedule::{Frac, NO_STACK};
+    use timeline_core::TransitionKind;
+    let g = Gop { dur: 50 };
+    let steps = schedule(&striastack_three(), 0..30, &g).unwrap();
+    for (t, s) in steps.iter().enumerate().take(20).skip(10) {
+        let m = s.vmix.expect("the overlay mixes");
+        assert_eq!((s.src, s.track), (Some(SourceId(2)), Some(2)));
+        assert_eq!((m.src, m.src_t, m.seek, m.t), (Some(SourceId(1)), t as i64, None, Frac { num: 50, den: 100 }), "tick {t}");
+        let u = s.stack[0].expect("A under B");
+        assert_eq!((u.kind, u.src, u.src_t, u.t), (TransitionKind::Dissolve, Some(SourceId(0)), t as i64, Frac { num: 40, den: 100 }));
+        assert_eq!(u.seek, None, "tick {t}"); // STRIASTACKKERNEL (SR9092): A continues the mix run it left (was: Some(10 * NS) at tick 10)
+        assert_eq!(s.stack[1], None);
+    }
+    assert!(steps[..10].iter().chain(&steps[20..]).all(|s| s.stack == NO_STACK));
+    let two = schedule(&striaopacity_stack(50), 0..30, &g).unwrap();
+    assert!(two.iter().all(|s| s.stack == NO_STACK), "two layers: byte-identical");
+    println!("striastack: three layers, the bottom run seeks once");
+}
+
+/// Five layers (four non-opaque over A) are refused by name, as the top clip's source.
+#[test]
+fn striastack_five_layers_refused() {
+    let mut tl = striastack_three();
+    let (d, e) = (tl.add_source("D", 50), tl.add_source("E", 50));
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[2].clips = vec![Clip::new(SourceId(2), 0, 30, 0).with_opacity(50)];
+    tl.tracks[3].clips = vec![Clip::new(d, 0, 30, 0).with_opacity(60)];
+    tl.tracks[4].clips = vec![Clip::new(e, 0, 10, 10).with_opacity(70)];
+    assert_eq!(schedule(&tl, 0..30, &Gop { dur: 50 }), Err(ScheduleError::Opacity(e)));
+    tl.tracks[4].clips.clear();
+    assert!(schedule(&tl, 0..30, &Gop { dur: 50 }).is_ok(), "four layers schedule");
+}
+
+/// `vmix::take_stack`: a run whose stack index names no source is dropped; a used index keeps its run.
+#[test]
+fn striastack_take_stack_drops_unused() {
+    use timeline_core::schedule::{Frac, NO_STACK, VideoMix};
+    let a = SourceId(0);
+    let m = VideoMix { kind: timeline_core::TransitionKind::Dissolve, src: Some(a), src_t: 3, seek: None, t: Frac { num: 40, den: 100 } };
+    let mut step = Step { kind: Kind::Video, track: Some(2), src: Some(SourceId(2)), src_t: 0, out_t: 3, len: 1, seek: None, vmix: None, stack: NO_STACK };
+    step.stack[0] = Some(m);
+    let mut runs = [Some(a), Some(SourceId(1))];
+    timeline_core::vmix::take_stack(&step, &mut runs);
+    assert_eq!(runs, [Some(a), None]);
+    step.stack[0] = Some(VideoMix { src: None, ..m });
+    timeline_core::vmix::take_stack(&step, &mut runs);
+    assert_eq!(runs, [None, None]);
+}
+
+// ---- STRIASTACKTOOL (LEDGER SR9093): the layer count and the stack text of a step (named tail block) ----
+
+/// On `striastack_three`: tick 10 shows three layers and names A under B at B's 40/100; tick 5 (B 40 % over A) shows two
+/// and has no stack text; with V1 emptied the bottom of the stack at tick 12 is black.
+#[test]
+fn striastacktool_stack_line_names_the_layers() {
+    use timeline_core::schedule::stack_line;
+    let g = Gop { dur: 50 };
+    let tl = striastack_three();
+    let steps = schedule(&tl, 0..30, &g).unwrap();
+    assert_eq!(steps[10].layers(), 3);
+    assert_eq!(stack_line(&tl, &steps[10]).as_deref(), Some("layers=3 stack=A:10@40/100"));
+    assert_eq!(steps[5].layers(), 2);
+    assert_eq!(stack_line(&tl, &steps[5]), None);
+    let mut bl = striastack_three();
+    bl.tracks[0].clips.clear();
+    let steps = schedule(&bl, 0..30, &g).unwrap();
+    assert_eq!(steps[12].layers(), 3);
+    assert_eq!(stack_line(&bl, &steps[12]).as_deref(), Some("layers=3 stack=BL:0@40/100"));
+    println!("striastacktool: {}", stack_line(&bl, &steps[12]).unwrap_or_default());
+}
+
+// ---- STRIASTACKKERNEL (LEDGER SR9092): a layer that changes slot continues its run; the ONE composite (named tail block) ----
+
+/// The runs a consumer holds (0 live, 1 mix, 2.. stack) walked through `vmix::hand_stack` then `vmix::take_outgoing`;
+/// every slot whose layer continues (seek none) must find its run; returns the opens (a seek, or a run on another source).
+fn striastackkernel_walk(steps: &[Step]) -> usize {
+    use timeline_core::schedule::{slots, STACK_UNDER};
+    let (mut live, mut mix, mut runs): (Option<SourceId>, Option<SourceId>, [Option<SourceId>; STACK_UNDER]) = (None, None, [None; STACK_UNDER]);
+    let mut opens = 0;
+    for s in steps.iter().filter(|s| s.kind == Kind::Video) {
+        timeline_core::vmix::hand_stack(s, &mut live, &mut mix, &mut runs, |x| *x);
+        timeline_core::vmix::take_outgoing(s, &mut live, &mut mix, |x| *x);
+        for (i, l) in slots(s).iter().enumerate() {
+            let Some((src, _, seek)) = *l else { continue };
+            let run = match i {
+                0 => &mut live,
+                1 => &mut mix,
+                k => &mut runs[k - 2],
+            };
+            if seek.is_none() {
+                assert_eq!(*run, Some(src), "tick {} slot {i}: a continuing layer finds its run", s.out_t);
+            } else {
+                *run = Some(src);
+                opens += 1;
+            }
+        }
+    }
+    opens
+}
+
+/// NLE-STACK-HANDOFF: as C forms the stack at tick 10, B (live -> mix) and A (mix -> stack[0]) continue; as it shrinks at
+/// tick 20, B (mix -> live) and A (stack[0] -> mix) continue; the whole run opens three times (B, A at 0; C at 10).
+#[test]
+fn striastackkernel_handoff_continues_runs() {
+    let steps = schedule(&striastack_three(), 0..30, &Gop { dur: 50 }).unwrap();
+    let (s10, s20) = (&steps[10], &steps[20]);
+    assert_eq!((s10.vmix.unwrap().seek, s10.stack[0].unwrap().seek), (None, None));
+    assert_eq!(s10.seek, Some(0), "C opens at its keyframe");
+    assert_eq!((s20.src, s20.seek), (Some(SourceId(1)), None), "B continues the mix run");
+    assert_eq!((s20.vmix.unwrap().src, s20.vmix.unwrap().seek), (Some(SourceId(0)), None), "A continues the stack run");
+    assert_eq!(striastackkernel_walk(&steps), 3);
+    println!("striastackkernel: three layers, three opens");
+}
+
+/// One reel on two layers (V3 is A again): the A slots keep their seeks (the consumers could not tell the runs apart).
+#[test]
+fn striastackkernel_same_reel_keeps_seeks() {
+    let mut tl = striastack_three();
+    tl.tracks[2].clips = vec![Clip::new(SourceId(0), 0, 10, 10).with_opacity(50)];
+    let steps = schedule(&tl, 0..30, &Gop { dur: 50 }).unwrap();
+    assert!(steps[10].stack[0].unwrap().seek.is_some(), "A under B, A on top: seeks");
+    assert!(steps[20].vmix.unwrap().seek.is_some(), "A held by two runs before: seeks");
+    striastackkernel_walk(&steps);
+}
+
+/// `vmix::stack_composite`: bottom black, layer 1 on at 40/100, `top` on at 50/100, each through `mix_step`;
+/// NO_STACK and an `Err` leave `top` untouched.
+#[test]
+fn striastackkernel_composite_one_order() {
+    use timeline_core::schedule::{Frac, NO_STACK, VideoMix};
+    use timeline_core::TransitionKind::Dissolve;
+    let m = |src: Option<SourceId>, num: i64| VideoMix { kind: Dissolve, src, src_t: 0, seek: None, t: Frac { num, den: 100 } };
+    let mut step = Step { kind: Kind::Video, track: Some(2), src: Some(SourceId(2)), src_t: 0, out_t: 0, len: 1, seek: None, vmix: Some(m(Some(SourceId(1)), 50)), stack: NO_STACK };
+    let (top, f1) = (vec![200u8, 10, 10, 255, 10, 200, 10, 255], vec![10u8, 10, 200, 255, 90, 90, 90, 255]);
+    let mut out = top.clone();
+    timeline_core::vmix::stack_composite(&step, &mut out, 2, 1, |_, _| -> Result<Vec<u8>, ()> { panic!("no layer") }).unwrap();
+    assert_eq!(out, top);
+    step.stack = [Some(m(None, 40)), Some(m(Some(SourceId(0)), 50))];
+    timeline_core::vmix::stack_composite(&step, &mut out, 2, 1, |j, _| -> Result<Vec<u8>, ()> {
+        assert_eq!(j, 1, "black asks for no frame");
+        Err(())
+    }).unwrap_err();
+    assert_eq!(out, top, "an Err leaves top");
+    timeline_core::vmix::stack_composite(&step, &mut out, 2, 1, |_, _| -> Result<Vec<u8>, ()> { Ok(f1.clone()) }).unwrap();
+    let mut model = [0u8, 0, 0, 255].repeat(2);
+    timeline_core::vmix::mix_step(Dissolve, Frac { num: 40, den: 100 }, &mut model, &f1, 2, 1);
+    timeline_core::vmix::mix_step(Dissolve, Frac { num: 50, den: 100 }, &mut model, &top, 2, 1);
+    assert_eq!(out, model);
+}

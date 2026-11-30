@@ -104,6 +104,8 @@ pub trait VideoEncoder {
     }
     /// H264ENCHRDMP4 (SR720): read at `finish`: Some((bufferSizeDB, maxBitrate)) = the MP4 sample entry carries a `btrt` (avg from the coded bytes); (0, 0) = no bucket (max = avg, buffer 0, ffmpeg's CRF form).
     fn bitrate_hint(&self) -> Option<(u32, u32)> { None }
+    fn out_size(&self, w: u32, h: u32) -> (u32, u32) { (w, h) } // STRIAPROXYMEDIA (SR882): the size a `w x h` frame is encoded at (the MP4 track's), [`HalfSize`]'s half (file tail)
+    fn coded_size(&self, width: u32, height: u32) -> (u32, u32) { (width, height) } // STRIAEXPORTPRESETSNEXT (SR989): the size the stream is coded at for a handed `width x height` frame (identity; [`Scaled`] halves it), read by the sink's track header and video.json (file tail)
 }
 
 /// A PNG per frame through pixel_core's writer (lossless RGBA, colour type 6).
@@ -314,7 +316,7 @@ pub struct ExportSink {
     /// EXPORTCOLOURPRIM (B979): the reels' one (primaries, transfer), set by [`export`]; (2, 2) otherwise.
     reels: (u8, u8),
     /// NLE6EXPORTMKV (rmbp-ledger B966): the muxed file's container (its name's extension, `build::Container`).
-    container: build::Container,
+    container: build::Container, chapters: Vec<(i64, String, Option<i64>)>, // STRIACHAPTERSMKV (SR9096): a ranged marker's end too, the Matroska ChapterTimeEnd; STRIACHAPTERSMP4 (SR9076): the range's markers as (start ns, title), the MP4's `chpl`
 }
 
 impl ExportSink {
@@ -335,7 +337,7 @@ impl ExportSink {
             err: None,
             colour: None,
             reels: (2, 2),
-            container: build::Container::Mp4,
+            container: build::Container::Mp4, chapters: Vec::new(),
         }
     }
 
@@ -366,7 +368,7 @@ impl ExportSink {
         for &b in rgba {
             self.report.fnv = (self.report.fnv ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
         }
-        self.size = (w, h);
+        self.size = self.video.out_sizeself.video.coded_size(w, h); // STRIAPROXYMEDIA (SR882): the encoded size (a scaling encoder's), the track's // STRIAEXPORTPRESETSNEXT (SR989): the coded size, not the handed one (file tail)
         if self.report.frames == 0 { self.colour = self.video.colour(self.reels); } // H264ENCCOLOURHOST (SR377): the file colour, fixed at the first frame
         let units = self.video.encode(w, h, rgba)?;
         self.store(units)?;
@@ -431,7 +433,7 @@ impl ExportSink {
         }
         let movie = self.video.layout() == Layout::Mp4;
         let mut extras = build::Mp4Extras::default();
-        if movie { extras.colour.extend(self.colour.map(|c| (1, c))); extras.btrt.extend(self.btrt(tb)); } // H264ENCCOLOURHOST (SR377): the file colour as the avc1's (track 1) `colr`
+        if movie { extras.colour.extend(self.colour.map(|c| (1, c))); extras.btrt.extend(self.btrt(tb)); } extras.chapters = std::mem::take(&mut self.chapters); // STRIACHAPTERSMP4 (SR9076): every MP4 file carries the chapters; H264ENCCOLOURHOST (SR377): the file colour as the avc1's (track 1) `colr`
         let audio = match (self.audio, self.afmt) {
             (AudioOut::Mp4, Some((rate, ch))) => Some(build::pcm16_track(if movie { 2 } else { 1 }, rate, ch, &self.pcm, 1024)),
             (AudioOut::Aac(kbps), Some((rate, ch))) => {
@@ -699,7 +701,7 @@ pub fn export_as_with(
     progress: &mut dyn FnMut(u64, u64) -> Result<(), ExportError>,
 ) -> Result<ExportReport, ExportError> {
     let mut sink = ExportSink::new(dir, video, audio); sink.reels = tl.reels_colour(|id| sources.open_report(id).and_then(|r| r.colour)); // EXPORTCOLOURPRIM (rmbp-ledger B979): the reels' one primaries / transfer pair, the file's
-    sink.container = container;
+    sink.container = container; sink.chapters = tl.chapter_starts(range.clone()); // STRIACHAPTERSMP4 (SR9076): the range's markers, the one in-range rule (timeline_core)
     let total = export_total(tl, &range); // NLE5DEXPORTMESSAGEETATOTAL (SR820): the one frame-count rule, the face's seed too (file tail)
     let rr = render(tl, range, sources, &mut Ticked { sink: &mut sink, progress, total }).map_err(ExportError::Render)?; // NLESTANDINAUDIOEDITOR (SR713): the render report kept for its stand-in count
     sink.finish(tl.tb).map(|e| ExportReport { stand_in_audio: rr.stand_in_audio, ..e }) // NLESTANDINAUDIOEDITOR (SR713)
@@ -895,7 +897,7 @@ pub fn qcomp_of(s: &str) -> Option<(i64, i64)> {
 
 // ---- NLE5DEXPORTAUDIOOPTIONS (LEDGER SR722): the one audio table, the video table's twin (named tail block) ----
 /// AAC-LC's kb/s when the word names none (`nle export --audio aac` / `--aac`, NLE6EXPORTAAC rmbp-ledger B960's 128).
-pub const DEFAULT_AAC_KBPS: u32 = 128;
+pub const DEFAULT_AAC_KBPS: u32 = timeline_core::export_presets::AAC_KBPS; // STRIAEXPORTPRESETSTHREE (SR9021): the shared core's, the kernel export's `aac` too
 
 /// The audio words [`audio_named`] takes (`nle export --audio`'s, the editor face's `export` audio word); `aac` also as
 /// `aac:KBPS`.
@@ -1084,4 +1086,112 @@ pub fn rate_word_into(key: &str, s: &str, opts: &mut H264Opts) -> Option<Result<
         _ => return None,
     };
     Some(r.map_err(|_| format!("{key} {s}: {}", knob_what(key))))
+}
+
+// ---- STRIAEXPORTPRESETS (LEDGER SR871): the export presets, named bundles of the two tables' words (named tail block) ----
+/// THE preset table lives in timeline_core (STRIAEXPORTPRESETSTHREE, LEDGER SR9021: the kernel's `nle export --preset` reads
+/// the same rows); every name is re-exported here. A preset is no second table: both faces hand its words to the two tables
+/// they already read ([`VIDEO_NAMES`] through [`video_named_with`], [`audio_named`]), its knobs through [`PresetOpts::opts`].
+pub use timeline_core::export_presets::{ExportPreset, PRESETS, preset_named, preset_words};
+
+/// The H.264 options a preset sets (the [`H264Opts`] type is this crate's, the table timeline_core's).
+pub trait PresetOpts {
+    /// The H.264 options the preset sets, every other field [`H264Opts::default`]'s.
+    fn opts(&self) -> H264Opts;
+}
+
+impl PresetOpts for ExportPreset {
+    fn opts(&self) -> H264Opts {
+        H264Opts { qp: self.qp, crf: self.crf, scenecut: self.scenecut, aq: self.aq, ..H264Opts::default() }
+    }
+}
+
+// ---- STRIAEXPORTPRESETSNEXT (LEDGER SR989): a preset's scale, the export frame through THE one scaler (named tail block) ----
+/// An encoder over a reduced frame ([`ExportPreset::scale`], `proxy` = 2): each handed frame is sampled through THE one
+/// scaler (timeline_core's `Canvas::blit_policy`, yuv_core::scale's `nearest_rows`, `SizePolicy::Stretch`) into
+/// [`scaled_size`] and handed to `inner`; every other call is `inner`'s, and [`VideoEncoder::coded_size`] states the
+/// reduced size so the track header and video.json name it.
+pub struct Scaled {
+    inner: Box<dyn VideoEncoder>,
+    div: u32,
+}
+
+/// `inner` over frames divided by `div`; `div` 0 or 1 hands `inner` back itself (the export byte-identical).
+pub fn scaled(inner: Box<dyn VideoEncoder>, div: u8) -> Box<dyn VideoEncoder> {
+    if div <= 1 {
+        return inner;
+    }
+    Box::new(Scaled { inner, div: div as u32 })
+}
+
+/// The coded size of a `w x h` frame divided by `div` (timeline_core's, STRIAEXPORTPRESETSTHREE SR9021: the kernel's export reads it too).
+pub use timeline_core::export_presets::scaled_size;
+
+impl VideoEncoder for Scaled {
+    fn encode(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<Vec<Access>, ExportError> {
+        let (dw, dh) = scaled_size(width, height, self.div);
+        let still = timeline_core::view::Still { width, height, rgba: rgba.to_vec() };
+        let mut c = timeline_core::view::Canvas::new(dw, dh, timeline_core::view::Order::Rgba);
+        c.blit_policy(&still, 0, 0, dw, dh, timeline_core::SizePolicy::Stretch);
+        self.inner.encode(dw, dh, &c.px)
+    }
+    fn flush(&mut self) -> Result<Vec<Access>, ExportError> {
+        self.inner.flush()
+    }
+    fn config(&self) -> VideoConfig {
+        self.inner.config()
+    }
+    fn layout(&self) -> Layout {
+        self.inner.layout()
+    }
+    fn colour(&mut self, reels: (u8, u8)) -> Option<Colour> {
+        self.inner.colour(reels)
+    }
+    fn bitrate_hint(&self) -> Option<(u32, u32)> {
+        self.inner.bitrate_hint()
+    }
+    fn coded_size(&self, width: u32, height: u32) -> (u32, u32) {
+        scaled_size(width, height, self.div)
+    }
+}
+
+// ---- STRIAPROXYMEDIA (LEDGER SR882): the half-size encoder a preview proxy is exported through (named tail block) ----
+/// STRIAPROXYMEDIA (LEDGER SR882): the proxy's size for a `w x h` frame: half each side, even, at least 2.
+pub fn half_size(w: u32, h: u32) -> (u32, u32) {
+    ((w / 2).max(2) & !1, (h / 2).max(2) & !1)
+}
+
+/// STRIAPROXYMEDIA (LEDGER SR882): any [`VideoEncoder`] fed each frame at [`half_size`]: the frame scaled through the editor's
+/// ONE fit (`timeline_core::view::Canvas::blit_fit`, yuv_core::scale's `nearest_rows` over the RGBA as a mono picture),
+/// over `FIELD`, then the inner encoder. [`VideoEncoder::out_size`] reports the half size, so the MP4 track states it.
+/// The export has no scale knob: a proxy is [`export_as_with`] over `HalfSize(video_named("h264", tb))`.
+pub struct HalfSize(pub Box<dyn VideoEncoder>);
+
+impl VideoEncoder for HalfSize {
+    fn encode(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<Vec<Access>, ExportError> {
+        use timeline_core::view::{Canvas, FIELD, Order, Still};
+        let (dw, dh) = half_size(width, height);
+        let mut c = Canvas::new(dw, dh, Order::Rgba);
+        c.rect(0, 0, dw as i64, dh as i64, FIELD);
+        c.blit_fit(&Still { width, height, rgba: rgba.to_vec() }, 0, 0, dw, dh);
+        self.0.encode(dw, dh, &c.px)
+    }
+    fn flush(&mut self) -> Result<Vec<Access>, ExportError> {
+        self.0.flush()
+    }
+    fn config(&self) -> VideoConfig {
+        self.0.config()
+    }
+    fn layout(&self) -> Layout {
+        self.0.layout()
+    }
+    fn colour(&mut self, reels: (u8, u8)) -> Option<Colour> {
+        self.0.colour(reels)
+    }
+    fn bitrate_hint(&self) -> Option<(u32, u32)> {
+        self.0.bitrate_hint()
+    }
+    fn out_size(&self, w: u32, h: u32) -> (u32, u32) {
+        half_size(w, h)
+    }
 }

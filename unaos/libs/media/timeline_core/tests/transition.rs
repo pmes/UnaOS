@@ -833,3 +833,261 @@ fn nle3etrimgrow_the_want_line_round_trips_byte_exact_and_refuses_by_name() {
     let orphan = NLE3ETRIMGROW_EDL.replace(first, &format!("{first}* UNA WANT 9\n"));
     assert_eq!(edl::parse(&orphan, 25), Err(EdlError::Syntax { line: 9 }));
 }
+
+// ---- STRIATRANSITIONLENGTH (LEDGER SR870): the `dur <n>` word (named tail block) ----
+
+/// `cuts` with a 4-tick dissolve into B at 20, eased In, selected.
+fn striatransitionlength_state() -> timeline_core::editor::EditorState {
+    let tl = cuts().add_transition(0, 20, TransitionKind::Dissolve, 4).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl);
+    st.select_transition(0, 0).unwrap();
+    st.set_transition_ease(timeline_core::Ease::In).unwrap();
+    st
+}
+
+#[test]
+fn striatransitionlength_dur_word_sets_the_length() {
+    let mut st = striatransitionlength_state();
+    let (tl0, depth) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("dur 7"), Some(Ok(())));
+    let want = tl0.add_transition(0, 20, TransitionKind::Dissolve, 7).unwrap();
+    assert_eq!(st.timeline, want, "the add op at the same cut, the ease kept");
+    assert_eq!(st.timeline.tracks[0].transitions[0].ease, timeline_core::Ease::In);
+    assert_eq!((st.transition, st.undo_depth()), (Some((0, 0)), depth + 1), "one undo step, the selection kept");
+    assert_eq!(st.verb("dur 7"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), depth + 1, "the same length commits nothing");
+    let text = edl::write(&st.timeline, "SR870").unwrap();
+    assert!(text.contains(" D    007 "), "{text}");
+    assert_eq!(edl::parse(&text, 25).unwrap().tracks[0].transitions, st.timeline.tracks[0].transitions);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    // from black: the length change keeps `from_black`
+    let fb = cuts().add_transition_from_black(0, 0, TransitionKind::Dissolve, 4).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(fb.clone());
+    st.select_transition(0, 0).unwrap();
+    assert_eq!(st.verb("dur 6"), Some(Ok(())));
+    assert_eq!(st.timeline, fb.add_transition_from_black(0, 0, TransitionKind::Dissolve, 6).unwrap());
+    assert!(st.timeline.tracks[0].transitions[0].from_black);
+}
+
+#[test]
+fn striatransitionlength_dur_refusals_by_name() {
+    let mut none = timeline_core::editor::EditorState::new(cuts().add_transition(0, 20, TransitionKind::Dissolve, 4).unwrap());
+    let before = none.clone();
+    assert_eq!(none.verb("dur 7"), Some(Err(EditError::Transition)), "no transition selected");
+    assert_eq!(none, before);
+    let mut st = striatransitionlength_state();
+    for (v, e) in [
+        ("dur", EditError::Transition),
+        ("dur x", EditError::Transition),
+        ("dur 7 8", EditError::Transition),
+        ("dur 0", EditError::Transition),
+        ("dur -3", EditError::Transition),
+        ("dur 21", EditError::Handle),
+    ] {
+        let before = st.clone();
+        assert_eq!(st.verb(v), Some(Err(e)), "{v}");
+        assert_eq!(st, before, "{v}");
+    }
+    assert_eq!(st.verb("durx 3"), None);
+    assert_eq!(st.verb("play"), None);
+}
+
+// ---- STRIATRANSITIONMORE (LEDGER SR956): `dur` reads a timecode count (named tail block) ----
+
+#[test]
+fn striatransitionmore_dur_timecode() {
+    let mut st = striatransitionlength_state();
+    let (tl0, depth) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("dur 00:00:00:07"), Some(Ok(())));
+    let mut by_ticks = striatransitionlength_state();
+    assert_eq!(by_ticks.verb("dur 7"), Some(Ok(())));
+    assert_eq!(st.timeline, by_ticks.timeline, "a timecode count is the same length as the ticks");
+    assert_eq!(st.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(st.verb("dur 00:00:00:07"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), depth + 1, "the same length by timecode commits nothing");
+    for (v, e) in [
+        ("dur 00:00:00:25", EditError::Transition),
+        ("dur 00;00;00;07", EditError::Transition),
+        ("dur 0:7", EditError::Transition),
+        ("dur 00:00:00:00", EditError::Transition),
+        ("dur 00:00:01:00", EditError::Handle),
+    ] {
+        let before = st.clone();
+        assert_eq!(st.verb(v), Some(Err(e)), "{v}");
+        assert_eq!(st, before, "{v}");
+    }
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    // a time base that is not 1/fps: ticks only
+    let mut tl = cuts().add_transition(0, 20, TransitionKind::Dissolve, 4).unwrap();
+    tl.tb.num = 1001;
+    let mut st = timeline_core::editor::EditorState::new(tl);
+    st.select_transition(0, 0).unwrap();
+    assert_eq!(st.verb("dur 00:00:00:07"), Some(Err(EditError::Transition)));
+    assert_eq!(st.verb("dur 7"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].dur, 7);
+}
+
+// ---- STRIATRANSITIONNEXT (LEDGER SR991): `dur` short timecode forms (named tail block) ----
+
+#[test]
+fn striatransitionnext_dur_short_timecode() {
+    let mut st = striatransitionlength_state();
+    let (tl0, depth) = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("dur 00:07"), Some(Ok(())));
+    let mut by_ticks = striatransitionlength_state();
+    assert_eq!(by_ticks.verb("dur 7"), Some(Ok(())));
+    assert_eq!(st.timeline, by_ticks.timeline, "`SS:FF` is the same length as the ticks");
+    assert_eq!(st.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(st.verb("dur 00:00:07"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), depth + 1, "the same length by `MM:SS:FF` commits nothing");
+    assert_eq!(st.verb("dur 00:09"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].dur, 9);
+    for (v, e) in [
+        ("dur 0:7", EditError::Transition),
+        ("dur 1:00:07", EditError::Transition),
+        ("dur 00:25", EditError::Transition),
+        ("dur 60:00", EditError::Transition),
+        ("dur 00;07", EditError::Transition),
+        ("dur 00:00", EditError::Transition),
+        ("dur 007:01", EditError::Transition),
+        ("dur 01:00", EditError::Handle),
+    ] {
+        let before = st.clone();
+        assert_eq!(st.verb(v), Some(Err(e)), "{v}");
+        assert_eq!(st, before, "{v}");
+    }
+    assert!(st.undo() && st.undo());
+    assert_eq!(st.timeline, tl0);
+    // a time base that is not 1/fps: ticks only
+    let mut tl = cuts().add_transition(0, 20, TransitionKind::Dissolve, 4).unwrap();
+    tl.tb.num = 1001;
+    let mut st = timeline_core::editor::EditorState::new(tl);
+    st.select_transition(0, 0).unwrap();
+    assert_eq!(st.verb("dur 00:07"), Some(Err(EditError::Transition)));
+}
+
+// ---- STRIAKSLIP (LEDGER SR9002): THE dispatch takes the faces' slip / slide step words (named tail block) ----
+// The kernel Player's `,` / `.` keys name `slip-` / `slip+` and hand them to `EditorState::verb` as the host face does:
+// each word is its `slip <d>` / `slide <d>` twin (same result, same timeline, same undo depth); any other count is not a
+// word. The Player side itself is unexercised here (NLE3E-SLIP-KERNEL-WITNESS).
+
+#[test]
+fn striakslip_the_dispatch_takes_the_face_step_words() {
+    use timeline_core::editor::EditorState;
+    let fresh = || {
+        let mut st = EditorState::new(three());
+        st.select(0, 1).unwrap();
+        st
+    };
+    for (word, twin) in [("slip+", "slip 1"), ("slip-", "slip -1"), ("slide+", "slide 1"), ("slide-", "slide -1"), ("slip+10", "slip 10"), ("slip-10", "slip -10"), ("slide+10", "slide 10"), ("slide-10", "slide -10")] {
+        let (mut a, mut b) = (fresh(), fresh());
+        let r = a.verb(word);
+        assert!(r.is_some(), "{word} is a word of THE dispatch");
+        assert_eq!(r, b.verb(twin), "{word} answers as {twin}");
+        assert_eq!((a.timeline.clone(), a.undo_depth()), (b.timeline.clone(), b.undo_depth()), "{word} edits as {twin}");
+        assert!(a.undo_depth() <= 1, "{word}: at most one undo step");
+    }
+    let mut st = fresh();
+    for v in ["slip+7", "slip+10x", "slide-010x", "slip10", "slip", "slide*"] {
+        assert_eq!(st.verb(v), None, "{v} is not a word");
+    }
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (three(), 0));
+    st.deselect();
+    assert_eq!(st.verb("slip+"), Some(Err(EditError::NoClip)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (three(), 0));
+}
+
+#[test]
+fn striakslip_slipslide_word_maps_the_words() {
+    use timeline_core::editor::{SLIP_STEP, slipslide_word};
+    assert_eq!(SLIP_STEP, 10);
+    for (w, want) in [("slip-", "slip -1"), ("slip+", "slip 1"), ("slide-", "slide -1"), ("slide+", "slide 1"), ("slip-10", "slip -10"), ("slide+10", "slide 10")] {
+        assert_eq!(slipslide_word(w).as_deref(), Some(want), "{w}");
+    }
+    for w in ["slip", "slip 1", "slip+7", "slide-010x", "slipx", "nudge+"] {
+        assert_eq!(slipslide_word(w), None, "{w}");
+    }
+}
+
+// ---- STRIATRANSITIONKERNEL (LEDGER SR9057): `dur-` / `dur+` the head cut's transition one tick (named tail block) ----
+
+/// `dur+` with B selected (its head cut at 20 carries the dissolve) selects the transition and lengthens it, one undo step;
+/// `dur-` on the selected transition shortens it; A / C (no head transition), a length below 1 and a length past the
+/// handle are refused with the state exactly as it was.
+#[test]
+fn striatransitionkernel_head_step() {
+    let tl0 = cuts().add_transition(0, 20, TransitionKind::Dissolve, 4).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl0.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.head_transition(), Some((0, 0)));
+    assert_eq!(st.verb("dur+"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].dur, 5);
+    assert_eq!((st.transition, st.selection, st.undo_depth()), (Some((0, 0)), None, 1));
+    assert_eq!(st.verb("dur-"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].dur, 4);
+    assert_eq!(st.undo_depth(), 2);
+    for clip in [0, 2] {
+        st.select(0, clip).unwrap();
+        let before = st.clone();
+        assert_eq!(st.verb("dur+"), Some(Err(EditError::Transition)), "clip {clip}");
+        assert_eq!(st, before, "clip {clip}");
+    }
+    st.select_transition(0, 0).unwrap();
+    assert_eq!(st.verb("dur 1"), Some(Ok(())));
+    let before = st.clone();
+    assert_eq!(st.verb("dur-"), Some(Err(EditError::Transition)));
+    assert_eq!(st, before);
+    assert_eq!(st.verb("dur 20"), Some(Ok(())));
+    st.select(0, 1).unwrap();
+    let before = st.clone();
+    assert_eq!(st.verb("dur+"), Some(Err(EditError::Handle)));
+    assert_eq!(st, before, "a refusal keeps the clip selection");
+    while st.undo() {}
+    assert_eq!(st.timeline, tl0);
+}
+
+// ---- STRIAKDUR (LEDGER SR9089): a selected clip's fade to black is a dur- / dur+ target (named tail block) ----
+
+/// `to_black`: A selected (no head transition) names its fade to black; `dur+` lengthens it, one undo step; a clip with
+/// both a head dissolve and a tail fade picks the head; past the handle is refused with the state as it was; with no clip
+/// at the playhead `gap_select` gives `dur-` / `dur+` the fade whose span covers it, and other words only deselect.
+#[test]
+fn striakdur_tail_black_step() {
+    let tl0 = to_black();
+    let mut st = timeline_core::editor::EditorState::new(tl0.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.head_transition(), Some((0, 0)));
+    assert_eq!(st.verb("dur+"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].dur, 6);
+    assert!(st.timeline.tracks[0].transitions[0].to_black);
+    assert_eq!((st.transition, st.selection, st.undo_depth()), (Some((0, 0)), None, 1));
+    assert_eq!(st.verb("dur 30"), Some(Ok(())));
+    st.select(0, 0).unwrap();
+    let before = st.clone();
+    assert_eq!(st.verb("dur+"), Some(Err(EditError::Handle)));
+    assert_eq!(st, before);
+    while st.undo() {}
+    assert_eq!(st.timeline, tl0);
+
+    let both = cuts().add_transition(0, 40, TransitionKind::Dissolve, 4).unwrap().add_transition_to_black(0, 60, TransitionKind::Dissolve, 3).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(both);
+    st.select(0, 2).unwrap();
+    assert_eq!(st.head_transition(), Some((0, 0)), "the head wins over the tail fade");
+    st.select(0, 1).unwrap();
+    assert_eq!(st.head_transition(), None, "B: no head transition, its tail is a dissolve");
+
+    let mut st = timeline_core::editor::EditorState::new(tl0.clone());
+    assert_eq!((st.black_at(19), st.black_at(20), st.black_at(24), st.black_at(25)), (None, Some((0, 0)), Some((0, 0)), None));
+    st.select(0, 0).unwrap();
+    st.gap_select("dur+", 20);
+    assert_eq!((st.selection, st.transition), (None, Some((0, 0))));
+    assert_eq!(st.verb("dur-"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].dur, 4);
+    st.transition = None;
+    st.gap_select("split", 20);
+    assert_eq!((st.selection, st.transition), (None, None), "another word only deselects");
+    st.gap_select("dur+", 25);
+    assert_eq!(st.transition, None);
+}

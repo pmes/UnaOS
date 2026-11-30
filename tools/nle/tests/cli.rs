@@ -1110,7 +1110,7 @@ fn cli_completions_verb_flags_text() {
 const USAGE_FROZEN: [&str; 6] = [
     "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ...\n",
     "       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem>\n",
-    "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {video}] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio {audio}|aac:KBPS] [--aac] [--mkv] [--png]\n",
+    "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {video}] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio {audio}|aac:KBPS] [--aac] [--mkv] [--png] [--preset {preset}] [--scale N]\n", // STRIAEXPORTPRESETS (SR871) / STRIAEXPORTPRESETSNEXT (SR989) at the merge
     "       nle --make-src <out.mp4> <base> [frames] [fps]\n",
     "       nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]\n",
     "       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n",
@@ -1118,7 +1118,7 @@ const USAGE_FROZEN: [&str; 6] = [
 
 /// NLECLIHELPVERB (SR1041): [`USAGE_FROZEN`] with stria's tables filled, one text.
 fn usage_frozen() -> String {
-    USAGE_FROZEN.concat().replace("{video}", &VIDEO_NAMES.join("|")).replace("{audio}", &AUDIO_NAMES.join("|"))
+    USAGE_FROZEN.concat().replace("{video}", &VIDEO_NAMES.join("|")).replace("{audio}", &AUDIO_NAMES.join("|")).replace("{preset}", &stria::nle_export::preset_words())
 }
 
 /// NLECLIHELPVERB (SR1041): `nle help` / `nle --help` (stdout, 0) and bare `nle` (stderr, 2) are the frozen usage byte for byte.
@@ -1253,4 +1253,128 @@ fn cli_help_examples_run() {
             _ => panic!("{v}: an example with no artefact row here: measure it and add one"),
         }
     }
+}
+
+// ---- STRIAEXPORTPRESETS (LEDGER SR871): `nle export --preset web|archive|proxy` through stria's ONE preset table (named tail block) ----
+#[test]
+fn cli_export_preset_proxy_is_its_knobs() {
+    let (dir, edl, srcs) = fixture("preset");
+    let (code, preset, err) = export(&edl, &srcs, &dir.join("preset"), &["--preset", "proxy"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, knobs, err) = export(&edl, &srcs, &dir.join("knobs"), &["--video", "h264", "--crf", "32", "--audio", "aac:64", "--scale", "2"]); // STRIAEXPORTPRESETSNEXT (SR989): proxy halves the frame
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(preset, knobs, "the preset is its knobs, byte-exact");
+    assert!(preset.starts_with("{\"codec\":\"h264\",\"frames\":35,"), "{preset}");
+    assert_eq!(std::fs::read(dir.join("preset/movie.mp4")).unwrap(), std::fs::read(dir.join("knobs/movie.mp4")).unwrap(), "the same movie");
+    // The last flag written wins: a knob after the preset overrides it.
+    let (code, over, err) = export(&edl, &srcs, &dir.join("over"), &["--preset", "proxy", "--video", "png"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(over.starts_with("{\"codec\":\"png\","), "{over}");
+    assert!(usage_text().lines().nth(2).unwrap().contains(&format!("[--preset {}]", stria::nle_export::preset_words())), "the usage names the presets");
+    println!("cli_export_preset: {preset}");
+}
+
+#[test]
+fn cli_export_preset_refused_by_name() {
+    let (dir, edl, srcs) = fixture("preset-refused");
+    for (i, (extra, want)) in [(&["--preset", "gif"][..], "nle: --preset gif: one of web|archive|proxy"), (&["--preset"][..], "nle: --preset: a value is required")].iter().enumerate() {
+        let out = dir.join(format!("refused{i}"));
+        let (code, stdout, err) = export(&edl, &srcs, &out, extra);
+        assert_eq!((code, err.as_str(), stdout.as_str()), (1, format!("{want}\n").as_str(), ""), "{extra:?}");
+        assert!(!out.exists(), "{extra:?}: refused before the output dir is made");
+    }
+}
+
+// ---- STRIAEXPORTPRESETSMORE (LEDGER SR948): a `--bitrate` after a crf preset drops the preset's crf (named tail block) ----
+#[test]
+fn cli_export_preset_bitrate_overrides_its_crf() {
+    let (dir, edl, srcs) = fixture("preset-bitrate");
+    let (code, preset, err) = export(&edl, &srcs, &dir.join("preset"), &["--preset", "web", "--bitrate", "800"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, knobs, err) = export(&edl, &srcs, &dir.join("knobs"), &["--video", "h264", "--aq", "10", "--scenecut", "40", "--audio", "aac", "--bitrate", "800"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(preset, knobs, "web's aq / scenecut kept, its crf dropped for the explicit bitrate, byte-exact");
+    assert_eq!(std::fs::read(dir.join("preset/movie.mp4")).unwrap(), std::fs::read(dir.join("knobs/movie.mp4")).unwrap(), "the same movie");
+    println!("cli_export_preset_bitrate: {preset}");
+}
+
+#[test]
+fn cli_export_explicit_crf_bitrate_still_exclusive() {
+    let (dir, edl, srcs) = fixture("preset-crf-bitrate");
+    let out = dir.join("refused");
+    let (code, stdout, err) = export(&edl, &srcs, &out, &["--preset", "web", "--crf", "20", "--bitrate", "800"]);
+    assert_eq!((code, err.as_str(), stdout.as_str()), (1, "nle: --bitrate and --crf are exclusive\n", ""));
+    assert!(!out.exists(), "refused before the output dir is made");
+}
+
+// ---- STRIAEXPORTPRESETSNEXT (LEDGER SR989): `nle export --scale N`, the knob a preset's scale assigns (named tail block) ----
+#[test]
+fn striaexportpresetsnext_cli_scale_one_is_the_bare_export() {
+    let (dir, edl, srcs) = fixture("scale-one");
+    let (code, bare, err) = export(&edl, &srcs, &dir.join("bare"), &["--video", "h264"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, one, err) = export(&edl, &srcs, &dir.join("one"), &["--video", "h264", "--scale", "1"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(bare, one, "--scale 1 is no scale");
+    assert_eq!(std::fs::read(dir.join("bare/video.mp4")).unwrap(), std::fs::read(dir.join("one/video.mp4")).unwrap(), "byte-identical");
+}
+
+#[test]
+fn striaexportpresetsnext_cli_preset_scale_then_knob_wins() {
+    let (dir, edl, srcs) = fixture("scale-over");
+    let (code, half, err) = export(&edl, &srcs, &dir.join("half"), &["--preset", "proxy"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, full, err) = export(&edl, &srcs, &dir.join("full"), &["--preset", "proxy", "--scale", "1"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, knobs, err) = export(&edl, &srcs, &dir.join("knobs"), &["--video", "h264", "--crf", "32", "--audio", "aac:64"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(full, knobs, "a --scale after the preset wins (the last flag written)");
+    assert_ne!(std::fs::read(dir.join("half/movie.mp4")).unwrap(), std::fs::read(dir.join("full/movie.mp4")).unwrap(), "proxy's own scale halves the frame");
+    assert!(usage_text().lines().nth(2).unwrap().contains("[--scale N]"), "the usage names --scale");
+    println!("striaexportpresetsnext cli: {half}");
+}
+
+// ---- STRIASTACKTOOL (LEDGER SR9093): `schedule` prints a stack step's layers (named tail block) ----
+
+/// STRIASTACK's three layers as CMX text: V1 A opaque, V2 B at 40 %, V3 C[0,10)@10 at 50 % (`* UNA ALPHA`), 30 ticks.
+const STACK_EDL: &str = "TITLE: NLESTACK
+FCM: NON-DROP FRAME
+* UNA FPS 25
+* UNA SOURCE A 00:00:02:00
+* UNA SOURCE B 00:00:02:00
+* UNA SOURCE C 00:00:02:00
+
+001  A        V     C        00:00:00:00 00:00:01:05 00:00:00:00 00:00:01:05
+002  B        V2    C        00:00:00:00 00:00:01:05 00:00:00:00 00:00:01:05
+* UNA ALPHA 40
+003  C        V3    C        00:00:00:00 00:00:00:10 00:00:00:10 00:00:00:20
+* UNA ALPHA 50
+";
+
+/// A stack step's line ends ` layers=3 stack=A:<t>@40/100` (bottom to top); a two-layer step's line is unchanged.
+#[test]
+fn striastacktool_schedule_prints_the_stack() {
+    let dir = scratch("stack");
+    let mut srcs = Vec::new();
+    for (reel, base) in [("A", "0"), ("B", "1000"), ("C", "2000")] {
+        let p = dir.join(format!("{reel}.mp4"));
+        let (code, _, err) = nle(&["--make-src", &s(&p), base, "50", "25"]);
+        assert_eq!(code, 0, "--make-src {base}: {err}");
+        srcs.push("--src".to_string());
+        srcs.push(format!("{reel}={}", s(&p)));
+    }
+    let edl = dir.join("stack.edl");
+    std::fs::write(&edl, STACK_EDL).unwrap();
+    let e = s(&edl);
+    let mut args: Vec<&str> = vec!["schedule", e.as_str()];
+    args.extend(srcs.iter().map(String::as_str));
+    let (code, out, err) = nle(&args);
+    assert_eq!(code, 0, "{err}");
+    let at = |t: i64| out.lines().find(|l| l.starts_with(&format!("out={t} "))).unwrap_or_else(|| panic!("no step {t}: {out}")).to_string();
+    let l12 = at(12);
+    assert!(l12.starts_with("out=12 kind=V track=V3 src=C src_t=2 len=1 "), "{l12}");
+    assert!(l12.ends_with(" layers=3 stack=A:12@40/100"), "{l12}");
+    let l5 = at(5);
+    assert!(l5.starts_with("out=5 kind=V track=V2 src=B src_t=5 len=1 seek_ns="), "{l5}");
+    assert!(!l5.contains("layers="), "two layers print what they always did: {l5}");
 }

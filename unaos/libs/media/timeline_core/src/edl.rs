@@ -25,7 +25,7 @@
 //! `* UNA GAIN <centi-dB>` (the clip's audio gain; absent = 0) and `* UNA FADE <in> <out>` (fade lengths as
 //! `HH:MM:SS:FF`; absent = none). One with no event above it (or under a `BL` event) is a syntax error.
 //!
-//! Refused, each by name: `FCM: DROP FRAME` or a `;` timecode (drop-frame), any other FCM, a transition other than
+//! Refused, each by name: `FCM: DROP FRAME` off nominal 30 / 60 or a `;` timecode in a non-drop file (drop-frame; STRIATCTHREE SR9030 reads the rest at the file tail), any other FCM, a transition other than
 //! `C`, `D` or a `W<nnn>` that [`WipeDir::from_code`] names (or one not shaped as below), an unknown channel, a record span unequal to its source span,
 //! a malformed timecode, and any line that is none of the above. Tracks come back canonical: V1..Vn, then A1..An.
 //!
@@ -75,7 +75,7 @@ use crate::{Clip, Ease, EditError, Kind, SizePolicy, Timeline, Transition, Trans
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EdlError {
-    /// Drop-frame timecode (`FCM: DROP FRAME` or a `;` separator): only non-drop frame is read.
+    /// Drop-frame timecode off nominal 30 / 60, or a `;` separator in a non-drop file (STRIATCTHREE SR9030 reads the rest).
     DropFrame { line: usize },
     /// An FCM other than `NON-DROP FRAME`.
     Fcm { line: usize },
@@ -101,7 +101,7 @@ pub enum EdlError {
 impl core::fmt::Display for EdlError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            EdlError::DropFrame { line } => write!(f, "line {line}: drop-frame timecode is not supported (non-drop frame only)"),
+            EdlError::DropFrame { line } => write!(f, "line {line}: drop-frame timecode is read only at 30 or 60 fps under FCM: DROP FRAME"),
             EdlError::Fcm { line } => write!(f, "line {line}: unknown FCM (only NON-DROP FRAME)"),
             EdlError::Transition { line } => write!(f, "line {line}: transition is not a cut, a dissolve or a known SMPTE W<nnn> wipe event"),
             EdlError::Channel { line } => write!(f, "line {line}: unknown channel"),
@@ -117,14 +117,11 @@ impl core::fmt::Display for EdlError {
 
 /// `HH:MM:SS:FF` for tick `t` at `fps`.
 pub fn timecode(t: i64, fps: u32) -> String {
-    let fps = fps.max(1) as i64;
-    let t = t.max(0);
-    let (ff, s) = (t % fps, t / fps);
-    format!("{:02}:{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60, ff)
+    let mut out = String::new(); timecode_in(&mut out, t, fps); out // STRIAPERFTHREE (SR9037): the one grammar is `timecode_in` (file tail)
 }
 
 /// Ticks for `HH:MM:SS:FF` at `fps`.
-fn parse_tc(s: &str, fps: u32, line: usize) -> Result<i64, EdlError> {
+pub(crate) fn parse_tc(s: &str, fps: u32, line: usize) -> Result<i64, EdlError> {
     if s.contains(';') {
         return Err(EdlError::DropFrame { line });
     }
@@ -139,7 +136,7 @@ fn parse_tc(s: &str, fps: u32, line: usize) -> Result<i64, EdlError> {
     Ok(((n[0] * 60 + n[1]) * 60 + n[2]) * fps as i64 + n[3])
 }
 
-fn channel(s: &str) -> Option<(Kind, usize)> {
+pub(crate) fn channel(s: &str) -> Option<(Kind, usize)> { // STRIATRACKGAINKEYSNEXT (SR983): pub(crate), `Timeline::track_named` reads it
     let (k, rest) = match s.as_bytes().first()? {
         b'V' => (Kind::Video, &s[1..]),
         b'A' => (Kind::Audio, &s[1..]),
@@ -160,7 +157,7 @@ fn reel_ok(r: &str) -> bool {
 /// Read a CMX 3600 EDL. `fps_if_absent` is the frame rate when no `* UNA FPS` comment names one.
 pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
     // Pass 1: the frame rate (it governs every timecode, wherever the comment sits).
-    let mut fps = fps_if_absent;
+    let dropped = drop_read(text, fps_if_absent)?; let text = dropped.as_ref().map_or(text, |d| d.0.as_str()); let mut fps = dropped.as_ref().map_or(fps_if_absent, |d| d.1); // STRIATCTHREE (SR9030): a drop-frame text is read as its non-drop twin at its nominal (file tail)
     for l in text.lines() {
         if let Some(r) = l.trim().strip_prefix("* UNA FPS ") {
             fps = r.trim().parse().map_err(|_| EdlError::Fps)?;
@@ -207,21 +204,21 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
                     tl.add_source(w[0], d);
                 }
             }
-            mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") {
+            title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") {
                 sizes.push(size_comment(r, line)?);
             }
             want_comment(l, line, last_trans.and_then(|i| trans.get_mut(i)).filter(|x| x.0 == Kind::Video).map(|x| &mut x.2))?; if let Some(r) = l.strip_prefix("* UNA EASE ") {
                 ease_comment(r, line, last_trans.and_then(|i| trans.get_mut(i)).map(|x| &mut x.2))?; // NLEWIPES (SR679)
             }
-            if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") {
+            xease_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xkey_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xform_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; crop_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; group_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pan_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pankeys_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") { // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail) // STRIAPAN (SR861): the `* UNA PAN` line (file tail)
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
-            if l.starts_with("* UNA XFADE") {
+            marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail) // STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail)
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
             continue;
         }
-        let w: Vec<&str> = l.split_whitespace().collect();
+        if l.starts_with("M2 ") { m2_comment(text, i, l, fps, line, cur.and_then(|k| events.get_mut(k)).map(|e| &mut e.3))?; continue; } let w: Vec<&str> = l.split_whitespace().collect(); // STRIACLIPSPEED (SR829): the CMX M2 speed line under its event (file tail)
         xq = None; // NLEXFADEPOWER: an XFADE line belongs to the event line just above it
         if w.is_empty() || !w[0].bytes().all(|b| b.is_ascii_digit()) {
             return Err(EdlError::Syntax { line });
@@ -233,7 +230,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
         }
         let (kind, num) = channel(w[2]).ok_or(EdlError::Channel { line })?;
         let tc: Vec<i64> = w[n_words - 4..n_words].iter().map(|s| parse_tc(s, fps, line)).collect::<Result<_, _>>()?;
-        if tc[3] - tc[2] != tc[1] - tc[0] {
+        if tc[3] - tc[2] != tc[1] - tc[0] && !m2_next(text, i) { // STRIACLIPSPEED (SR829): a rated event's spans differ; its M2 line checks them (file tail)
             return Err(EdlError::Duration { line });
         }
         let clip = Clip::new(crate::SourceId(0), tc[0], tc[1], tc[2]);
@@ -291,8 +288,8 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             tl.add_source(reel, d);
         }
     }
-    let nv = events.iter().filter(|e| e.1 == Kind::Video).map(|e| e.2).max().unwrap_or(0);
-    let na = events.iter().filter(|e| e.1 == Kind::Audio).map(|e| e.2).max().unwrap_or(0);
+    let nv = events.iter().filter(|e| e.1 == Kind::Video).map(|e| e.2).max().unwrap_or(0).max(track_counts(text)?.0); // STRIATRACKADDREMOVE (SR856): `* UNA TRACKS` is a floor (file tail)
+    let na = events.iter().filter(|e| e.1 == Kind::Audio).map(|e| e.2).max().unwrap_or(0).max(track_counts(text)?.1); // STRIATRACKADDREMOVE (SR856)
     for _ in 0..nv {
         tl.add_track(Kind::Video);
     }
@@ -339,7 +336,9 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
         let id = tl.source_by_reel(reel).map(|s| s.id).ok_or(EdlError::Syntax { line })?;
         tl = tl.set_size_policy(id, p).map_err(EdlError::Edit)?;
     }
-    tl.validate().map_err(EdlError::Edit)?;
+    track_flags(text, &mut tl)?; // STRIATRACKMUTESOLO (SR837): the `* UNA MUTE` / `* UNA SOLO` lines, once the tracks exist (file tail)
+    track_gains(text, &mut tl)?; // STRIATRACKGAIN (SR864): the `* UNA TGAIN` lines, once the tracks exist (file tail)
+    if dropped.is_some() { tl.tb = ntsc_tb(fps); } tl.validate().map_err(EdlError::Edit)?; // STRIATCTHREE (SR9030): the drop-frame document's NTSC base (file tail)
     Ok(tl)
 }
 
@@ -384,7 +383,7 @@ fn transition_lines(tl: &Timeline, ti: usize, c: &Clip, num: usize, ch: &str, fp
 /// Write `tl` as a CMX 3600 EDL: the header, the FPS and SOURCE comments, then one event per clip in record order
 /// (ties: track order), numbered from 001.
 pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
-    let fps = tl.fps().ok_or(EdlError::Fps)?;
+    let fps = tl.fps().or(drop_nominal(tl.tb)).ok_or(EdlError::Fps)?; // STRIATCTHREE (SR9030): an NTSC 30 / 60 base writes at its nominal (file tail)
     tl.validate().map_err(EdlError::Edit)?;
     let mut s = String::new();
     s.push_str(&format!("TITLE: {title}\nFCM: NON-DROP FRAME\n* UNA FPS {fps}\n"));
@@ -396,8 +395,12 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         if src.size_policy != SizePolicy::Letterbox {
             s.push_str(&format!("* UNA SIZE {} {}\n", src.reel, src.size_policy.name())); // NLESIZEPOLICY (SR394)
         }
+        s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); // STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail)
     }
-    s.push_str(&mark_line(tl)); s.push('\n'); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail)
+    s.push_str(&mark_line(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail)
+    s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
+    s.insert_str(s.len() - 1, &flag_lines(tl, "SOLO", |t| t.solo)); // STRIATRACKMUTESOLO (SR837): the soloed tracks' `* UNA SOLO` lines (file tail); STRIAMARKERS (SR835): one `* UNA MARKER` line per marker after it (file tail); STRIATRACKADDREMOVE (SR856): `* UNA TRACKS` when a kind has an empty trailing track (file tail)
+    s.insert_str(s.len() - 1, &tgain_lines(tl)); // STRIATRACKGAIN (SR864): the gained tracks' `* UNA TGAIN` lines, last in the header (file tail)
     // NLE3cBLACK: `Err` = a transition TO black, an event at its `at` (no clip).
     let mut ev: Vec<(i64, usize, Result<Clip, Transition>)> = Vec::new();
     for (ti, t) in tl.tracks.iter().enumerate() {
@@ -437,16 +440,16 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
             timecode(c.at, fps),
             timecode(c.end(), fps)
         ));
-        s.push_str(&ease_line(tl.tracks[*ti].transitions.iter().find(|x| x.at == c.at))); s.push_str(&want_line(tl.tracks[*ti].transitions.iter().find(|x| x.at == c.at))); // NLEWIPES (SR679)
-        if c.gain_cdb != 0 {
+        s.push_str(&m2_line(reel, c, fps)); s.push_str(&ease_line(tl.tracks[*ti].transitions.iter().find(|x| x.at == c.at))); s.push_str(&want_line(tl.tracks[*ti].transitions.iter().find(|x| x.at == c.at))); // NLEWIPES (SR679)
+        s.push_str(&crop_line(c)); s.push_str(&xform_line(c)); s.push_str(&xkey_lines(c)); s.push_str(&xease_line(c)); if c.gain_cdb != 0 {
             s.push_str(&format!("* UNA GAIN {}\n", c.gain_cdb));
         }
         if c.fade_in != 0 || c.fade_out != 0 {
             s.push_str(&format!("* UNA FADE {} {}\n", timecode(c.fade_in, fps), timecode(c.fade_out, fps)));
         }
-        s.push_str(xfade_line(tl, *ti, c.at)); // NLEXFADEPOWER (SR678)
+        s.push_str(&grade_line(c)); s.push_str(&pan_line(c)); s.push_str(&pankeys_line(c, fps)); s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(&group_line(c)); s.push_str(&genv_line(c, fps)); // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail); STRIACOLORLIFT (SR869): the clip's `* UNA COLOR` line (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAPAN (SR861): `* UNA PAN` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail); STRIAGAINENVELOPE (SR9047): the clip's `* UNA GENV` line (file tail)
     }
-    Ok(s)
+    Ok(drop_write(s, tl)) // STRIATCTHREE (SR9030): an NTSC 30 / 60 timeline's labels become drop-frame (file tail)
 }
 
 /// NLE4: apply a `* UNA GAIN <cdb>` or `* UNA FADE <in> <out>` line to the event above it (`None`: no event).
@@ -466,10 +469,7 @@ fn audio_comment(l: &str, fps: u32, line: usize, clip: Option<&mut Clip>) -> Res
 
 /// NLE3: a transition's CMX transition field: `D    ddd` or `Wnnn ddd`.
 fn code_field(x: &Transition) -> String {
-    match x.kind {
-        TransitionKind::Dissolve => format!("D    {:03}", x.dur),
-        TransitionKind::Wipe(d) => format!("W{:03} {:03}", d.code(), x.dur),
-    }
+    format!("{:<4} {:03}", kind_code(x.kind), x.dur) // STRIAHISTORYNAMES (SR9106): the code text is the one `kind_code` (file tail)
 }
 
 /// NLE3cBLACK (LEDGER SR323): a transition TO black as its two-line event: the outgoing's zero-length `C` line at its
@@ -623,5 +623,1459 @@ fn mark_line(tl: &Timeline) -> String {
     match tl.marks {
         (None, None) => String::new(),
         (a, b) => format!("* UNA MARK {} {}\n", word(a), word(b)),
+    }
+}
+
+// ---- STRIATITLECLIP (LEDGER SR828): the `* UNA TITLE` line (named tail block) ----
+// `* UNA TITLE <reel> "<text>"` is a generated title source's text ([`crate::Source::title`]), written right after that
+// reel's `* UNA SOURCE` (and SIZE) line and only for a titled source, so an EDL with no title writes as before. The text is
+// quoted: `\` -> `\\`, `"` -> `\"`, LF -> `\n`, CR -> `\r`. A TITLE line naming a reel no SOURCE line above it declared, a
+// second TITLE for one reel, or a malformed quote (an unknown escape, no closing quote, words after it) is a syntax error.
+
+/// STRIATITLECLIP: a `* UNA TITLE` line applied to its (already declared) source; any other line is left alone.
+fn title_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA TITLE ") else { return Ok(()) };
+    let (reel, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
+    let text = unquote(q).ok_or(EdlError::Syntax { line })?;
+    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    src.title = Some(text);
+    Ok(())
+}
+
+/// STRIATITLECLIP: a source's `* UNA TITLE` line (empty for a media reel).
+fn title_line(src: &crate::Source) -> String {
+    match &src.title {
+        Some(t) => format!("* UNA TITLE {} {}\n", src.reel, quote(t)),
+        None => String::new(),
+    }
+}
+
+/// STRIATITLECLIP: `text` in double quotes, `\`, `"`, LF and CR escaped (the one inverse of [`unquote`]).
+fn quote(text: &str) -> String {
+    let mut q = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\\' => q.push_str("\\\\"),
+            '"' => q.push_str("\\\""),
+            '\n' => q.push_str("\\n"),
+            '\r' => q.push_str("\\r"),
+            c => q.push(c),
+        }
+    }
+    q.push('"');
+    q
+}
+
+/// STRIATITLECLIP: the text of a [`quote`]d string that is the whole of `q`; `None` for anything else.
+fn unquote(q: &str) -> Option<String> {
+    let mut it = q.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    loop {
+        match it.next()? {
+            '"' => return it.next().is_none().then_some(out),
+            '\\' => out.push(match it.next()? {
+                '\\' => '\\',
+                '"' => '"',
+                'n' => '\n',
+                'r' => '\r',
+                _ => return None,
+            }),
+            c => out.push(c),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striatitleclip_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn titled(text: &str) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let t = tl.add_source("T1", 125);
+        tl.sources[1].title = Some(String::from(text));
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(t, 0, 20, 10)];
+        tl
+    }
+
+    #[test]
+    fn striatitleclip_title_round_trips_with_quote_and_backslash() {
+        let text = "He said \"hi\" \\ back\\slash";
+        let tl = titled(text);
+        let s = write(&tl, "TITLES").unwrap();
+        assert!(s.contains("* UNA SOURCE T1 00:00:05:00\n* UNA TITLE T1 \"He said \\\"hi\\\" \\\\ back\\\\slash\"\n"), "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back, tl);
+        assert_eq!(back.sources[1].title.as_deref(), Some(text));
+        assert_eq!(write(&back, "TITLES").unwrap(), s, "write(parse(write)) byte-identical");
+    }
+
+    #[test]
+    fn striatitleclip_quote_pair_and_malformed() {
+        for t in ["", "plain", "a\"b", "c\\d", "line\nbreak\rcr", "  spaced  ", "\u{00e9}t\u{00e9}"] {
+            assert_eq!(unquote(&quote(t)).as_deref(), Some(t), "{t:?}");
+        }
+        for bad in ["", "plain", "\"open", "\"x\" tail", "\"bad\\q\"", "\"end\\\"", "x\"y\""] {
+            assert_eq!(unquote(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn striatitleclip_bad_title_lines_are_syntax() {
+        let good = write(&titled("Hello"), "T").unwrap();
+        let unknown = good.replace("* UNA TITLE T1", "* UNA TITLE T9");
+        assert!(matches!(parse(&unknown, 25), Err(EdlError::Syntax { .. })), "unknown reel");
+        let twice = good.replace("* UNA TITLE T1 \"Hello\"\n", "* UNA TITLE T1 \"Hello\"\n* UNA TITLE T1 \"Again\"\n");
+        assert!(matches!(parse(&twice, 25), Err(EdlError::Syntax { .. })), "second title");
+        let bad = good.replace("\"Hello\"", "\"Hello");
+        assert!(matches!(parse(&bad, 25), Err(EdlError::Syntax { .. })), "bad quote");
+        let first = good.replace("* UNA SOURCE T1 00:00:05:00\n* UNA TITLE T1 \"Hello\"\n", "* UNA TITLE T1 \"Hello\"\n* UNA SOURCE T1 00:00:05:00\n");
+        assert!(matches!(parse(&first, 25), Err(EdlError::Syntax { .. })), "title before its source");
+    }
+
+    #[test]
+    fn striatitleclip_no_title_writes_no_title_line() {
+        let mut tl = titled("x");
+        tl.sources[1].title = None;
+        let s = write(&tl, "T").unwrap();
+        assert!(!s.contains("UNA TITLE"), "{s}");
+        assert_eq!(parse(&s, 25).unwrap().sources[1].title, None);
+    }
+}
+
+// ---- STRIATRACKMUTESOLO (LEDGER SR837): the `* UNA MUTE` / `* UNA SOLO` lines (named tail block) ----
+// `* UNA MUTE <ch>` / `* UNA SOLO <ch>` set a track's [`crate::Track::muted`] / [`crate::Track::solo`]; `<ch>` is the
+// event channel word (`V`, `V2`..`V9`, `A`, `A2`..`A9`; `V1` / `A1` read too). One line per flagged track, MUTE lines then
+// SOLO lines, written last in the header (after `* UNA MARK`, before the blank line) and only when a flag is set, so an
+// EDL with no flag writes as before. A flag is written only for a track the EDL carries (a track of its kind at or after it
+// holds a clip: the reader makes tracks up to the highest channel an event names), so `write(parse(write(tl)))` stays
+// byte-identical. Read once the tracks exist; refused as a syntax error: not exactly one word, an unknown channel, a channel
+// naming no track, the same word twice for one track.
+
+/// STRIATRACKMUTESOLO: the header's lines for every carried track `pick` flags: `* UNA <word> <ch>\n` each.
+fn flag_lines(tl: &Timeline, word: &str, pick: fn(&crate::Track) -> bool) -> String {
+    let mut s = String::new();
+    for (ti, t) in tl.tracks.iter().enumerate() {
+        if let Some(ch) = carried_ch(tl, ti).filter(|_| pick(t)) {
+            s.push_str(&format!("* UNA {word} {ch}\n"));
+        }
+    }
+    s
+}
+
+/// STRIATRACKMUTESOLO / STRIATRACKGAIN (SR864, lifted here so both header writers share it): track `ti`'s event channel
+/// word (`V`, `V2`, `A`, `A2` ...) when the EDL carries the track (a track of its kind at or after it holds a clip: the
+/// reader makes tracks up to the highest channel an event names); `None` for a track the reader would not re-create.
+fn carried_ch(tl: &Timeline, ti: usize) -> Option<String> {
+    let t = tl.tracks.get(ti)?;
+    if !tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty()) {
+        return None;
+    }
+    let num = tl.track_number(ti).unwrap_or(1);
+    let k = if t.kind == Kind::Video { "V" } else { "A" };
+    Some(if num == 1 { String::from(k) } else { format!("{k}{num}") })
+}
+
+/// STRIATRACKMUTESOLO: the post-pass over `text` applying every `* UNA MUTE` / `* UNA SOLO` line to `tl` (its two arms).
+fn track_flags(text: &str, tl: &mut Timeline) -> Result<(), EdlError> {
+    let mut seen: Vec<(bool, usize)> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let l = raw.trim();
+        let (solo, r) = match (l.strip_prefix("* UNA MUTE "), l.strip_prefix("* UNA SOLO ")) {
+            (Some(r), _) => (false, r),
+            (_, Some(r)) => (true, r),
+            _ => continue,
+        };
+        let w: Vec<&str> = r.split_whitespace().collect();
+        if w.len() != 1 {
+            return Err(EdlError::Syntax { line });
+        }
+        let ti = tl.track_named(w[0]).ok_or(EdlError::Syntax { line })?; // STRIATRACKGAINTHREE (SR9024): THE named-track lookup
+        if seen.contains(&(solo, ti)) {
+            return Err(EdlError::Syntax { line });
+        }
+        seen.push((solo, ti));
+        let t = &tl.tracks[ti];
+        let (m, s) = if solo { (t.muted, true) } else { (true, t.solo) };
+        *tl = tl.set_track_flags(ti, m, s).map_err(|_| EdlError::Syntax { line })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod striatrackmutesolo_tests {
+    use super::*;
+
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for k in [Kind::Video, Kind::Video, Kind::Audio, Kind::Audio] {
+            let t = tl.add_track(k);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        tl
+    }
+
+    /// M3: a muted A2 and a soloed V round trip; the lines sit last in the header; write(parse(write)) is byte-identical;
+    /// a timeline with no flag writes no line (the goldens' bytes).
+    #[test]
+    fn striatrackmutesolo_edl_round_trip() {
+        let plain = write(&tl(), "T").unwrap();
+        assert!(!plain.contains("* UNA MUTE") && !plain.contains("* UNA SOLO"));
+        let f = tl().set_track_flags(3, true, false).unwrap().set_track_flags(0, false, true).unwrap();
+        let text = write(&f, "T").unwrap();
+        assert!(text.contains("* UNA SOURCE A 00:00:02:00\n* UNA MUTE A2\n* UNA SOLO V\n\n001"), "{text}");
+        let back = parse(&text, 25).unwrap();
+        assert_eq!(back, f);
+        assert_eq!(write(&back, "T").unwrap(), text);
+        assert_eq!(plain.replace("\n\n001", "\n* UNA MUTE A2\n* UNA SOLO V\n\n001"), text, "only the two lines differ");
+    }
+
+    /// M3: each refusal names its line; an empty trailing track's flag is not written (the reader would not make it).
+    #[test]
+    fn striatrackmutesolo_edl_refusals() {
+        let text = write(&tl(), "T").unwrap();
+        let with = |extra: &str| parse(&text.replace("\n\n001", &format!("\n{extra}\n\n001")), 25);
+        let at = text.lines().position(|l| l.is_empty()).unwrap() + 1;
+        assert_eq!(with("* UNA MUTE"), Ok(tl()), "no space after the word: not this line (a comment)");
+        assert_eq!(with("* UNA MUTE A A2"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA SOLO X"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA MUTE A3"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA MUTE V2\n* UNA MUTE V2"), Err(EdlError::Syntax { line: at + 1 }));
+        assert_eq!(with("* UNA MUTE V1\n* UNA SOLO V1").map(|t| (t.tracks[0].muted, t.tracks[0].solo)), Ok((true, true)));
+        let mut empty = tl();
+        let t = empty.add_track(Kind::Audio);
+        empty = empty.set_track_flags(t, true, false).unwrap();
+        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+    }
+}
+
+// ---- STRIACLIPSPEED (LEDGER SR829): the CMX 3600 `M2` motion-memory line (named tail block) ----
+// A clip at a rate other than 1x writes ONE line directly under its event line: `M2   <reel> <speed> <source in>`, the
+// speed being fps x rate written EXACTLY (`{:03}` integer part, then every decimal digit the 2^-16 fraction needs, at least
+// one: `050.0` is 2x at 25 fps, `037.5` 1.5x, `012.5` 0.5x), so `write(parse(write))` stays byte-identical; a 1x clip writes
+// none, so every 1x EDL writes as before. The event line keeps source in / out = the source and record in / out = the
+// timeline (`at`, `end()`), so a rated event's spans differ: that is accepted only when an M2 line follows it directly, and
+// the M2 line checks `len()` at its rate against the record span (`Duration`, at the event's line). Refused by name: an M2
+// line not directly under an event that made a clip (none, a `BL`, a transition's zero-length outgoing line), another reel,
+// a source in other than the event's, or an unreadable speed (`Syntax`); a `-` or zero speed (`Edit(Rate)`: no reverse, no
+// dwell). A hand-written speed is read exactly and rounded once to Q16.16 (`crate::speed_q16`).
+
+/// STRIACLIPSPEED: line `i + 1` of `text` (0-based) is an M2 line.
+fn m2_next(text: &str, i: usize) -> bool {
+    text.lines().nth(i + 1).is_some_and(|n| n.trim().starts_with("M2 "))
+}
+
+/// STRIACLIPSPEED: apply the M2 line `l` (0-based line `i` of `text`, 1-based `line`) to the clip of the event line directly
+/// above it (`clip`: `None` when that event made no clip).
+fn m2_comment(text: &str, i: usize, l: &str, fps: u32, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    let prev = i.checked_sub(1).and_then(|k| text.lines().nth(k)).map(str::trim).ok_or(EdlError::Syntax { line })?;
+    let e: Vec<&str> = prev.split_whitespace().collect();
+    if e.len() < 8 || !e[0].bytes().all(|b| b.is_ascii_digit()) {
+        return Err(EdlError::Syntax { line });
+    }
+    let w: Vec<&str> = l.split_whitespace().collect();
+    if w.len() != 4 || w[0] != "M2" || w[1] != e[1] || parse_tc(w[3], fps, line)? != c.src_in {
+        return Err(EdlError::Syntax { line });
+    }
+    let (rev, sp) = w[2].strip_prefix('-').map_or((false, w[2]), |s| (true, s)); if sp.starts_with('-') { // STRIASPEEDREVERSE (SR9067): ONE leading `-` is a reversed clip (CMX: a negative speed plays backwards)
+        return Err(EdlError::Edit(EditError::Rate));
+    }
+    let q = crate::speed_q16(sp, fps).ok_or(EdlError::Syntax { line })?; // STRIASPEEDREVERSE (SR9067): the magnitude
+    if q == 0 {
+        return Err(EdlError::Edit(EditError::Rate));
+    }
+    let n = e.len();
+    let span = parse_tc(e[n - 1], fps, line - 1)? - parse_tc(e[n - 2], fps, line - 1)?;
+    c.rate_q16 = q; c.reverse = rev; // STRIASPEEDREVERSE (SR9067)
+    if c.len() != span {
+        return Err(EdlError::Duration { line: line - 1 });
+    }
+    Ok(())
+}
+
+/// STRIACLIPSPEED: clip `c`'s M2 line (empty at 1x).
+fn m2_line(reel: &str, c: &Clip, fps: u32) -> String {
+    if c.rate_q16 == 0x1_0000 && !c.reverse { // STRIASPEEDREVERSE (SR9067): a reversed clip writes M2 at 1x too
+        return String::new();
+    }
+    format!("M2   {:<8} {}{} {}\n", reel, if c.reverse { "-" } else { "" }, m2_speed(c.rate_q16, fps), timecode(c.src_in, fps)) // STRIASPEEDREVERSE (SR9067): the sign
+}
+
+/// STRIACLIPSPEED: `rate_q16 * fps / 0x1_0000` as an exact decimal: `{:03}` integer part, every needed decimal digit (>= 1).
+fn m2_speed(rate_q16: u32, fps: u32) -> String {
+    let v = rate_q16 as u64 * fps as u64;
+    let mut s = format!("{:03}.", v >> 16);
+    let mut r = v & 0xFFFF;
+    loop {
+        r *= 10;
+        s.push((b'0' + (r >> 16) as u8) as char);
+        r &= 0xFFFF;
+        if r == 0 {
+            break;
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod striaclipspeed_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// V1 A[13,23)@0 at `rate`, A[30,40)@25; A1 A[13,23)@0 at `rate`.
+    fn rated(rate: u32) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0).at_rate(rate), Clip::new(a, 30, 40, 25)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 13, 23, 0).at_rate(rate)];
+        tl
+    }
+
+    #[test]
+    fn striaclipspeed_m2_round_trip() {
+        let tl = rated(0x2_0000);
+        let s = write(&tl, "SPEED").unwrap();
+        assert!(s.contains("001  A        V     C        00:00:00:13 00:00:00:23 00:00:00:00 00:00:00:05\nM2   A        050.0 00:00:00:13\n"), "{s}");
+        assert_eq!(s.matches("M2 ").count(), 2, "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back, tl);
+        assert_eq!(write(&back, "SPEED").unwrap(), s, "write(parse(write)) byte-identical");
+        for (q, word) in [(0x1_8000, "037.5"), (0x8000, "012.5"), (0x1_5555, "033.3332061767578125")] {
+            let t = rated(q);
+            let s = write(&t, "SPEED").unwrap();
+            assert!(s.contains(&format!("M2   A        {word} 00:00:00:13\n")), "{s}");
+            assert_eq!(parse(&s, 25).unwrap(), t, "{word}");
+        }
+        assert!(!write(&rated(0x1_0000), "SPEED").unwrap().contains("M2"), "a 1x EDL writes no M2");
+        std::println!("striaclipspeed: M2 050.0 / 037.5 / 012.5 round trip byte-identical; 1x writes none");
+    }
+
+    #[test]
+    fn striaclipspeed_m2_refusals_by_name() {
+        let s = write(&rated(0x2_0000), "SPEED").unwrap();
+        let m2 = "M2   A        050.0 00:00:00:13\n";
+        let lost = s.replacen(m2, "", 1);
+        assert!(matches!(parse(&lost, 25), Err(EdlError::Duration { .. })), "spans differ with no M2");
+        let stray = s.replacen("* UNA SOURCE A 00:00:02:00\n", &format!("* UNA SOURCE A 00:00:02:00\n{m2}"), 1);
+        assert!(matches!(parse(&stray, 25), Err(EdlError::Syntax { .. })), "an M2 under no event");
+        let reel = s.replacen(m2, "M2   B        050.0 00:00:00:13\n", 1);
+        assert!(matches!(parse(&reel, 25), Err(EdlError::Syntax { .. })), "another reel");
+        let tc = s.replacen(m2, "M2   A        050.0 00:00:00:14\n", 1);
+        assert!(matches!(parse(&tc, 25), Err(EdlError::Syntax { .. })), "another source in");
+        let slow = s.replacen(m2, "M2   A        025.0 00:00:00:13\n", 1);
+        assert!(matches!(parse(&slow, 25), Err(EdlError::Duration { .. })), "a speed that does not fit the record span");
+        for bad in ["--050.0", "000.0", "-000.0"] { // STRIASPEEDREVERSE (SR9067): was ["-050.0", "000.0"]; `-050.0` is now a reversed 2x
+            let t = s.replacen(m2, &format!("M2   A        {bad} 00:00:00:13\n"), 1);
+            assert!(matches!(parse(&t, 25), Err(EdlError::Edit(EditError::Rate))), "{bad}");
+        }
+        let junk = s.replacen(m2, "M2   A        fast 00:00:00:13\n", 1);
+        assert!(matches!(parse(&junk, 25), Err(EdlError::Syntax { .. })), "unreadable speed");
+        std::println!("striaclipspeed: M2 refusals: stray/reel/tc/junk Syntax, wrong speed Duration, -/0 Rate");
+    }
+}
+
+// ---- STRIAMARKERS (LEDGER SR835): the `* UNA MARKER` lines (named tail block) ----
+// `* UNA MARKER <HH:MM:SS:FF> "<name>"` is one named marker ([`crate::Timeline::markers`]), one line per marker in tick order,
+// written in the header right after the `* UNA MARK` line and only when markers exist, so an EDL with none writes as before
+// and a CMX reader skips them as comments. The name is quoted by STRIATITLECLIP's [`quote`] / [`unquote`] (the one quote
+// grammar). A bad timecode is `Timecode`; a missing or malformed quote (an unknown escape, no closing quote, words after it)
+// or a second marker at one tick ([`crate::Timeline::mark`] refuses) is a syntax error.
+
+/// STRIAMARKERS: a `* UNA MARKER` line applied to the timeline being read; any other line is left alone.
+fn marker_comment(l: &str, fps: u32, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA MARKER ") else { return Ok(()) };
+    let (tc, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
+    let at = parse_tc(tc, fps, line)?;
+    let name = unquote(q).ok_or(EdlError::Syntax { line })?;
+    *tl = tl.mark(at, &name).map_err(|_| EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIAMARKERS: the header's `* UNA MARKER` lines (empty with no marker).
+fn marker_lines(tl: &Timeline, fps: u32) -> String {
+    tl.markers.iter().map(|m| format!("* UNA MARKER {} {}\n", timecode(m.at, fps), quote(&m.name))).collect()
+}
+
+#[cfg(test)]
+mod striamarkers_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn cut() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl
+    }
+
+    /// STRIAMARKERS M3: two markers (one name with a quote and a backslash) round-trip byte for byte, right after the
+    /// `* UNA MARK` line; a timeline with none writes no MARKER line.
+    #[test]
+    fn striamarkers_markers_round_trip_after_the_mark_line() {
+        let plain = write(&cut(), "T").unwrap();
+        assert!(!plain.contains("UNA MARKER"), "{plain}");
+        assert_eq!(write(&parse(&plain, 25).unwrap(), "T").unwrap(), plain);
+        let tl = cut().set_marks((Some(2), Some(18))).unwrap().mark(37, "say \"hi\" \\ there").unwrap().mark(12, "M1").unwrap();
+        let s = write(&tl, "T").unwrap();
+        let want = "* UNA MARK 2 18\n* UNA MARKER 00:00:00:12 \"M1\"\n* UNA MARKER 00:00:01:12 \"say \\\"hi\\\" \\\\ there\"\n\n";
+        assert!(s.contains(want), "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back, tl);
+        assert_eq!(back.markers[1].name, "say \"hi\" \\ there");
+        assert_eq!(write(&back, "T").unwrap(), s);
+    }
+
+    /// STRIAMARKERS M3: a malformed MARKER line is refused by name.
+    #[test]
+    fn striamarkers_malformed_marker_lines_refused() {
+        let head = write(&cut(), "T").unwrap();
+        let with = |l: &str| head.replacen("* UNA FPS 25\n", &format!("* UNA FPS 25\n{l}\n"), 1);
+        assert_eq!(parse(&with("* UNA MARKER 00:00:00:12 M1"), 25), Err(EdlError::Syntax { line: 4 }));
+        assert_eq!(parse(&with("* UNA MARKER 00:00:00:12 \"M1"), 25), Err(EdlError::Syntax { line: 4 }));
+        assert_eq!(parse(&with("* UNA MARKER 00:00:00:12 \"M1\" x"), 25), Err(EdlError::Syntax { line: 4 }));
+        assert_eq!(parse(&with("* UNA MARKER 00:00:00:12"), 25), Err(EdlError::Syntax { line: 4 }));
+        assert_eq!(parse(&with("* UNA MARKER 00:00:0x:12 \"M1\""), 25), Err(EdlError::Timecode { line: 4 }));
+        let twice = head.replacen("* UNA FPS 25\n", "* UNA FPS 25\n* UNA MARKER 00:00:00:12 \"a\"\n* UNA MARKER 00:00:00:12 \"b\"\n", 1);
+        assert_eq!(parse(&twice, 25), Err(EdlError::Syntax { line: 5 }));
+        let ok = parse(&with("* UNA MARKER 00:00:00:12 \"M1\""), 25).unwrap();
+        assert_eq!(ok.markers, alloc::vec![crate::Marker { at: 12, name: "M1".into(), colour: 0, len: 0 }]);
+    }
+}
+
+// ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): the `* UNA MCOLOUR` / `* UNA MRANGE` lines (named tail block) ----
+// A marker's non-default colour and range length ([`crate::Marker::colour`] / `len`) are kept as their own header lines,
+// written after every `* UNA MARKER` line in tick order and only when not the default, so an EDL whose markers carry
+// neither writes as before: `* UNA MCOLOUR <HH:MM:SS:FF> <colour name>` and `* UNA MRANGE <HH:MM:SS:FF> <end HH:MM:SS:FF>`.
+// Read after the MARKER lines they belong to. A bad timecode is `Timecode`; no marker at the tick, an unknown colour, an
+// end at or before the tick, or the field already set (a second line for one marker) is a syntax error.
+
+/// STRIAMARKERJUMPKEYSNEXT: a `* UNA MCOLOUR` / `* UNA MRANGE` line applied to the timeline being read; any other line is
+/// left alone.
+fn marker_style_comment(l: &str, fps: u32, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let (colour, r) = match (l.strip_prefix("* UNA MCOLOUR "), l.strip_prefix("* UNA MRANGE ")) {
+        (Some(r), _) => (true, r),
+        (None, Some(r)) => (false, r),
+        (None, None) => return Ok(()),
+    };
+    let w: Vec<&str> = r.split_whitespace().collect();
+    if w.len() != 2 {
+        return Err(EdlError::Syntax { line });
+    }
+    let at = parse_tc(w[0], fps, line)?;
+    let m = tl.marker_at(at).ok_or(EdlError::Syntax { line })?;
+    let next = if colour {
+        let c = crate::marker_colour(w[1]).filter(|_| m.colour == 0).ok_or(EdlError::Syntax { line })?;
+        tl.colour_marker(at, c)
+    } else {
+        let end = parse_tc(w[1], fps, line)?;
+        if m.len != 0 || end <= at {
+            return Err(EdlError::Syntax { line });
+        }
+        tl.range_marker(at, end - at)
+    };
+    *tl = next.ok_or(EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIAMARKERJUMPKEYSNEXT: the header's `* UNA MCOLOUR` / `* UNA MRANGE` lines (empty when every marker is a plain
+/// orange point).
+fn marker_style_lines(tl: &Timeline, fps: u32) -> String {
+    let mut s = String::new();
+    for m in &tl.markers {
+        if m.colour != 0 {
+            s.push_str(&format!("* UNA MCOLOUR {} {}\n", timecode(m.at, fps), crate::MARKER_COLOURS[usize::from(m.colour)]));
+        }
+        if m.len != 0 {
+            s.push_str(&format!("* UNA MRANGE {} {}\n", timecode(m.at, fps), timecode(m.at + m.len, fps)));
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod striamarkerjumpkeysnext_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn cut() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.mark(12, "M1").unwrap().mark(15, "M2").unwrap()
+    }
+
+    /// STRIAMARKERJUMPKEYSNEXT M3: plain markers write no style line; a red ranged marker writes MCOLOUR then MRANGE right
+    /// after the MARKER lines and round-trips byte for byte.
+    #[test]
+    fn striamarkerjumpkeysnext_style_lines_round_trip() {
+        let plain = write(&cut(), "T").unwrap();
+        assert!(!plain.contains("UNA MCOLOUR") && !plain.contains("UNA MRANGE"), "{plain}");
+        let tl = cut().colour_marker(12, 1).unwrap().range_marker(12, 8).unwrap().colour_marker(15, 5).unwrap();
+        let s = write(&tl, "T").unwrap();
+        let want = "* UNA MARKER 00:00:00:15 \"M2\"\n* UNA MCOLOUR 00:00:00:12 red\n* UNA MRANGE 00:00:00:12 00:00:00:20\n* UNA MCOLOUR 00:00:00:15 blue\n\n";
+        assert!(s.contains(want), "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back, tl);
+        assert_eq!(write(&back, "T").unwrap(), s);
+    }
+
+    /// STRIAMARKERJUMPKEYSNEXT M3: a malformed or orphan style line is refused by name.
+    #[test]
+    fn striamarkerjumpkeysnext_malformed_style_lines_refused() {
+        let head = write(&cut(), "T").unwrap();
+        let after = "* UNA MARKER 00:00:00:15 \"M2\"\n";
+        let at = head.find(after).expect("the MARKER lines") + after.len();
+        let n = head[..at].lines().count() + 1;
+        let with = |l: &str| alloc::format!("{}{l}\n{}", &head[..at], &head[at..]);
+        for bad in ["* UNA MCOLOUR 00:00:00:13 red", "* UNA MCOLOUR 00:00:00:12 mauve", "* UNA MCOLOUR 00:00:00:12", "* UNA MCOLOUR 00:00:00:12 red x",
+                    "* UNA MRANGE 00:00:00:12 00:00:00:12", "* UNA MRANGE 00:00:00:12 00:00:00:10", "* UNA MRANGE 00:00:00:13 00:00:00:20",
+                    "* UNA MCOLOUR 00:00:00:12 red\n* UNA MCOLOUR 00:00:00:12 blue", "* UNA MRANGE 00:00:00:12 00:00:00:20\n* UNA MRANGE 00:00:00:12 00:00:00:22"] {
+            let line = n + bad.matches('\n').count();
+            assert_eq!(parse(&with(bad), 25), Err(EdlError::Syntax { line }), "{bad}");
+        }
+        assert_eq!(parse(&with("* UNA MRANGE 00:00:0x:12 00:00:00:20"), 25), Err(EdlError::Timecode { line: n }));
+        let ok = parse(&with("* UNA MCOLOUR 00:00:00:12 green"), 25).unwrap();
+        assert_eq!(ok.marker_at(12).map(|m| (m.colour, m.len)), Some((3, 0)));
+    }
+}
+
+// ---- STRIATRACKADDREMOVE (LEDGER SR856): the `* UNA TRACKS` line (named tail block) ----
+// `* UNA TRACKS <nv> <na>` is the timeline's video and audio track counts. The events alone carry a kind's tracks only up
+// to the highest channel an event names, so an EMPTY TRAILING track would be dropped by a save; the line is written (last
+// in the header, before the blank line) ONLY when a count exceeds what the events carry, so every EDL without such a track
+// writes as before. The reader takes the counts as a floor for the tracks it makes (V first, then A). Refused as a syntax
+// error: not two integers, a count above `TRACKS_MAX`, a second TRACKS line.
+
+/// STRIATRACKADDREMOVE: the `(video, audio)` floor of every `* UNA TRACKS` line in `text` (`(0, 0)` without one).
+fn track_counts(text: &str) -> Result<(usize, usize), EdlError> {
+    let mut got: Option<(usize, usize)> = None;
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let Some(r) = raw.trim().strip_prefix("* UNA TRACKS ") else { continue };
+        let w: Vec<&str> = r.split_whitespace().collect();
+        let n = |s: &str| s.parse::<usize>().ok().filter(|&n| n <= crate::TRACKS_MAX);
+        let (Some(v), Some(a), 2, None) = (w.first().and_then(|s| n(s)), w.get(1).and_then(|s| n(s)), w.len(), got) else {
+            return Err(EdlError::Syntax { line });
+        };
+        got = Some((v, a));
+    }
+    Ok(got.unwrap_or((0, 0)))
+}
+
+/// STRIATRACKADDREMOVE: the header's `* UNA TRACKS` line, only when a kind holds more tracks than its events carry.
+fn tracks_line(tl: &Timeline) -> String {
+    let count = |k: Kind| tl.tracks.iter().filter(|t| t.kind == k).count();
+    let carried = |k: Kind| (0..tl.tracks.len()).filter(|&i| tl.tracks[i].kind == k && !tl.tracks[i].clips.is_empty()).filter_map(|i| tl.track_number(i)).max().unwrap_or(0);
+    let (nv, na) = (count(Kind::Video), count(Kind::Audio));
+    if (nv, na) == (carried(Kind::Video), carried(Kind::Audio)) {
+        return String::new();
+    }
+    format!("* UNA TRACKS {nv} {na}\n")
+}
+
+// ---- STRIATRACKGAIN (LEDGER SR864): the `* UNA TGAIN` line (named tail block) ----
+// `* UNA TGAIN <ch> <cdb>` sets a track's [`crate::Track::gain_cdb`] (centi-dB, like `* UNA GAIN`); `<ch>` is the event
+// channel word (SR837's shape: `carried_ch` writes it, `channel` reads it). One line per carried track whose gain is not
+// 0, in track order, written last in the header (after the MUTE / SOLO lines, before the blank line), so an EDL with no
+// track gain writes as before and `write(parse(write(tl)))` stays byte-identical. Read once the tracks exist; refused as a
+// syntax error: not exactly two words, an unknown channel, a channel naming no track, a gain that is not an integer or is
+// outside the clip range, the same track twice.
+
+/// STRIATRACKGAIN: the header's `* UNA TGAIN <ch> <cdb>\n` lines.
+fn tgain_lines(tl: &Timeline) -> String {
+    let mut s = String::new();
+    for (ti, t) in tl.tracks.iter().enumerate() {
+        if let Some(ch) = carried_ch(tl, ti).filter(|_| t.gain_cdb != 0) {
+            s.push_str(&format!("* UNA TGAIN {ch} {}\n", t.gain_cdb));
+        }
+    }
+    s
+}
+
+/// STRIATRACKGAIN: the post-pass over `text` applying every `* UNA TGAIN` line to `tl`.
+fn track_gains(text: &str, tl: &mut Timeline) -> Result<(), EdlError> {
+    let mut seen: Vec<usize> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let Some(r) = raw.trim().strip_prefix("* UNA TGAIN ") else { continue };
+        let w: Vec<&str> = r.split_whitespace().collect();
+        if w.len() != 2 {
+            return Err(EdlError::Syntax { line });
+        }
+        let ti = tl.track_named(w[0]).ok_or(EdlError::Syntax { line })?; // STRIATRACKGAINTHREE (SR9024): THE named-track lookup
+        let cdb: i32 = w[1].parse().map_err(|_| EdlError::Syntax { line })?;
+        if seen.contains(&ti) {
+            return Err(EdlError::Syntax { line });
+        }
+        seen.push(ti);
+        *tl = tl.set_track_gain(ti, cdb).map_err(|_| EdlError::Syntax { line })?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod striatrackgain_tests {
+    use super::*;
+
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for k in [Kind::Video, Kind::Audio, Kind::Audio] {
+            let t = tl.add_track(k);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        tl
+    }
+
+    /// M3: A2 at -6.02 dB and A at +3 dB round trip; the lines sit last in the header (after SR837's MUTE); the second
+    /// write is byte-identical; a timeline with no track gain writes no line (the goldens' bytes).
+    #[test]
+    fn striatrackgain_edl_round_trip() {
+        let plain = write(&tl(), "T").unwrap();
+        assert!(!plain.contains("* UNA TGAIN"));
+        let g = tl().set_track_gain(2, -602).unwrap().set_track_gain(1, 300).unwrap().set_track_flags(2, true, false).unwrap();
+        let text = write(&g, "T").unwrap();
+        assert!(text.contains("* UNA MUTE A2\n* UNA TGAIN A 300\n* UNA TGAIN A2 -602\n\n001"), "{text}");
+        let back = parse(&text, 25).unwrap();
+        assert_eq!(back, g);
+        assert_eq!(write(&back, "T").unwrap(), text);
+        let only = tl().set_track_gain(2, -602).unwrap();
+        assert_eq!(plain.replace("\n\n001", "\n* UNA TGAIN A2 -602\n\n001"), write(&only, "T").unwrap(), "only the one line differs");
+    }
+
+    /// M3: each refusal names its line; an empty trailing track's gain is not written (the reader would not make it).
+    #[test]
+    fn striatrackgain_edl_refusals() {
+        let text = write(&tl(), "T").unwrap();
+        let with = |extra: &str| parse(&text.replace("\n\n001", &format!("\n{extra}\n\n001")), 25);
+        let at = text.lines().position(|l| l.is_empty()).unwrap() + 1;
+        assert_eq!(with("* UNA TGAIN"), Ok(tl()), "no space after the word: not this line (a comment)");
+        assert_eq!(with("* UNA TGAIN A"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA TGAIN A -600 1"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA TGAIN X -600"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA TGAIN A3 -600"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA TGAIN A -6.0"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA TGAIN A 2401"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA TGAIN A2 -600\n* UNA TGAIN A2 -300"), Err(EdlError::Syntax { line: at + 1 }));
+        assert_eq!(with("* UNA TGAIN A1 -600").map(|t| t.tracks[1].gain_cdb), Ok(-600));
+        let mut empty = tl();
+        let t = empty.add_track(Kind::Audio);
+        empty = empty.set_track_gain(t, -600).unwrap();
+        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+    }
+}
+
+// ---- STRIACROP (LEDGER SR867): the clip's `* UNA CROP` line (named tail block) ----
+// `* UNA CROP <l> <t> <r> <b>` belongs to the VIDEO event line just above it (the per-clip comment shape of `* UNA GAIN`),
+// four integers in 1/1000 of the frame ([`crate::Crop`]), written only when the clip has a crop, so an EDL with no crop
+// writes as before. One with no video event above it (none, a `BL` event, an audio event), not four integers, a crop
+// keeping no picture, or a second CROP for one event is a syntax error.
+
+/// STRIACROP: apply a `* UNA CROP` line to the video event above it (`None`: none there); any other line is not this one.
+fn crop_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA CROP ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    let n: Vec<Option<u16>> = r.split_whitespace().map(|x| x.parse().ok()).collect();
+    let crop = match n.as_slice() {
+        [Some(l), Some(t), Some(r), Some(b)] => crate::Crop { l: *l, t: *t, r: *r, b: *b },
+        _ => return Err(EdlError::Syntax { line }),
+    };
+    if !crop.ok() || crop == crate::Crop::NONE || c.crop != crate::Crop::NONE {
+        return Err(EdlError::Syntax { line });
+    }
+    c.crop = crop;
+    Ok(())
+}
+
+/// STRIACROP: the clip's `* UNA CROP` line, or nothing when it has no crop.
+fn crop_line(c: &Clip) -> String {
+    if c.crop == crate::Crop::NONE {
+        return String::new();
+    }
+    format!("* UNA CROP {} {} {} {}\n", c.crop.l, c.crop.t, c.crop.r, c.crop.b)
+}
+
+// ---- STRIAOPACITY (LEDGER SR868): the `* UNA ALPHA` line (named tail block) ----
+// `* UNA ALPHA <pct>` is the event line just above's opacity ([`crate::Clip::opacity`], percent 0..=100), written after
+// its GAIN / FADE / XFADE lines and only when not opaque (an opaque timeline writes what it always wrote). One with no
+// event above it (or under a `BL` event), or a word that is not 0..=100, is a syntax error; on an audio event `validate`
+// refuses it (`EditError::Opacity`).
+
+/// STRIAOPACITY: a `* UNA ALPHA <pct>` line applied to the event above (`None`: no event); any other line is left alone.
+fn alpha_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA ALPHA ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    c.opacity = r.trim().parse::<u8>().ok().filter(|&p| p <= crate::OPAQUE).ok_or(EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIAOPACITY: the event's `* UNA ALPHA` line (empty for an opaque clip).
+fn alpha_line(c: &Clip) -> String {
+    if c.opacity == crate::OPAQUE { String::new() } else { format!("* UNA ALPHA {}\n", c.opacity) }
+}
+
+// ---- STRIACLIPLINK (LEDGER SR863): the `* UNA GROUP` line (named tail block) ----
+// `* UNA GROUP <n>` (n a u32 > 0) is the event's link group ([`Clip::group`]), written after the event's other UNA lines and
+// only when linked (an unlinked document's text is unchanged); no event above it or a bad word is `EdlError::Syntax`.
+
+/// STRIACLIPLINK: a `* UNA GROUP <n>` line applied to the event above it (any other line: nothing).
+fn group_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA GROUP ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    c.group = r.trim().parse::<u32>().ok().filter(|&g| g > 0).ok_or(EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIACLIPLINK: the `* UNA GROUP` line of a linked clip (empty for group 0).
+fn group_line(c: &Clip) -> String {
+    if c.group == 0 { String::new() } else { format!("* UNA GROUP {}\n", c.group) }
+}
+
+// ---- STRIACOLORLIFT (LEDGER SR869): the `* UNA COLOR` line (named tail block) ----
+// `* UNA COLOR <b> <c> <s>` is the clip's [`crate::Grade`] (three integers in 1/1000), the per-clip comment shape of
+// `* UNA GAIN`: it belongs to the event line just above, is written only when not identity (every pinned EDL unchanged) and
+// a later one overwrites. No event above it (or under a `BL` event) or misshapen words: `Syntax`; a value out of range or a
+// graded audio event is refused by `validate` (`Edit(Grade)` / `Edit(Kind)`).
+
+/// STRIACOLORLIFT: a `* UNA COLOR` line applied to the event above it (`None`: no event); any other line is left alone.
+fn grade_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA COLOR ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    let w: Vec<i16> = r.split_whitespace().map(|x| x.parse::<i16>()).collect::<Result<_, _>>().map_err(|_| EdlError::Syntax { line })?;
+    let [b, k, s] = w[..] else { return Err(EdlError::Syntax { line }) };
+    c.grade = crate::Grade { brightness: b, contrast: k, saturation: s };
+    Ok(())
+}
+
+/// STRIACOLORLIFT: the clip's `* UNA COLOR` line (empty at identity).
+fn grade_line(c: &Clip) -> String {
+    let g = c.grade;
+    if g == crate::Grade::IDENTITY { String::new() } else { format!("* UNA COLOR {} {} {}\n", g.brightness, g.contrast, g.saturation) }
+}
+
+// ---- STRIAPAN (LEDGER SR861): the `* UNA PAN` line (named tail block) ----
+// `* UNA PAN <cq8>` is the event's [`Clip::pan_cq8`] (an integer -128..=127; absent = 0, so a centred clip writes no line),
+// written after `* UNA GAIN` / `* UNA FADE` and read like them onto the event line just above it.
+
+/// STRIAPAN: a `* UNA PAN <cq8>` line applied to the event above it; any other line is not this one (`Ok`). No event
+/// above, or a value that is not one i8: `Syntax`.
+fn pan_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA PAN ") else { return Ok(()) };
+    clip.ok_or(EdlError::Syntax { line })?.pan_cq8 = r.trim().parse().map_err(|_| EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIAPAN: the `* UNA PAN` line of clip `c` (empty when centred).
+fn pan_line(c: &Clip) -> String {
+    if c.pan_cq8 != 0 { format!("* UNA PAN {}\n", c.pan_cq8) } else { String::new() }
+}
+
+// ---- STRIAPOSITIONSCALE (LEDGER SR879): the clip's `* UNA XFORM` line (named tail block) ----
+// `* UNA XFORM <x> <y> <s>` belongs to the VIDEO event line just above it (the per-clip comment shape of `* UNA CROP`),
+// three integers in 1/1000 of the frame ([`crate::Xform`]), written right after the clip's CROP line and only when it is
+// placed, so an EDL with no placement writes as before. One with no video event above it (none, a `BL` event, an audio
+// event), not three integers, a rect off the frame, the whole frame, or a second XFORM for one event is a syntax error.
+
+/// STRIAPOSITIONSCALE: apply a `* UNA XFORM` line to the video event above it (`None`: none there); any other line is not this one.
+fn xform_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA XFORM ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    let n: Vec<Option<u16>> = r.split_whitespace().map(|x| x.parse().ok()).collect();
+    let xf = match n.as_slice() {
+        [Some(x), Some(y), Some(s)] => crate::Xform { x: *x, y: *y, s: *s },
+        _ => return Err(EdlError::Syntax { line }),
+    };
+    if !xf.ok() || xf == crate::Xform::NONE || c.xform != crate::Xform::NONE {
+        return Err(EdlError::Syntax { line });
+    }
+    c.xform = xf;
+    Ok(())
+}
+
+/// STRIAPOSITIONSCALE: the clip's `* UNA XFORM` line, or nothing when it is not placed.
+fn xform_line(c: &Clip) -> String {
+    if c.xform == crate::Xform::NONE {
+        return String::new();
+    }
+    format!("* UNA XFORM {} {} {}\n", c.xform.x, c.xform.y, c.xform.s)
+}
+
+// ---- STRIATCMORE (LEDGER SR964): drop-frame timecode text (named tail block) ----
+// SMPTE drop-frame labels for the NTSC rates (30000/1001 at nominal 30, 60000/1001 at nominal 60): `drop` = nominal / 15
+// frame NUMBERS (2 or 4) are skipped at the start of every minute except each tenth, so the label keeps wall-clock time.
+// The tick is renumbered and formatted through `timecode` (ONE formatter), the frame separator `;`. The EDL still refuses
+// drop-frame (`parse_tc`): this is the readout's text. Owed: NLE-TC-DROPFRAME-MODEL, NLE-TC-KERNEL.
+
+/// STRIATCMORE (SR964): `HH:MM:SS;FF` drop-frame for tick `t` at `nominal` 30 or 60; any other nominal is [`timecode`].
+pub fn timecode_drop(t: i64, nominal: u32) -> String {
+    if nominal != 30 && nominal != 60 {
+        return timecode(t, nominal);
+    }
+    let n = drop_number(t, nominal); // STRIATCTHREE (SR9030): the one renumbering (file tail)
+    let mut s = timecode(n, nominal);
+    if let Some(i) = s.rfind(':') {
+        s.replace_range(i..i + 1, ";");
+    }
+    s
+}
+
+// ---- STRIATCTHREE (LEDGER SR9030): drop-frame documents (named tail block) ----
+// A `FCM: DROP FRAME` EDL is translated at the text edge around the unchanged parser and writer. Read: every 11-char
+// `HH:MM:SS[:;]FF` token is taken as a drop-frame label and rewritten as the non-drop label of the same tick at the nominal
+// rate (`* UNA FPS`, else 30: CMX drop-frame is 29.97), the FCM line as `NON-DROP FRAME`, the line count kept; the parser
+// runs at the nominal and the timeline's base becomes `1001/(nominal*1000)`. Write: a 30000/1001 or 60000/1001 timeline
+// writes at its nominal and every label is relabelled through `timecode_drop`, the FCM line `DROP FRAME`. `drop_number`
+// is SR964's renumbering (moved, one rule) and `drop_tick` its inverse. Other nominals keep `DropFrame`; a skipped label is
+// `Timecode`. Owed: NLE-TC-NTSC24-EDL (24000/1001 has no drop-frame and no time-base line), NLE-TC-NTSC-NEW.
+
+/// STRIATCTHREE (SR9030): `k` for an NTSC base `1001/(k*1000)`, else `None`.
+pub fn ntsc_nominal(tb: crate::Timebase) -> Option<u32> {
+    let k = tb.den / 1000;
+    if tb.num != 1001 || tb.den % 1000 != 0 || k == 0 || k > u32::MAX as u64 { None } else { Some(k as u32) }
+}
+
+/// STRIATCTHREE (SR9030): the nominal of a drop-frame base (30000/1001 or 60000/1001), else `None`.
+fn drop_nominal(tb: crate::Timebase) -> Option<u32> {
+    ntsc_nominal(tb).filter(|k| *k == 30 || *k == 60)
+}
+
+/// STRIATCTHREE (SR9030): the NTSC base at nominal `k`.
+fn ntsc_tb(k: u32) -> crate::Timebase {
+    crate::Timebase { num: 1001, den: k as u64 * 1000 }
+}
+
+/// STRIATCTHREE (SR9030): the drop-frame label's frame number (non-drop count at `nominal`) for tick `t` (SMPTE: `nominal / 15`
+/// numbers skipped each minute but every tenth); any nominal but 30 / 60 is `t`. SR964's renumbering, moved here.
+pub fn drop_number(t: i64, nominal: u32) -> i64 {
+    let t = t.max(0);
+    if nominal != 30 && nominal != 60 {
+        return t;
+    }
+    let nom = nominal as i64;
+    let drop = nom / 15;
+    let (per10, per1) = (nom * 600 - 9 * drop, nom * 60 - drop);
+    let (d, m) = (t / per10, t % per10);
+    t + 9 * drop * d + if m >= drop { drop * ((m - drop) / per1) } else { 0 }
+}
+
+/// STRIATCTHREE (SR9030): the tick a drop-frame label's frame number `n` names ([`drop_number`]'s inverse); `None` for a
+/// skipped label (`;00` / `;01` at 30 off a tenth minute) or a negative `n`. Any nominal but 30 / 60 is `n`.
+pub fn drop_tick(n: i64, nominal: u32) -> Option<i64> {
+    if n < 0 {
+        return None;
+    }
+    if nominal != 30 && nominal != 60 {
+        return Some(n);
+    }
+    let nom = nominal as i64;
+    let drop = nom / 15;
+    let (mins, f) = (n / (nom * 60), n % (nom * 60));
+    if mins % 10 != 0 && f < drop {
+        return None;
+    }
+    Some(n - drop * (mins - mins / 10))
+}
+
+/// STRIATCTHREE (SR9030): the one token walker: every line but `TITLE:` split on ' ' (runs kept), each 11-char
+/// `HH:MM:SS[:;]FF` token through `f` (its 1-based line), the `FCM:` line through `fcm`; the line count is kept.
+fn relabel(text: &str, fcm: &str, mut f: impl FnMut(&str, usize) -> Result<String, EdlError>) -> Result<String, EdlError> {
+    let shaped = |w: &str| {
+        let b = w.as_bytes();
+        b.len() == 11 && b[2] == b':' && b[5] == b':' && (b[8] == b':' || b[8] == b';') && [0, 1, 3, 4, 6, 7, 9, 10].iter().all(|&i| b[i].is_ascii_digit())
+    };
+    let mut out = String::with_capacity(text.len());
+    for (i, l) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let l = l.strip_suffix('\r').unwrap_or(l);
+        let t = l.trim();
+        if t.starts_with("FCM:") {
+            out.push_str(fcm);
+            continue;
+        }
+        if t.starts_with("TITLE:") {
+            out.push_str(l);
+            continue;
+        }
+        let mut words: Vec<String> = Vec::new();
+        for w in l.split(' ') {
+            words.push(if shaped(w) { f(w, i + 1)? } else { String::from(w) });
+        }
+        out.push_str(&words.join(" "));
+    }
+    Ok(out)
+}
+
+/// STRIATCTHREE (SR9030): a `FCM: DROP FRAME` text as its non-drop twin and the nominal it is read at (`* UNA FPS`, else 30);
+/// `None` for any other text. A nominal but 30 / 60 is `DropFrame` (the FCM line); a skipped or malformed label is `Timecode`.
+fn drop_read(text: &str, _fps_if_absent: u32) -> Result<Option<(String, u32)>, EdlError> {
+    let Some(fl) = text.lines().position(|l| l.trim().strip_prefix("FCM:").map(str::trim) == Some("DROP FRAME")) else { return Ok(None) };
+    let mut nominal = 30u32;
+    for l in text.lines() {
+        if let Some(r) = l.trim().strip_prefix("* UNA FPS ") {
+            nominal = r.trim().parse().map_err(|_| EdlError::Fps)?;
+        }
+    }
+    if nominal != 30 && nominal != 60 {
+        return Err(EdlError::DropFrame { line: fl + 1 });
+    }
+    let nom = nominal as i64;
+    relabel(text, "FCM: NON-DROP FRAME", |w, line| {
+        let b = w.as_bytes();
+        let num = |i: usize| ((b[i] - b'0') * 10 + (b[i + 1] - b'0')) as i64;
+        let (hh, mm, ss, ff) = (num(0), num(3), num(6), num(9));
+        if mm >= 60 || ss >= 60 || ff >= nom {
+            return Err(EdlError::Timecode { line });
+        }
+        let t = drop_tick(((hh * 60 + mm) * 60 + ss) * nom + ff, nominal).ok_or(EdlError::Timecode { line })?;
+        Ok(timecode(t, nominal))
+    })
+    .map(|s| Some((s, nominal)))
+}
+
+/// STRIATCTHREE (SR9030): `write`'s text for `tl`: unchanged for a `1/n` base; for a drop-frame base every label (a tick at the
+/// nominal) relabelled through [`timecode_drop`] and the FCM line `FCM: DROP FRAME`.
+fn drop_write(s: String, tl: &Timeline) -> String {
+    let Some(nominal) = drop_nominal(tl.tb).filter(|_| tl.fps().is_none()) else { return s };
+    let nom = nominal as i64;
+    relabel(&s, "FCM: DROP FRAME", |w, _| {
+        let b = w.as_bytes();
+        let num = |i: usize| ((b[i] - b'0') * 10 + (b[i + 1] - b'0')) as i64;
+        Ok(timecode_drop(((num(0) * 60 + num(3)) * 60 + num(6)) * nom + num(9), nominal))
+    })
+    .unwrap_or(s)
+}
+
+// ---- STRIAPERFTHREE (LEDGER SR9037): the timecode written into a caller's buffer (named tail block) ----
+/// `HH:MM:SS:FF` for `t` at `fps` written into `out` (cleared first), returned as a str: THE timecode grammar ([`timecode`]
+/// wraps it), so the ruler's paint reuses one buffer for every second mark instead of a String each.
+pub fn timecode_in(out: &mut String, t: i64, fps: u32) -> &str {
+    use core::fmt::Write;
+    let fps = fps.max(1) as i64;
+    let t = t.max(0);
+    let (ff, s) = (t % fps, t / fps);
+    out.clear();
+    let _ = write!(out, "{:02}:{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60, ff);
+    out.as_str()
+}
+
+// ---- STRIAFREEZETHREE (LEDGER SR9029): the `* UNA TITLESTYLE` line (named tail block) ----
+// `* UNA TITLESTYLE <reel> <size> <align> <RRGGBB>` is a title source's non-default style ([`crate::TitleStyle::words`]),
+// written right after its `* UNA TITLE` line and only when the style is not [`crate::TitleStyle::DEFAULT`], so every EDL
+// written before SR9029 writes the same. A TITLESTYLE line naming a reel no TITLE line above it titled, a second
+// TITLESTYLE for one reel, or words `TitleStyle::from_words` cannot read is a syntax error. (`* UNA TITLE ` with its space
+// never matches this word.)
+
+/// STRIAFREEZETHREE: a `* UNA TITLESTYLE` line applied to its (already titled) source; any other line is left alone.
+fn titlestyle_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA TITLESTYLE ") else { return Ok(()) };
+    let (reel, words) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
+    let style = crate::TitleStyle::from_words(words).ok_or(EdlError::Syntax { line })?;
+    let src = tl
+        .sources
+        .iter_mut()
+        .find(|s| s.reel == reel)
+        .filter(|s| s.title.is_some() && s.title_style == crate::TitleStyle::DEFAULT)
+        .ok_or(EdlError::Syntax { line })?;
+    src.title_style = style;
+    Ok(())
+}
+
+/// STRIAFREEZETHREE: a title source's `* UNA TITLESTYLE` line (empty for a media reel or the default style).
+fn titlestyle_line(src: &crate::Source) -> String {
+    if src.title.is_none() || src.title_style == crate::TitleStyle::DEFAULT {
+        return String::new();
+    }
+    format!("* UNA TITLESTYLE {} {}\n", src.reel, src.title_style.words())
+}
+
+#[cfg(test)]
+mod striafreezethree_tests {
+    use super::*;
+    use crate::{Clip, Kind, TitleAlign, TitleStyle, Timeline};
+
+    fn titled(text: &str, style: TitleStyle) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let t = tl.add_source("T1", 125);
+        tl.sources[1].title = Some(String::from(text));
+        tl.sources[1].title_style = style;
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(t, 0, 20, 10)];
+        tl
+    }
+
+    /// A two-line title with a style round-trips byte-identical; the line sits right after its TITLE line.
+    #[test]
+    fn striafreezethree_titlestyle_round_trips() {
+        let style = TitleStyle { size: 15, align: TitleAlign::Left, ink: [0xFF, 0xCC, 0x00] };
+        let tl = titled("Top\nBottom", style);
+        let s = write(&tl, "TITLES").unwrap();
+        assert!(s.contains("* UNA TITLE T1 \"Top\\nBottom\"\n* UNA TITLESTYLE T1 15 left FFCC00\n"), "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back.sources[1].title.as_deref(), Some("Top\nBottom"));
+        assert_eq!(back.sources[1].title_style, style);
+        assert_eq!(write(&back, "TITLES").unwrap(), s, "write(parse(write)) byte-identical");
+    }
+
+    /// The default style writes no line (every pinned EDL unchanged) and reads back as the default.
+    #[test]
+    fn striafreezethree_default_style_writes_no_line() {
+        let s = write(&titled("Hello", TitleStyle::DEFAULT), "T").unwrap();
+        assert!(!s.contains("TITLESTYLE"), "{s}");
+        assert_eq!(parse(&s, 25).unwrap().sources[1].title_style, TitleStyle::DEFAULT);
+    }
+
+    /// An unknown reel, an untitled reel, a second line, or unreadable words are syntax errors.
+    #[test]
+    fn striafreezethree_bad_titlestyle_lines_are_syntax() {
+        let good = write(&titled("Hello", TitleStyle { size: 20, ..TitleStyle::DEFAULT }), "T").unwrap();
+        let line = "* UNA TITLESTYLE T1 20 centre FFFFFF\n";
+        assert!(good.contains(line), "{good}");
+        for (bad, why) in [
+            (good.replace(line, "* UNA TITLESTYLE T9 20 centre FFFFFF\n"), "unknown reel"),
+            (good.replace(line, "* UNA TITLESTYLE A 20 centre FFFFFF\n"), "a media reel"),
+            (good.replace(line, &alloc::format!("{line}* UNA TITLESTYLE T1 30 left 000000\n")), "second line"),
+            (good.replace(line, "* UNA TITLESTYLE T1 99 centre FFFFFF\n"), "size past 50"),
+            (good.replace(line, "* UNA TITLESTYLE T1 20 middle FFFFFF\n"), "unknown align"),
+            (good.replace(line, "* UNA TITLESTYLE T1 20 centre\n"), "two words"),
+        ] {
+            assert!(matches!(parse(&bad, 25), Err(EdlError::Syntax { .. })), "{why}");
+        }
+    }
+}
+
+// ---- STRIAXFORMKEYS (LEDGER SR9049): the clip's `* UNA XKEY` lines (named tail block) ----
+// `* UNA XKEY <src_tick> <x> <y> <s>` is one placement point ([`crate::XKeys`]) of the VIDEO event line above it: its
+// source tick and its rect in 1/1000 of the frame, written right after the clip's XFORM line, one line per point, only
+// when the clip is keyed, so an EDL with no points writes as before. One with no video event above it, not four integers
+// (a negative tick), a rect off the frame, a second point at one tick, or a point past [`crate::XKeys::MAX`] is a syntax error.
+
+/// STRIAXFORMKEYS: apply a `* UNA XKEY` line to the video event above it (`None`: none there); any other line is not this one.
+fn xkey_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA XKEY ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    let w: Vec<&str> = r.split_whitespace().collect();
+    let (t, xf) = match w.as_slice() {
+        [t, x, y, s] => match (t.parse::<i64>(), x.parse::<u16>(), y.parse::<u16>(), s.parse::<u16>()) {
+            (Ok(t), Ok(x), Ok(y), Ok(s)) if t >= 0 => (t, crate::Xform { x, y, s }),
+            _ => return Err(EdlError::Syntax { line }),
+        },
+        _ => return Err(EdlError::Syntax { line }),
+    };
+    if !xf.ok() || c.xkeys.get(t).is_some() {
+        return Err(EdlError::Syntax { line });
+    }
+    c.xkeys = c.xkeys.with(t, xf).ok_or(EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIAXFORMKEYS: the clip's `* UNA XKEY` lines, or nothing when it has no points.
+fn xkey_lines(c: &Clip) -> String {
+    c.xkeys.iter().map(|(t, xf)| format!("* UNA XKEY {} {} {} {}\n", t, xf.x, xf.y, xf.s)).collect()
+}
+
+// ---- STRIAOPACITYKEYS (LEDGER SR9048): the `* UNA ALPHAKEYS` line (named tail block) ----
+// `* UNA ALPHAKEYS <tick>:<pct> ...` is the event line just above's opacity points ([`crate::Clip::opacity_keys`]: source
+// ticks, percents 0..=100), ONE line written after its `* UNA ALPHA` line and only when the clip has points (every other
+// EDL writes what it always wrote). A syntax error: no event above, a second line on one event, a malformed pair, a
+// percent above 100, ticks not strictly ascending, more than [`crate::OPACITY_KEYS_MAX`] points. On an audio event
+// `validate` refuses it (`EditError::Opacity`).
+
+/// STRIAOPACITYKEYS: a `* UNA ALPHAKEYS` line applied to the event above (`None`: no event); any other line is left alone.
+fn alpha_keys_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA ALPHAKEYS ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    if !c.opacity_keys.is_empty() {
+        return Err(EdlError::Syntax { line });
+    }
+    let mut keys = crate::OpacityKeys::NONE;
+    let mut last: Option<i64> = None;
+    for w in r.split_whitespace() {
+        let (t, p) = w.split_once(':').ok_or(EdlError::Syntax { line })?;
+        let t = t.parse::<i64>().ok().filter(|&t| t >= 0 && last.is_none_or(|l| t > l)).ok_or(EdlError::Syntax { line })?;
+        let p = p.parse::<u8>().ok().filter(|&p| p <= crate::OPAQUE).ok_or(EdlError::Syntax { line })?;
+        keys = keys.with(t, p).ok_or(EdlError::Syntax { line })?;
+        last = Some(t);
+    }
+    if keys.is_empty() {
+        return Err(EdlError::Syntax { line });
+    }
+    c.opacity_keys = keys;
+    Ok(())
+}
+
+/// STRIAOPACITYKEYS: the event's `* UNA ALPHAKEYS` line (empty for a clip with no points).
+fn alpha_keys_line(c: &Clip) -> String {
+    if c.opacity_keys.is_empty() {
+        return String::new();
+    }
+    let pairs: Vec<String> = c.opacity_keys.iter().map(|(t, p)| format!("{t}:{p}")).collect();
+    format!("* UNA ALPHAKEYS {}\n", pairs.join(" "))
+}
+
+// ---- STRIAPANAUTOMATION (LEDGER SR9050): the `* UNA PANKEYS` line (named tail block) ----
+// `* UNA PANKEYS <tc>=<cq8> ...` is the event's [`crate::PanKeys`]: every point, its SOURCE tick as timecode and its pan
+// as an integer, in tick order; written only when the clip has points (after `* UNA PAN`), read onto the event line just
+// above it. `* UNA PAN ` (with its space) never matches this line.
+
+/// STRIAPANAUTOMATION: a `* UNA PANKEYS` line applied to the event above it; any other line is not this one (`Ok`). No
+/// event above, an empty list, a token not `<tc>=<i8>`, ticks not strictly rising, or more than [`crate::PAN_KEYS_MAX`]
+/// points: `Syntax` (a bad timecode is its own `Timecode` / `DropFrame`).
+fn pankeys_comment(l: &str, fps: u32, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA PANKEYS ") else { return Ok(()) };
+    let clip = clip.ok_or(EdlError::Syntax { line })?;
+    let mut k = crate::PanKeys::EMPTY;
+    for w in r.split_whitespace() {
+        let (tc, p) = w.split_once('=').ok_or(EdlError::Syntax { line })?;
+        let s = parse_tc(tc, fps, line)?;
+        let p: i8 = p.parse().map_err(|_| EdlError::Syntax { line })?;
+        if k.points().last().is_some_and(|q| q.0 >= s) {
+            return Err(EdlError::Syntax { line });
+        }
+        k = k.with(s, p).ok_or(EdlError::Syntax { line })?;
+    }
+    if k.n == 0 {
+        return Err(EdlError::Syntax { line });
+    }
+    clip.pan_keys = k;
+    Ok(())
+}
+
+/// STRIAPANAUTOMATION: the `* UNA PANKEYS` line of clip `c` (empty when it has no points).
+fn pankeys_line(c: &Clip, fps: u32) -> String {
+    if c.pan_keys.n == 0 {
+        return String::new();
+    }
+    let w: Vec<String> = c.pan_keys.points().iter().map(|&(s, p)| format!("{}={}", timecode(s, fps), p)).collect();
+    format!("* UNA PANKEYS {}\n", w.join(" "))
+}
+
+// ---- STRIASEQRATEEDL (LEDGER SR9053): the `* UNA SEQRATE` line (named tail block) ----
+// `* UNA SEQRATE <reel> <n>[/<d>]` is an image-sequence reel's own rate in frames a second ([`crate::Source::seq_rate`],
+// reduced), written right after that reel's SOURCE (SIZE, TITLE) lines and only when set, so an EDL with no sequence rate
+// writes as before. Wrong word count, a reel no SOURCE line above it declared, a second SEQRATE for one reel, a titled reel
+// (a title has no file), or a rate that is not `N` / `N/D` digits above 0 is a syntax error.
+
+/// STRIASEQRATEEDL: a `* UNA SEQRATE` line applied to its (already declared) source; any other line is left alone.
+fn seqrate_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA SEQRATE ") else { return Ok(()) };
+    let w: Vec<&str> = r.split_whitespace().collect();
+    if w.len() != 2 {
+        return Err(EdlError::Syntax { line });
+    }
+    let rate = seqrate_q(w[1]).ok_or(EdlError::Syntax { line })?;
+    let src = tl.sources.iter_mut().find(|s| s.reel == w[0]).filter(|s| s.seq_rate.is_none() && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    src.seq_rate = Some(rate);
+    Ok(())
+}
+
+/// STRIASEQRATEEDL: a source's `* UNA SEQRATE` line: `n` for a whole rate, `n/d` otherwise (empty when unset).
+fn seqrate_line(src: &crate::Source) -> String {
+    match src.seq_rate {
+        Some((n, 1)) => format!("* UNA SEQRATE {} {n}\n", src.reel),
+        Some((n, d)) => format!("* UNA SEQRATE {} {n}/{d}\n", src.reel),
+        None => String::new(),
+    }
+}
+
+/// STRIASEQRATEEDL: a rate word `N` or `N/D` (digits only, both above 0) as reduced `(n, d)`; `None` for anything else.
+fn seqrate_q(r: &str) -> Option<(u64, u64)> {
+    let num = |t: &str| if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) { t.parse::<u64>().ok() } else { None };
+    let (n, d) = match r.split_once('/') {
+        Some((a, b)) => (num(a)?, num(b)?),
+        None => (num(r)?, 1),
+    };
+    if n == 0 || d == 0 {
+        return None;
+    }
+    let (mut x, mut y) = (n, d);
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    Some((n / x, d / x))
+}
+
+// ---- STRIAGAINENVELOPE (LEDGER SR9047): the `* UNA GENV` line (named tail block) ----
+// `* UNA GENV <tc> <cdb> [<tc> <cdb> ...]` is the event's gain envelope ([`crate::Clip::gain_env`]): each pair a SOURCE
+// timecode and a centi-dB offset, in tick order. Written under the event (after its GAIN / FADE / XFADE lines) only when
+// the envelope has a point, so a timeline without one writes as before. A bad timecode is `parse_tc`'s refusal; refused as a
+// syntax error: no event above, no pair or an odd word count, a bad integer, ticks not strictly increasing, more than
+// [`crate::GAIN_ENV_MAX`] points or an offset out of range, a second GENV line on one event.
+
+/// STRIAGAINENVELOPE: apply a `* UNA GENV` line to the event above it; any other line is left alone.
+fn genv_comment(l: &str, fps: u32, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA GENV ") else { return Ok(()) };
+    let bad = EdlError::Syntax { line };
+    let c = clip.ok_or(bad.clone())?;
+    let (curve, r) = genv_curve_word(r); let w: Vec<&str> = r.split_whitespace().collect(); // STRIAGAINENVCURVE (SR9083): a leading EQUAL (file tail)
+    if w.is_empty() || w.len() % 2 != 0 || !c.gain_env.is_empty() {
+        return Err(bad);
+    }
+    let mut env = crate::GainEnv::EMPTY;
+    let mut last: Option<i64> = None;
+    for p in w.chunks(2) {
+        let t = parse_tc(p[0], fps, line)?;
+        let v: i32 = p[1].parse().map_err(|_| bad.clone())?;
+        if last.is_some_and(|x| t <= x) {
+            return Err(bad);
+        }
+        last = Some(t);
+        env = env.with(t, v).map_err(|_| bad.clone())?;
+    }
+    c.gain_env = env.curved(curve); // STRIAGAINENVCURVE (SR9083)
+    Ok(())
+}
+
+/// STRIAGAINENVELOPE: the event's `* UNA GENV` line (empty for no point).
+fn genv_line(c: &Clip, fps: u32) -> String {
+    if c.gain_env.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from(genv_head(&c.gain_env)); // STRIAGAINENVCURVE (SR9083): `* UNA GENV EQUAL` for an equal-power envelope (file tail)
+    for (t, v) in c.gain_env.points() {
+        s.push_str(&format!(" {} {v}", timecode(*t, fps)));
+    }
+    s.push('\n');
+    s
+}
+
+#[cfg(test)]
+mod striagainenvelope_tests {
+    use super::*;
+
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let t = tl.add_track(Kind::Audio);
+        tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl
+    }
+
+    /// M3: an envelope round trips as ONE line under its event; write(parse(write)) is byte-identical; a timeline with
+    /// no point writes no line.
+    #[test]
+    fn striagainenvelope_edl_round_trip() {
+        let plain = write(&tl(), "T").unwrap();
+        assert!(!plain.contains("* UNA GENV"));
+        let e = crate::GainEnv::EMPTY.with(5, -600).unwrap().with(30, 150).unwrap();
+        let g = tl().set_gain_env(0, 0, e).unwrap();
+        let text = write(&g, "T").unwrap();
+        assert!(text.ends_with("\n* UNA GENV 00:00:00:05 -600 00:00:01:05 150\n"), "{text}");
+        let back = parse(&text, 25).unwrap();
+        assert_eq!(back, g);
+        assert_eq!(write(&back, "T").unwrap(), text);
+        assert_eq!(plain + "* UNA GENV 00:00:00:05 -600 00:00:01:05 150\n", text, "only the one line differs");
+    }
+
+    /// M3: each refusal names its line.
+    #[test]
+    fn striagainenvelope_edl_refusals() {
+        let text = write(&tl(), "T").unwrap();
+        let n = text.lines().count();
+        let with = |extra: &str| parse(&format!("{text}{extra}\n"), 25);
+        let at = n + 1;
+        assert_eq!(with("* UNA GENV"), Ok(tl()), "no space after the word: not this line (a comment)");
+        assert_eq!(with("* UNA GENV 00:00:00:05"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA GENV 00:00:00:05 -6.0"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA GENV 00:00:00:05 2401"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA GENV 00:00:00:05 0 00:00:00:05 0"), Err(EdlError::Syntax { line: at }));
+        assert_eq!(with("* UNA GENV 00:00:00:09 0 00:00:00:05 0"), Err(EdlError::Syntax { line: at }));
+        assert!(with("* UNA GENV 0 0 1 0 2 0 3 0 4 0 5 0 6 0 7 0 8 0").is_err());
+        assert_eq!(with("* UNA GENV 00:00:00:05 0\n* UNA GENV 00:00:00:06 0"), Err(EdlError::Syntax { line: at + 1 }));
+        let head = text.replace("\n\n001", "\n* UNA GENV 00:00:00:05 0\n\n001");
+        let hl = text.lines().position(|l| l.is_empty()).unwrap() + 1;
+        assert_eq!(parse(&head, 25), Err(EdlError::Syntax { line: hl }), "no event above");
+        assert_eq!(with("* UNA GENV 00:00:00:05 -300").map(|t| t.tracks[0].clips[0].gain_env.points().to_vec()), Ok(alloc::vec![(5, -300)]));
+    }
+}
+
+// ---- STRIAXFORMKEYSEASE (LEDGER SR9070): the clip's `* UNA XEASE` line (named tail block) ----
+// `* UNA XEASE <in|out|inout>` is the curve ([`crate::XKeys::ease`]) between the placement points of the VIDEO event line
+// above it, written right after the clip's XKEY lines and only when the clip is keyed and its curve is not linear, so an
+// EDL with no ease writes as before. One with no video event above it, no XKEY point above it on that event, `linear` or
+// an unknown word, or a second XEASE for one clip is a syntax error.
+
+/// STRIAXFORMKEYSEASE: apply a `* UNA XEASE` line to the video event above it (`None`: none there); any other line is not this one.
+fn xease_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA XEASE ") else { return Ok(()) };
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    let e = Ease::from_name(r.trim()).filter(|e| *e != Ease::Linear).ok_or(EdlError::Syntax { line })?;
+    if c.xkeys.ease() != Ease::Linear {
+        return Err(EdlError::Syntax { line });
+    }
+    c.xkeys = c.xkeys.eased(e).ok_or(EdlError::Syntax { line })?;
+    Ok(())
+}
+
+/// STRIAXFORMKEYSEASE: the clip's `* UNA XEASE` line, or nothing when it is unkeyed or linear.
+fn xease_line(c: &Clip) -> String {
+    match c.xkeys.ease() {
+        Ease::Linear => String::new(),
+        e => format!("* UNA XEASE {}\n", e.name()),
+    }
+}
+
+// ---- STRIADROPFRAMEFACE (LEDGER SR9078): typed timecode entry (named tail block) ----
+// THE reader of a timecode a person types (the face's `in` / `out <tc>` and `goto <tc>`): a bare integer is a tick count;
+// on a 30000/1001 or 60000/1001 base `HH:MM:SS[:;]FF` is the drop-frame label (either separator, as `drop_read`) through
+// `drop_tick`, a dropped number refused by name; on any other base a `;` is refused by name and `parse_tc` reads at the
+// ruler's rate (`fps`, an NTSC base's nominal, else 25). Owed: NLE-TC-ENTRY-SIBLINGS (typed lengths that call `parse_tc`).
+
+/// STRIADROPFRAMEFACE (SR9078): the tick a typed `s` names on `tl` (`HH:MM:SS:FF`, drop-frame `HH:MM:SS;FF` on a drop-frame
+/// base, or a frame count); the refusal's text names why.
+pub fn tc_entry(s: &str, tl: &Timeline) -> Result<i64, String> {
+    let s = s.trim();
+    let shape = || format!("{s} is not HH:MM:SS:FF or a frame count");
+    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+        return s.parse::<i64>().map_err(|_| shape());
+    }
+    if let Some(k) = drop_nominal(tl.tb).filter(|_| tl.fps().is_none()) {
+        let last = s.rfind(|c: char| c == ':' || c == ';');
+        if s.find(';').is_some_and(|i| Some(i) != last) {
+            return Err(shape());
+        }
+        let p: Vec<&str> = s.split(|c: char| c == ':' || c == ';').collect();
+        if p.len() != 4 || p.iter().any(|x| x.is_empty() || x.len() > 4 || !x.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(shape());
+        }
+        let n: Vec<i64> = p.iter().map(|x| x.parse::<i64>().unwrap_or(-1)).collect();
+        let nom = k as i64;
+        if n[1] >= 60 || n[2] >= 60 || n[3] >= nom || n.iter().any(|&x| x < 0) {
+            return Err(shape());
+        }
+        let skipped = nom / 15 - 1;
+        return drop_tick(((n[0] * 60 + n[1]) * 60 + n[2]) * nom + n[3], k)
+            .ok_or_else(|| format!("{s} is a dropped drop-frame number (no frame carries it: ;00-;{skipped:02} are skipped each minute but every tenth)"));
+    }
+    if s.contains(';') {
+        return Err(format!("{s}: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline"));
+    }
+    let rate = tl.fps().or(ntsc_nominal(tl.tb)).unwrap_or(25).max(1);
+    parse_tc(s, rate, 0).map_err(|_| shape())
+}
+
+// ---- STRIASPEEDREVERSE (LEDGER SR9067): the M2 sign — a reversed clip (named tail block) ----
+// A reversed clip writes its M2 line at any rate (1x included) with the speed negated (`-025.0` at 25 fps 1x); the reader
+// takes ONE leading `-` as `reverse`, a second sign or a zero speed stays `Rate`. A forward 1x clip writes no M2 (unchanged).
+
+#[cfg(test)]
+mod striaspeedreverse_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// V1 A[13,23)@0 at `rate` reversed, A[30,40)@25.
+    fn rev(rate: u32) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0).at_rate(rate).reversed(true), Clip::new(a, 30, 40, 25)];
+        tl
+    }
+
+    #[test]
+    fn striaspeedreverse_m2_sign_round_trips() {
+        let one = write(&rev(0x1_0000), "REV").unwrap();
+        assert!(one.contains("M2   A        -025.0 00:00:00:13\n"), "{one}");
+        assert_eq!(one.matches("M2 ").count(), 1, "only the reversed clip writes M2");
+        assert_eq!(parse(&one, 25).unwrap(), rev(0x1_0000), "1x reversed round trips");
+        let two = write(&rev(0x2_0000), "REV").unwrap();
+        assert!(two.contains("M2   A        -050.0 00:00:00:13\n"), "{two}");
+        assert_eq!(parse(&two, 25).unwrap(), rev(0x2_0000));
+        assert_eq!(write(&parse(&two, 25).unwrap(), "REV").unwrap(), two, "byte-identical");
+        let mut fwd = rev(0x1_0000);
+        fwd.tracks[0].clips[0].reverse = false;
+        assert!(!write(&fwd, "REV").unwrap().contains("M2"), "a forward 1x EDL writes no M2");
+        let twice = one.replacen("-025.0", "--025.0", 1);
+        assert!(matches!(parse(&twice, 25), Err(EdlError::Edit(EditError::Rate))), "two signs");
+        std::println!("striaspeedreverse: M2 -025.0 / -050.0 round trip byte-identical; forward 1x writes none");
+    }
+}
+
+// ---- STRIAGAINENVCURVE (LEDGER SR9083): the GENV line's curve word (named tail block) ----
+// `* UNA GENV EQUAL <tc> <cdb> ...` is an equal-power envelope ([`crate::Curve::EqualPower`], the `* UNA XFADE EQUAL`
+// precedent); absent = linear, so a linear envelope writes as before. `EQUAL` with no pair is refused as GENV refuses any
+// line without a pair.
+
+/// STRIAGAINENVCURVE: the GENV payload's curve and the rest after a leading `EQUAL ` word.
+fn genv_curve_word(r: &str) -> (crate::Curve, &str) {
+    match r.strip_prefix("EQUAL ") {
+        Some(rest) => (crate::Curve::EqualPower, rest),
+        None => (crate::Curve::Linear, r),
+    }
+}
+
+/// STRIAGAINENVCURVE: the GENV line's head for envelope `e`.
+fn genv_head(e: &crate::GainEnv) -> &'static str {
+    if e.curve() == crate::Curve::EqualPower { "* UNA GENV EQUAL" } else { "* UNA GENV" }
+}
+
+#[cfg(test)]
+mod striagainenvcurve_tests {
+    use super::*;
+
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let t = tl.add_track(Kind::Audio);
+        tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl
+    }
+
+    /// M3: an equal-power envelope round trips as `* UNA GENV EQUAL ...` byte for byte; a linear one writes no word;
+    /// `EQUAL` with no pair is refused by line.
+    #[test]
+    fn striagainenvcurve_edl() {
+        let e = crate::GainEnv::EMPTY.with(5, -600).unwrap().with(30, 150).unwrap();
+        let lin = write(&tl().set_gain_env(0, 0, e).unwrap(), "T").unwrap();
+        assert!(lin.ends_with("\n* UNA GENV 00:00:00:05 -600 00:00:01:05 150\n"), "{lin}");
+        let g = tl().set_gain_env(0, 0, e.curved(crate::Curve::EqualPower)).unwrap();
+        let text = write(&g, "T").unwrap();
+        assert_eq!(text, lin.replace("* UNA GENV ", "* UNA GENV EQUAL "));
+        let back = parse(&text, 25).unwrap();
+        assert_eq!(back, g);
+        assert_eq!(back.tracks[0].clips[0].gain_env.curve(), crate::Curve::EqualPower);
+        assert_eq!(write(&back, "T").unwrap(), text);
+        let plain = write(&tl(), "T").unwrap();
+        let at = plain.lines().count() + 1;
+        assert_eq!(parse(&format!("{plain}* UNA GENV EQUAL\n"), 25), Err(EdlError::Syntax { line: at }));
+        assert_eq!(parse(&format!("{plain}* UNA GENV EQUAL \n"), 25), Err(EdlError::Syntax { line: at }));
+    }
+}
+
+// ---- STRIAGOTOMORE (LEDGER SR9097): the signed typed timecode (named tail block) ----
+// `tc_delta` is `tc_entry` with an optional leading sign: a relative `goto +<tc>` / `goto -<tc>` and the face's timecode
+// amounts (`slip` / `slide <tc>`, `rtrim in|out <tc>`) read through it. One sign only; the rest is `tc_entry`'s, refusals and all.
+
+/// STRIAGOTOMORE (SR9097): the signed tick count a typed `s` names on `tl` (`+<tc>`, `-<tc>` or a bare `tc_entry` text).
+pub fn tc_delta(s: &str, tl: &Timeline) -> Result<i64, String> {
+    let s = s.trim();
+    match s.as_bytes().first() {
+        Some(b'+') => tc_entry(&s[1..], tl),
+        Some(b'-') => tc_entry(&s[1..], tl).map(|t| -t),
+        _ => tc_entry(s, tl),
+    }
+}
+
+// ---- STRIAHISTORYNAMES (LEDGER SR9106): a transition kind's code text, ONE fn (named tail block) ----
+// The CMX transition field's code (`code_field`) and the editor's `kind <code>` undo word read the same text.
+
+/// A transition kind's code: `D` or `Wnnn` (the inverse of [`transition_kind`]'s `D` / `W` arms).
+pub(crate) fn kind_code(k: TransitionKind) -> String {
+    match k {
+        TransitionKind::Dissolve => String::from("D"),
+        TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
     }
 }

@@ -74,7 +74,7 @@ FCM: NON-DROP FRAME
 #[test]
 fn refusals_are_named() {
     let ev = |s: &str| format!("TITLE: X\nFCM: NON-DROP FRAME\n{s}\n");
-    assert_eq!(edl::parse("TITLE: X\nFCM: DROP FRAME\n", 30), Err(EdlError::DropFrame { line: 2 }));
+    assert_eq!(edl::parse("TITLE: X\nFCM: DROP FRAME\n* UNA FPS 25\n", 30), Err(EdlError::DropFrame { line: 2 })); // STRIATCTHREE (SR9030): drop-frame off 30 / 60 (a bare DROP FRAME reads: file tail)
     assert_eq!(edl::parse("FCM: 24P\n", 24), Err(EdlError::Fcm { line: 1 }));
     assert_eq!(
         edl::parse(&ev("001  A        V     C        00:00:00;00 00:00:01;00 00:00:00;00 00:00:01;00"), 30),
@@ -389,6 +389,399 @@ fn nle5drangesave_the_editors_mark_words_commit_and_write() {
     assert_eq!(st.timeline.marks, (Some(5), None), "undo takes the out mark back");
     assert_eq!(st.verb("mark clear"), Some(Ok(())));
     assert_eq!(st.timeline.marks, (None, None));
-    assert_eq!(st.verb("mark sideways"), None, "not a mark word");
+    assert_eq!(st.verb("mark sideways"), Some(Ok(())), "STRIAMARKERS (SR835): a marker named sideways"); assert!(st.undo());
     assert_eq!(edl::write(&st.timeline, "CUT ONE").unwrap(), CUT);
+}
+
+// ---- STRIAOPACITY (LEDGER SR868): the `* UNA ALPHA` line (named tail block) ----
+
+/// A non-opaque clip writes ONE `* UNA ALPHA <pct>` line under its event and reads back equal; the opaque cut writes the
+/// known text unchanged (`CUT`); each refusal is named.
+#[test]
+fn striaopacity_alpha_line_round_trips_and_refusals_are_named() {
+    let tl = cut();
+    assert!(!edl::write(&tl, "CUT ONE").unwrap().contains("ALPHA"), "an opaque timeline writes no ALPHA line");
+    let tl = tl.set_opacity(&[(1, 0)], 50).unwrap();
+    let text = edl::write(&tl, "CUT ONE").unwrap();
+    assert_eq!(text.matches("* UNA ALPHA ").count(), 1);
+    let ev = text.lines().position(|l| l.contains(" V2 ")).unwrap();
+    assert_eq!(text.lines().nth(ev + 1), Some("* UNA ALPHA 50"), "under its own event");
+    let back = edl::parse(&text, 30).unwrap();
+    assert_eq!(back, tl);
+    assert_eq!(back.tracks[1].clips[0].opacity, 50);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    let head = "TITLE: X\nFCM: NON-DROP FRAME\n";
+    let v = "001  A        V     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    let a = "001  A        A     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    assert_eq!(edl::parse(&format!("{head}* UNA ALPHA 50\n"), 25), Err(EdlError::Syntax { line: 3 }), "no event above");
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA ALPHA 101\n"), 25), Err(EdlError::Syntax { line: 4 }));
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA ALPHA half\n"), 25), Err(EdlError::Syntax { line: 4 }));
+    assert_eq!(edl::parse(&format!("{head}{a}* UNA ALPHA 50\n"), 25), Err(EdlError::Edit(EditError::Opacity)), "audio");
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA ALPHA 0\n"), 25).unwrap().tracks[0].clips[0].opacity, 0);
+}
+
+// ---- STRIACLIPLINK (LEDGER SR863): `* UNA GROUP` is the event's link group (named tail block) ----
+fn striacliplink_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    tl
+}
+
+#[test]
+fn striacliplink_edl_group_round_trip() {
+    let tl = striacliplink_tl().set_group(&[(0, 0), (1, 0)], 7).unwrap();
+    let text = edl::write(&tl, "LINK").unwrap();
+    assert_eq!(text.matches("* UNA GROUP 7\n").count(), 2, "{text}");
+    assert!(text.contains("00:00:00:10\n* UNA GROUP 7\n002"), "the line follows its event: {text}");
+    assert_eq!(edl::parse(&text, 25).unwrap(), tl);
+}
+
+#[test]
+fn striacliplink_edl_group_zero_writes_nothing() {
+    let text = edl::write(&striacliplink_tl(), "LINK").unwrap();
+    assert!(!text.contains("GROUP"), "{text}");
+    assert_eq!(edl::parse(&text, 25).unwrap(), striacliplink_tl());
+}
+
+#[test]
+fn striacliplink_edl_group_refusals() {
+    let text = edl::write(&striacliplink_tl(), "LINK").unwrap();
+    let head = text.find("001 ").unwrap();
+    let early = format!("{}* UNA GROUP 3\n{}", &text[..head], &text[head..]);
+    let line = early[..early.find("* UNA GROUP").unwrap()].lines().count() + 1;
+    assert_eq!(edl::parse(&early, 25), Err(EdlError::Syntax { line }), "no event above");
+    for bad in ["0", "x", "1 2", "-1"] {
+        let t = text.replacen("\n002", &format!("\n* UNA GROUP {bad}\n002"), 1);
+        let line = t[..t.find("* UNA GROUP").unwrap()].lines().count() + 1;
+        assert_eq!(edl::parse(&t, 25), Err(EdlError::Syntax { line }), "{bad}");
+    }
+}
+
+// ---- STRIACOLORLIFT (LEDGER SR869): the `* UNA COLOR` line (named tail block) ----
+
+/// `cut()` with the V2 clip (B) graded: the line sits under its event, the text reads back to the same timeline, and the
+/// ungraded `cut()` still writes the pinned `CUT` byte for byte.
+#[test]
+fn striacolorlift_color_line_round_trips() {
+    let g = timeline_core::Grade { brightness: 100, contrast: -200, saturation: 300 };
+    let tl = cut().set_grade(1, 0, g).unwrap();
+    let text = edl::write(&tl, "CUT ONE").unwrap();
+    let want = CUT.replace(
+        "003  B        V2    C        00:00:00:00 00:00:00:10 00:00:00:10 00:00:00:20\n",
+        "003  B        V2    C        00:00:00:00 00:00:00:10 00:00:00:10 00:00:00:20\n* UNA COLOR 100 -200 300\n",
+    );
+    assert_eq!(text, want);
+    assert_eq!(edl::parse(&text, 25).unwrap(), tl);
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT);
+}
+
+/// Refused by name: no event above, misshapen words (Syntax with the line); out of range Edit(Grade); an audio event Edit(Kind).
+#[test]
+fn striacolorlift_color_refusals_are_named() {
+    let head = "TITLE: C\nFCM: NON-DROP FRAME\n* UNA FPS 25\n* UNA SOURCE A 00:00:02:00\n";
+    let v = "001  A        V     C        00:00:00:13 00:00:00:23 00:00:00:00 00:00:00:10\n";
+    let a = "001  A        A     C        00:00:00:13 00:00:00:23 00:00:00:00 00:00:00:10\n";
+    assert_eq!(edl::parse(&format!("{head}* UNA COLOR 1 2 3\n{v}"), 25), Err(EdlError::Syntax { line: 5 }));
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA COLOR 1 2\n"), 25), Err(EdlError::Syntax { line: 6 }));
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA COLOR 1 x 3\n"), 25), Err(EdlError::Syntax { line: 6 }));
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA COLOR 1001 0 0\n"), 25), Err(EdlError::Edit(EditError::Grade)));
+    assert_eq!(edl::parse(&format!("{head}{a}* UNA COLOR 1 2 3\n"), 25), Err(EdlError::Edit(EditError::Kind)));
+    let ok = edl::parse(&format!("{head}{v}* UNA COLOR 0 0 -1000\n"), 25).unwrap();
+    assert_eq!(ok.tracks[0].clips[0].grade.saturation, -1000);
+}
+
+// ---- STRIATCMORE (LEDGER SR964): drop-frame timecode text (named tail block) ----
+
+/// SMPTE drop-frame: two numbers skipped each minute but every tenth (four at 60), labels strictly increasing, other
+/// nominals non-drop, a negative tick reads as zero.
+#[test]
+fn striatcmore_timecode_drop_counts_smpte() {
+    use timeline_core::edl::{timecode, timecode_drop};
+    for (t, s) in [(0, "00:00:00;00"), (1799, "00:00:59;29"), (1800, "00:01:00;02"), (3597, "00:01:59;29"), (3598, "00:02:00;02"), (17981, "00:09:59;29"), (17982, "00:10:00;00"), (17983, "00:10:00;01"), (19782, "00:11:00;02"), (107892, "01:00:00;00"), (-5, "00:00:00;00")] {
+        assert_eq!(timecode_drop(t, 30), s, "30 @ {t}");
+    }
+    assert_eq!(timecode_drop(3599, 60), "00:00:59;59");
+    assert_eq!(timecode_drop(3600, 60), "00:01:00;04");
+    assert_eq!(timecode_drop(35964, 60), "00:10:00;00");
+    let mut last = timecode_drop(0, 30);
+    for t in 1..18000 {
+        let s = timecode_drop(t, 30);
+        assert!(s > last, "{t}: {s} after {last}");
+        last = s;
+    }
+    for (t, nom) in [(312, 25), (45, 24), (1800, 50)] {
+        assert_eq!(timecode_drop(t, nom), timecode(t, nom), "non-drop nominal {nom}");
+    }
+}
+
+// ---- STRIAKMARKERS (LEDGER SR9001): the kernel Player's marker keys' calls, host side (named tail block) ----
+
+/// The Player's `m` / `M` bytes (vplay.rs `EDIT_KEYS`) name exactly `mark` / `unmark`; `edit_key` runs them through
+/// `EditorState::verb` at the playhead, saves through `edl::write`, and `view_band` paints `view::paint_in` at
+/// `Role::Tracks`. This is those same calls: one commit per word, the marker saved and re-read, the band showing it on the
+/// ruler only, and `unmark` writing the EDL back byte for byte. The Player itself is unexercised (NLE-MARKERS-KERNEL-WITNESS).
+#[test]
+fn striakmarkers_the_players_key_words_mark_save_and_paint_the_band() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, Layout, Order, Role};
+    let mut st = EditorState::open(CUT, 25).unwrap();
+    st.seek(5);
+    let w = 320u32;
+    let h = view::RULER_H + st.timeline.tracks.len() as u32 * view::ROW_H;
+    let plain = view::paint_in(&st, Layout::of_role(Role::Tracks, w, h, &st), Order::Rgba, None, None);
+    assert_eq!(st.verb("mark"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "one commit");
+    assert_eq!(st.timeline.markers, vec![timeline_core::Marker { at: 5, name: "M1".into() }]);
+    assert_eq!(st.verb("mark"), Some(Err(EditError::Marker)), "a taken tick");
+    assert_eq!(st.undo_depth(), 1, "a refused mark commits nothing");
+    let text = edl::write(&st.timeline, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA MARKER 00:00:00:05 \"M1\"\n"), "{text}");
+    assert_eq!(edl::parse(&text, 25).unwrap().markers, st.timeline.markers, "the saved marker re-reads");
+    let l = Layout::of_role(Role::Tracks, w, h, &st);
+    let marked = view::paint_in(&st, l, Order::Rgba, None, None);
+    assert_eq!((plain.len(), marked.len()), ((w * h * 4) as usize, (w * h * 4) as usize));
+    let mut inside = 0usize;
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let i = (y * w as usize + x) * 4;
+            if plain[i..i + 4] != marked[i..i + 4] {
+                assert!((l.ruler_y as usize..l.tracks_y as usize).contains(&y), "a marker paints only on the ruler (y={y})");
+                inside += 1;
+            }
+        }
+    }
+    assert!(inside > 0, "the band shows the marker");
+    let (x, y) = ((l.x_of(5) - 1) as usize, l.ruler_y as usize); // the playhead line owns the apex column itself
+    assert_eq!(marked[(y * w as usize + x) * 4..(y * w as usize + x) * 4 + 4], view::MARKER);
+    assert_eq!(st.verb("unmark"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2, "one commit");
+    assert!(st.timeline.markers.is_empty());
+    assert_eq!(st.verb("unmark"), Some(Err(EditError::Marker)), "nothing to remove");
+    assert_eq!(edl::write(&st.timeline, "CUT ONE").unwrap(), CUT, "unmark writes the EDL back byte for byte");
+    println!("striakmarkers: mark -> M1 @5 saved, painted on the ruler ({inside} px); unmark -> CUT byte for byte");
+}
+
+// ---- STRIATCTHREE (LEDGER SR9030): drop-frame documents (named tail block) ----
+
+/// A 30000/1001 timeline writes `FCM: DROP FRAME`, `* UNA FPS 30` and `;` labels (a clip past the first minute), and reads
+/// back equal.
+#[test]
+fn striatcthree_drop_frame_round_trips() {
+    let mut tl = Timeline::new(30);
+    tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    let a = tl.add_source("A", 4000);
+    let v = tl.add_track(Kind::Video);
+    tl.tracks[v].clips.push(Clip::new(a, 100, 2000, 0));
+    let text = edl::write(&tl, "DF").expect("an NTSC 30 timeline writes");
+    assert!(text.contains("\nFCM: DROP FRAME\n* UNA FPS 30\n"), "{text}");
+    assert!(text.contains("* UNA SOURCE A 00:02:13;14\n"), "{text}");
+    assert!(text.contains("A        V     C        00:00:03;10 00:01:06;22 00:00:00;00 00:01:03;12\n"), "{text}");
+    assert_eq!(edl::parse(&text, 25), Ok(tl));
+    println!("striatcthree: 30000/1001 writes and reads back drop-frame");
+}
+
+/// A foreign drop-frame EDL (no `* UNA FPS`) reads at 29.97: `00:01:00;02` is tick 1800, the base 30000/1001; a bare
+/// `FCM: DROP FRAME` reads an empty 30000/1001 timeline (tests/edl.rs `refusals_are_named` held the old refusal).
+#[test]
+fn striatcthree_foreign_drop_frame_reads() {
+    let ntsc = timeline_core::Timebase { num: 1001, den: 30000 };
+    let text = "TITLE: F\nFCM: DROP FRAME\n\n001  A        V     C        00:00:00;00 00:01:00;02 00:00:00;00 00:01:00;02\n";
+    let tl = edl::parse(text, 25).expect("drop-frame reads");
+    assert_eq!(tl.tb, ntsc);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.src_in, c.src_out, c.at, c.end()), (0, 1800, 0, 1800));
+    assert_eq!(edl::parse("TITLE: X\nFCM: DROP FRAME\n", 30).map(|t| (t.tb, t.tracks.len())), Ok((ntsc, 0)));
+    let tl60 = edl::parse("FCM: DROP FRAME\n* UNA FPS 60\n001  A        V     C        00:00:00;00 00:01:00;04 00:00:00;00 00:01:00;04\n", 25).expect("59.94 reads");
+    assert_eq!((tl60.tb, tl60.tracks[0].clips[0].src_out), (timeline_core::Timebase { num: 1001, den: 60000 }, 3600));
+}
+
+/// Still refused, each by name: a skipped label (`;00` at minute 1), drop-frame at a nominal but 30 / 60, `;` in a non-drop file.
+#[test]
+fn striatcthree_drop_refusals() {
+    let ev = "001  A        V     C        00:00:00;00 00:01:00;00 00:00:00;00 00:01:00;00";
+    assert_eq!(edl::parse(&format!("TITLE: X\nFCM: DROP FRAME\n\n{ev}\n"), 30), Err(EdlError::Timecode { line: 4 }));
+    assert_eq!(edl::parse("FCM: DROP FRAME\n* UNA FPS 24\n", 30), Err(EdlError::DropFrame { line: 1 }));
+    assert_eq!(edl::parse(&format!("FCM: NON-DROP FRAME\n{ev}\n"), 30), Err(EdlError::DropFrame { line: 2 }));
+    let mut tl = Timeline::new(24);
+    tl.tb = timeline_core::Timebase { num: 1001, den: 24000 };
+    assert_eq!(edl::write(&tl, "X"), Err(EdlError::Fps), "23.976 has no drop-frame (NLE-TC-NTSC24-EDL owed)");
+}
+
+/// `drop_tick` inverts `drop_number` at 30 and 60 (and `timecode_drop` is built on it); other nominals are the identity.
+#[test]
+fn striatcthree_drop_number_inverse() {
+    use timeline_core::edl::{drop_number, drop_tick, timecode_drop};
+    for nom in [30u32, 60] {
+        let mut prev = -1;
+        for t in 0..40_000i64 {
+            let n = drop_number(t, nom);
+            assert!(n > prev, "strictly increasing at {t}");
+            assert_eq!(drop_tick(n, nom), Some(t), "nominal {nom} tick {t}");
+            prev = n;
+        }
+    }
+    assert_eq!((drop_tick(1800, 30), drop_tick(1801, 30), drop_tick(18000, 30)), (None, None, Some(17982)));
+    assert_eq!((drop_number(7, 25), drop_tick(7, 25), drop_number(-3, 30)), (7, Some(7), 0));
+    assert_eq!(timecode_drop(1800, 30), "00:01:00;02");
+}
+
+// ---- STRIAPERFTHREE (LEDGER SR9037): timecode_in is timecode into a reused buffer (named tail block) ----
+#[test]
+fn striaperfthree_timecode_in_matches() {
+    let mut buf = String::new();
+    for fps in [0u32, 24, 25, 30] {
+        for t in [-5i64, 0, 24, 25, 90_125, 10_000_000] {
+            let want = edl::timecode(t, fps);
+            assert_eq!(edl::timecode_in(&mut buf, t, fps), want, "t {t} fps {fps}");
+        }
+    }
+    let cap = buf.capacity();
+    assert_eq!(edl::timecode_in(&mut buf, 0, 25), "00:00:00:00");
+    assert_eq!(buf.capacity(), cap, "the buffer is reused");
+}
+
+// ---- STRIAOPACITYKEYS (LEDGER SR9048): the `* UNA ALPHAKEYS` line (named tail block) ----
+
+/// A clip with opacity points writes ONE `* UNA ALPHAKEYS` line under its event (after its ALPHA line) and reads back
+/// equal; a timeline with no points writes what it wrote; each refusal is a named syntax error.
+#[test]
+fn striaopacitykeys_alphakeys_round_trip_and_refusals() {
+    let tl = cut();
+    let plain = edl::write(&tl, "CUT ONE").unwrap();
+    assert!(!plain.contains("ALPHAKEYS"), "no points, no line");
+    let tl = tl.set_opacity(&[(1, 0)], 50).unwrap().set_opacity_key(&[(1, 0)], 10, Some(0)).unwrap().set_opacity_key(&[(1, 0)], 19, Some(90)).unwrap();
+    let text = edl::write(&tl, "CUT ONE").unwrap();
+    let ev = text.lines().position(|l| l.contains(" V2 ")).unwrap();
+    assert_eq!(text.lines().nth(ev + 1), Some("* UNA ALPHA 50"));
+    assert_eq!(text.lines().nth(ev + 2), Some("* UNA ALPHAKEYS 0:0 9:90"), "source ticks, under its ALPHA line");
+    let back = edl::parse(&text, 30).unwrap();
+    assert_eq!(back, tl);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    let head = "TITLE: X\nFCM: NON-DROP FRAME\n";
+    let v = "001  A        V     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    let a = "001  A        A     C        00:00:00:00 00:00:01:00 00:00:00:00 00:00:01:00\n";
+    assert_eq!(edl::parse(&format!("{head}* UNA ALPHAKEYS 0:50\n"), 25), Err(EdlError::Syntax { line: 3 }), "no event above");
+    for bad in ["0:101", "0-50", "x:50", "5:50 5:60", "5:50 2:60", "-1:50", "0:1 1:1 2:1 3:1 4:1 5:1 6:1 7:1 8:1"] {
+        assert_eq!(edl::parse(&format!("{head}{v}* UNA ALPHAKEYS {bad}\n"), 25), Err(EdlError::Syntax { line: 4 }), "{bad:?}");
+    }
+    assert_eq!(edl::parse(&format!("{head}{v}* UNA ALPHAKEYS 0:50\n* UNA ALPHAKEYS 1:50\n"), 25), Err(EdlError::Syntax { line: 5 }), "a second line");
+    assert_eq!(edl::parse(&format!("{head}{a}* UNA ALPHAKEYS 0:50\n"), 25), Err(EdlError::Edit(EditError::Opacity)), "audio");
+    let one = edl::parse(&format!("{head}{v}* UNA ALPHAKEYS 0:0 24:96\n"), 25).unwrap();
+    assert_eq!(one.tracks[0].clips[0].opacity_at(12), 48);
+    println!("striaopacitykeys: ALPHAKEYS round trip");
+}
+
+// ---- STRIASEQRATEEDL (LEDGER SR9053): the `* UNA SEQRATE` line (named tail block) ----
+
+/// CUT with `l` right after reel A's SOURCE line (line 5).
+fn striaseqrateedl_at(l: &str) -> String {
+    CUT.replace("* UNA SOURCE A 00:00:02:00\n", &format!("* UNA SOURCE A 00:00:02:00\n{l}\n"))
+}
+
+#[test]
+fn striaseqrateedl_seqrate_round_trips() {
+    for (word, rate) in [("12", (12u64, 1u64)), ("25/2", (25, 2))] {
+        let text = striaseqrateedl_at(&format!("* UNA SEQRATE A {word}"));
+        let tl = edl::parse(&text, 25).unwrap();
+        let mut want = cut();
+        want.sources[0].seq_rate = Some(rate);
+        assert_eq!(tl, want, "{word}");
+        assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "{word}: written right after its SOURCE line, byte exact");
+    }
+    let reduced = edl::parse(&striaseqrateedl_at("* UNA SEQRATE A 50/4"), 25).unwrap();
+    assert_eq!(reduced.sources[0].seq_rate, Some((25, 2)), "read reduced");
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "no rate: no SEQRATE line");
+    println!("striaseqrateedl: `* UNA SEQRATE A 12` / `25/2` round-trip byte exact; 50/4 reads as 25/2");
+}
+
+#[test]
+fn striaseqrateedl_seqrate_refused_by_name() {
+    for bad in ["* UNA SEQRATE A", "* UNA SEQRATE A 12 13", "* UNA SEQRATE A 0", "* UNA SEQRATE A 1/0", "* UNA SEQRATE A x", "* UNA SEQRATE A -3", "* UNA SEQRATE A 12.5", "* UNA SEQRATE B 12"] {
+        assert_eq!(edl::parse(&striaseqrateedl_at(bad), 25), Err(EdlError::Syntax { line: 5 }), "{bad}");
+    }
+    let twice = striaseqrateedl_at("* UNA SEQRATE A 12\n* UNA SEQRATE A 12");
+    assert_eq!(edl::parse(&twice, 25), Err(EdlError::Syntax { line: 6 }), "a second SEQRATE for one reel");
+    let titled = striaseqrateedl_at("* UNA TITLE A \"Hi\"\n* UNA SEQRATE A 12");
+    assert_eq!(edl::parse(&titled, 25), Err(EdlError::Syntax { line: 6 }), "a title has no file");
+}
+
+// ---- STRIADROPFRAMEFACE (LEDGER SR9078): typed timecode entry (named tail block) ----
+
+fn striadropframeface_tl(num: u64, den: u64) -> Timeline {
+    let mut tl = Timeline::new(25);
+    tl.tb = timeline_core::Timebase { num, den };
+    tl
+}
+
+/// `edl::tc_entry` on a drop-frame base reads the drop-frame label (either separator) through `drop_tick`; a frame count is
+/// the tick; 59.94 skips four numbers; 23.976 reads non-drop at 24; 1/25 reads `parse_tc` at 25.
+#[test]
+fn striadropframeface_entry_reads_drop_frame() {
+    let df = striadropframeface_tl(1001, 30000);
+    assert_eq!(edl::tc_entry("00:01:00;02", &df), Ok(1800));
+    assert_eq!(edl::tc_entry("00:01:00:02", &df), Ok(1800), "a colon on a drop base is the drop-frame label");
+    assert_eq!(edl::tc_entry("00:10:00;00", &df), Ok(17982));
+    assert_eq!(edl::tc_entry(" 1800 ", &df), Ok(1800));
+    assert_eq!(edl::tc_entry("00:00:00;00", &df), Ok(0));
+    assert_eq!(edl::tc_entry("00:01:00;04", &striadropframeface_tl(1001, 60000)), Ok(3600));
+    assert_eq!(edl::tc_entry("00:00:02:00", &striadropframeface_tl(1001, 24000)), Ok(48));
+    assert_eq!(edl::tc_entry("00:00:01:00", &striadropframeface_tl(1, 25)), Ok(25));
+    for t in [0i64, 29, 30, 1799, 1800, 17981, 17982, 40_000] {
+        assert_eq!(edl::tc_entry(&edl::timecode_drop(t, 30), &df), Ok(t), "the readout's label reads back: {t}");
+    }
+}
+
+/// Refused, each by name: a dropped number (`;00` / `;01` at 30 off a tenth minute, `;03` at 60), a `;` off a drop-frame
+/// base, a frame field past the nominal, a misplaced `;`, and a text that is neither shape.
+#[test]
+fn striadropframeface_entry_refuses_by_name() {
+    let df = striadropframeface_tl(1001, 30000);
+    for s in ["00:01:00;00", "00:01:00;01", "00:59:00;01"] {
+        let e = edl::tc_entry(s, &df).unwrap_err();
+        assert!(e.starts_with(&format!("{s} is a dropped drop-frame number")) && e.contains(";00-;01"), "{e}");
+    }
+    let e = edl::tc_entry("00:01:00;03", &striadropframeface_tl(1001, 60000)).unwrap_err();
+    assert!(e.contains("dropped") && e.contains(";00-;03"), "{e}");
+    let e = edl::tc_entry("00:00:01;00", &striadropframeface_tl(1, 25)).unwrap_err();
+    assert_eq!(e, "00:00:01;00: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline");
+    for s in ["00:00:01:30", "00;00:01:00", "abc", "", "00:00:01", "-5"] {
+        assert_eq!(edl::tc_entry(s, &df), Err(format!("{} is not HH:MM:SS:FF or a frame count", s.trim())), "{s:?}");
+    }
+    assert_eq!(edl::tc_entry("00:00:01:25", &striadropframeface_tl(1, 25)), Err(String::from("00:00:01:25 is not HH:MM:SS:FF or a frame count")));
+}
+
+// ---- STRIAGOTOMORE (LEDGER SR9097): the signed typed timecode (named tail block) ----
+
+/// `edl::tc_delta`: `+` / `-` / bare over `tc_entry`, on 1/25 and 30000/1001; a lone sign, a doubled sign and a dropped
+/// drop-frame number are each refused by `tc_entry`'s name.
+#[test]
+fn striagotomore_tc_delta_signs() {
+    let pal = striadropframeface_tl(1, 25);
+    let df = striadropframeface_tl(1001, 30000);
+    assert_eq!(edl::tc_delta("+00:00:01:00", &pal), Ok(25));
+    assert_eq!(edl::tc_delta("-00:00:01:00", &pal), Ok(-25));
+    assert_eq!(edl::tc_delta(" -7 ", &pal), Ok(-7));
+    assert_eq!(edl::tc_delta("00:00:00:05", &pal), Ok(5));
+    assert_eq!(edl::tc_delta("-00:01:00;02", &df), Ok(-1800));
+    assert!(edl::tc_delta("+", &pal).unwrap_err().ends_with("is not HH:MM:SS:FF or a frame count"));
+    assert_eq!(edl::tc_delta("--5", &pal), Err(String::from("-5 is not HH:MM:SS:FF or a frame count")));
+    assert!(edl::tc_delta("-00:01:00;00", &df).unwrap_err().starts_with("00:01:00;00 is a dropped drop-frame number"));
+}
+
+// ---- STRIAHANDLEFIT (LEDGER SR9117): the lifted reel fit (named tail block) ----
+#[test]
+fn striahandlefit_reel_fit_is_the_policy_and_adopt_mixes_letterbox() {
+    use timeline_core::{SizePolicy, SourceId};
+    assert_eq!(cut().reel_fit(SourceId(9), true), SizePolicy::Letterbox, "absent source");
+    assert_eq!(cut().reel_fit(SourceId(1), false), SizePolicy::Letterbox, "the default");
+    for p in SizePolicy::ALL {
+        let tl = cut().set_size_policy(SourceId(1), p).unwrap();
+        assert_eq!(tl.reel_fit(SourceId(1), true), p, "alone: the reel's own policy");
+        let mixed = if p == SizePolicy::Adopt { SizePolicy::Letterbox } else { p };
+        assert_eq!(tl.reel_fit(SourceId(1), false), mixed, "in a mix: Adopt places as Letterbox");
+    }
 }
