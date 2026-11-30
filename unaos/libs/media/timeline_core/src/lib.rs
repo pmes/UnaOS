@@ -5382,7 +5382,7 @@ mod striareverseedit_tests {
         assert_eq!(st.verb("]"), Some(Ok(())));
         assert_eq!(st.selected(), Some(r(10, 19, 1)), "`]` moves the start right");
         assert_eq!(st.verb("}"), Some(Ok(())));
-        assert_eq!(st.selected(), Some(r(9, 19, 1)), "`}` moves the end right");
+        assert_eq!(st.selected(), Some(r(9, 19, 1)), "`}}` moves the end right");
         st.seek(3);
         assert_eq!(st.verb("mark-in"), Some(Ok(())));
         assert_eq!(st.selected(), Some(r(9, 17, 3)), "mark-in: the start at the playhead, its frame kept");
@@ -5396,7 +5396,7 @@ mod striareverseedit_tests {
         assert_eq!(st.verb("rtrim in 1"), Some(Ok(())));
         assert_eq!(st.selected(), Some(r(10, 17, 2)), "rtrim in: the head shortens, the start stays");
         assert_eq!(st.undo_depth(), 7, "one undo step each");
-        std::println!("striareverseedit: ] } mark-in mark-out drag drag rtrim on R[10,20)@0 -> {:?}", st.selected());
+        std::println!("striareverseedit: ] }} mark-in mark-out drag drag rtrim on R[10,20)@0 -> {:?}", st.selected());
     }
 }
 
