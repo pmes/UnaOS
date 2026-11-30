@@ -1014,7 +1014,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         inherited.text_transform = tt;
     }
 
-    if matches!(tag, "input" | "textarea" | "select" | "button") { // SR1058 fold (trunk red since SR1053): css-text-decor-3 §2.1: an ancestor's decoration is not propagated into an atomic inline (a control); it resets here, and only the control's own rule decorates its text
+    if deco_chain_restarts(tag, spec) { // SR1058 fold (trunk red since SR1053): css-text-decor-3 §2.1: an ancestor's decoration is not propagated into an atomic inline (a control); it resets here, and only the control's own rule decorates its text // SR1212: + atomic inlines, floats, abspos / fixed (deco_chain_restarts)
         inherited.underline = false; inherited.line_through = false; inherited.overline = false; inherited.deco_color = None;
     }
     if layout_core::ua_underline_style(tag, dom_node).is_some() && spec.underline != Some(false) { // SR1189: the a / u table is layout_core's shared reader (SR1207: abbr / acronym [title] by node)
@@ -4620,7 +4620,7 @@ pub(crate) fn control_tag(tag: &str) -> bool {
 /// its own ink and a nested underline stacks. A box with no line of its own (`text-decoration: none`, a bare
 /// `text-decoration-color` / -style / -thickness) changes no entry. A control starts an empty chain (SR1058's reset).
 fn deco_ink(inherited: &mut Inherited, parent: Deco, tag: &str, ua: Option<u8>, spec: &crate::layout::PaintStyle) {
-    let parent = if control_tag(tag) { Deco::default() } else { parent }; inherited.deco_outer = parent.outer;
+    let parent = if deco_chain_restarts(tag, spec) { Deco::default() } else { parent }; inherited.deco_outer = parent.outer;
     let (ou, ol, oo) = ((ua.is_some() && spec.underline != Some(false)) || spec.underline == Some(true), spec.line_through.unwrap_or_else(|| crate::layout::default_line_through(tag, false)), spec.overline == Some(true));
     let own = ou || ol || oo; if own {
         deco_outer_push(&mut inherited.deco_outer, parent); inherited.underline = ou; inherited.line_through = ol; inherited.overline = oo;
@@ -5448,4 +5448,16 @@ pub fn textarea_caret_from_point(layout: &LayoutTree, node: &crate::dom::NodeRef
     let j = field_caret_at(adv, &r.line.text, false, lx, textarea_row_left(&r.line, content_w));
     let para = &value[r.para..crate::forms::edit::line_end(value, r.para)];
     Some(r.para + textarea_src_byte(para, r.off + j))
+}
+
+// ---- AETHERDECOPROPAGATIONATOMIC (LEDGER SR1212): the decoration chain restarts at atomic inlines, floats and abspos (named tail block) ----
+
+/// AETHERDECOPROPAGATIONATOMIC (SR1212): css-text-decor-3 §2.1: decorations are NOT propagated to floating or absolutely
+/// positioned descendants, nor to the contents of atomic inline-level descendants (inline-block, inline-flex / grid /
+/// table; a control). At such a box the painter's chain restarts empty (SR1058's control reset, both halves:
+/// `inherit_element`'s flags and `deco_ink`'s ancestors' entries); the box's OWN text-decoration still decorates its
+/// content. Reads only the facts `PaintStyle` carries (the same ones `layout_core`'s `establishes_bfc` reads); a
+/// relative / sticky box and a block-level child still receive the line.
+fn deco_chain_restarts(tag: &str, spec: &crate::layout::PaintStyle) -> bool {
+    control_tag(tag) || spec.display_kind == Some(2) || spec.float.is_some_and(|f| f != 0) || matches!(spec.position_kind, Some(2 | 3))
 }
