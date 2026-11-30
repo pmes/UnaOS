@@ -14653,7 +14653,7 @@ hello!</pre>
         let mut e = rtl_ta_engine();
         let adv = rtl_field_adv(&e, "lt");
         let node = dom_by_id(&e, "lt");
-        assert_eq!(render::textarea_caret_from_point(e.layout_tree.as_ref().unwrap(), &node, &adv, "hello\nworld", 3.0, 1), None);
+        assert_eq!(render::textarea_caret_from_point(e.layout_tree.as_ref().unwrap(), &node, &adv, "hello\nworld", 3.0, 1), Some(6)); // SR1209: ltr answers too (row 1 = "world", x 3 -> its first index)
         let (l, _, _, _) = imgalt_rect(&mut e, "lt");
         let c = rtl_ta_caret_col(&mut e, "lt", 0, 5);
         assert_eq!(c, (l as f32 + adv.str("hello")).floor() as usize, "ltr caret at the prefix width");
@@ -15414,5 +15414,180 @@ hello!</pre>
         assert!(!e.scroll_ending.is_empty(), "the document owes a scrollend");
         e.load_html("https://example.com/", "<!doctype html><html><body><div style=\"height:3000px\"></div></body></html>", true);
         assert!(e.scroll_ending.is_empty(), "the new document owes none");
+    }
+
+    // ---- AETHERTEXTAREAWRAPCLICK (LEDGER SR1209): an ltr textarea's click, caret, selection and Up / Down read SR1206's visual rows (named tail block) ----
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a 200px ltr textarea `#w` (no padding / border, 16px serif, 160px tall) holding `value`.
+    fn ta_wrap_engine(value: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head><style>body{{margin:0;font:16px serif}} textarea{{display:block;margin:0;width:200px;height:160px;padding:0;border:0;font:16px serif;resize:none}}</style></head><body><textarea id=\"w\">{value}</textarea></body></html>");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): paragraph `p`'s visual rows in `#w` as the painter breaks them (pre-wrap at 200px).
+    fn ta_wrap_rows(e: &crate::AetherEngine, p: &str) -> Vec<String> {
+        let adv = rtl_field_adv(e, "w");
+        let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
+        crate::fonts::lines::break_lines(&adv, p, &mode, 200.0).into_iter().map(|l| l.text).collect()
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): the char boundary of `row` whose prefix width is nearest `x` (the first on a tie).
+    fn ta_wrap_nearest(e: &crate::AetherEngine, row: &str, x: f32) -> usize {
+        let adv = rtl_field_adv(e, "w");
+        let mut best = (f32::INFINITY, row.len());
+        for b in row.char_indices().map(|(b, _)| b).chain(std::iter::once(row.len())) {
+            let d = (adv.str(&row[..b]) - x).abs();
+            if d < best.0 {
+                best = (d, b);
+            }
+        }
+        best.1
+    }
+
+    const TA_WRAP_P1: &str = "one two three four five six seven eight nine ten eleven twelve thirteen";
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a click on the SECOND visual row of a paragraph wrapped to 3+ rows places the caret in
+    /// that row, 3 characters in (armed: the row counted logical lines and landed in the next paragraph).
+    #[test]
+    fn textarea_wrap_click_row2() {
+        let mut e = ta_wrap_engine(&format!("{TA_WRAP_P1}\nnext para"));
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        assert!(rows.len() >= 3, "the paragraph wraps to 3+ rows: {rows:?}");
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let x = l + adv.str(&rows[1][..3]) as f64;
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, x), rows[0].len() + 3, "row 2, 3 chars in (rows {rows:?})");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): ArrowDown from row 1 column 5 lands on row 2 at the boundary nearest the same x;
+    /// ArrowUp goes back to row 1 (armed: Down jumped to the next paragraph).
+    #[test]
+    fn textarea_wrap_click_arrow_down() {
+        let mut e = ta_wrap_engine(&format!("{TA_WRAP_P1}\nnext para"));
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let gx = adv.str(&rows[0][..5]);
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + gx as f64), 5, "row 1 column 5");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, rows[0].len() + ta_wrap_nearest(&e, &rows[1], gx), "Down: row 2 near x {gx} (rows {rows:?})");
+        key(&mut e, "Up");
+        assert!(e.edit.caret < rows[0].len(), "Up: back on row 1, caret {}", e.edit.caret);
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): `ab ` + a run of `m` that wraps whole to row 2: the caret one `m` in paints on ROW 2 at
+    /// width("m"), and a selection from 0 to it highlights row 2's first `m` (armed: the caret broke only the PREFIX, which
+    /// still fit row 1).
+    #[test]
+    fn textarea_wrap_click_caret_paint() {
+        let probe = ta_wrap_engine("x");
+        let adv = rtl_field_adv(&probe, "w");
+        let n = (1..60).find(|&n| adv.str(&format!("ab {}", "m".repeat(n))) > 200.0).expect("a wrapping run");
+        assert!(adv.str(&"m".repeat(n)) <= 200.0, "the m run alone fits");
+        let v = format!("ab {}", "m".repeat(n));
+        let mut e = ta_wrap_engine(&v);
+        assert_eq!(ta_wrap_rows(&e, &v), vec!["ab ".to_string(), "m".repeat(n)], "the run wraps whole");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let c = rtl_ta_caret_col(&mut e, "w", 1, 4);
+        assert_eq!(c, (l as f32 + adv.str("m")).floor() as usize, "caret on row 2 after one m");
+        let plain = rtl_field_paint(&mut e, "w", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "w", 4, 0, false);
+        let c1 = rtl_ta_diff_cols(&mut e, "w", 1, &plain, &sel);
+        assert!(!c1.is_empty() && c1[0] <= l as usize + 2, "row 2 highlighted from its left (the ring covers 2px): {c1:?}");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a click right of a short last row's ink lands at that row's end (the paragraph's end);
+    /// a click below the last row, right of the ink, at the value's end (the row clamps to the last).
+    #[test]
+    fn textarea_wrap_click_row_ends() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_wrap_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        assert_eq!(rtl_ta_click(&mut e, "w", 2, l + 195.0), TA_WRAP_P1.len(), "past the end of the short row 3 (rows {rows:?})");
+        assert_eq!(rtl_ta_click(&mut e, "w", rows.len() + 3, l + 195.0), v.len(), "below the last row");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): Down from the paragraph's last visual row enters paragraph 2, Down on the last row goes
+    /// to the end; Shift+Up extends the selection with the anchor kept; Up on the first row goes to 0.
+    #[test]
+    fn textarea_wrap_click_arrow_rows_and_shift() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_wrap_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let r2 = rows[0].len() + rows[1].len();
+        let gx = adv.str(&rows[2][..3]);
+        assert_eq!(rtl_ta_click(&mut e, "w", 2, l + gx as f64), r2 + 3, "row 3, 3 in");
+        key(&mut e, "Down");
+        let p2 = TA_WRAP_P1.len() + 1;
+        assert_eq!(e.edit.caret, p2 + ta_wrap_nearest(&e, "next para", gx), "Down into paragraph 2");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, v.len(), "Down on the last row -> the end");
+        key(&mut e, "Shift+Up");
+        assert!(e.edit.caret < TA_WRAP_P1.len() && e.edit.caret >= r2, "Shift+Up onto row 3: {}", e.edit.caret);
+        assert_eq!(e.edit.anchor, v.len(), "Shift keeps the anchor");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        assert_eq!((e.edit.caret, e.edit.anchor), (0, 0), "Up past the first row -> 0, collapsed");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): an rtl textarea's Up / Down go through the same visual-row fn: Down from the end of
+    /// Hebrew line 1 lands in line 2, Up comes back to line 1.
+    #[test]
+    fn textarea_wrap_click_rtl_vertical() {
+        let mut e = rtl_ta_engine();
+        let _ = rtl_field_paint(&mut e, "rl", "שלום".len(), "שלום".len(), false);
+        key(&mut e, "Down");
+        assert!(e.edit.caret > "שלום".len(), "Down into line 2: {}", e.edit.caret);
+        key(&mut e, "Up");
+        assert!(e.edit.caret <= "שלום".len(), "Up back to line 1: {}", e.edit.caret);
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a no-wrap ltr textarea is unchanged (pin): every click on an (x, row) grid equals the
+    /// OLD rule (the row-th logical line, clamped to the last; the nearest grapheme prefix width), every caret paints at
+    /// `floor(left + prefix width)` on its logical line, and a selection across all four lines bands exactly as before.
+    #[test]
+    fn textarea_wrap_click_nowrap_pin() {
+        let v = "hello world\nab cd\n\nlast line";
+        let mut e = ta_wrap_engine(v);
+        let adv = rtl_field_adv(&e, "w");
+        let lines: Vec<&str> = v.split('\n').collect();
+        let starts: Vec<usize> = lines.iter().scan(0, |s, x| { let a = *s; *s += x.len() + 1; Some(a) }).collect();
+        for (k, ln) in lines.iter().enumerate() {
+            assert!(ta_wrap_rows(&e, ln).len() <= 1, "line {k} fits one row");
+        }
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        for row in 0..6 {
+            let k = row.min(lines.len() - 1);
+            for xi in 0..40 {
+                let lx = xi as f32 * 5.0;
+                let want = starts[k] + ta_wrap_nearest(&e, lines[k], lx);
+                assert_eq!(rtl_ta_click(&mut e, "w", row, l + lx as f64), want, "click row {row} x {lx}");
+            }
+        }
+        for (k, ln) in lines.iter().enumerate() {
+            for j in ln.char_indices().map(|(b, _)| b).chain(std::iter::once(ln.len())).filter(|&j| j > 0) {
+                let c = rtl_ta_caret_col(&mut e, "w", k, starts[k] + j);
+                assert_eq!(c, (l as f32 + adv.str(&ln[..j])).floor() as usize, "caret at line {k} byte {j}");
+            }
+        }
+        let plain = rtl_field_paint(&mut e, "w", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "w", starts[3] + 4, 3, false);
+        let right = (l + 200.0) as usize - 1;
+        let first = (l as f32 + adv.str("hel")) as usize;
+        let last = (l as f32 + adv.str("last")) as usize - 1;
+        for k in 0..4 {
+            let c = rtl_ta_diff_cols(&mut e, "w", k, &plain, &sel);
+            let (a, b) = (c[0], *c.last().unwrap());
+            if k == 0 { assert_eq!(a, first, "line 0 band starts at width(hel)"); } else { assert!(a <= l as usize + 2, "line {k} band from the left (the ring covers 2px): {a}"); }
+            if k == 3 { assert_eq!(b, last, "line 3 band ends at width(last)"); } else { assert!(b + 2 >= right, "line {k} band to the right edge: {b}"); }
+        }
     }
 }
