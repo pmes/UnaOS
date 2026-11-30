@@ -12554,6 +12554,141 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "td", "textDecoration"), "underline solid rgb(255, 0, 0)");
     }
 
+    // ---- AETHERCSSTEXTDECORATIONLINERESET (LEDGER SR1122): a declared text-decoration-line replaces the UA link underline; propagation kept (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): 20px serif black rows 20px apart, red decorations: `#xa` a div holding the
+    /// link `#xal` declaring `text-decoration: line-through red`; `#xs` the strike-only div twin; `#xu` a div holding a link
+    /// with only `text-decoration-color: red` (the UA underline); `#tu` the underline-only div twin; `#pp` an underlined div
+    /// holding the span `#ppl` declaring `text-decoration: line-through red`.
+    fn text_decoration_line_reset_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="xa"><a id="xal" href="#x" style="text-decoration: line-through red">Hgjx Hgjx</a></div>
+            <div id="xs" style="text-decoration: line-through red">Hgjx Hgjx</div>
+            <div id="xu"><a href="#x" style="text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="tu" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="pp" style="text-decoration: underline"><span id="ppl" style="text-decoration: line-through red">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): element `id`'s red rows, each measured from its own box top.
+    fn text_decoration_line_reset_rows(e: &mut crate::AetherEngine, id: &str) -> Vec<i64> {
+        let top = imgalt_rect(e, id).1.floor() as i64;
+        text_decoration_style_red(e, id).0.into_iter().map(|y| y as i64 - top).collect()
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): `<a style="text-decoration: line-through red">` paints the strike band of
+    /// its div twin and no row of the UA underline band, and reads textDecorationLine `line-through` (Chromium: the
+    /// declared set replaces the link's UA underline). Before SR1122 the link painted both bands and read `underline line-through`.
+    #[test]
+    fn text_decoration_line_reset_link_strike_only() {
+        let mut e = text_decoration_line_reset_engine();
+        let (link, strike, under) = (text_decoration_line_reset_rows(&mut e, "xa"), text_decoration_line_reset_rows(&mut e, "xs"), text_decoration_line_reset_rows(&mut e, "xu"));
+        assert!(!strike.is_empty() && !under.is_empty(), "both twins paint red: strike {strike:?} underline {under:?}");
+        assert!(strike.iter().all(|r| !under.contains(r)), "the twins' bands are distinct: {strike:?} vs {under:?}");
+        assert_eq!(link, strike, "the link paints the strike band only (armed: the UA underline band too)");
+        assert_eq!(font_shorthand_cs(&mut e, "xal", "textDecorationLine"), "line-through", "the link's own line set");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): css-text-decor-3 §2.1: a span declaring `line-through` inside an underlined
+    /// div still paints the div's underline through its text beside its own strike (the reset clears only the element's own
+    /// tag default, never the propagated line), and reads `line-through` (text-decoration-line is not inherited).
+    #[test]
+    fn text_decoration_line_reset_propagation_kept() {
+        let mut e = text_decoration_line_reset_engine();
+        let (both, under, strike) = (text_decoration_line_reset_rows(&mut e, "pp"), text_decoration_line_reset_rows(&mut e, "tu"), text_decoration_line_reset_rows(&mut e, "xs"));
+        assert!(!under.is_empty() && !strike.is_empty(), "the twins paint red: {under:?} {strike:?}");
+        assert!(under.iter().all(|r| both.contains(r)), "the parent's underline paints through the span: {both:?} vs {under:?}");
+        assert!(strike.iter().all(|r| both.contains(r)), "the span's own strike paints: {both:?} vs {strike:?}");
+        assert_eq!(font_shorthand_cs(&mut e, "ppl", "textDecorationLine"), "line-through");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONOVERLINE (LEDGER SR1128): text-decoration-line: overline stored, propagated, painted and read back (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): 20px serif black rows 20px apart, red decorations: `#ov` an overlined div,
+    /// `#ou` overline + underline, `#tu2` the underline twin, `#ts2` the strike twin, `#all` the three lines declared out of
+    /// order, `#po` an overlined div holding the undecorated span `#pos`, `#ao` a div holding the link `#aol` declaring
+    /// `text-decoration: overline red`.
+    fn overline_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="ov" style="text-decoration: overline red">Hgjx Hgjx</div>
+            <div id="ou" style="text-decoration: overline underline red">Hgjx Hgjx</div>
+            <div id="tu2" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="ts2" style="text-decoration: line-through red">Hgjx Hgjx</div>
+            <div id="all" style="text-decoration-line: line-through overline underline">Hgjx Hgjx</div>
+            <div id="po" style="text-decoration: overline red"><span id="pos">Hgjx Hgjx</span></div>
+            <div id="ao"><a id="aol" href="#x" style="text-decoration: overline red">Hgjx Hgjx</a></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the overline paints red rows above the strike band (at baseline − ascent,
+    /// the top of the glyphs) and none in the underline band (armed: before SR1128 `#ov` painted no red row).
+    #[test]
+    fn overline_paints_above() {
+        let mut e = overline_engine();
+        let (over, under, strike) = (text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"), text_decoration_line_reset_rows(&mut e, "ts2"));
+        assert!(!over.is_empty(), "armed: the overline paints red rows");
+        assert!(!under.is_empty() && !strike.is_empty(), "the twins paint: {under:?} {strike:?}");
+        let top = *strike.iter().min().unwrap();
+        assert!(over.iter().all(|r| *r < top), "the overline sits above the strike band: {over:?} vs {strike:?}");
+        assert!(over.iter().all(|r| !under.contains(r)), "no overline row in the underline band: {over:?} vs {under:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands.
+    #[test]
+    fn overline_underline_both() {
+        let mut e = overline_engine();
+        let (both, over, under) = (text_decoration_line_reset_rows(&mut e, "ou"), text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"));
+        assert!(!over.is_empty() && !under.is_empty(), "the twins paint: {over:?} {under:?}");
+        assert!(over.iter().all(|r| both.contains(r)), "the overline band: {both:?} vs {over:?}");
+        assert!(under.iter().all(|r| both.contains(r)), "the underline band: {both:?} vs {under:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): css-text-decor-3 §2.1: the div's overline paints through its undecorated
+    /// span (propagation, the line-through shape), and the span reads `none` (text-decoration-line is not inherited).
+    #[test]
+    fn overline_propagates_into_child() {
+        let mut e = overline_engine();
+        let (through, over) = (text_decoration_line_reset_rows(&mut e, "po"), text_decoration_line_reset_rows(&mut e, "ov"));
+        assert!(!over.is_empty(), "armed: the overline paints");
+        assert_eq!(through, over, "the parent's overline paints through the span");
+        assert_eq!(font_shorthand_cs(&mut e, "pos", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): textDecorationLine reads the overline in Chromium's order `underline overline
+    /// line-through` whatever the declared order (armed: before SR1128 `#ov` read `none`, `#ou` `underline`).
+    #[test]
+    fn overline_column_words() {
+        let mut e = overline_engine();
+        for (id, want) in [("ov", "overline"), ("ou", "underline overline"), ("all", "underline overline line-through")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationLine"), want, "#{id} textDecorationLine");
+        }
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `<a style="text-decoration: overline red">` paints its div twin's overline
+    /// rows and no UA underline (SR1122's whole-set write with the third flag), and reads `overline`.
+    #[test]
+    fn overline_link_no_underline() {
+        let mut e = overline_engine();
+        let (link, over) = (text_decoration_line_reset_rows(&mut e, "ao"), text_decoration_line_reset_rows(&mut e, "ov"));
+        assert!(!over.is_empty(), "armed: the overline paints");
+        assert_eq!(link, over, "the link paints the overline only");
+        assert_eq!(font_shorthand_cs(&mut e, "aol", "textDecorationLine"), "overline");
+    }
+
     // ---- AETHERCSSOMCSSSUPPORTS (LEDGER SR1170): CSS.supports and CSS.escape over the one @supports oracle (named tail block) ----
     fn css_supports_engine() -> crate::AetherEngine {
         let html = r#"<!doctype html><html><head><style>

@@ -2856,6 +2856,114 @@ fn text_decoration_color_alpha_cascade() {
     assert_eq!((r.paint.decoration_color, r.paint.deco_alpha), (Some(None), None), "the shorthand's reset clears both");
 }
 
+// ---- AETHERTEXTJUSTIFY (LEDGER SR1156): css-text-3 §7.4 text-justify (named tail block) ----
+
+/// AETHERTEXTJUSTIFY (SR1156): `text-justify: none` leaves every justified line at its natural width (170, one frag per
+/// chunk, at the start); armed: the plain justify twin ends flush at 200.
+#[test]
+fn text_justify_none() {
+    let n = justify_lines("text-align: justify; text-justify: none", fifteen());
+    assert_eq!(n.len(), 3, "three lines: {n:?}");
+    for l in &n {
+        assert!((right_edge(l) - 170.0).abs() <= 0.5 && left_edge(l) == 0.0, "none: natural width at the start: {l:?}");
+        assert_eq!(l.len(), 1, "none: no word pieces: {l:?}");
+    }
+    let j = justify_lines("text-align: justify", fifteen());
+    assert!((right_edge(&j[0]) - 200.0).abs() <= 0.5, "armed: plain justify stretches: {:?}", j[0]);
+}
+
+/// AETHERTEXTJUSTIFY (SR1156): under `auto` and `inter-word` the frag list (count and every x / right edge) is the cut's
+/// (SR1057's road, no text-justify declared), on the plain paragraph, the <br> paragraph and rtl.
+#[test]
+fn text_justify_inter_word_pin() {
+    let br = || vec![text("abcdef abcdef"), el("br", &[], vec![]), text(&["abcdef"; 10].join(" "))];
+    let cases: [(&str, &dyn Fn() -> Vec<Spec>); 3] = [("text-align: justify", &fifteen), ("text-align: justify", &br), ("direction: rtl; text-align: justify", &fifteen)];
+    for (base, kids) in cases {
+        let cut = justify_lines(base, kids());
+        for v in ["auto", "inter-word"] {
+            let got = justify_lines(&format!("{base}; text-justify: {v}"), kids());
+            assert_eq!(got, cut, "{v} under {base:?} is the cut's frag list");
+        }
+    }
+    let cut = justify_lines("text-align: justify", fifteen());
+    assert_eq!(cut[0].len(), 5, "the cut: one frag per word: {:?}", cut[0]);
+    assert_eq!(cut[0][0].0, 0.0);
+}
+
+/// AETHERTEXTJUSTIFY (SR1156): `inter-character` on a line of three words spreads the free space over every cluster
+/// gap: 35 clusters (the two spaces included), natural 175, free 25, so the first two letters sit 5 + 25/34 apart (frag
+/// x on whole pixels: within 0.5) and the line ends flush; armed: inter-word keeps one frag per word.
+#[test]
+fn text_justify_inter_character() {
+    let kids = || vec![text("abcdefghijk abcdefghijk abcdefghijk abcdef")];
+    let c = justify_lines("text-align: justify; text-justify: inter-character", kids());
+    assert_eq!(c.len(), 2, "two lines: {c:?}");
+    assert_eq!(c[0].len(), 35, "one frag per cluster: {:?}", c[0]);
+    let per = 25.0 / 34.0;
+    assert!((c[0][1].0 - c[0][0].0 - 5.0 - per).abs() <= 0.5, "the first gap grew by free / (clusters - 1): {:?}", &c[0][..2]);
+    assert!((right_edge(&c[0]) - 200.0).abs() <= 0.5 && c[0][0].0 == 0.0, "flush both sides: {:?}", c[0]);
+    let w = justify_lines("text-align: justify; text-justify: inter-word", kids());
+    assert_eq!(w[0].len(), 3, "armed: inter-word keeps one frag per word: {:?}", w[0]);
+}
+
+/// AETHERTEXTJUSTIFY (SR1156): the paragraph's last line stays unjustified (170 at the start) under none, inter-word and
+/// inter-character.
+#[test]
+fn text_justify_last_line() {
+    for v in ["none", "inter-word", "inter-character"] {
+        let l = justify_lines(&format!("text-align: justify; text-justify: {v}"), fifteen());
+        assert!((right_edge(&l[2]) - 170.0).abs() <= 0.5 && left_edge(&l[2]) == 0.0, "{v}: the last line is start: {:?}", l[2]);
+    }
+}
+
+/// AETHERTEXTJUSTIFY (SR1156): the legacy `distribute` lays out as `inter-character`.
+#[test]
+fn text_justify_distribute() {
+    let d = justify_lines("text-align: justify; text-justify: distribute", fifteen());
+    assert_eq!(d, justify_lines("text-align: justify; text-justify: inter-character", fifteen()));
+    assert_eq!(d[0].len(), 34, "per-cluster frags: {:?}", d[0]);
+}
+
+/// AETHERTEXTJUSTIFY (SR1156): a word holding a cursive-joining character (Arabic) stays one unit under inter-character
+/// (css-text-3 §7.4): one frag per word, the free space over the word gaps, flush; armed: the Latin twin splits.
+#[test]
+fn text_justify_cursive_unit() {
+    let c = justify_lines("text-align: justify; text-justify: inter-character", vec![text(&["\u{0627}\u{0628}\u{062A}\u{062B}\u{062C}\u{062D}"; 15].join(" "))]);
+    assert_eq!(c[0].len(), 5, "one frag per cursive word: {:?}", c[0]);
+    assert!((right_edge(&c[0]) - 200.0).abs() <= 0.5, "still flush: {:?}", c[0]);
+    let l = justify_lines("text-align: justify; text-justify: inter-character", fifteen());
+    assert_eq!(l[0].len(), 34, "armed: the Latin twin splits per cluster: {:?}", l[0]);
+}
+
+/// AETHERTEXTJUSTIFY (SR1156): text-justify inherits from the parent div; an invalid child value keeps the parent's; an
+/// explicit child `auto` overrides it.
+#[test]
+fn text_justify_inherits() {
+    let n = align_last_lines("text-justify: none", "text-align: justify", fifteen());
+    assert!((right_edge(&n[0]) - 170.0).abs() <= 0.5, "the inherited none: {:?}", n[0]);
+    let b = align_last_lines("text-justify: none", "text-align: justify; text-justify: bogus", fifteen());
+    assert!((right_edge(&b[0]) - 170.0).abs() <= 0.5, "an invalid value keeps the parent's: {:?}", b[0]);
+    let a = align_last_lines("text-justify: none", "text-align: justify; text-justify: auto", fifteen());
+    assert!((right_edge(&a[0]) - 200.0).abs() <= 0.5, "an own auto wins: {:?}", a[0]);
+}
+
+/// AETHERTEXTJUSTIFY (SR1156): the parse codes, the wide keywords dropped, merge_paint carries the field, and the arm's
+/// name is in ALL_LONGHANDS.
+#[test]
+fn text_justify_codes() {
+    let code = |v: &str| styled(&[("text-justify", v)]).paint.text_justify;
+    assert_eq!(code("auto"), Some(0));
+    assert_eq!(code("initial"), Some(0));
+    assert_eq!(code("none"), Some(1));
+    assert_eq!(code("inter-word"), Some(2));
+    assert_eq!(code("inter-character"), Some(3));
+    assert_eq!(code("Distribute"), Some(3));
+    assert_eq!(code("inherit"), None);
+    assert_eq!(code("bogus"), None);
+    assert_eq!(cascade(&[&[("text-justify", "none")], &[("color", "red")]]).paint.text_justify, Some(1), "merge_paint keeps it");
+    assert!(ALL_LONGHANDS.contains(&"text-justify"), "the arm is listed for all:");
+}
+
 // ---- AETHERCSSOMBORDERSIDESTYLECOLUMNS (LEDGER SR1103): border_style_word is the exact inverse of border_style_code (named tail block) ----
 
 /// AETHERCSSOMBORDERSIDESTYLECOLUMNS (SR1103): every paint code round-trips through its keyword, and the 3D styles
@@ -2889,4 +2997,110 @@ fn outline_style_word_round_trip() {
     assert_eq!(outline_style_code("hidden").map(outline_style_word), Some("none"));
     assert_eq!(outline_style_word(layout_core::paint::OUTLINE_AUTO), "auto");
     assert_eq!(outline_style_word(6), "none", "out of range");
+}
+
+// ---- AETHERCSSTEXTDECORATIONLINERESET (LEDGER SR1122): a declared text-decoration-line set replaces the earlier one (named tail block) ----
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): the (underline, line_through) pair a cascade of rules leaves.
+fn deco_lines(rules: &[&[(&str, &str)]]) -> (Option<bool>, Option<bool>) {
+    let s = cascade(rules);
+    (s.paint.underline, s.paint.line_through)
+}
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): a later rule's `line-through` replaces an earlier `underline` whole
+/// (css-text-decor-3 §2.1: one value; Chromium paints only the strike). Before SR1122: (Some(true), Some(true)).
+#[test]
+fn text_decoration_line_reset_later_rule_replaces() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        assert_eq!(deco_lines(&[&[(p, "underline")], &[(p, "line-through")]]), (Some(false), Some(true)), "{p}: underline then line-through");
+        assert_eq!(deco_lines(&[&[(p, "line-through")], &[(p, "underline")]]), (Some(true), Some(false)), "{p}: line-through then underline");
+    }
+    assert_eq!(deco_lines(&[&[("text-decoration", "underline")], &[("text-decoration-line", "line-through")]]), (Some(false), Some(true)), "shorthand then longhand");
+}
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): `none` writes both false (kept).
+#[test]
+fn text_decoration_line_reset_none() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        assert_eq!(deco_lines(&[&[(p, "underline line-through")], &[(p, "none")]]), (Some(false), Some(false)), "{p}: none");
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): both words write both true, in either order.
+#[test]
+fn text_decoration_line_reset_both() {
+    for v in ["underline line-through", "line-through underline"] {
+        assert_eq!(deco_lines(&[&[("text-decoration-line", v)]]), (Some(true), Some(true)), "longhand {v}");
+        assert_eq!(deco_lines(&[&[("text-decoration", v)]]), (Some(true), Some(true)), "shorthand {v}");
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): css-text-decor-3 §2.4: the shorthand's omitted line is `none` (Chromium:
+/// `text-decoration: red` reads textDecorationLine `none`). Before SR1122 the flags were not written: (None, None).
+#[test]
+fn text_decoration_line_reset_shorthand_omitted_line() {
+    for v in ["red", "wavy", "wavy red 2px"] {
+        assert_eq!(deco_lines(&[&[("text-decoration", v)]]), (Some(false), Some(false)), "text-decoration: {v}");
+        assert_eq!(deco_lines(&[&[("text-decoration", "underline")], &[("text-decoration", v)]]), (Some(false), Some(false)), "{v} after underline");
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): the CSS-wide keywords write neither flag (no inherit bit for these two
+/// properties: AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed), so an earlier rule stands as before.
+#[test]
+fn text_decoration_line_reset_css_wide_untouched() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        for kw in ["inherit", "initial", "unset", "revert"] {
+            assert_eq!(deco_lines(&[&[(p, kw)]]), (None, None), "{p}: {kw}");
+            assert_eq!(deco_lines(&[&[(p, "underline")], &[(p, kw)]]), (Some(true), Some(false)), "{p}: {kw} after underline");
+        }
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINERESET (SR1122): an invalid longhand (a non-line word, a repeated word, `none` beside a line)
+/// is dropped: no flag written, an earlier rule stands.
+#[test]
+fn text_decoration_line_reset_longhand_invalid_dropped() {
+    for v in ["red", "underline underline", "none underline", "wavy"] {
+        assert_eq!(deco_lines(&[&[("text-decoration-line", v)]]), (None, None), "text-decoration-line: {v}");
+        assert_eq!(deco_lines(&[&[("text-decoration-line", "line-through")], &[("text-decoration-line", v)]]), (Some(false), Some(true)), "{v} after line-through");
+    }
+}
+
+// ---- AETHERCSSTEXTDECORATIONOVERLINE (LEDGER SR1128): the line set's third flag, overline, stored and cascaded (named tail block) ----
+
+/// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the (underline, line_through, overline) triple a cascade of rules leaves.
+fn deco_lines3(rules: &[&[(&str, &str)]]) -> (Option<bool>, Option<bool>, Option<bool>) {
+    let s = cascade(rules);
+    (s.paint.underline, s.paint.line_through, s.paint.overline)
+}
+
+/// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `text-decoration-line: overline` stores the third flag (armed: before SR1128
+/// the word was accepted and dropped, overline None).
+#[test]
+fn text_decoration_overline_longhand() {
+    let t = (Some(false), Some(false), Some(true));
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "overline")]]), t, "the longhand");
+    assert_eq!(deco_lines3(&[&[("text-decoration", "overline")]]), t, "the shorthand");
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline")], &[("text-decoration-line", "overline")]]), t, "a later set replaces, across rules");
+}
+
+/// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): all three lines in any order, longhand and shorthand.
+#[test]
+fn text_decoration_overline_all_three() {
+    let all = (Some(true), Some(true), Some(true));
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline overline line-through")]]), all);
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "line-through overline underline")]]), all);
+    assert_eq!(deco_lines3(&[&[("text-decoration", "overline underline line-through red")]]), all);
+}
+
+/// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `none` and a shorthand without a line clear the overline with the pair (SR1122's
+/// whole-set rule); an invalid longhand is dropped and the earlier overline stands.
+#[test]
+fn text_decoration_overline_none_resets() {
+    let none = (Some(false), Some(false), Some(false));
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "overline")], &[("text-decoration-line", "none")]]), none);
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "overline")], &[("text-decoration", "red")]]), none);
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "overline")], &[("text-decoration-line", "overline overline")]]), (Some(false), Some(false), Some(true)));
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "none overline")]]), (None, None, None));
 }
