@@ -169,7 +169,7 @@ fn collect<H: Host>(tree: &LayoutTree<H>, id: NodeId, out: &mut Vec<Item>) {
             continue;
         }
         if let Some(f) = tree.paint_map.get(&k).and_then(|p| p.float).filter(|&f| f != 0) {
-            out.push(Item::Float(k, f));
+            out.push(Item::Float(k, crate::css::float_side(f, crate::tree::is_rtl(tree, id))));
             continue;
         }
         if tag(tree, k).as_deref() == Some("br") {
@@ -357,7 +357,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     let mut has_content = false;
     let mut forced = false;
     // css-text-3 §6.1: start/end resolve against the paragraph direction → 0 left, 1 center, 2 right.
-    let align = align_code(root_run.text_align, root_run.mode.rtl); let last_align = last_line_align(align, root_run.text_align_last, root_run.mode.rtl); // AETHERTEXTALIGNLAST (SR1062): the map moved to align_code; the last / forced-break line's code
+    let mut align = align_code(root_run.text_align, root_run.mode.rtl); let mut last_align = last_line_align(align, root_run.text_align_last, root_run.mode.rtl); let plaintext = tree.node_map.get(&root).is_some_and(|n| crate::unicode_bidi_tag(&tag(tree, root).unwrap_or_default(), tree.paint_map.get(&root).and_then(|p| p.unicode_bidi), n) == 5); if plaintext { (align, last_align) = plaintext_align(tree, ctx, &root_run, &items, 0, 0); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): a plaintext root's first paragraph; AETHERTEXTALIGNLAST (SR1062): the map moved to align_code; the last / forced-break line's code
 
     let edges = |floats: &[Float], y: f32| -> (f32, f32) {
         let mut l = 0.0f32;
@@ -707,7 +707,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                         finish_line(
                             tree, ctx, root, root_m, &default_run, &shift, &mut pieces, &line_open, &stack, cur_x,
                             has_content, forced || nl_end[i - 1], left, right, if nl_end[i - 1] { last_align } else { align }, &mut y, &mut out, // AETHERTEXTALIGNLASTPRE (SR1161): a newline line is a <br> line
-                        );
+                        ); if plaintext && nl_end[i - 1] { (align, last_align) = plaintext_align(tree, ctx, &root_run, &items, idx, nl_end[..i].iter().filter(|&&m| m).count()); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): the next paragraph's direction
                         for (f, side) in pending_floats.drain(..) {
                             place_float(&mut floats, &mut out, f, side, y);
                         }
@@ -773,7 +773,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                 finish_line(
                     tree, ctx, root, root_m, &default_run, &shift, &mut pieces, &line_open, &stack, cur_x,
                     true, true, left, right, last_align, &mut y, &mut out,
-                );
+                ); if plaintext { (align, last_align) = plaintext_align(tree, ctx, &root_run, &items, idx + 1, 0); } // AETHERBIDIPLAINTEXTPERLINE (SR1183): the paragraph after a <br>
                 for (f, side) in pending_floats.drain(..) {
                     place_float(&mut floats, &mut out, f, side, y);
                 }
@@ -1383,4 +1383,51 @@ mod break_marked_kat {
         assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), vec!["aa bb", "cc dd ee ff ", "gg hh"]);
         assert_eq!(m, vec![true, false, false], "only the newline line is marked; the wrapped one is not");
     }
+}
+
+// ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): css-writing-modes-3 §2.4.1 / UAX #9 P1-P3 under `unicode-bidi: plaintext`: the
+/// paragraph that starts at `items[from]` (in a text item, after its first `skip_nl` newlines) takes its own direction
+/// from its first character of Bidi_Class L (ltr) or R / AL (rtl) (font_core's UCD table), scanning the IFC's own items
+/// up to the paragraph's end: a preserved newline ([`crate::lines::forced_breaks`], SR1161's paragraph split) or a
+/// `<br>`. Inline boxes the UA tag road makes isolates ([`crate::unicode_bidi_tag`] 2 / 4 / 5 with no author value) are
+/// skipped as SR1160's `first_strong_rtl` skips them; atomics and floats are neutral. No strong character: the block's
+/// own resolution (`root_run.mode.rtl`, SR1160; AETHER-BIDI-PLAINTEXT-NEUTRAL-PARA owed). Returns the line finish's
+/// (`text-align`, last / forced line) codes for that direction. ALIGNMENT only: a frag carries no direction, so the
+/// paragraph's lines are still shaped with the block's base direction (AETHER-BIDI-PLAINTEXT-PER-LINE-SHAPE owed).
+fn plaintext_align<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F>, root_run: &TextRun, items: &[Item], from: usize, skip_nl: usize) -> (u8, u8) {
+    use font_core::bidi::BidiClass;
+    let mut found = None;
+    let mut iso = 0usize;
+    'scan: for (k, it) in items.iter().enumerate().skip(from) {
+        match it {
+            Item::Break => break,
+            Item::Open(id) if iso > 0 || tree.node_map.get(id).is_some_and(|n| matches!(crate::unicode_bidi_tag(&tag(tree, *id).unwrap_or_default(), None, n), 2 | 4 | 5)) => iso += 1,
+            Item::Close(_) if iso > 0 => iso -= 1,
+            Item::Text(id) => {
+                let Some(run) = ctx.text.get(id) else { continue };
+                let nl = crate::lines::forced_breaks(&mode_of(run));
+                let text = if k == from { run.text.splitn(skip_nl + 1, '\n').nth(skip_nl).unwrap_or("") } else { run.text.as_str() };
+                for ch in text.chars() {
+                    if nl && ch == '\n' {
+                        break 'scan;
+                    }
+                    if iso > 0 {
+                        continue;
+                    }
+                    match font_core::bidi::bidi_class(ch) {
+                        BidiClass::L => found = Some(false),
+                        BidiClass::R | BidiClass::AL => found = Some(true),
+                        _ => continue,
+                    }
+                    break 'scan;
+                }
+            }
+            _ => {}
+        }
+    }
+    let rtl = found.unwrap_or(root_run.mode.rtl);
+    let align = align_code(root_run.text_align, rtl);
+    (align, last_line_align(align, root_run.text_align_last, rtl))
 }
