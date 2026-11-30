@@ -1920,7 +1920,7 @@ impl AetherEngine {
         self.find_hits.clear();
         
         // The previous document's media stop; this one's register below.
-        media::reset("Aether Browser");
+        media::reset("Aether Browser"); css::anim::reset(); // AETHERLIVELOOPAUDIT (SR1216): the old document's animations end BEFORE the new one's scripts and first cascade, so its stylesheet animations, load-time el.animate() and before-change styles survive
         // Nothing of the new document is hovered until the pointer moves over it (SR67).
         self.hover_path.clear();
         crate::dom::El::clear_hover_chain();
@@ -2005,7 +2005,6 @@ impl AetherEngine {
         self.scroll_x = 0.0;
         self.scroll_y = 0.0;
         layout::forget_scroll(self.document.as_ref()); // AETHERSTYLE3 (SR103): a new document's boxes start unscrolled
-        css::anim::reset(); // AETHERSTYLE3 (SR103): and nothing of the old one keeps animating
         self.lazy_images_pass(); // AETHERMEDIA (SR107): lazy images already near the first viewport
         self.needs_repaint = true;
         self.damage_rects.push((0, 0, self.width, self.height));
