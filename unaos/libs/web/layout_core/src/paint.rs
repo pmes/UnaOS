@@ -84,7 +84,7 @@ pub struct PaintStyle<H: Host> {
     /// border-radius per corner [top-left, top-right, bottom-right,
     /// bottom-left]: px when >= 0, a fraction of the box width when < 0
     /// (-0.5 = 50%).
-    pub radius: Option<[f32; 4]>,
+    pub radius: Option<[f32; 4]>, /** AETHERBORDERRADIUSELLIPTICALPAINT (SR1195): vertical radii, same encoding (a % is of the box height); None = equal to `radius`, px only (css-backgrounds-3 §5.1). */ pub radius_v: Option<[f32; 4]>,
     /// white-space (css-text-3 §3): 0 normal, 1 nowrap, 2 pre, 3 pre-wrap,
     /// 4 pre-line, 5 break-spaces. Inherited.
     pub white_space: Option<u8>,
@@ -324,7 +324,7 @@ impl<H: Host> Default for PaintStyle<H> {
             object_position: None,
             flex_container: None,
             border_style: None,
-            radius: None,
+            radius: None, radius_v: None,
             white_space: None, ws_collapse: None, ws_wrap: None,
             word_break: None,
             overflow_wrap: None,

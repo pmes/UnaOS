@@ -2726,7 +2726,7 @@ fn frame_walk(
                     if fancy && mask.is_none() && background.is_some() {
                         let mut blend_a = |x: u32, y: u32, c: (u8, u8, u8), a: f32| blend_at(x, y, c, a * bga);
                         boxpaint::paint(
-                            box_sx, box_sy, bw, bh, spec.radius.unwrap_or([0.0; 4]),
+                            box_sx, box_sy, bw, bh, (spec.radius.unwrap_or([0.0; 4]), spec.radius_v),
                             [None; 4], background, width, height, &mut blend_a,
                         );
                     } else if let Some(bg) = background {
@@ -3240,7 +3240,7 @@ fn frame_walk(
                             }
                         };
                         boxpaint::paint(
-                            box_sx, box_sy, bw, bh, spec.radius.unwrap_or([0.0; 4]),
+                            box_sx, box_sy, bw, bh, (spec.radius.unwrap_or([0.0; 4]), spec.radius_v),
                             bs, None, width, height, &mut blend_at, // SR1151: each side's alpha is in boxpaint's coverage (alpha 0: its diagonal half, unpainted)
                         );
                     } else if let Some(sides) = border {

@@ -13256,3 +13256,78 @@ b</div>
         assert_eq!(nested_pixels_panel_off(&b), 0.0, "a second engine's new document starts unscrolled (armed: 60)");
     }
 }
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): elliptical corners paint (named tail block) ----
+#[cfg(test)]
+mod border_radius_elliptical_paint_tests {
+    const RED: (u8, u8, u8) = (255, 0, 0);
+    const WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// Renders one `<div style=..>` at the page origin into a w x h surface; the pixel reader returns (r, g, b).
+    fn paint(style: &str, w: u32, h: u32) -> Vec<u8> {
+        let html = format!(r#"<html><body><div style="{style}"></div></body></html>"#);
+        let mut tree = crate::layout::compute_layout(&crate::dom::parse_html(&html));
+        crate::css::apply_css(&mut tree, "body{margin:0}");
+        let mut surface = vec![0u8; (w * h * 4) as usize];
+        crate::render::render_frame(&tree, &mut surface, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+        surface
+    }
+
+    fn px(s: &[u8], w: u32, x: u32, y: u32) -> (u8, u8, u8) {
+        let i = ((y * w + x) * 4) as usize;
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    /// css-backgrounds-3 §5.1: `50%` on a 120x80 box is a 60x40 ellipse per corner (h of the width, v of the height). Before,
+    /// the % resolved against min(w, h) — a 40px circle, which paints (30,3): that pixel is the armed one.
+    #[test]
+    fn border_radius_elliptical_paint_percent_ellipse() {
+        let (w, h) = (200, 120);
+        let s = paint("width:120px;height:80px;background:#ff0000;border-radius:50%", w, h);
+        for (x, y) in [(1, 40), (118, 40), (60, 1), (60, 78), (60, 40)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}): an edge midpoint or the centre lies inside the ellipse");
+        }
+        for (x, y) in [(30, 3), (89, 3), (30, 76), (89, 76)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}): outside the 60x40 ellipse (inside a 40px circle)");
+        }
+        for (x, y) in [(0, 0), (119, 0), (0, 79), (119, 79)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "corner ({x},{y})");
+        }
+    }
+
+    /// `50px / 10px` on 200x100: the corner is 50 wide and 10 tall — (20,5) inside it, (2,2) outside, symmetric.
+    #[test]
+    fn border_radius_elliptical_paint_slash_corner() {
+        let (w, h) = (220, 120);
+        let s = paint("width:200px;height:100px;background:#ff0000;border-radius:50px / 10px", w, h);
+        for (x, y) in [(20, 5), (179, 5), (20, 94), (179, 94), (100, 50), (100, 1)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}) inside the 50x10 corner ellipse");
+        }
+        for (x, y) in [(2, 2), (197, 2), (2, 97), (197, 97)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}) outside it");
+        }
+    }
+
+    /// §5.5: `100px / 20px` on 120x80 overflows the top side (200 > 120): f = 0.6 scales BOTH axes to 60 x 12, so (0,14)
+    /// is on the straight left edge (an unscaled 60x20 corner leaves it outside, white).
+    #[test]
+    fn border_radius_elliptical_paint_overlap_scale() {
+        let (w, h) = (200, 120);
+        let s = paint("width:120px;height:80px;background:#ff0000;border-radius:100px / 20px", w, h);
+        for (x, y) in [(0, 14), (119, 14), (0, 65), (119, 65)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}) below the 12px-tall scaled corner");
+        }
+        assert_eq!(px(&s, w, 0, 0), WHITE);
+    }
+
+    /// A circular radius written as `10px / 10px` is the old circular road: the surface equals `10px`'s byte for byte.
+    #[test]
+    fn border_radius_elliptical_paint_circular_identical() {
+        let (w, h) = (140, 90);
+        let base = "width:100px;height:60px;background:#ff0000;border:3px solid #0000ff;border-radius:";
+        let a = paint(&format!("{base}10px"), w, h);
+        let b = paint(&format!("{base}10px / 10px"), w, h);
+        assert_eq!(px(&a, w, 0, 0), WHITE, "the corner is rounded");
+        assert!(a == b, "10px and 10px / 10px paint identically");
+    }
+}
