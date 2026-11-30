@@ -766,13 +766,11 @@ fn flag_lines(tl: &Timeline, word: &str, pick: fn(&crate::Track) -> bool) -> Str
 }
 
 /// STRIATRACKMUTESOLO / STRIATRACKGAIN (SR864, lifted here so both header writers share it): track `ti`'s event channel
-/// word (`V`, `V2`, `A`, `A2` ...) when the EDL carries the track (a track of its kind at or after it holds a clip: the
-/// reader makes tracks up to the highest channel an event names); `None` for a track the reader would not re-create.
+/// word (`V`, `V2`, `A`, `A2` ...); `None` only for no such track. Every track is carried: the reader makes tracks up to
+/// the highest channel an event names, and SR856's `* UNA TRACKS` floor re-creates an empty trailing one, so its flags
+/// and gain are written too and a round trip loses nothing (STRIAREPAIRTIMELINE, seat ruling).
 fn carried_ch(tl: &Timeline, ti: usize) -> Option<String> {
     let t = tl.tracks.get(ti)?;
-    if !tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty()) {
-        return None;
-    }
     let num = tl.track_number(ti).unwrap_or(1);
     let k = if t.kind == Kind::Video { "V" } else { "A" };
     Some(if num == 1 { String::from(k) } else { format!("{k}{num}") })
@@ -834,7 +832,8 @@ mod striatrackmutesolo_tests {
         assert_eq!(plain.replace("\n\n001", "\n* UNA MUTE A2\n* UNA SOLO V\n\n001"), text, "only the two lines differ");
     }
 
-    /// M3: each refusal names its line; an empty trailing track's flag is not written (the reader would not make it).
+    /// M3: each refusal names its line; an empty trailing track's flag is written after SR856's `* UNA TRACKS` line and
+    /// survives the round trip.
     #[test]
     fn striatrackmutesolo_edl_refusals() {
         let text = write(&tl(), "T").unwrap();
@@ -849,7 +848,15 @@ mod striatrackmutesolo_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_flags(t, true, false).unwrap();
-        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        let text_e = write(&empty, "T").unwrap();
+        assert_eq!(text_e, text.replace("\n\n001", "\n* UNA TRACKS 2 3\n* UNA MUTE A3\n\n001"), "the TRACKS line and the empty track's MUTE");
+        let back = parse(&text_e, 25).unwrap();
+        assert_eq!((back.tracks.len(), back.tracks[t].muted, back.tracks[t].solo, back.tracks[t].clips.len()), (5, true, false, 0), "the empty trailing track's mute survives");
+        assert_eq!(back, empty, "a round trip loses nothing");
+        let mut soloed = tl();
+        let t = soloed.add_track(Kind::Audio);
+        soloed = soloed.set_track_flags(t, false, true).unwrap();
+        assert_eq!(parse(&write(&soloed, "T").unwrap(), 25), Ok(soloed), "the empty trailing track's solo survives");
     }
 }
 
@@ -1253,7 +1260,8 @@ mod striatrackgain_tests {
         assert_eq!(plain.replace("\n\n001", "\n* UNA TGAIN A2 -602\n\n001"), write(&only, "T").unwrap(), "only the one line differs");
     }
 
-    /// M3: each refusal names its line; an empty trailing track's gain is not written (the reader would not make it).
+    /// M3: each refusal names its line; an empty trailing track's gain is written after SR856's `* UNA TRACKS` line and
+    /// survives the round trip.
     #[test]
     fn striatrackgain_edl_refusals() {
         let text = write(&tl(), "T").unwrap();
@@ -1271,7 +1279,11 @@ mod striatrackgain_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_gain(t, -600).unwrap();
-        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        let text_e = write(&empty, "T").unwrap();
+        assert_eq!(text_e, text.replace("\n\n001", "\n* UNA TRACKS 1 3\n* UNA TGAIN A3 -600\n\n001"), "the TRACKS line and the empty track's TGAIN");
+        let back = parse(&text_e, 25).unwrap();
+        assert_eq!((back.tracks.len(), back.tracks[t].gain_cdb, back.tracks[t].clips.len()), (4, -600, 0), "the empty trailing track's gain survives");
+        assert_eq!(back, empty, "a round trip loses nothing");
     }
 }
 
