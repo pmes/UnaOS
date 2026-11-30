@@ -1926,3 +1926,12 @@ exec-rmbp-aethercssomboundingstickynested|414b466a5|cut145h
 exec-rmbp-aetheroutlinestickyheld|414b466a5|cut145h
 exec-rmbp-aethercssomscrollintoviewnested|414b466a5|cut145h
 exec-rmbp-aetherdirpseudoauto|414b466a5|cut145h
+exec-rmbp-aetherwindowscrollapply|b590aed29|cut146h
+exec-rmbp-aethercssomtextjustifycolumn|b590aed29|cut146h
+exec-rmbp-aethercssomgapcolumns|b590aed29|cut146h
+exec-rmbp-aethercssommarginautoresolved|b590aed29|cut146h
+exec-rmbp-aethercsstextdecorationlinecsswide|b590aed29|cut146h
+exec-rmbp-aetherbidiplaintextperline|b590aed29|cut146h
+exec-rmbp-aethercenterautowidthautomargin|c2270150d|cut147h
+exec-rmbp-aethertextalignall|c2270150d|cut147h
+exec-rmbp-aethercssomborderradiusslash|c2270150d|cut147h
