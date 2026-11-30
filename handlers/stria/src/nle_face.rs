@@ -7062,7 +7062,7 @@ impl Face {
                 }
                 Some(true)
             }
-            SMessage::BrowserKey(k) if matches!(k.as_str(), "Return" | "KP_Enter") || (k.chars().count() > 1 && k.contains('+')) => { // seat ruling: SR941 (later) owns the keys while the help shows: Enter and a chord dismiss it, unapplied (Escape and `?` through Face::key, as before)
+            SMessage::BrowserKey(k) if matches!(k.as_str(), "Return" | "KP_Enter") || (k.split('+').any(|m| matches!(m, "Ctrl" | "Alt" | "Meta" | "Super")) && !k.rsplit('+').next().is_some_and(|last| ["Shift_", "Control_", "Alt_", "Meta_", "Super_"].iter().any(|p| last.starts_with(p)))) => { // a chord: Ctrl / Alt / Meta / Super with a non-modifier key (Shift alone types a printable; a bare modifier is no key: SR744's pins) // seat ruling: SR941 (later) owns the keys while the help shows: Enter and a chord dismiss it, unapplied (Escape and `?` through Face::key, as before)
                 self.help = false;
                 Some(true)
             }
