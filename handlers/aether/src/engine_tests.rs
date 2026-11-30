@@ -14414,6 +14414,112 @@ hello!</pre>
         assert_eq!(scroll_into_view_sticky_go(&mut big, "t", "{block: 'center'}"), 700.0, "an oversized padding clamps the view length at 0");
     }
 
+    // ---- AETHERCSSOMSCROLLINTOVIEWNESTED (LEDGER SR1175): scrollIntoView runs inner to outer, each step seeing the previous one's landing (named tail block) ----
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): 400x300, a 1000px spacer, then `inner` (a page fragment holding the panel),
+    /// `#q` 50px and a 2000px spacer. The panel `#p` is 200px tall, `overflow: auto` (+ `panel` declarations), holding 40
+    /// rows `#r0`..`#r39` of 50px; with `snap_every` > 0 every such row carries `scroll-snap-align: start`.
+    fn scroll_into_view_nested_engine(wrap: (&str, &str), panel: &str, snap_every: usize) -> crate::AetherEngine {
+        let rows: String = (0..40)
+            .map(|i| {
+                let snap = if snap_every > 0 && i % snap_every == 0 { ";scroll-snap-align:start" } else { "" };
+                format!(r#"<div id="r{i}" style="height:50px{snap}"></div>"#)
+            })
+            .collect();
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0">
+            <div style="height:1000px"></div>
+            {}<div id="p" style="height:200px;overflow:auto;{panel}">{rows}</div>{}
+            <div id="q" style="height:50px"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#,
+            wrap.0, wrap.1
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): runs `el.scrollIntoView(arg)` on `#id` and returns the scrollY it wrote; then
+    /// hands that page offset to the engine (a script's page scroll is a JS mirror the next tick overwrites with the
+    /// engine's `scroll_y`: AETHER-WINDOW-SCROLL-APPLY, owed) and ticks once, so the queued panel scrolls land.
+    fn scroll_into_view_nested_go(e: &mut crate::AetherEngine, id: &str, arg: &str) -> f64 {
+        let sy = js_num(e, &format!("document.getElementById('{id}').scrollIntoView({arg}); scrollY"));
+        e.scroll_y = sy;
+        e.tick();
+        sy
+    }
+
+    fn scroll_into_view_nested_top(e: &mut crate::AetherEngine, id: &str) -> f64 {
+        js_num(e, &format!("document.getElementById('{id}').scrollTop"))
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `#r30` (content y 1500 in `#p` at page y 1000): the panel lands at 1500
+    /// and the page at 1000, `#r30` at the viewport's top (armed: scrollY 2500 before SR1175, the row's place before the
+    /// panel moved).
+    #[test]
+    fn scroll_into_view_nested_block_start() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", ""), 1000.0, "page step after the panel's landing (armed: 2500 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1500.0, "the panel at the row's block start");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 0.0, "#r30 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `{block: 'end'}`: the panel lands at 1550 - 200 = 1350 and the page puts the
+    /// row's bottom (page 1200 after the panel) at the viewport's bottom: 900 (armed: 2250 before SR1175).
+    #[test]
+    fn scroll_into_view_nested_block_end() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", "{block: 'end'}"), 900.0, "block end (armed: 2250 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1350.0, "the panel at the row's block end");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 250.0, "#r30's bottom at the viewport's bottom");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): the last row asks the panel for 1950 but its range ends at 1800: the page
+    /// step takes the CLAMPED delta, 1150 (armed: 2950 before SR1175; 1000 with the unclamped delta).
+    #[test]
+    fn scroll_into_view_nested_last_row_clamped() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r39", ""), 1150.0, "the clamped panel delta (armed: 2950 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1800.0, "the panel at the end of its range");
+        assert_eq!(imgalt_rect(&mut e, "r39").1, 0.0, "#r39 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): a `scroll-snap-type: y mandatory` panel with snap areas on every 4th row:
+    /// `#r31` asks for 1550, the panel snaps to 1600 (`scroll_target`, the call `scroll_frame` lands it with) and the page
+    /// step takes the SNAPPED delta: 950 (1000 with the unsnapped delta; armed: 2550 before SR1175).
+    #[test]
+    fn scroll_into_view_nested_snapped_delta() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "scroll-snap-type: y mandatory", 4);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r31", ""), 950.0, "the snapped panel delta (armed: 2550 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1600.0, "the panel on the nearest snap position");
+        assert_eq!(imgalt_rect(&mut e, "r31").1, 0.0, "#r31 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `#p` inside a 300px panel `#o` (1000px above it, 1000px below): inner lands
+    /// 1500, the outer sees the row after that landing and lands 1000 (armed: asked 2500, clamped to 1900), the page 1000
+    /// (armed: 3500 before SR1175); the row at the viewport's top.
+    #[test]
+    fn scroll_into_view_nested_panel_in_panel() {
+        let mut e = scroll_into_view_nested_engine((r#"<div id="o" style="height:300px;overflow:auto"><div style="height:1000px"></div>"#, r#"<div style="height:1000px"></div></div>"#), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", ""), 1000.0, "the deltas accumulate outward (armed: 3500 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1500.0, "the inner panel");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "o"), 1000.0, "the outer panel after the inner landing (armed: 1900 before SR1175)");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 0.0, "#r30 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): a target inside no panel (`#q`, page y 1200) is unchanged (pin), and leaves
+    /// the panel unscrolled.
+    #[test]
+    fn scroll_into_view_nested_outside_panel_unchanged() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "q", ""), 1200.0, "#q at its place");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 0.0, "the panel untouched");
+        assert_eq!(imgalt_rect(&mut e, "q").1, 0.0, "#q at the viewport's top");
+    }
+
     // ---- AETHERRTLTEXTAREAALIGN (LEDGER SR1206): an rtl textarea's rows take SR1202's field mapping at each row's own run start (named tail block) ----
 
     /// AETHERRTLTEXTAREAALIGN (SR1206): 200px textareas (no padding / border, so the content box is the border box) 12px
@@ -14584,6 +14690,401 @@ hello!</pre>
                 assert_eq!(back, b, "round trip at {b}");
             }
         }
+    }
+
+    // ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script page scroll is requested and applied by the frame through the wheel road (named tail block) ----
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): a 400x300 viewport over a 3000px page (scroll range 0..2700): a red sticky
+    /// header (top: 0) in flow at 100..119, a blue marker at 700..719; a scroll listener counts into `n`.
+    fn window_scroll_apply_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div style="height:100px"></div>
+            <div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div>
+            <div style="height:580px"></div>
+            <div id="m" style="height:20px;background-color:rgb(0, 0, 255)"></div>
+            <div style="height:2280px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        window_scroll_apply_eval(&mut e, "window.n = 0; addEventListener('scroll', function () { n++; }); ''");
+        e
+    }
+
+    fn window_scroll_apply_eval(e: &mut crate::AetherEngine, expr: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(expr).unwrap()
+    }
+
+    /// One frame: the tick applies the request, the render paints it.
+    fn window_scroll_apply_frame(e: &mut crate::AetherEngine) {
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scrollTo(0, 500)` reads back 500 in the same task (pin: the mirror served it
+    /// before), and the next frame scrolls the page there: the marker paints at rows 200..219 (armed: before SR1177 the
+    /// tick overwrote the mirror with 0 and the marker stayed off-screen at 700).
+    #[test]
+    fn window_scroll_apply_scroll_to() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 500); String(scrollY)"), "500", "the same task reads the request");
+        assert_eq!(e.scroll_y, 0.0, "nothing applies before the frame");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0, "armed: the frame applied the script scroll");
+        assert_eq!(imgalt_px(&e, 10, 200), (0, 0, 255), "armed: the marker's first row at its scrolled place");
+        assert_eq!(imgalt_px(&e, 10, 219), (0, 0, 255), "the marker's last row");
+        assert_ne!(imgalt_px(&e, 10, 199), (0, 0, 255), "row 199 is above the marker");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY)"), "500", "the mirror is the engine's offset after the frame");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): two `scrollBy(0, 100)` in one task add on the pending request (700 read back in
+    /// the task, pin), and the frame lands there (armed).
+    #[test]
+    fn window_scroll_apply_scroll_by_twice() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollBy(0, 100); scrollBy(0, 100); String(scrollY)"), "700");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 700.0, "armed: both deltas applied in one frame");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): an over-scroll clamps to the range 0..2700 in the task (armed: before SR1177 the
+    /// mirror read 99999) and in the frame (armed); a negative one clamps to 0.
+    #[test]
+    fn window_scroll_apply_clamps() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 99999); String(scrollY)"), "2700", "armed: the in-task read is clamped");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 2700.0, "armed: the frame clamps to the document");
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, -50); String(scrollY)"), "0");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 0.0);
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the root's `scrollTop =` scrolls the viewport and its getter reads it (armed: before
+    /// SR1177 the write queued a no-op request for <html> and the read was 0); `scrollingElement.scrollTo` likewise.
+    #[test]
+    fn window_scroll_apply_scroll_top_root() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "document.documentElement.scrollTop = 200; String(document.documentElement.scrollTop)"), "200", "armed");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 200.0, "armed: the root's scrollTop scrolled the page");
+        window_scroll_apply_eval(&mut e, "document.scrollingElement.scrollTo(0, 50); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 50.0, "armed: scrollingElement.scrollTo scrolled the page");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(document.documentElement.scrollTop)"), "50");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scrollIntoView()` on the page-level marker lands it at the top after one frame
+    /// (armed: before SR1177 the frame put the page back at 0 and the marker at 700).
+    #[test]
+    fn window_scroll_apply_scroll_into_view() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "document.getElementById('m').scrollIntoView(); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 700.0, "armed: the page scrolled to the marker");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(document.getElementById('m').getBoundingClientRect().top)"), "0");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scroll` fires once per frame in which the viewport moved: not in the task, once at
+    /// the frame (armed), not on an idle frame, not for a request equal to the current offset (the seat's condition 3:
+    /// nothing applies, nothing fires), once for two requests in one task.
+    #[test]
+    fn window_scroll_apply_scroll_event() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 500); String(n)"), "0", "no event in the task");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "armed: one event for the applied frame");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "an idle frame fires nothing");
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0, "a request equal to the offset applies nothing");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "and fires nothing");
+        window_scroll_apply_eval(&mut e, "scrollBy(0, 10); scrollBy(0, 10); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 520.0);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "2", "two requests in one task: one event");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the wheel road's machinery ran: after a 500px script jump the sticky header holds at
+    /// rows 0..19 (armed: at 100 before SR1177); after a 100px script scroll from 400 (shorter than the viewport: the BLIT
+    /// branch and `holder_damage`) it holds there with no stale rows and the marker paints at 200.
+    #[test]
+    fn window_scroll_apply_sticky_holds() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(imgalt_px(&e, 10, 0), (255, 0, 0), "armed: the header holds at row 0");
+        assert_eq!(imgalt_px(&e, 10, 19), (255, 0, 0), "the header's last row");
+        assert_ne!(imgalt_px(&e, 10, 20), (255, 0, 0), "row 20 is below the header");
+        assert_ne!(imgalt_px(&e, 10, 100), (255, 0, 0), "nothing at the header's flow place");
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 400); ''");
+        window_scroll_apply_frame(&mut e);
+        window_scroll_apply_eval(&mut e, "scrollBy(0, 100); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0);
+        assert_eq!(imgalt_px(&e, 10, 0), (255, 0, 0), "after the blit the header holds at row 0");
+        assert_eq!(imgalt_px(&e, 10, 19), (255, 0, 0), "and row 19");
+        assert_ne!(imgalt_px(&e, 10, 20), (255, 0, 0), "row 20 is not the header");
+        assert_eq!(imgalt_px(&e, 10, 200), (0, 0, 255), "the marker at 200");
+        assert_ne!(imgalt_px(&e, 10, 300 - 1), (255, 0, 0), "no header ghost at the bottom");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the wheel road is unchanged (pins): a wheel of 250 scrolls 250, fires ONE `scroll`
+    /// event at the frame (SR1192: AETHER-SCROLL-EVENT-WHEEL built), and the next frame keeps it (no stale request applies).
+    #[test]
+    fn window_scroll_apply_wheel_unchanged() {
+        let mut e = window_scroll_apply_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 250.0));
+        assert_eq!(e.scroll_y, 250.0);
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 250.0, "the frame keeps the wheel's offset");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY) + '|' + n"), "250|1", "the wheel's frame fires one scroll event"); // SR1192
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177, the seat's condition 1): a request still pending when a new document loads is dropped
+    /// (`forget_scroll`): the new page starts and stays at 0.
+    #[test]
+    fn window_scroll_apply_dropped_by_new_document() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        e.load_html("https://example.com/b", r#"<!doctype html><html><body style="margin:0"><div style="height:3000px"></div></body></html>"#, true);
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 0.0, "the old document's request does not scroll the new one");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY)"), "0");
+    }
+
+    // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the realm stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E roots a click listener; F (the same page, the same root history) adds
+    /// and removes one, freeing F's index of the same number; E's click then roots its event: it must not reuse F's
+    /// free index over E's live listener (armed: one free list for both VMs, the event overwrote E's listener root
+    /// and the listener never ran).
+    #[test]
+    fn js_realm_per_engine_free_roots_listener_armed() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "var h = () => {}; document.getElementById('b').addEventListener('click', h); document.getElementById('b').removeEventListener('click', h); 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran (armed: its root overwritten through F's free index)");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "clicked", "E's listener wrote E's title");
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener runs again");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "", "F's title untouched");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): a DOMException E throws after F exists is E's (`instanceof`, `name`, `code`).
+    #[test]
+    fn js_realm_per_engine_domexception_instanceof() {
+        const SRC: &str = "try { document.querySelector('['); 'none' } catch (x) { [x instanceof DOMException, Object.getPrototypeOf(x) === DOMException.prototype, x.name, x.code].join() }";
+        let mut e = thread_state_engine("");
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; window.__pad = Array.from({ length: 64 }, () => ({})); 'ok'");
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E after F exists");
+        assert_eq!(js_page_eval(&mut f, SRC), "true,true,SyntaxError,12", "F's own");
+        drop(f);
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E after F is dropped");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's trusted click and E's script-built event read E's own `isTrusted`
+    /// getter after F exists (one getter object per realm: both events' descriptors share it).
+    #[test]
+    fn js_realm_per_engine_trusted_events() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "window.__t = []; document.getElementById('b').addEventListener('click', ev => { __t.push(ev.isTrusted, Object.getOwnPropertyDescriptor(ev, 'isTrusted').get === Object.getOwnPropertyDescriptor(new Event('x'), 'isTrusted').get) }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran");
+        assert_eq!(js_page_eval(&mut e, "__t.join() + ',' + new Event('y').isTrusted"), "true,true,false", "E's getter, E's realm");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's form controls, live range and tree walker, built before F.
+    const JS_REALM_SETUP: &str = "document.body.insertAdjacentHTML('beforeend', '<form id=f><input id=q name=q value=hello><input id=c type=checkbox></form><p id=p>abcdef</p>'); var q = document.getElementById('q'); q.setSelectionRange(1, 3); q.setCustomValidity('bad'); document.getElementById('c').indeterminate = true; var f = document.getElementById('f'); var t = document.getElementById('p').firstChild; window.__r = document.createRange(); __r.setStart(t, 1); __r.setEnd(t, 4); window.__w = document.createTreeWalker(f, NodeFilter.SHOW_ELEMENT); 'ok'";
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): the state the setup left, and the walker's next element (one step per read).
+    const JS_REALM_CHECK: &str = "[__r.toString(), q.selectionStart, q.selectionEnd, q.validationMessage, document.getElementById('c').indeterminate, new FormData(f).get('q'), (__w.nextNode() || { id: 'end' }).id].join()";
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's range, walker, selection, custom validity, indeterminate state and
+    /// FormData helpers survive F building the same page (the same ids) and F being dropped (armed: F's realm build
+    /// wiped E's stores and F's ids answered E's wrappers).
+    #[test]
+    fn js_realm_per_engine_controls_ranges_walkers() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, JS_REALM_SETUP);
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,q", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, JS_REALM_SETUP);
+        js_page_eval(&mut f, "q.setSelectionRange(0, 5); q.setCustomValidity('F'); 'ok'");
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,c", "E after F built the same page");
+        assert_eq!(js_page_eval(&mut f, JS_REALM_CHECK), "bcd,0,5,F,true,hello,q", "F's own");
+        drop(f);
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,end", "E after F is dropped");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): one engine never swaps its page or realm (script, click, FormData, range,
+    /// walker, tick).
+    #[test]
+    fn js_realm_per_engine_single_engine_zero_swaps() {
+        let mut e = thread_state_engine("");
+        let s0 = crate::js::page_swaps();
+        js_page_eval(&mut e, JS_REALM_SETUP);
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "the listener ran");
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,q", "the stores");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
+
+    // ---- AETHERSCROLLEVENTWHEEL (LEDGER SR1192): the wheel / key page and panel scrolls fire `scroll` once per frame (named tail block) ----
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a 400x300 viewport over a 3050px page (scroll range 0..2750): `#p` (overflow: auto,
+    /// 200px tall at document y 50, twenty 50px rows: range 0..800, 1000px wide content: x range 0..600) then a 2800px spacer.
+    /// `window.onscroll` counts `w` and records `wy` = scrollY; a document listener counts `d`; a `#p` listener counts `pn`
+    /// and records `pt` = its scrollTop and `pl` = its scrollLeft.
+    fn scroll_event_wheel_engine() -> crate::AetherEngine {
+        let rows = r#"<div style="height:50px;width:1000px"></div>"#.repeat(20);
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0">
+            <div style="height:50px"></div>
+            <div id="p" style="height:200px;overflow:auto">{rows}</div>
+            <div style="height:2800px"></div>
+        </body></html>"#
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.w = 0; window.wy = -1; window.d = 0; window.pn = 0; window.pt = -1; window.pl = -1;\
+             window.onscroll = function () { w++; wy = scrollY; };\
+             document.addEventListener('scroll', function () { d++; });\
+             var p = document.getElementById('p');\
+             p.addEventListener('scroll', function () { pn++; pt = p.scrollTop; pl = p.scrollLeft; }); ''",
+        );
+        e
+    }
+
+    fn scroll_event_wheel_eval(e: &mut crate::AetherEngine, expr: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(expr).unwrap()
+    }
+
+    /// A wheel of (`dx`, `dy`) with the pointer at viewport (`px`, `py`).
+    fn scroll_event_wheel_at(e: &mut crate::AetherEngine, px: f64, py: f64, dx: f64, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(px, py));
+        e.handle_event(crate::api::events::Event::Scroll(dx, dy));
+    }
+
+    /// One frame: the shell's tick (where the scroll steps run), then a repaint.
+    fn scroll_event_wheel_frame(e: &mut crate::AetherEngine) {
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel of 250 over the page (pointer below the panel) fires nothing in the input
+    /// turn, then at the frame `window.onscroll` runs ONCE reading scrollY 250 (armed: 0 runs before SR1192) and the
+    /// document listener once (the document's event bubbles to the Window); an idle frame fires nothing.
+    #[test]
+    fn scroll_event_wheel_page_fires_once() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0, "the wheel scrolled the page");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "nothing in the input turn: the event is the frame's");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy + '|' + d"), "1|250|1", "armed: one scroll, the handler read the new scrollY");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "0", "the panel did not move: no event at it");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "1|1", "an idle frame fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel at the end of the range (clamped: the offset did not move) fires nothing.
+    #[test]
+    fn scroll_event_wheel_at_bottom_fires_nothing() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 99999.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 2750.0, "clamped to the document");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy"), "1|2750", "armed: the move to the end fired once");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 2750.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "1|1", "a wheel that did not move fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel of 300 over `#p` scrolls the panel, not the page; the frame fires `scroll`
+    /// at `#p` ONCE (its listener reads scrollTop 300) and NOT at the document or the Window (an element's scroll event does
+    /// not bubble). A horizontal wheel of 120 over it (an x-only move) fires once more, reading scrollLeft 120.
+    #[test]
+    fn scroll_event_wheel_panel_targets_element() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|300", "armed: one scroll at the panel, reading its new scrollTop");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "the panel's event reaches neither the document nor the Window");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 120.0, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pl"), "2|120", "armed: an x-only panel move fires too, reading scrollLeft");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): two wheels before one frame coalesce: ONE event reading the summed offset.
+    #[test]
+    fn scroll_event_wheel_two_in_one_frame() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 150.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy + '|' + d"), "1|250|1", "armed: one event for the frame");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a handler that scrolls does not recurse inside the frame: its `scrollTo(0, 100)` is a
+    /// request applied at the next tick (one more event: the page moved 250 -> 100), after which the same request equals
+    /// the offset and nothing fires again.
+    #[test]
+    fn scroll_event_wheel_handler_scroll_to_no_loop() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "window.k = 0; window.onscroll = function () { k++; scrollTo(0, 100); }; ''");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "1", "armed: one run in the frame, no in-frame recursion");
+        assert_eq!(e.scroll_y, 250.0, "the handler's request waits for the next tick");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 100.0, "the next tick applied the request");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "the applied request fired once");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "settled: a request equal to the offset fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): the keyboard road (PageDown with no field focused: 87.5 % of 300 = 262.5) fires
+    /// one event at the frame, reading the new scrollY (the mirror of 262.5).
+    #[test]
+    fn scroll_event_wheel_keyboard_page_down() {
+        let mut e = scroll_event_wheel_engine();
+        e.handle_event(crate::api::events::Event::KeyDown("PageDown".to_string()));
+        assert_eq!(e.scroll_y, 262.5, "PageDown scrolled a page");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d + '|' + (wy === scrollY)"), "1|1|true", "armed: the key scroll fired once, read at the new scrollY");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel (to 200) and a script `scrollTo(0, 300)` in the same frame fire ONE event
+    /// (the one flush serves both roads), read at the final offset.
+    #[test]
+    fn scroll_event_wheel_script_and_wheel_one_event() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 200.0);
+        scroll_event_wheel_eval(&mut e, "scrollTo(0, 300); ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 300.0, "the script request applied after the wheel");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy + '|' + d"), "1|300|1", "armed: one event for the two roads");
     }
 
     // ---- AETHERTEXTAREAWRAPCLICK (LEDGER SR1209): an ltr textarea's click, caret, selection and Up / Down read SR1206's visual rows (named tail block) ----
