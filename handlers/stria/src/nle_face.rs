@@ -10946,7 +10946,8 @@ mod striasourceplay_tests {
         let (p0, _) = src_ruler_band(lp).unwrap();
         assert!(s.on(&press(80.0, p0 as f64 + 1.0, 0)));
         assert_eq!(s.state.source.as_ref().map(|m| m.at), Some(12));
-        assert!(!s.on(&press(80.0, 2.0, 0)), "the preview Surface's other presses stay not taken");
+        assert!(s.on(&press(80.0, 2.0, 0)), "a press on the preview body (off the ruler) is taken"); // seat ruling: SR9081 (later) wins the preview body: with a source loaded a body press starts the source drag; the ruler stays SR9080's (above)
+        assert_eq!(s.dragging().map(|d| d.kind), Some(DragKind::Source), "the body press began the source drag (SR9081)");
     }
 
     /// The six Alt chords (GTK's BrowserKey spelling) drive the source words; their one-char text is not taken by them.
