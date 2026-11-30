@@ -13027,4 +13027,92 @@ b</div>
         e.render_frame();
         assert_eq!(nested_pixels_panel_off(&e), 60.0, "and the second");
     }
+
+    // ---- AETHERPAGESCROLLPERDOCUMENT (LEDGER SR1190): page scroll and script scrolls keyed by document (named tail block) ----
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a 50px spacer, then the sticky `#h` (`top: 0`, a `scroll-state` container)
+    /// holding `#c`, red, painted blue while `#h` is `stuck: top`; a 2000px tail. The page (or a frame) of it.
+    fn page_scroll_stuck_doc() -> String {
+        let css = "#h{position:sticky;top:0;height:20px;container-type:scroll-state} #c{height:20px;background-color:rgb(255, 0, 0)} @container scroll-state(stuck: top){#c{background-color:rgb(0, 0, 255)}}";
+        format!(r#"<style>{css}</style><div style="height:50px"></div><div id="h"><div id="c"></div></div><div style="height:2000px"></div>"#)
+    }
+
+    const PAGE_SCROLL_BLUE: (u8, u8, u8) = (0, 0, 255);
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): the page scrolled `dy`, the tick that hands the engine's scroll to the
+    /// cascade, a relayout and a frame.
+    fn page_scroll_scrolled(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.tick();
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A scrolled 300 shows `#h` stuck (`#c` blue at the viewport top);
+    /// engine B on the same thread loads the page and ticks at scroll 0; A relayouts: still stuck (armed: B's 0 was the
+    /// one page scroll every cascade read, so A's `#c` went red).
+    #[test]
+    fn page_scroll_per_document_other_engine_keeps_stuck() {
+        let body = page_scroll_stuck_doc();
+        let mut a = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut a, 300.0);
+        assert_eq!(a.scroll_y, 300.0, "A's page scrolled 300");
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h is stuck at the top");
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(imgalt_px(&b, 10, 55), (255, 0, 0), "B's #h at scroll 0 is not stuck");
+        a.relayout();
+        a.render_frame();
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h keeps stuck after B's tick (armed: red)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): an iframe holding the same page at its own scroll 0 inside a parent
+    /// scrolled 300: the frame's `#c` (flow y 50) is red, not stuck (armed: blue — the frame's cascade read the parent's
+    /// page scroll).
+    #[test]
+    fn page_scroll_per_document_iframe_not_stuck() {
+        let frame = format!(r#"<!doctype html><html><body style="margin:0">{}</body></html>"#, page_scroll_stuck_doc());
+        let body = format!(r#"<iframe style="display:block;width:300px;height:200px;border:0" srcdoc='{frame}'></iframe><div style="height:2000px"></div>"#);
+        let mut e = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut e, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the parent scrolled 300");
+        let px = per_document_frame_pixels(&e);
+        let i = (55 * 300 + 10) * 4;
+        assert_eq!((px[i + 2], px[i + 1], px[i]), (255, 0, 0), "the frame's #h is not stuck (armed: blue)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A queues `#p.scrollTop = 100`; engine B on the same thread loads a
+    /// document and ticks; A ticks: A's panel is at 100 (armed: 0 — B's load cleared every engine's queue, and B's
+    /// frame took the rest).
+    #[test]
+    fn page_scroll_per_document_pending_scroll_top_survives() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.js_engine.as_mut().unwrap().eval_string("document.getElementById('p').scrollTop = 100").unwrap();
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is not A's");
+        a.tick();
+        assert_eq!(nested_pixels_panel_off(&a), 100.0, "A's queued scrollTop lands on A's panel (armed: 0)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a thumb drag on engine A's panel (press on the thumb at (395, 100), move
+    /// 50 down) continues across A's relayout and a second engine's load in between (armed: B's load ended A's drag),
+    /// and no RefCell borrow nests on the way (a nested borrow panics).
+    #[test]
+    fn page_scroll_per_document_drag_survives_other_load() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.press_at(395.0, 100.0, 1, false);
+        a.selection_pointer_moved(395.0, 150.0);
+        let first = nested_pixels_panel_off(&a);
+        assert!(first > 0.0, "the thumb drag moved the panel");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), first, "a relayout keeps the dragged offset");
+        let b = damage_rects_engine(&body);
+        a.selection_pointer_moved(395.0, 170.0);
+        assert!(nested_pixels_panel_off(&a) > first, "the drag continues after B's load (armed: it ended)");
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is untouched");
+        a.pointer_released();
+    }
 }

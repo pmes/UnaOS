@@ -467,12 +467,12 @@ pub(crate) struct QueryContainer {
 thread_local! {
     /// AETHERSTYLE3C (SR122): the page's viewport scroll, which `scroll-state(stuck)` measures sticky boxes
     /// against (set by the engine when it scrolls, `set_page_scroll`).
-    static PAGE_SCROLL: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    static PAGE_SCROLL: std::cell::RefCell<Vec<(usize, (f32, f32))>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERPAGESCROLLPERDOCUMENT (SR1190): by document
 }
 
 /// AETHERSTYLE3C (SR122): the engine's viewport scroll offset, for `scroll-state(stuck)` queries.
-pub fn set_page_scroll(x: f64, y: f64) {
-    PAGE_SCROLL.with(|p| p.set((x as f32, y as f32)));
+pub fn set_page_scroll(doc: Option<&crate::dom::NodeRef>, x: f64, y: f64) { // AETHERPAGESCROLLPERDOCUMENT (SR1190): the engine's document
+    let Some(d) = doc.and_then(crate::layout::doc_key) else { return }; PAGE_SCROLL.with(|p| { let mut p = p.borrow_mut(); p.retain(|e| e.0 != d); p.push((d, (x as f32, y as f32))) });
 }
 pub(crate) type ContainerSizes = std::collections::HashMap<html_core::NodeId, QueryContainer>;
 
@@ -497,7 +497,7 @@ fn container_sizes(tree: &LayoutTree) -> ContainerSizes {
             (_, false) => (Some(w), None),
             (_, true) => (None, Some(h)),
         };
-        let scroll = scrolls.then(|| layout_core::scroll::scroll_state(tree, *tid, PAGE_SCROLL.with(|p| p.get()), tree.viewport));
+        let scroll = scrolls.then(|| layout_core::scroll::scroll_state(tree, *tid, page_scroll_of(tree), tree.viewport));
         let fs = p.used_font_size.unwrap_or(16.0) as f64;
         out.insert(
             n.id(),
@@ -2020,4 +2020,18 @@ fn inset_font_rel(paint: &crate::layout::PaintStyle, side: usize, fs: f32, root_
 fn decoration_line_words(underline: bool, overline: bool, line_through: bool) -> String {
     let w: Vec<&str> = [(underline, "underline"), (overline, "overline"), (line_through, "line-through")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
     if w.is_empty() { "none".to_string() } else { w.join(" ") }
+}
+
+// ---- AETHERPAGESCROLLPERDOCUMENT (LEDGER SR1190): page scroll and script scrolls keyed by document (named tail block) ----
+
+/// AETHERPAGESCROLLPERDOCUMENT (SR1190): the page scroll of `tree`'s own document (its engine's last tick); a document no
+/// engine scrolls (an iframe snapshot's fresh arena) reads (0, 0).
+fn page_scroll_of(tree: &LayoutTree) -> (f32, f32) {
+    let Some(d) = tree.node_map.values().next().and_then(crate::layout::doc_key) else { return (0.0, 0.0) };
+    PAGE_SCROLL.with(|p| p.borrow().iter().find(|e| e.0 == d).map(|e| e.1)).unwrap_or((0.0, 0.0))
+}
+
+/// AETHERPAGESCROLLPERDOCUMENT (SR1190): dead documents' page scrolls go (`layout::doc_key`'s sweep).
+pub(crate) fn forget_page_scroll(dead: &[usize]) {
+    PAGE_SCROLL.with(|p| p.borrow_mut().retain(|e| !dead.contains(&e.0)));
 }
