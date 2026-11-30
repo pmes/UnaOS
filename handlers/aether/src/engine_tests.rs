@@ -13061,4 +13061,170 @@ b</div>
         assert!(unicode_bidi_diff(&a, &r) * 4 < far, "pre dir=auto Hebrew-first paints as pre dir=rtl");
         assert_eq!(font_shorthand_cs(&mut e, "pa", "direction"), "rtl");
     }
+
+    // ---- AETHERPAINTRADIUSSCRIPTREPAINT (LEDGER SR1193): a script write to a corner radius repaints the corner (named tail block) ----
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): white page, `#b` absolute at (20, 20) 100x100 rgb(255, 0, 0) with
+    /// `style` and `class`, an untouched blue sibling `#s` at (200, 20); `.r` rounds 20px.
+    fn paint_radius_html(style: &str, class: &str) -> String {
+        format!(
+            r#"<!doctype html><html><head><style>.r{{border-radius:20px}}</style></head><body style="margin:0;background:#fff">
+            <div id="b" class="{class}" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0);{style}"></div>
+            <div id="s" style="position:absolute;left:200px;top:20px;width:60px;height:60px;background-color:rgb(0, 0, 255)"></div>
+            </body></html>"#
+        )
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the page loaded at 400x300 and painted, ticked and painted once more (the
+    /// first tick after a load damages the viewport; a settled engine damages by the paint diff).
+    fn paint_radius_engine(style: &str, class: &str) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &paint_radius_html(style, class), true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): a fresh load's whole surface. Built BEFORE the live engine: the restyle
+    /// cache is per thread (owed AETHER-ENGINE-THREAD-STATE-ISOLATION, pinned by the known-defect test below).
+    fn paint_radius_fresh(style: &str, class: &str) -> Vec<u8> {
+        let mut f = paint_radius_engine(style, class);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        f.surface().to_vec()
+    }
+
+    fn paint_radius_px(s: &[u8], x: usize, y: usize) -> [u8; 4] {
+        let i = (y * 400 + x) * 4;
+        [s[i], s[i + 1], s[i + 2], s[i + 3]]
+    }
+
+    fn paint_radius_differ(a: &[u8], b: &[u8]) -> usize {
+        a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(x, y)| x != y).count()
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): runs `writes` (js) on one live engine, each followed by tick +
+    /// render_frame, and compares with the fresh loads `want` (built first): the four corners and the centre, then the
+    /// whole surface (the untouched sibling included). Returns each frame's damage.
+    fn paint_radius_run(s0: &str, c0: &str, writes: &[&str], want: &[Vec<u8>]) -> Vec<Vec<(u32, u32, u32, u32)>> {
+        let mut e = paint_radius_engine(s0, c0);
+        let mut dmg = Vec::new();
+        for (n, (js, w)) in writes.iter().zip(want).enumerate() {
+            e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; 'ok'")).unwrap();
+            e.tick();
+            dmg.push(e.render_frame());
+            for (x, y) in [(21, 21), (118, 21), (118, 118), (21, 118), (70, 70)] {
+                assert_eq!(paint_radius_px(e.surface(), x, y), paint_radius_px(w, x, y), "write {n} `{js}`: pixel ({x}, {y}) equals the fresh load's");
+            }
+            assert_eq!(paint_radius_differ(e.surface(), w), 0, "write {n} `{js}`: the whole surface equals the fresh load");
+        }
+        dmg
+    }
+
+    fn paint_radius_js(prop: &str, v: &str) -> String {
+        format!("document.getElementById('b').style.{prop}='{v}'")
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): `style.borderRadius` 0 -> 20 -> 0 -> 20: each frame equals the fresh load
+    /// at the corners, the centre and the whole surface (the sibling `#s` untouched). Measured clean at 60226bfe6 (pin).
+    #[test]
+    fn paint_radius_script_repaint_style_writes() {
+        let want = [paint_radius_fresh("border-radius:20px", ""), paint_radius_fresh("border-radius:0px", ""), paint_radius_fresh("border-radius:20px", "")];
+        let w: Vec<String> = ["20px", "0px", "20px"].iter().map(|v| paint_radius_js("borderRadius", v)).collect();
+        paint_radius_run("", "", &w.iter().map(String::as_str).collect::<Vec<_>>(), &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the longhand `style.borderTopLeftRadius = '20px'` rounds the one corner.
+    #[test]
+    fn paint_radius_script_repaint_top_left_longhand() {
+        let want = [paint_radius_fresh("border-top-left-radius:20px", "")];
+        let w = paint_radius_js("borderTopLeftRadius", "20px");
+        paint_radius_run("", "", &[w.as_str()], &want);
+        assert_eq!(paint_radius_px(&want[0], 21, 21), [255, 255, 255, 255], "the fresh top-left corner is the page");
+        assert_eq!(paint_radius_px(&want[0], 118, 21), [0, 0, 255, 255], "the top-right corner stays square red (BGRA)");
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): a class toggle (`.r` on, off, on) repaints the corners each time.
+    #[test]
+    fn paint_radius_script_repaint_class_toggle() {
+        let want = [paint_radius_fresh("", "r"), paint_radius_fresh("", ""), paint_radius_fresh("", "r")];
+        let js = |c: &str| format!("document.getElementById('b').className='{c}'");
+        let (a, b) = (js("r"), js(""));
+        paint_radius_run("", "", &[a.as_str(), b.as_str(), a.as_str()], &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): shrinking a radius 20 -> 0 restores the square corner: (21, 21) is red
+    /// again (the damage rect is cleared to the canvas before the box paints, so no old pixel survives either way).
+    #[test]
+    fn paint_radius_script_repaint_shrink_restores_square() {
+        let want = [paint_radius_fresh("border-radius:0px", "")];
+        assert_eq!(paint_radius_px(&want[0], 21, 21), [0, 0, 255, 255], "the square corner is red (BGRA)");
+        let w = paint_radius_js("borderRadius", "0px");
+        paint_radius_run("border-radius:20px", "", &[w.as_str()], &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the frame after a radius write damages the box's old and new ink
+    /// (`relayout_damage`: its `box_inputs` compare the whole PaintStyle, radius included), not the viewport: the clean
+    /// corners above are the paint diff's, not a hammer.
+    #[test]
+    fn paint_radius_script_repaint_damage_is_box_ink() {
+        let want = [paint_radius_fresh("border-radius:20px", "")];
+        let w = paint_radius_js("borderRadius", "20px");
+        let dmg = paint_radius_run("", "", &[w.as_str()], &want);
+        assert_eq!(dmg[0], vec![(18, 18, 104, 104), (18, 18, 104, 104)], "the box ink, old and new");
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the other paint-only writes measured with radius repaint as the fresh
+    /// load does: background-color, border-color, box-shadow (on, then none), opacity.
+    #[test]
+    fn paint_radius_script_repaint_paint_only_props() {
+        let cases: [(&str, &str, &str, &str); 5] = [
+            ("", "backgroundColor", "rgb(0, 128, 0)", "background-color:rgb(0, 128, 0)"),
+            ("border:4px solid rgb(0, 0, 0)", "borderColor", "rgb(0, 200, 0)", "border-color:rgb(0, 200, 0)"),
+            ("", "boxShadow", "4px 4px 0 rgb(0, 0, 0)", "box-shadow:4px 4px 0 rgb(0, 0, 0)"),
+            ("box-shadow:4px 4px 0 rgb(0, 0, 0)", "boxShadow", "none", "box-shadow:none"),
+            ("", "opacity", "0.5", "opacity:0.5"),
+        ];
+        for (s0, prop, v, css) in cases {
+            let want = [paint_radius_fresh(&format!("{s0};{css}"), "")];
+            let w = paint_radius_js(prop, v);
+            paint_radius_run(s0, "", &[w.as_str()], &want);
+        }
+    }
+
+    /// KNOWN DEFECT (AETHERPAINTRADIUSSCRIPTREPAINT SR1193, owed AETHER-ENGINE-THREAD-STATE-ISOLATION): the scoped
+    /// restyle's cache is per THREAD, not per engine (css/mod.rs `CHANGES` / `STYLE_CACHE`, keyed by NodeId): a second
+    /// engine loading the same HTML between two script writes of a live engine hands the live engine its cascade, and
+    /// the live engine's next write is lost: 20 -> 0 still paints the 20px corner, even under a viewport repaint. This
+    /// PINS TODAY'S WRONG BEHAVIOUR (the shipped shell builds one engine); when the isolation lands, flip the assertion.
+    #[test]
+    fn engine_thread_state_shared_between_engines_known_defect() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &paint_radius_html("", ""), true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{}; 'ok'", paint_radius_js("borderRadius", "20px"))).unwrap();
+        e.tick();
+        e.render_frame();
+        assert_eq!(paint_radius_px(e.surface(), 21, 21), [255, 255, 255, 255], "the first write rounds the corner");
+        // The second engine on this thread, the same HTML with the corner rounded.
+        let mut f = crate::AetherEngine::new();
+        f.handle_event(crate::api::events::Event::Resize(400, 300));
+        f.load_html("https://example.com/", &paint_radius_html("border-radius:20px", ""), true);
+        f.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{}; 'ok'", paint_radius_js("borderRadius", "0px"))).unwrap();
+        e.tick();
+        e.render_frame();
+        e.damage_rects.push((0, 0, 400, 300));
+        e.render_frame();
+        assert_eq!(
+            paint_radius_px(e.surface(), 21, 21),
+            [255, 255, 255, 255],
+            "KNOWN DEFECT: the live engine's 0px write is lost (the corner stays rounded; correct is red [0, 0, 255, 255])"
+        );
+    }
 }
