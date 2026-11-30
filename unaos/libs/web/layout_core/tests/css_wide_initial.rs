@@ -3122,11 +3122,11 @@ fn text_decoration_line_reset_shorthand_omitted_line() {
 }
 
 /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): the CSS-wide keywords write neither flag (no inherit bit for these two
-/// properties: AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed), so an earlier rule stands as before.
+/// properties: AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed), so an earlier rule stands as before. SR1182: initial / unset / revert built (its tail tests); inherit stays.
 #[test]
 fn text_decoration_line_reset_css_wide_untouched() {
     for p in ["text-decoration-line", "text-decoration"] {
-        for kw in ["inherit", "initial", "unset", "revert"] {
+        for kw in ["inherit"] {
             assert_eq!(deco_lines(&[&[(p, kw)]]), (None, None), "{p}: {kw}");
             assert_eq!(deco_lines(&[&[(p, "underline")], &[(p, kw)]]), (Some(true), Some(false)), "{p}: {kw} after underline");
         }
@@ -3255,6 +3255,67 @@ fn text_align_last_pre_br() {
         assert!((right_edge(l) - 98.0).abs() <= 0.5, "the wrapped lines are justified: {b:?}");
     }
     assert!((left_edge(&b[3]) - 21.5).abs() <= 0.6, "the last line is centred: {b:?}");
+}
+
+// ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): initial / unset write the line set none; revert erases it to the tag road (named tail block) ----
+
+use layout_core::css::REVERT_DECO_LINE;
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `initial` / `unset` on the longhand and the shorthand write all three flags
+/// false, alone and over an earlier `underline` rule (armed: before SR1182 the keyword was dropped, (None, None, None) alone
+/// and the earlier underline stood).
+#[test]
+fn text_decoration_line_csswide_initial_unset_none() {
+    let none = (Some(false), Some(false), Some(false));
+    for p in ["text-decoration-line", "text-decoration"] {
+        for kw in ["initial", "unset", "INITIAL"] {
+            assert_eq!(deco_lines3(&[&[(p, kw)]]), none, "{p}: {kw} alone");
+            assert_eq!(deco_lines3(&[&[(p, "underline overline")], &[(p, kw)]]), none, "{p}: {kw} after underline overline");
+        }
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` erases the flags to None (the tag road answers: a / u / ins
+/// underline, s / del strike) and marks REVERT_DECO_LINE, alone and over an earlier `none` rule (armed: before SR1182 the
+/// earlier none stood, (Some(false) x3)); a later value beats the revert.
+#[test]
+fn text_decoration_line_csswide_revert_tag_road() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        assert_eq!(deco_lines3(&[&[(p, "revert")]]), (None, None, None), "{p}: revert alone");
+        assert_eq!(deco_lines3(&[&[(p, "none")], &[(p, "revert")]]), (None, None, None), "{p}: revert after none");
+        assert_eq!(cascade(&[&[(p, "none")], &[(p, "revert")]]).revert_spec & REVERT_DECO_LINE, REVERT_DECO_LINE, "{p}: the mark");
+        assert_eq!(deco_lines3(&[&[(p, "revert")], &[(p, "line-through")]]), (Some(false), Some(true), Some(false)), "{p}: a later value wins");
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `inherit` is still dropped: the earlier rule stands (owed pin:
+/// AETHER-CSS-WIDE-NONINHERITED-INHERIT).
+#[test]
+fn text_decoration_line_csswide_inherit_owed() {
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline")], &[("text-decoration-line", "inherit")]]), (Some(true), Some(false), Some(false)));
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `all: initial` / `all: unset` reset the line set to none over an earlier
+/// underline (text-decoration-line is in ALL_LONGHANDS; armed); `all: revert` erases it to the tag road (None x3).
+#[test]
+fn text_decoration_line_csswide_all() {
+    for kw in ["initial", "unset"] {
+        assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline")], &[("all", kw)]]), (Some(false), Some(false), Some(false)), "all: {kw}");
+    }
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "none")], &[("all", "revert")]]), (None, None, None), "all: revert");
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): the shorthand's other longhands under `unset` / `initial` / `revert` read
+/// their initial values (colour currentcolor Some(None), style solid Some(0), thickness auto Some(None)) over an earlier
+/// `wavy blue 3px` (state: unset / initial reset them this way before SR1182 too; revert is new and the same).
+#[test]
+fn text_decoration_line_csswide_shorthand_longhands() {
+    for kw in ["unset", "initial", "revert"] {
+        let s = cascade(&[&[("text-decoration", "underline wavy blue 3px")], &[("text-decoration", kw)]]);
+        assert_eq!(s.paint.decoration_color, Some(None), "{kw}: colour");
+        assert_eq!(s.paint.decoration_style, Some(0), "{kw}: style");
+        assert_eq!(s.paint.decoration_thickness, Some(None), "{kw}: thickness");
+    }
 }
 
 // ---- AETHERTEXTJUSTIFYWIDE (LEDGER SR1188): text-justify inherit / unset / initial / revert through the explicit-inherit bit (named tail block) ----

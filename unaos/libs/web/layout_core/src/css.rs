@@ -3602,6 +3602,7 @@ fn noninherited_initial<'a>(prop: &str, value: &'a str) -> &'a str {
         "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-style"
         | "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => "none",
         "border-width" => "3px", "text-decoration-style" => "solid", "text-decoration-thickness" => "auto", "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" => "currentcolor", "text-underline-offset" if value.eq_ignore_ascii_case("initial") => "auto", // SR1116: unset reaches css_wide (inherited); SR1014 fold: the branch's table row; SR1045 the offset's
+        "text-decoration" | "text-decoration-line" => "none", // AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): initial / unset write the line set none over the tag default
         // AETHERCSSWIDENONINHERITEDREST (SR848): the rest of the non-inherited arms, each its arm's own literal.
         "position" => "static",
         "float" | "clear" => "none",
@@ -4127,6 +4128,8 @@ fn apply_revert_spec<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyl
             apply_declaration(prop, "initial", style, cx);
             return true;
         }
+        "text-decoration-line" => REVERT_DECO_LINE, // AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): the line set erases to the tag road
+        "text-decoration" => { apply_declaration("text-decoration", "none", style, cx); REVERT_DECO_LINE } // SR1182: colour / style / thickness have no tag road: revert == initial
         _ => return false,
     };
     erase_reverted(style, bits);
@@ -4175,6 +4178,7 @@ pub fn erase_reverted<H: Host>(s: &mut SpecifiedStyle<H>, bits: u32) {
         s.paint.bg_alpha = None;
         s.paint.currentcolor &= !crate::paint::CC_BG;
     }
+    if bits & REVERT_DECO_LINE != 0 { (s.paint.underline, s.paint.line_through, s.paint.overline) = (None, None, None); } // AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182)
 }
 
 // ---- AETHERFONTSHORTHANDSYSTEM (LEDGER SR1022): css-fonts-4 §4.3.1 the six system-font keywords of `font` (named tail block) ----
@@ -5219,8 +5223,8 @@ pub fn border_style_word(code: u8) -> &'static str {
 /// `<a style="text-decoration: line-through">` paints no underline; a later `line-through` rule over `underline` paints
 /// only the strike). The shorthand's omitted line is `none` (`text-decoration: red` is (false, false)); its other words
 /// are [`deco_shorthand_rest`]'s. The longhand takes `none` alone or a set of underline / overline / line-through / blink,
-/// each once, else None (invalid: dropped). The CSS-wide keywords are None, untouched as before (no inherit bit:
-/// AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
+/// each once, else None (invalid: dropped). The CSS-wide keywords are None here: initial / unset / revert are answered before
+/// the arm (SR1182: `noninherited_initial`, `apply_revert_spec`), inherit is dropped (owed). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
 fn deco_line_flags(prop: &str, v: &str) -> Option<(bool, bool, bool)> {
     if v.is_empty() || ["inherit", "initial", "unset", "revert", "revert-layer"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
         return None;
@@ -5334,3 +5338,12 @@ pub(crate) fn logical_family_member(fam: &str, prop: &str) -> bool {
 pub fn text_justify_word(code: u8) -> &'static str {
     ["auto", "none", "inter-word", "inter-character"].get(code as usize).copied().unwrap_or("auto")
 }
+
+// ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): revert on text-decoration-line erases the line set to the tag road (named tail block) ----
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): css-cascade-4 §7.3 on the NON-inherited text-decoration-line: `initial` /
+/// `unset` are `none` ([`noninherited_initial`]'s row: all three flags Some(false), over the tag default); `revert` is the
+/// UA value, the tag road (a / u / ins underline, s / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
+/// bit and [`erase_reverted`] erases underline / line_through / overline to None, here and over an earlier rule in
+/// `merge_specified`. `inherit` stays dropped (AETHER-CSS-WIDE-NONINHERITED-INHERIT owed).
+pub const REVERT_DECO_LINE: u32 = 1 << 14;
