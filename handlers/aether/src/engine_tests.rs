@@ -14413,4 +14413,176 @@ hello!</pre>
         let mut big = scroll_into_view_sticky_engine("scroll-padding-top: 400px", "");
         assert_eq!(scroll_into_view_sticky_go(&mut big, "t", "{block: 'center'}"), 700.0, "an oversized padding clamps the view length at 0");
     }
+
+    // ---- AETHERRTLTEXTAREAALIGN (LEDGER SR1206): an rtl textarea's rows take SR1202's field mapping at each row's own run start (named tail block) ----
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): 200px textareas (no padding / border, so the content box is the border box) 12px
+    /// apart on an ltr page: `dir=rtl` and dir=auto holding two Hebrew lines, an ltr and a `dir=ltr` twin holding two Latin
+    /// lines.
+    fn rtl_ta_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} textarea{display:block;margin:0 0 12px 0;width:200px;height:60px;padding:0;border:0;font:16px serif;resize:none}</style></head><body>
+            <textarea id=\"rl\" dir=\"rtl\">שלום\nעולם</textarea>
+            <textarea id=\"au\" dir=\"auto\">שלום\nעולם</textarea>
+            <textarea id=\"lt\">hello\nworld</textarea>
+            <textarea id=\"l2\" dir=\"ltr\">hello\nworld</textarea>
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): textarea `id`'s row height (the painter's `lh`) and the (top, bottom) rows of its
+    /// visual row `r`, 3px inside the row box (clear of the focus ring at the box's top and bottom edges).
+    fn rtl_ta_rows(e: &mut crate::AetherEngine, id: &str, r: usize) -> (usize, usize) {
+        let adv = rtl_field_adv(e, id);
+        let lh = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2) as f64;
+        let (_, t, _, _) = imgalt_rect(e, id);
+        ((t + r as f64 * lh + 3.0) as usize, (t + (r + 1) as f64 * lh - 3.0) as usize)
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): (leftmost, rightmost) ink column of textarea `id`'s row `r` (3px in from the box),
+    /// painted caret off, no selection.
+    fn rtl_ta_ink_span(e: &mut crate::AetherEngine, id: &str, r: usize) -> (usize, usize) {
+        let _ = rtl_field_paint(e, id, 0, 0, false);
+        let (l, _, w, _) = imgalt_rect(e, id);
+        let (y0, y1) = rtl_ta_rows(e, id, r);
+        let cols: Vec<usize> = ((l + 3.0) as usize..(l + w - 3.0) as usize).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        (*cols.first().expect("ink"), *cols.last().expect("ink"))
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the columns of textarea `id`'s row `r` where two surfaces differ.
+    fn rtl_ta_diff_cols(e: &mut crate::AetherEngine, id: &str, r: usize, a: &[u8], b: &[u8]) -> Vec<usize> {
+        let (l, _, w, _) = imgalt_rect(e, id);
+        let (y0, y1) = rtl_ta_rows(e, id, r);
+        let sw = e.width as usize;
+        (l as usize..(l + w) as usize).filter(|&x| (y0..y1).any(|y| { let i = (y * sw + x) * 4; a.get(i..i + 3) != b.get(i..i + 3) })).collect()
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the caret column of textarea `id` at byte `caret` on row `r` (its two phases' diff).
+    fn rtl_ta_caret_col(e: &mut crate::AetherEngine, id: &str, r: usize, caret: usize) -> usize {
+        let on = rtl_field_paint(e, id, caret, caret, true);
+        let off = rtl_field_paint(e, id, caret, caret, false);
+        let cols = rtl_ta_diff_cols(e, id, r, &on, &off);
+        assert!(!cols.is_empty(), "#{id}: a caret painted at {caret} on row {r}");
+        cols[0]
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a click at viewport (`x`, the middle of textarea `id`'s row `r`) and the caret it placed.
+    fn rtl_ta_click(e: &mut crate::AetherEngine, id: &str, r: usize, x: f64) -> usize {
+        let (y0, y1) = rtl_ta_rows(e, id, r);
+        let y = (y0 + y1) as f64 / 2.0;
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+        e.edit.caret
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): `<textarea dir=rtl>` with two Hebrew lines paints each line's ink in the RIGHT half of
+    /// the content box (armed: every line started at the content box's left).
+    #[test]
+    fn rtl_textarea_align_lines_right() {
+        let mut e = rtl_ta_engine();
+        let (l, _, w, _) = imgalt_rect(&mut e, "rl");
+        for r in 0..2 {
+            let (il, ir) = rtl_ta_ink_span(&mut e, "rl", r);
+            assert!(il as f64 > l + w / 2.0 && ir as f64 > l + w - 12.0, "row {r} ink {il}..{ir} hugs the right of {l}+{w}");
+        }
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the caret at the end of line 1 sits at that line's ink LEFT end (SR1202's field_x at the
+    /// row's own run start; armed: the logical prefix width from the content box's left).
+    #[test]
+    fn rtl_textarea_align_caret_end_line1() {
+        let mut e = rtl_ta_engine();
+        let (il, ir) = rtl_ta_ink_span(&mut e, "rl", 0);
+        let c = rtl_ta_caret_col(&mut e, "rl", 0, "שלום".len());
+        assert!(c <= il + 1 && c + 4 >= il, "caret at the end of line 1 at its ink's left end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a click at line 2's right ink edge places the caret at line 2's FIRST index (right after
+    /// the newline); one at its left ink edge at the value's end (armed: the click measured from the content box's left).
+    #[test]
+    fn rtl_textarea_align_click_line2() {
+        let mut e = rtl_ta_engine();
+        let (il, ir) = rtl_ta_ink_span(&mut e, "rl", 1);
+        assert_eq!(rtl_ta_click(&mut e, "rl", 1, ir as f64), "שלום\n".len(), "right end of line 2 -> its first index");
+        assert_eq!(rtl_ta_click(&mut e, "rl", 1, il as f64), "שלום\nעולם".len(), "left end of line 2 -> the end");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a selection from 0 across the newline to two characters into line 2 paints line 2's
+    /// highlight on the RIGHT part of its ink, and line 1's reaching its ink's right end (each right-anchored).
+    #[test]
+    fn rtl_textarea_align_selection_two_spans() {
+        let mut e = rtl_ta_engine();
+        let (il0, ir0) = rtl_ta_ink_span(&mut e, "rl", 0);
+        let (il1, ir1) = rtl_ta_ink_span(&mut e, "rl", 1);
+        let plain = rtl_field_paint(&mut e, "rl", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "rl", "שלום\nעו".len(), 0, false);
+        let c0 = rtl_ta_diff_cols(&mut e, "rl", 0, &plain, &sel);
+        let c1 = rtl_ta_diff_cols(&mut e, "rl", 1, &plain, &sel);
+        assert!(!c0.is_empty() && !c1.is_empty(), "a highlight on both rows");
+        assert!(*c0.last().unwrap() + 2 >= ir0 && c0[0] <= il0, "row 1 highlight covers its ink to the right end: {}..{}, ink {il0}..{ir0}", c0[0], c0.last().unwrap());
+        let (s0, s1) = (c1[0], *c1.last().unwrap());
+        assert!(s1 + 2 >= ir1 && s0 > il1 + 3, "row 2 highlight on the right part of its ink: {s0}..{s1}, ink {il1}..{ir1}");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a dir=auto Hebrew textarea (rtl by SR1199's first strong of the value) aligns the same:
+    /// ink in the right half, the caret at the end of line 1 at its ink's left end.
+    #[test]
+    fn rtl_textarea_align_dir_auto() {
+        let mut e = rtl_ta_engine();
+        let (l, _, w, _) = imgalt_rect(&mut e, "au");
+        let (il, ir) = rtl_ta_ink_span(&mut e, "au", 0);
+        assert!(il as f64 > l + w / 2.0, "dir=auto row 1 ink {il}..{ir} in the right half");
+        let c = rtl_ta_caret_col(&mut e, "au", 0, "שלום".len());
+        assert!(c <= il + 1 && c + 4 >= il, "caret at the end of line 1 at its ink's left end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): an ltr textarea keeps the old path (pin): `textarea_caret_from_point` answers None for its
+    /// advancer, the caret at the end of line 1 is `floor(content_x + width("hello"))` (textarea_caret's formula), and a
+    /// caret + a selection across the newline paint 0 px different from a `dir=ltr` twin.
+    #[test]
+    fn rtl_textarea_align_ltr_pin() {
+        let mut e = rtl_ta_engine();
+        let adv = rtl_field_adv(&e, "lt");
+        let node = dom_by_id(&e, "lt");
+        assert_eq!(render::textarea_caret_from_point(e.layout_tree.as_ref().unwrap(), &node, &adv, "hello\nworld", 3.0, 1), None);
+        let (l, _, _, _) = imgalt_rect(&mut e, "lt");
+        let c = rtl_ta_caret_col(&mut e, "lt", 0, 5);
+        assert_eq!(c, (l as f32 + adv.str("hello")).floor() as usize, "ltr caret at the prefix width");
+        let (la, ta, _, _) = imgalt_rect(&mut e, "lt");
+        let (lb, tb, w, h) = imgalt_rect(&mut e, "l2");
+        let a = rtl_field_paint(&mut e, "lt", 8, 2, true);
+        let b = rtl_field_paint(&mut e, "l2", 8, 2, true);
+        let sw = e.width as usize;
+        let mut diff = 0;
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let (ia, ib) = (((ta as usize + y) * sw + la as usize + x) * 4, ((tb as usize + y) * sw + lb as usize + x) * 4);
+                if a[ia..ia + 3] != b[ib..ib + 3] {
+                    diff += 1;
+                }
+            }
+        }
+        assert_eq!(diff, 0, "ltr textarea caret + selection paint as its dir=ltr twin");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the value-byte <-> row-byte map round-trips through break_lines' expansion: a tab to the
+    /// next 8-column stop, '\r' dropped (a byte right after a '\r' maps to the '\r' itself: the same expanded offset).
+    #[test]
+    fn rtl_textarea_align_byte_map_round_trip() {
+        assert_eq!(render::textarea_expanded_len("a\tb"), 9);
+        assert_eq!(render::textarea_expanded_len("\t\t"), 16);
+        assert_eq!(render::textarea_expanded_len("ש\r"), "ש".len());
+        let p = "a\tב\rc\t\tד x";
+        for (b, _) in p.char_indices().chain(std::iter::once((p.len(), ' '))) {
+            let back = render::textarea_src_byte(p, render::textarea_expanded_len(&p[..b]));
+            if p[..b].ends_with('\r') {
+                assert_eq!(back, b - 1, "after the \\r at {b}");
+            } else {
+                assert_eq!(back, b, "round trip at {b}");
+            }
+        }
+    }
 }
