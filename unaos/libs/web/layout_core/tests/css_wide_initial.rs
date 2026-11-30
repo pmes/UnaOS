@@ -3257,6 +3257,81 @@ fn text_align_last_pre_br() {
     assert!((left_edge(&b[3]) - 21.5).abs() <= 0.6, "the last line is centred: {b:?}");
 }
 
+// ---- AETHERTEXTJUSTIFYWIDE (LEDGER SR1188): text-justify inherit / unset / initial / revert through the explicit-inherit bit (named tail block) ----
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): a later `inherit` clears an earlier `none` and sets the bit (armed: before SR1188 the
+/// arm dropped it and `none` stood); laid out under an `inter-word` parent the first justified line stretches to 200
+/// again, where the own `none` control stays at its natural 170.
+#[test]
+fn text_justify_wide_inherit_after_none() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "inherit")]]);
+    assert_eq!(s.paint.text_justify, None, "inherit clears the earlier none");
+    assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "inherit writes the bit");
+    let n = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none", fifteen());
+    assert!((right_edge(&n[0]) - 170.0).abs() <= 0.5, "armed: an own none wins over the parent: {:?}", n[0]);
+    let i = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: inherit", fifteen());
+    assert!((right_edge(&i[0]) - 200.0).abs() <= 0.5 && left_edge(&i[0]) == 0.0, "inherit takes the parent's inter-word: {:?}", i[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `unset` on an inherited property is `inherit` (css-cascade-4 §7.3.3), alone and
+/// through `all: unset`; laid out it takes the parent's value.
+#[test]
+fn text_justify_wide_unset_is_inherit() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    for later in [&[("text-justify", "unset")][..], &[("all", "unset")][..]] {
+        let s = cascade(&[&[("text-justify", "none")], later]);
+        assert_eq!(s.paint.text_justify, None, "{later:?} clears the earlier none");
+        assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "{later:?} writes the bit");
+    }
+    let u = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: unset", fifteen());
+    assert!((right_edge(&u[0]) - 200.0).abs() <= 0.5, "unset takes the parent's inter-word: {:?}", u[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `initial` is `auto` (0), no bit, so it beats both an earlier value and the parent's
+/// `none` (the first line stretches to 200).
+#[test]
+fn text_justify_wide_initial_is_auto() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "initial")]]);
+    assert_eq!(s.paint.text_justify, Some(0), "initial is auto");
+    assert!(!s.paint.inherits(INHERIT_TEXT_JUSTIFY), "no inherit bit");
+    let a = align_last_lines("text-justify: none", "text-align: justify; text-justify: none; text-justify: initial", fifteen());
+    assert!((right_edge(&a[0]) - 200.0).abs() <= 0.5, "initial: auto, not the parent's none: {:?}", a[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `revert` (no UA rule for text-justify) erases the earlier value through
+/// `set_revert`: the field None, the revert mark, no inherit bit; the walk then carries the parent's value.
+#[test]
+fn text_justify_wide_revert_parent() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "revert")]]);
+    assert_eq!(s.paint.text_justify, None, "revert clears the earlier none");
+    assert!(!s.paint.inherits(INHERIT_TEXT_JUSTIFY), "no inherit bit");
+    assert_eq!(s.paint.revert & INHERIT_TEXT_JUSTIFY, INHERIT_TEXT_JUSTIFY, "the revert mark");
+    let r = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: revert", fifteen());
+    assert!((right_edge(&r[0]) - 200.0).abs() <= 0.5, "revert takes the parent's inter-word: {:?}", r[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): the bit is 65536 (the next free after SR1168's 32768), `inherit_bit` maps the
+/// property to it, `valued` carries it while the field holds a value, `set_inherit` clears the field, and a later value
+/// clears the bit across the merge.
+#[test]
+fn text_justify_wide_bit() {
+    use layout_core::paint::{inherit_bit, INHERIT_TEXT_ALIGN_LAST, INHERIT_TEXT_JUSTIFY};
+    assert_eq!(INHERIT_TEXT_JUSTIFY, 65536);
+    assert_eq!(INHERIT_TEXT_JUSTIFY, INHERIT_TEXT_ALIGN_LAST << 1, "the next free bit");
+    assert_eq!(inherit_bit("text-justify"), INHERIT_TEXT_JUSTIFY);
+    let mut s = styled(&[("text-justify", "inter-character")]);
+    assert_ne!(s.paint.valued() & INHERIT_TEXT_JUSTIFY, 0, "a value is valued");
+    s.paint.set_inherit(INHERIT_TEXT_JUSTIFY);
+    assert_eq!(s.paint.text_justify, None, "set_inherit clears the field");
+    assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "and sets the bit");
+    let m = cascade(&[&[("text-justify", "inherit")], &[("text-justify", "inter-word")]]);
+    assert_eq!(m.paint.text_justify, Some(2), "the later value stands");
+    assert!(!m.paint.inherits(INHERIT_TEXT_JUSTIFY), "and clears the bit");
+}
+
 // ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
 
 /// AETHERBIDIPLAINTEXTPERLINE (SR1183): lays `kids` in the 98px pre-wrap `<p>` (5px glyphs) under `extra`.
