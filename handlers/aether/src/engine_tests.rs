@@ -12554,3 +12554,60 @@ b</div>
         assert_eq!(font_shorthand_cs(&mut e, "td", "textDecoration"), "underline solid rgb(255, 0, 0)");
     }
 }
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): css-logical-1 §2 the inline-axis logical sides against the used direction (named tail block) ----
+
+#[cfg(test)]
+mod logical_dir_attr_tests {
+    /// AETHERLOGICALDIRATTR (SR1172): an `<html dir=rtl>` page (no CSS direction anywhere) with logical sides.
+    fn logical_dir_attr_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html dir="rtl"><head><style>
+            .a { padding-inline-start: 20px } .a { padding-right: 5px }
+            .b { padding-right: 5px } .b { padding-inline-start: 20px }
+        </style></head><body style="margin:0">
+            <div id="p" style="padding-inline-start: 20px"><div id="pc">x</div></div>
+            <div id="m" style="margin-inline-start: 30px">y</div>
+            <div id="f" style="padding-inline-start: 20px"><div id="fc">z</div></div>
+            <div id="a" class="a"><div id="ac">a</div></div>
+            <div id="b" class="b"><div id="bc">b</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): `#id`'s client rect (left, right).
+    fn lr(e: &mut crate::AetherEngine, id: &str) -> String {
+        let src = format!("(function(){{var r=document.getElementById('{id}').getBoundingClientRect();return r.left+','+r.right;}})()");
+        e.js_engine.as_mut().unwrap().eval_string(&src).unwrap()
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): the page's rtl puts padding-inline-start and margin-inline-start on the right
+    /// (before SR1172: `#pc` read 20,400 and `#m` 30,400).
+    #[test]
+    fn logical_dir_attr_page_rtl() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "pc"), "0,380", "padding-inline-start pads the right");
+        assert_eq!(lr(&mut e, "m"), "0,370", "margin-inline-start is the right margin");
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): the dir attribute flipped by setAttribute: the side flips on the relayout.
+    #[test]
+    fn logical_dir_attr_flip() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "fc"), "0,380");
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('f').setAttribute('dir', 'ltr')").unwrap();
+        e.render_frame();
+        assert_eq!(lr(&mut e, "fc"), "20,400", "ltr: the left");
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): css-logical-1 §4 across rules: on the same physical side the later declaration wins.
+    #[test]
+    fn logical_dir_attr_rule_order() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "ac"), "0,395", "logical then physical: padding-right 5px");
+        assert_eq!(lr(&mut e, "bc"), "0,380", "physical then logical: padding-right 20px");
+    }
+}
