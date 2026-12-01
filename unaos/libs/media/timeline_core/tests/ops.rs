@@ -9265,3 +9265,38 @@ fn striatrackorderdrag_refusals_keep_the_picks() {
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
     assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "a refused move leaves the selection where it was");
 }
+// ---- STRIATRACKORDERDRAGUNDOMAP (LEDGER SR10036): the header drag tags `TrackMap::Move`, so undo / redo remap the picks (named tail block) ----
+
+/// The five fixture's audio slots (1, 3, 4): A1 to A3's slot rotates them, V1 and V2 stay; `inv` takes `fwd` back, and
+/// the move the other way is the mirror rotation. Hand-worked, written, not run.
+#[test]
+fn striatrackorderdragundomap_move_map_fwd_inv() {
+    use timeline_core::editor::TrackMap;
+    let m = TrackMap::Move(1, 4, 0b11010);
+    let fwd: Vec<Option<usize>> = (0..5).map(|t| m.fwd(t)).collect();
+    assert_eq!(fwd, vec![Some(0), Some(4), Some(2), Some(1), Some(3)]);
+    for t in 0..5 {
+        assert_eq!(m.inv(m.fwd(t).unwrap()), Some(t), "{t}");
+    }
+    let back = TrackMap::Move(4, 1, 0b11010);
+    assert_eq!((back.fwd(4), back.fwd(1), back.fwd(3), back.fwd(2)), (Some(1), Some(3), Some(4), Some(2)));
+}
+
+/// A1's clip picked with A2's in the set and the target on A2; A1 dragged to A3's slot moves the picks; undo puts every
+/// pick back on its own track (before this arc the selection stayed on (4, 0), A3's clip); redo moves them again.
+#[test]
+fn striatrackorderdragundomap_undo_redo_remap_the_picks() {
+    let tl = striatrackorderdrag_five();
+    let mut st = EditorState::new(tl.clone());
+    st.select(3, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    st.target = Some(3);
+    assert_eq!(st.move_track_to(1, 4), Ok(()));
+    assert_eq!((st.selection, st.set.clone(), st.target), (Some((4, 0)), vec![(1, 0), (4, 0)], Some(1)));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    assert_eq!((st.selection, st.set.clone(), st.target), (Some((1, 0)), vec![(1, 0), (3, 0)], Some(3)), "undo remaps the picks");
+    assert_eq!(st.selected(), Some(tl.tracks[1].clips[0].clone()), "the picked clip is A1's again");
+    assert!(st.redo());
+    assert_eq!((st.selection, st.set.clone(), st.target), (Some((4, 0)), vec![(1, 0), (4, 0)], Some(1)), "redo moves them again");
+}
