@@ -12984,7 +12984,7 @@ impl Face {
 // ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): a Shift-click on an opacity point removes it (named tail block) ----
 // The unmoved release of a Shift press on a point of the selected video clip's painted opacity curve (timeline_core's
 // `Drag::opacity_key_removal`) is ONE `set_selected_opacity_keys` of the points without it; the NOTE reads `opacity key
-// cleared at <tick>` (the `opacity-unkey` word's own note, SR9048; the point's timeline tick); a refusal stays `drag:
+// cleared at <tick>` (the `opacity-unkey` word's own note, SR9048; the point's timeline tick, `Clip::key_at`: SR10017); a refusal stays `drag:
 // <EditError>` on `last_error`.
 impl Face {
     /// The release was a Shift-click on an opacity point (`Some(true)`, committed or refused); `None` for any other.
@@ -12992,7 +12992,7 @@ impl Face {
         let (keys, s) = d.opacity_key_removal(&self.state)?;
         let c = self.state.selected()?;
         match self.state.set_selected_opacity_keys(keys) {
-            Ok(()) => self.note = Some(format!("opacity key cleared at {}", c.at + (s - c.src_in))),
+            Ok(()) => self.note = Some(format!("opacity key cleared at {}", c.key_at(s))), // STRIAOPACITYUNKEYNOTERATE (SR10017): the tick that shows the point, where it painted (file tail)
             Err(e) => self.last_error = Some(format!("drag: {e}")),
         }
         Some(true)

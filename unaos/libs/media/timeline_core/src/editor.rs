@@ -7278,9 +7278,9 @@ impl EditorState {
 // face's source strip scrub snaps to it (SR9184's targets). Session state: no commit, no undo step, no dirty, timeline,
 // playhead and selection untouched. A gap at the playhead is refused by name (`EditError::NoClip`), nothing loaded.
 
-/// The source tick clip `c` shows at timeline tick `t`, clamped into the clip.
+/// The source tick clip `c` shows at timeline tick `t`, clamped into the clip (the clip's rate and direction: `Clip::key_tick`).
 fn clip_src_tick(c: Clip, t: i64) -> i64 {
-    c.src_in + (t - c.at).clamp(0, (c.len() - 1).max(0))
+    c.key_tick(t.clamp(c.at, (c.end() - 1).max(c.at))) // STRIAMATCHRATE (SR10007): the clip's own clock, clamped into the clip (file tail)
 }
 
 impl EditorState {
@@ -7835,10 +7835,10 @@ mod striaentryusage_tests {
 // `seek`. Session state: no commit, no undo step, no dirty, the monitor untouched. Refused by name: nothing loaded
 // (`EditError::NoSource`), no clip uses that frame (`EditError::NoClip`); a refusal changes nothing.
 
-/// The first timeline tick clip `c` shows source tick `k` at: THE inverse of [`clip_src_tick`], its pair (the speed-chain
-/// fold swaps the two bodies together; the opacity fold keeps ONE of this and `Clip::key_at`, the same body).
+/// The first timeline tick clip `c` shows source tick `k` at: THE inverse of [`clip_src_tick`], its pair: `Clip::key_at`
+/// kept inside the clip (STRIAMATCHRATE SR10007).
 fn clip_tick_at(c: Clip, k: i64) -> i64 {
-    c.at + (k - c.src_in)
+    c.key_at(k).min((c.end() - 1).max(c.at)) // STRIAMATCHRATE (SR10007): the one inverse, kept inside the clip (file tail)
 }
 
 impl EditorState {
@@ -13482,6 +13482,91 @@ impl EditorState {
             "select-video" => Some(self.select_kind(crate::Kind::Video)),
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
+        }
+    }
+}
+// ---- STRIAMATCHRATE (LEDGER SR10007): the match pair on the clip's own clock (named tail block) ----
+// NLE-MATCH-RATE: `match`, bare `source` and `match-back` read the clip's own clock through [`clip_src_tick`] /
+// [`clip_tick_at`], whose bodies are `Clip::key_tick` / `Clip::key_at` (SR9972), both clamped into the clip. On a
+// re-rated or reversed clip `match` loads the frame the clip shows at the playhead and `match-back` lands on the first tick
+// that shows the loaded frame. A source tick the rate skips at the clip's last step lands on the clip's last tick (the
+// nearest frame shown before the asked one), never on its end. At 1x forward every value is the old one.
+
+#[cfg(test)]
+mod striamatchrate_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A (50) and B (50); V1 A 13..23 at 0, `b` at 10, A 23..33 at 25.
+    fn state(b: Clip) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0), b, Clip::new(a, 23, 33, 25)];
+        EditorState::new(tl)
+    }
+
+    fn b() -> Clip {
+        Clip::new(SourceId(1), 0, 10, 10)
+    }
+
+    /// B at 2x (10..15): `match` at 12 loads 4; `match-back` from 0 lands on 12; source 5 (skipped) lands on 13, which
+    /// shows 6. No undo step.
+    #[test]
+    fn striamatchrate_two_x() {
+        let mut st = state(b().at_rate(0x2_0000));
+        st.seek(12);
+        assert_eq!(st.verb("match"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| (m.src, m.at, m.matched)), Some((SourceId(1), 4, Some(4))));
+        st.seek(0);
+        assert_eq!(st.verb("match-back"), Some(Ok(())));
+        assert_eq!((st.playhead, st.selection), (12, Some((0, 1))));
+        assert_eq!(st.source_seek(5), Ok(()));
+        assert_eq!(st.verb("match-back"), Some(Ok(())));
+        assert_eq!((st.playhead, st.selection), (13, Some((0, 1))));
+        assert_eq!(st.undo_depth(), 0);
+    }
+
+    /// B reversed at 1x (10..20): `match` at 12 loads 7; `match-back` from 0 lands on 12; source 9 lands on 10, source 0
+    /// on 19.
+    #[test]
+    fn striamatchrate_reversed() {
+        let c = b().reversed(true);
+        let mut st = state(c);
+        st.seek(12);
+        assert_eq!(st.verb("match"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.at), Some(7));
+        st.seek(0);
+        assert_eq!(st.verb("match-back"), Some(Ok(())));
+        assert_eq!((st.playhead, st.selection), (12, Some((0, 1))));
+        assert_eq!((clip_tick_at(c, 9), clip_tick_at(c, 0)), (10, 19));
+    }
+
+    /// Both fns stay inside the clip: bare `source` past a 2x clip loads its last shown frame 8; at 4x (shows 0, 4, 8 at
+    /// 10..13) the skipped source 9 lands on 12, not on the end 13; reversed 4x source 0 lands on 12 too.
+    #[test]
+    fn striamatchrate_clamps() {
+        let mut st = state(b().at_rate(0x2_0000));
+        st.select(0, 1).unwrap();
+        st.seek(30);
+        assert_eq!(st.verb("source"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.at), Some(8));
+        let c = b().at_rate(0x4_0000);
+        assert_eq!((clip_src_tick(c, 99), clip_tick_at(c, 9), clip_tick_at(c, 8)), (8, 12, 12));
+        assert_eq!(clip_tick_at(c.reversed(true), 0), 12);
+    }
+
+    /// 2x, 0.5x and reversed 2x: the landing of every shown frame is at or before the tick that shows it and shows the
+    /// same frame.
+    #[test]
+    fn striamatchrate_round_trip() {
+        for c in [b().at_rate(0x2_0000), b().at_rate(0x8000), b().at_rate(0x2_0000).reversed(true)] {
+            for t in c.at..c.end() {
+                let k = clip_src_tick(c, t);
+                assert!(clip_tick_at(c, k) <= t, "{c:?} {t}");
+                assert_eq!(clip_src_tick(c, clip_tick_at(c, k)), k, "{c:?} {t}");
+            }
         }
     }
 }
