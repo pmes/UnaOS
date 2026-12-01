@@ -5046,7 +5046,7 @@ mod striagainenvelope_tests {
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the timeline ticks a keyed clip shows its points at (named tail block) ----
 // A clip's placement points sit on SOURCE ticks ([`XKeys`]); [`Clip::point_tick`] maps one back to the timeline (the
 // inverse of [`Clip::key_tick`]: [`Clip::key_at`], rated and reversed since SR10018) and [`Clip::point_ticks`] yields only the points the clip SHOWS (a trim can leave
-// a point outside the span). Read by the editor's `pip prev` / `pip next` and the painter's key marks.
+// a point outside the span). Read by the editor's `pip prev` / `pip next`, `point prev` / `point next` (SR10094) and the painter's key marks.
 impl Clip {
     /// The timeline tick source tick `src_t` shows at on this clip (the first tick that shows it, [`Clip::key_at`]).
     pub fn point_tick(&self, src_t: i64) -> i64 {
@@ -5572,7 +5572,7 @@ impl Clip {
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
 // gain env (NLE-POINT-NAV-GAINENV) BUILT by SR9956 as `.chain(c.gain_env_point_ticks().filter(move |_| all))` (on `shown_ticks`);
 // opacity (NLE-POINT-NAV-OPACITY) BUILT by SR9949 as `.chain(c.opacity_point_ticks().filter(move |_| all))` (on `key_at`, not `shown_ticks`);
-// placement (NLE-POINT-NAV-XKEYS) `.chain(c.point_ticks().filter(move |_| all))`. "No point that way" is `EditError::NoPoint`.
+// placement (NLE-POINT-NAV-XKEYS) BUILT by SR10094 as `.chain(c.point_ticks().filter(move |_| all))` (SR9069's `Clip::point_ticks`, on `key_at` + `covers`, the ticks `pip prev|next` and the key marks read). "No point that way" is `EditError::NoPoint`.
 impl Clip {
     /// STRIAPOINTNAVALL: the timeline ticks this clip shows of the SOURCE ticks `src`, in their order.
     pub fn shown_ticks<'a, I>(&'a self, src: I) -> impl Iterator<Item = i64> + 'a
