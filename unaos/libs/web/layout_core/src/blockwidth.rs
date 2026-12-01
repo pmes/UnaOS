@@ -34,7 +34,7 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
         for &k in &kids {
             let Ok(kst) = tree.taffy.style(k).cloned() else { continue }; let kst = author_maxwidth_road(tree, k, kst, saved);
             if !crate::collapse::in_flow_block_pub(tree, k, &kst)
-                || kst.position == Position::Absolute
+                || kst.position == Position::Absolute || author_full_width(tree, k, &kst)
                 || (kst.size.width != Dimension::percent(1.0) && !author_auto_fill(tree, k, &kst))
             {
                 continue;
@@ -242,4 +242,17 @@ fn author_maxwidth_road<H: Host>(tree: &mut LayoutTree<H>, k: NodeId, kst: Style
     saved.push((k, kst));
     let _ = tree.taffy.set_style(k, n.clone());
     n
+}
+
+// ---- AETHERFLEXORDERRTL (LEDGER SR1293): an author `width: 100%` is a declared width, not the builder's placeholder (named tail block) ----
+
+/// AETHERFLEXORDERRTL (SR1293): CSS 2.2 §10.3.3: an AUTHOR `width: 100%` (`PaintStyle::has_width`, ABSSHRINK's flag) is the
+/// content width: under `box-sizing: content-box` the padding and border add to it and the box overflows its container
+/// (Chromium 158: 220 for 10px side padding in 200), under `border-box` it is 200. [`walk`] leaves it to taffy; only the
+/// builder's own placeholder takes the auto + stretch road. Tables and table parts keep theirs (table.rs owns their widths).
+fn author_full_width<H: Host>(tree: &LayoutTree<H>, k: NodeId, kst: &Style) -> bool {
+    use crate::DomNode;
+    kst.size.width == Dimension::percent(1.0)
+        && tree.paint_map.get(&k).and_then(|p| p.has_width) == Some(true)
+        && !tree.node_map.get(&k).and_then(|n| n.tag()).is_some_and(|t| t == "table" || crate::tree::is_table_part(&t))
 }

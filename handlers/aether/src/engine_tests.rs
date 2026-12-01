@@ -31117,14 +31117,11 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { padding-left: 10%; width: 50px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,70,10");
     }
 
-    /// KNOWN DEFECT: `width: 100%` plus 10px side padding in 200px is 220 wide (content-box). Chromium 158: `0,0,220,10`. Today:
-    /// `0,0,200,10`. Cause: an author `width: 100%` is indistinguishable from the builder's 100% placeholder: `blockwidth::walk`
-    /// turns every child whose width equals `Dimension::percent(1.0)` into `auto` + stretch
-    /// (unaos/libs/web/layout_core/src/blockwidth.rs:37), so the padding no longer adds to it. Owed
-    /// AETHER-LAYOUT-AUTHOR-WIDTH-100.
+    /// `width: 100%` plus 10px side padding in 200px is 220 wide (content-box). Chromium 158: `0,0,220,10`.
+    /// AETHERFLEXORDERRTL (SR1293) flipped this AETHER-LAYOUT-AUTHOR-WIDTH-100 pin.
     #[test]
-    fn audit_layout_width_100_padding_overflows_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { width: 100%; padding: 0 10px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,200,10", "today (Chromium 158: 0,0,220,10)");
+    fn audit_layout_width_100_padding_overflows() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { width: 100%; padding: 0 10px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,220,10");
     }
 
     /// `width: auto` plus 10px side padding in 200px fills exactly 200. Chromium 158: `0,0,200,10`.
@@ -31199,13 +31196,11 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#w { height: 80px } #a { height: 100% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,400,80");
     }
 
-    /// KNOWN DEFECT: The `html, body { height: 100% }` idiom gives a `height: 100%` child the viewport height. Chromium 158:
-    /// `0,0,400,200`. Today: `0,0,400,0`. Cause: the root's `height: 100%` chain does not reach the body: the percentage resolves
-    /// against an indefinite height; not traced further (the html box's size in unaos/libs/web/layout_core/src/tree.rs `layout`).
-    /// Owed AETHER-LAYOUT-HTML-BODY-PCT-HEIGHT.
+    /// The `html, body { height: 100% }` idiom gives a `height: 100%` child the viewport height. Chromium 158:
+    /// `0,0,400,200`. AETHERFLEXORDERRTL (SR1293) flipped this AETHER-LAYOUT-HTML-BODY-PCT-HEIGHT pin.
     #[test]
-    fn audit_layout_html_body_height_100_known_defect() {
-        assert_eq!(audit_layout_rects(r#"html, body { height: 100% } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,0", "today (Chromium 158: 0,0,400,200)");
+    fn audit_layout_html_body_height_100() {
+        assert_eq!(audit_layout_rects(r#"html, body { height: 100% } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,200");
     }
 
     /// A `min-height: 100vh` body leaves a `height: 100%` child at auto (0): min-height is not a definite height. Chromium 158:
@@ -31465,13 +31460,11 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#p { position: relative } #a { position: absolute; width: 10px; height: 10px }"#, r#"<div id="p"><div style="height:30px"></div><div id="a"></div></div>"#, "a"), "0,30,10,10");
     }
 
-    /// KNOWN DEFECT: An absolute box with no offsets takes no space: the next block starts at its static y. Chromium 158:
-    /// `0,30,400,10`. Today: `0,80,400,10`. Cause: `apply_specs` keeps an absolutely positioned box with no inset IN FLOW (taffy
-    /// `Relative`) to give it its static position (unaos/libs/web/layout_core/src/tree.rs:1675-1677), so the box also takes its
-    /// 50px of flow space. Owed AETHER-LAYOUT-ABS-STATIC-TAKES-SPACE.
+    /// An absolute box with no offsets takes no space: the next block starts at its static y. Chromium 158: `0,30,400,10`.
+    /// AETHERFLEXORDERRTL (SR1293) flipped this AETHER-LAYOUT-ABS-STATIC-TAKES-SPACE pin.
     #[test]
-    fn audit_layout_abs_static_position_no_space_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 50px } #b { height: 10px }"#, r#"<div style="height:30px"></div><div id="a"></div><div id="b"></div>"#, "b"), "0,80,400,10", "today (Chromium 158: 0,30,400,10)");
+    fn audit_layout_abs_static_position_no_space() {
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 50px } #b { height: 10px }"#, r#"<div style="height:30px"></div><div id="a"></div><div id="b"></div>"#, "b"), "0,30,400,10");
     }
 
     /// An absolute child of a `justify-content: center; align-items: center` flex is centred by them (90, 15). Chromium 158:
@@ -31818,20 +31811,18 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { width: 50px; max-height: 30px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,50,30");
     }
 
-    /// KNOWN DEFECT: `order: 2` on the first of three moves it last (x 100). Chromium 158: `100,0,50,10 0,0,50,10 50,0,50,10`.
-    /// Today: `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: layout_core has no `order` arm (only the CSSOM default,
-    /// handlers/aether/src/js/cssom.rs:1102); items keep source order. Owed AETHER-FLEX-ORDER.
+    /// `order: 2` on the first of three moves it last (x 100). Chromium 158: `100,0,50,10 0,0,50,10 50,0,50,10`.
+    /// AETHERFLEXORDERRTL (SR1293) flipped this AETHER-FLEX-ORDER pin.
     #[test]
-    fn audit_layout_order_moves_last_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #a { order: 2 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 100,0,50,10 0,0,50,10 50,0,50,10)");
+    fn audit_layout_order_moves_last() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #a { order: 2 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "100,0,50,10 0,0,50,10 50,0,50,10");
     }
 
-    /// KNOWN DEFECT: `order: -1` on the last of three moves it first. Chromium 158: `50,0,50,10 100,0,50,10 0,0,50,10`. Today:
-    /// `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: layout_core has no `order` arm (only the CSSOM default,
-    /// handlers/aether/src/js/cssom.rs:1102); items keep source order. Owed AETHER-FLEX-ORDER.
+    /// `order: -1` on the last of three moves it first. Chromium 158: `50,0,50,10 100,0,50,10 0,0,50,10`.
+    /// AETHERFLEXORDERRTL (SR1293) flipped this AETHER-FLEX-ORDER pin.
     #[test]
-    fn audit_layout_order_negative_first_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #c { order: -1 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 50,0,50,10 100,0,50,10 0,0,50,10)");
+    fn audit_layout_order_negative_first() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #c { order: -1 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "50,0,50,10 100,0,50,10 0,0,50,10");
     }
 
     /// With `align-items: baseline`, items with no text align their bottom edges (synthesized baselines): a 20px item at y 20
@@ -31863,13 +31854,11 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column-reverse; height: 100px } #f > div { height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,80,400,20 0,60,400,20 0,40,400,20");
     }
 
-    /// KNOWN DEFECT: `row-reverse; justify-content: flex-end` packs the items at the left (c at 0). Chromium 158: `100,0,50,10
-    /// 0,0,50,10`. Today: `350,0,50,10 250,0,50,10`. Cause: `justify-content: flex-end` is stored as taffy's physical `END`
-    /// (unaos/libs/web/layout_core/src/css.rs:1165), not `FLEX_END`, so under `row-reverse` it packs at the right instead of the
-    /// main-end (left). Owed AETHER-FLEX-REVERSE-FLEX-END.
+    /// `row-reverse; justify-content: flex-end` packs the items at the left (c at 0). Chromium 158: `100,0,50,10
+    /// 0,0,50,10`. AETHERFLEXORDERRTL (SR1293) flipped this AETHER-FLEX-REVERSE-FLEX-END pin.
     #[test]
-    fn audit_layout_row_reverse_justify_end_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: flex-end } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "350,0,50,10 250,0,50,10", "today (Chromium 158: 100,0,50,10 0,0,50,10)");
+    fn audit_layout_row_reverse_justify_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: flex-end } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "100,0,50,10 0,0,50,10");
     }
 
     /// `flex-wrap: wrap-reverse` puts the first line at the bottom of a 100px box. Chromium 158: `0,80,150,20 0,60,150,20`.
@@ -32438,31 +32427,25 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 10, 5), (0, 255, 0), "(10, 5)");
     }
 
-    /// KNOWN DEFECT: `direction: rtl` on a flex row places the first 50px item at the right (350). Chromium 158: `350,0,50,10
-    /// 300,0,50,10 250,0,50,10`. Today: `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: `direction` only sets `PaintStyle::rtl`
-    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
-    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    /// `direction: rtl` on a flex row places the first 50px item at the right (350). Chromium 158: `350,0,50,10 300,0,50,10
+    /// 250,0,50,10`. AETHERFLEXORDERRTL (SR1293) flipped this AETHER-LAYOUT-RTL-FLIP pin.
     #[test]
-    fn audit_layout_rtl_flex_order_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 350,0,50,10 300,0,50,10 250,0,50,10)");
+    fn audit_layout_rtl_flex_order() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "350,0,50,10 300,0,50,10 250,0,50,10");
     }
 
-    /// KNOWN DEFECT: `direction: rtl` on a 100 / 100 grid places a at x 300. Chromium 158: `300,0,100,20 200,0,100,20`. Today:
-    /// `0,0,100,20 100,0,100,20`. Cause: `direction` only sets `PaintStyle::rtl`
-    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
-    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    /// `direction: rtl` on a 100 / 100 grid places a at x 300. Chromium 158: `300,0,100,20 200,0,100,20`.
+    /// AETHERFLEXORDERRTL (SR1293) flipped this AETHER-LAYOUT-RTL-FLIP pin.
     #[test]
-    fn audit_layout_rtl_grid_columns_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#g { display: grid; direction: rtl; grid-template-columns: 100px 100px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,20 100,0,100,20", "today (Chromium 158: 300,0,100,20 200,0,100,20)");
+    fn audit_layout_rtl_grid_columns() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; direction: rtl; grid-template-columns: 100px 100px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "300,0,100,20 200,0,100,20");
     }
 
-    /// KNOWN DEFECT: `direction: rtl` on a table places the first cell on the right. Chromium 158: `100,0,100,10 0,0,100,10`.
-    /// Today: `0,0,100,10 100,0,100,10`. Cause: `direction` only sets `PaintStyle::rtl`
-    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
-    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    /// `direction: rtl` on a table places the first cell on the right. Chromium 158: `100,0,100,10 0,0,100,10`.
+    /// AETHERFLEXORDERRTL (SR1293) flipped this AETHER-LAYOUT-RTL-FLIP pin.
     #[test]
-    fn audit_layout_rtl_table_columns_known_defect() {
-        assert_eq!(audit_layout_rects(r#"table { direction: rtl; border-spacing: 0; width: 200px } td { padding: 0; width: 100px; height: 10px }"#, r#"<table><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,100,10 100,0,100,10", "today (Chromium 158: 100,0,100,10 0,0,100,10)");
+    fn audit_layout_rtl_table_columns() {
+        assert_eq!(audit_layout_rects(r#"table { direction: rtl; border-spacing: 0; width: 200px } td { padding: 0; width: 100px; height: 10px }"#, r#"<table><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "100,0,100,10 0,0,100,10");
     }
 
     /// `direction: rtl` with the default `text-align: start` puts a 50px inline-block at the right (350). Chromium 158:
@@ -32514,6 +32497,189 @@ hello!</pre>
     #[test]
     fn audit_layout_rtl_float_inline_start() {
         assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #f { float: inline-start; width: 50px; height: 10px }"#, r#"<div id="d"><div id="f"></div></div>"#, "f"), "350,0,50,10");
+    }
+
+    // ---- AETHERFLEXORDERRTL (LEDGER SR1293): out-of-flow static abspos, the root % height, author width 100%, flex-relative alignment, `order`, rtl flex / grid / table (named tail block) ----
+    // Every expected value below was measured in the container's headless Chromium 158.0.8127.36 (400x200, device scale 1,
+    // every non-loopback host refused; scratch harness aetherflexorderrtl/oracle/measure.js).
+
+    const FLEX_ORDER_RTL_ABC: &str = r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#;
+
+    /// A no-inset absolute dropdown under a 20px button sits at y 20 and does not push the next block (also at y 20); the
+    /// positioned parent's auto height excludes it (20 + 10). Chromium 158: `0,20,100,50 0,20,400,10 0,0,400,30`.
+    #[test]
+    fn flex_order_rtl_abs_dropdown_takes_no_space() {
+        assert_eq!(audit_layout_rects(r#"#w { position: relative } #btn { height: 20px; width: 60px } #dd { position: absolute; width: 100px; height: 50px } #n { height: 10px }"#, r#"<div id="w"><div id="btn"></div><div id="dd"></div><div id="n"></div></div>"#, "dd n w"), "0,20,100,50 0,20,400,10 0,0,400,30");
+    }
+
+    /// The same dropdown with `top: 100%` is placed against the parent's 30px height (y 30), unchanged. Chromium 158:
+    /// `0,30,100,50 0,20,400,10 0,0,400,30`.
+    #[test]
+    fn flex_order_rtl_abs_dropdown_top_100() {
+        assert_eq!(audit_layout_rects(r#"#w { position: relative } #btn { height: 20px; width: 60px } #dd { position: absolute; top: 100%; width: 100px; height: 50px } #n { height: 10px }"#, r#"<div id="w"><div id="btn"></div><div id="dd"></div><div id="n"></div></div>"#, "dd n w"), "0,30,100,50 0,20,400,10 0,0,400,30");
+    }
+
+    /// A no-inset `position: fixed` box sits at its static y 30 and takes no space (the next block at 30). Chromium 158:
+    /// `0,30,10,50 0,30,400,10`.
+    #[test]
+    fn flex_order_rtl_fixed_no_inset_takes_no_space() {
+        assert_eq!(audit_layout_rects(r#"#f { position: fixed; width: 10px; height: 50px } #b { height: 10px }"#, r#"<div style="height:30px"></div><div id="f"></div><div id="b"></div>"#, "f b"), "0,30,10,50 0,30,400,10");
+    }
+
+    /// KNOWN DEFECT: a no-inset absolute span inside an inline formatting root sits after the text at the line's top (16, 0)
+    /// and adds nothing to the line. Chromium 158: `16,0,10,10 0,18,400,10 0,0,400,18`. Today: `16,8,10,10 0,18,400,10
+    /// 0,0,400,18` (no line space taken, but 8px low). Cause: `abs_static_out` (unaos/libs/web/layout_core/src/tree.rs
+    /// AETHERFLEXORDERRTL tail) leaves a box under an IFC root to the inline formatter's road, which sets it on the baseline.
+    /// Owed AETHER-LAYOUT-ABS-STATIC-INLINE.
+    #[test]
+    fn flex_order_rtl_abs_in_inline_root_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px } #n { height: 10px }"#, r#"<div id="p"><span>xx</span><span id="a"></span></div><div id="n"></div>"#, "a n p"), "16,8,10,10 0,18,400,10 0,0,400,18", "today (Chromium 158: 16,0,10,10 0,18,400,10 0,0,400,18)");
+    }
+
+    /// The app shell: `html, body, #root { height: 100% }` and a column flex root: header 20, `flex: 1` main 150, footer 30.
+    /// Chromium 158: `0,0,400,200 0,0,400,20 0,20,400,150 0,170,400,30`.
+    #[test]
+    fn flex_order_rtl_app_shell() {
+        assert_eq!(audit_layout_rects(r#"html, body, #root { height: 100% } #root { display: flex; flex-direction: column } #h { height: 20px } #m { flex: 1 } #ft { height: 30px }"#, r#"<div id="root"><div id="h"></div><div id="m"></div><div id="ft"></div></div>"#, "root h m ft"), "0,0,400,200 0,0,400,20 0,20,400,150 0,170,400,30");
+    }
+
+    /// With the UA body margin (8px), `html, body { height: 100% }` gives the body 200 (it overflows by the margins; the
+    /// margins do not subtract) and a 100% child is 384 x 200 at (8, 8). Chromium 158: `8,8,384,200`.
+    #[test]
+    fn flex_order_rtl_html_body_100_body_margin() {
+        let mut e = sel_engine(r#"<!doctype html><html><head><style>html, body { height: 100% } #a { height: 100% }</style></head><body><div id="a"></div></body></html>"#);
+        let r = imgalt_rect(&mut e, "a");
+        assert_eq!((r.0.round(), r.1.round(), r.2.round(), r.3.round()), (8.0, 8.0, 384.0, 200.0));
+    }
+
+    /// An auto-height html leaves `body { height: 100% }` indefinite: the 100% child is 0. Chromium 158: `0,0,400,0`.
+    #[test]
+    fn flex_order_rtl_html_auto_body_100() {
+        assert_eq!(audit_layout_rects(r#"body { height: 100% } #a { height: 100% }"#, r#"<div id="a"></div><div style="height:30px"></div>"#, "a"), "0,0,400,0");
+    }
+
+    /// `box-sizing: border-box; width: 100%` with 10px side padding in 200px is 200 wide. Chromium 158: `0,0,200,10`.
+    #[test]
+    fn flex_order_rtl_border_box_width_100() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { box-sizing: border-box; width: 100%; padding: 0 10px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,200,10");
+    }
+
+    /// `row-reverse; justify-content: flex-start` packs at the right (the main-start). Chromium 158: `350,0,50,10 300,0,50,10
+    /// 250,0,50,10`.
+    #[test]
+    fn flex_order_rtl_row_reverse_flex_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: flex-start } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "350,0,50,10 300,0,50,10 250,0,50,10");
+    }
+
+    /// `row-reverse; justify-content: start` packs at the LEFT (the inline start), still reversed. Chromium 158: `100,0,50,10
+    /// 50,0,50,10 0,0,50,10`.
+    #[test]
+    fn flex_order_rtl_row_reverse_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: start } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "100,0,50,10 50,0,50,10 0,0,50,10");
+    }
+
+    /// `row-reverse; justify-content: space-between`: a at the right, c at the left. Chromium 158: `350,0,50,10 175,0,50,10
+    /// 0,0,50,10`.
+    #[test]
+    fn flex_order_rtl_row_reverse_space_between() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: space-between } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "350,0,50,10 175,0,50,10 0,0,50,10");
+    }
+
+    /// `row-reverse; justify-content: center`. Chromium 158: `225,0,50,10 175,0,50,10 125,0,50,10`.
+    #[test]
+    fn flex_order_rtl_row_reverse_center() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: center } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "225,0,50,10 175,0,50,10 125,0,50,10");
+    }
+
+    /// `column-reverse; justify-content: flex-end` in 100px packs at the TOP (c at 0). Chromium 158: `0,40,400,20 0,20,400,20
+    /// 0,0,400,20`.
+    #[test]
+    fn flex_order_rtl_column_reverse_flex_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column-reverse; justify-content: flex-end; height: 100px } #f > div { height: 20px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "0,40,400,20 0,20,400,20 0,0,400,20");
+    }
+
+    /// Equal `order: 1` on a and c keeps their document order after b. Chromium 158: `50,0,50,10 0,0,50,10 100,0,50,10`.
+    #[test]
+    fn flex_order_rtl_order_equal_stable() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #a, #c { order: 1 }"#, FLEX_ORDER_RTL_ABC, "a b c"), "50,0,50,10 0,0,50,10 100,0,50,10");
+    }
+
+    /// `order: 1` on a grid item auto-places it last. Chromium 158: `100,0,50,10 0,0,50,10 50,0,50,10`.
+    #[test]
+    fn flex_order_rtl_order_grid() {
+        assert_eq!(audit_layout_rects(r#"#f { display: grid; grid-template-columns: 50px 50px 50px } #f > div { height: 10px } #a { order: 1 }"#, FLEX_ORDER_RTL_ABC, "a b c"), "100,0,50,10 0,0,50,10 50,0,50,10");
+    }
+
+    /// Painting follows order-modified document order: red a (`order: 1`, pulled back 25px) overlaps blue b and paints on
+    /// top at (35, 5). Chromium 158: a at x 25, `elementFromPoint(35, 5)` is a.
+    #[test]
+    fn flex_order_rtl_order_paint_order() {
+        let e = audit_css_engine(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #a { background: rgb(255, 0, 0); order: 1; margin-left: -25px } #b { background: rgb(0, 0, 255) }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 35, 5), (255, 0, 0), "(35, 5)");
+        assert_eq!(imgalt_px(&e, 10, 5), (0, 0, 255), "(10, 5)");
+    }
+
+    /// `order` changes neither `querySelectorAll` nor `children` nor sibling order (the DOM's). Chromium 158: `abc|abc|ab`.
+    #[test]
+    fn flex_order_rtl_order_keeps_dom_order() {
+        assert_eq!(audit_layout_probe(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #c { order: -1 }"#, FLEX_ORDER_RTL_ABC, r#"[...document.querySelectorAll('#f > div')].map(e => e.id).join('') + '|' + [...document.getElementById('f').children].map(e => e.id).join('') + '|' + document.getElementById('f').firstElementChild.id + document.getElementById('a').nextElementSibling.id"#), "abc|abc|ab");
+    }
+
+    /// rtl `row-reverse` runs left to right. Chromium 158: `0,0,50,10 50,0,50,10 100,0,50,10`.
+    #[test]
+    fn flex_order_rtl_rtl_row_reverse() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl; flex-direction: row-reverse } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10");
+    }
+
+    /// rtl `justify-content: flex-start` packs at the right. Chromium 158: `350,0,50,10 300,0,50,10 250,0,50,10`.
+    #[test]
+    fn flex_order_rtl_rtl_flex_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl; justify-content: flex-start } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "350,0,50,10 300,0,50,10 250,0,50,10");
+    }
+
+    /// rtl `justify-content: start` packs at the right. Chromium 158: `350,0,50,10 300,0,50,10 250,0,50,10`.
+    #[test]
+    fn flex_order_rtl_rtl_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl; justify-content: start } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "350,0,50,10 300,0,50,10 250,0,50,10");
+    }
+
+    /// rtl `justify-content: end` packs at the left. Chromium 158: `100,0,50,10 50,0,50,10 0,0,50,10`.
+    #[test]
+    fn flex_order_rtl_rtl_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl; justify-content: end } #f > div { width: 50px; height: 10px }"#, FLEX_ORDER_RTL_ABC, "a b c"), "100,0,50,10 50,0,50,10 0,0,50,10");
+    }
+
+    /// An rtl grid of three 100px columns places them right to left. Chromium 158: `300,0,100,20 200,0,100,20 100,0,100,20`.
+    #[test]
+    fn flex_order_rtl_rtl_grid_three_columns() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; direction: rtl; grid-template-columns: 100px 100px 100px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "300,0,100,20 200,0,100,20 100,0,100,20");
+    }
+
+    /// An rtl grid with `justify-items: start` puts each 50px item at its cell's right edge. Chromium 158: `350,0,50,20
+    /// 250,0,50,20`.
+    #[test]
+    fn flex_order_rtl_rtl_grid_justify_items_start() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; direction: rtl; grid-template-columns: 100px 100px; justify-items: start } #g div { width: 50px; height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "350,0,50,20 250,0,50,20");
+    }
+
+    /// An rtl table of three 100px columns runs right to left. Chromium 158: `200,0,100,10 100,0,100,10 0,0,100,10`.
+    #[test]
+    fn flex_order_rtl_rtl_table_three_columns() {
+        assert_eq!(audit_layout_rects(r#"table { direction: rtl; border-spacing: 0; width: 300px } td { padding: 0; width: 100px; height: 10px }"#, r#"<table><tr><td id="a"></td><td id="b"></td><td id="c"></td></tr></table>"#, "a b c"), "200,0,100,10 100,0,100,10 0,0,100,10");
+    }
+
+    /// The rtl holy grail: the 100px sidebar (first) on the right, `flex: 1` main to its left. Chromium 158: `300,0,100,50
+    /// 0,0,300,50`.
+    #[test]
+    fn flex_order_rtl_rtl_holy_grail() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl } #side { width: 100px; height: 50px } #main { flex: 1; height: 50px }"#, r#"<div id="f"><div id="side"></div><div id="main"></div></div>"#, "side main"), "300,0,100,50 0,0,300,50");
+    }
+
+    /// An ltr flex island inside an rtl flex row: the island sits at the right, its own items run left to right. Chromium 158:
+    /// `200,0,200,10 200,0,50,10 250,0,50,10`.
+    #[test]
+    fn flex_order_rtl_ltr_island_in_rtl() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl } #i { display: flex; direction: ltr; width: 200px } #i > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="i"><div id="x"></div><div id="y"></div></div></div>"#, "i x y"), "200,0,200,10 200,0,50,10 250,0,50,10");
     }
 }
 
