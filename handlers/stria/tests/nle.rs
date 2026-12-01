@@ -28816,3 +28816,27 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIAENTRYARGAACRATE (LEDGER SR9907): Tab completes aac:<k> from the rates the model names (named tail block) ----
+
+/// The open entry `export aac:` hints the two rates the model names (proxy's 64, the default 128), Tab cycles them in
+/// order and wraps; an `aac:<k>` matching none hints the rate rule SR887's refusal spells; nothing commits.
+#[test]
+fn striaentryargaacrate_tab_cycles_rates() {
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut f, "export aac:"));
+    assert_eq!(f.entry_hint().as_deref(), Some("2: aac:64 aac:128"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:64"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:128"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:64"), "the cycle wraps");
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut f, "export aac:9"));
+    assert_eq!(f.entry_hint().as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert_eq!(f.state.undo_depth(), 0, "completion and hint commit nothing");
+    println!("striaentryargaacrate: `export aac:` -> 2: aac:64 aac:128, Tab cycles, `export aac:9` -> the rate rule");
+}
