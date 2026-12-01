@@ -435,7 +435,7 @@ pub enum EditError {
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     /// STRIAPANAUTOMATION (SR9050): a clip's pan points are full ([`PAN_KEYS_MAX`]), or there is no point to clear.
     PanKey,
-    NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav)
+    NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav; `pip prev|next` since SR10152)
     /// STRIACLIPSWAP (SR9204): no clip beside the selected run on its track, a transition or audio fade on its edges, or a selection that is not one run on one track.
     Swap,
     /// STRIATRACKLOCK (SR9200): the edit would change a clip, transition or audio crossfade on a locked track.

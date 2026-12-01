@@ -5223,8 +5223,8 @@ mod striakshuttle_tests {
 
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the playhead to the selected clip's previous / next placement point (named tail block) ----
 // `pip prev` / `pip next` seek the playhead ([`EditorState::seek`]) to the nearest point the selected clip SHOWS
-// ([`crate::Clip::point_ticks`]) strictly before / after it. View-only: no commit, no undo step, the document unchanged.
-// Refused: no clip selected `EditError::NoClip`; no shown point that way (unkeyed, audio, past the last) `EditError::XKey`.
+// ([`crate::Clip::point_ticks`]) strictly before / after it, through THE shared [`crate::key_nav`] (SR10152). View-only: no commit, no undo step, the document unchanged.
+// Refused: no clip selected `EditError::NoClip`; no shown point that way (unkeyed, audio, past the last) `EditError::NoPoint` (SR10152, as `point prev|next`; was `XKey`).
 impl EditorState {
     /// The nav words of [`EditorState::verb`]; `None` when `v` is neither.
     fn xkey_nav_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -5235,13 +5235,13 @@ impl EditorState {
         };
         let Some(c) = self.selected() else { return Some(Err(EditError::NoClip)) };
         let ph = self.playhead;
-        let to = if next { c.point_ticks().filter(|&t| t > ph).min() } else { c.point_ticks().filter(|&t| t < ph).max() };
+        let to = crate::key_nav(c.point_ticks(), ph, next); // NLE-PIP-NAV-ONE (SR10152): THE shared nearest-point search (SR9131), as point prev|next
         Some(match to {
             Some(t) => {
                 self.seek(t);
                 Ok(())
             }
-            None => Err(EditError::XKey),
+            None => Err(EditError::NoPoint), // NLE-PIP-NAV-ONE (SR10152): no point that way, as point prev|next (was XKey)
         })
     }
 }

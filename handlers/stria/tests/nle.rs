@@ -13959,7 +13959,7 @@ fn striaxformkeysnav_face_buttons_and_nav() {
     assert_eq!(face.state.playhead, 18);
     assert_eq!(face.message_text().as_deref(), Some("pip: x 725 y 725 scale 250 keys 2"));
     assert!(face.verb("pip next"));
-    assert_eq!(face.last_error.take(), Some(format!("pip next: {}", timeline_core::EditError::XKey)));
+    assert_eq!(face.last_error.take(), Some(format!("pip next: {}", timeline_core::EditError::NoPoint))); // SR10152: was XKey
     assert_eq!((face.state.playhead, face.state.undo_depth()), (18, 3));
     assert!(face.verb("pip unkey"));
     assert_eq!(face.state.selected().map(|c| c.xkeys.len()), Some(1));
@@ -35449,4 +35449,29 @@ fn striaproxysaveframe_face_frame_reads_the_original() {
     assert!(img.rgba == orig.rgba, "the face's saved frame is the original's");
     println!("striaproxysaveframe: face frame at 3 with A proxied -> {}", png.display());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- STRIAPIPNAVONE (LEDGER SR10152): the face's pip prev refusal reads "no point that way" (named tail block) ----
+/// Points set at 11 and 18 on synth_fixture's clip 1 (as `striaxformkeysnav_face_buttons_and_nav`): from 11, `pip prev`
+/// has no point before it, and the message row reads `pip prev: no point that way` (`EditError::NoPoint`, as the point
+/// words), the playhead and the undo stack unmoved. Hand-worked; written, not run.
+#[test]
+fn striapipnavone_face_pip_prev_no_point() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.playhead = 11;
+    assert!(face.verb("pip tl"));
+    assert!(face.verb("pip key"));
+    face.state.playhead = 18;
+    assert!(face.verb("pip br"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 3);
+    face.state.playhead = 11;
+    assert!(face.verb("pip prev"));
+    assert_eq!(face.last_error.take(), Some(format!("pip prev: {}", timeline_core::EditError::NoPoint)));
+    assert_eq!(timeline_core::EditError::NoPoint.to_string(), "no point that way");
+    assert_eq!((face.state.playhead, face.state.undo_depth()), (11, 3));
+    println!("striapipnavone: face pip prev from 11 -> pip prev: no point that way (hand-worked)");
 }
