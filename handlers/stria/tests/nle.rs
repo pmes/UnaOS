@@ -30639,7 +30639,7 @@ fn striaclipdupfromblackpasthost_inside_fade_moves() {
 // `copy-here` writes timeline_core's `refusal_note` (`<word>: <EditError>`) plus `refusal_usage` (empty: the bare word has
 // no argument) to `last_error` and sets no note; the ONE commit never runs, so the timeline and undo depth stay. The texts
 // are written from lib.rs's Display arms as they read today. The whole cover (playhead 15) is NOT here: SR10052 lands it,
-// and its face witness is NLE-CLIP-DUP-FROMBLACK-OVER-HOST. Numbers hand-worked.
+// and its face witness is STRIACLIPDUPFROMBLACKOVERHOST's (SR10113, file tail). Numbers hand-worked.
 
 /// Playhead 13 with Z = A20..23 at 30 (SR10042's butted layout): Z ends at 33, X's copy's head, so `dup_unfade` keeps the
 /// fade on X; W's copy at 13..23 carves X to B3..5 and `moved_cut` finds no head with X's source edge: refused `Transition`.
@@ -35061,4 +35061,67 @@ fn striaundohisttrackgainch_face_history() {
     let line = face.note.take();
     assert_eq!(line.as_deref(), Some("history: 1 track-gain step -1.0 dB A1"));
     println!("striaundohisttrackgainch: {line:?}");
+}
+
+// ---- STRIACLIPDUPFROMBLACKOVERHOST (LEDGER SR10113): copy-here through the face over a picked clip whole (named tail block) ----
+// SR10052 (STRIACLIPDUPFROMBLACKOVER) was editor tests only. These drive the bare `copy-here` through `Face::verb`, whose
+// fall-through reaches timeline_core's ONE dispatch (`dup_to`), on SR10050's helper `striaclipdupfromblackpasthost_face`
+// (V1 W = A0..10 at 0, X = B0..5 at 20 with a from-black of 2 at 20, both selected). W's copy covers X whole: X is
+// overwritten and the fade moves whole to X's copy's head. No face fn names the word and `commit_landed` moves the set
+// onto the copies, so a landing leaves no note and no error; ONE undo step. Numbers hand-worked from SR10052's editor tests.
+
+/// Playhead 15: W's copy at 15..25 lies exactly over X (20..25); X is gone from the lane and the fade moves to X's copy at 35.
+#[test]
+fn striaclipdupfromblackoverhost_whole_cover_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(15);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 15), Clip::new(b, 0, 5, 35)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 35, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackoverhost: copy-here at 15 -> X overwritten whole, fade at 35, one undo");
+}
+
+/// Playhead 16 with Y = A20..25 at 25 (not picked): W's copy at 16..26 runs past X's end into Y, which keeps A21..25 at
+/// 26; the fade moves to X's copy at 36.
+#[test]
+fn striaclipdupfromblackoverhost_past_end_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, _) = striaclipdupfromblackpasthost_face(16);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 20, 25, 25));
+    let tl0 = face.state.timeline.clone();
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 16), Clip::new(a, 21, 25, 26), Clip::new(b, 0, 5, 36)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 36, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackoverhost: copy-here at 16 -> Y keeps A21..25 at 26, fade at 36, one undo");
+}
+// ---- STRIASELECTFWDLOCK (LEDGER SR10119): the face's forward-select words skip a locked track (named tail block) ----
+
+/// The synth fixture (V1 and A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25) with A1 locked, hand-worked: `select-back` at
+/// 20 picks V1's two clips only and the note names them; `select-track` on a primary in A1 is refused by name, the set
+/// kept; the document is not dirtied.
+#[test]
+fn striaselectfwdlock_face_skips_a_locked_track() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].locked = true;
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.seek(20);
+    assert!(face.verb("select-back"));
+    assert_eq!(face.state.set, vec![(0, 0), (0, 1)], "A1 is locked");
+    assert_eq!(face.message_text().as_deref(), Some("select-back: 2 clips on V1"));
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("select-track"));
+    assert_eq!(face.last_error.take(), Some(format!("select-track: {}", EditError::Select)));
+    assert_eq!(face.state.set, vec![(1, 0)], "the set kept");
+    assert!(!face.dirty() && face.state.timeline == tl, "a view word: the document is not dirtied");
+    println!("striaselectfwdlock: locked A1 skipped; select-track there -> {}", EditError::Select);
 }
