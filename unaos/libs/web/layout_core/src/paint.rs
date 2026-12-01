@@ -286,7 +286,7 @@ pub struct PaintStyle<H: Host> {
     /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): css-color-adjust-1 §2.1 `color-scheme` (inherited): None unspecified (the parent's), Some(bits) bit 0 light, bit 1 dark, Some(0) `normal`; read through `tree::ua_colours`.
     pub color_scheme: Option<u8>, pub sys_color: Option<u8>, pub sys_background: Option<u8>, pub sys_border: Option<(u8, u8)>, // SR1046: system colour keyword slots (index into SYSTEM_COLORS; border = (index, side mask)), resolved by tree::system_color_pass
     /// AETHERCSSBORDERCOLORSTORED (SR1058): a border colour declared on a side with no entry (style none here), kept per side [top, right, bottom, left] as (colour or the grey carrier, currentcolor) for the road that creates the side later (`border-width`, a style longhand, the merge onto an earlier rule's sides).
-    pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>,
+    pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>, pub collapse_grid: Option<Rc<crate::table::CollapseGrid>>, // AETHERTABLECOLLAPSEBORDERS (SR1274): a collapsed table's border grid (`table::layout_table` writes it after the cascade; the painter reads it)
 }
 
 
@@ -401,7 +401,7 @@ impl<H: Host> Default for PaintStyle<H> {
             outline_offset: None,
             currentcolor: 0,
             color_scheme: None, sys_color: None, sys_background: None, sys_border: None,
-            border_pending: None,
+            border_pending: None, collapse_grid: None,
         }
     }
 }

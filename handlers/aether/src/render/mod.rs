@@ -2934,7 +2934,7 @@ fn frame_walk(
                 // Chromium's control theme paints a 1px #767676 frame at the
                 // outer edge of the (2px) UA border; checkboxes and radios
                 // are drawn whole below.
-                let mut border = spec.border.map(|b| layout_core::paint::border_ink(b, spec.currentcolor, inherited.color)).or(if is_control && !checkable && !image_input && !file_input {
+                let mut border = spec.border.filter(|_| !collapse_owned(layout, node_id)).map(|b| layout_core::paint::border_ink(b, spec.currentcolor, inherited.color)).or(if is_control && !checkable && !image_input && !file_input {
                     Some(layout_core::paint::pending_frame(spec.border_pending, inherited.color, layout_core::ua_colours(inherited.scheme).frame)) // SR1058 fold: SR1031's scheme frame is the default side
                 } else {
                     None
@@ -3908,7 +3908,7 @@ fn frame_walk(
         }
         // Steps 6-7: z-index auto/0 positioned boxes in tree order, then
         // positive z-index ascending.
-        paint_layers(&layers[split..], surface);
+        paint_collapsed_borders(layout, node_id, current_x - sx as f32, current_y - sy as f32, surface, width, height, damage_rects, clip); paint_layers(&layers[split..], surface);
         finish_round_clip(surface);
         // AETHERSTYLE3 (SR103): css-multicol-1 §4.2 — a column rule midway in each gap between columns that
         // hold content, as tall as the column boxes (painted solid whatever its style).
@@ -5642,3 +5642,110 @@ pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<image::RgbaImage>,
     css_image(&u).map(|i| (i, d))
 }
 
+
+// ---- AETHERTABLECOLLAPSEBORDERS (LEDGER SR1274): the collapsed grid lines, painted once per segment centred on the line (named tail block) ----
+
+/// AETHERTABLECOLLAPSEBORDERS (SR1274): whether `id` is a collapsed table or one of its cells, whose borders are the
+/// table's grid lines ([`paint_collapsed_borders`]) and are not stroked by the box. Cost on a page without tables: one
+/// tag test per painted element (the ancestor walk runs for td / th only, at most 3 parents: tr, row group, table).
+fn collapse_owned(layout: &LayoutTree, id: NodeId) -> bool {
+    let grid = |n: NodeId| layout.paint_map.get(&n).is_some_and(|p| p.collapse_grid.is_some());
+    match layout.node_map.get(&id).and_then(|n| n.as_element().map(|e| e.name.local.as_ref().to_string())).as_deref() {
+        Some("table") => grid(id),
+        Some("td" | "th") => {
+            let mut n = layout.taffy.parent(id);
+            for _ in 0..3 {
+                let Some(p) = n else { return false };
+                if layout.paint_map.contains_key(&p) && layout.node_map.get(&p).and_then(|d| d.as_element().map(|e| e.name.local.as_ref() == "table")) == Some(true) {
+                    return grid(p);
+                }
+                n = layout.taffy.parent(p);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// AETHERTABLECOLLAPSEBORDERS (SR1274): a collapsed table's grid lines (CSS 2.2 §17.6.2 and Appendix E: after the cell
+/// backgrounds), each segment ONCE, centred on its line in its winner's width, colour and alpha: `table::CollapseGrid`
+/// holds the winners; the lines sit at the rows' unrounded offsets (taffy rounds the .5 half-border edges of the boxes)
+/// plus the grid's column offsets; a segment reaches half the widest crossing segment past each joint, and the
+/// segments paint in ascending `collapse_rank` so the winning line owns a corner. Dashed / dotted lines through
+/// [`dashes`]; double and the 3D styles paint solid (owed AETHER-TABLE-COLLAPSE-STYLES). (`tx`, `ty`): the table's
+/// border-box origin on screen.
+#[allow(clippy::too_many_arguments)]
+fn paint_collapsed_borders(
+    layout: &LayoutTree, table: NodeId, tx: f32, ty: f32, surface: &mut [u8], width: u32, height: u32,
+    damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    use layout_core::table::{collapse_rank, CollapseEdge};
+    let Some(g) = layout.paint_map.get(&table).and_then(|p| p.collapse_grid.clone()) else { return };
+    if walk_mode() == 1 || g.rows.is_empty() {
+        return;
+    }
+    let (n, nr) = (g.ncols, g.rows.len());
+    // Each row's (x, top, bottom) on screen.
+    let rowbox: Vec<(f32, f32, f32)> = g
+        .rows
+        .iter()
+        .map(|&r| {
+            let (mut x, mut y, mut p) = (tx, ty, Some(r));
+            while let Some(b) = p.filter(|&b| b != table) {
+                let l = layout.taffy.unrounded_layout(b);
+                x += l.location.x;
+                y += l.location.y;
+                p = layout.taffy.parent(b);
+            }
+            (x, y, y + layout.taffy.unrounded_layout(r).size.height)
+        })
+        .collect();
+    let line_y = |r: usize| if r < nr { rowbox[r].1 } else { rowbox[nr - 1].2 };
+    let row_x = |r: usize| rowbox[r.min(nr - 1)].0;
+    let wv = |r: usize, k: usize| if r < nr { g.v[r * (n + 1) + k].map_or(0.0, |e| e.w) } else { 0.0 };
+    let wh = |r: usize, c: usize| if c < n { g.h[r * n + c].map_or(0.0, |e| e.w) } else { 0.0 };
+    let mut segs: Vec<(CollapseEdge, f32, f32, f32, f32)> = Vec::new();
+    for r in 0..nr {
+        for k in 0..=n {
+            let Some(e) = g.v[r * (n + 1) + k] else { continue };
+            let x = row_x(r) + g.cols[k];
+            let joint = |r: usize| wh(r, k).max(if k > 0 { wh(r, k - 1) } else { 0.0 }) / 2.0;
+            segs.push((e, x - e.w / 2.0, line_y(r) - joint(r), x + e.w / 2.0, line_y(r + 1) + joint(r + 1)));
+        }
+    }
+    for r in 0..=nr {
+        for c in 0..n {
+            let Some(e) = g.h[r * n + c] else { continue };
+            let (y, xr) = (line_y(r), row_x(if r < nr { r } else { r - 1 }));
+            let joint = |k: usize| wv(r, k).max(if r > 0 { wv(r - 1, k) } else { 0.0 }) / 2.0;
+            segs.push((e, xr + g.cols[c] - joint(c), y - e.w / 2.0, xr + g.cols[c + 1] + joint(c + 1), y + e.w / 2.0));
+        }
+    }
+    segs.sort_by(|a, b| collapse_rank(&a.0).partial_cmp(&collapse_rank(&b.0)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut inks: std::collections::HashMap<NodeId, Inherited> = std::collections::HashMap::new();
+    for (e, x0, y0, x1, y1) in segs {
+        let Some(spec) = layout.paint_map.get(&e.owner) else { continue };
+        let Some(sides) = spec.border else { continue };
+        let inh = *inks.entry(e.owner).or_insert_with(|| inherited_at(layout, e.owner));
+        let side = e.side as usize;
+        let Some((_, color)) = layout_core::paint::border_ink(sides, spec.currentcolor, inh.color)[side] else { continue };
+        let alpha = (layout_core::css::border_side_alpha_ink(spec, side, inh.color_alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let (x0, y0) = (x0.round(), y0.round());
+        let (x1, y1) = (x1.round().max(x0 + 1.0), y1.round().max(y0 + 1.0));
+        let horizontal = side == 0 || side == 2;
+        let (a, b) = if horizontal { (x0, x1) } else { (y0, y1) };
+        let spans = match e.style {
+            1 => dashes(a, b, 3.0 * e.w, 3.0 * e.w),
+            2 => dashes(a, b, e.w, e.w),
+            _ => vec![(a, b)],
+        };
+        for (s0, s1) in spans {
+            let (s0, s1) = (s0.round(), s1.round());
+            if horizontal {
+                fill_rect(s0, y0, s1, y1, color, alpha, surface, width, height, damage_rects, clip);
+            } else {
+                fill_rect(x0, s0, x1, s1, color, alpha, surface, width, height, damage_rects, clip);
+            }
+        }
+    }
+}
