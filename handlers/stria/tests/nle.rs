@@ -5130,3 +5130,54 @@ fn striatrackendsel_refused() {
     assert_eq!((face.state.selection, face.state.undo_depth(), face.dirty()), (None, 0, false));
     println!("striatrackendsel: no selection, usage");
 }
+
+// ---- STRIATRACKENDSELKEY (LEDGER SR9750): the track-end sel chord (named tail block) ----
+
+/// With V1 cut to its first two clips (V1 ending at 20, A1 at 35; synth fixture, fps 25): A1's first clip selected, the
+/// GTK chord `Alt+Shift+End` (BrowserKey) lands the playhead on 35 worded `A1`; V1's second clip selected, it lands on 20
+/// (earlier) worded `V1`. The selection stays; no undo step, not dirty, the timeline unchanged. `Alt+End` is not taken.
+#[test]
+fn striatrackendselkey_chord() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 0).expect("A1 has a first clip");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+End".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("track-end A1: 00:00:01:10, 00:00:01:10 later"), 35));
+    face.state.select(0, 1).expect("V1 has a second clip");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+End".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("track-end V1: 00:00:00:20, 00:00:00:15 earlier"), 20));
+    assert!(!face.on(&bandy::SMessage::BrowserKey("Alt+End".into())), "Alt+End is not a key of this arc");
+    assert_eq!(face.state.playhead, 20);
+    assert_eq!(face.state.selection, Some((0, 1)));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.timeline == tl0), (0, false, true));
+    println!("striatrackendselkey: Alt+Shift+End -> A1 35 later, V1 20 earlier");
+}
+
+/// Nothing selected: the chord is taken and refused in `last_error` by the parent's text; the playhead stays.
+#[test]
+fn striatrackendselkey_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+End".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-end: sel needs a selected clip"));
+    assert_eq!((face.state.playhead, face.state.selection, face.state.undo_depth(), face.dirty()), (5, None, 0, false));
+    println!("striatrackendselkey: no selection, refused");
+}
+
+/// The chord is a KEYS row (the first row with that name) to `track-end sel`, which is not a VERBS word (no button); its
+/// HELP phrase is not the bare action and its keys help row names the chord.
+#[test]
+fn striatrackendselkey_keys_and_help() {
+    use stria::nle_face::{HELP, KEYS, VERBS, help_phrase, help_rows};
+    let (k, a) = ("Alt+Shift+End", "track-end sel");
+    assert_eq!(KEYS.iter().find(|(n, _)| *n == k).map(|r| r.1), Some(a), "the first row named {k}");
+    assert!(!VERBS.contains(&a), "{a}: a key's action, no button");
+    assert!(HELP.iter().any(|(x, _)| *x == a) && help_phrase(a) != a, "{a}: a phrase");
+    let rows = help_rows();
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} in the help");
+    println!("striatrackendselkey: {k} -> {a}, help {:?}", help_phrase(a));
+}
