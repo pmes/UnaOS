@@ -5893,7 +5893,7 @@ impl Face {
 // paint with the same key renders nothing and shows the still a render would give (render is deterministic per
 // (timeline, sources, t); the face's `Arc<Sources>` is fixed after `Face::new`), so every golden is byte-identical. A played
 // still drops the key (the next idle paint renders once, as before); a preview error drops it (an error re-reports every paint,
-// as before). A reel's summary is read once per SourceId, again after `seq_relink` reopens that reel (fold3 r5). Owed: NLE-PERF-PREVIEW-CACHE-AUDIO, NLE-PERF-PREVIEW-PLAYED-KEY,
+// as before). A reel's summary is read once per SourceId, again after `seq_relink` reopens that reel (fold3 r5) and after `seq_follow`, `seq_follow_owed`, `seq_import` and `watch_sources` reopen it (fold3 r6, `drop_summary`). Owed: NLE-PERF-PREVIEW-CACHE-AUDIO, NLE-PERF-PREVIEW-PLAYED-KEY,
 // NLE-PERF-MESSAGE-SHAPE.
 
 use timeline_core::SourceId;
@@ -5931,7 +5931,7 @@ impl PreviewCache {
     fn miss(&mut self) {
         self.key = None;
     }
-    /// Source `id`'s `Sources::summary`, read once per id (`Face::seq_relink` drops a reopened reel's entry).
+    /// Source `id`'s `Sources::summary`, read once per id (`drop_summary` drops a reopened reel's entry).
     fn summary(&self, src: &Sources, id: SourceId) -> Option<String> {
         if let Some((_, s)) = self.summaries.lock().unwrap_or_else(|e| e.into_inner()).0.iter().find(|(i, _)| *i == id) {
             return s.clone();
@@ -5941,6 +5941,11 @@ impl PreviewCache {
         g.0.push((id, s.clone()));
         g.1 += 1;
         s
+    }
+    /// fold3 r6 (SR918): drop source `id`'s cached summary, read again at the next reel line; called right after a site
+    /// reopens that reel's media (`seq_relink`, `seq_follow`, `seq_follow_owed`, `seq_import`, `watch_sources`). No generation moves (SR9912).
+    fn drop_summary(&mut self, id: SourceId) {
+        self.summaries.get_mut().unwrap_or_else(|e| e.into_inner()).0.retain(|(s, _)| *s != id); // fold3 r5 (SR9953 x SR918): the reopened reel's cached summary dropped by its SourceId (moved here from `seq_relink`, body unchanged)
     }
 }
 
@@ -9071,6 +9076,7 @@ impl Face {
             match r {
                 Ok(n) => { self.sources_gen += 1; self.reloaded.retain(|(s, _)| *s != src); self.reloaded.push((src, self.sources_gen)); self.watch_seen.lost.retain(|(r, _)| *r != reel); // STRIAWATCHRELINK (SR9181): a reloaded reel is found; STRIAPROXYWATCH (SR9079): the one generation moves (file tail)
                     lengths.push((reel.clone(), was, timeline_core::SourceIndex::duration(&*sources, src))); // STRIAPROXYWATCHLENGTH (SR9958)
+                    self.pcache.drop_summary(src); // fold3 r6 (SR918): the reloaded file's line is read again (`relink` reloads through here)
                     let follow = sources.clear_proxy(src);
                     if follow {
                         queue.push((src, reel.clone()));
@@ -12980,6 +12986,7 @@ impl Face {
         self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
         let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| format!("{SEQ_SOURCES_BUSY}; import after it ends"))?; // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
         sources.add_sequence(id, pat).map_err(|e| format!("{reel}: {e}"))?;
+        self.pcache.drop_summary(id); // fold3 r6 (SR918): an id an undone import held may carry that import's cached line
         let (rate, dur) = self.sources.seq_added(id).ok_or_else(|| format!("{reel}: not an image sequence"))?;
         let got = self.state.add_reel(reel, dur, None, rate).map_err(|e| format!("{reel}: {e}"))?;
         debug_assert_eq!(got, id, "add_source's id is its index");
@@ -14153,7 +14160,7 @@ impl Face {
         self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
         let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| format!("{SEQ_SOURCES_BUSY}; relink after it ends"))?; // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
         let abs = sources.seq_relink(&self.state.timeline, id, pat).map_err(|e| format!("{reel}: {e}"))?;
-        self.pcache.summaries.get_mut().unwrap_or_else(|e| e.into_inner()).0.retain(|(s, _)| *s != id); // fold3 r5 (SR9953 x SR918): the reopened reel's cached summary dropped by its SourceId, read again at the next reel line (no generation moves: SR9912)
+        self.pcache.drop_summary(id); // fold3 r5 (SR9953 x SR918): the reopened reel's cached summary dropped by its SourceId, read again at the next reel line (no generation moves: SR9912); fold3 r6: through the one tail fn
         let want = match &self.doc_path {
             Some(doc) => crate::nle::seq_doc_rel_path(&abs, doc),
             None => abs,
@@ -14934,6 +14941,7 @@ impl Face {
             return;
         };
         let errs: Vec<String> = moved.iter().filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
+        for s in &moved { self.pcache.drop_summary(s.id); } // fold3 r6 (SR918): each moved reel was reopened, or dropped as lost on a refusal; its line is read again
         if !errs.is_empty() {
             self.last_error = Some(format!("{v}: {}", errs.join("; ")));
         }
@@ -22861,6 +22869,7 @@ impl Face {
         };
         let owed = std::mem::take(&mut self.seq_owed);
         let errs: Vec<String> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && owed.contains(&s.id)).filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
+        for id in &owed { self.pcache.drop_summary(*id); } // fold3 r6 (SR918): each owed reel was reopened, or dropped as lost on a refusal; its line is read again
         if errs.is_empty() {
             return;
         }
