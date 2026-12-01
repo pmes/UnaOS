@@ -406,6 +406,7 @@ struct Aud {
     done: bool,
     /// NLE4B: the windowed-sinc converter (its table) for the last output rate asked of `take_at`.
     rs: Option<resample::Sinc>,
+    kept: Option<Kept>, // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch clip's stretch stream on this slot (file tail)
 }
 
 impl Aud {
@@ -421,7 +422,7 @@ impl Aud {
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
         let ch = channels.max(1) as usize;
-        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None })
+        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None })
     }
     /// Source samples `start..start + n`, interleaved (sample-exact; a hole in the stream is silence).
     fn take(&mut self, start: i64, n: i64) -> Result<Vec<f32>, RenderError> {
@@ -630,7 +631,8 @@ fn mix_run(
             *seeks += 1;
         }
         let start = samples(tl.tb.to_ns(l.src_t), rate);
-        let pcm = match take_reversed(tl, run, li, sources, slot, rate, ch, n, seeks)? { Some(p) => p, None => take_rated(tl, run, li, slot.as_mut().expect("opened above"), start, n, rate)? }; // STRIASPEEDREVERSE (SR9067): a reversed layer read forward and reversed (file tail); STRIACLIPSPEED (SR829): a rated clip's layer through the same Sinc at the effective rate (file tail)
+        let kept = take_kept(tl, run, li, sources, slot, rate, ch, n, seeks)?; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer re-opens its slot before the run's own tick and is stretched (file tail)
+        let pcm = match kept { Some(p) => p, None => match take_reversed(tl, run, li, sources, slot, rate, ch, n, seeks)? { Some(p) => p, None => take_rated(tl, run, li, slot.as_mut().expect("opened above"), start, n, rate)? } }; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer first (file tail); STRIASPEEDREVERSE (SR9067): a reversed layer read forward and reversed (file tail); STRIACLIPSPEED (SR829): a rated clip's layer through the same Sinc at the effective rate (file tail)
         mix_into(&mut acc, &pcm, l, n, ch.max(1) as usize);
         if let Some(t) = taps.as_mut() {
             mix_into(&mut t[l.track], &pcm, l, n, ch.max(1) as usize); // NLE4C: the same terms, the master acc untouched
@@ -1194,7 +1196,7 @@ impl Sources {
 // The run's start is the layer's exact `src_t` at `eff`, so the < 1 Hz rounding of `eff` never accumulates past a run. A
 // crossfade's UNDER layer and a fade-to-silence tail play the outgoing's rate at its rate (STRIACLIPSPEEDTHREESTRIAREVERSERATE SR9031:SR9152src_atpast its end). The video needs no
 // arm: the schedule names `src_at(t)` and `Vid::show` decodes and drops forward (rate > 1) or holds the last frame (rate < 1).
-// A pitch-preserving stretch is owed (NLE-SPEED-PITCH-PRESERVE).
+// A clip with `keep_pitch` is read at 1x and time-stretched instead (STRIASPEEDPITCHPRESERVE SR9921, file tail).
 /// STRIACLIPSPEED: layer `li`'s `n` output samples at `rate`: exactly `take_at(start, n, rate)` at 1x, else `take_at` at the
 /// effective rate from the layer's `src_t`.
 #[allow(clippy::too_many_arguments)]
@@ -2947,4 +2949,106 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
     }
+}
+
+// ---- STRIASPEEDPITCHPRESERVE (LEDGER SR9921): a kept-pitch clip read at 1x and time-stretched, beside take_reversed (named tail block) ----
+// A layer whose covering clip (`AudioRun::layer_clip`) has `keep_pitch` at a speed other than 1x is read at 1x and the
+// project rate through THE `Aud::take_at` and stretched by audio_core's ONE time stretch (`stretch::Wsola`, a time-domain
+// WSOLA, through the import Stria already uses), so it covers the clip's source span at its speed with its pitch kept.
+// THE MAP: output sample x of the clip is source sample s_in + round((x - oc) * q / 0x1_0000) (oc / s_in: the clip's `at` /
+// `src_in` in project samples). A run that continues the slot's stream (same clip, same speed, starting where the last run
+// ended) pulls on. Any other run starts a FRESH stream anchored on a 1 s output grid from the clip's start, primed 40 ms of
+// output before the anchor (never before `src_in`), the output before the run's own first sample discarded: so the face's
+// one-tick play renders recompute the same stream inside each second (one join a second, NLE-SPEED-PITCH-LIVE owed). The
+// fresh stream needs source before the run's own tick, so the slot is RE-OPENED here at the keyframe at or before the
+// primed start (+1 seek), which is why the kept read lives in `mix_run` beside `take_reversed`, not in `take_rated`.
+// Seeks: a fresh stream adds one to the render's count (a one-tick play render of a kept clip: one more than at tape
+// pitch; an export: one for the first run, none while it continues). The source is read in `KEPT_CHUNK` frames, real up to
+// `src_out`, zeros past it. A slot that last served a kept stream holds a read-ahead position (up to a chunk past what was
+// heard) that a plain run must not read from: the next non-kept layer on that slot re-opens it at its own keyframe (+1
+// seek), exactly as `mix_run` opens one. An under layer or a handle past the clip's end has no covering clip (`layer_clip`
+// is None) and is heard at tape pitch (NLE-SPEED-PITCH-HANDLE owed).
+use gneiss_pal::dsp::audio::stretch::Wsola;
+
+/// STRIASPEEDPITCHPRESERVE: the source frames a kept stream reads at a time.
+const KEPT_CHUNK: i64 = 4096;
+
+/// STRIASPEEDPITCHPRESERVE: one slot's kept-pitch stream: the stretch, the clip it plays (speed, `at` and `src_in` in
+/// project samples), the next 1x source sample to read, the output sample the next run must start at, and stretched
+/// frames pulled but not yet heard.
+struct Kept {
+    w: Wsola,
+    q: u32,
+    oc: i64,
+    s_in: i64,
+    next: i64,
+    out_next: i64,
+    out: Vec<f32>,
+}
+
+/// STRIASPEEDPITCHPRESERVE: `v / 0x1_0000`, rounded half away from zero.
+fn kept_q16(v: i128) -> i64 {
+    (if v >= 0 { (v + 0x8000) >> 16 } else { -((-v + 0x8000) >> 16) }) as i64
+}
+
+/// STRIASPEEDPITCHPRESERVE: THE MAP: the source sample output sample `x` of the clip at `oc` / `s_in` hears at speed `q`.
+fn kept_map(x: i64, oc: i64, s_in: i64, q: u32) -> i64 {
+    s_in + kept_q16((x - oc) as i128 * q as i128)
+}
+
+/// STRIASPEEDPITCHPRESERVE: layer `li`'s `n` output samples when its covering clip keeps its pitch at a speed other than 1x
+/// (see the block comment); `None` otherwise, after re-opening a slot that last served a kept stream at the layer's own
+/// keyframe so the plain read that follows starts clean.
+#[allow(clippy::too_many_arguments)]
+fn take_kept(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
+    let l = run.layers[li];
+    let q = run.layer_rate(tl, li);
+    let Some(c) = run.layer_clip(tl, li).filter(|c| c.keep_pitch && q != 0x1_0000 && q != 0) else {
+        if slot.as_ref().is_some_and(|a| a.kept.is_some()) {
+            let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(l.src_t)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
+            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
+            *seeks += 1;
+        }
+        return Ok(None);
+    };
+    let chn = ch.max(1) as usize;
+    let n = n.max(0);
+    let oc = samples(tl.tb.to_ns(c.at), rate);
+    let s_in = samples(tl.tb.to_ns(c.src_in), rate);
+    let s_out = samples(tl.tb.to_ns(c.src_out), rate);
+    let o = samples(tl.tb.to_ns(run.out_t), rate);
+    let live = slot.as_mut().and_then(|a| a.kept.take()).filter(|k| k.q == q && k.oc == oc && k.s_in == s_in && k.out_next == o);
+    let (mut k, skip) = match live {
+        Some(k) => (k, 0usize),
+        None => {
+            let g = rate.max(1) as i64;
+            let anchor = oc + (o - oc).max(0) / g * g;
+            let s_anchor = kept_map(anchor, oc, s_in, q);
+            let pre = kept_q16((rate / 25) as i128 * q as i128);
+            let in_start = (s_anchor - pre).max(s_in);
+            let back = (((s_anchor - in_start) as i128 * 0x1_0000 + q as i128 / 2) / q as i128) as i64;
+            let at_ns = (in_start as i128 * 1_000_000_000 / rate.max(1) as i128) as i64;
+            let key = sources.keyframe_ns(l.src, Kind::Audio, at_ns).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
+            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
+            *seeks += 1;
+            let mut w = Wsola::new(rate, chn as u16);
+            w.set_rate(q as f64 / 65536.0);
+            (Kept { w, q, oc, s_in, next: in_start, out_next: o, out: Vec::new() }, ((o - anchor) + back).max(0) as usize)
+        }
+    };
+    let a = slot.as_mut().expect("opened above or by mix_run");
+    let want = (skip + n as usize) * chn;
+    while k.out.len() < want {
+        let real = (s_out - k.next).clamp(0, KEPT_CHUNK);
+        let mut pcm = if real > 0 { a.take_at(k.next, real, rate)? } else { Vec::new() };
+        pcm.resize(KEPT_CHUNK as usize * chn, 0.0);
+        k.w.push(&pcm);
+        k.next += KEPT_CHUNK;
+        k.w.pull(&mut k.out);
+    }
+    k.out.drain(..skip * chn);
+    let pcm: Vec<f32> = k.out.drain(..n as usize * chn).collect();
+    k.out_next = o + n;
+    a.kept = Some(k);
+    Ok(Some(pcm))
 }

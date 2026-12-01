@@ -28816,3 +28816,70 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIASPEEDPITCHPRESERVE (LEDGER SR9921): a kept-pitch clip on the one render, the `pitch` word (named tail block) ----
+/// A1 = T[0,25 * rate)@0 at `rate` over a 2 s mono 1 kHz tone (PCM16 at SYNTH_RATE), its pitch kept when `keep`: the PCM of
+/// ONE render of 25 output ticks (an export's shape) and its report.
+fn striaspeedpitchpreserve_tone(rate: u32, keep: bool) -> (Vec<f32>, stria::nle::RenderReport) {
+    let n = 2 * SYNTH_RATE as usize;
+    let tone: Vec<i16> = (0..n).map(|i| (16_000.0 * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / SYNTH_RATE as f64 + 0.3).sin()) as i16).collect();
+    let file = build::mp4(&[build::pcm16_track(2, SYNTH_RATE, 1, &tone, 960)], &build::Mp4Options::default());
+    let mut tl = Timeline::new(25);
+    let t = tl.add_source("T", 50);
+    let a = tl.add_track(Kind::Audio);
+    let span = (25 * rate as i64) >> 16;
+    tl.tracks[a].clips = vec![Clip::new(t, 0, span, 0).at_rate(rate)];
+    if keep {
+        tl = tl.set_keep_pitch(a, 0, true).unwrap();
+    }
+    let mut src = Sources::new(&tl);
+    src.add(t, file).unwrap();
+    let mut sink = Pcm::default();
+    let r = render(&tl, 0..25, &src, &mut sink).unwrap();
+    assert_eq!((sink.rate, sink.pcm.len()), (SYNTH_RATE, 25 * PER));
+    (sink.pcm, r)
+}
+
+#[test]
+fn striaspeedpitchpreserve_a_kept_2x_tone_stays_at_1khz_and_costs_one_seek() {
+    let (one, _) = striaspeedpitchpreserve_tone(0x1_0000, false);
+    let (tape, rt) = striaspeedpitchpreserve_tone(0x2_0000, false);
+    let (kept, rk) = striaspeedpitchpreserve_tone(0x2_0000, true);
+    let (z1, zt, zk) = (striaclipspeed_crossings(&one, 480), striaclipspeed_crossings(&tape, 480), striaclipspeed_crossings(&kept, 480));
+    assert!((zt as i64 - 2 * z1 as i64).abs() <= 2, "tape pitch unchanged: 1x {z1}, 2x {zt}");
+    assert!((zk as i64 - z1 as i64).abs() * 20 <= z1 as i64, "kept pitch: 1x {z1} crossings, kept 2x {zk} (within 5 %)");
+    assert!(kept.iter().skip(480).take(kept.len() - 960).any(|&x| x.abs() > 0.2), "the kept render is heard, not silence");
+    assert_eq!(rk.seeks, rt.seeks + 1, "one render (an export): one fresh kept stream re-opens its slot once, then continues");
+    let (k1, _) = striaspeedpitchpreserve_tone(0x1_0000, true);
+    assert_eq!(k1, one, "a kept 1x clip renders byte-identical to a plain one");
+    println!("striaspeedpitchpreserve: 1x z={z1} tape 2x z={zt} kept 2x z={zk}; seeks tape {} kept {}", rt.seeks, rk.seeks);
+}
+
+#[test]
+fn striaspeedpitchpreserve_range_matches_the_stretch() {
+    use gneiss_pal::dsp::audio::stretch::{MAX_RATE, MIN_RATE};
+    assert_eq!(timeline_core::PITCH_MIN_Q16 as f64 / 65536.0, MIN_RATE);
+    assert_eq!(timeline_core::PITCH_MAX_Q16 as f64 / 65536.0, MAX_RATE);
+    println!("striaspeedpitchpreserve: kept range {MIN_RATE}x..{MAX_RATE}x");
+}
+
+#[test]
+fn striaspeedpitchpreserve_face_pitch_word_toggles_and_undoes() {
+    let at = VERBS.iter().position(|x| *x == "pitch").expect("a VERBS word");
+    assert!(at < VERBS.len() - 1 && VERBS.last() == Some(&"help"), "pitch before help, help last");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.selection = None;
+    assert!(face.verb("pitch"));
+    assert!(face.last_error.as_deref().is_some_and(|e| e.ends_with("no such clip")), "nothing selected: {:?}", face.last_error);
+    face.last_error = None;
+    face.state.select(1, 0).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("pitch"));
+    assert_eq!(face.last_error, None);
+    assert!(face.state.timeline.tracks[1].clips[0].keep_pitch);
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert!(face.verb("undo"));
+    assert!(!face.state.timeline.tracks[1].clips[0].keep_pitch, "undo restores tape pitch");
+    println!("striaspeedpitchpreserve: face pitch word one commit, undo restores");
+}

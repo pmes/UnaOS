@@ -213,6 +213,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             xease_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xkey_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xform_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; crop_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; group_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pan_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pankeys_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") { // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail) // STRIAPAN (SR861): the `* UNA PAN` line (file tail)
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
+            pitch_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; // STRIASPEEDPITCHPRESERVE (SR9921): `* UNA PITCH` (file tail)
             marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; off_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; label_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; export_comment(l, line, &mut tl)?; name_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail); STRIAEXPORTPRESET (SR9198): `* UNA EXPORT` (file tail)
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
@@ -448,6 +449,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
             s.push_str(&format!("* UNA FADE {} {}\n", timecode(c.fade_in, fps), timecode(c.fade_out, fps)));
         }
         s.push_str(&grade_line(c)); s.push_str(&pan_line(c)); s.push_str(&pankeys_line(c, fps)); s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&group_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(&genv_line(c, fps)); s.push_str(off_line(c)); s.push_str(&label_line(c)); s.push_str(&name_line(c)); // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail); STRIACOLORLIFT (SR869): the clip's `* UNA COLOR` line (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAPAN (SR861): `* UNA PAN` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail); STRIAGAINENVELOPE (SR9047): the clip's `* UNA GENV` line (file tail); STRIACLIPDISABLE (SR9199): `* UNA OFF` (file tail); STRIACLIPLABEL (SR9203): `* UNA LABEL` (file tail); STRIACLIPNAME (SR9221): `* UNA NAME` (file tail)
+        s.push_str(pitch_line(c)); // STRIASPEEDPITCHPRESERVE (SR9921): `* UNA PITCH` (file tail)
     }
     Ok(drop_write(s, tl)) // STRIATCTHREE (SR9030): an NTSC 30 / 60 timeline's labels become drop-frame (file tail)
 }
@@ -2563,3 +2565,28 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+
+// ---- STRIASPEEDPITCHPRESERVE (LEDGER SR9921): the `* UNA PITCH` line (named tail block) ----
+// `* UNA PITCH` (no words) is the event line just above's kept pitch ([`crate::Clip::keep_pitch`]), written after its
+// `* UNA NAME` line and only when the clip keeps its pitch (every other EDL writes what it always wrote). A syntax error: no
+// event above, a second line on one event, any word after it. A kept pitch on a reversed or out-of-range clip is refused
+// by `validate` (`EditError::Pitch`).
+
+/// STRIASPEEDPITCHPRESERVE: a `* UNA PITCH` line applied to the event above (`None`: no event); any other line is left alone.
+fn pitch_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA PITCH") else { return Ok(()) };
+    if !r.is_empty() && !r.starts_with(char::is_whitespace) {
+        return Ok(()); // another word that begins with PITCH
+    }
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    if !r.trim().is_empty() || c.keep_pitch {
+        return Err(EdlError::Syntax { line });
+    }
+    c.keep_pitch = true;
+    Ok(())
+}
+
+/// STRIASPEEDPITCHPRESERVE: the event's `* UNA PITCH` line (empty for a clip at tape pitch).
+fn pitch_line(c: &Clip) -> &'static str {
+    if c.keep_pitch { "* UNA PITCH\n" } else { "" }
+}

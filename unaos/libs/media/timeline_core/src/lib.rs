@@ -124,6 +124,8 @@ pub struct Clip {
     pub label: u8, // STRIACLIPLABEL (SR9203): the colour label, 0 = none, n = `CLIP_LABELS[n - 1]` (file tail)
     /// STRIACLIPNAME (SR9221): the clip's own short name, apart from its reel (none, the default: the label shows the reel).
     pub name: ClipName,
+    /// STRIASPEEDPITCHPRESERVE (SR9921): a rated clip's audio keeps its pitch (one WSOLA time stretch) instead of following its speed; `false` = tape pitch.
+    pub keep_pitch: bool,
 }
 
 /// NLE4: the gain range a clip may carry, centi-dB (-144 dB .. +24 dB).
@@ -132,7 +134,7 @@ pub const GAIN_MAX_CDB: i32 = 2_400;
 
 impl Clip {
     pub fn new(src: SourceId, src_in: i64, src_out: i64, at: i64) -> Clip {
-        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false, off: false, label: 0, name: ClipName::NONE }
+        Clip { src, src_in, src_out, at, gain_cdb: 0, fade_in: 0, fade_out: 0, rate_q16: 0x1_0000, crop: Crop::NONE, opacity: OPAQUE, group: 0, grade: Grade::IDENTITY, pan_cq8: 0, xform: Xform::NONE, xkeys: XKeys::NONE, opacity_keys: OpacityKeys::NONE, pan_keys: PanKeys::EMPTY, gain_env: GainEnv::EMPTY, reverse: false, off: false, label: 0, name: ClipName::NONE, keep_pitch: false }
     }
     /// The same clip at gain `cdb` (centi-dB).
     pub fn gained(self, cdb: i32) -> Clip {
@@ -498,6 +500,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
+    Pitch, // STRIASPEEDPITCHPRESERVE (SR9921): a kept pitch on a reversed clip or one outside 0.25x..4x
 }
 
 impl core::fmt::Display for EditError {
@@ -572,6 +575,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
+            EditError::Pitch => "pitch is kept only on a forward clip at 0.25x..4x (the stretch's range)", // STRIASPEEDPITCHPRESERVE (SR9921)
         })
     }
 }
@@ -635,6 +639,7 @@ impl Timeline {
                 label_ok(c)?; opacity_ok(t.kind, c)?; if c.at < 0 || c.src_in < 0 { // STRIACLIPLABEL (SR9203): a label past `CLIP_LABELS` (file tail)
                     return Err(EditError::Negative);
                 }
+                if c.keep_pitch && c.rate_q16 != 0 && !c.pitch_kept_ok() { return Err(EditError::Pitch); } // STRIASPEEDPITCHPRESERVE (SR9921): a kept pitch only forward inside the stretch's range (file tail)
                 if c.rate_q16 == 0 { return Err(EditError::Rate); } if c.src_in >= c.src_out { // STRIACLIPSPEED (SR829): rate 0 refused by name
                     return Err(EditError::Empty);
                 }
@@ -8077,5 +8082,106 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+
+// ---- STRIASPEEDPITCHPRESERVE (LEDGER SR9921): a rated clip that keeps its pitch — the flag, its range and its one op (named tail block) ----
+// `Clip.keep_pitch` asks the render to hear a rated clip at its own pitch: Stria's one mix reads it at 1x through THE
+// `Aud::take_at` and stretches it with audio_core's ONE time stretch (`stretch::Wsola`, a time-domain WSOLA, not a phase
+// vocoder: it exists, and a second stretch would be a second mechanism). Wsola serves 0.25x..4x forward only, so `validate`
+// refuses a kept pitch on a reversed clip or one outside that range (`EditError::Pitch`); a 1x kept clip is heard as before.
+
+/// STRIASPEEDPITCHPRESERVE: the slowest speed a kept pitch is heard at (Q16.16; audio_core `stretch::MIN_RATE` 0.25).
+pub const PITCH_MIN_Q16: u32 = 0x4000;
+/// STRIASPEEDPITCHPRESERVE: the fastest speed a kept pitch is heard at (Q16.16; audio_core `stretch::MAX_RATE` 4.0).
+pub const PITCH_MAX_Q16: u32 = 0x4_0000;
+
+impl Clip {
+    /// STRIASPEEDPITCHPRESERVE: the clip may keep its pitch: forward, at a speed inside [`PITCH_MIN_Q16`]..=[`PITCH_MAX_Q16`].
+    pub fn pitch_kept_ok(&self) -> bool {
+        !self.reverse && (PITCH_MIN_Q16..=PITCH_MAX_Q16).contains(&self.rate_q16)
+    }
+}
+
+impl Timeline {
+    /// STRIASPEEDPITCHPRESERVE: clip `idx` of `track` keeping its pitch (`true`) or at tape pitch; its `at`, window, rate
+    /// and length stay. Refused by name: `NoTrack` / `NoClip`; `Pitch` (reversed, or outside 0.25x..4x) through `validate`.
+    pub fn set_keep_pitch(&self, track: usize, idx: usize, keep: bool) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        clip_mut(&mut tl, track, idx)?.keep_pitch = keep;
+        tl.validate()?;
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaspeedpitchpreserve_tests {
+    extern crate std;
+    use super::*;
+    use crate::editor::EditorState;
+
+    /// A1 on source A (200): `clips` laid as given.
+    fn tl(clips: Vec<Clip>) -> Timeline {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 200);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = clips;
+        tl
+    }
+
+    fn a(src_in: i64, src_out: i64, at: i64) -> Clip {
+        Clip::new(SourceId(0), src_in, src_out, at)
+    }
+
+    #[test]
+    fn striaspeedpitchpreserve_flag_toggles_and_refuses_reverse_and_range() {
+        assert!(!a(0, 10, 0).keep_pitch, "a new clip is at tape pitch");
+        let base = tl(alloc::vec![a(0, 20, 0).at_rate(0x2_0000)]);
+        let kept = base.set_keep_pitch(0, 0, true).unwrap();
+        assert!(kept.tracks[0].clips[0].keep_pitch);
+        assert_eq!(kept.tracks[0].clips[0].len(), base.tracks[0].clips[0].len(), "the length stays");
+        assert!(!kept.set_keep_pitch(0, 0, false).unwrap().tracks[0].clips[0].keep_pitch);
+        assert_eq!(kept.set_reverse(0, 0, true), Err(EditError::Pitch), "a reversed clip cannot keep its pitch");
+        assert_eq!(kept.set_rate(0, 0, 0x8_0000), Err(EditError::Pitch), "8x is past the stretch's range");
+        assert_eq!(kept.set_rate(0, 0, 0x2000), Err(EditError::Pitch), "1/8x is below it");
+        assert!(kept.set_rate(0, 0, 0x4_0000).is_ok(), "4x is inside");
+        let rev = tl(alloc::vec![a(0, 20, 0).reversed(true)]);
+        assert_eq!(rev.set_keep_pitch(0, 0, true), Err(EditError::Pitch));
+        assert_eq!(base.set_keep_pitch(3, 0, true), Err(EditError::NoTrack));
+        assert_eq!(base.set_keep_pitch(0, 9, true), Err(EditError::NoClip));
+        assert!(tl(alloc::vec![a(0, 10, 0)]).set_keep_pitch(0, 0, true).is_ok(), "a 1x clip may carry the flag");
+        std::println!("striaspeedpitchpreserve: kept 2x ok; reverse / 8x / 1/8x -> {}", EditError::Pitch);
+    }
+
+    #[test]
+    fn striaspeedpitchpreserve_word_is_one_commit_and_undoes() {
+        let mut ed = EditorState::new(tl(alloc::vec![a(0, 20, 0).at_rate(0x2_0000)]));
+        assert_eq!(ed.verb("pitch"), Some(Err(EditError::NoClip)), "nothing selected");
+        ed.select(0, 0).unwrap();
+        assert_eq!(ed.verb("pitch"), Some(Ok(())));
+        assert!(ed.timeline.tracks[0].clips[0].keep_pitch);
+        assert!(ed.undo());
+        assert!(!ed.timeline.tracks[0].clips[0].keep_pitch, "one undo step restores tape pitch");
+        assert_eq!(ed.verb("pitch"), Some(Ok(())));
+        assert_eq!(ed.verb("pitch"), Some(Ok(())));
+        assert!(!ed.timeline.tracks[0].clips[0].keep_pitch, "again: tape pitch");
+        std::println!("striaspeedpitchpreserve: pitch word toggles through one commit each");
+    }
+
+    #[test]
+    fn striaspeedpitchpreserve_edl_line_round_trips() {
+        let kept = tl(alloc::vec![a(0, 20, 0).at_rate(0x2_0000)]).set_keep_pitch(0, 0, true).unwrap();
+        let text = crate::edl::write(&kept, "PITCH").unwrap();
+        assert_eq!(text.matches("* UNA PITCH\n").count(), 1, "{text}");
+        let back = crate::edl::parse(&text, 25).unwrap();
+        assert!(back.tracks[0].clips[0].keep_pitch);
+        assert_eq!(crate::edl::write(&back, "PITCH").unwrap(), text, "byte-identical round trip");
+        let plain = crate::edl::write(&tl(alloc::vec![a(0, 20, 0).at_rate(0x2_0000)]), "PITCH").unwrap();
+        assert!(!plain.contains("UNA PITCH"), "a tape-pitch clip writes no line");
+        let twice = text.replace("* UNA PITCH\n", "* UNA PITCH\n* UNA PITCH\n");
+        assert!(matches!(crate::edl::parse(&twice, 25), Err(crate::edl::EdlError::Syntax { .. })), "a second line");
+        let word = text.replace("* UNA PITCH\n", "* UNA PITCH x\n");
+        assert!(matches!(crate::edl::parse(&word, 25), Err(crate::edl::EdlError::Syntax { .. })), "a word after it");
+        std::println!("striaspeedpitchpreserve: * UNA PITCH round trip, double / word refused");
     }
 }
