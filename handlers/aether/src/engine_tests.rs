@@ -28094,13 +28094,11 @@ hello!</pre>
 
     // (37) font-stretch / (38) font-size
 
-    /// (37) KNOWN DEFECT: computed `font-stretch: condensed`. Browser: "75%" (Chrome serializes the percentage). Today:
-    /// "condensed". Cause: unaos/libs/web/layout_core/src/css.rs:1301-1303 stores the stretch, but getComputedStyle
-    /// answers the declared keyword (not traced further into js/cssom.rs). Owed AETHER-CSSOM-FONT-STRETCH-PERCENT.
+    /// (37) computed `font-stretch: condensed`: "75%" (Chrome serializes the percentage; SR1284 `font_stretch_computed`).
     #[test]
-    fn audit_text_font_stretch_computed_known_defect() {
+    fn audit_text_font_stretch_computed() {
         let mut e = audit_css_engine("", r#"<div id="d" style="font-stretch:condensed">x</div>"#);
-        assert_eq!(audit_css_cs(&mut e, "d", "font-stretch"), "condensed", "today: the keyword (browser: 75%)");
+        assert_eq!(audit_css_cs(&mut e, "d", "font-stretch"), "75%", "browser: 75%");
     }
 
     /// (38) the absolute keywords: medium 16, small 13, x-large 24, xx-small 9.
@@ -28282,17 +28280,15 @@ hello!</pre>
         assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "browser: not red ({p:?})");
     }
 
-    /// (42) KNOWN DEFECT: `box-decoration-break: clone` on a split span. Browser: the second fragment gets its own red
-    /// left border. Today: no border there (the first glyph's black ink). Cause:
-    /// unaos/libs/web/layout_core/src/css.rs:1071-1073 stores `deco_clone`, but its only reader is
-    /// unaos/libs/web/layout_core/src/multicol.rs:467; inline fragments never read it. Owed AETHER-INLINE-DECO-CLONE.
+    /// (42) `box-decoration-break: clone` on a split span: the second fragment gets its own red left border (SR1284:
+    /// layout_core inline.rs `clone_edge` / `deco_clone`).
     #[test]
-    fn audit_text_inline_clone_second_left_border_known_defect() {
+    fn audit_text_inline_clone_second_left_border() {
         let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ";box-decoration-break:clone;-webkit-box-decoration-break:clone"));
         let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[1].{m}"));
         let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
         let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
-        assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "today: not red ({p:?})");
+        assert!(p.0 > 200 && p.1 < 80 && p.2 < 80, "browser: red ({p:?})");
     }
 
     /// (42) a split span's background paints under each fragment (green in both rects).
@@ -28623,15 +28619,12 @@ hello!</pre>
 
     // (49) intrinsic widths
 
-    /// (49) KNOWN DEFECT: a float in a zero-width box. Browser: its min-content, the longest word (53). Today: 107, its
-    /// max-content. Cause: the shrink-to-fit road excludes floats
-    /// (unaos/libs/web/layout_core/src/blockwidth.rs:211-219); the float's width comes from taffy's fit and answers
-    /// max-content (not traced further). Owed AETHER-LAYOUT-FLOAT-SHRINK-MIN.
+    /// (49) a float in a zero-width box: its min-content, the longest word (53) (SR1284 blockwidth.rs `float_shrink`).
     #[test]
-    fn audit_text_min_content_longest_word_float_known_defect() {
+    fn audit_text_min_content_longest_word_float() {
         let mut e = audit_css_engine("", r#"<div><span id="w">aaaaaa</span></div><div style="width:0"><div id="f" style="float:left">aa aaaaaa aaa</div></div>"#);
         let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
-        assert!(f > w + 40.0, "today: max-content ({w} vs {f})");
+        assert!((w - f).abs() < 1.0, "browser: min-content ({w} vs {f})");
     }
 
     /// (49) `width: min-content` is the longest word.
@@ -28678,43 +28671,39 @@ hello!</pre>
 
     const AUDIT_TEXT_TWO_LINES: &str = r#"<div id="d" style="width:100px;line-height:20px">aaaa bbbb cccc dddd</div>"#;
 
-    /// (51) KNOWN DEFECT: `Range.getClientRects()` over a text node on two lines. Browser: 2. Today: throws (not a
-    /// function). Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
-    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    /// (51) `Range.getClientRects()` over a text node on two lines: 2 (SR1284 js/range.rs `range_rects`).
     #[test]
-    fn audit_text_range_client_rects_known_defect() {
+    fn audit_text_range_client_rects() {
         let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
         let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getClientRects().length; })()");
-        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 2)");
+        assert_eq!(got, "2", "browser: 2");
     }
 
-    /// (51) KNOWN DEFECT: `Range.getBoundingClientRect()` over the same text. Browser: height about 38.4. Today:
-    /// throws. Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
-    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    /// (51) `Range.getBoundingClientRect()` over the same text: two lines tall. Chromium 158: 37 (two 17px text content
+    /// areas at y 1 and 21; the audit's "about 38.4" was wrong); Aether 40, the two 20px line boxes the selection highlight
+    /// spans (SR1284; AETHER-RANGE-RECTS-TEXT-HEIGHT owed).
     #[test]
-    fn audit_text_range_bounding_rect_known_defect() {
+    fn audit_text_range_bounding_rect() {
         let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
         let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getBoundingClientRect().height; })()");
-        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: about 38.4)");
+        let h: f64 = got.parse().unwrap_or(0.0);
+        assert!((h - 37.0).abs() <= 3.5, "Chromium 158: 37 ({got}; Aether spans the line boxes: 40)");
     }
 
-    /// (51) KNOWN DEFECT: `document.caretPositionFromPoint(10, 10)` over "aaaa". Browser: "3:1" (the text node, offset
-    /// 1; Chrome 128+). Today: throws. Cause: no `caretPositionFromPoint` anywhere in handlers/aether/src/js/ (grep).
-    /// Owed AETHER-CARET-FROM-POINT.
+    /// (51) `document.caretPositionFromPoint(10, 10)` over "aaaa": "3:1" (the text node, offset 1; Chrome 128+; SR1284).
     #[test]
-    fn audit_text_caret_position_from_point_known_defect() {
+    fn audit_text_caret_position_from_point() {
         let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
         let got = audit_js_probe(&mut e, "(function () { var p = document.caretPositionFromPoint(10, 10); return p.offsetNode.nodeType + ':' + p.offset; })()");
-        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+        assert_eq!(got, "3:1", "browser: 3:1");
     }
 
-    /// (51) KNOWN DEFECT: `document.caretRangeFromPoint(10, 10)`. Browser: "3:1". Today: throws. Cause: no
-    /// `caretRangeFromPoint` anywhere in handlers/aether/src/js/ (grep). Owed AETHER-CARET-FROM-POINT.
+    /// (51) `document.caretRangeFromPoint(10, 10)`: "3:1" (SR1284).
     #[test]
-    fn audit_text_caret_range_from_point_known_defect() {
+    fn audit_text_caret_range_from_point() {
         let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
         let got = audit_js_probe(&mut e, "(function () { var r = document.caretRangeFromPoint(10, 10); return r.startContainer.nodeType + ':' + r.startOffset; })()");
-        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+        assert_eq!(got, "3:1", "browser: 3:1");
     }
 
     /// (51) `Selection.toString()` across two blocks puts a newline between them: "one\ntwo".
@@ -28769,6 +28758,176 @@ hello!</pre>
         let mut e = audit_css_engine("", r#"<div style="width:100px;line-height:20px">aaaa <span id="s">bbbb cccc dddd</span></div>"#);
         let w = js_num(&mut e, "document.getElementById('s').offsetWidth");
         assert!((30.0..40.0).contains(&w), "today: the first fragment ({w}; browser: about 75.6)");
+    }
+
+    // ---- AETHERRANGERECTSCARETPOINT (LEDGER SR1284): Range rects, caret-from-point, box-decoration-break: clone, float shrink-to-fit, computed font-stretch (named tail block) ----
+
+    /// AETHERRANGERECTSCARETPOINT (SR1284): `expr` over a fresh Range `r` after the `setup` statements.
+    fn range_rects_caret_num(e: &mut crate::AetherEngine, setup: &str, expr: &str) -> f64 {
+        js_num(e, &format!("(function () {{ var r = document.createRange(); {setup} return {expr}; }})()"))
+    }
+
+    /// A range over "bbbb" in plain text: one rect whose x / width are the span-wrapped twin's within 0.5px.
+    #[test]
+    fn range_rects_caret_word_one_rect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaa bbbb ccc</div><div style="line-height:20px">aaa <span id="s">bbbb</span> ccc</div>"#);
+        let set = "var t = document.getElementById('d').firstChild; r.setStart(t, 4); r.setEnd(t, 8);";
+        assert_eq!(range_rects_caret_num(&mut e, set, "r.getClientRects().length"), 1.0);
+        let (x, w) = (range_rects_caret_num(&mut e, set, "r.getClientRects()[0].left"), range_rects_caret_num(&mut e, set, "r.getClientRects()[0].width"));
+        let s = imgalt_rect(&mut e, "s");
+        assert!((x - s.0).abs() <= 0.5 && (w - s.2).abs() <= 0.5, "range ({x}, {w}) vs span ({}, {})", s.0, s.2);
+        assert!((range_rects_caret_num(&mut e, set, "r.getBoundingClientRect().width") - w).abs() < 0.01, "the bounding rect is the one rect");
+    }
+
+    /// A text node over two 20px lines: two rects one line apart; the bounding rect is two lines tall.
+    #[test]
+    fn range_rects_caret_two_lines() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="width:100px;line-height:20px">aaaa bbbb cccc dddd</div>"#);
+        let set = "r.selectNodeContents(document.getElementById('d').firstChild);";
+        assert_eq!(range_rects_caret_num(&mut e, set, "r.getClientRects().length"), 2.0);
+        let dy = range_rects_caret_num(&mut e, set, "r.getClientRects()[1].top - r.getClientRects()[0].top");
+        assert!((dy - 20.0).abs() < 0.5, "second line 20px below ({dy})");
+        let h = range_rects_caret_num(&mut e, set, "r.getBoundingClientRect().height");
+        assert!((h - 40.0).abs() < 1.0, "two line heights ({h})");
+    }
+
+    /// A range collapsed after "aa" of "aaaa": one zero-width rect, the line tall, at x 17.8 (two 8.9px advances).
+    #[test]
+    fn range_rects_caret_collapsed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa bbbb</div>"#);
+        let set = "var t = document.getElementById('d').firstChild; r.setStart(t, 2); r.setEnd(t, 2);";
+        assert_eq!(range_rects_caret_num(&mut e, set, "r.getClientRects().length"), 1.0);
+        let (x, w, h) = (range_rects_caret_num(&mut e, set, "r.getBoundingClientRect().left"), range_rects_caret_num(&mut e, set, "r.getBoundingClientRect().width"), range_rects_caret_num(&mut e, set, "r.getBoundingClientRect().height"));
+        assert_eq!(w, 0.0);
+        assert!((h - 20.0).abs() < 0.5, "the line's height ({h})");
+        let a = range_rects_caret_num(&mut e, "var t = document.getElementById('d').firstChild; r.setStart(t, 1); r.setEnd(t, 2);", "r.getBoundingClientRect().left");
+        let b = range_rects_caret_num(&mut e, "var t = document.getElementById('d').firstChild; r.setStart(t, 2); r.setEnd(t, 3);", "r.getBoundingClientRect().left");
+        assert!(a < x && (x - b).abs() < 0.01 && (16.0..20.0).contains(&x), "between its neighbours ({a} < {x} = {b})");
+    }
+
+    /// A range holding a whole element includes its border box.
+    #[test]
+    fn range_rects_caret_whole_element() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aa <span id="b" style="display:inline-block;width:30px;height:10px"></span> bb</div>"#);
+        let set = "r.selectNodeContents(document.getElementById('d'));";
+        let n = range_rects_caret_num(&mut e, set, "Array.prototype.filter.call(r.getClientRects(), function (q) { return q.width === 30 && q.height === 10; }).length");
+        assert_eq!(n, 1.0, "the inline-block's box is one of the rects");
+    }
+
+    /// After the page scrolls by 100, the rects move up by 100.
+    #[test]
+    fn range_rects_caret_scroll_shifts() {
+        let mut e = audit_css_engine("", r#"<div style="height:300px"></div><div id="d" style="line-height:20px">aaaa</div><div style="height:2000px"></div>"#);
+        let set = "r.selectNodeContents(document.getElementById('d').firstChild);";
+        let before = range_rects_caret_num(&mut e, set, "r.getClientRects()[0].top");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.render_frame();
+        e.tick();
+        let after = range_rects_caret_num(&mut e, set, "r.getClientRects()[0].top");
+        assert!((before - after - 100.0).abs() < 0.5, "{before} -> {after}");
+    }
+
+    /// A mouse drag: getSelection().getRangeAt(0).getClientRects()[0] spans the highlighted pixels (inside its right edge
+    /// the highlight blue, past it white).
+    #[test]
+    fn range_rects_caret_drag_matches_highlight() {
+        let mut e = audit_css_engine("", r#"<div style="line-height:20px">aaaa bbbb cccc</div>"#);
+        e.press_at(2.0, 10.0, 1, false);
+        e.selection_pointer_moved(60.0, 10.0);
+        e.render_frame();
+        let f = |e: &mut crate::AetherEngine, k: &str| js_num(e, &format!("getSelection().getRangeAt(0).getClientRects()[0].{k}"));
+        let (l, t, w, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "width"), f(&mut e, "height"));
+        assert!(w > 40.0 && (h - 20.0).abs() < 0.5, "the dragged span ({l}, {t}, {w}, {h})");
+        let blue = |p: (u8, u8, u8)| p.2 > 150 && p.0 < 140;
+        let y = (t + 2.0) as usize;
+        assert!(blue(imgalt_px(&e, (l + w - 2.0) as usize, y)), "highlight inside the right edge ({:?})", imgalt_px(&e, (l + w - 2.0) as usize, y));
+        assert!(!blue(imgalt_px(&e, (l + w + 2.0) as usize, y)), "no highlight past it ({:?})", imgalt_px(&e, (l + w + 2.0) as usize, y));
+        assert!(blue(imgalt_px(&e, (l + 2.0) as usize, y)), "highlight inside the left edge");
+    }
+
+    /// caretPositionFromPoint over the 4th "a" (26.7..35.6): offset 3 left of its middle, 4 right of it; caretRangeFromPoint
+    /// agrees; below the only line (y 150, still in the viewport) the nearest line's position (Chromium: "3:1").
+    #[test]
+    fn range_rects_caret_position_offsets() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let p = |e: &mut crate::AetherEngine, x: f64, y: f64| audit_js_probe(e, &format!("(function () {{ var p = document.caretPositionFromPoint({x}, {y}); return p.offsetNode.nodeType + ':' + p.offset; }})()"));
+        assert_eq!(p(&mut e, 28.5, 10.0), "3:3");
+        assert_eq!(p(&mut e, 34.0, 10.0), "3:4");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var r = document.caretRangeFromPoint(28.5, 10); return r.startContainer.nodeType + ':' + r.startOffset + ':' + r.collapsed; })()"), "3:3:true");
+        assert_eq!(p(&mut e, 10.0, 150.0), "3:1");
+        let x = js_num(&mut e, "document.caretPositionFromPoint(28.5, 10).getClientRect().left");
+        assert!((x - 26.7).abs() < 0.6, "the caret rect at the 4th glyph's start ({x})");
+    }
+
+    /// Outside the viewport (400 x 200) both answer null; over an input, the input and 0 (Chromium's shadow-included answer).
+    #[test]
+    fn range_rects_caret_null_and_control() {
+        let mut e = audit_css_engine("", r#"<div style="line-height:20px">aaaa</div><input id="i" style="width:100px">"#);
+        assert_eq!(audit_js_probe(&mut e, "document.caretPositionFromPoint(-5, 10) + ',' + document.caretRangeFromPoint(500, 10) + ',' + document.caretPositionFromPoint(10, 250)"), "null,null,null");
+        let y = js_num(&mut e, "document.getElementById('i').getBoundingClientRect().top + 5");
+        assert_eq!(audit_js_probe(&mut e, &format!("(function () {{ var p = document.caretPositionFromPoint(10, {y}); return p.offsetNode.id + ':' + p.offset; }})()")), "i:0");
+    }
+
+    /// The same task as a DOM insert (no frame painted since): the new text's rect is non-zero, on the first line, after
+    /// "aaaa"; caretPositionFromPoint over it answers the new Text node (the script-side layout's fallback road).
+    #[test]
+    fn range_rects_caret_unpainted_fallback() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var d = document.getElementById('d'); var t = document.createTextNode(' zzzz'); d.appendChild(t); var r = document.createRange(); r.selectNodeContents(t); var q = r.getBoundingClientRect(); var p = document.caretPositionFromPoint(q.left + q.width - 2, q.top + 10); return [Math.round(q.left), Math.round(q.top), q.width > 30, q.height > 0, p.offsetNode === t].join(','); })()");
+        let v: Vec<&str> = got.split(',').collect();
+        let left: f64 = v[0].parse().unwrap_or(-1.0);
+        assert!((34.0..=37.0).contains(&left) && v[1] == "0" && v[2..] == ["true", "true", "true"], "after aaaa on line one ({got})");
+    }
+
+    /// clone: both fragments' backgrounds include their padding (green just inside fragment 2's left border and just
+    /// inside fragment 1's right border); under slice each fragment is 10px (4px border + 6px padding) narrower.
+    #[test]
+    fn range_rects_caret_clone_padding_both_fragments() {
+        let page = |style: &str| audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", &format!(";padding:0 6px;background:rgb(0,255,0){style}")));
+        let green = |p: (u8, u8, u8)| p.1 > 200 && p.0 < 80 && p.2 < 80;
+        let probe = |e: &mut crate::AetherEngine, k: usize, from_right: bool| {
+            let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[{k}].{m}"));
+            let (l, t, w, h) = (f(e, "left"), f(e, "top"), f(e, "width"), f(e, "height"));
+            let x = if from_right { l + w - 7.0 } else { l + 7.0 };
+            imgalt_px(e, x as usize, (t + h / 2.0) as usize)
+        };
+        let mut c = page(";box-decoration-break:clone");
+        assert!(green(probe(&mut c, 1, false)), "clone: fragment 2 starts with padding ({:?})", probe(&mut c, 1, false));
+        assert!(green(probe(&mut c, 0, true)), "clone: fragment 1 ends with padding ({:?})", probe(&mut c, 0, true));
+        let mut s = page("");
+        let w = |e: &mut crate::AetherEngine, k: usize| js_num(e, &format!("document.getElementById('s').getClientRects()[{k}].width"));
+        let (d0, d1) = (w(&mut c, 0) - w(&mut s, 0), w(&mut c, 1) - w(&mut s, 1));
+        assert!((d0 - 10.0).abs() < 1.0 && (d1 - 10.0).abs() < 1.0, "clone adds the 4px border + 6px padding to each fragment, slice does not ({d0}, {d1})");
+    }
+
+    /// clone reserves each line's start and end edges in the fit: a 20px-padded span in 100px is 2 fragments under
+    /// slice ("aaaa bbbb" fits 20 + 75.7) and 3 under clone (20 + 75.7 + 20 does not).
+    #[test]
+    fn range_rects_caret_clone_line_fit() {
+        let n = |style: &str| {
+            let mut e = audit_css_engine("", &format!(r#"<div style="width:100px;line-height:20px"><span id="s" style="padding:0 20px{style}">aaaa bbbb cccc</span></div>"#));
+            js_num(&mut e, "document.getElementById('s').getClientRects().length")
+        };
+        assert_eq!(n(""), 2.0, "slice");
+        assert_eq!(n(";box-decoration-break:clone"), 3.0, "clone");
+    }
+
+    /// An auto-width float with long text in a 100px box wraps inside it (width <= 100, more than one line); a float
+    /// with an author width keeps it (150 in the same box).
+    #[test]
+    fn range_rects_caret_float_shrinks() {
+        let mut e = audit_css_engine("", r#"<div style="width:100px"><div id="f" style="float:left">aaaa bbbb cccc dddd eeee</div></div><div style="clear:both;width:100px"><div id="g" style="float:left;width:150px">aaaa bbbb cccc dddd eeee</div></div>"#);
+        let f = imgalt_rect(&mut e, "f");
+        assert!(f.2 <= 100.5 && f.2 > 80.0 && f.3 > 30.0, "wrapped inside the box ({f:?})");
+        assert!((imgalt_rect(&mut e, "g").2 - 150.0).abs() < 0.5, "explicit width unchanged");
+    }
+
+    /// Computed font-stretch: the exact percentages, a declared percentage, inheritance, the initial 100%.
+    #[test]
+    fn range_rects_caret_font_stretch() {
+        let mut e = audit_css_engine("", r#"<div id="a" style="font-stretch:semi-condensed">x</div><div id="b" style="font-stretch:120%">x</div><div style="font-stretch:ultra-expanded"><span id="c">x</span></div><div id="d">x</div>"#);
+        let got = ["a", "b", "c", "d"].iter().map(|i| audit_css_cs(&mut e, i, "font-stretch")).collect::<Vec<_>>().join("|");
+        assert_eq!(got, "87.5%|120%|200%|100%");
     }
 }
 

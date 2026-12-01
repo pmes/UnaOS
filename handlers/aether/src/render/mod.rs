@@ -88,6 +88,7 @@ pub struct TextBox {
     pub bottom: f32,
     pub adv: Advancer,
     pub scroll: (i32, i32),
+    pub dom: usize, // AETHERRANGERECTSCARETPOINT (SR1284): the DOM Text node (usize::MAX: none): js/cssom.rs pairs the painted box with the script-side layout's fragment
 }
 
 thread_local! {
@@ -3766,7 +3767,7 @@ fn frame_walk(
                         // (3 em up, 2 em down, 2 em across) and the spacing a selected line break adds.
                         if walk_mode() != 2 {
                             TEXT_BOXES.with(|t| {
-                                t.borrow_mut().push(TextBox { ifc: node_id, frag: fi, node: *node, x: ox + rx, w: fw, top: ltop + ry, bottom: lbot + ry, adv, scroll: (sx, sy) })
+                                t.borrow_mut().push(TextBox { ifc: node_id, frag: fi, node: *node, x: ox + rx, w: fw, top: ltop + ry, bottom: lbot + ry, adv, scroll: (sx, sy), dom: layout.node_map.get(node).map_or(usize::MAX, |n| n.id().0) })
                             });
                         }
                         if walk_mode() == 1 {
@@ -3817,11 +3818,11 @@ fn frame_walk(
                                 // Inverse video: the highlight behind the glyphs (pixel-snapped, the line
                                 // box tall, a space wider when the line break is selected), the selected
                                 // glyphs in the highlight text colour, the rest as they were.
-                                let mut x1 = crate::selection::caret_x(&adv, text, fs.end);
+                                let (x0, mut x1) = crate::selection::frag_span(&adv, text, fs.start, fs.end); // AETHERRANGERECTSCARETPOINT (SR1284): the one span Range rects read
                                 if fs.newline {
                                     x1 += adv.char(' ');
                                 }
-                                let (hx0, hx1) = ((ox + crate::selection::caret_x(&adv, text, fs.start)).round(), (ox + x1).round());
+                                let (hx0, hx1) = ((ox + x0).round(), (ox + x1).round());
                                 let (hy0, hy1) = (ltop, lbot);
                                 let (ax, ay) = (hx0.max(child_clip.0).max(0.0) as u32, hy0.max(child_clip.1).max(0.0) as u32);
                                 let (bx, by1) = ((hx1.min(child_clip.2).max(0.0) as u32).min(width), (hy1.min(child_clip.3).max(0.0) as u32).min(height));
