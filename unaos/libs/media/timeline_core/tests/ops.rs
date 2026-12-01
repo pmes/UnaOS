@@ -9273,3 +9273,23 @@ fn striaexportpresetuser_lookup_in_table() {
     assert_eq!(preset_in(table, "web"), preset_named("web"));
     assert_eq!(preset_named("tiny"), None, "the built-in lookup never sees an operator row");
 }
+
+// ---- STRIAAACRATEPLUS (LEDGER SR9876): the AAC rate text, digits only (named tail block) ----
+
+/// Rule: `aac_kbps_word` takes 1 to 10 digits above 0 that fit a u32 (leading zeros taken) and nothing else; a preset's
+/// `aac_kbps` reads it, so a signed rate there is None while the table's own rates are unchanged.
+#[test]
+fn striaaacrateplus_kbps_word_digits_only() {
+    use timeline_core::aac_kbps_word;
+    use timeline_core::export_presets::{ExportPreset, preset_named};
+    for (k, want) in [("96", Some(96)), ("096", Some(96)), ("1", Some(1)), ("4294967295", Some(u32::MAX))] {
+        assert_eq!(aac_kbps_word(k), want, "{k:?}");
+    }
+    for k in ["+96", "-96", "", "x", "0", "000", "9 6", "96k", "4294967296", "00000000096"] {
+        assert_eq!(aac_kbps_word(k), None, "{k:?} refused");
+    }
+    let signed = ExportPreset { name: "signed", video: "h264", audio: "aac:+64", qp: 26, crf: None, scenecut: None, aq: None, scale: 1 };
+    assert_eq!(signed.aac_kbps(), None, "a signed preset rate is refused by the same rule");
+    let kbps = |n: &str| preset_named(n).unwrap().aac_kbps();
+    assert_eq!((kbps("web"), kbps("proxy"), kbps("archive")), (Some(128), Some(64), None));
+}

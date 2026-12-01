@@ -29397,3 +29397,388 @@ fn striaexportpresetdirself_moved_folder_runs_into_it() {
     let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&d2));
     println!("striaexportpresetdirself: moved folder ran \"{line}\"");
 }
+
+// ---- STRIAAACRATECAP (LEDGER SR9867): the AAC-LC rate cap, refused by name (named tail block) ----
+
+#[test]
+fn striaaacratecap_cap_values() {
+    use stria::nle_export::{aac_ceiling, aac_max_bitrate};
+    // the three encoder constants nle_export mirrors (audio_core aac/enc.rs :126 / :129 / :130): a drift moves these
+    assert_eq!(aac_max_bitrate(48_000, 1), Some(281_156), "48 kHz mono");
+    assert_eq!(aac_max_bitrate(48_000, 2), Some(569_156), "48 kHz stereo");
+    assert_eq!(aac_max_bitrate(96_000, 2), Some(1_138_312), "96 kHz stereo");
+    assert_eq!(aac_max_bitrate(44_000, 2), None, "not an AAC rate");
+    assert_eq!(aac_max_bitrate(48_000, 6), None, "more than two channels");
+    assert_eq!(aac_ceiling(), (1138, 96_000));
+    println!("striaaacratecap: caps 281156 / 569156 / 1138312 b/s, ceiling 1138 kb/s at 96000 Hz");
+}
+
+#[test]
+fn striaaacratecap_face_ceiling_refused_by_name() {
+    let root = nlefaceexport_dir("aacratecap-ceiling");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for k in ["1139", "5000"] {
+        for v in [format!("export {} png aac:{k}", root.display()), format!("export {} aac:{k}", root.display())] {
+            assert!(face.verb(&v));
+            let e = face.last_error.take().expect("the refusal");
+            assert!(e.starts_with(&format!("export: aac rate \"{k}\": above the AAC-LC ceiling of 1138 kb/s (2 channels at 96000 Hz); the words are export ")), "{v}: {e}");
+            assert!(!face.exporting() && !root.exists(), "{v}: a refused rate makes nothing");
+        }
+    }
+    // at the ceiling the mono 48 kHz mix's own cap (281 kb/s) refuses it at the face too (STRIAAACRATECAPFACE SR9871): no job
+    assert!(face.verb(&format!("export {} png aac:1138", root.display())));
+    let line = face.last_error.take().expect("the message line");
+    assert_eq!(line, "export: aac: aac:1138 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(!face.exporting() && !root.exists(), "the mix's cap makes nothing");
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaaacratecap: aac:1139 / aac:5000 refused before any job; aac:1138 -> {line}");
+}
+
+#[test]
+fn striaaacratecap_export_above_mix_cap_ends_at_first_audio() {
+    use stria::nle_export::{AudioOut, Container, PngSequence, export_as_with};
+    // the sink's backstop: the face refuses this before any job (STRIAAACRATECAPFACE SR9871), so the export door is driven directly
+    let dir = nlefaceexport_dir("aacratecap-mix");
+    let (tl, src) = synth_fixture();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut frames = 0u64;
+    let e = export_as_with(&tl, 0..tl.end(), &src, &dir, Box::new(PngSequence), AudioOut::Aac(282), Container::Mp4, &mut |n, _| {
+        frames = n;
+        Ok(())
+    })
+    .err()
+    .expect("the cap ends the export");
+    let line = e.to_string();
+    assert_eq!(line, "aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(frames < 35, "ended at the first audio step, not after the whole encode ({frames} frames)");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecap: {line}");
+}
+
+#[test]
+fn striaaacratecap_export_at_cap_runs() {
+    let dir = nlefaceexport_dir("aacratecap-at-cap");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb(&format!("export {} png aac:281", dir.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" + aac:281") && !line.contains("AAC-LC cap"), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecap: {line}");
+}
+
+// ---- STRIAAACRATECAPFACE (LEDGER SR9871): the mix's own AAC cap, refused by the face before any job (named tail block) ----
+
+/// `nle::mix_format` is render's own format walk: the synth mix (mono at SYNTH_RATE) as render reports it, the project
+/// rate overriding, and no format for a range with no audio reel (the gap 20..25).
+#[test]
+fn striaaacratecapface_mix_format_is_renders() {
+    use stria::nle::mix_format;
+    let (tl, mut src) = synth_fixture();
+    let mut sink = Pcm::default();
+    let r = render(&tl, 0..tl.end(), &src, &mut sink).unwrap();
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((r.rate, r.channels)));
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((SYNTH_RATE, 1)));
+    assert_eq!(mix_format(&tl, 20..25, &src).unwrap(), None, "a gap holds no audio reel");
+    src.set_audio_rate(44_100);
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((44_100, 1)), "the project rate overrides");
+    println!("striaaacratecapface: mix format ({SYNTH_RATE}, 1), 44100 with the project rate, none over a gap");
+}
+
+/// `export <dir> [png] aac:282` over the mono 48 kHz mix is refused at the face by the sink's own text: no job, no dir;
+/// `aac:281` (at the cap) starts the job.
+#[test]
+fn striaaacratecapface_face_refuses_mix_cap_before_job() {
+    let dir = nlefaceexport_dir("aacratecapface-face");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for v in [format!("export {} png aac:282", dir.display()), format!("export {} aac:282", dir.display())] {
+        assert!(face.verb(&v));
+        let line = face.last_error.take().expect("the refusal");
+        assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)", "{v}");
+        assert!(!face.exporting() && !dir.exists(), "{v}: a refused rate makes nothing");
+    }
+    assert!(face.verb(&format!("export {} png aac:281", dir.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.exporting());
+    assert!(face.wait_export());
+    let _ = face.last_error.take();
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecapface: aac:282 refused before any job; aac:281 runs");
+}
+
+/// The queue and the marker road ride the same check: behind a running job `export <d2> png aac:282` queues nothing,
+/// and `export marker <dir> png aac:282` over M1 (12..20) is refused under the word's own prefix with no png written.
+#[test]
+fn striaaacratecapface_queue_and_markers_refused() {
+    let (a, b) = (nlefaceexport_dir("aacratecapface-running"), nlefaceexport_dir("aacratecapface-queued"));
+    let mut face = striaexportqueue_paused(&a);
+    assert!(face.verb(&format!("export {} png aac:282", b.display())));
+    let line = face.last_error.take().expect("the refusal");
+    assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert_eq!(face.export_queued(), 0, "a refused request queues nothing");
+    assert!(!b.exists());
+    assert!(face.cancel_export());
+    assert!(face.wait_export());
+    let _ = face.last_error.take();
+    let dir = striaexportrange_dir("aacratecapface");
+    let mut f = striaexportrange_face("M2");
+    f.state.seek(12);
+    assert!(f.verb(&format!("export marker {} png aac:282", dir.display())));
+    let line = f.last_error.take().expect("the refusal");
+    assert_eq!(line, "export marker: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(!f.exporting() && f.export_queued() == 0 && striaexportrange_pngs(&dir.join("M1")) == 0);
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecapface: queued and marker roads refused by name, nothing queued");
+}
+
+// ---- STRIAAACRATEPLUS (LEDGER SR9876): a signed aac rate refused by SR887's text (named tail block) ----
+
+/// Rule: `aac:+96` (and `aac:+0`, `aac:-96`) is refused by name in the 2- and 3-word forms, SR887's text byte-identical,
+/// before any job; the audio table refuses the sign and still takes `aac:96` and `aac:096` (both 96 kb/s).
+#[test]
+fn striaaacrateplus_sign_refused_by_name() {
+    use stria::nle_export::{AudioOut, audio_named};
+    let root = nlefaceexport_dir("aacrateplus-refused");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for (w, k) in [("aac:+96", "+96"), ("aac:+0", "+0"), ("aac:-96", "-96")] {
+        for v in [format!("export {} png {w}", root.display()), format!("export {} {w}", root.display())] {
+            assert!(face.verb(&v));
+            let e = face.last_error.take().expect("the refusal");
+            assert!(e.starts_with(&format!("export: aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")), "{v}: {e}");
+            assert!(!face.exporting() && !root.exists(), "{v}: a refused rate makes nothing");
+        }
+    }
+    assert_eq!(audio_named("aac:+96"), None, "a sign is refused");
+    assert_eq!(audio_named("aac:96"), Some(AudioOut::Aac(96)));
+    assert_eq!(audio_named("aac:096"), Some(AudioOut::Aac(96)), "leading zeros stay taken");
+    println!("striaaacrateplus: aac:+96 aac:+0 aac:-96 refused by name in the 2- and 3-word forms; aac:096 -> 96");
+}
+
+// ---- STRIAENTRYARGAACRATE (LEDGER SR9907): Tab completes aac:<k> from the rates the model names (named tail block) ----
+
+/// The open entry `export aac:` hints the two rates the model names (proxy's 64, the default 128), Tab cycles them in
+/// order and wraps; an `aac:<k>` matching none hints the rate rule SR887's refusal spells; nothing commits.
+#[test]
+fn striaentryargaacrate_tab_cycles_rates() {
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut f, "export aac:"));
+    assert_eq!(f.entry_hint().as_deref(), Some("2: aac:64 aac:128"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:64"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:128"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:64"), "the cycle wraps");
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut f, "export aac:9"));
+    assert_eq!(f.entry_hint().as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert_eq!(f.state.undo_depth(), 0, "completion and hint commit nothing");
+    println!("striaentryargaacrate: `export aac:` -> 2: aac:64 aac:128, Tab cycles, `export aac:9` -> the rate rule");
+}
+
+// ---- STRIAENTRYARGTRACK (LEDGER SR9906): Tab completes a track label through the one table (named tail block) ----
+
+/// M3: Tab past `mute ` cycles the tracks by their labels and wraps; a prefix narrows; no match is taken and changes nothing;
+/// Return fires the completed word through the one verb road.
+#[test]
+fn striaentryargtrack_tab_completes_a_track() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "mute "));
+    for w in ["mute V1", "mute A1", "mute V1"] {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "track-lock A"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("track-lock A1"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "clips-to x"));
+    assert!(!striagotomore_key(&mut face, "Tab"), "no track label starts with `x`");
+    assert_eq!(face.entry(), Some("clips-to x"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "mute A"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("mute A1"));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert!(face.state.timeline.tracks[1].muted, "A1 muted through the one verb road");
+    assert!(!face.state.timeline.tracks[0].muted);
+    println!("striaentryargtrack: mute <Tab> -> V1, A1, V1; track-lock A -> A1; clips-to x refused");
+}
+
+/// M3: the open entry's hint past a track word lists the tracks (count and first labels) from the same table.
+#[test]
+fn striaentryargtrack_hint_lists_tracks() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "solo "));
+    assert_eq!(face.entry_hint().as_deref(), Some("2: V1 A1"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "track-gain "));
+    assert_eq!(face.entry_hint().as_deref(), Some("2: V1 A1"), "track-gain's first argument offers the tracks");
+    assert!(striagotomore_key(&mut face, "Escape"));
+    println!("striaentryargtrack: solo / track-gain hint -> 2: V1 A1");
+}
+
+// ---- STRIAEXPORTFRAMEFORMAT (LEDGER SR9948): a frame path whose extension is not png is refused (named tail block) ----
+
+/// `frame_format`: no extension and `png` in any case pass; `jpg`, `jpeg`, `webp` are refused naming the path and the one text.
+#[test]
+fn striaexportframeformat_frame_format_kats() {
+    use std::path::Path;
+    use stria::nle_face::{FRAME_FORMATS, frame_format};
+    for ok in ["a.png", "a.PNG", "a.Png", "dir/b.tar.png", "noext", ".png"] {
+        assert!(frame_format(Path::new(ok)).is_ok(), "{ok}");
+    }
+    for bad in ["a.jpg", "a.jpeg", "a.webp", "a.png.jpg"] {
+        let e = frame_format(Path::new(bad)).expect_err(bad);
+        assert_eq!(e.to_string(), format!("{bad}: {FRAME_FORMATS}"));
+    }
+    println!("striaexportframeformat: png / none pass; jpg jpeg webp refused: {FRAME_FORMATS}");
+}
+
+/// `save_frame` refuses a `.jpg` path before any render and writes no file; an extensionless path is still a PNG.
+#[test]
+fn striaexportframeformat_save_frame_refuses_and_writes_nothing() {
+    use stria::nle_face::{FRAME_FORMATS, save_frame};
+    let (tl, src) = synth_fixture();
+    let dir = fresh_dir("nle", "striaexportframeformat-save");
+    let jpg = dir.join("seven.jpg");
+    let e = save_frame(&tl, &src, 7, &jpg).expect_err("a jpg path");
+    assert_eq!(e.to_string(), format!("{}: {FRAME_FORMATS}", jpg.display()));
+    assert!(!jpg.exists(), "nothing written");
+    let bare = dir.join("seven");
+    assert_eq!(save_frame(&tl, &src, 7, &bare).unwrap(), (64, 48));
+    assert!(std::fs::read(&bare).unwrap().starts_with(b"\x89PNG"), "an extensionless path is a PNG");
+    println!("striaexportframeformat: seven.jpg refused, seven written as PNG");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The face's `frame x.webp`: the message `frame: <path>: <FRAME_FORMATS>`, no file, `frame_saved` cleared; `frame x.PNG` writes.
+#[test]
+fn striaexportframeformat_face_frame_word_refuses_by_name() {
+    use stria::nle_face::FRAME_FORMATS;
+    let dir = fresh_dir("nle", "striaexportframeformat-face");
+    let doc = dir.join("reel.edl");
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&doc));
+    face.state.seek(12);
+    assert!(face.verb("frame"));
+    assert!(face.frame_saved().is_some(), "the default path is a PNG and is written");
+    let webp = dir.join("still.webp");
+    assert!(face.verb(&format!("frame {}", webp.display())));
+    let want = format!("frame: {}: {FRAME_FORMATS}", webp.display());
+    assert_eq!(face.frame_message(), Some(want.as_str()));
+    assert!(!webp.exists(), "nothing written");
+    assert_eq!(face.frame_saved(), None, "a refused frame clears the saved path");
+    let upper = dir.join("still.PNG");
+    assert!(face.verb(&format!("frame {}", upper.display())));
+    assert!(upper.exists());
+    assert_eq!(face.last_error.take().as_deref(), Some("frame: still.PNG"));
+    println!("striaexportframeformat: face refused -> {want}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- STRIAEXPORTLONEAUDIO (LEDGER SR9856): a lone audio word on the export verb is the audio, not a directory (named tail block) ----
+
+/// `export aac:96` with a document: the default `<stem>-export` directory, h264, AAC at 96 kb/s; no `aac:96` directory.
+/// Writes files under the test's scratch dir only.
+#[test]
+fn striaexportloneaudio_lone_aac96_default_dir() {
+    use gneiss_pal::dsp::demux::{Codec, Demuxer, TrackKind};
+    let root = nlefaceexport_dir("loneaudio-aac96");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).with_doc(Some(root.join("doc.edl").as_path()));
+    let _ = (face.last_error.take(), face.note.take());
+    assert!(face.verb("export aac:96"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    let dir = root.join("doc-export");
+    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}", dir.display())), "{line}");
+    let d = Demuxer::open(std::fs::read(dir.join("movie.mp4")).unwrap()).unwrap();
+    let a = d.tracks().iter().find(|t| t.kind == TrackKind::Audio).expect("an audio track");
+    assert_eq!(a.codec, Codec::Aac, "AAC-LC");
+    assert_eq!(a.btrt.map(|(_, _, avg)| avg), Some(96_000), "the lone word's 96 kb/s is the track's avgBitrate");
+    assert!(!root.join("aac:96").exists() && !std::path::Path::new("aac:96").exists(), "the word made no directory");
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaexportloneaudio: {line}");
+}
+
+/// No document: every lone audio word is the audio, so the verb asks for the directory it lacks; a lone bad rate meets
+/// SR887's refusal. Nothing starts, no directory is made.
+#[test]
+fn striaexportloneaudio_lone_words_no_doc() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for w in ["wav", "aac", "mp4", "none", "aac:96"] {
+        assert!(face.verb(&format!("export {w}")));
+        assert_eq!(face.last_error.take().as_deref(), Some("export: no directory (no document path)"), "{w}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    for (w, k) in [("aac:0", "0"), ("aac:x", "x")] {
+        assert!(face.verb(&format!("export {w}")));
+        let e = face.last_error.take().expect("the refusal");
+        assert!(e.starts_with(&format!("export: aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")), "{w}: {e}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    println!("striaexportloneaudio: 5 lone audio words ask for the directory, 2 bad rates refused by name");
+}
+
+/// A picked preset leaves a lone audio word as the audio; `--preset` beside a lone audio or format word is refused by
+/// SR871's own text (both made a directory of that word before).
+#[test]
+fn striaexportloneaudio_preset_keeps_lone_audio() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("preset web"));
+    let _ = (face.last_error.take(), face.note.take());
+    assert!(face.verb("export aac"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export: no directory (no document path)"));
+    assert!(face.verb("export aac:0"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("export: aac rate \"0\": ")), "a bad rate under a picked preset");
+    for w in ["aac", "none", "png", "h264"] {
+        assert!(face.verb(&format!("export {w} --preset web")));
+        assert_eq!(face.last_error.take().as_deref(), Some("export: --preset web takes only [<dir>]"), "{w}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    println!("striaexportloneaudio: the picked preset keeps the lone audio; --preset beside a lone audio / format word refused");
+}
+
+/// `export marker <audio>` reads the lone word as the audio too (the one `export_audio_word`): no document asks for
+/// the directory; with one, the marker's range lands in `<stem>-export/<marker>` with that audio. Scratch dir only.
+#[test]
+fn striaexportloneaudio_export_marker_lone_audio() {
+    let mut f = striaexportrange_face("M2");
+    assert!(f.verb("export marker aac"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export marker: no directory (no document path)"));
+    assert!(!f.exporting() && f.export_queued() == 0 && !std::path::Path::new("aac").exists());
+    let root = striaexportrange_dir("loneaudio-marker");
+    let mut f = striaexportrange_face("M2").with_doc(Some(root.join("doc.edl").as_path()));
+    let _ = (f.last_error.take(), f.note.take());
+    assert!(f.verb("export marker aac:96"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the result line");
+    let dir = root.join("doc-export").join("M2");
+    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}", dir.display())), "{line}");
+    assert!(dir.join("movie.mp4").exists() && !root.join("aac:96").exists());
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaexportloneaudio: export marker aac:96 -> {line}");
+}

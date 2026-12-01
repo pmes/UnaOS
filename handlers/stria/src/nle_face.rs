@@ -2261,8 +2261,9 @@ impl Face {
         if !VIDEO_NAMES.contains(&fmt) {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
+        self.striaaacratecapface_check(&range, audio)?; // STRIAAACRATECAPFACE (SR9871): an aac word above the mix's own cap is refused before any dir or thread (file tail)
         self.range_check(&range)?; std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let span = range.clone().unwrap_or(0..self.state.timeline.end_playing()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
+        let span = self.striaaacratecapface_span(&range); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
         let kept = (opts.clone(), scale); // STRIAEXPORTAGAINOPTS (SR9908): the settings kept on the job before the thread takes them (file tail)
         let video = fmt.to_string(); let (tl, sources, path, fmt, span) = (self.state.timeline.clone(), Arc::clone(&self.sources), dir.to_path_buf(), fmt.to_string(), span);
@@ -2435,14 +2436,14 @@ fn paint_marks(px: Vec<u8>, l: Layout, order: PixelOrder, marks: (Option<i64>, O
 }
 
 // ---- NLE5DEXPORTAUDIOOPTIONS (LEDGER SR722): the export verb's audio word through the one audio table (named tail block) ----
-/// The `export` verb's optional last word (`export [--all] [<dir>] [fmt] [audio]`): of two or three words, a last word the
+/// The `export` verb's optional last word (`export [--all] [<dir>] [fmt] [audio]`): of one to three words (STRIAEXPORTLONEAUDIO SR9856: a lone one too), a last word the
 /// audio table ([`crate::nle_export::audio_named`]) takes is the audio; a third word it does not take is refused by name
 /// (`unknown audio <w> (wav|aac|mp4|none)`). Otherwise the words are SR694's / SR717's and the audio is `AudioOut::Wav`
 /// (the audio words and `VIDEO_NAMES` are disjoint, so every grammar the verb took before parses the same).
 fn export_audio_word(mut args: Vec<&str>) -> (Vec<&str>, Result<AudioOut, String>) {
     let named = args.last().and_then(|w| crate::nle_export::audio_named(w)); if let Some(e) = striaexportaacbitrate_refusal(&mut args) { return (args, Err(e)); }
     match (args.len(), named) {
-        (2 | 3, Some(a)) => {
+        (1..=3, Some(a)) => { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is the audio, not the directory (file tail)
             args.pop();
             (args, Ok(a))
         }
@@ -3177,6 +3178,7 @@ pub enum FrameError {
     Png(PngError),
     /// The file could not be written (the path named).
     Io(std::path::PathBuf, std::io::Error),
+    Format(std::path::PathBuf), // STRIAEXPORTFRAMEFORMAT (SR9948): the path's extension is not png (`frame_format`); nothing written
 }
 
 impl std::fmt::Display for FrameError {
@@ -3186,6 +3188,7 @@ impl std::fmt::Display for FrameError {
             FrameError::NoFrame(t) => write!(f, "no video frame at tick {t}"),
             FrameError::Png(e) => write!(f, "png: {e:?}"),
             FrameError::Io(p, e) => write!(f, "{}: {e}", p.display()),
+            FrameError::Format(p) => write!(f, "{}: {FRAME_FORMATS}", p.display()),
         }
     }
 }
@@ -3203,6 +3206,7 @@ pub fn frame_path(doc: Option<&std::path::Path>, tc: &str) -> std::path::PathBuf
 /// STRIAEXPORTFRAME (SR830): the frame tick `t` shows ([`preview`]) as one PNG ([`gneiss_pal::dsp::image::encode_rgba`]) at
 /// `path`; its size. Nothing is written when the render or the encoder refuses.
 pub fn save_frame(tl: &Timeline, sources: &Sources, t: i64, path: &std::path::Path) -> Result<(u32, u32), FrameError> {
+    frame_format(path)?;
     let still = preview(tl, sources, t).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?;
     let png = gneiss_pal::dsp::image::encode_rgba(still.width, still.height, &still.rgba).map_err(FrameError::Png)?;
     std::fs::write(path, &png).map_err(|e| FrameError::Io(path.to_path_buf(), e))?;
@@ -3749,7 +3753,7 @@ fn export_preset_words<'a>(mut args: Vec<&'a str>, table: &'static [crate::nle_e
     let Some(p) = crate::nle_export::preset_in(table, w) else { // STRIAEXPORTPRESETUSER (SR9891): THE lookup over the face's table
         return (args, Err(format!("unknown preset {w} ({})", crate::nle_export::preset_words_in(table)))); // STRIAEXPORTPRESETUSER (SR9891)
     };
-    if args.len() > 1 {
+    if args.len() > 1 || args.first().is_some_and(|w| striaexportloneaudio_audio_word(w) || VIDEO_NAMES.contains(w)) { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio or format word beside a preset is refused, not a directory (file tail)
         return (args, Err(format!("--preset {} takes only [<dir>]", p.name)));
     }
     args.push(p.video);
@@ -4634,6 +4638,7 @@ impl Face {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
         self.range_check(&range)?;
+        self.striaaacratecapface_check(&range, audio)?; // STRIAAACRATECAPFACE (SR9871): an aac word above the mix's own cap is refused before it queues (file tail)
         self.export_queue.push_back(ExportRequest { dir: dir.to_path_buf(), fmt: fmt.to_string(), range, audio, opts, timeline: self.state.timeline.clone(), marker: None }); // STRIAEXPORTQUEUESKIP (SR914): the queued snapshot
         self.last_error = Some(format!("export: queued ({} waiting)", self.export_queue.len()));
         Ok(())
@@ -4883,11 +4888,12 @@ mod facegoldens_tests {
 /// (`aac rate "<k>": aac:KBPS takes a whole number of kb/s above 0; the words are <usage>`). Without it the two-word form
 /// `export <dir> aac:0` fell to the format slot (`unknown format aac:0`). Every other word: `None` (the grammar unchanged).
 fn striaexportaacbitrate_refusal(args: &mut Vec<&str>) -> Option<String> {
+    if let Some(e) = striaaacratecap_ceiling(args) { return Some(e); } // STRIAAACRATECAP (SR9867): a rate above the ceiling no mix lifts (file tail)
     let k = match args.last() {
-        Some(w) if (2..=3).contains(&args.len()) && crate::nle_export::audio_named(w).is_none() => w.strip_prefix("aac:")?,
+        Some(w) if (1..=3).contains(&args.len()) && crate::nle_export::audio_named(w).is_none() => w.strip_prefix("aac:")?, // STRIAEXPORTLONEAUDIO (SR9856): one word too (file tail)
         _ => return None,
     };
-    let e = format!("aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are {}", export_usage());
+    let e = format!("aac rate \"{k}\": {AAC_RATE_RULE}; the words are {}", export_usage()); // STRIAENTRYARGAACRATE (SR9907): the rule text the entry hint reads too (file tail)
     args.pop();
     Some(e)
 }
@@ -7390,7 +7396,7 @@ impl Face {
     /// `--preset` word wins and the words come back untouched. SR871's [`export_preset_words`] then reads them.
     fn picked_preset_words<'a>(&self, mut args: Vec<&'a str>) -> Vec<&'a str> {
         let Some(p) = self.export_preset else { return args };
-        if args.contains(&"--preset") || args.len() > 1 || args.first().is_some_and(|w| VIDEO_NAMES.contains(w)) {
+        if args.contains(&"--preset") || args.len() > 1 || args.first().is_some_and(|w| VIDEO_NAMES.contains(w) || striaexportloneaudio_audio_word(w)) { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is explicit too (file tail)
             return args;
         }
         args.push("--preset");
@@ -13356,7 +13362,7 @@ impl LufsRun {
 // `ENTRY_ARGS`, the ONE table of which verb takes what, with values from the model's own lists (the timeline's reels,
 // `SizePolicy::ALL`, `Ease::ALL`); the cycle and wrap are the parent's (`EntryEd.tab`, reset by every other key in
 // `entry_edit`). Nothing here runs while the entry is closed.
-// Owed: NLE-ENTRY-ARG-MARKER (no named marker on this cut), NLE-ENTRY-ARG-TRACK (`Track` has no name), NLE-ENTRY-ARG-WORDS.
+// Owed: NLE-ENTRY-ARG-MARKER (no named marker on this cut), NLE-ENTRY-ARG-TRACK (built by STRIAENTRYARGTRACK, SR9906, file tail), NLE-ENTRY-ARG-WORDS.
 
 /// STRIAENTRYARGS (SR9141): what an argument of a face word names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13368,19 +13374,21 @@ enum ArgKind {
     /// An ease word (`Ease::ALL`).
     Ease,
     Word(WordList), // STRIAENTRYWORDS (SR9169): one of a fixed argument word list (file tail)
+    Track, // STRIAENTRYARGTRACK (SR9906): a track label, `Timeline::track_label` in track order (file tail)
 }
 
 /// STRIAENTRYARGS (SR9141): THE table of which verb takes what, one kind per argument position.
-const ENTRY_ARGS: [(&str, &[ArgKind]); 7] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease]), ("kind", &[ArgKind::Word(WordList::Kind)]), ("tc", &[ArgKind::Word(WordList::Tc)]), ("export", &[ArgKind::Word(WordList::Export); 4]), ("mark", &[ArgKind::Word(WordList::Mark)]), ("rtrim", &[ArgKind::Word(WordList::Edge)])]; // STRIAENTRYWORDS (SR9169): the fixed-word rows (file tail)
+const ENTRY_ARGS: [(&str, &[ArgKind]); 15] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease]), ("kind", &[ArgKind::Word(WordList::Kind)]), ("tc", &[ArgKind::Word(WordList::Tc)]), ("export", &[ArgKind::Word(WordList::Export); 4]), ("mark", &[ArgKind::Word(WordList::Mark)]), ("rtrim", &[ArgKind::Word(WordList::Edge)]), ("mute", &[ArgKind::Track]), ("solo", &[ArgKind::Track]), ("track-", &[ArgKind::Track]), ("track-gain", &[ArgKind::Track]), ("track-gain-", &[ArgKind::Track]), ("track-gain+", &[ArgKind::Track]), ("track-lock", &[ArgKind::Track]), ("clips-to", &[ArgKind::Track])]; // STRIAENTRYWORDS (SR9169): the fixed-word rows (file tail); STRIAENTRYARGTRACK (SR9906): the track rows (file tail)
 
 /// The values argument `k` (0: the first after the verb) of `verb` takes, in the model's order; empty when the table names none.
 fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
-    let Some(kind) = ENTRY_ARGS.iter().find(|(v, _)| *v == verb).and_then(|(_, a)| a.get(k).copied()) else { return Vec::new() };
+    let Some(kind) = arg_kind(verb, k) else { return Vec::new() }; // STRIAENTRYARGAACRATE (SR9907): the one row lookup (file tail)
     match kind {
         ArgKind::Reel => tl.sources.iter().map(|s| s.reel.clone()).collect(),
         ArgKind::Policy => timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect(),
         ArgKind::Ease => timeline_core::Ease::ALL.iter().map(|e| e.name().to_string()).collect(),
         ArgKind::Word(w) => w.words(), // STRIAENTRYWORDS (SR9169): a fixed argument word list (file tail)
+        ArgKind::Track => track_labels(tl), // STRIAENTRYARGTRACK (SR9906): the document's tracks (file tail)
     }
 }
 
@@ -13411,7 +13419,7 @@ impl Face {
             None => (e.chars().skip(s).take(at - s).collect::<String>(), 0),
         };
         let Some(&verb) = before.first() else { return Some(false) };
-        let m: Vec<String> = arg_values(&self.state.timeline, verb, before.len() - 1).into_iter().filter(|v| v.starts_with(prefix.as_str())).collect();
+        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
         if m.is_empty() {
             return Some(false);
         }
@@ -13803,7 +13811,7 @@ impl Face {
 // `EXPORT_ALL`, the lists `export_verb` / `audio_named` read; every position, since a directory may sit anywhere), `kind`
 // (`edl::kind_codes`, filtered through the EDL's one code parser), `mark` (`editor::MARK_WORDS`) and `rtrim`
 // (`editor::EDGE_WORDS`, also read by `tc_amount_verb`). No word list is copied: each parser reads the same consts.
-// Owed: NLE-ENTRY-ARG-AAC-RATE (`aac:KBPS` completes only as `aac`), NLE-ENTRY-ARG-TC-MSG (`tc_set`'s refusal spells the units).
+// Owed: NLE-ENTRY-ARG-AAC-RATE (`aac:KBPS` completes only as `aac`; BUILT by SR9907, `arg_matches` at the file tail), NLE-ENTRY-ARG-TC-MSG (`tc_set`'s refusal spells the units).
 
 // fold: `TcUnit::ALL` lives with TcUnit in timeline_core view.rs (the type moved there)
 
@@ -14630,7 +14638,7 @@ impl Face {
 // ---- STRIAENTRYHINT (LEDGER SR9193): the entry line's hint — a known verb's usage, or what Tab would cycle (named tail block) ----
 // While the entry line is open and holds a character, `Face::entry_hint` says what the word under the caret can be. In the
 // first word: a verb with an `ENTRY_USAGE` row shows its usage, else the count and first `ENTRY_HINT_SHOWN` VERBS matches
-// (`verb_matches`). Past it: the count and first matches of `arg_values` (SR9141 / SR9169's table) under the prefix
+// (`verb_matches`). Past it: the count and first matches of `arg_values` (SR9141 / SR9169's table; SR9907's `arg_matches` adds the aac:<k> rates and an unmatched aac:<k> names the rate rule) under the prefix
 // `entry_arg_complete` cycles (the `EntryEd.tab` prefix while cycling), else the first word's usage. The usage rows read what
 // each refusal reads: `GOTO_USAGE`, `export_usage`, and `tc_units` (which `tc_set`'s refusal reads too). It paints after the
 // typed text in the ruler ticks' dimmer ink (`view::TICK`), labels on only, through `paint_message`'s one fold; the entry
@@ -14691,8 +14699,8 @@ impl Face {
             let first = e.split_whitespace().next().unwrap_or("");
             return entry_usage(first).or_else(|| hint_list(&verb_matches(&prefix)));
         };
-        let m: Vec<String> = arg_values(&self.state.timeline, verb, before.len() - 1).into_iter().filter(|v| v.starts_with(prefix.as_str())).collect();
-        hint_list(&m).or_else(|| entry_usage(verb))
+        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
+        hint_list(&m).or_else(|| aac_rate_hint(verb, before.len() - 1, &prefix)).or_else(|| entry_usage(verb)) // STRIAENTRYARGAACRATE (SR9907): an unmatched aac:<k> names the rate rule (file tail)
     }
     /// STRIAENTRYHINT (SR9193): the hint after the painted entry `text` on the message row, in `view::TICK`, at the entry's
     /// own baseline and clip; nothing with labels off, the entry closed, or no hint.
@@ -20352,4 +20360,188 @@ impl Face {
     pub fn export_queue_entries(&self) -> Vec<(String, String)> {
         self.export_queue.iter().map(|r| (entry_name(&r.dir, r.marker.as_deref()), r.fmt.clone())).collect()
     }
+}
+
+// ---- STRIAAACRATECAP (LEDGER SR9867): an AAC rate above the ceiling no mix lifts, refused before any job (named tail block) ----
+/// SR887's refusal fn's first call: of two or three words, a last `aac:<k>` the audio table takes whose rate is above
+/// [`crate::nle_export::aac_ceiling`] (the AAC-LC cap in stereo at the highest AAC rate, 1138 kb/s) is popped and named
+/// (`aac rate "<k>": above the AAC-LC ceiling of <c> kb/s (2 channels at <rate> Hz); the words are <usage>`) before any
+/// job (no dir, no thread). A rate under the ceiling but above the mix's own cap ends the job at its first audio step
+/// (`nle_export`'s `ExportError::AacCap`). Every other word: `None`.
+fn striaaacratecap_ceiling(args: &mut Vec<&str>) -> Option<String> {
+    let k = match args.last().and_then(|w| crate::nle_export::audio_named(w)) {
+        Some(AudioOut::Aac(k)) if (2..=3).contains(&args.len()) => k,
+        _ => return None,
+    };
+    let (c, rate) = crate::nle_export::aac_ceiling();
+    if k <= c {
+        return None;
+    }
+    let e = format!("aac rate \"{k}\": above the AAC-LC ceiling of {c} kb/s (2 channels at {rate} Hz); the words are {}", export_usage());
+    args.pop();
+    Some(e)
+}
+
+// ---- STRIAAACRATECAPFACE (LEDGER SR9871): the mix's own AAC cap, refused before any job (named tail block) ----
+impl Face {
+    /// The span an export of `range` reads: the marked range, else the whole programme (`0..end_playing`). ONE rule:
+    /// [`Face::start_export`]'s span and [`Face::striaaacratecapface_check`] both call it.
+    fn striaaacratecapface_span(&self, range: &Option<std::ops::Range<i64>>) -> std::ops::Range<i64> {
+        range.clone().unwrap_or(0..self.state.timeline.end_playing())
+    }
+    /// Every export road's check before any dir, thread or queue entry ([`Face::start_export`], the queued branch of
+    /// [`Face::export_or_queue`]): an `aac:<k>` above the cap of the mix the render would give the span
+    /// ([`crate::nle::mix_format`], render's own format walk) is refused by the sink's own error
+    /// ([`crate::nle_export::striaaacratecap_check`], `aac: aac:<k> is above the AAC-LC cap of <c> kb/s for <n> channel(s)
+    /// at <rate> Hz (6144 bits a channel a frame)`). Any other audio word, a span with no audio (no mix format: the job
+    /// runs as before), or a walk error (the job names the render error as before): `Ok`.
+    fn striaaacratecapface_check(&self, range: &Option<std::ops::Range<i64>>, audio: AudioOut) -> Result<(), String> {
+        if !matches!(audio, AudioOut::Aac(_)) {
+            return Ok(());
+        }
+        let span = self.striaaacratecapface_span(range);
+        let Ok(Some((rate, ch))) = crate::nle::mix_format(&self.state.timeline, span, &self.sources) else { return Ok(()) };
+        crate::nle_export::striaaacratecap_check(audio, rate, ch).map_err(|e| e.to_string())
+    }
+}
+
+// ---- STRIAENTRYARGAACRATE (LEDGER SR9907): Tab completes aac:<k> from the rates the model names (named tail block) ----
+// NLE-ENTRY-ARG-AAC-RATE: SR9169's Export row held the bare `aac` only, so `aac:` matched nothing and Tab never offered a
+// rate. `arg_matches` is now THE filtered list both `Face::entry_arg_complete` and `Face::entry_hint` read: SR9141's
+// `arg_values` under the prefix, then, at an Export position with a typed word starting `aac`, the `aac:<k>` rates the
+// model already names (`aac_rate_words`: the default, the built-in presets', the timeline's saved presets', each parsed
+// through the one audio table `nle_export::audio_named`); no rate ladder is invented. An `aac:<k>` that matches none of
+// them hints the rate rule (`aac_rate_hint`) from `AAC_RATE_RULE`, the one const SR887's refusal reads too. View-only:
+// no undo step, no dirty document, no paint change with the entry closed.
+
+/// STRIAENTRYARGAACRATE (SR9907): THE rule of an `aac:<k>` rate as the refusal and the entry hint spell it.
+pub const AAC_RATE_RULE: &str = "aac:KBPS takes a whole number of kb/s above 0";
+
+/// STRIAENTRYARGAACRATE (SR9907): what argument `k` (0: the first after the verb) of `verb` names in `ENTRY_ARGS`.
+fn arg_kind(verb: &str, k: usize) -> Option<ArgKind> {
+    ENTRY_ARGS.iter().find(|(v, _)| *v == verb).and_then(|(_, a)| a.get(k).copied())
+}
+
+/// STRIAENTRYARGAACRATE (SR9907): `aac:<k>` for the default rate, every built-in preset's AAC rate and every saved preset's
+/// AAC rate on `tl`, each read through `audio_named`; ascending k, one word per rate.
+fn aac_rate_words(tl: &Timeline) -> Vec<String> {
+    let named = timeline_core::export_presets::PRESETS.iter().map(|p| p.audio.to_string());
+    let saved = tl.export_presets.iter().map(|p| p.audio.clone());
+    let mut ks: Vec<u32> = core::iter::once(String::from("aac")).chain(named).chain(saved).filter_map(|w| match crate::nle_export::audio_named(&w) {
+        Some(crate::nle_export::AudioOut::Aac(k)) => Some(k),
+        _ => None,
+    }).collect();
+    ks.push(crate::nle_export::DEFAULT_AAC_KBPS);
+    ks.sort_unstable();
+    ks.dedup();
+    ks.into_iter().map(|k| format!("aac:{k}")).collect()
+}
+
+/// STRIAENTRYARGAACRATE (SR9907): the values argument `k` of `verb` takes that start with `prefix` ([`arg_values`]), then at
+/// an Export position with a prefix starting `aac` the matching [`aac_rate_words`]; every other prefix as before.
+fn arg_matches(tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
+    let mut m: Vec<String> = arg_values(tl, verb, k).into_iter().filter(|v| v.starts_with(prefix)).collect();
+    if arg_kind(verb, k) == Some(ArgKind::Word(WordList::Export)) && prefix.starts_with("aac") {
+        m.extend(aac_rate_words(tl).into_iter().filter(|v| v.starts_with(prefix)));
+    }
+    m
+}
+
+/// STRIAENTRYARGAACRATE (SR9907): at an Export position with a prefix starting `aac:` (reached only when no candidate
+/// matched), the rate rule and the bare word's rate: `aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)`.
+fn aac_rate_hint(verb: &str, k: usize, prefix: &str) -> Option<String> {
+    (arg_kind(verb, k) == Some(ArgKind::Word(WordList::Export)) && prefix.starts_with("aac:")).then(|| format!("{AAC_RATE_RULE} (aac alone: {})", crate::nle_export::DEFAULT_AAC_KBPS))
+}
+
+#[cfg(test)]
+mod striaentryargaacrate_tests {
+    use super::*;
+
+    /// A word starting `aac` also offers the rates the model names, ascending, each one the audio table takes; a saved
+    /// preset's rate joins in order; other prefixes are unchanged; an unmatched `aac:<k>` hints the rule the refusal reads.
+    #[test]
+    fn striaentryargaacrate_rates_and_rule() {
+        let (mut tl, _) = synth_fixture();
+        assert_eq!(arg_matches(&tl, "export", 0, "aac"), ["aac", "aac:64", "aac:128"]);
+        assert_eq!(arg_matches(&tl, "export", 0, "aac:"), ["aac:64", "aac:128"]);
+        assert_eq!(arg_matches(&tl, "export", 2, "aac:1"), ["aac:128"]);
+        assert!(arg_matches(&tl, "export", 0, "aac:9").is_empty());
+        assert_eq!(arg_matches(&tl, "export", 0, "w"), ["wav"]);
+        assert_eq!(arg_matches(&tl, "export", 0, ""), arg_values(&tl, "export", 0));
+        assert!(arg_matches(&tl, "tc", 0, "aac").is_empty());
+        assert!(aac_rate_words(&tl).iter().all(|w| matches!(crate::nle_export::audio_named(w), Some(crate::nle_export::AudioOut::Aac(_)))));
+        tl.export_presets.push(timeline_core::ExportPreset { name: "mine".into(), dir: "out".into(), fmt: "h264".into(), audio: "aac:96".into(), range: timeline_core::PresetRange::Whole });
+        assert_eq!(arg_matches(&tl, "export", 1, "aac:"), ["aac:64", "aac:96", "aac:128"]);
+        assert_eq!(aac_rate_hint("export", 0, "aac:9").as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
+        assert_eq!(aac_rate_hint("export", 0, "aac"), None);
+        assert_eq!(aac_rate_hint("tc", 0, "aac:9"), None);
+        let mut args = vec!["out", "aac:0"];
+        assert!(striaexportaacbitrate_refusal(&mut args).is_some_and(|e| e.starts_with("aac rate \"0\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")));
+    }
+}
+
+// ---- STRIAENTRYARGTRACK (LEDGER SR9906): Tab completes a track label through the one table (named tail block) ----
+// SR9141's table (`ENTRY_ARGS`) gains ONE kind `ArgKind::Track` and a row for each word whose first argument is a track:
+// `mute`, `solo`, `track-`, `track-gain`, `track-gain-`, `track-gain+`, `track-lock` and `clips-to`. Its values are the
+// document's tracks in track order through `Timeline::track_label` (`V1`, `A2`: THE spelling, which every parser of a track
+// word reads back). Tab (`Face::entry_arg_complete`) and the hint (`Face::entry_hint`) both read it through `arg_values`.
+// `copy-here track <label>` is not positional (the label follows a fixed word), `track-lock all|none|others` has no const a
+// row could read, and `track+ video|audio` is not completed.
+
+/// STRIAENTRYARGTRACK (SR9906): every track's label (`Timeline::track_label`), in track order.
+fn track_labels(tl: &Timeline) -> Vec<String> {
+    (0..tl.tracks.len()).map(|t| tl.track_label(t)).collect()
+}
+
+#[cfg(test)]
+mod striaentryargtrack_tests {
+    use super::*;
+
+    /// Each track row reads `track_label` in track order; each label names its own track back; no second position, and a
+    /// word with no row offers nothing.
+    #[test]
+    fn striaentryargtrack_rows_read_track_label() {
+        let (tl, _) = synth_fixture();
+        for w in ["mute", "solo", "track-", "track-gain", "track-gain-", "track-gain+", "track-lock", "clips-to"] {
+            assert_eq!(arg_values(&tl, w, 0), ["V1", "A1"], "{w}");
+            assert!(arg_values(&tl, w, 1).is_empty(), "{w}");
+        }
+        for (t, l) in track_labels(&tl).iter().enumerate() {
+            assert_eq!(tl.track_named(l), Some(t), "{l}");
+        }
+        assert!(arg_values(&tl, "copy-here", 0).is_empty());
+    }
+}
+
+// ---- STRIAEXPORTFRAMEFORMAT (LEDGER SR9948): a frame path whose extension is not png is refused (named tail block) ----
+// The frame road has ONE image writer, pixel_core's PNG `encode_rgba`; pixel_core reads jpeg and webp but has no encoder for
+// either. Before this block `frame x.jpg` (face word, Frame button road, `nle frame`) wrote PNG bytes under the `.jpg` name and
+// reported success; now `save_frame`'s first line refuses such a path through `frame_format`, writing nothing. A path with no
+// extension stays a PNG, byte-identical. Owed: NLE-EXPORT-FRAME-FORMAT (jpeg / webp once pixel_core has an encoder).
+
+/// STRIAEXPORTFRAMEFORMAT (SR9948): the ONE refusal text of a non-png frame path, after `<path>: `.
+pub const FRAME_FORMATS: &str = "only .png is written (jpeg / webp owed: pixel_core has no encoder for either)";
+
+/// STRIAEXPORTFRAMEFORMAT (SR9948): `Ok` for a path with no extension or the extension `png` in any case; any other extension
+/// is [`FrameError::Format`] naming the path.
+pub fn frame_format(path: &std::path::Path) -> Result<(), FrameError> {
+    match path.extension() {
+        None => Ok(()),
+        Some(e) if e.eq_ignore_ascii_case("png") => Ok(()),
+        Some(_) => Err(FrameError::Format(path.to_path_buf())),
+    }
+}
+
+// ---- STRIAEXPORTLONEAUDIO (LEDGER SR9856): a lone audio word on the export verb is the audio (named tail block) ----
+// `export aac:96` made a directory named `aac:96` (SR887's owed NLE-EXPORT-LONE-AUDIO): `export_audio_word`'s arm took the
+// audio word only of two or three words, so one word fell to `export_args`' directory slot. Now a lone audio word
+// (`wav` / `aac` / `aac:K` / `mp4` / `none`) is the audio with the default directory and h264, for `export` and
+// `export marker(s)` alike (the one fn); a lone bad `aac:K` meets SR887's refusal; a picked preset leaves a lone audio
+// word as it is (`picked_preset_words`), and `--preset` beside a lone audio or format word is refused by SR871's own
+// `--preset <p> takes only [<dir>]` (it made a directory named `png` / `aac` before). A directory of such a name is
+// written `./wav`.
+/// STRIAEXPORTLONEAUDIO (SR9856): an export word that names audio: one the audio table ([`crate::nle_export::audio_named`])
+/// takes, or any `aac:<k>` (so a bad rate reaches SR887's refusal, never the directory slot or a preset).
+fn striaexportloneaudio_audio_word(w: &str) -> bool {
+    crate::nle_export::audio_named(w).is_some() || w.starts_with("aac:")
 }

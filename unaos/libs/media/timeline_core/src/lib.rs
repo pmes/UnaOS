@@ -4474,12 +4474,12 @@ pub mod export_presets {
             let knobs: String = [("crf", self.crf), ("aq", self.aq), ("scenecut", self.scenecut)].iter().filter_map(|(k, v)| v.map(|v| alloc::format!(" {k}={v}"))).collect();
             alloc::format!("{}: {} + {}{knobs}{}", self.name, self.video, self.audio, if self.scale > 1 { alloc::format!(" scale=1/{}", self.scale) } else { String::new() })
         }
-        /// The AAC-LC rate the audio word names: `aac` = [`AAC_KBPS`], `aac:K` = K (K > 0); None for any other word (the kernel's
+        /// The AAC-LC rate the audio word names: `aac` = [`AAC_KBPS`], `aac:K` = K (K in digits, > 0); None for any other word (the kernel's
         /// export, which has no other audio word a preset can name, refuses it).
         pub fn aac_kbps(&self) -> Option<u32> {
             match self.audio.split_once(':') {
                 None => (self.audio == "aac").then_some(AAC_KBPS),
-                Some(("aac", k)) => k.parse::<u32>().ok().filter(|&k| k > 0),
+                Some(("aac", k)) => crate::aac_kbps_word(k), // STRIAAACRATEPLUS (SR9876): THE digits-only rate rule, the host's audio_named reads it too
                 Some(_) => None,
             }
         }
@@ -8203,4 +8203,16 @@ pub mod export_presets_user {
         }
         Ok(out)
     }
+}
+
+// ---- STRIAAACRATEPLUS (LEDGER SR9876): the AAC rate text, digits only (named tail block) ----
+/// THE AAC-LC rate text of an `aac:K` word, kb/s: `Some(K)` only when `k` is 1 to 10 ASCII digits whose value fits a u32
+/// and is above 0 (`96` and `096` are 96). A sign (`+96`, `-96`), an empty text, any other byte, `0` and an overflow are
+/// `None` (`u32::from_str` alone takes a leading `+`). Read by [`export_presets::ExportPreset::aac_kbps`] and the host's
+/// `nle_export::audio_named`, so the preset reader and the export word share one parse.
+pub fn aac_kbps_word(k: &str) -> Option<u32> {
+    if k.is_empty() || k.len() > 10 || !k.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    k.parse::<u32>().ok().filter(|&n| n > 0)
 }
