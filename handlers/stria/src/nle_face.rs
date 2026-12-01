@@ -9147,7 +9147,7 @@ impl Face {
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         moved
     }
-    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when either changed.
+    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when either changed, except a range on a lost sequence row (its bar never paints, `Face::bin_lost_row`).
     fn bin_move(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -9159,6 +9159,7 @@ impl Face {
             BinGrab::Range { row, x0, .. } => (BinGrab::Range { row, x0, x: x as i64 }, b.top),
         };
         let changed = top != view::bin_clamp(tl, h, b.top) || grab != g;
+        let changed = changed && !matches!(grab, BinGrab::Range { row, .. } if self.bin_lost_row(row).is_some()); // STRIABINLOSTRANGEMOVE (SR10110): a lost sequence row's move paints nothing, so no repaint (SR10019's rule, file tail)
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         changed
     }
@@ -24084,3 +24085,6 @@ pub fn paint_loop_band(px: Vec<u8>, l: Layout, order: PixelOrder, span: Option<(
     c.rect(l.x_of(from), y1 - LOOP_BAND_H as i64, l.x_of(to) + 1, y1, view::GUIDE);
     c.px
 }
+// ---- STRIABINLOSTRANGEMOVE (LEDGER SR10110): a move on a lost sequence row asks no repaint (named tail block) ----
+// No fn of its own: SR9025's `Face::bin_move` narrows its `changed` by SR10019's `Face::bin_lost_row`, the same ask SR10030's
+// `bin_range_paint` guard makes, so a range move on a lost row (whose bar never paints) stores its x and returns false.
