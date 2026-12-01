@@ -28974,3 +28974,37 @@ fn striabinlostrange_unused_lost_row_range_names_the_loss() {
     assert!(!face.dirty());
     println!("striabinlostrange: a range drag on an unused lost SEQ row -> SEQ: lost: {why}; nothing laid");
 }
+// ---- STRIABINLOSTRANGEPAINT (LEDGER SR10030): a row drag on a lost sequence row paints no range bar (named tail block) ----
+// SR9025's `Face::bin_range_paint` asks SR10019's `Face::bin_lost_row`: the bin's pixels during a range drag on a lost
+// document sequence row equal its pixels at rest, and the release still refuses. Written, not run.
+
+/// Press bin row 0 at x 20 and move to x 316 (SR10019's drag points): the bin during the drag equals `rest`; the release
+/// refuses by `SEQ: lost: <why>` and the bin is still `rest`.
+fn striabinlostrangepaint_drag_paints_nothing(face: &mut Face, why: &str) {
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    let y = timeline_core::view::bin_point(0).1;
+    let w = face.bin().unwrap().canvas.0;
+    assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y, mods: 0, surface: 2 });
+    face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2));
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "no range bar on a lost row");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 316.0, y, mods: 0, surface: 2 }));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the release's refusal unchanged");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "nothing paints at rest");
+}
+
+#[test]
+fn striabinlostrangepaint_lost_row_drag_paints_nothing() {
+    let (mut face, opened, why) = striabinlostrange_face("paintused", false);
+    striabinlostrangepaint_drag_paints_nothing(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangepaint: a range drag on a used lost SEQ row paints no bar; SEQ: lost: {why}");
+}
+
+#[test]
+fn striabinlostrangepaint_unused_lost_row_drag_paints_nothing() {
+    let (mut face, opened, why) = striabinlostrange_face("paintunused", true);
+    striabinlostrangepaint_drag_paints_nothing(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangepaint: a range drag on an unused lost SEQ row paints no bar; SEQ: lost: {why}");
+}

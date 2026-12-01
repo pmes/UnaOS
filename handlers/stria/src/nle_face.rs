@@ -9091,11 +9091,11 @@ impl Face {
         let Some(word) = view::bin_range_word(&self.state.timeline, i, range) else { return false };
         self.verb(&word)
     }
-    /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px; unchanged otherwise.
+    /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (a lost sequence row paints none, `Face::bin_lost_row`); unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
             Some(b) => match b.grab {
-                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)),
+                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, file tail)
                 _ => px,
             },
             None => px,
@@ -20141,3 +20141,6 @@ impl Face {
         self.bin_lay(i, range)
     }
 }
+// ---- STRIABINLOSTRANGEPAINT (LEDGER SR10030): no range bar on a lost sequence row (named tail block) ----
+// No fn of its own: SR9025's `Face::bin_range_paint` guard asks SR10019's `Face::bin_lost_row` for the armed row, so a row
+// the release will refuse (`<reel>: lost: <why>`) paints no bar during its drag; every other row paints as before.
