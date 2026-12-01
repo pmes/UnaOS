@@ -173,7 +173,7 @@ pub fn shell_verb(args: &[&str], console: &mut Console) {
 
 /// SHELLUX (R75): register the `shellux` line-editor fixture exactly once (x86 witness images).
 fn ensure_shellux() {
-    ensure_bootverdicts(); crate::boot::ensure_tests(); crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } register("tzlocale", tzlocale_selftest); #[cfg(feature = "uvc")] register("uac1", uac1_fixture); #[cfg(feature = "uvc")] register("mtpphone", mtpphone_selftest); /* SR9691: the fn's own cfg */ #[cfg(all(feature = "uvc", target_arch = "x86_64"))] register("ptpout", crate::drivers::xhci::ptp::mtp::out_yield_selftest); #[cfg(feature = "uac")] register("uacmic", uacmic_fixture); register("clockpainters", clockpainters_selftest); register("hwreport", hwreport_selftest); #[cfg(target_arch = "x86_64")] register("platform", crate::hw::platform_selftest); #[cfg(target_arch = "x86_64")] register("ec", crate::drivers::ec::selftest); #[cfg(target_arch = "x86_64")] register("ecbattery", crate::drivers::ec::battery_selftest); #[cfg(target_arch = "x86_64")] register("eclid", crate::drivers::ec::lid_probe); #[cfg(target_arch = "x86_64")] register("dwi2c", crate::drivers::dwi2c::selftest); #[cfg(all(target_arch = "x86_64", feature = "ehcihid"))] register("dwi2ctp", crate::drivers::dwi2c::touchpad::selftest); #[cfg(target_arch = "x86_64")] register("dwi2cacpi", crate::drivers::dwi2c::acpi_selftest); #[cfg(target_arch = "x86_64")] register("suspend", crate::power::suspend::selftest); register("audiomix", audiomix_selftest); register("micring3", micring3_selftest); #[cfg(all(target_arch = "x86_64", feature = "a2dp"))] register("a2dp", a2dp_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("sinkall", sinkall_selftest); /* SR9691: the fn's own cfg */ } register("dma", crate::arch::memory::dma::selftest); ensure_attr(); #[cfg(target_arch = "x86_64")] crate::arch::clockcore::ensure_tests(); #[cfg(all(feature = "midden", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::middenapp::ensure(); #[cfg(all(feature = "aether", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::aether::ensure(); #[cfg(all(feature = "una", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::unaapp::ensure(); #[cfg(feature = "sonde")] crate::sonde::ensure(); #[cfg(all(feature = "uvc", target_arch = "aarch64"))] crate::drivers::uvc::ensure_tests(); crate::pointerfeel::ensure(); #[cfg(feature = "installdemo")] crate::install::uninstall::ensure(); #[cfg(all(feature = "stria", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::striaapp::ensure(); #[cfg(feature = "uvc")] crate::drivers::xhci::uvc::ensure_tests(); #[cfg(all(target_arch = "aarch64", feature = "v3d"))] crate::arch::aarch64::v3d::ensure_tests(); #[cfg(target_arch = "aarch64")] crate::arch::aarch64::mmu_wxn::ensure(); #[cfg(all(target_arch = "aarch64", not(feature = "busreg")))] register("hwreport", hwreport_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda"))] register("hdacensus", crate::drivers::hda::census_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("hdapath", crate::drivers::hda::path_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("pumphda", crate::drivers::hda::pumphda_selftest); #[cfg(target_arch = "x86_64")] register("ecqnames", crate::drivers::ec::qnames_selftest); #[cfg(target_arch = "x86_64")] register("amlone", crate::arch::acpi_power::amlone_selftest); #[cfg(target_arch = "x86_64")] register("preemptoff", crate::arch::sched::preemptoff::selftest); #[cfg(all(target_arch = "x86_64", any(feature = "ahci", feature = "nvme")))] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); #[cfg(target_arch = "aarch64")] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); // PREEMPTOFFARM (zenbook-ledger Z67): `tests preemptaudit` on aarch64, the FAT spans' leg (LINE-NEUTRAL append, before this comment). PREEMPTOFFAUDIT (zenbook-ledger Z57): `tests preemptaudit`, the block hold under preempt-off with interrupts on; NVMEPREEMPTOFF (zenbook-ledger Z52): `tests preemptoff`, the sched preempt-off KAT (LINE-NEUTRAL append, before this comment). AMLHELPERSONE (zenbook-ledger Z53): `tests amlone`, the AML byte-scan helpers' KAT at acpi_power.rs's tail (LINE-NEUTRAL append after `ecqnames`, before this comment). ZENBOOKECQNAMES (zenbook-ledger Z51): `tests ecqnames`, the EC `_Qxx` name-scan KAT (LINE-NEUTRAL append, before this comment). ZENBOOKSUSPEND (zenbook-ledger Z48): `tests suspend`, the read-only suspend census and plan (LINE-NEUTRAL append after `dwi2cacpi`, before this comment). ZENBOOKACPCODEC (zenbook-ledger Z43): `tests hdapath`, the HDA path KAT (LINE-NEUTRAL append, before this comment). ZENBOOKACP (zenbook-ledger Z25): `tests hdacensus`, the HDA census KAT (LINE-NEUTRAL append, before this comment). PIEMPTYBIN (PI24): `tests v3d`, the [v3d105] emptybin rung (LINE-NEUTRAL append, before this comment). STRIAMETAL (SR139): `tests stria` (LINE-NEUTRAL append, before this comment). ARMSONDE (SR101): `tests sonde` arch-neutral, and `tests uvc` registered eagerly on aarch64 (LINE-NEUTRAL append, before this comment). CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). REALSENSE (SR92): `tests sonde` (LINE-NEUTRAL append, before this comment). // CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). POINTERFEEL (B535): `tests pointerfeel` (LINE-NEUTRAL append, before this comment). HWCENSUSARM (SR165): `tests hwreport` on an aarch64 image with no busreg (the tegra line) (LINE-NEUTRAL append, before this comment).
+    ensure_bootverdicts(); crate::boot::ensure_tests(); crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } register("tzlocale", tzlocale_selftest); #[cfg(feature = "uvc")] register("uac1", uac1_fixture); #[cfg(feature = "uvc")] register("mtpphone", mtpphone_selftest); /* SR9691: the fn's own cfg */ #[cfg(all(feature = "uvc", target_arch = "x86_64"))] register("ptpout", crate::drivers::xhci::ptp::mtp::out_yield_selftest); #[cfg(feature = "uac")] register("uacmic", uacmic_fixture); register("clockpainters", clockpainters_selftest); register("hwreport", hwreport_selftest); #[cfg(target_arch = "x86_64")] register("platform", crate::hw::platform_selftest); #[cfg(target_arch = "x86_64")] register("ec", crate::drivers::ec::selftest); #[cfg(target_arch = "x86_64")] register("ecbattery", crate::drivers::ec::battery_selftest); #[cfg(target_arch = "x86_64")] register("eclid", crate::drivers::ec::lid_probe); #[cfg(target_arch = "x86_64")] register("dwi2c", crate::drivers::dwi2c::selftest); #[cfg(all(target_arch = "x86_64", feature = "ehcihid"))] register("dwi2ctp", crate::drivers::dwi2c::touchpad::selftest); #[cfg(target_arch = "x86_64")] register("dwi2cacpi", crate::drivers::dwi2c::acpi_selftest); #[cfg(target_arch = "x86_64")] register("suspend", crate::power::suspend::selftest); register("audiomix", audiomix_selftest); register("micring3", micring3_selftest); #[cfg(all(target_arch = "x86_64", feature = "a2dp"))] register("a2dp", a2dp_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))] register("sinkall", sinkall_selftest); /* SR9691: the fn's own cfg */ } register("dma", crate::arch::memory::dma::selftest); ensure_attr(); #[cfg(target_arch = "x86_64")] crate::arch::clockcore::ensure_tests(); #[cfg(all(feature = "midden", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::middenapp::ensure(); #[cfg(all(feature = "aether", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::aether::ensure(); #[cfg(all(feature = "una", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::unaapp::ensure(); #[cfg(feature = "sonde")] crate::sonde::ensure(); #[cfg(all(feature = "uvc", target_arch = "aarch64"))] crate::drivers::uvc::ensure_tests(); crate::pointerfeel::ensure(); #[cfg(feature = "installdemo")] crate::install::uninstall::ensure(); #[cfg(all(feature = "stria", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::striaapp::ensure(); #[cfg(feature = "uvc")] crate::drivers::xhci::uvc::ensure_tests(); #[cfg(all(target_arch = "aarch64", feature = "v3d"))] crate::arch::aarch64::v3d::ensure_tests(); #[cfg(target_arch = "aarch64")] crate::arch::aarch64::mmu_wxn::ensure(); #[cfg(all(target_arch = "aarch64", not(feature = "busreg")))] register("hwreport", hwreport_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda"))] register("hdacensus", crate::drivers::hda::census_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("hdapath", crate::drivers::hda::path_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("pumphda", crate::drivers::hda::pumphda_selftest); #[cfg(target_arch = "x86_64")] register("ecqnames", crate::drivers::ec::qnames_selftest); #[cfg(target_arch = "x86_64")] register("amlone", crate::arch::acpi_power::amlone_selftest); #[cfg(target_arch = "x86_64")] register("preemptoff", crate::arch::sched::preemptoff::selftest); #[cfg(all(target_arch = "x86_64", any(feature = "ahci", feature = "nvme")))] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); #[cfg(target_arch = "aarch64")] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); // PREEMPTOFFARM (zenbook-ledger Z67): `tests preemptaudit` on aarch64, the FAT spans' leg (LINE-NEUTRAL append, before this comment). PREEMPTOFFAUDIT (zenbook-ledger Z57): `tests preemptaudit`, the block hold under preempt-off with interrupts on; NVMEPREEMPTOFF (zenbook-ledger Z52): `tests preemptoff`, the sched preempt-off KAT (LINE-NEUTRAL append, before this comment). AMLHELPERSONE (zenbook-ledger Z53): `tests amlone`, the AML byte-scan helpers' KAT at acpi_power.rs's tail (LINE-NEUTRAL append after `ecqnames`, before this comment). ZENBOOKECQNAMES (zenbook-ledger Z51): `tests ecqnames`, the EC `_Qxx` name-scan KAT (LINE-NEUTRAL append, before this comment). ZENBOOKSUSPEND (zenbook-ledger Z48): `tests suspend`, the read-only suspend census and plan (LINE-NEUTRAL append after `dwi2cacpi`, before this comment). ZENBOOKACPCODEC (zenbook-ledger Z43): `tests hdapath`, the HDA path KAT (LINE-NEUTRAL append, before this comment). ZENBOOKACP (zenbook-ledger Z25): `tests hdacensus`, the HDA census KAT (LINE-NEUTRAL append, before this comment). PIEMPTYBIN (PI24): `tests v3d`, the [v3d105] emptybin rung (LINE-NEUTRAL append, before this comment). STRIAMETAL (SR139): `tests stria` (LINE-NEUTRAL append, before this comment). ARMSONDE (SR101): `tests sonde` arch-neutral, and `tests uvc` registered eagerly on aarch64 (LINE-NEUTRAL append, before this comment). CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). REALSENSE (SR92): `tests sonde` (LINE-NEUTRAL append, before this comment). // CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). POINTERFEEL (B535): `tests pointerfeel` (LINE-NEUTRAL append, before this comment). HWCENSUSARM (SR165): `tests hwreport` on an aarch64 image with no busreg (the tegra line) (LINE-NEUTRAL append, before this comment).
     crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } } ensure_attr(); ensure_brightfloor(); ensure_gen7(); ensure_wifi(); #[cfg(target_arch = "x86_64")] register("kelfhash", kelfhash_selftest); #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc"))] register("updateui", updateui_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] { static SK: AtomicBool = AtomicBool::new(false); if !SK.swap(true, Ordering::AcqRel) { register("sock", crate::drivers::e1000::sock_selftest); } #[cfg(all(target_arch = "x86_64", feature = "ahci"))] register("smartline", smartline_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvme"))] register("nvme", crate::drivers::nvme::selftest); register("notelemetry", notelemetry_selftest); register("dhcprenew", dhcprenew_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] ensure_idlenet(); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] register("pinchzoom", pinchzoom_selftest); } #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] register("bootlist", bootlist::selftest); #[cfg(all(target_arch = "x86_64", feature = "wc"))] register("gopshot", crate::video::desktop_uefi::gopshot_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvidia-kepler-cecopy"))] register("keplerce", crate::drivers::gpu::kepler_gpublit::tests_keplerce); /* BOOTLIST (B817, R132): `tests bootlist`, the list runner's probe (file tail; LINE-NEUTRAL) */ /* GOPIGNITEPIXEL (Z28): `tests gopshot`, the GopBoot ignite read-back re-reported (desktop_uefi.rs tail; LINE-NEUTRAL) */ /* INPUTSTALL2 M4 (B388, R80): `tests sock` arms the SOCK ladder; it never runs at boot */ // HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`.
     #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))]
     {
@@ -5396,7 +5396,7 @@ fn trashtoast_empty_leg(base: &str) -> bool {
 // walk of QEMU's unit (fixture).
 // Wire: `[sinkall] leg …`, `[audio] source=<player|video|alert> sink=<hda|usb|bt> frames=<n>`,
 // `:: SINKALL: sources=<n> direct_writes=<n> usb_volume=<ok|fixture|mixer|FAIL|not-built> -> PASS|SKIP|FAIL :: hda= usb= bt= overlap= pause_ms=<n> slider_ms=<n> start_gap_ms=<n> ::` (PLAYSTARTGAP B805: start_gap_ms -1 = not measured, else PASS needs <= `hda::play::REFILL_MS` = 203, `sinkall_start`, file tail; SINKALLDOCS B781: -1 when not measured; PASS needs <= 250; the leg is `sinkall_pause`, file tail; MIXERPUMP B787: slider_ms <= 20, `sinkall_slider`, file tail).
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))] // L2: the sinkall family reads the master (`video::status`, x86 `wc`)
 fn sinkall_selftest() {
     use crate::audio::{self, mixer, Sink};
     use crate::drivers::hda::play;
@@ -5436,7 +5436,7 @@ fn sinkall_selftest() {
 }
 
 /// One sink's alert leg: `ok`, `absent` (the sink cannot be chosen on this image or bench) or `FAIL`.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_alert(sink: &str, k: usize) -> &'static str {
     use crate::audio::mixer;
     use crate::drivers::hda::play;
@@ -5458,7 +5458,7 @@ fn sinkall_alert(sink: &str, k: usize) -> &'static str {
 }
 
 /// The Player's source as `name` on `sink`: 200 ms through the Player's fns, played out, closed by the service tick.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_player(name: &'static str, sink: &str, k: usize) -> bool {
     use crate::audio::mixer;
     use crate::drivers::hda::play;
@@ -5479,7 +5479,7 @@ fn sinkall_player(name: &'static str, sink: &str, k: usize) -> bool {
 
 /// The alert over a running Player on `sink`: both sources mixed, the alert closes, the Player's source is still open
 /// (the stop split: the alert's close and any re-arm of the output never end the play); then the Player is stopped.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_overlap(sink: &str) -> bool {
     use crate::audio::mixer;
     use crate::drivers::hda::play;
@@ -5501,7 +5501,7 @@ fn sinkall_overlap(sink: &str) -> bool {
 
 /// The USB sink's volume: the live device's Feature Unit took SET_CUR (`ok`), has no Volume control (`mixer`: the mixer
 /// scales), refused (`FAIL`); with no device, QEMU's unit through the descriptor walk (`fixture`).
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_usb_volume(usb: &str) -> &'static str {
     #[cfg(feature = "uac")]
     {
@@ -5823,11 +5823,11 @@ struct UsbsuspendNoEhci { ports: u32, suspended: u32, kept: u32, resumed: u32, w
 // clock, `hda::play::position_ms`) keeps moving until the sink's queue drains. pause_ms = the last move of that position
 // after `pause(true)` (a position still for 150 ms is stopped). On HDA the queue is `hda::play::HIGH_FRAMES` (224 ms);
 // PASS in `sinkall_selftest` needs <= SINKALL_PAUSE_MS. Wire: `[sinkall] leg pause sink= steady= stopped= pause_ms= closed=`.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 const SINKALL_PAUSE_MS: u64 = 250;
 
 /// The Player's pause latency on `sink` in ms (u64::MAX when it could not be measured).
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_pause(sink: &str) -> u64 {
     use crate::audio::mixer;
     use crate::drivers::hda::play;
@@ -5902,12 +5902,12 @@ fn scrollpanes_legs() -> (alloc::string::String, bool) {
 // (`by=mixer`, no device write, not measured). slider_ms = ms from the call to the carrier holding the level, with a
 // Player source playing on that sink; the worst over the live sinks; PASS in `sinkall_selftest` needs <= SINKALL_SLIDER_MS
 // (one 10 ms period + 10 ms). Wire: `[sinkall] leg slider sink= by=<amp|set-cur|mixer> level=<a>-><b> slider_ms= closed=`.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 const SINKALL_SLIDER_MS: u64 = crate::audio::mixer::PERIOD_US as u64 / 1000 + 10;
 
 /// The worst slider latency over the sinks whose alert leg was `ok` (u64::MAX when a carrier did not take the level,
 /// a source did not close, or nothing was measured).
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_slider(hda: &str, usb: &str) -> u64 {
     let (mut worst, mut measured) = (0u64, false);
     for (s, k, st) in [("hda", 0usize, hda), ("usb", 1usize, usb)] {
@@ -5923,7 +5923,7 @@ fn sinkall_slider(hda: &str, usb: &str) -> u64 {
 }
 
 /// (SET_CUR rounds the USB device took, its Feature Unit carries the volume now); (0, false) without `uac`.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_usb_sets() -> (u32, bool) {
     #[cfg(feature = "uac")]
     return (crate::drivers::usb::uac::volume_state().0, crate::drivers::usb::uac::volume_on_device());
@@ -5933,7 +5933,7 @@ fn sinkall_usb_sets() -> (u32, bool) {
 
 /// One sink's slider leg: Some(ms) measured (u64::MAX when the carrier did not take it or the source did not close),
 /// None when the sink's level is the mixer's own (no device write to measure).
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_slider_on(sink: &str, k: usize) -> Option<u64> {
     use crate::audio::mixer;
     use crate::drivers::hda::play;
@@ -6097,7 +6097,7 @@ fn ehci_hub_selftest() {
 // home takes the fixture, or the stream was not this play's. PASS in `sinkall_selftest` needs <= `REFILL_MS` (203). QEMU's
 // VFS is fast: this leg cannot tell the old service-pass read from the new; the rmbp TEST.WAV flight is the measure.
 // Wire: `[sinkall] leg start sink= done= epoch_moved= start_gap_ms= refill_ms= reattach= walk= crst= replayed=` (NETSPLIT B852: the opens' re-attach / full-probe deltas; HDASTART B869: the cold re-attaches (CRST) and the verbs replayed).
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_start(sink: &str) -> Option<u64> {
     use crate::drivers::hda::play;
     if sink != "hda" {
@@ -6173,7 +6173,7 @@ fn usbsuspend_held_ep0_leg(run: bool, wait: &dyn Fn(u64, &dyn Fn() -> bool) -> b
 // (`uac::volume_held`) is the new one when the first period is handed, and no SET_CUR raced it (`resent=0`). Runs before
 // `sinkall_selftest` restores the person's sink. Wire: `[sinkall] leg idle-level sink=usb level=<a>-><b> idle_held=
 // first_period= held_at_first= resent= closed= idle_level=<ok|FAIL>` or `… -> idle_level=skip reason=<no-device|no-unit|busy>`.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_idle_level(usb: &str) -> &'static str {
     #[cfg(feature = "uac")]
     {
@@ -6345,7 +6345,7 @@ fn textscale2_aether_spawn() -> Option<(u64, u64)> {
 // no port is stuck, and EP0 answers after the wake (`kbd_report_probe`, the xHCI keyboard's GET_REPORT).
 
 /// `tests sleep` (registered on the SLEEP line): the sleep fixture, then (`wc`) the xHCI leg.
-#[cfg(all(target_arch = "x86_64", feature = "lidsleep"))]
+#[cfg(all(target_arch = "x86_64", feature = "lidsleep", feature = "wc"))] // L2: `video::lidsleep` is `wc`-gated on x86; the registration already sits in the `wc` block
 fn sleep_usb_selftest() {
     #[cfg(feature = "wc")] let to0 = crate::drivers::xhci::suspend::ep0_timeouts(); #[cfg(feature = "wc")] let rs0 = crate::drivers::xhci::suspend::census().reset;
     crate::video::lidsleep::sleep_selftest();
@@ -7637,7 +7637,7 @@ fn textscale_win_close(t: &mut TsWin) {
 // BEFORE `busy` (a closed play stops the sampling); a 0 after a value is the close's edge (`play_poll` takes the source
 // before it clears `busy`), skipped, never a backstep. A FAIL fails SINKALL. Wire: `[sinkall] leg player src= sink=
 // position_ms= monotone= backsteps= gap_ms= moves= closed= frames= -> ok|FAIL`.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "wc"))]
 fn sinkall_clock(sink: &str, k: usize) -> &'static str {
     use crate::audio::mixer;
     use crate::drivers::hda::play;
@@ -7917,7 +7917,7 @@ fn shadowcover_legs() -> (u8, &'static str, u32) {
 // ends near 1000 ms - delay: the leg's 800 ms bound is taken before the delay (`sinkall_clock`'s folded BT arm). A
 // FAIL fails SINKALL. Wire: `[sinkall] leg player sink=bt -> skip reason=<no-a2dp-stream|bt-alert-failed>` or
 // `[sinkall] leg player sink=bt delay_ms=<n> src=<sink|none> -> run`, then `sinkall_clock`'s `[sinkall] leg player`.
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "a2dp"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "a2dp", feature = "wc"))]
 fn sinkall_bt_clock(bt_live: &str) -> &'static str {
     if bt_live != "ok" {
         serial_println!("[sinkall] leg player sink=bt -> skip reason={}", if bt_live == "absent" { "no-a2dp-stream" } else { "bt-alert-failed" });
@@ -7933,7 +7933,7 @@ fn sinkall_bt_clock(bt_live: &str) -> &'static str {
 }
 
 /// A2DPKAT: the streaming headset's reported delay in ms (0 when none).
-#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "a2dp"))]
+#[cfg(all(target_arch = "x86_64", feature = "hda-tone", feature = "a2dp", feature = "wc"))]
 fn sinkall_bt_delay_ms() -> u64 {
     crate::drivers::ehci::bthid::avdtp::delay_tenth_ms().map_or(0, |t| t as u64 / 10)
 }
