@@ -1034,7 +1034,7 @@ pub fn scan_peaks(sources: &Sources, id: SourceId, per_sec: u32) -> Result<Optio
 
 /// STRIAWAVEMULTI (SR9071): the peak cache file's magic and format version.
 pub const PEAK_FILE_MAGIC: &[u8; 8] = b"UNAPEAKS";
-pub const PEAK_FILE_VERSION: u32 = 1;
+pub const PEAK_FILE_VERSION: u32 = 2; // STRIAWAVEFORMLANEROOM (SR9993): 2 since a table keeps up to ten lanes (a v1 file of a source of more than six channels holds six folded): every existing peak cache file rescans once
 
 impl Sources {
     /// STRIAWAVEMULTI (SR9071): source `id`'s media file is `path`: its peak table is read from and written to

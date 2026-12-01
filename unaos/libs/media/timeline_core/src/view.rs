@@ -310,11 +310,12 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs tail)
     c.rect(0, ry, w as i64, ty, RULER);
     let t_end = if l.band_on(ry, ty) { l.tick_at(w as f64) + 1 } else { l.t0 - 1 }; // STRIAPERFCANVASFILL (SR919): an off-canvas ruler runs no tick
+    let every = ruler_label_every(&l, tl, fps, t_end, labels.as_deref()); // STRIAZOOMFITRULERLABELS (SR9960): the squeezed label stride, measured once per paint (file tail)
     for t in l.ruler_ticks(t_end, fps) { // STRIAZOOMFITTHREE (SR9040): every tick, or whole seconds when squeezed (file tail)
         let x = l.x_of(t);
         if ruler_second(tl, t, fps) { // STRIATCTHREE (SR9030): a drop-frame base marks where the label's second changes (file tail)
             c.rect(x, ry + RULER_H as i64 / 2, x + 1, ty, TICK);
-            if let Some(text) = labels.as_mut().filter(|_| l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64) {
+            if let Some(text) = labels.as_mut().filter(|_| ruler_labelled(&l, t, fps, every)) { // STRIAZOOMFITRULERLABELS (SR9960): squeezed, every k-th long mark on a stride the whole timecode fits (file tail)
                 text.text(&mut c, &ruler_tc(tl, t, fps), x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail)
             }
         } else if l.zoom >= 4 {
@@ -2889,12 +2890,12 @@ fn link_exclude(st: &EditorState, kind: DragKind, track: usize, idx: usize, excl
 // ---- STRIAPERFDRAGSHOWN (LEDGER SR936): the drag preview kept until the drag or the state it reads changes (named tail block) ----
 
 /// STRIAPERFDRAGSHOWN (SR936): [`Drag::shown`] kept across paints. The key is the drag and the five fields of the state
-/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom`); while they are equal the kept preview is handed out
+/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom` with `squeeze`, as [`EditorState::scale`]), and for a Source drag the loaded `source` too ([`shown_source`], STRIADRAGSHOWNSOURCE SR10027); while they are equal the kept preview is handed out
 /// (a refcount bump), else `Drag::shown` replays ONCE and the result (a refusal's `None` too) is kept. `replays` counts
-/// the replays (the tests' witness, not a wall time).
+/// the replays (the tests' witness, not a wall time). STRIADRAGSHOWNSCRUB (SR9985): a scrub keys on whether it moved, not its step or the playhead ([`shown_key`]).
 #[derive(Debug, Default)]
 pub struct DragShown {
-    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, u32)>,
+    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, (u32, u32), Option<crate::editor::SourceMon>)>, // STRIADRAGSHOWNSQUEEZE (SR10011): the scale, zoom and squeeze (file tail); STRIADRAGSHOWNSOURCE (SR10027): a Source drag's loaded source (file tail)
     shown: Option<alloc::sync::Arc<EditorState>>,
     pub replays: u64,
 }
@@ -2906,14 +2907,14 @@ impl DragShown {
             self.clear();
             return None;
         };
-        if let Some((kd, tl, sel, set, ph, zoom)) = &self.key {
-            if kd == d && *sel == st.selection && *ph == st.playhead && *zoom == st.zoom && *set == st.set && *tl == st.timeline {
-                return self.shown.clone();
+        if let Some((kd, tl, sel, set, ph, zoom, src)) = &self.key {
+            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.scale() && *set == st.set && *tl == st.timeline && *src == shown_source(d, st) { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): a squeeze step at equal zoom misses (file tail); STRIADRAGSHOWNSOURCE (SR10027): a source change during a source drag misses (file tail)
+                return self.kept(d, st); // STRIADRAGSHOWNSCRUB (SR9985): a scrub hit takes the playhead (file tail)
             }
         }
         self.replays += 1;
         self.shown = d.shown(st).map(alloc::sync::Arc::new);
-        self.key = Some((*d, st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.zoom));
+        self.key = Some((shown_key(d), st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.scale(), shown_source(d, st))); // STRIADRAGSHOWNSCRUB (SR9985): the normalised drag (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): the scale kept (file tail); STRIADRAGSHOWNSOURCE (SR10027): the source kept (file tail)
         self.shown.clone()
     }
     /// Forget the kept preview (the next [`DragShown::get`] replays); `replays` is kept.
@@ -4902,10 +4903,7 @@ impl Layout {
         if sq == 1 {
             return (self.t0..=t_end).step_by(1);
         }
-        let mut s = fps.max(1);
-        while s * (self.zoom.max(1) as i64) < RULER_STEP_MIN * sq {
-            s *= 2;
-        }
+        let s = self.ruler_stride(fps, RULER_STEP_MIN); // STRIAZOOMFITRULERLABELS (SR9960): the one power-of-two stride rule, moved to the file tail
         let start = -((-self.t0).div_euclid(s)) * s;
         (start..=t_end).step_by(s as usize)
     }
@@ -5263,14 +5261,14 @@ mod striaxformthree_tests {
 
 /// STRIAWAVEFORMSTEREO (SR9051): the per-channel tables of a multi-channel `interleaved` (empty for mono), each through
 /// THE ONE [`peaks_of`] (`channels` 1, so its own `chans` is empty). STRIAWAVEMULTI (SR9071): one lane per channel up to
-/// [`WAVE_LANES`]; past the cap the LAST lane folds the remaining channels (per frame the sample of largest |x|, the
+/// [`WAVE_LANES_MAX`] (STRIAWAVEFORMLANEROOM SR9993); past the cap the LAST lane folds the remaining channels (per frame the sample of largest |x|, the
 /// value `peaks_of`'s max |x| folds). Two channels: [L, R], as before.
 fn sides_of(rate: u32, channels: u16, interleaved: &[f32], per_sec: u32) -> Vec<Peaks> {
     let ch = channels as usize;
     if ch < 2 {
         return Vec::new();
     }
-    let lanes = ch.min(WAVE_LANES);
+    let lanes = ch.min(WAVE_LANES_MAX); // STRIAWAVEFORMLANEROOM (SR9993): up to ten lanes kept, the painter shows what the body has room for (file tail)
     let frames = interleaved.len() / ch;
     let mut cols: Vec<Vec<f32>> = (0..lanes).map(|_| Vec::with_capacity(frames)).collect();
     for f in interleaved.chunks_exact(ch) {
@@ -5371,12 +5369,12 @@ impl PeakSource for Side<'_> {
 
 /// STRIAWAVEFORMSTEREO (SR9051): a stereo table's two envelopes: `body` split at `y0 + (y1 - y0) / 2`, L painted by THE
 /// ONE [`paint_peaks`] in the upper half, R in the lower half. STRIAWAVEMULTI (SR9071): `n` lanes, lane `i` in
-/// `y0 + h * i / n .. y0 + h * (i + 1) / n` (`h` the body height; `n` 2 is the split above, byte-identical).
+/// `y0 + h * i / n .. y0 + h * (i + 1) / n` (`h` the body height; `n` 2 is the split above, byte-identical). STRIAWAVEFORMLANEROOM (SR9993): `n` is [`lanes_shown`]; lanes past the room overlay the last strip (their max: the fold).
 fn paint_sides(c: &mut Canvas, l: &Layout, body: (i64, i64, i64, i64), clip: &crate::Clip, tb: crate::Timebase, src: &dyn PeakSource, p: &Peaks) {
     let (x0, y0, x1, y1) = body;
-    let (h, n) = (y1 - y0, p.chans.len() as i64);
+    let (h, n) = (y1 - y0, lanes_shown(p.chans.len(), y1 - y0) as i64); // STRIAWAVEFORMLANEROOM (SR9993): as many lanes as the body has room for (file tail)
     for (i, lane) in p.chans.iter().enumerate() {
-        let i = i as i64;
+        let i = (i as i64).min(n - 1); // STRIAWAVEFORMLANEROOM (SR9993): a lane past the room paints in the last strip (file tail)
         paint_peaks(c, l, (x0, y0 + h * i / n, x1, y0 + h * (i + 1) / n), clip, tb, &Side(src, lane));
     }
 }
@@ -6322,9 +6320,9 @@ mod striaxformhandles_tests {
 // A source of more than two channels keeps one table per channel in `Peaks.chans` (STRIAWAVEFORMSTEREO's [`sides_of`],
 // generalised) up to [`WAVE_LANES`], the rest folded into the last lane; [`paint_sides`] paints lane `i` in the `i`-th
 // strip of the body. The cap is the room: `ROW_H` 40 leaves a 36 px body, six lanes of 6 px (half-height 3 px), which is
-// 5.1 exactly. Owed: NLE-WAVEFORM-LANE-ROOM (a seventh channel and on fold into the sixth lane).
+// 5.1 exactly. NLE-WAVEFORM-LANE-ROOM BUILT by SR9993 (a taller row shows up to ten lanes; file tail).
 
-/// STRIAWAVEMULTI (SR9071): the most envelopes one audio clip body shows (36 px body / 6 px per lane).
+/// STRIAWAVEMULTI (SR9071): the envelopes the default audio clip body shows (36 px body / 6 px per lane); a taller row shows more ([`lanes_shown`]).
 pub const WAVE_LANES: usize = 6;
 
 #[cfg(test)]
@@ -6375,16 +6373,17 @@ mod striawavemulti_tests {
     fn striawavemulti_six_lanes_and_fold() {
         let ch8: Vec<f32> = (0..4_800 * 8).map(|i| 0.1 * ((i % 8) + 1) as f32).collect();
         let p = peaks_of(48_000, 8, &ch8, PEAKS_PER_SEC);
-        assert_eq!(p.chans.len(), WAVE_LANES, "eight channels show six lanes");
+        assert_eq!(p.chans.len(), 8, "eight channels keep eight lanes");
         let want = |v: f32| (v * 255.0 + 0.5) as u8;
         for k in 0..5 {
             assert!(p.chans[k].buckets.iter().all(|&b| b == want(0.1 * (k + 1) as f32)), "lane {k} is channel {k}");
         }
-        assert!(p.chans[5].buckets.iter().all(|&b| b == want(0.1 * 8.0)), "the last lane folds channels 5..8 by max |x|");
+        assert!(p.chans[5].buckets.iter().all(|&b| b == want(0.1 * 6.0)), "lane 5 is channel 5 (no fold below ten)");
+        assert!(p.chans[7].buckets.iter().all(|&b| b == want(0.1 * 8.0)), "lane 7 is channel 7");
         assert!(p.buckets.iter().all(|&b| b == want(0.1 * 8.0)), "the folded table unchanged");
         assert!(p.chans.iter().all(|c| c.chans.is_empty() && c.buckets.len() == p.buckets.len()));
         let neg: Vec<f32> = (0..4_800 * 8).map(|i| if i % 8 == 7 { -0.9 } else { 0.1 }).collect();
-        assert!(peaks_of(48_000, 8, &neg, PEAKS_PER_SEC).chans[5].buckets.iter().all(|&b| b == want(0.9)), "a negative sample folds by |x|");
+        assert!(peaks_of(48_000, 8, &neg, PEAKS_PER_SEC).chans[7].buckets.iter().all(|&b| b == want(0.9)), "a negative sample reads by |x|");
         let ch6: Vec<f32> = alloc::vec![0.5; 4_800 * 6];
         assert_eq!(peaks_of(48_000, 6, &ch6, PEAKS_PER_SEC).chans.len(), 6);
         let ch3: Vec<f32> = alloc::vec![0.5; 4_800 * 3];
@@ -9003,7 +9002,7 @@ mod striakdragnotes_tests {
 // widget's edge zone, its middle a click, else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
 // rule selects the clip under a body press; [`Drag::cursor`] names the grab as the css-ui-4 keyword bandy's
 // `BrowserCursorChanged` carries. Owed: NLE-BAND-CURSOR-MODS (a hover has no modifier bits: no slip / slide shown before the
-// press), NLE-BAND-CURSOR-ROLL (no roll drag); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
+// press), NLE-BAND-CURSOR-ROLL BUILT by SR9980 (the roll tool's cursor, file tail); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
 
 impl Drag {
     /// STRIABANDCURSORS (SR9167): the drag a modifier-less press at `(x, y)` would begin, `st` untouched: the transition
@@ -9021,6 +9020,7 @@ impl Drag {
     /// STRIABANDCURSORS (SR9167): the pointer cursor keyword for this drag's grab.
     pub fn cursor(&self) -> &'static str {
         match self.kind {
+            DragKind::TrimOut if self.roll => "col-resize", // STRIABANDCURSORROLL (SR9980): a roll drag names the cut (file tail)
             DragKind::TrimIn | DragKind::TrimOut | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::Slide => "ew-resize",
             DragKind::Move => "grab",
             DragKind::Slip => "all-scroll",
@@ -11501,5 +11501,630 @@ mod striagradeslider_tests {
         let s = d.shown(&st).unwrap();
         assert!(s.timeline.tracks[0].clips[0].grade.saturation < 0);
         assert_eq!(st.timeline.tracks[0].clips[0].grade, Grade::IDENTITY, "the document is untouched until the release");
+    }
+}
+// ---- STRIADRAGSHOWNSCRUB (LEDGER SR9985): a scrub's preview kept across its steps (named tail block) ----
+// A ruler scrub commits nothing (`finish_unnamed`: `DragKind::Scrub => return Ok(())`, no word armed), so its moved
+// preview is the state itself: `Drag::shown`'s timeline / selection / set / zoom / squeeze copies, playhead copied
+// exactly (no settle, no clamp). Each step moved the drag's delta / at / guide and the face's seek moved the playhead,
+// so SR936's slot missed on every step and cloned the whole timeline. A scrub now keys on whether it moved only; a hit
+// copies the playhead into the kept state. Every other drag keys and hits exactly as before.
+
+/// The drag as [`DragShown`] keys it: a scrub reduced to what its preview reads (whether it moved: [`Drag::moved`] is
+/// kept by `delta` 1 or 0 with `to_track` at `track`); every other drag unchanged.
+fn shown_key(d: &Drag) -> Drag {
+    if d.scrub_tick().is_none() {
+        return *d;
+    }
+    Drag { delta: d.moved() as i64, to_track: d.track, at: d.origin, guide: None, ..*d }
+}
+
+impl DragShown {
+    /// A key hit: the kept preview; a scrub's with `st`'s playhead copied in (what `Drag::shown` copies). The Arc is
+    /// unique here when the one caller (the host face's `paint_role`, whose `shown` is a local dropped at the paint's
+    /// end) holds none; otherwise `make_mut` clones it first.
+    fn kept(&mut self, d: &Drag, st: &EditorState) -> Option<alloc::sync::Arc<EditorState>> {
+        if d.scrub_tick().is_some() {
+            if let Some(s) = self.shown.as_mut() {
+                alloc::sync::Arc::make_mut(s).playhead = st.playhead;
+            }
+        }
+        self.shown.clone()
+    }
+}
+
+#[cfg(test)]
+mod striadragshownscrub_tests {
+    use super::*;
+    use crate::Clip;
+
+    /// NLEFXA 0..20 at 0 and NLEFXA 20..30 at 20 (butted), a 40-tick source, the view band `Role::Tracks` 320x56.
+    fn fixture() -> (EditorState, Layout, f64) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(a, 20, 30, 20)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let z = l.zoom as f64;
+        (st, l, z)
+    }
+
+    /// STRIADRAGSHOWNSCRUB (SR9985) M3: a scrub replays its preview once; at two later steps (the playhead seeked to
+    /// each step's tick, as the face's `hover` does) the kept state equals a fresh `Drag::shown`, every field (the
+    /// playhead included); a step back to the press (nothing moved) is `None` and the one further replay.
+    #[test]
+    fn striadragshownscrub_scrub_replays_once() {
+        let (mut st, l, z) = fixture();
+        let y = l.ruler_y as f64 + 1.0;
+        let x = l.x_of(5) as f64 + z / 2.0;
+        let mut d = Drag::begin(&mut st, l, x, y).expect("a ruler press scrubs");
+        assert_eq!(d.kind, DragKind::Scrub);
+        let mut c = DragShown::default();
+        for (i, t) in [9i64, 13].into_iter().enumerate() {
+            d.update(&st, l.x_of(t) as f64 + z / 2.0, y);
+            assert!(d.moved(), "step {i} moved");
+            st.seek(d.scrub_tick().expect("a scrub's tick"));
+            let kept = c.get(Some(&d), &st).expect("a moved scrub previews");
+            let fresh = d.shown(&st).expect("a moved scrub previews");
+            assert_eq!(*kept, fresh, "step {i}: the kept state is a fresh shown, field by field");
+            assert_eq!(kept.playhead, st.playhead, "step {i}: the playhead followed the step");
+            assert_eq!(c.replays, 1, "step {i}: one replay per scrub");
+        }
+        d.update(&st, x, y);
+        assert_eq!(d.delta, 0, "back at the press");
+        assert!(c.get(Some(&d), &st).is_none(), "nothing moved: no preview");
+        assert_eq!(c.replays, 2, "the moved state changed: one replay");
+    }
+}
+// ---- STRIADRAGSHOWNSQUEEZE (LEDGER SR10011): a squeeze step at equal zoom replays the drag preview (named tail block) ----
+// `Drag::shown` copies `squeeze` beside `zoom`, but SR936's slot keyed `zoom` alone: at ZOOM_MIN a `zoom-` step keeps the
+// zoom and doubles the squeeze (editor.rs `squeeze_by`), so the slot hit and kept the old squeeze. The slot now keys
+// [`EditorState::scale`] (zoom and squeeze, the pair the face and the kernel already compare). No new fn: the edits are in
+// `DragShown::get` in place; this block holds the test.
+
+#[cfg(test)]
+mod striadragshownsqueeze_tests {
+    use super::*;
+    use crate::Clip;
+    use crate::editor::ZOOM_MIN;
+
+    /// STRIADRAGSHOWNSQUEEZE (SR10011) M3: at ZOOM_MIN (NLEFXA 0..200 at 0 and 200..300 at 200, a 400-tick source, the view
+    /// band `Role::Tracks` 320x56) a moved Move drag replays once; a `zoom-` step keeps the zoom and doubles the squeeze,
+    /// and the next `get` replays once more and hands out a fresh `Drag::shown` (the new squeeze in it); a further `get`
+    /// is a hit. Written, not run.
+    #[test]
+    fn striadragshownsqueeze_squeeze_is_a_key_field() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 400);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 200, 0), Clip::new(a, 200, 300, 200)];
+        let mut st = EditorState::new(tl);
+        st.zoom = ZOOM_MIN;
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(250) as f64 + z / 2.0;
+        let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+        assert_eq!(d.kind, DragKind::Move);
+        d.update(&st, x + 3.0 * z, y);
+        let mut c = DragShown::default();
+        assert!(c.get(Some(&d), &st).is_some(), "the move previews");
+        assert_eq!(c.replays, 1);
+        st.zoom_by(-1);
+        assert_eq!(st.scale(), (ZOOM_MIN, 2), "the zoom held, the squeeze doubled");
+        let kept = c.get(Some(&d), &st).expect("the move previews");
+        assert_eq!(c.replays, 2, "a squeeze step at equal zoom replays");
+        assert_eq!(*kept, d.shown(&st).expect("the move previews"), "the kept state is a fresh shown");
+        assert_eq!(kept.squeeze, 2, "the kept state carries the new squeeze");
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 2, "an unchanged scale is a hit");
+    }
+}
+// ---- STRIADRAGSHOWNSOURCE (LEDGER SR10027): a source change during a source drag replays the drag preview (named tail block) ----
+// `Drag::shown` copies `st.source` for a Source drag, but the slot's key held no source: a key bound to `unload` (Alt+u),
+// `source` (Alt+s) or `match` (Alt+f) reaches the face while a source drag is live (nle_face.rs `key`, no drag gate) and
+// changes the loaded source with every other key field equal, so `DragShown::get` handed back a preview of a drop the release
+// would not make. The key's seventh field is the loaded source as `shown` copies it ([`shown_source`]); a moved source
+// playhead during a source drag replays once per step, since the whole `SourceMon` is keyed.
+
+/// STRIADRAGSHOWNSOURCE (SR10027): the loaded source [`Drag::shown`] copies into its scratch state: `st.source` for a Source
+/// drag, `None` for every other drag (whose preview does not read it). Read too by stria's `drag_key` (STRIADRAGPREVIEWSOURCE SR10038).
+pub fn shown_source(d: &Drag, st: &EditorState) -> Option<crate::editor::SourceMon> {
+    if d.kind != DragKind::Source {
+        return None;
+    }
+    st.source.clone()
+}
+
+#[cfg(test)]
+mod striadragshownsource_tests {
+    use super::*;
+    use crate::{Clip, Mode, SourceId};
+
+    /// A 0..20 at 0 on V1 and A1; B (50 ticks) on no track, loaded for video and audio, marked 1..3 (striasourcedrag's).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 40);
+        tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]).unwrap();
+        st.source.as_mut().unwrap().marks = (Some(1), Some(3));
+        st
+    }
+
+    /// STRIADRAGSHOWNSOURCE (SR10027) M3: a source drag onto V1 at tick 15 replays once; loading A in place of B (the
+    /// timeline equal) replays once more and hands out a fresh `Drag::shown` (A's whole 0..40 laid); a further `get` is a
+    /// hit; `unload` replays a third time and the preview is `None`. Written, not run.
+    #[test]
+    fn striadragshownsource_unload_and_reload_replay() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let l = Layout::of_role(Role::Whole, 400, 200, &st);
+        let mut d = Drag::begin_source(&st, l, 10.0, 5.0, false, true).unwrap();
+        let (x, y) = l.point(0, 15);
+        d.update(&st, x, y);
+        assert_eq!(d.kind, DragKind::Source);
+        let mut c = DragShown::default();
+        assert_eq!(c.get(Some(&d), &st).as_deref(), d.shown(&st).as_ref(), "B's drop previews");
+        assert_eq!(c.replays, 1);
+        assert_eq!(st.load_source(SourceId(0), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.timeline, tl0, "a load leaves the timeline");
+        let kept = c.get(Some(&d), &st).expect("A's drop previews");
+        assert_eq!(c.replays, 2, "a source change during a source drag replays");
+        assert_eq!(*kept, d.shown(&st).expect("A's drop previews"), "the kept state is a fresh shown");
+        let a = Clip::new(SourceId(0), 0, 40, 15);
+        assert_eq!(kept.timeline, tl0.place(0, a, Mode::Overwrite).unwrap().place(1, a, Mode::Overwrite).unwrap(), "A's whole reel laid");
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 2, "an unchanged source is a hit");
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        assert!(c.get(Some(&d), &st).is_none(), "nothing loaded: no drop to preview");
+        assert_eq!(c.replays, 3, "the unload replays");
+    }
+
+    /// A Move drag keys no source: loading one during it is a hit (no replay).
+    #[test]
+    fn striadragshownsource_other_drag_keys_no_source() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(a, 20, 30, 20)];
+        let mut st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(25) as f64 + z / 2.0;
+        let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+        assert_eq!(d.kind, DragKind::Move);
+        d.update(&st, x + 3.0 * z, y);
+        let mut c = DragShown::default();
+        assert!(c.get(Some(&d), &st).is_some(), "the move previews");
+        assert_eq!(st.load_source(a, &[Kind::Video]), Ok(()));
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 1, "a Move drag's key holds no source");
+    }
+}
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles under the pointer (named tail block) ----
+// NLE-CROP-DRAG-HANDLES: before a press, the pointer standing where a press would begin a crop drag shows what that press
+// would grab. The hover IS the press rule ([`CropDrag::hover`] is [`CropDrag::begin`] at the pointer: an edge, a corner, or
+// a cropped rect's inside, SR9032's move); [`paint_crop_hover`] paints the clip's crop rect through [`paint_crop_drag`]'s
+// one outline (at rest the deltas are 0, so `rect` is the clip's own crop over the picture `q`) and that grab's handle
+// ([`CropDrag::handle_rect`], an [`XFORM_HANDLE`] px square) in [`SELECT`]. No hover paints nothing: every golden keeps
+// its bytes. The kernel Player has no crop drag at all, so it shows no handles either.
+
+impl CropDrag {
+    /// STRIACROPDRAGHANDLES (SR9984): the crop drag a press at the pointer `(x, y)` would begin ([`CropDrag::begin`]), shown
+    /// before the press; `None` where a press begins none.
+    pub fn hover(st: &EditorState, l: Layout, sw: u32, sh: u32, x: f64, y: f64) -> Option<CropDrag> {
+        CropDrag::begin(st, l, sw, sh, x, y)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): the grab's [`XFORM_HANDLE`] px square on [`CropDrag::rect`], centred on the grabbed
+    /// edge's middle (left 1, top 2, right 4, bottom 8), a corner on its pixel, a move (15) on the rect's centre:
+    /// `(x0, y0, x1, y1)` canvas px.
+    pub fn handle_rect(&self) -> (i64, i64, i64, i64) {
+        let (x0, y0, x1, y1) = self.rect();
+        let on = |b: u8| self.sides & b != 0 && self.sides != 15;
+        let cx = if on(1) { x0 } else if on(4) { x1 - 1 } else { (x0 + x1) / 2 };
+        let cy = if on(2) { y0 } else if on(8) { y1 - 1 } else { (y0 + y1) / 2 };
+        let h = XFORM_HANDLE / 2;
+        (cx - h, cy - h, cx - h + XFORM_HANDLE, cy - h + XFORM_HANDLE)
+    }
+}
+
+/// STRIACROPDRAGHANDLES (SR9984): the hovered crop grab `d`: the crop rect ([`paint_crop_drag`]'s outline) and its handle
+/// square ([`CropDrag::handle_rect`]) in [`SELECT`]; `None` or a canvas of another size comes back untouched.
+pub fn paint_crop_hover(px: Vec<u8>, l: Layout, order: Order, d: Option<&CropDrag>) -> Vec<u8> {
+    let Some(d) = d else { return px };
+    if px.len() != l.w as usize * l.h as usize * 4 {
+        return px;
+    }
+    let mut c = Canvas { w: l.w, h: l.h, order, px: paint_crop_drag(px, l, order, Some(d)) };
+    let (x0, y0, x1, y1) = d.handle_rect();
+    c.rect(x0, y0, x1, y1, SELECT);
+    c.px
+}
+
+#[cfg(test)]
+mod striacropdraghandles_tests {
+    use super::*;
+    use crate::{Clip, Crop, Timeline};
+
+    /// SR960's fixture: V1 A 0..20 selected, playhead 5; the band 320 x 90 over a 160 x 90 still: `q` 160 x 90 at (80, 0).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    fn at(px: &[u8], x: usize, y: usize) -> &[u8] {
+        &px[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4]
+    }
+
+    #[test]
+    fn striacropdraghandles_hover_is_the_press_rule() {
+        let (st, l) = fixture();
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 80.0, 45.0), CropDrag::begin(&st, l, 160, 90, 80.0, 45.0));
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 80.0, 45.0).map(|d| (d.sides, d.handle_rect())), Some((1, (78, 43, 83, 48))));
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 238.0, 88.0).map(|d| (d.sides, d.handle_rect())), Some((12, (237, 87, 242, 92))));
+        assert!(CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).is_none(), "the uncropped picture's middle grabs nothing");
+    }
+
+    #[test]
+    fn striacropdraghandles_paint_none_untouched_and_the_handle() {
+        let (st, l) = fixture();
+        let px = alloc::vec![0u8; 320 * 90 * 4];
+        assert_eq!(paint_crop_hover(px.clone(), l, Order::Rgba, None), px, "no hover: byte-identical");
+        let d = CropDrag::hover(&st, l, 160, 90, 80.0, 45.0).unwrap();
+        let out = paint_crop_hover(px.clone(), l, Order::Rgba, Some(&d));
+        assert_eq!(at(&out, 80, 45), &SELECT, "the left edge's handle");
+        assert_eq!(at(&out, 150, 0), &CROP_BADGE, "the crop rect's outline");
+        assert_eq!(at(&out, 150, 45), &[0u8; 4], "inside untouched");
+    }
+
+    #[test]
+    fn striacropdraghandles_cropped_inside_is_the_move_grip() {
+        let (mut st, l) = fixture();
+        st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
+        let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
+        assert_eq!((d.sides, d.rect(), d.handle_rect()), (15, (96, 9, 224, 81), (158, 43, 163, 48)));
+        let out = paint_crop_hover(alloc::vec![0u8; 320 * 90 * 4], l, Order::Rgba, Some(&d));
+        assert_eq!(at(&out, 160, 45), &SELECT, "the centre grip");
+        assert_eq!(at(&out, 96, 20), &CROP_BADGE, "the cropped rect's left side");
+    }
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's pointer cursor (named tail block) ----
+// NLE-CROP-HOVER-CURSOR: the cursor a crop drag (live, or the press rule's at the pointer: [`CropDrag::begin`]) asks for, as
+// the css-ui-4 keyword bandy's `BrowserCursorChanged` carries (the same shape as [`XformDrag::cursor`]): a left / right
+// edge `ew-resize`, a top / bottom edge `ns-resize`, the top-left / bottom-right corner `nwse-resize`, the top-right /
+// bottom-left corner `nesw-resize`, a cropped rect's inside (SR9032's move, sides 15) `move`.
+
+impl CropDrag {
+    /// STRIACROPHOVERCURSOR (SR9971): the pointer cursor keyword for this crop drag's grab.
+    pub fn cursor(&self) -> &'static str {
+        match self.sides {
+            1 | 4 => "ew-resize",
+            2 | 8 => "ns-resize",
+            3 | 12 => "nwse-resize",
+            6 | 9 => "nesw-resize",
+            15 => "move",
+            _ => "default",
+        }
+    }
+}
+
+#[cfg(test)]
+mod striacrophovercursor_tests {
+    use super::*;
+    use crate::{Clip, Crop, Timeline};
+
+    /// SR960's fixture: V1 A 0..20 selected, playhead 5; the band 320 x 90 over a 160 x 90 still: `q` 160 x 90 at (80, 0).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    #[test]
+    fn striacrophovercursor_edges_and_corners() {
+        let (st, l) = fixture();
+        let at = |x: f64, y: f64| CropDrag::hover(&st, l, 160, 90, x, y).map(|d| (d.sides, d.cursor()));
+        assert_eq!(at(80.0, 45.0), Some((1, "ew-resize")), "the left edge");
+        assert_eq!(at(239.0, 45.0), Some((4, "ew-resize")), "the right edge");
+        assert_eq!(at(160.0, 0.0), Some((2, "ns-resize")), "the top edge");
+        assert_eq!(at(160.0, 89.0), Some((8, "ns-resize")), "the bottom edge");
+        assert_eq!(at(80.0, 0.0), Some((3, "nwse-resize")), "the top-left corner");
+        assert_eq!(at(238.0, 88.0), Some((12, "nwse-resize")), "the bottom-right corner");
+        assert_eq!(at(239.0, 0.0), Some((6, "nesw-resize")), "the top-right corner");
+        assert_eq!(at(80.0, 89.0), Some((9, "nesw-resize")), "the bottom-left corner");
+        assert_eq!(at(160.0, 45.0), None, "the uncropped picture's middle grabs nothing");
+    }
+
+    #[test]
+    fn striacrophovercursor_cropped_inside_moves() {
+        let (mut st, l) = fixture();
+        st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
+        let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
+        assert_eq!((d.sides, d.cursor()), (15, "move"));
+    }
+}
+// ---- STRIABANDCURSORROLL (LEDGER SR9980): the roll tool's band cursor (named tail block) ----
+// NLE-BAND-CURSOR-ROLL: the face's press hands the begun drag to [`Drag::rolled`] while its roll tool is on (SR954), so
+// the hover runs the same rule: [`Drag::press_at`]'s drag through [`Drag::rolled`], named by [`Drag::cursor`] (a rolled
+// trim `col-resize`, the keyword the ruler's scrub uses in another zone); no drag falls through to [`Drag::cursor_at`].
+
+impl Drag {
+    /// STRIABANDCURSORROLL (SR9980): the pointer cursor keyword at `(x, y)` with the roll tool `roll` on or off; `st`
+    /// untouched. Off, it is [`Drag::cursor_at`].
+    pub fn cursor_rolled_at(st: &EditorState, l: Layout, x: f64, y: f64, roll: bool) -> &'static str {
+        match Drag::press_at(st, l, x, y) {
+            Some(d) => d.rolled(st, roll).cursor(),
+            None => Drag::cursor_at(st, l, x, y),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striabandcursorroll_tests {
+    use super::*;
+    use super::striabandcursors_tests::fixture;
+
+    /// Tool off: every probed point reads as [`Drag::cursor_at`]. Tool on: a trim handle with a butted neighbour names a
+    /// roll (`col-resize`), a handle with none stays `ew-resize`, every other zone is unchanged; the state is untouched.
+    #[test]
+    fn striabandcursorroll_rolled_handle_names_the_roll() {
+        let (st, l) = fixture();
+        let before = st.clone();
+        for (x, y) in [(1.0, 90.0), (78.0, 90.0), (140.0, 90.0), (200.0, 90.0), (10.0, 70.0), (110.0, 113.0), (96.0, 113.0), (10.0, 10.0)] {
+            assert_eq!(Drag::cursor_rolled_at(&st, l, x, y, false), Drag::cursor_at(&st, l, x, y), "tool off at ({x}, {y})");
+        }
+        let on = |s: &EditorState, x: f64, y: f64| Drag::cursor_rolled_at(s, l, x, y, true);
+        assert_eq!(on(&st, 78.0, 90.0), "col-resize", "clip 0's out handle, clip 1 butted: a roll");
+        assert_eq!(on(&st, 1.0, 90.0), "ew-resize", "clip 0's in handle, nothing before it: the plain trim");
+        assert_eq!(on(&st, 140.0, 90.0), "grab", "another clip's body");
+        assert_eq!(on(&st, 10.0, 70.0), "col-resize", "the ruler's scrub");
+        assert_eq!(on(&st, 110.0, 113.0), "ew-resize", "a transition edge is never rolled");
+        assert_eq!(on(&st, 96.0, 113.0), "pointer", "the widget's middle");
+        assert_eq!(st, before, "the hover touched nothing");
+        let mut s1 = EditorState::new(st.timeline.clone());
+        s1.select(0, 1).unwrap();
+        assert_eq!(on(&s1, 81.0, 90.0), "col-resize", "clip 1's in handle rolls the cut before it");
+        assert_eq!(Drag::press_at(&s1, l, 81.0, 90.0).map(|d| d.rolled(&s1, true)).map(|d| (d.kind, d.idx, d.roll)), Some((DragKind::TrimOut, 0, true)));
+    }
+}
+// ---- STRIAZOOMFITRULERLABELS (LEDGER SR9960): timecode labels on a squeezed ruler (named tail block) ----
+// A squeezed ruler (a zoom-fit wider than the window) painted its marks and no timecode: [`paint_in`]'s label filter asked
+// one second to span 60 px, and squeezed it nearly never does. [`ruler_label_every`] picks the label stride by THE ruler's
+// one power-of-two rule ([`Layout::ruler_stride`], which [`Layout::ruler_ticks`] calls at [`RULER_STEP_MIN`]) at the
+// label's floor: the widest timecode through the hook's `width` plus its x offset and [`RULER_LABEL_GAP`] (none answered:
+// [`RULER_LABEL_PX`]), so every label stands whole on a long mark and none overlaps the next. Squeeze 1 keeps the old rule.
+
+/// STRIAZOOMFITRULERLABELS: a squeezed label's floor (px) when the hook answers no width (the old 60 px a second).
+pub const RULER_LABEL_PX: i64 = 60;
+/// STRIAZOOMFITRULERLABELS: the room (px) kept between a squeezed label's end and the next label.
+pub const RULER_LABEL_GAP: f32 = 4.0;
+
+impl Layout {
+    /// The smallest `fps * 2^k` ticks whose marks stand at least `px` px apart at this zoom and squeeze.
+    pub fn ruler_stride(&self, fps: i64, px: i64) -> i64 {
+        let sq = self.squeeze.max(1) as i64;
+        let mut s = fps.max(1);
+        while s * (self.zoom.max(1) as i64) < px * sq {
+            s *= 2;
+        }
+        s
+    }
+}
+
+/// STRIAZOOMFITRULERLABELS: the squeezed ruler's label stride (ticks), 0 at squeeze 1 (the old rule labels).
+fn ruler_label_every(l: &Layout, tl: &Timeline, fps: i64, t_end: i64, t: Option<&dyn Text>) -> i64 {
+    if l.squeeze.max(1) == 1 {
+        return 0;
+    }
+    let widest = t.and_then(|t| [l.t0.max(0), t_end.max(0)].iter().filter_map(|&k| t.width(&ruler_tc(tl, k, fps))).reduce(f32::max));
+    let px = widest.map_or(RULER_LABEL_PX, |sw| (sw + 2.0 + RULER_LABEL_GAP) as i64 + 1);
+    l.ruler_stride(fps, px)
+}
+
+/// STRIAZOOMFITRULERLABELS: whether the long mark at tick `t` takes its timecode: at squeeze 1 a second of 60 px or more
+/// (the old rule), squeezed a multiple of the label stride `every`.
+fn ruler_labelled(l: &Layout, t: i64, fps: i64, every: i64) -> bool {
+    if l.squeeze.max(1) == 1 {
+        return l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64;
+    }
+    every > 0 && t.rem_euclid(every) == 0
+}
+
+#[cfg(test)]
+mod striazoomfitrulerlabels_tests {
+    use super::*;
+
+    /// Every ruler label `paint_in` draws; measures `.1` px a char when non-zero, else answers no width.
+    struct Rec(Vec<alloc::string::String>, f32);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            (self.1 > 0.0).then(|| self.1 * s.chars().count() as f32)
+        }
+    }
+
+    /// The ruler labels on a `w` x 120 canvas (one video track, 25 fps) at `zoom` / `squeeze` from tick 0.
+    fn ruler(w: u32, zoom: u32, squeeze: u32, per_char: f32) -> Vec<alloc::string::String> {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let st = EditorState::new(tl);
+        let mut l = Layout::of(w, 120, &st);
+        l.zoom = zoom;
+        l.squeeze = squeeze;
+        l.t0 = 0;
+        let mut rec = Rec(Vec::new(), per_char);
+        paint_in(&st, l, Order::Rgba, Some(&mut rec), None, None);
+        rec.0.into_iter().filter(|s| s.contains(':')).collect()
+    }
+
+    /// Squeeze 4 at zoom 1 (6.25 px a second): no width answered, the 60 px floor gives a 400-tick stride (100 px):
+    /// seven labels across 640 px, where the old 60 px a second rule painted none.
+    #[test]
+    fn striazoomfitrulerlabels_squeezed_no_width() {
+        let got = ruler(640, 1, 4, 0.0);
+        assert_eq!(got.len(), 7, "{got:?}");
+        assert_eq!(got.first().map(|s| s.as_str()), Some("00:00:00:00"));
+        assert_eq!(got.get(1).map(|s| s.as_str()), Some("00:00:16:00"));
+        assert_eq!(got.last().map(|s| s.as_str()), Some("00:01:36:00"));
+    }
+
+    /// A 110 px timecode (10 px a char) needs 117 px: the stride doubles to 800 ticks (200 px), every label whole.
+    #[test]
+    fn striazoomfitrulerlabels_squeezed_measured() {
+        assert_eq!(ruler(640, 1, 4, 10.0), ["00:00:00:00", "00:00:32:00", "00:01:04:00", "00:01:36:00"]);
+    }
+
+    /// Squeeze 1 keeps the old rule: zoom 8 at 25 fps (200 px a second) labels every second.
+    #[test]
+    fn striazoomfitrulerlabels_unsqueezed_as_before() {
+        assert_eq!(ruler(260, 8, 1, 0.0), ["00:00:00:00", "00:00:01:00"]);
+    }
+
+    /// `ruler_stride` at RULER_STEP_MIN is the doubling loop `ruler_ticks` held before the move, over a few zooms.
+    #[test]
+    fn striazoomfitrulerlabels_stride_as_before() {
+        let st = EditorState::new(Timeline::new(25));
+        for (zoom, squeeze, fps) in [(1u32, 2u32, 25i64), (1, 4, 25), (1, 64, 30), (2, 8, 24), (3, 16, 60), (1, 1024, 25)] {
+            let mut l = Layout::of(640, 120, &st);
+            l.zoom = zoom;
+            l.squeeze = squeeze;
+            let mut old = fps.max(1);
+            while old * (zoom.max(1) as i64) < RULER_STEP_MIN * squeeze as i64 {
+                old *= 2;
+            }
+            assert_eq!(l.ruler_stride(fps, RULER_STEP_MIN), old, "zoom {zoom} squeeze {squeeze} fps {fps}");
+        }
+    }
+}
+
+// ---- STRIAWAVEFORMLANEROOM (LEDGER SR9993): a taller row shows more lanes (named tail block) ----
+// SR9071 owed NLE-WAVEFORM-LANE-ROOM: a seventh channel and on folded into the sixth lane whatever the row's height, while
+// SR9290's ladder ([`ROW_LADDER`]) has a 64 px row (a 60 px body). [`sides_of`] now keeps up to [`WAVE_LANES_MAX`] lanes
+// (the tallest ladder body at [`WAVE_LANE_PX`] per lane: 10; past ten the tenth folds the rest, the same fold), and
+// [`paint_sides`] shows [`lanes_shown`] of them: never fewer than [`WAVE_LANES`] (the default 36 px and the small 20 px
+// bodies paint as before), more as the body grows. A lane past the room paints in the last strip; [`paint_peaks`]'s column
+// is one centred bar whose height rises with the bucket max, so the lanes overlaid there ink the bar of their max, which is
+// what the folded lane painted (read from the painter: the default and small rows stay byte-identical). The kernel
+// Player calls the same [`peaks_of`], so a source of more than six channels keeps up to ten lane tables there too and its
+// 36 px band paints six. Owed: NLE-WAVEFORM-LANE-ROOM-MAX (an eleventh channel and on fold into the tenth lane),
+// NLE-WAVEFORM-LANE-BYTES ([`peaks_bytes`] and the kernel's held size count no lane table past stereo).
+
+/// STRIAWAVEFORMLANEROOM (SR9993): the least height one lane's envelope takes (px; half-height 3 px: a bar and a midline).
+pub const WAVE_LANE_PX: i64 = 6;
+/// STRIAWAVEFORMLANEROOM (SR9993): the most lanes [`sides_of`] keeps: the tallest [`ROW_LADDER`] body (row less 4 px) at
+/// [`WAVE_LANE_PX`] per lane (64 px row: 60 / 6 = 10).
+pub const WAVE_LANES_MAX: usize = ((ROW_LADDER[ROW_LADDER.len() - 1] as i64 - 4) / WAVE_LANE_PX) as usize;
+
+/// STRIAWAVEFORMLANEROOM (SR9993): how many of `chans` lane tables a body `h` px tall shows: as many as fit at
+/// [`WAVE_LANE_PX`], never fewer than [`WAVE_LANES`] (SR9071's picture on the default and small rows), never more than held.
+pub fn lanes_shown(chans: usize, h: i64) -> usize {
+    let room = (h.max(0) / WAVE_LANE_PX) as usize;
+    chans.min(room.max(WAVE_LANES))
+}
+
+#[cfg(test)]
+mod striawaveformlaneroom_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, SourceId, Timeline};
+
+    struct Fixed(Peaks);
+    impl PeakSource for Fixed {
+        fn peaks(&self, _src: SourceId) -> Option<&Peaks> {
+            Some(&self.0)
+        }
+        fn gain_q16(&self, _cdb: i32) -> i64 {
+            65536
+        }
+    }
+
+    fn table(buckets: Vec<u8>) -> Peaks {
+        Peaks { per_sec: PEAKS_PER_SEC, buckets, chans: Vec::new(), lod: Vec::new() }
+    }
+
+    fn lanes(v: &[u8]) -> Peaks {
+        Peaks { chans: v.iter().map(|&b| table(alloc::vec![b; 200])).collect(), ..table(alloc::vec![v.iter().copied().max().unwrap_or(0); 200]) }
+    }
+
+    fn one_clip(clip: Clip) -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        EditorState::new(tl)
+    }
+
+    /// The inked pixels of column `x` in rows `ya..yb` (STRIAWAVEFORMSTEREO's reading).
+    fn inked(buf: &[u8], l: &Layout, x: i64, ya: i64, yb: i64) -> i64 {
+        let b = clip_colour(0, Kind::Audio);
+        let ink = [b[0] + WAVE_LIFT, b[1] + WAVE_LIFT, b[2] + WAVE_LIFT, 255];
+        (ya..yb)
+            .filter(|&y| {
+                let i = (y as usize * l.w as usize + x as usize) * 4;
+                buf[i..i + 4] == ink
+            })
+            .count() as i64
+    }
+
+    #[test]
+    fn striawaveformlaneroom_tall_row_shows_every_lane() {
+        let st = one_clip(Clip::new(SourceId(0), 0, 50, 0));
+        let base = Layout::of(320, 240, &st);
+        let tall = base.with_rows(Role::Whole, 64);
+        let (y0, y1) = (tall.row_y(0) + 2, tall.row_y(0) + tall.row_h as i64 - 2);
+        let h = y1 - y0;
+        assert_eq!(h, 60, "the tall row's body");
+        let eight = lanes(&[0, 0, 0, 0, 0, 0, 0, 255]);
+        let buf = paint_in(&st, tall, Order::Rgba, None, None, Some(&Fixed(eight.clone())));
+        let s7 = y0 + h * 7 / 8;
+        let inside = inked(&buf, &tall, 160, s7, y1);
+        assert!(inside > 0, "lane 7 inks its own strip on the tall row");
+        assert_eq!(inked(&buf, &tall, 160, y0, s7), 0, "nothing above lane 7's strip");
+        // the default row: lane 7 overlays the sixth strip, the picture of SR9071's folded lane 5
+        let folded = lanes(&[0, 0, 0, 0, 0, 255]);
+        let a = paint_in(&st, base, Order::Rgba, None, None, Some(&Fixed(eight)));
+        let b = paint_in(&st, base, Order::Rgba, None, None, Some(&Fixed(folded)));
+        assert_eq!(a, b, "default row: eight lanes paint as six with the rest folded into the sixth");
+        std::println!("striawaveformlaneroom: tall body={h} lane 7 strip {s7}..{y1} inked={inside}");
+    }
+
+    #[test]
+    fn striawaveformlaneroom_ten_lanes_and_room() {
+        assert_eq!(WAVE_LANES_MAX, 10);
+        let ch12: Vec<f32> = (0..4_800 * 12).map(|i| 0.05 * ((i % 12) + 1) as f32).collect();
+        let p = peaks_of(48_000, 12, &ch12, PEAKS_PER_SEC);
+        let want = |v: f32| (v * 255.0 + 0.5) as u8;
+        assert_eq!(p.chans.len(), WAVE_LANES_MAX, "twelve channels keep ten lanes");
+        assert!(p.chans[8].buckets.iter().all(|&b| b == want(0.05 * 9.0)), "lane 8 is channel 8");
+        assert!(p.chans[9].buckets.iter().all(|&b| b == want(0.05 * 12.0)), "the tenth lane folds channels 9..12 by max |x|");
+        let ch8: Vec<f32> = alloc::vec![0.5; 4_800 * 8];
+        assert_eq!(peaks_of(48_000, 8, &ch8, PEAKS_PER_SEC).chans.len(), 8);
+        assert_eq!(lanes_shown(8, 36), 6, "default body: six lanes");
+        assert_eq!(lanes_shown(8, 20), 6, "small body: six lanes, as SR9071 paints");
+        assert_eq!(lanes_shown(8, 60), 8, "tall body: every lane");
+        assert_eq!(lanes_shown(10, 60), 10);
+        assert_eq!(lanes_shown(2, 60), 2);
+        assert_eq!(lanes_shown(1, 60), 1);
+        std::println!("striawaveformlaneroom: 12 ch -> {} lanes, lane 9 = {}", p.chans.len(), p.chans[9].buckets[0]);
     }
 }

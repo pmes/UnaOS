@@ -624,7 +624,7 @@ impl Face {
     fn hover(&mut self, x: f64, y: f64) -> bool {
         if let Some(r) = self.hover_track_header(x, y) { return r; } // STRIATRACKORDERDRAGPAINT (SR10021): a held header's move words the drop (file tail)
         if let Some(r) = self.hover_grade_slider(x) { return r; } // STRIAGRADESLIDER (SR9986): a live grade slider drag follows the pointer's x (file tail)
-        let hc = self.xform_hover_corner(); if let Some(r) = self.hover_message(x, y) { return r || self.xform_hover_corner() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
+        let hc = self.hover_key(); if let Some(r) = self.hover_message(x, y) { return r || self.hover_key() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIACROPDRAGHANDLES (SR9984): or the hovered crop grab (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
         let Some(d) = self.drag.as_mut() else { return false };
         let before = (d.delta, d.to_track, d.at, d.guide);
         d.update(&self.state, x, y);
@@ -1745,7 +1745,8 @@ impl Face {
             };
         }
         self.stack_paint = self.stack_cache(st, role); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail)
+        let crop_hover = self.crop_hover(st, l, role); // STRIACROPDRAGHANDLES (SR9984): the crop grab a press at the pointer would begin (file tail)
+        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_hover(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), crop_hover.as_ref()), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail); STRIACROPDRAGHANDLES (SR9984): the crop grab under the pointer, its rect and handle (timeline_core view.rs tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
@@ -9876,8 +9877,8 @@ impl Face {
 // placement through [`placement_note`], SR938's line; a refusal is `last_error` as `xform-drag: <e>`), Escape drops it;
 // the one-Surface face keeps its `pointer` through them as `press` / `release` do. Anything else (no drag, a press off a
 // placed rect, the help shown) returns `None`: the old road, unchanged. At the fold this call follows SR962's meter click
-// and precedes SR960's `crop_drag_on` on the same line; SR960's `CropDrag::begin` refuses a placed primary (the seat's
-// fold guard), so a placed clip's press is this drag's and an unplaced clip's picture edge is the crop drag's.
+// and follows SR960's `crop_drag_on` on the same line; `CropDrag::begin` does not look at the placement, so a press it takes
+// (a picture edge, or inside a cropped clip's rect, placed or not) is the crop drag's and the rest of a placed rect is this drag's.
 // NLE-XFORM-NUDGE-BUTTON: `pip left` / `pip right` / `pip up` / `pip down` are VERBS words (their buttons in stria-view),
 // SR975's nudge words through the one `Face::verb` road (`xform_note_verb`).
 
@@ -12099,7 +12100,7 @@ impl Face {
             if self.xform_at.is_none() || matches!(msg, SMessage::BrowserResize(..)) {
                 return None;
             }
-            let lit = self.xform_preview_corner().is_some();
+            let lit = self.preview_key() != (None, 0); // STRIACROPDRAGHANDLES (SR9984): a lit placement corner or crop grab (file tail)
             self.xform_at = None;
             if !lit {
                 return None;
@@ -12112,12 +12113,12 @@ impl Face {
         }
         match *msg {
             SMessage::BrowserMouseMove(x, y, _) => {
-                let before = self.xform_preview_corner();
+                let before = self.preview_key(); // STRIACROPDRAGHANDLES (SR9984): the placement corner and the crop grab (file tail)
                 self.xform_at = Some((x, y));
-                if self.xform_drag.is_some() {
+                if self.xform_drag.is_some() || self.crop_drag.is_some() { // STRIACROPDRAGHANDLES (SR9984): a live crop drag's move goes on to `crop_drag_on` (swallowed here since SR9126) (file tail)
                     return None;
                 }
-                Some(self.xform_preview_corner() != before)
+                Some(self.preview_key() != before) // STRIACROPDRAGHANDLES (SR9984): the placement corner or the crop grab changed (file tail)
             }
             SMessage::BrowserButton { x, y, .. } => {
                 self.xform_at = Some((x, y));
@@ -13333,7 +13334,7 @@ impl Face {
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 // NLE-XFORM-HOVER-CURSOR on the face: the bus already carries `SMessage::BrowserCursorChanged` (a css-ui-4 keyword), and the
 // Surface widget on both backends applies it (quartzite image_view: GTK `set_cursor_from_name`, AppKit `set_page_cursor`).
-// [`Face::cursor_changed`] reads the cursor at the pointer the hover already keeps: a live placement drag's grab, else the
+// [`Face::cursor_changed`] reads the cursor at the pointer the hover already keeps (a crop grab first: STRIACROPHOVERCURSOR, file tail): a live placement drag's grab, else the
 // press rule (`view::XformDrag::begin`) at `xform_at` (the split preview Surface's) or `pointer` (one Surface), named by
 // `view::XformDrag::cursor`; anything else (the help, the tracks Surface, no still, no placed selected clip) is `default`.
 // `serve` fires it after each message only when it changed. Nothing is painted. Owed: NLE-XFORM-HOVER-LEAVE,
@@ -13346,6 +13347,7 @@ impl Face {
         if let Some(d) = self.drag { return d.cursor(); } if let Some(d) = self.xform_drag { // STRIABANDCURSORS (SR9167): a live band drag names its own grab (file tail)
             return d.cursor();
         }
+        if let Some(d) = self.crop_drag { return d.cursor(); } // STRIACROPHOVERCURSOR (SR9971): a live crop drag names its grab (file tail)
         if self.help {
             return "default";
         }
@@ -13357,6 +13359,7 @@ impl Face {
         };
         let (Some((x, y)), Some(s)) = (at, self.still.as_ref()) else { return self.band_cursor(role) }; // STRIABANDCURSORS (SR9167): off the preview, the band's press rule (file tail)
         let l = self.layout_for(role).with_message(self.labels.is_some());
+        if let Some(d) = self.crop_hover(&self.state, l, role) { return d.cursor(); } // STRIACROPHOVERCURSOR (SR9971): the press order: a crop grab before the placement's (file tail)
         view::XformDrag::begin(&self.state, l, s.width, s.height, x, y).map_or_else(|| self.band_cursor(role), |d| d.cursor()) // STRIABANDCURSORS (SR9167): off the placed rect, the band's press rule (file tail)
     }
     /// STRIAXFORMALIGNMORE (SR9148): the `BrowserCursorChanged` to fire when the cursor keyword changed since the last one
@@ -13838,7 +13841,7 @@ impl Face {
 // band's press rule at the pointer the hover keeps ([`Drag::press_at`] on the layout `press` uses: the face's press order on a
 // the pure press halves (SR9191), so a hover selects nothing), named by [`Drag::cursor`]; a live band drag names its own grab; `serve`'s clock
 // branch fires a changed cursor after a played tick. Owed: NLE-BAND-CURSOR-MODS (the move message carries no modifier bits),
-// NLE-BAND-CURSOR-ROLL (no roll drag in the model), NLE-BAND-CURSOR-KERNEL; NLE-BAND-CURSOR-TRANSITION-PICK and
+// NLE-BAND-CURSOR-ROLL BUILT by SR9980 (the roll tool's cursor), NLE-BAND-CURSOR-KERNEL; NLE-BAND-CURSOR-TRANSITION-PICK and
 // NLE-BAND-CURSOR-COST BUILT by SR9191 (the pure press halves: no clone per read; a widget's middle `pointer`).
 
 impl Face {
@@ -13849,7 +13852,7 @@ impl Face {
             return "default";
         }
         let Some((x, y)) = self.pointer else { return "default" };
-        Drag::cursor_at(&self.state, self.layout(), x, y) // STRIABANDCURSORCOST (SR9191): the pure press rule, `pointer` on a widget's middle
+        Drag::cursor_rolled_at(&self.state, self.layout(), x, y, self.roll_tool) // STRIABANDCURSORCOST (SR9191): the pure press rule, `pointer` on a widget's middle; STRIABANDCURSORROLL (SR9980): the roll tool's cursor
     }
 }
 // ---- STRIAENTRYWORDS (LEDGER SR9169): Tab completes the fixed argument words, each row reading its parser's list (named tail block) ----
@@ -15856,14 +15859,14 @@ impl Face {
 // ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
 // A live drag's shown state is a fresh `EditorState` (its edit count collides with the face's), so the one cached
 // video-only view (`preview_programme`) is keyed on the drag itself too: the `Drag` with its pixel-only fields
-// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads. One view per change of the drag.
+// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads, and for a Source drag the loaded source (view's `shown_source`, SR10038). One view per change of the drag.
 
 /// STRIADRAGPREVIEWCOST: the drag's part of the preview key (None in the key: no shown drag).
-type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>);
+type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>, Option<timeline_core::editor::SourceMon>); // STRIADRAGPREVIEWSOURCE (SR10038): the loaded source as `shown` copies it (file tail)
 
 /// STRIADRAGPREVIEWCOST: the key of `d`'s preview over `st`: a pointer move that leaves the delta and the row is the same key.
 fn drag_key(d: &Drag, st: &EditorState) -> DragKey {
-    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone())
+    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone(), view::shown_source(d, st)) // STRIADRAGPREVIEWSOURCE (SR10038): a source change mid source drag is a new key (file tail)
 }
 // ---- STRIAPLAYAROUND (LEDGER SR9278): the bounded play-around and its return (named tail block) ----
 // `play-around` (VERBS, the transport's Around button) plays from AROUND_SECS before the playhead to AROUND_SECS after it
@@ -21632,3 +21635,55 @@ impl Face {
         Some(true)
     }
 }
+// ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
+// timeline_core editor.rs `load_source_at` (reached by Alt+s `source`, Alt+f `match` and `source <reel>`) writes the loaded
+// source without `settle`, so `st.edits()` and SR9282's `drag_key` stayed equal mid source drag and `preview_programme` showed
+// the cached picture of the OLD reel's drop while the tracks band replayed (SR10027). `DragKey` now holds the loaded source
+// as `Drag::shown` copies it (view's `shown_source`, the one copy rule; `None` for every other drag). Cost, as a fact: a moved
+// source playhead during a source drag rebuilds the view once per step. No new fn.
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles on the preview picture (named tail block) ----
+// NLE-CROP-DRAG-HANDLES on the face: `paint_role`'s paint line hands [`Face::crop_hover`] to timeline_core's
+// `view::paint_crop_hover`: the crop drag a press at THE pointer would begin (`view::CropDrag::hover`, the press rule
+// `crop_drag_on` runs, over the painted state, the layout the press reads and the preview still's size), the pointer being
+// SR9107's `pointer` on one Surface and SR9126's `xform_at` on the split preview Surface. `Face::hover`'s first line compares
+// [`Face::hover_key`] and `xform_split_pointer` compares [`Face::preview_key`] before and after a move (the placement corner
+// and the crop grab together), so a bare move repaints only when one changed. Nothing on the tracks Surface, under the
+// help, or with a crop or placement drag live (the drag paints itself). A placed clip's picture edge shows crop handles too:
+// the press there is the crop drag's (`crop_drag_on` runs before `xform_drag_on`). Read-only: no undo step, no dirty.
+
+impl Face {
+    /// STRIACROPDRAGHANDLES (SR9984): the crop grab shown on `role`'s paint of `st` over layout `l`; `None` otherwise.
+    fn crop_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::CropDrag> {
+        if self.help || self.crop_drag.is_some() || self.xform_drag.is_some() {
+            return None;
+        }
+        let (x, y) = match role {
+            Role::Whole => self.pointer?,
+            Role::Preview => self.xform_at?,
+            _ => return None,
+        };
+        let s = self.still.as_ref()?;
+        view::CropDrag::hover(st, l, s.width, s.height, x, y)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): the sides [`Face::crop_hover`] grabs on `role`'s Surface now (0: no grab).
+    fn crop_hover_sides(&self, role: Role) -> u8 {
+        self.crop_hover(&self.state, self.layout_for(role).with_message(self.labels.is_some()), role).map_or(0, |d| d.sides)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): what the pointer's Surface lights now: the placement corner and the crop grab.
+    fn hover_key(&self) -> (Option<u8>, u8) {
+        (self.xform_hover_corner(), self.crop_hover_sides(self.pointer_role()))
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): what the split preview Surface lights now: the placement corner and the crop grab.
+    fn preview_key(&self) -> (Option<u8>, u8) {
+        (self.xform_preview_corner(), self.crop_hover_sides(Role::Preview))
+    }
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's cursor on the bus (named tail block) ----
+// NLE-CROP-HOVER-CURSOR on the face: [`Face::xform_cursor_now`] names the crop grab in the press order `Face::on` runs
+// (`crop_drag_on` before `xform_drag_on`): a live crop drag names its own grab, and before the placement's press rule the
+// crop drag a press at the pointer would begin ([`Face::crop_hover`], SR9984's `view::CropDrag::begin` at `pointer` /
+// `xform_at`) is named by `view::CropDrag::cursor` (an edge `ew-resize` / `ns-resize`, a corner its diagonal, a cropped
+// rect's inside `move`). `cursor_changed` and `serve` fire it unchanged. Nothing is painted, edited or dirtied. A placed
+// clip's handle within the crop grab of the picture's edge names the crop's cursor, because the press there crops
+// (NLE-CROP-XFORM-ORDER is Peter's question: if the placement goes first, this order moves with it). The kernel Player
+// has no crop drag and fires no cursor.

@@ -17121,7 +17121,7 @@ fn striaexportreorderkey_drop_sits_before_help() {
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 
 /// The cursor keyword follows the press rule at the pointer: nothing to fire at rest; onto the top-left handle
-/// `nwse-resize` (once), the top-right `nesw-resize`, the body `move` (a press and a drag there keep it), off the rect
+/// `nwse-resize` (once), the top-right `ew-resize` (inside the picture's right-edge crop grab: SR9971), the body `move` (a press and a drag there keep it), off the rect
 /// `default`; on a split face the preview Surface's pointer names the handle and a tracks-Surface move resets `default`;
 /// nothing is edited.
 #[test]
@@ -17149,7 +17149,7 @@ fn striaxformalignmore_cursor_follows_the_handle() {
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the top-left handle");
     assert_eq!(cur(face.cursor_changed()), None, "fired once");
     face.on(&SMessage::BrowserMouseMove(x1 as f64, y0 as f64, 0));
-    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nesw-resize"), "the top-right handle");
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the top-right handle sits in the crop grab of the picture's right edge (the press order, SR9971)");
     let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
     face.on(&SMessage::BrowserMouseMove(cx, cy, 0));
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("move"), "the body");
@@ -29960,4 +29960,282 @@ fn striagradeslider_armed_drag_commits_once() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl);
     println!("striagradeslider: off -> move; armed half swing -> bright 500, one undo step");
+}
+
+// ---- STRIADRAGSHOWNSCRUB (LEDGER SR9985): a scrub's preview kept across its steps (named tail block) ----
+
+/// synth_fixture: an Alt-press (no snap) on the ruler at tick 5 scrubs; three steps (ticks 9, 13, 17) each seek the
+/// playhead to the step's tick, and a paint after each replays the live drag's preview ONCE for the whole scrub (SR936's
+/// slot keys a scrub on whether it moved, timeline_core view.rs `shown_key`). The last paint's bytes equal a paint after
+/// `drag_shown_reset` (a fresh replay of the same scrub). Written, not run.
+#[test]
+fn striadragshownscrub_face_scrub_one_replay() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let l = face.layout();
+    let y = l.ruler_y as f64 + 2.0;
+    let x_at = |t: i64| l.x_of(t) as f64 + l.zoom as f64 / 2.0;
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x_at(5), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Scrub), "the ruler press scrubs");
+    let mut last = Vec::new();
+    for t in [9i64, 13, 17] {
+        face.on(&bandy::SMessage::BrowserMouseMove(x_at(t), y, 0));
+        let d = *face.dragging().expect("the scrub is live");
+        assert!(d.moved(), "tick {t}: the scrub moved");
+        assert_eq!(Some(face.state.playhead), d.scrub_tick(), "tick {t}: the step seeked the playhead");
+        last = face.paint();
+        assert_eq!(face.drag_replays(), 1, "tick {t}: one replay per scrub, not per step");
+    }
+    face.drag_shown_reset();
+    assert!(face.paint() == last, "the kept preview paints a fresh replay's bytes");
+    assert_eq!(face.drag_replays(), 2, "the reset's one replay");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x_at(17), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
+    println!("striadragshownscrub: 3 scrub steps = 1 replay, kept == fresh");
+}
+// ---- STRIADRAGSHOWNSQUEEZE (LEDGER SR10011): a squeeze step at equal zoom replays the drag preview (named tail block) ----
+
+/// synth_fixture at ZOOM_MIN: an Alt-press on the ruler at tick 5 scrubs, a step to tick 9 and a paint replay the live
+/// drag once; `zoom_at(-1, ..)` keeps the zoom and doubles the squeeze, and the next paint replays once more (SR936's slot
+/// keys `EditorState::scale`, timeline_core view.rs `DragShown::get`); a repaint is a hit, and its bytes equal a paint
+/// after `drag_shown_reset`. `zoom_at` is called directly: the wheel road during a drag was not measured. Written, not run.
+#[test]
+fn striadragshownsqueeze_face_squeeze_replays() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, ZOOM_MIN, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = ZOOM_MIN;
+    let l = face.layout();
+    let y = l.ruler_y as f64 + 2.0;
+    let x_at = |t: i64| l.x_of(t) as f64 + l.zoom as f64 / 2.0;
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x_at(5), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Scrub), "the ruler press scrubs");
+    face.on(&bandy::SMessage::BrowserMouseMove(x_at(9), y, 0));
+    assert!(face.dragging().is_some_and(|d| d.moved()), "the scrub moved");
+    face.paint();
+    assert_eq!(face.drag_replays(), 1, "the moved scrub's one replay");
+    assert!(face.zoom_at(-1, x_at(9)), "a zoom- step at ZOOM_MIN moves the scale");
+    assert_eq!(face.state.scale(), (ZOOM_MIN, 2), "the zoom held, the squeeze doubled");
+    face.paint();
+    assert_eq!(face.drag_replays(), 2, "a squeeze step at equal zoom replays");
+    let last = face.paint();
+    assert_eq!(face.drag_replays(), 2, "an unchanged scale is a hit");
+    face.drag_shown_reset();
+    assert!(face.paint() == last, "the kept preview paints a fresh replay's bytes");
+    assert_eq!(face.drag_replays(), 3, "the reset's one replay");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x_at(9), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
+    println!("striadragshownsqueeze: a squeeze step at equal zoom = 1 replay, kept == fresh");
+}
+
+// ---- STRIADRAGSHOWNSOURCE (LEDGER SR10027): a source change during a source drag replays the drag preview (named tail block) ----
+
+/// synth_fixture with reel 1 loaded for video and audio: an Alt-press in the preview band begins a source drag, a move onto
+/// V1 at tick 15 and a paint replay it once; the Alt+u key (KEYS `unload`, through `Face::key`, no drag gate) unloads the
+/// source with the drag still live, and the next paint replays once more (timeline_core view.rs `DragShown::get` keys the
+/// loaded source for a Source drag); the release lays nothing and words the refusal. Written, not run.
+#[test]
+fn striadragshownsource_face_unload_key_replays() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    let tl0 = face.state.timeline.clone();
+    let l = face.layout();
+    assert!(10 < l.ruler_y, "the press is in the preview band");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the preview band press drags the source");
+    let (x, y) = l.point(0, 15);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    face.paint();
+    assert_eq!(face.drag_replays(), 1, "the moved source drag's one replay");
+    face.on(&bandy::SMessage::BrowserKey("Alt+u".into()));
+    assert!(face.state.source.is_none(), "Alt+u unloads mid-drag");
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the drag stays live");
+    face.paint();
+    assert_eq!(face.drag_replays(), 2, "a source change during a source drag replays");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing loaded: nothing laid");
+    assert!(face.last_error.is_some(), "the release words the refusal");
+    println!("striadragshownsource: an unload mid-drag = 1 replay, the release refused");
+}
+// ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
+
+/// synth_fixture with reel 1 (B) loaded, the playhead at 20: an Alt-press in the preview band begins a source drag and a
+/// move onto V1 at tick 15 rebuilds the paint's video-only view once (its still the drag's shown timeline at 20); loading
+/// reel 0 (A) mid-drag leaves the edit count and SR9282's selection / set equal, and the next paint rebuilds the view once
+/// more (nle_face.rs `drag_key` holds view's `shown_source`), its still A's drop, not B's; a repaint is a hit. Written, not run.
+#[test]
+fn striadragpreviewsource_face_source_change_rebuilds_picture() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, preview, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let (_, fresh) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    face.state.seek(20);
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 1, "no drag: one view");
+    let l = face.layout();
+    assert!(10 < l.ruler_y, "the press is in the preview band");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the preview band press drags the source");
+    let (x, y) = l.point(0, 15);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 2, "the moved source drag's one view");
+    let shown_b = face.dragging().and_then(|d| d.shown(&face.state)).expect("B's drop is shown");
+    let want_b = preview(&shown_b.timeline, &fresh, 20).unwrap();
+    assert_eq!(face.still(), want_b.as_ref(), "the picture is B's drop");
+    let edits = face.state.edits();
+    assert_eq!(face.state.load_source(SourceId(0), &[Kind::Video, Kind::Audio]), Ok(()));
+    assert_eq!(face.state.edits(), edits, "a load is not an edit");
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the drag stays live");
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 3, "a source change during a source drag rebuilds the picture");
+    let shown_a = face.dragging().and_then(|d| d.shown(&face.state)).expect("A's drop is shown");
+    let want_a = preview(&shown_a.timeline, &fresh, 20).unwrap();
+    assert_ne!(want_a, want_b, "A's frame at 20 is not B's");
+    assert_eq!(face.still(), want_a.as_ref(), "the picture is A's drop");
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 3, "an unchanged source is a hit");
+    println!("striadragpreviewsource: a source change mid-drag = 1 view, the picture A's drop");
+}
+
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles drawn before a press (named tail block) ----
+
+/// STRIACROPDRAGHANDLES (SR9984): on one Surface a bare move onto the preview picture's left edge repaints and the face
+/// paints the grab's handle there in SELECT; a move to the uncropped picture's middle repaints it away; a further middle
+/// move asks no repaint; the hover edits nothing.
+#[test]
+fn striacropdraghandles_face_hover_repaints() {
+    let (mut face, (qx, _, qw, _), ym) = striacropmore_face();
+    let plain = face.paint();
+    let w = face.layout().w as usize;
+    let o = (ym as usize * w + qx as usize) * 4;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the left edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &timeline_core::view::SELECT, "the left edge's handle");
+    assert!(face.crop_dragging().is_none(), "no press, no drag");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0, ym, 0)), "off the edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &plain[o..o + 4], "the handle gone");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0 + 1.0, ym, 0)), "a middle move: nothing to repaint");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, depth, false), "hover edits nothing");
+    println!("striacropdraghandles: left-edge hover lit at ({qx}, {ym}), gone in the middle");
+}
+
+/// STRIACROPDRAGHANDLES (SR9984): split, a preview-Surface move onto the picture's left edge repaints and the preview
+/// Surface paints the handle; a tracks-Surface move unlights it with a repaint.
+#[test]
+fn striacropdraghandles_split_preview_hover() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1);
+    face.state.select(0, 0).unwrap();
+    let _ = face.frames();
+    let s = face.still().expect("a preview still").clone();
+    let l = face.layout_for(stria::nle_face::Role::Preview);
+    let q = SizePolicy::Letterbox.place(s.width as usize, s.height as usize, l.w as usize, l.preview_h as usize).dst;
+    let (qx, ym) = (q.x as f64, (q.y + q.h / 2) as f64);
+    let o = ((q.y + q.h / 2) * l.w as usize + q.x) * 4;
+    let plain = face.paint_role(stria::nle_face::Role::Preview);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the preview picture's left edge: repaint");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &timeline_core::view::SELECT);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(5.0, 100.0, 1)), "a tracks-Surface move unlights it");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &plain[o..o + 4]);
+    assert_eq!(face.state.undo_depth(), 0);
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's cursor on the bus (named tail block) ----
+
+/// STRIACROPHOVERCURSOR (SR9971): on one Surface the cursor names the crop grab a press at the pointer would take: the
+/// picture's left edge `ew-resize` (once), its top edge `ns-resize`, the top-left corner `nwse-resize`, the top-right
+/// corner `nesw-resize`; a press on the left edge begins the crop drag and a move to the middle keeps `ew-resize`;
+/// Escape drops it; nothing is edited.
+#[test]
+fn striacrophovercursor_face_cursor_names_the_crop_grab() {
+    use bandy::SMessage;
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (mut face, (qx, qy, qw, _), ym) = striacropmore_face();
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    face.on(&SMessage::BrowserMouseMove(qx, ym, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the left edge");
+    assert_eq!(cur(face.cursor_changed()), None, "fired once");
+    face.on(&SMessage::BrowserMouseMove(qx + qw / 2.0, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ns-resize"), "the top edge");
+    face.on(&SMessage::BrowserMouseMove(qx, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the top-left corner");
+    face.on(&SMessage::BrowserMouseMove(qx + qw - 1.0, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nesw-resize"), "the top-right corner");
+    face.on(&SMessage::BrowserMouseMove(qx, ym, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"));
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: qx, y: ym, mods: 0, surface: 0 }));
+    assert_eq!(face.crop_dragging().map(|d| d.sides), Some(1), "a press on the left edge begins the crop drag");
+    face.on(&SMessage::BrowserMouseMove(qx + qw / 2.0, ym, 0));
+    assert_eq!(cur(face.cursor_changed()), None, "the live crop drag keeps `ew-resize`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert!(face.crop_dragging().is_none());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "the cursor edits nothing");
+    println!("striacrophovercursor: the left edge at ({qx}, {ym}) names ew-resize, held through the drag");
+}
+
+// ---- STRIABANDCURSORROLL (LEDGER SR9980): the band cursor names the roll tool's drag (named tail block) ----
+
+/// Rule: synth_fixture at 320 x 160 (V1 clips x 0..80, 80..160 butted), clip 0 selected: its out handle reads `ew-resize`;
+/// turning the roll tool on fires `col-resize` with no pointer move; a press there begins the roll drag and a move fires
+/// nothing (the live roll keeps `col-resize`); Escape edits nothing; the tool off reads `ew-resize` again. No undo step.
+#[test]
+fn striabandcursorroll_band_cursor_names_the_roll() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let tl = face.state.timeline.clone();
+    face.on(&SMessage::BrowserMouseMove(78.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the out handle, tool off: the trim");
+    assert!(face.verb("roll-tool"));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("col-resize"), "the tool on: the same spot names the roll");
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: 78.0, y: 90.0, mods: 0, surface: 0 }));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.idx, d.roll)), Some((timeline_core::view::DragKind::TrimOut, 0, true)));
+    face.on(&SMessage::BrowserMouseMove(86.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()), None, "the live roll drag keeps `col-resize`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert_eq!(face.state.timeline, tl, "the cancelled roll edits nothing");
+    face.on(&SMessage::BrowserMouseMove(78.0, 90.0, 0));
+    let _ = face.cursor_changed();
+    assert!(face.verb("roll-tool"));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the tool off: the trim again");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striabandcursorroll: out handle ew-resize -> roll-tool -> col-resize, live roll keeps it, tool off ew-resize");
+}
+
+// ---- STRIAWAVEFORMLANEROOM (LEDGER SR9993): a taller row shows more lanes (named tail block) ----
+
+/// STRIAWAVEFORMLANEROOM (SR9993): `PEAK_FILE_VERSION` is 2; a version 1 file (six folded lanes for a source of more than
+/// six channels) is refused, so every existing peak cache file rescans once.
+#[test]
+fn striawaveformlaneroom_v1_cache_rescans() {
+    use stria::nle::{PEAK_FILE_VERSION, peak_file_bytes, peak_file_parse};
+    use timeline_core::view::{PEAKS_PER_SEC, Peaks};
+    assert_eq!(PEAK_FILE_VERSION, 2);
+    let lane = |b: Vec<u8>| Peaks { per_sec: PEAKS_PER_SEC, buckets: b, chans: Vec::new(), lod: Vec::new() };
+    let mut p = Peaks { chans: (0..8u8).map(|k| lane(vec![k * 20; 50])).collect(), ..lane(vec![140; 50]) };
+    p.finish();
+    let bytes = peak_file_bytes(&p, 10, 20);
+    assert_eq!(peak_file_parse(&bytes, 10, 20, PEAKS_PER_SEC), Some(p), "a version 2 file of eight lanes reads back");
+    let mut v1 = bytes.clone();
+    v1[8..12].copy_from_slice(&1u32.to_le_bytes());
+    assert!(peak_file_parse(&v1, 10, 20, PEAKS_PER_SEC).is_none(), "a version 1 file rescans");
+    println!("striawaveformlaneroom: cache v{PEAK_FILE_VERSION}, eight lanes {} bytes, v1 refused", bytes.len());
 }
