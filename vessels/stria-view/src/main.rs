@@ -5474,7 +5474,7 @@ mod striaclipduration_tests {
 // track count): each track's kind and its clips' reel (through `json_str`), `at`, `in`, `out`, and only the extras the
 // clip carries off their default (`gain` centi-dB, `fade_in`, `fade_out`). Without the switch the line is unchanged.
 // Owed: NLE-WITNESS-TIMELINE-TRANSITIONS (transitions / audio crossfades / marks), NLE-WITNESS-TIMELINE-SIBLINGS (the
-// fields sibling arcs add print their non-default extra here at the fold).
+// fields sibling arcs add print their non-default extra here: BUILT by SR9995, clip_siblings_json, file tail).
 
 /// The witness's `"timeline"` field, only with `on` (`--clips`): every track's kind and clips, in model order.
 fn clips_json(on: bool, face: &Face) -> String {
@@ -5494,6 +5494,7 @@ fn clips_json(on: bool, face: &Face) -> String {
         if c.fade_out != 0 {
             o.push_str(&format!(",\"fade_out\":{}", c.fade_out));
         }
+        o.push_str(&clip_siblings_json(c)); // STRIAWITNESSTIMELINESIBLINGS (SR9995): the sibling arcs' clip fields off their default (file tail)
         o.push('}');
         o
     };
@@ -8569,5 +8570,127 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+// ---- STRIAWITNESSTIMELINESIBLINGS (LEDGER SR9995): the sibling clip fields on the witness timeline (named tail block) ----
+// SR9292's `clips_json` printed reel / at / in / out and the NLE4 gain and fades, nothing of the fields the sibling arcs
+// added to `Clip`. Each now prints inside the clip object, after `fade_out`, in model order, ONLY off its default as the
+// model states it (`OPAQUE`, `Crop::NONE`, `Grade::IDENTITY`, `Xform::NONE`, the key sets' `is_empty`, `ClipName::is_empty`;
+// the rate has no const, so its default is read from the one constructor `Clip::new`); a default clip's object is as before.
+// Keys reuse the witness's spellings (`color` as `color_json`, `label` as `label_json`, `reverse` as `reverse_json`); the
+// name goes through the one escape `json_str`. Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (the key sets print their points, not
+// XKeys `ease`, GainEnv `curve` or the OpacityKeys `leave`), NLE-WITNESS-TIMELINE-TRACKFLAGS (Track muted / solo / gain /
+// locked), NLE-WITNESS-TIMELINE-SOURCES (Source title / size policy / marks), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
+
+/// The sibling arcs' fields of clip `c` that are off their default, as `,"key":value` pairs in model order ("" for none).
+fn clip_siblings_json(c: &timeline_core::Clip) -> String {
+    let mut o = String::new();
+    if c.rate_q16 != timeline_core::Clip::new(c.src, 0, 0, 0).rate_q16 {
+        o.push_str(&format!(",\"rate_q16\":{}", c.rate_q16));
+    }
+    if c.crop != timeline_core::Crop::NONE {
+        o.push_str(&format!(",\"crop\":[{},{},{},{}]", c.crop.l, c.crop.t, c.crop.r, c.crop.b));
+    }
+    if c.opacity != timeline_core::OPAQUE {
+        o.push_str(&format!(",\"opacity\":{}", c.opacity));
+    }
+    if c.group != 0 {
+        o.push_str(&format!(",\"group\":{}", c.group));
+    }
+    if c.grade != timeline_core::Grade::IDENTITY {
+        o.push_str(&format!(",\"color\":[{},{},{}]", c.grade.brightness, c.grade.contrast, c.grade.saturation));
+    }
+    if c.pan_cq8 != 0 {
+        o.push_str(&format!(",\"pan\":{}", c.pan_cq8));
+    }
+    if c.xform != timeline_core::Xform::NONE {
+        o.push_str(&format!(",\"xform\":[{},{},{}]", c.xform.x, c.xform.y, c.xform.s));
+    }
+    if !c.xkeys.is_empty() {
+        let p: Vec<String> = c.xkeys.iter().map(|(t, x)| format!("[{t},{},{},{}]", x.x, x.y, x.s)).collect();
+        o.push_str(&format!(",\"xkeys\":[{}]", p.join(",")));
+    }
+    if !c.opacity_keys.is_empty() {
+        let p: Vec<String> = c.opacity_keys.iter().map(|(t, pct)| format!("[{t},{pct}]")).collect();
+        o.push_str(&format!(",\"opacity_keys\":[{}]", p.join(",")));
+    }
+    if !c.pan_keys.points().is_empty() {
+        let p: Vec<String> = c.pan_keys.points().iter().map(|&(t, pan)| format!("[{t},{pan}]")).collect();
+        o.push_str(&format!(",\"pan_keys\":[{}]", p.join(",")));
+    }
+    if !c.gain_env.is_empty() {
+        let p: Vec<String> = c.gain_env.points().iter().map(|&(t, cdb)| format!("[{t},{cdb}]")).collect();
+        o.push_str(&format!(",\"gain_env\":[{}]", p.join(",")));
+    }
+    if c.reverse {
+        o.push_str(",\"reverse\":true");
+    }
+    if c.off {
+        o.push_str(",\"off\":true");
+    }
+    if c.label != 0 {
+        o.push_str(&format!(",\"label\":\"{}\"", timeline_core::clip_label_name(c.label)));
+    }
+    if !c.name.is_empty() {
+        o.push_str(&format!(",\"name\":\"{}\"", json_str(c.name.as_str())));
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnesstimelinesiblings_tests {
+    use super::*;
+    use timeline_core::{Clip, ClipName, Crop, GainEnv, Grade, OpacityKeys, PanKeys, XKeys, Xform};
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: a default clip has no sibling field, so the untouched fixture's timeline object
+    /// is SR9292's line as it was (three clips per track, four fields each).
+    #[test]
+    fn striawitnesstimelinesiblings_default() {
+        let (tl, src) = nle_face::synth_fixture();
+        for c in tl.tracks.iter().flat_map(|t| t.clips.iter()) {
+            assert_eq!(clip_siblings_json(c), "");
+        }
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+        assert_eq!(clips_json(true, &f), format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#));
+    }
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: the scalar fields, each off its default, print in model order.
+    #[test]
+    fn striawitnesstimelinesiblings_scalars() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let base = tl.tracks[0].clips[0];
+        let c = Clip { rate_q16: 0x8000, opacity: 40, group: 3, pan_cq8: -20, reverse: true, off: true, label: 1, name: ClipName::new("take 2").expect("a name"), ..base };
+        let want = format!(r#","rate_q16":32768,"opacity":40,"group":3,"pan":-20,"reverse":true,"off":true,"label":"{}","name":"take 2""#, timeline_core::clip_label_name(1));
+        assert_eq!(clip_siblings_json(&c), want);
+    }
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: crop, grade, placement and one point in each key set print in model order.
+    #[test]
+    fn striawitnesstimelinesiblings_structs() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let base = tl.tracks[0].clips[0];
+        let c = Clip {
+            crop: Crop { l: 10, t: 20, r: 30, b: 40 },
+            grade: Grade { brightness: 100, contrast: -50, saturation: 0 },
+            xform: Xform { x: 100, y: 200, s: 500 },
+            xkeys: XKeys::NONE.with(3, Xform { x: 0, y: 0, s: 500 }).expect("a placement point"),
+            opacity_keys: OpacityKeys::NONE.with(2, 50).expect("an opacity point"),
+            pan_keys: PanKeys::EMPTY.with(4, -60).expect("a pan point"),
+            gain_env: GainEnv::EMPTY.with(5, -300).expect("a gain point"),
+            ..base
+        };
+        let want = r#","crop":[10,20,30,40],"color":[100,-50,0],"xform":[100,200,500],"xkeys":[[3,0,0,500]],"opacity_keys":[[2,50]],"pan_keys":[[4,-60]],"gain_env":[[5,-300]]"#;
+        assert_eq!(clip_siblings_json(&c), want);
+    }
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: inside the timeline object a sibling field follows the NLE4 extras, before `}`.
+    #[test]
+    fn striawitnesstimelinesiblings_in_object() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[1].clips[0] = Clip { opacity: 40, ..tl.tracks[1].clips[0].gained(-600) };
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#"{"kind":"A","clips":[{"reel":"A","at":0,"in":13,"out":23,"gain":-600,"opacity":40},{"reel":"B""#), "{j}");
     }
 }
