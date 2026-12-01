@@ -729,7 +729,7 @@ fn indeterminate_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn indeterminate_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let b = vm.to_boolean(&arg(vm, ctx, 0));
-    set_indeterminate(el, b);
+    set_indeterminate(el, b); super::html::note_form_state(el, "indeterminate"); // AETHERSELECTCONTROLSTATES (SR1280): `:indeterminate` restyles
     Ok(Value::Undefined)
 }
 
@@ -2667,3 +2667,11 @@ fn set_files(vm: &mut Vm, el: usize, files: Vec<Value>) {
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the file roots and the control maps follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); }
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): the indeterminate flag's reader for `:indeterminate` (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): the checkbox's `indeterminate` IDL flag, read by aether's `:indeterminate` (dom/select.rs);
+/// false while the store is borrowed (a cascade never waits on it).
+pub fn is_indeterminate(el: usize) -> bool {
+    INDETERMINATE.with(|s| s.try_borrow().is_ok_and(|s| s.contains(&el)))
+}

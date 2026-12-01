@@ -26123,34 +26123,29 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedIndex"), "0");
     }
 
-    /// (13) KNOWN DEFECT: ArrowDown on a focused closed select. Browser (Windows / Linux): picks B and fires change ("ch:b").
-    /// Today: nothing (""). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
-    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    /// (13) ArrowDown on a focused closed select. Browser (Windows / Linux): picks B and fires change ("ch:b"). AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_select_keyboard_change_known_defect() {
+    fn audit_forms_select_keyboard_change() {
         let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b">B</option></select>"#, "var xs = document.getElementById('s'); xs.addEventListener('change', function () { L('ch:' + xs.value); })");
         key(&mut e, "Tab");
         key(&mut e, "ArrowDown");
-        assert_eq!((live_loop_frames(&mut e, "", 5), audit_js_probe(&mut e, "document.getElementById('s').value")), (String::new(), "a".to_string()), "today: no change (browser: ch:b)");
+        assert_eq!((live_loop_frames(&mut e, "ch:b", 5), audit_js_probe(&mut e, "document.getElementById('s').value")), ("ch:b".to_string(), "b".to_string()));
     }
 
-    /// (13) KNOWN DEFECT: ArrowDown past a disabled option. Browser: "c". Today: "a" (the key does nothing). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
-    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    /// (13) ArrowDown past a disabled option. Browser: "c". AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_select_keyboard_skips_disabled_option_known_defect() {
+    fn audit_forms_select_keyboard_skips_disabled_option() {
         let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" disabled>B</option><option value="c">C</option></select>"#, "");
         key(&mut e, "Tab");
         key(&mut e, "ArrowDown");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "a", "today: unchanged (browser: c)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "c");
     }
 
-    /// (13) KNOWN DEFECT: a `multiple` select's `value`. Browser: "2,A" (the FIRST selected option). Today: "2,C". Cause:
-    /// `selected_option` (handlers/aether/src/js/html.rs:1103-1106) takes the LAST selected option, the single-select rule, for
-    /// a multiple select too. Owed AETHER-SELECT-MULTIPLE-VALUE.
+    /// (13) A `multiple` select's `value`. Browser: "2,A" (the FIRST selected option). AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_select_multiple_selected_options_known_defect() {
+    fn audit_forms_select_multiple_selected_options() {
         let mut e = audit_js_page("", r#"<select id="s" multiple><option selected>A</option><option>B</option><option selected>C</option></select>"#, "");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedOptions.length + ',' + document.getElementById('s').value"), "2,C", "today: the last (browser: 2,A)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedOptions.length + ',' + document.getElementById('s').value"), "2,A");
     }
 
     /// (13) `options` flattens optgroups. Chromium: "3,C".
@@ -26160,14 +26155,12 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').options.length + ',' + document.getElementById('s').options[2].text"), "3,C");
     }
 
-    /// (13) KNOWN DEFECT: a `size=4` select. Browser: a list box about four rows tall (about 70 px vs the dropdown's 19). Today:
-    /// 19 px, the dropdown's height. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:825-828)
-    /// is one line (`lh + 2`) whatever `size` / `multiple` say. Owed AETHER-SELECT-LISTBOX-SIZE.
+    /// (13) A `size=4` select. Browser: a list box about four rows tall (about 70 px vs the dropdown's 19). AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_select_size_list_box_height_known_defect() {
+    fn audit_forms_select_size_list_box_height() {
         let mut e = audit_js_page("", r#"<select id="a"><option>A</option><option>B</option></select><br><select id="b" size="4"><option>A</option><option>B</option></select>"#, "");
         let (ha, hb) = (imgalt_rect(&mut e, "a").3, imgalt_rect(&mut e, "b").3);
-        assert_eq!(hb, ha, "today: the same height (browser: about 4x)");
+        assert!(hb > ha * 3.0 && hb < ha * 4.5, "size=4 {hb} vs dropdown {ha}");
     }
 
     /// (13) The closed select paints the SELECTED option's text: a wide selected label inks more than a narrow one.
@@ -26181,14 +26174,12 @@ hello!</pre>
         assert!(a > b + 20, "wide selected {a} vs narrow selected {b}");
     }
 
-    /// (13) KNOWN DEFECT: an auto-width select with a long second option. Browser: the width fits the LONGEST option (b far
-    /// wider than a). Today: both 33 px. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:826-827)
-    /// measures the SELECTED option's label only. Owed AETHER-SELECT-WIDTH-LONGEST.
+    /// (13) An auto-width select with a long second option. Browser: the width fits the LONGEST option (b far wider than a). AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_select_width_fits_longest_option_known_defect() {
+    fn audit_forms_select_width_fits_longest_option() {
         let mut e = audit_js_page("", r#"<select id="a"><option>x</option></select><br><select id="b"><option>x</option><option>a much longer option label</option></select>"#, "");
         let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
-        assert_eq!(wb, wa, "today: the same width (browser: b fits the long label)");
+        assert!(wb > wa + 100.0, "long-option select {wb} vs short {wa}");
     }
 
     // -- textarea --
@@ -26201,15 +26192,13 @@ hello!</pre>
         assert!(hb > ha * 2.0, "rows=6 {hb} vs rows=2 {ha}");
     }
 
-    /// (14) KNOWN DEFECT: `cols` on a textarea. Browser: cols=40 more than twice cols=10 (about 323 vs 101 px). Today: both the
-    /// 400 px line width. Cause: `control_intrinsic`'s Textarea arm (unaos/libs/web/layout_core/src/tree.rs:829-834) computes
-    /// cols x the "0" advance + 17, yet the laid-out box is the containing width (not traced further; rows sizes the height:
-    /// `audit_forms_textarea_rows_height`). Owed AETHER-TEXTAREA-COLS-WIDTH.
+    /// (14) `cols` on a textarea. Browser: cols=40 more than twice cols=10 (about 323 vs 101 px). AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer. (The cause: layout_core
+    /// `is_inline` lacked "textarea", so the box was a block stretched to the line.)
     #[test]
-    fn audit_forms_textarea_cols_width_known_defect() {
+    fn audit_forms_textarea_cols_width() {
         let mut e = audit_js_page("", r#"<textarea id="a" cols="10"></textarea><br><textarea id="b" cols="40"></textarea>"#, "");
         let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
-        assert_eq!((wa, wb), (400.0, 400.0), "today: the line width (browser: cols-sized)");
+        assert!(wb > wa * 2.0 && wb < 400.0, "cols=40 {wb} vs cols=10 {wa}");
     }
 
     /// (14) A script-set CRLF value reads back normalized to LF. Chromium: length 3.
@@ -27027,15 +27016,12 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
     }
 
-    /// (45) KNOWN DEFECT: `:checked` on a checkbox the user clicked (attribute absent). Browser: rgb(0, 128, 0). Today:
-    /// rgba(0, 0, 0, 0). Cause: css_core's `html_state` `S::Checked` (unaos/libs/web/css_core/src/matching.rs:110-113) reads the
-    /// `checked` ATTRIBUTE, never the dirty checkedness a click sets (the realm's `page.checked`, js/html.rs:962). Owed
-    /// AETHER-CSS-CHECKED-DIRTY.
+    /// (45) `:checked` on a checkbox the user clicked (attribute absent). Browser: rgb(0, 128, 0). AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_pseudo_checked_after_click_known_defect() {
+    fn audit_forms_pseudo_checked_after_click() {
         let mut e = audit_js_page("<style>#c:checked { background-color: rgb(0, 128, 0) }</style>", r#"<input type="checkbox" id="c">"#, "");
         click_id(&mut e, "c");
-        assert_eq!(audit_css_cs(&mut e, "c", "background-color"), "rgba(0, 0, 0, 0)", "today: no match (browser: green)");
+        assert_eq!(audit_css_cs(&mut e, "c", "background-color"), AUDIT_FORMS_GREEN);
     }
 
     /// (45) `:required` matches a required input. Chromium: green.
@@ -27052,22 +27038,18 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':read-only'); }).join(',')"), "true,true,false");
     }
 
-    /// (45) KNOWN DEFECT: `:default` on the form's default button. Browser: "true,false,true". Today: "false,false,true". Cause:
-    /// css_core's `html_state` `S::Default` (unaos/libs/web/css_core/src/matching.rs:114-117) has only the checkbox / radio /
-    /// option arms, no default-button arm. Owed AETHER-CSS-DEFAULT-BUTTON.
+    /// (45) `:default` on the form's default button. Browser: "true,false,true". AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_pseudo_default_known_defect() {
+    fn audit_forms_pseudo_default() {
         let mut e = audit_js_page("", r#"<form><button id="a">A</button><button id="b">B</button><input type="checkbox" id="c" checked></form>"#, "");
-        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':default'); }).join(',')"), "false,false,true", "today: no button arm (browser: true,false,true)");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':default'); }).join(',')"), "true,false,true");
     }
 
-    /// (45) KNOWN DEFECT: `:indeterminate` on a script-indeterminate checkbox and an unchecked radio group. Browser: "true,true".
-    /// Today: "false,false". Cause: css_core's `html_state` (unaos/libs/web/css_core/src/matching.rs:102-132) has no
-    /// `S::Indeterminate` arm (the `_ => false` fallback). Owed AETHER-CSS-INDETERMINATE.
+    /// (45) `:indeterminate` on a script-indeterminate checkbox and an unchecked radio group. Browser: "true,true". AETHERSELECTCONTROLSTATES (SR1280) built it; pinned at the browser's answer.
     #[test]
-    fn audit_forms_pseudo_indeterminate_known_defect() {
+    fn audit_forms_pseudo_indeterminate() {
         let mut e = audit_js_page("", r#"<input type="checkbox" id="c"><input type="radio" name="r" id="r">"#, "document.getElementById('c').indeterminate = true");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').matches(':indeterminate') + ',' + document.getElementById('r').matches(':indeterminate')"), "false,false", "today: no arm (browser: true,true)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').matches(':indeterminate') + ',' + document.getElementById('r').matches(':indeterminate')"), "true,true");
     }
 
     /// (45) `:placeholder-shown` is in flight (SR1263) and not probed; `:optional` matches a non-required input. Chromium: "true,false".
@@ -27082,6 +27064,192 @@ hello!</pre>
     fn audit_forms_pseudo_enabled() {
         let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled>"#, "");
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':enabled') + ',' + document.getElementById('b').matches(':enabled')"), "true,false");
+    }
+
+    // ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): live :checked / :default / :indeterminate, native select keys and sizes ----
+
+    const SCS_GREEN: (u8, u8, u8) = (0, 200, 0);
+
+    /// SR1280: green pixels in `#id`'s box.
+    fn scs_green(e: &mut crate::AetherEngine, id: &str) -> usize {
+        e.render_frame();
+        audit_css_count(e, id, |p| p == SCS_GREEN)
+    }
+
+    /// SR1280: `input:checked + label` paints after the USER clicks the box and unpaints on the second click (the scoped restyle
+    /// reaches the next sibling from the click's recorded "checked" change).
+    #[test]
+    fn select_control_states_click_next_sibling_paints() {
+        let mut e = audit_js_page("<style>#c:checked + label { background: rgb(0, 200, 0) }</style>", r#"<input type="checkbox" id="c"><label id="l" style="display:inline-block;width:60px;height:20px">x</label>"#, "");
+        assert_eq!(scs_green(&mut e, "l"), 0, "unchecked");
+        click_id(&mut e, "c");
+        assert!(scs_green(&mut e, "l") > 500, "checked: the label paints");
+        click_id(&mut e, "c");
+        assert_eq!(scs_green(&mut e, "l"), 0, "unchecked again");
+    }
+
+    /// SR1280: a radio tab set (`input:checked ~ .panel`): clicking the second radio moves the styled panel.
+    #[test]
+    fn select_control_states_radio_subsequent_sibling_moves() {
+        let css = "<style>.p { display: block; height: 20px } #a:checked ~ #pa, #b:checked ~ #pb { background: rgb(0, 200, 0) }</style>";
+        let mut e = audit_js_page(css, r#"<input type="radio" name="t" id="a" checked><input type="radio" name="t" id="b"><div class="p" id="pa"></div><div class="p" id="pb"></div>"#, "");
+        assert!(scs_green(&mut e, "pa") > 500 && scs_green(&mut e, "pb") == 0, "first tab");
+        click_id(&mut e, "b");
+        assert!(scs_green(&mut e, "pa") == 0 && scs_green(&mut e, "pb") > 500, "second tab");
+    }
+
+    /// SR1280: `.wrap:has(input:checked)` (the modern toggle idiom) restyles after a click (`:has()` cascades the whole document).
+    #[test]
+    fn select_control_states_has_checked_restyles() {
+        let mut e = audit_js_page("<style>.wrap:has(input:checked) { background: rgb(0, 200, 0) }</style>", r#"<div class="wrap" id="w" style="height:30px"><input type="checkbox" id="c"></div>"#, "");
+        assert_eq!(scs_green(&mut e, "w"), 0);
+        click_id(&mut e, "c");
+        assert!(scs_green(&mut e, "w") > 500, "the wrapper paints");
+    }
+
+    /// SR1280: a keyboard Space toggle restyles the sibling and the `:has()` ancestor too.
+    #[test]
+    fn select_control_states_space_toggle_restyles() {
+        let css = "<style>#c:checked + label { background: rgb(0, 200, 0) } .wrap:has(#c:checked) #m { background: rgb(0, 200, 0) }</style>";
+        let mut e = audit_js_page(css, r#"<div class="wrap"><input type="checkbox" id="c"><label id="l" style="display:inline-block;width:60px;height:20px">x</label><div id="m" style="height:20px"></div></div>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "space");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "true");
+        assert!(scs_green(&mut e, "l") > 500 && scs_green(&mut e, "m") > 500, "sibling and :has() ancestor paint");
+    }
+
+    /// SR1280: a script `checked = true` restyles (`input:checked + label`).
+    #[test]
+    fn select_control_states_script_checked_restyles() {
+        let mut e = audit_js_page("<style>#c:checked + label { background: rgb(0, 200, 0) }</style>", r#"<input type="checkbox" id="c"><label id="l" style="display:inline-block;width:60px;height:20px">x</label>"#, "");
+        assert_eq!(scs_green(&mut e, "l"), 0);
+        audit_js_probe(&mut e, "document.getElementById('c').checked = true");
+        live_loop_frames(&mut e, "", 2);
+        assert!(scs_green(&mut e, "l") > 500, "the script toggle paints");
+    }
+
+    /// SR1280: `:default` is the form's first submit button (not a type=button one, not one of another form) and stays on an
+    /// attribute-checked box after the user unchecks it (`:checked` no longer matches).
+    #[test]
+    fn select_control_states_default_button_and_box() {
+        let mut e = audit_js_page("", r#"<form><input id="t"><button type="button" id="x">X</button><input type="submit" id="a"><button id="b">B</button><input type="checkbox" id="c" checked></form><button id="o">O</button>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['x', 'a', 'b', 'o'].map(function (k) { return document.getElementById(k).matches(':default'); }).join(',')"), "false,true,false,false");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').matches(':default') + ',' + document.getElementById('c').matches(':checked')"), "true,false");
+    }
+
+    /// SR1280: `:indeterminate` from the IDL flag restyles (paints), and a click clears it; an unchecked radio group is
+    /// indeterminate until one radio is checked; a `<progress>` without value matches.
+    #[test]
+    fn select_control_states_indeterminate() {
+        let css = "<style>#c:indeterminate + label { background: rgb(0, 200, 0) }</style>";
+        let mut e = audit_js_page(css, r#"<input type="checkbox" id="c"><label id="l" style="display:inline-block;width:60px;height:20px">x</label><input type="radio" name="r" id="a"><input type="radio" name="r" id="b"><progress id="p"></progress>"#, "");
+        assert_eq!(scs_green(&mut e, "l"), 0);
+        audit_js_probe(&mut e, "document.getElementById('c').indeterminate = true");
+        live_loop_frames(&mut e, "", 2);
+        assert!(scs_green(&mut e, "l") > 500, "indeterminate paints");
+        click_id(&mut e, "c");
+        assert_eq!(scs_green(&mut e, "l"), 0, "a click clears it");
+        let q = "['a', 'b', 'p'].map(function (k) { return document.getElementById(k).matches(':indeterminate'); }).join(',')";
+        assert_eq!(audit_js_probe(&mut e, q), "true,true,true");
+        click_id(&mut e, "a");
+        assert_eq!(audit_js_probe(&mut e, q), "false,false,true");
+    }
+
+    const SCS_SELECT: &str = r#"<select id="s" style="width:200px"><option value="a">i</option><option value="b">MMMMMMMM</option><option value="c" disabled>c</option><option value="d">d</option></select>"#;
+    const SCS_LOG: &str = "var xs = document.getElementById('s'); xs.addEventListener('input', function () { L('in:' + xs.value); }); xs.addEventListener('change', function () { L('ch:' + xs.value); })";
+
+    /// SR1280: ArrowDown on a focused select: value, selectedIndex, `input` then `change` once each, the painted label, and the
+    /// option's `:checked` follow the pick.
+    #[test]
+    fn select_control_states_arrow_down_picks() {
+        let mut e = audit_js_page("", SCS_SELECT, SCS_LOG);
+        e.render_frame();
+        let before = audit_css_count(&mut e, "s", |(r, _, _)| r < 100);
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowDown");
+        assert_eq!(live_loop_frames(&mut e, "in:b,ch:b", 5), "in:b,ch:b");
+        assert_eq!(audit_js_probe(&mut e, "xs.value + ',' + xs.selectedIndex + ',' + xs.options[0].matches(':checked') + ',' + xs.options[1].matches(':checked')"), "b,1,false,true");
+        e.render_frame();
+        let after = audit_css_count(&mut e, "s", |(r, _, _)| r < 100);
+        assert!(after > before + 20, "the wide label paints: {after} vs {before}");
+    }
+
+    /// SR1280: ArrowDown skips a disabled option; ArrowUp at the first option stays (no events); Home / End go to the first /
+    /// last ENABLED option.
+    #[test]
+    fn select_control_states_arrow_skip_home_end() {
+        let mut e = audit_js_page("", SCS_SELECT, SCS_LOG);
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowUp");
+        assert_eq!((live_loop_frames(&mut e, "", 2), audit_js_probe(&mut e, "xs.value")), (String::new(), "a".to_string()), "ArrowUp at the first");
+        key(&mut e, "ArrowDown");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "xs.value"), "d", "the disabled c is skipped");
+        key(&mut e, "Home");
+        assert_eq!(audit_js_probe(&mut e, "xs.value"), "a");
+        key(&mut e, "End");
+        assert_eq!(audit_js_probe(&mut e, "xs.value"), "d");
+    }
+
+    /// SR1280: a select disabled after it took focus ignores the keys.
+    #[test]
+    fn select_control_states_disabled_select_ignores_keys() {
+        let mut e = audit_js_page("", SCS_SELECT, SCS_LOG);
+        key(&mut e, "Tab");
+        audit_js_probe(&mut e, "xs.disabled = true");
+        key(&mut e, "ArrowDown");
+        assert_eq!((live_loop_frames(&mut e, "", 2), audit_js_probe(&mut e, "xs.value")), (String::new(), "a".to_string()));
+    }
+
+    /// SR1280: a select is as wide as its longest option whichever is selected; size=4 is about four rows tall and a multiple
+    /// select defaults to four rows too.
+    #[test]
+    fn select_control_states_select_sizes() {
+        let long = "a much longer option label";
+        let mut e = audit_js_page("", &format!(r#"<select id="a"><option>{long}</option></select><br><select id="b"><option>x</option><option>{long}</option></select><br><select id="c"><option>x</option></select><br><select id="d" size="4"><option>x</option></select><br><select id="m" multiple><option>x</option></select>"#), "");
+        let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((wa - wb).abs() < 1.0, "short selected {wb} vs long only {wa}");
+        let (hc, hd, hm) = (imgalt_rect(&mut e, "c").3, imgalt_rect(&mut e, "d").3, imgalt_rect(&mut e, "m").3);
+        assert!(hd > hc * 3.0 && hd < hc * 4.5, "size=4 {hd} vs {hc}");
+        assert!((hm - hd).abs() < 1.0, "multiple {hm} vs size=4 {hd}");
+    }
+
+    /// SR1280: a multiple select's selectedIndex is its first selected option; `value =` selects exactly one.
+    #[test]
+    fn select_control_states_multiple_value() {
+        let mut e = audit_js_page("", r#"<select id="s" multiple><option>A</option><option selected>B</option><option selected>C</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedIndex + ',' + document.getElementById('s').value"), "1,B");
+        audit_js_probe(&mut e, "document.getElementById('s').value = 'C'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedOptions.length + ',' + document.getElementById('s').value"), "1,C");
+    }
+
+    /// SR1280: textarea `cols` width (cols x the monospace "0" advance + 17 + the UA edges): cols=20 in [150, 230], cols=40 wider,
+    /// an author width wins.
+    #[test]
+    fn select_control_states_textarea_cols() {
+        let mut e = audit_js_page("", r#"<textarea id="a"></textarea><br><textarea id="b" cols="40"></textarea><br><textarea id="c" cols="40" style="width:120px"></textarea>"#, "");
+        let (wa, wb, wc) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2, imgalt_rect(&mut e, "c").2);
+        assert!((150.0..=230.0).contains(&wa), "cols=20 {wa}");
+        assert!(wb > wa + 100.0, "cols=40 {wb} vs {wa}");
+        assert!((120.0..=127.0).contains(&wc), "author width {wc}");
+    }
+
+    /// SR1280: the inline-level textarea: between words on one line; an author `display:block` puts it on its own line and the
+    /// block width rules stretch it to the line (as before SR1280); in a flex row it is a cols-wide item; `width:100%` fills the line.
+    #[test]
+    fn select_control_states_textarea_inline_level() {
+        let body = r#"<div><span id="w1">a</span> <textarea id="t" cols="10"></textarea> <span id="w2">b</span></div><div><span id="w3">a</span><textarea id="k" cols="10" style="display:block"></textarea></div><div style="display:flex"><textarea id="f" cols="10"></textarea><span id="fs">x</span></div><div id="d"><textarea id="p" style="width:100%"></textarea></div>"#;
+        let mut e = audit_js_page("", body, "");
+        let (w1, t, w2) = (imgalt_rect(&mut e, "w1"), imgalt_rect(&mut e, "t"), imgalt_rect(&mut e, "w2"));
+        assert!(w1.0 < t.0 && t.0 + t.2 <= w2.0 + 0.5, "a | textarea | b in order: {w1:?} {t:?} {w2:?}");
+        assert!(w2.1 < t.1 + t.3 && w1.1 < t.1 + t.3, "one line: {w1:?} {t:?} {w2:?}");
+        let (w3, k) = (imgalt_rect(&mut e, "w3"), imgalt_rect(&mut e, "k"));
+        assert!(k.1 >= w3.1 + w3.3 - 0.5 && k.2 >= 399.0, "display:block on its own line, stretched by the block width rules (as before SR1280): {w3:?} {k:?}");
+        let (f, fs) = (imgalt_rect(&mut e, "f"), imgalt_rect(&mut e, "fs"));
+        assert!(f.2 < 150.0 && fs.0 >= f.0 + f.2 - 0.5, "flex item: {f:?} {fs:?}");
+        let (d, pw) = (imgalt_rect(&mut e, "d").2, imgalt_rect(&mut e, "p").2);
+        assert!(pw >= d - 1.0, "width:100% {pw} vs the line {d}");
     }
 }
 

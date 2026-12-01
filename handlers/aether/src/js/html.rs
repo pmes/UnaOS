@@ -971,7 +971,7 @@ pub fn set_checkedness(_vm: &mut Vm, n: usize, v: bool) {
             });
             for o in others {
                 if checkable_type(o) == Some("radio") {
-                    page(|p| p.checked.insert(o, false));
+                    page(|p| p.checked.insert(o, false)); crate::css::note_change(page(|p| p.version.wrapping_add(1)), crate::css::Change::Attribute { el: o, name: "checked".into(), old: None, new: None }); // AETHERSELECTCONTROLSTATES (SR1280): the unchecked radio re-cascades too (the version the `touch` below makes)
                 }
             }
         }
@@ -1101,7 +1101,7 @@ fn option_value(o: usize) -> String {
 /// The selected option of a single select (HTML §4.10.7 selectedness: the last selected, else the first
 /// non-disabled option).
 fn selected_option(select: usize) -> Option<usize> {
-    let opts = options_of(select);
+    let opts = options_of(select); if attr_value(select, "multiple").is_some() { return opts.into_iter().find(|&o| option_selected(o)); } // AETHERSELECTCONTROLSTATES (SR1280): a multiple select's value / selectedIndex is its FIRST selected option
     opts.iter().rev().find(|&&o| option_selected(o)).copied().or_else(|| opts.into_iter().find(|&o| attr_value(o, "disabled").is_none()))
 }
 
@@ -1120,7 +1120,7 @@ fn select_value_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         page(|p| p.checked.insert(o, sel));
     }
     super::touch();
-    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); note_select_options(el); // AETHERSELECTCONTROLSTATES (SR1280): every option re-cascades (`option:checked`); AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
     Ok(Value::Undefined)
 }
 
@@ -1138,7 +1138,7 @@ fn select_selected_index_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         page(|p| p.checked.insert(o, k as i32 == i));
     }
     super::touch();
-    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); note_select_options(el); // AETHERSELECTCONTROLSTATES (SR1280): every option re-cascades (`option:checked`); AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
     Ok(Value::Undefined)
 }
 
@@ -1205,7 +1205,7 @@ fn option_selected_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     }
     page(|p| p.checked.insert(el, b));
     super::touch();
-    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); note_select_options(el); // AETHERSELECTCONTROLSTATES (SR1280): every option re-cascades (`option:checked`); AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
     Ok(Value::Undefined)
 }
 
@@ -2440,4 +2440,51 @@ pub(crate) fn commit_change(vm: &mut Vm, el: usize) {
     if fire {
         super::events::fire_simple(vm, super::TargetKey::Node(el), "change", true, false);
     }
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): select picks restyle their options; the native select's arrow keys (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): records a selectedness change of `sel` and each of its options at the current DOM version
+/// (the caller has `touch`ed), so the scoped restyle re-matches `option:checked` on every option.
+pub(crate) fn note_select_options(sel: usize) {
+    let v = page(|p| p.version);
+    for el in std::iter::once(sel).chain(options_of(sel)) {
+        crate::css::note_change(v, crate::css::Change::Attribute { el, name: "selected".into(), old: None, new: None });
+    }
+}
+
+/// AETHERSELECTCONTROLSTATES (SR1280): a form state change no attribute carries (`indeterminate =`): counts it in the DOM version
+/// and records it, so the restyle sees it (css/mod.rs `restyle_plan`'s `:indeterminate` arm).
+pub(crate) fn note_form_state(el: usize, name: &str) {
+    super::touch();
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el, name: name.into(), old: None, new: None });
+}
+
+/// AETHERSELECTCONTROLSTATES (SR1280): an arrow key on a focused single `<select>` (Chromium's closed menulist on Linux /
+/// Windows): `dir` 1 the next, -1 the previous, `i32::MIN` the first, `i32::MAX` the last ENABLED option (a `disabled`
+/// option or one in a disabled optgroup is skipped). The pick becomes the one selected option and fires `input` then
+/// `change` (both bubble). At an end nothing changes. False (the key is not the select's) for a multiple or disabled select.
+pub(crate) fn select_key_pick(vm: &mut Vm, sel: usize, dir: i32) -> bool {
+    if attr_value(sel, "multiple").is_some() || super::controls::disabled(sel) {
+        return false;
+    }
+    let (opts, cur) = with_doc(|d| (super::controls::list_of_options_in(d, sel), super::controls::selected_options_in(d, sel).first().copied()));
+    let enabled = |o: &&usize| !with_doc(|d| d.element(NodeId(**o)).is_some_and(|e| e.attr("disabled").is_some()) || d.parent_element(NodeId(**o)).and_then(|g| d.element(g)).is_some_and(|g| g.is_html("optgroup") && g.attr("disabled").is_some()));
+    let at = cur.and_then(|c| opts.iter().position(|&o| o == c));
+    let to = match (dir, at) {
+        (i32::MIN, _) | (1, None) => opts.iter().find(enabled),
+        (i32::MAX, _) => opts.iter().rev().find(enabled),
+        (1, Some(i)) => opts[i + 1..].iter().find(enabled),
+        (-1, Some(i)) => opts[..i].iter().rev().find(enabled),
+        _ => None,
+    };
+    let Some(t) = to.copied().filter(|t| Some(*t) != cur) else { return true };
+    for &o in &opts {
+        page(|p| p.checked.insert(o, o == t));
+    }
+    super::touch();
+    note_select_options(sel);
+    super::events::fire_simple(vm, super::TargetKey::Node(sel), "input", true, false);
+    super::events::fire_simple(vm, super::TargetKey::Node(sel), "change", true, false);
+    true
 }

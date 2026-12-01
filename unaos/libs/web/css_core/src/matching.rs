@@ -99,6 +99,7 @@ fn is_html_ws(c: char) -> bool {
 /// HTML's states derived from attributes alone (HTML §4.16.3 "Pseudo-classes"): `:link` (`a` / `area`
 /// with `href`), `:checked`, `:disabled` / `:enabled`, `:required` / `:optional`, `:read-only` /
 /// `:read-write`, `:placeholder-shown`, `:default`, `:defined`. No interaction (`:hover` etc. false).
+/// A host with live form state answers `:checked` / `:default` / `:indeterminate` in its own `Element::state` (aether: dom/select.rs, AETHERSELECTCONTROLSTATES SR1280); these are the attribute-only defaults.
 pub fn html_state<E: Element>(e: &E, s: ElementState) -> bool {
     use ElementState as S;
     let html = e.namespace_url() == HTML_NS;

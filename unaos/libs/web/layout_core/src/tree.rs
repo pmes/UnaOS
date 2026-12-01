@@ -169,7 +169,7 @@ pub fn is_inline(name: &str) -> bool {
             | "video" | "audio" | "picture"
             | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt" | "acronym"
             | "bdi" | "bdo" | "data" | "output" | "nobr" | "font" | "ruby"
-            | "td" | "th" | "button" | "input" | "select"
+            | "td" | "th" | "button" | "input" | "select" | "textarea" // AETHERSELECTCONTROLSTATES (SR1280): a textarea is an inline-level control like input / select (its cols width, not the line)
     )
 }
 
@@ -823,8 +823,8 @@ fn control_intrinsic<H: Host, F: Fonts + ?Sized>(node: &H::Node, fonts: &F, font
             }
         }
         Control::Select => {
-            let label = select_selected_option::<H>(node).map(|(_, l)| l).unwrap_or_default();
-            Some((text_advance(fonts, &label, 0, CONTROL_FONT_PX) + 4.0 + 20.0, lh + 2.0))
+            let label = select_widest_label::<H, F>(node, fonts); // AETHERSELECTCONTROLSTATES (SR1280): the widest option label, not the selected one
+            Some((label + 4.0 + 20.0, select_rows::<H>(node) * lh + 2.0)) // AETHERSELECTCONTROLSTATES (SR1280): a size / multiple list box is that many rows
         }
         Control::Textarea => {
             let rows = attr("rows").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(2.0);
@@ -4425,5 +4425,27 @@ fn grid_replaced_items<H: Host>(tree: &mut LayoutTree<H>, parent: taffy::NodeId,
             st.item_is_replaced = true;
             let _ = tree.taffy.set_style(k, st);
         }
+    }
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): a select's intrinsic width (its widest option) and rows (size / multiple) (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): the advance of a select's widest option label (whitespace collapsed, the control face at
+/// `CONTROL_FONT_PX` as the select arm measured its selected label): browsers size a select to its longest option.
+fn select_widest_label<H: Host, F: Fonts + ?Sized>(node: &H::Node, fonts: &F) -> f32 {
+    node.descendants()
+        .into_iter()
+        .filter(|d| d.tag().as_deref() == Some("option"))
+        .map(|o| text_advance(fonts, &o.text().split_whitespace().collect::<Vec<_>>().join(" "), 0, CONTROL_FONT_PX))
+        .fold(0.0, f32::max)
+}
+
+/// AETHERSELECTCONTROLSTATES (SR1280): the rows a select shows (HTML §4.10.7 display size): its `size` when positive, else 4 for
+/// a `multiple` list box, else 1 (the drop-down).
+fn select_rows<H: Host>(node: &H::Node) -> f32 {
+    match node.attr("size").and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| *n > 0) {
+        Some(n) => n as f32,
+        None if node.has_attr("multiple") => 4.0,
+        None => 1.0,
     }
 }
