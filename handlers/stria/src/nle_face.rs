@@ -17197,7 +17197,7 @@ impl Face {
 // ---- STRIALINKNOTE (LEDGER SR9394): the link words' selection note (named tail block) ----
 // `link`, `unlink`, `alone` and `select-linked` run through timeline_core's ONE verb dispatch; a success is the face note
 // `<word>: <n> clip(s) selected, <g> linked` (`1 clip` / `<n> clips`), g the selected clips in a link group
-// (`EditorState::linked_count`); a refusal reads `<word>: <EditError>` in `last_error`, byte-identical to `Face::verb`'s
+// (`EditorState::linked_count`; an `unlink` that unlinked g clips ends `, <g> unlinked`, g read before it, SR9884); a refusal reads `<word>: <EditError>` in `last_error`, byte-identical to `Face::verb`'s
 // fall-through. Owed NLE-LINK-NOTE-KERNEL (the Player has no note line).
 
 impl Face {
@@ -17206,11 +17206,12 @@ impl Face {
         if !matches!(v, "link" | "unlink" | "alone" | "select-linked") {
             return None;
         }
+        let before = if v == "unlink" { self.state.linked_count() } else { 0 }; // STRIALINKNOTECOUNTUNLINK (SR9884): the clips `unlink` will unlink, read before the dispatch
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
                 self.last_error = None;
                 let n = self.state.set.len();
-                self.note = Some(format!("{v}: {n} clip{} selected, {} linked", if n == 1 { "" } else { "s" }, self.state.linked_count()));
+                self.note = Some(format!("{v}: {n} clip{} selected, {}", if n == 1 { "" } else { "s" }, if before > 0 { format!("{before} unlinked") } else { format!("{} linked", self.state.linked_count()) }));
             }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }

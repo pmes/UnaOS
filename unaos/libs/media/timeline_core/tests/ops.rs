@@ -9765,3 +9765,24 @@ fn striaclipsattop_host_words_take_the_shown_clip() {
     assert_eq!(st.timeline.marks, (Some(2), Some(8)), "mark-clip marks V1's clip");
     println!("striaclipsattop: the host words take the shown clip");
 }
+
+// ---- STRIALINKNOTECOUNTUNLINK (LEDGER SR9884): unlink reads linked_count, the one linked rule (named tail block) ----
+
+/// `unlink` commits by SR9394's `linked_count`: an unlinked set commits nothing; a set with two linked clips commits ONE
+/// step and leaves every group 0; a second `unlink` commits nothing.
+#[test]
+fn strialinknotecountunlink_unlink_commits_by_linked_count() {
+    let tl = strialinkmore_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.linked_count(), 0, "an unlinked clip");
+    assert_eq!(st.verb("unlink"), Some(Ok(())), "nothing linked: no commit");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.set.len(), st.linked_count()), (3, 2), "(0, 1) brings its mate (1, 1)");
+    assert_eq!(st.verb("unlink"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.linked_count()), (1, 0), "one step, nothing linked");
+    assert!(st.timeline.tracks.iter().flat_map(|t| &t.clips).all(|c| c.group == 0), "every group 0");
+    assert_eq!(st.verb("unlink"), Some(Ok(())), "again: nothing linked");
+    assert_eq!(st.undo_depth(), 1, "no second step");
+}

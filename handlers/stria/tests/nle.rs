@@ -25094,7 +25094,7 @@ fn strialinknote_face_notes() {
     assert_eq!(face.message_text().as_deref(), Some("select-linked: nothing linked to the selection to add"), "the error wins");
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "byte-identical refusal");
     assert!(face.verb("unlink"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 0 linked")));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 2 unlinked")));
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+q".into())));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("select-linked: nothing linked to the selection to add"), None), "a taken input clears the stale note");
     assert_eq!(face.state.undo_depth(), 2, "link, unlink: the selection words add no step");
@@ -28935,4 +28935,29 @@ fn striaselectherekindalone_face_word() {
     assert_eq!(face.last_error.take().as_deref(), Some("select-here alone: name a kind (select-here video alone | select-here audio alone)"));
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
     println!("striaselectherekindalone: set {:?}", face.state.set);
+}
+
+// ---- STRIALINKNOTECOUNTUNLINK (LEDGER SR9884): the unlink note names how many clips it unlinked (named tail block) ----
+
+/// `unlink` of a linked pair notes `unlink: 2 clips selected, 2 unlinked` (the count read before the unlink); an
+/// `unlink` with nothing linked keeps today's note `unlink: 1 clip selected, 0 linked` and adds no step; nothing
+/// selected stays the refusal `unlink: no such clip`, no note.
+#[test]
+fn strialinknotecountunlink_face_unlink_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("unlink: no such clip"), None), "a refusal stays the error, no note");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 1 clip selected, 0 linked")), "a no-op keeps today's note");
+    assert_eq!(face.state.undo_depth(), 0, "nothing linked: no step");
+    face.state.select(0, 2).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("link"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("link: 2 clips selected, 2 linked")), "link keeps its note");
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 2 unlinked")));
+    assert_eq!(face.state.undo_depth(), 2, "link, unlink");
+    println!("strialinknotecountunlink: refused, no-op 0 linked, pair 2 unlinked");
 }
