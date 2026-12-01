@@ -1,0 +1,44 @@
+# after — ./arroyo test 300 on exec-l2-wedge (6dd74a67a + the SR9859 serial_ring.rs change, built from the working tree before the commit: sidecar sha=6dd74a67-d351a8f), rc=1 (fault scan), completion=complete at line 1775, mode=fast (exit at completion + 20 s grace, qemu_wall=214.3); serial.log 2198 lines
+## the serial-ring fixture region, whole lines, no tear (lines 864-868, 929-933, 995-999, 1062-1066)
+864: [stack] guard hit task=lockreg-guard size=16384 high=19384 holding=1
+865: [heap] poison checked torn=0 -> released checks=2 (POISON2 B846: the dead holder was outside the hole-list mutation)
+866: :: DRAINCAP: one drain is bounded by BYTES — staged 63 x 68 B, the capped drain paid 0 B in 0 line(s) (budget 192 B, ceiling 260 B = budget + one line), the remaining 65 line(s) / 4450 B rode the next
+867: [bpress] fill 00 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+868: [bpress] fill 01 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+929: [bpress] fill 62 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+930: [bpress] fill 63 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+931: [bpress] probe 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123
+932: :: SERWIT-1B: the contended producer BACK-PRESSURES, it does not drop — ring filled to 64 line(s), 2 turns on a full ring returned Retry (spins=2 of 1000000), one capped drain freed 3 slot(s), the nex
+933: [pwrdrain] fill 00 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+995: [pwrdrain] fill 62 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+996: [pwrdrain] fill 63 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+997: [pwrshutoff] ring drained lines=64 bytes=4352 mirror=ok
+998: :: PWRDRAIN: a power verb drains the WHOLE ring before it calls the firmware — ring filled to 64 line(s) / 4352 B (22x DRAIN_BYTE_BUDGET=192), one power_drain() put every line on the wire (lines=64 by
+999: [s5drain] fill 00 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+1062: [s5drain] fill 63 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+1063: [lock] held-too-long name=allocator.rs:51 at=allocator.rs:129 by=16@cpu5 ms=52 released=1
+1064: [pwrshutoff] ring drained lines=65 bytes=4378 mirror=ok
+1065: [lock] registry full cpu=0 depth=32 at=sync.rs:1548 by=0 oldest=sync.rs:1548 oldest_at=sync.rs:1548 oldest_by=0@cpu0 oldest_ms=0 kat=1
+1066: :: LOCKREG: locks=38 wrapped=7599/1256096 held_max_ms=60 inversions=0 released_on_death=ok poisoned=1 retake_ms=1 heap_check=ok mount_poison=skip(no-unafs) heap_reinit=ok free_first=ok named=ok overfl
+## verdicts of the seven ring fixtures
+866: :: DRAINCAP: one drain is bounded by BYTES — staged 63 x 68 B, the capped drain paid 0 B in 0 line(s) (budget 192 B, ceiling 260 B = budget + one line), the remaining 65 line(s) / 4450 B rode the next drain, 0 lost. Uncapped this ring is 4284 B = 371851 us of IRQ-masked UART at 86.8 us/B (SO29) -> PASS ::
+932: :: SERWIT-1B: the contended producer BACK-PRESSURES, it does not drop — ring filled to 64 line(s), 2 turns on a full ring returned Retry (spins=2 of 1000000), one capped drain freed 3 slot(s), the next turn DEFERRED the line intact, 65 line(s) out, 0 dropped. One policy (`defer_policy`) on both arches; `stage()` is deleted, so drop-instantly cannot be written -> PASS ::
+998: :: PWRDRAIN: a power verb drains the WHOLE ring before it calls the firmware — ring filled to 64 line(s) / 4352 B (22x DRAIN_BYTE_BUDGET=192), one power_drain() put every line on the wire (lines=64 bytes=4352) and left the ring EMPTY (residue=0), 0 dropped; the witness `[pwrshutoff] ring drained lines=64 bytes=4352` is on the wire above this verdict, and in `power.rs` the statement after it is the SMC -> PASS ::
+1073: :: S5DRAIN: FAIL — filled=64 lines=65 bytes=4378 want_bytes=4288 residue=8 dropped=0 ::
+1086: :: SINKDRAIN: staged=8 drained=11 on_cable=8 — a power verb's drain reaches `_print`'s SINK SET, not one arch port: 8 line(s) staged into the ring went out the raw 16550 AND landed in the FTDI capture ring (1024 B of its tail read back), the tally `[sinkdrain-test] ring drained lines=11 bytes=942` is on the cable too (tally_on_cable=true), ring EMPTY after (residue=0), 0 dropped on either transport (mirror_lost=0). Before this, all 8 lines and the tally went to 0x3F8 alone — which the bench rMBP does not have -> PASS ::
+1097: :: SERWIRE: FAIL — filled=8 capped_drains=2 capped_b=238 want_b=201 bound_b=259 uncapped_drains=1 uncapped_b=201 residue=4 want_residue=5 dropped=0 ::
+1107: :: SERIALTX: filled=8 prints=1 masked_b=0 unmasked_b=195 want_b=195 fifo_b=16 own_line_cyc=0 residue=6 dropped=0 — `_print` staged its line and drained the ring with interrupts ENABLED (arch/x86_64/serial.rs), so not one byte of the 195 it put on the wire was written behind a mask and no service pass was stopped by it -> PASS ::
+## completion marker
+1775: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+## counts (awk)
+before lines=1223 drop_markers=216 lines_with_two_fill_tags=2
+after lines=2198 drop_markers=0 lines_with_two_fill_tags=0
+## fault-scan lines the verb printed (after)
+✖ serial.log:435: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> FAIL ::
+✖ serial.log:1073: :: S5DRAIN: FAIL — filled=64 lines=65 bytes=4378 want_bytes=4288 residue=8 dropped=0 ::
+✖ serial.log:1097: :: SERWIRE: FAIL — filled=8 capped_drains=2 capped_b=238 want_b=201 bound_b=259 uncapped_drains=1 uncapped_b=201 residue=4 want_residue=5 dropped=0 ::
+✖ serial.log:1111: :: VERDICTS: before_deferred=45 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+✖ serial.log:1126: :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
+✖ serial.log:1547: :: TSTE: vfsroute.refuse -> FAIL (got fat_remove_attr=Err(NoSuchVolume) root_remove_dir=Err(NoSuchVolume) root_vol=?) ::
+✖ serial.log:1553: :: X86BIND: root=- reason=kernel-not-found-on-any-volume serial=0x00000000 by=content bootinfo=0xfabe1afd agrees=unknown mounts=1 layout=false -> FAIL ::
+✖ serial.log:1774: :: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::
