@@ -4884,9 +4884,9 @@ fn striarevertinfodiff_track_count() {
         let c = tl.tracks[0].clips[0];
         tl.tracks[v2].clips.push(c);
     });
-    assert!(more.ends_with(", no unsaved edits would be dropped; 1 track more on disk, +1 clip"), "{more}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows
+    assert!(more.ends_with(", no unsaved edits would be dropped; 1 video track more on disk, +1 clip"), "{more}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows; STRIAREVERTINFOWHICH (SR9697): the kind named
     let fewer = striarevertinfodiff_note("revertinfodifftrackfewer", |tl| tl.tracks.truncate(1));
-    assert!(fewer.ends_with(", no unsaved edits would be dropped; 1 track fewer on disk, -3 clips"), "{fewer}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows
+    assert!(fewer.ends_with(", no unsaved edits would be dropped; 1 audio track fewer on disk, -3 clips"), "{fewer}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows; STRIAREVERTINFOWHICH (SR9697): the kind named
     println!("striarevertinfodiff: {more} / {fewer}");
 }
 
@@ -4985,7 +4985,7 @@ fn striarevertinfoother_kinds_sources() {
 
 // ---- STRIAREVERTINFOTRACKS (LEDGER SR9690): revert info names totals with a track count difference (named tail block) ----
 
-/// A track more on disk: the clip total, the transition total and the marks follow the track count, in that order.
+/// A video track more on disk: the clip total, the transition total and the marks follow the track count, in that order.
 #[test]
 fn striarevertinfotracks_totals() {
     let note = striarevertinfoother_note("revertinfotrackstotals", |_| {}, |tl| {
@@ -4995,11 +4995,11 @@ fn striarevertinfotracks_totals() {
         tl.tracks[v2].clips.push(c);
         tl.marks = (Some(5), Some(30));
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 track more on disk, +1 clip, +1 transition, marks changed"), "{note}");
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track more on disk, +1 clip, +1 transition, marks changed"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): the kind named
     println!("striarevertinfotracks: {note}");
 }
 
-/// A track fewer on disk: no per-track part (no `track kinds changed`), the whole-timeline sources part still named.
+/// A video track fewer on disk (the kept track turned audio): no per-track part (no `track kinds changed`), the whole-timeline sources part still named.
 #[test]
 fn striarevertinfotracks_no_per_track() {
     let note = striarevertinfoother_note("revertinfotracksnoper", |_| {}, |tl| {
@@ -5007,7 +5007,7 @@ fn striarevertinfotracks_no_per_track() {
         tl.tracks[0].kind = Kind::Audio;
         tl.sources[1].duration = 60;
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 track fewer on disk, -3 clips, sources changed"), "{note}");
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track fewer on disk, -3 clips, sources changed"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): video 1 to 0, audio 1 to 1
     println!("striarevertinfotracks: {note}");
 }
 
@@ -5019,6 +5019,35 @@ fn striarevertinfotracks_equal_totals() {
         let v2 = tl.add_track(Kind::Video);
         tl.tracks[v2].clips.push(c);
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 track more on disk"), "{note}");
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track more on disk"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): the kind named
     println!("striarevertinfotracks: {note}");
+}
+
+// ---- STRIAREVERTINFOWHICH (LEDGER SR9697): revert info names which kinds of track differ in count (named tail block) ----
+
+/// Both kinds changed: two video tracks more and one audio track fewer, then the clip total.
+#[test]
+fn striarevertinfowhich_both_kinds() {
+    let note = striarevertinfodiff_note("revertinfowhichboth", |tl| {
+        tl.tracks.truncate(1);
+        let c = tl.tracks[0].clips[0];
+        for _ in 0..2 {
+            let v = tl.add_track(Kind::Video);
+            tl.tracks[v].clips.push(c);
+        }
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; 2 video tracks more, 1 audio track fewer on disk, -1 clip"), "{note}");
+    println!("striarevertinfowhich: {note}");
+}
+
+/// One audio track more on disk holding A1's first clip: the audio kind named, then the clip total.
+#[test]
+fn striarevertinfowhich_audio_more() {
+    let note = striarevertinfodiff_note("revertinfowhichaudio", |tl| {
+        let c = tl.tracks[1].clips[0];
+        let a2 = tl.add_track(Kind::Audio);
+        tl.tracks[a2].clips.push(c);
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 audio track more on disk, +1 clip"), "{note}");
+    println!("striarevertinfowhich: {note}");
 }
