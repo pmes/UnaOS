@@ -8492,7 +8492,8 @@ fn striaautosavecap_declined_autosave_kept_on_first_write() {
     for t in 1..=AUTOSAVE_EDITS as i64 {
         striaautosave_split(&mut face, t);
     }
-    assert!(face.autosave_tick(), "the keep note repaints"); assert_eq!(face.last_error.take().as_deref(), Some("autosave: kept the older autosave as cut.autosave.1.edl")); // STRIAAUTOSAVEKEEPREAD (SR933): the keep is named once
+    assert!(face.autosave_tick(), "the keep note repaints");
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("autosave: kept the older autosave as cut.autosave.1.edl"))); // STRIAAUTOSAVEKEEPREAD (SR933): the keep is named once; SR10224: a success line, on the note
     assert_eq!(std::fs::read_to_string(&keep).unwrap(), old, "the declined autosave is kept");
     assert_eq!(std::fs::read_to_string(&auto).unwrap(), edl::write(&face.state.timeline, "cut").unwrap());
     std::fs::write(&keep, "unchanged").unwrap();
@@ -8508,7 +8509,8 @@ fn striaautosavecap_declined_autosave_kept_on_save() {
     let (mut face, doc, old) = striaautosavecap_foreign("save");
     striaautosave_split(&mut face, 15);
     assert!(face.verb("save"));
-    assert_eq!(face.last_error.take().as_deref(), Some("autosave: kept the older autosave as cut.autosave.1.edl"), "save refused nothing; the keep is named"); // STRIAAUTOSAVEKEEPREAD (SR933)
+    assert_eq!(face.last_error.take(), None, "save refused nothing"); // SR10224: the keep rides the save's note
+    assert_eq!(face.note.take().as_deref(), Some("save: cut.edl, 7 clips on 2 tracks, ends at 00:00:01:10; autosave: kept the older autosave as cut.autosave.1.edl"), "the save and the keep, each said once"); // STRIAAUTOSAVEKEEPREAD (SR933)
     assert!(!autosave_path(&doc).exists(), "saved: no autosave");
     assert_eq!(std::fs::read_to_string(autosave_keep_path(&doc)).unwrap(), old, "the declined autosave is kept");
 }
@@ -9273,7 +9275,7 @@ fn striaautosavekeepread_recover_1_applies_the_kept_file() {
         striaautosave_split(&mut face, t);
     }
     assert!(face.autosave_tick(), "the keep note repaints");
-    assert_eq!(face.last_error.take().as_deref(), Some("autosave: kept the older autosave as cut.autosave.1.edl"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("autosave: kept the older autosave as cut.autosave.1.edl"))); // SR10224: a success line, on the note
     assert_eq!(std::fs::read_to_string(&keep).unwrap(), old);
     let kept = edl::parse(&old, 25).unwrap();
     let depth = face.state.undo_depth();
@@ -9319,6 +9321,7 @@ fn striaautosavekeepread_keep_note_never_hides_an_error() {
     face.last_error = Some("an earlier message".into());
     assert!(face.verb("save"));
     assert_eq!(face.last_error.take().as_deref(), Some("an earlier message"), "the keep note never replaces a standing message");
+    assert!(face.note.take().is_some_and(|l| l.ends_with("; autosave: kept the older autosave as cut.autosave.1.edl")), "the keep is still said"); // SR10224
     assert_eq!(std::fs::read_to_string(autosave_keep_path(&doc)).unwrap(), old, "kept all the same");
 }
 
@@ -16356,20 +16359,28 @@ fn striaentrymore_tab_completes_verbs() {
     println!("striaentrymore: Tab completes `got` to `goto`, cycles {} `s` words", want.len());
 }
 
-/// With the entry closed Up / Down / Tab are not taken and the labelled paint is byte-identical.
+/// With the entry closed Tab is not taken and the labelled paint is byte-identical; Up / Down (and AppKit's U+F700) are
+/// SR923's clip-edge jump keys, so they jump and never recall an entry line. SR10224: the test said Up / Down were no
+/// KEYS rows, but SR923 (older than SR9118, whose row read its own base) binds them to `cut-` / `cut+`.
 #[test]
 fn striaentrymore_closed_entry_takes_nothing() {
-    for k in ["Up", "Down", "Tab"] {
-        assert!(!KEYS.iter().any(|(n, _)| *n == k), "{k} is no KEYS row");
+    assert!(!KEYS.iter().any(|(n, _)| *n == "Tab"), "Tab is no KEYS row");
+    for (k, w) in [("Up", "cut-"), ("Down", "cut+"), ("\u{f700}", "cut-")] {
+        assert!(KEYS.iter().any(|(n, a)| *n == k && *a == w), "{k} is SR923's {w}");
     }
     let mut f = nle5dkeyshelp_face(640, 480, true);
     let before = f.paint();
-    for k in ["Up", "Down", "Tab", "KP_Up"] {
+    for k in ["Tab", "KP_Up"] {
         assert!(!striagotomore_key(&mut f, k), "{k}");
     }
-    assert!(!striagotomore_text(&mut f, "\u{f700}"));
     assert_eq!((f.entry(), f.entry_caret()), (None, 0));
     assert_eq!(f.paint(), before, "nothing painted while closed");
+    assert!(striagotomore_key(&mut f, "Down"));
+    assert_eq!((f.entry(), f.state.playhead), (None, 10), "Down jumps to the next clip edge; no entry opens");
+    assert!(striagotomore_text(&mut f, "\u{f700}"));
+    assert_eq!((f.entry(), f.state.playhead), (None, 0), "AppKit's Up jumps back; nothing is typed");
+    assert!(striagotomore_key(&mut f, "Up"));
+    assert_eq!((f.entry(), f.entry_caret(), f.state.playhead), (None, 0, 0), "Up at the first edge stays; no entry recall");
 }
 // ---- STRIAEXPORTNAMES (LEDGER SR9124): the marker entry's name on the result line, the queue's order words (named tail block) ----
 
@@ -17453,6 +17464,13 @@ fn striakstackpaint_one_step_serves_note_and_badges() {
     face.state.playhead = 12;
     assert_eq!(face.stack_note().as_deref(), Some("stack: 3 layers"), "outside a paint: its own schedule");
     let l = face.layout_for(Role::Whole).with_message(true);
+    for _ in 0..16 {
+        face.paint_role(Role::Whole); // SR10224: a paint decodes at most THUMBS_PER_PAINT filmstrip tiles (SR839 / SR949), so the repaint check starts once every tile is decoded
+        if !face.thumbs_pending() {
+            break;
+        }
+    }
+    assert!(!face.thumbs_pending(), "the filmstrip tiles are all decoded");
     let px = face.paint_role(Role::Whole);
     let i = (((l.row_y(1) + 3) as usize) * l.w as usize + (l.x_of(12) + 2) as usize) * 4;
     assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], STACK_BADGE, "the badge from the paint's one step");
@@ -19832,16 +19850,18 @@ fn striatoptail_face_words_and_refusal() {
 
 // ---- STRIAENTRYUSAGE (LEDGER SR9210): a bare argument word is refused with its usage; a wide hint stays on its row (named tail block) ----
 
-/// The entry line fires a bare `mark` and gets `mark`'s usage (not "not a face word"), nothing commits; on a narrow labelled
+/// The entry line fires a bare `slip` and gets `slip`'s usage (not "not a face word"), nothing commits; on a narrow labelled
 /// face the hint of an open `size ` paints nothing outside the message row (it ends in the ellipsis at the row's edge).
+/// SR10224: the word was `mark`, but a bare `mark` lays a marker (SR835's `marker_word`, in the tree since before SR9210,
+/// whose base had no marker word), so it is no bare argument word; `slip` needs its delta.
 #[test]
 fn striaentryusage_bare_word_refused_with_usage() {
     let mut f = nle5dkeyshelp_face(640, 480, true);
     assert!(striagotomore_key(&mut f, "Ctrl+Return"));
-    assert!(striagotomore_text(&mut f, "mark"));
-    assert_eq!(f.entry_hint().as_deref(), Some(timeline_core::editor::MARK_USAGE));
+    assert!(striagotomore_text(&mut f, "slip"));
+    assert_eq!(f.entry_hint().as_deref(), Some(timeline_core::editor::SLIP_USAGE));
     assert!(striagotomore_key(&mut f, "Return"));
-    assert_eq!(f.last_error.take().as_deref(), Some("mark: usage: mark in|out|clear"));
+    assert_eq!(f.last_error.take().as_deref(), Some("slip: usage: slip <delta>"));
     assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
     let mut n = nle5dkeyshelp_face(200, 160, true);
     let closed = n.paint();
@@ -19849,7 +19869,8 @@ fn striaentryusage_bare_word_refused_with_usage() {
     assert!(striagotomore_text(&mut n, "size"));
     assert!(n.entry_hint().is_some());
     let open = n.paint();
-    let l = n.layout();
+    let l = n.layout().with_message(true); // SR10224: the painted geometry; `layout()` is the pointer geometry, which has no message row (SR747)
+    assert_eq!(l.message_h, stria::nle_face::MESSAGE_H, "the narrow labelled face has a message row");
     let row = (l.message_y as usize)..((l.message_y + l.message_h) as usize);
     let stride = l.w as usize * 4;
     for (y, (a, b)) in closed.chunks(stride).zip(open.chunks(stride)).enumerate() {
@@ -28275,7 +28296,8 @@ fn striagapshortest_verb() {
 // ---- STRIAFILLGAPPARTIAL (LEDGER SR9498): the face's `fill-gap partial` / `fill-gap <other>` (named tail block) ----
 
 /// The face refuses `fill-gap bogus` by name with nothing changed; `fill-gap partial` on synth B (room enough) is the
-/// bare word's edit through THE verb dispatch, no error and no note (the single-clip words leave none).
+/// bare word's edit through THE verb dispatch, no error; SR10224: the word changed B's length, so it leaves SR9818's length
+/// note (SR9498's "no note" described the face before SR9818).
 #[test]
 fn striafillgappartial_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
@@ -28288,7 +28310,8 @@ fn striafillgappartial_face_word() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 0));
     assert!(face.verb("fill-gap partial"));
     assert_eq!(face.last_error.take(), None);
-    assert_eq!(face.note, note0);
+    assert_eq!(note0, None);
+    assert_eq!(face.note.as_deref(), Some("duration: 15 (00:00:00:15)"), "the length note (SR9818)");
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
     println!("striafillgappartial: face fill-gap partial -> B end 25; bogus refused by name");
 }
@@ -28961,7 +28984,8 @@ fn striabinmonitor_movie_reel_feeds_what_it_holds() {
 // `Face::bin_unused` reads SR9919's `Sources::feeds`, so a plain click on an unused open sequence reel lays it on the first
 // video track (ONE commit, one undo step) instead of the word road's `no such track`. Written, not run.
 
-/// A face whose one reel SHOT is an open sequence on no track, the playhead at 3; and the timeline before the click.
+/// A face whose one reel SHOT is an open sequence on no track, the playhead asked to 3 (`seek` clamps it to the empty
+/// timeline's end, 0); and the timeline before the click.
 fn striabinmonitorunusedlay_face(name: &str) -> (Face, Timeline) {
     let (face, _, pat) = striaseqimport_face(name);
     let mut face = face.on_surfaces(0, 1).with_bin(2);
@@ -28978,16 +29002,17 @@ fn striabinmonitorunusedlay_face(name: &str) -> (Face, Timeline) {
 fn striabinmonitorunusedlay_click_lays_an_unused_sequence_reel() {
     let (mut face, tl0) = striabinmonitorunusedlay_face("binunusedlay-click");
     let depth = face.state.undo_depth();
+    assert_eq!(face.state.playhead, 0, "the fixture's seek(3) clamps to the empty timeline's end"); // SR10224: `seek` clamps to 0..=end (round eight), so the playhead is 0, not 3
     assert!(striaseqbin_click(&mut face, 0));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
-    let laid = Clip::new(SourceId(0), 0, 3, 3);
+    let laid = Clip::new(SourceId(0), 0, 3, 0);
     assert_eq!(face.state.timeline, tl0.place(0, laid, timeline_core::Mode::Insert).unwrap(), "laid on V1 at the playhead");
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
-    assert_eq!((face.state.selected(), face.state.playhead), (Some(laid), 6));
+    assert_eq!((face.state.selected(), face.state.playhead), (Some(laid), 3));
     assert!(face.dirty());
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0);
-    println!("striabinmonitorunusedlay: a click on the unused sequence reel SHOT lays 0..3 at 3 on V1, one undo step");
+    println!("striabinmonitorunusedlay: a click on the unused sequence reel SHOT lays 0..3 at 0 on V1, one undo step");
 }
 
 #[test]
@@ -30143,9 +30168,10 @@ fn striadragshownsource_face_unload_key_replays() {
 // ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
 
 /// synth_fixture with reel 1 (B) loaded, the playhead at 20: an Alt-press in the preview band begins a source drag and a
-/// move onto V1 at tick 15 rebuilds the paint's video-only view once (its still the drag's shown timeline at 20); loading
-/// reel 0 (A) mid-drag leaves the edit count and SR9282's selection / set equal, and the next paint rebuilds the view once
-/// more (nle_face.rs `drag_key` holds view's `shown_source`), its still A's drop, not B's; a repaint is a hit. Written, not run.
+/// move onto V1 at tick 15; while it lives the preview shows the loaded source's frame (STRIASOURCEGHOST SR9115: the
+/// drag's shown state carries the source and the ghost reuses that still), so no programme view is built; loading reel 0
+/// (A) mid-drag leaves the edit count equal and the next paint shows A's frame, never B's stale one; a repaint is a hit.
+/// SR10224: the test first asserted the drop's picture (SR10038, written, not run), which SR9115's design never paints.
 #[test]
 fn striadragpreviewsource_face_source_change_rebuilds_picture() {
     use stria::nle_face::{EditorState, Face, PixelOrder, Role, preview, synth_fixture};
@@ -30155,7 +30181,9 @@ fn striadragpreviewsource_face_source_change_rebuilds_picture() {
     assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
     face.state.seek(20);
     face.paint_role(Role::Whole);
-    assert_eq!(face.preview_views(), 1, "no drag: one view");
+    let source_frame = |st: &EditorState| preview(&st.source_reel().expect("a source is loaded"), &fresh, st.shown_tick()).unwrap();
+    let want_b = source_frame(&face.state);
+    assert_eq!(face.still(), want_b.as_ref(), "no drag: the loaded source shows (SR9045)");
     let l = face.layout();
     assert!(10 < l.ruler_y, "the press is in the preview band");
     face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 });
@@ -30163,23 +30191,19 @@ fn striadragpreviewsource_face_source_change_rebuilds_picture() {
     let (x, y) = l.point(0, 15);
     face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
     face.paint_role(Role::Whole);
-    assert_eq!(face.preview_views(), 2, "the moved source drag's one view");
-    let shown_b = face.dragging().and_then(|d| d.shown(&face.state)).expect("B's drop is shown");
-    let want_b = preview(&shown_b.timeline, &fresh, 20).unwrap();
-    assert_eq!(face.still(), want_b.as_ref(), "the picture is B's drop");
+    assert_eq!(face.still(), want_b.as_ref(), "the source drag shows B's frame, the ghost's still (SR9115)");
     let edits = face.state.edits();
     assert_eq!(face.state.load_source(SourceId(0), &[Kind::Video, Kind::Audio]), Ok(()));
     assert_eq!(face.state.edits(), edits, "a load is not an edit");
     assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the drag stays live");
     face.paint_role(Role::Whole);
-    assert_eq!(face.preview_views(), 3, "a source change during a source drag rebuilds the picture");
-    let shown_a = face.dragging().and_then(|d| d.shown(&face.state)).expect("A's drop is shown");
-    let want_a = preview(&shown_a.timeline, &fresh, 20).unwrap();
-    assert_ne!(want_a, want_b, "A's frame at 20 is not B's");
-    assert_eq!(face.still(), want_a.as_ref(), "the picture is A's drop");
+    let want_a = source_frame(&face.state);
+    assert_ne!(want_a, want_b, "A's frame is not B's");
+    assert_eq!(face.still(), want_a.as_ref(), "a source change mid-drag shows the new reel, never the old one");
     face.paint_role(Role::Whole);
-    assert_eq!(face.preview_views(), 3, "an unchanged source is a hit");
-    println!("striadragpreviewsource: a source change mid-drag = 1 view, the picture A's drop");
+    assert_eq!(face.still(), want_a.as_ref(), "a repaint keeps A's frame");
+    assert_eq!(face.preview_views(), 0, "the source road builds no programme view");
+    println!("striadragpreviewsource: a source change mid-drag shows the new reel's frame");
 }
 
 // ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles drawn before a press (named tail block) ----
