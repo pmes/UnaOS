@@ -336,7 +336,7 @@ struct Ring {
 // SAFETY: every field of `Slot` other than `buf` is an atomic. `buf` is only ever touched by the one
 // core that won the `HEAD` compare_exchange for that sequence number (exclusive write access, slot in
 // `WRITING`), or by the single drainer once the slot reads `READY` under `Acquire` (exclusive read
-// access — the drainer is unique because draining requires holding the UART Mutex). The state machine
+// access — the drainer is unique because `drain_into` holds the ring's `DRAINER` token, SR9859). The state machine
 // EMPTY -> WRITING -> READY -> EMPTY is what serialises those two, so no two accesses ever overlap.
 unsafe impl Sync for Ring {}
 
@@ -346,7 +346,7 @@ static RING: Ring = Ring {
 
 /// Next sequence number a writer will claim. Monotonic; the slot index is `seq % SLOTS`.
 static HEAD: AtomicU64 = AtomicU64::new(0);
-/// Next sequence number the drainer will consume. Only ever advanced by the UART-lock holder.
+/// Next sequence number the drainer will consume. Only ever advanced by the `DRAINER` token's holder (SR9859).
 static TAIL: AtomicU64 = AtomicU64::new(0);
 
 /// Every `_print` submission, since boot.
@@ -831,7 +831,7 @@ pub fn discard_staged() {
 }
 
 fn drain_into<F: FnMut(&str)>(mut emit: F, ledger: &AtomicU64, announce: bool, budget: usize) {
-    let mut guard = 0usize;
+    let Some(_drainer) = Drainer::take(budget == usize::MAX) else { return; }; let mut guard = 0usize; // SR9859 (L2-WEDGE): ONE consumer, enforced here — a second drainer rewinds `TAIL` and wedges the ring for good (file tail). The uncapped spelling waits for the holder, bounded; a capped one leaves the ring to it. ⚠ LINE-NEUTRAL fold, code before the comment.
     // SO29/DRAINCAP: what this drain has already put on the wire, in BYTES — the currency the UART
     // charges (86.8 us each at 115200 8N1). The slot guard below bounds the LOOP; this bounds the COST.
     let mut paid = 0usize;
@@ -3559,4 +3559,64 @@ fn serwit2_arm() {
 pub fn serwit2_selftest() {
     MIRROR_VERDICT_DONE.store(false, Ordering::Relaxed);
     mirror_verdict_once();
+}
+
+// SR9859 (L2-WEDGE) — TAIL-APPENDED. THE RING HAS ONE CONSUMER, AND THE RING NOW ENFORCES IT.
+//
+// ### The defect
+// `drain_into` reads `TAIL`, emits the slot, stores `EMPTY` and then `TAIL = tail + 1` — correct only while
+// exactly one core drains at a time. The stated invariant was "the drainer is unique because draining
+// requires holding the UART Mutex", and nothing enforced it: the DRAINCAP, SERWIT-1B, PWRDRAIN, S5DRAIN,
+// SINKDRAIN, SERWIRE and SERIALTX fixtures, `power_drain` and `acpi_power::reboot` all drain WITHOUT the
+// UART Mutex, while since SERIALTX (`d381b3dd9`) every x86 line goes through this ring and any core's
+// `drain_owner` drains it UNMASKED, so it can be preempted between its `TAIL` load and its `TAIL` store.
+// Two consumers then emit the same slot (the plain x86 lane's capture shows it torn: `[draincap] fill 01
+// 0123456789ABCDEF012[draincap] fill 01 …`), and the late one stores a STALE `TAIL` behind slots the other
+// already emptied. From that store on the drain stops at an `EMPTY` slot on every pass ("a writer is
+// mid-publish"), `HEAD - TAIL >= SLOTS` refuses every stage, and every line spends its
+// `BACKPRESSURE_SPINS` and is lost: the capture is `[serial] dropped 1 lines … depth 64` and nothing else,
+// for as long as QEMU runs. Not a deadlock and not a livelock of any lock: a consumer stopped for good by
+// a rewound cursor, and producers that correctly give up on it.
+//
+// ### The fix
+// One token, taken by `drain_into` before it touches `TAIL` and released when it is done, so the
+// single-consumer property holds whoever calls it. A capped drain (`drain_capped`, `drain_fifo`, the
+// SERWIRE odometer) that finds the token held returns at once: the holder is draining, nothing is lost,
+// and the remainder rides the next print — the same outcome as losing `SERIAL1.try_lock`. The uncapped
+// spelling (`drain`, `discard_staged`: the panic hatch, the power verbs, the fixtures' own drains) owes its
+// reader every staged byte, so it waits for the holder, bounded by `BACKPRESSURE_SPINS` — this file's one
+// bounded-wait magnitude — and then gives up rather than hang the verb. In panic mode the token is
+// bypassed: the panic hatch is sole owner of a dying machine by the module's own contract, and the token
+// may be held by the very core that died.
+static DRAINER: AtomicBool = AtomicBool::new(false);
+
+/// The ring's consumer token (SR9859). `.0` is whether this value took it (false only in panic mode).
+struct Drainer(bool);
+
+impl Drainer {
+    /// Take the token; `wait` = the uncapped spelling, which waits for the holder, bounded.
+    fn take(wait: bool) -> Option<Drainer> {
+        if in_panic_mode() {
+            return Some(Drainer(false));
+        }
+        let mut spins = 0u32;
+        loop {
+            if DRAINER.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+                return Some(Drainer(true));
+            }
+            if !wait || spins >= BACKPRESSURE_SPINS {
+                return None;
+            }
+            spins += 1;
+            core::hint::spin_loop();
+        }
+    }
+}
+
+impl Drop for Drainer {
+    fn drop(&mut self) {
+        if self.0 {
+            DRAINER.store(false, Ordering::Release);
+        }
+    }
 }
