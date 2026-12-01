@@ -34435,14 +34435,14 @@ fn striaundohistmovetrack_drag_names_its_row() {
 fn striaundostatusjump_landing_carries_depths() {
     let (mut face, split, top) = striaundojump_face();
     assert!(face.verb("undo 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("undo 2: back to before \"delete\" (1 back, 2 forward)"));
+    assert_eq!(face.note.take().as_deref(), Some("undo 2: back to before \"delete\" (1 back, 2 forward)")); // SR10044's fold line: the landing with SR9934's depths rides the note
     assert_eq!(face.state.timeline, split);
     assert!(face.verb("redo 2"));
-    let line = face.last_error.take().expect("the landing line");
+    let line = face.note.take().expect("the landing line"); // SR10044's fold line: the landing with SR9934's depths rides the note
     assert!(line.starts_with("redo 2: forward to after ") && line.ends_with(" (3 back, 0 forward)"), "{line}");
     assert_eq!(face.state.timeline, top);
     assert!(face.verb("undo 1"));
-    let line = face.last_error.take().expect("the landing line");
+    let line = face.note.take().expect("the landing line"); // SR10044's fold line: the landing with SR9934's depths rides the note
     assert!(line.starts_with("undo 1: back to before ") && line.ends_with(" (2 back, 1 forward)"), "{line}");
     println!("striaundostatusjump: undo 1 -> {line}");
 }
