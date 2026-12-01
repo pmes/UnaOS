@@ -22338,6 +22338,833 @@ hello!</pre>
         }
         assert_eq!(got.join(","), "a:0/false,b:0/false,c:0/false");
     }
+
+    // ---- AETHERAUDITJSPATTERNS (LEDGER SR1256): everyday JS patterns probed against Chromium's answers (named tail block) ----
+
+    /// AETHERAUDITJSPATTERNS (SR1256): a detached 127.0.0.1:0 server with fixed routes (`/data.json` `{"n":7}`, `/mod.js` an
+    /// ES module exporting `v` and `u = import.meta.url`, `/text`, `/slow` held 3 s on its own detached thread, anything else
+    /// 404). Header reads end at the blank line or EOF; no test joins a connection thread.
+    fn audit_js_server() -> u16 {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    if path == "/slow" {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                    }
+                    let (status, ty, body) = match path.as_str() {
+                        "/data.json" => ("200 OK", "application/json", "{\"n\":7}"),
+                        "/mod.js" => ("200 OK", "text/javascript", "export const v = 42; export const u = import.meta.url;"),
+                        "/text" | "/slow" => ("200 OK", "text/plain", "hello"),
+                        _ => ("404 Not Found", "text/plain", ""),
+                    };
+                    let _ = c.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {ty}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERAUDITJSPATTERNS (SR1256): a 127.0.0.1 port nothing listens on (bound, then dropped).
+    fn audit_js_dead_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    /// AETHERAUDITJSPATTERNS (SR1256): a page at the audit server's origin (SR1235's `fontface_net_engine`), `setup` run
+    /// in a try (a throw logs `throw:<error>`), `PORT` / `DEAD` in it replaced by the server's and a dead port.
+    fn audit_js_net(body: &str, setup: &str) -> crate::AetherEngine {
+        let port = audit_js_server();
+        let mut e = fontface_net_engine(port, body);
+        let src = setup.replace("PORT", &port.to_string()).replace("DEAD", &audit_js_dead_port().to_string());
+        js_page_eval(&mut e, &format!("try {{ {src} }} catch (x) {{ L('throw:' + x) }}; ''"));
+        e
+    }
+
+    /// AETHERAUDITJSPATTERNS (SR1256): `live_loop_engine` with `setup` run in a try (a throw logs `throw:<error>`).
+    fn audit_js_page(head: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        live_loop_engine(head, body, &format!("try {{ {setup} }} catch (x) {{ L('throw:' + x) }}"))
+    }
+
+    /// AETHERAUDITJSPATTERNS (SR1256): `expr` evaluated in an IIFE's try (a throw answers `throw:<error>`).
+    fn audit_js_probe(e: &mut crate::AetherEngine, expr: &str) -> String {
+        js_page_eval(e, &format!("(function () {{ try {{ return String({expr}); }} catch (x) {{ return 'throw:' + x; }} }})()"))
+    }
+
+    /// (1) fetch of a same-origin JSON resource: `res.ok`, `res.status`, `await res.json()`.
+    #[test]
+    fn audit_js_fetch_json() {
+        let mut e = audit_js_net("", "fetch('/data.json').then(function (r) { return r.json().then(function (j) { L('json:' + r.ok + ':' + r.status + ':' + j.n); }); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "json:true:200:7", 250), "json:true:200:7");
+    }
+
+    /// (1) fetch of a 404 resolves (not rejects) with `ok` false.
+    #[test]
+    fn audit_js_fetch_404_not_ok() {
+        let mut e = audit_js_net("", "fetch('/missing').then(function (r) { L('404:' + r.ok + ':' + r.status); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "404:false:404", 250), "404:false:404");
+    }
+
+    /// (1) `AbortController.abort()` rejects an in-flight fetch with `AbortError` (the test returns at the rejection; the
+    /// server's 3 s answer thread is detached).
+    #[test]
+    fn audit_js_fetch_abort_controller() {
+        let mut e = audit_js_net("", "var c = new AbortController(); fetch('/slow', { signal: c.signal }).then(function () { L('abort:resolved'); }, function (x) { L('abort:' + x.name); }); c.abort()");
+        assert_eq!(live_loop_frames(&mut e, "abort:AbortError", 100), "abort:AbortError");
+    }
+
+    /// (2) XHR with `responseType = 'json'`: `onload` with status 200, the parsed `response`, readyState 4.
+    #[test]
+    fn audit_js_xhr_json_onload() {
+        let mut e = audit_js_net("", "var x = new XMLHttpRequest(); x.open('GET', '/data.json'); x.responseType = 'json'; x.onload = function () { L('xhr:' + x.status + ':' + (x.response && x.response.n) + ':' + x.readyState); }; x.onerror = function () { L('xhr:error'); }; x.send()");
+        assert_eq!(live_loop_frames(&mut e, "xhr:200:7:4", 250), "xhr:200:7:4");
+    }
+
+    /// (2) XHR to a refused loopback port fires `onerror` with status 0 (never `onload`).
+    #[test]
+    fn audit_js_xhr_onerror_refused() {
+        let mut e = audit_js_net("", "var y = new XMLHttpRequest(); y.open('GET', 'http://127.0.0.1:DEAD/'); y.onerror = function () { L('err:' + y.status); }; y.onload = function () { L('load:' + y.status); }; y.send()");
+        assert_eq!(live_loop_frames(&mut e, "err:0", 250), "err:0");
+    }
+
+    /// (3) localStorage / sessionStorage set, get, remove; no `storage` event in the writing document.
+    #[test]
+    fn audit_js_web_storage() {
+        let mut e = audit_js_page("", "", "addEventListener('storage', function () { L('storage'); }); localStorage.setItem('auditjs_k', 'v'); sessionStorage.setItem('auditjs_s', 'w'); L('ls:' + localStorage.getItem('auditjs_k') + ':' + sessionStorage.getItem('auditjs_k') + ':' + sessionStorage.getItem('auditjs_s')); localStorage.removeItem('auditjs_k'); L('rm:' + localStorage.getItem('auditjs_k')); setTimeout(function () { L('end'); }, 20)");
+        assert_eq!(live_loop_frames(&mut e, "ls:v:null:w,rm:null,end", 100), "ls:v:null:w,rm:null,end");
+    }
+
+    /// (4) pushState / replaceState update `location.hash`, `history.length`, `history.state`; `history.back()` fires
+    /// `popstate` asynchronously with the earlier entry's state.
+    #[test]
+    fn audit_js_history_push_replace_popstate() {
+        let mut e = audit_js_page("", "", "addEventListener('popstate', function (e) { L('pop:' + JSON.stringify(e.state) + ':' + location.hash); }); var n = history.length; history.pushState({ a: 1 }, '', '#/p1'); L('push:' + location.hash + ':' + (history.length - n)); history.pushState({ a: 2 }, '', '#/p2'); history.replaceState({ a: 3 }, '', '#/p3'); L('repl:' + location.hash + ':' + history.state.a); history.back(); L('sync')");
+        let want = "push:#/p1:1,repl:#/p3:3,sync,pop:{\"a\":1}:#/p1";
+        assert_eq!(live_loop_frames(&mut e, want, 100), want);
+    }
+
+    /// (4) `location.hash = 'x'` updates the hash synchronously and fires `hashchange` later.
+    #[test]
+    fn audit_js_location_hash_hashchange() {
+        let mut e = audit_js_page("", "", "addEventListener('hashchange', function (e) { L('hc:' + location.hash + ':' + e.newURL.slice(-2)); }); location.hash = 'x'; L('sync:' + location.hash)");
+        assert_eq!(live_loop_frames(&mut e, "sync:#x,hc:#x:#x", 100), "sync:#x,hc:#x:#x");
+    }
+
+    /// (5) IntersectionObserver: a `rootMargin` that reaches the target reports it intersecting; a plain observer with a
+    /// threshold array reports it not intersecting, then intersecting after the page scrolls it into view.
+    #[test]
+    fn audit_js_intersection_observer_scroll() {
+        let body = "<div style=\"height:1000px\"></div><div id=\"t\" style=\"height:20px\">t</div><div style=\"height:1000px\"></div>";
+        let mut e = audit_js_page("", body, "var t = document.getElementById('t'); new IntersectionObserver(function (es) { es.forEach(function (x) { L('rm:' + x.isIntersecting); }); }, { rootMargin: '0px 0px 800px 0px' }).observe(t); var seen = 0; new IntersectionObserver(function (es) { es.forEach(function (x) { L('io:' + x.isIntersecting); }); if (seen++ == 0) { scrollTo(0, 900); } }, { threshold: [0, 1] }).observe(t)");
+        assert_eq!(live_loop_frames(&mut e, "rm:true,io:false,io:true", 120), "rm:true,io:false,io:true");
+    }
+
+    /// (6) ResizeObserver: the initial observation, then one for the new size.
+    #[test]
+    fn audit_js_resize_observer() {
+        let mut e = audit_js_page("", "<div id=\"b\" style=\"width:100px;height:10px\"></div>", "var b = document.getElementById('b'), k = 0; new ResizeObserver(function (es) { L('ro:' + Math.round(es[0].contentRect.width)); if (k++ == 0) { b.style.width = '150px'; } }).observe(b)");
+        assert_eq!(live_loop_frames(&mut e, "ro:100,ro:150", 100), "ro:100,ro:150");
+    }
+
+    /// (7) MutationObserver with `subtree`: childList, attributes and characterData records in one batch, in order.
+    #[test]
+    fn audit_js_mutation_observer_subtree() {
+        let mut e = audit_js_page("", "<div id=\"p\"><span id=\"g\">x</span></div>", "var p = document.getElementById('p'), g = document.getElementById('g'); new MutationObserver(function (rs) { L('mo:' + rs.map(function (r) { return r.type; }).join('|')); }).observe(p, { childList: true, attributes: true, characterData: true, subtree: true }); p.appendChild(document.createElement('i')); g.setAttribute('k', 'v'); g.firstChild.data = 'y'");
+        let want = "mo:childList|attributes|characterData";
+        assert_eq!(live_loop_frames(&mut e, want, 50), want);
+    }
+
+    /// (8) a rAF loop runs one step per frame to its end; a cancelled rAF never fires.
+    #[test]
+    fn audit_js_raf_loop_cancel() {
+        let mut e = audit_js_page("", "", "var n = 0; function f() { n++; if (n < 3) { requestAnimationFrame(f); } else { L('raf:' + n); } } requestAnimationFrame(f); var id = requestAnimationFrame(function () { L('cancelled-fired'); }); cancelAnimationFrame(id); setTimeout(function () { L('t'); }, 100)");
+        assert_eq!(live_loop_frames(&mut e, "raf:3,t", 120), "raf:3,t");
+    }
+
+    /// (8) requestIdleCallback hands a deadline whose `timeRemaining()` is a number.
+    #[test]
+    fn audit_js_request_idle_callback() {
+        let mut e = audit_js_page("", "", "requestIdleCallback(function (d) { L('idle:' + typeof d.timeRemaining() + ':' + d.didTimeout); })");
+        assert_eq!(live_loop_frames(&mut e, "idle:number:false", 60), "idle:number:false");
+    }
+
+    /// (9) sync, then microtasks in queue order (promise, queueMicrotask), then a 0 ms timer, then an interval twice and
+    /// cleared (no third tick).
+    #[test]
+    fn audit_js_task_microtask_order() {
+        let mut e = audit_js_page("", "", "setTimeout(function () { L('t0'); }, 0); var i = 0, iv = setInterval(function () { i++; L('iv' + i); if (i == 2) { clearInterval(iv); } }, 5); Promise.resolve().then(function () { L('pr'); }); queueMicrotask(function () { L('qm'); }); L('sync')");
+        let want = "sync,pr,qm,t0,iv1,iv2";
+        assert_eq!(live_loop_frames(&mut e, want, 100), want);
+        assert_eq!(live_loop_frames(&mut e, "never", 10), want, "the cleared interval stays cleared");
+    }
+
+    /// (10) event delegation: capture on document, the target's listener, then a delegated bubble listener using
+    /// `closest()` and `matches()` (eventPhase 3).
+    #[test]
+    fn audit_js_event_delegation_closest_matches() {
+        let mut e = audit_js_page("", "<ul id=\"list\"><li class=\"item\" id=\"i1\"><span id=\"s1\">click me</span></li></ul>", "document.addEventListener('click', function () { L('cap'); }, true); document.getElementById('s1').addEventListener('click', function () { L('tgt'); }); document.getElementById('list').addEventListener('click', function (e) { L('bub:' + e.target.closest('.item').id + ':' + e.target.matches('li span') + ':' + e.eventPhase); })");
+        click_id(&mut e, "s1");
+        assert_eq!(live_loop_frames(&mut e, "cap,tgt,bub:i1:true:3", 20), "cap,tgt,bub:i1:true:3");
+    }
+
+    /// (10) a link click whose listener calls preventDefault + stopPropagation: no navigation (hash unchanged), the
+    /// document listener stays silent, `defaultPrevented` true.
+    #[test]
+    fn audit_js_link_click_prevent_default() {
+        let mut e = audit_js_page("", "<a id=\"a\" href=\"#nav\">go</a>", "document.addEventListener('click', function () { L('doc'); }); addEventListener('hashchange', function () { L('hc'); }); document.getElementById('a').addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); L('a:' + e.defaultPrevented); })");
+        click_id(&mut e, "a");
+        live_loop_frames(&mut e, "never", 20);
+        js_page_eval(&mut e, "L('hash:' + location.hash); ''");
+        assert_eq!(live_loop_log(&e), "a:true,hash:");
+    }
+
+    /// (10) `{ once: true }` fires once over two dispatches; a `{ passive: true }` listener cannot preventDefault.
+    #[test]
+    fn audit_js_listener_once_passive() {
+        let mut e = audit_js_page("", "", "var d = document.body, n = 0; d.addEventListener('x', function () { n++; }, { once: true }); d.dispatchEvent(new Event('x')); d.dispatchEvent(new Event('x')); d.addEventListener('y', function (e) { e.preventDefault(); }, { passive: true }); var ev = new Event('y', { cancelable: true }); d.dispatchEvent(ev); L('once:' + n); L('passive:' + ev.defaultPrevented)");
+        assert_eq!(live_loop_frames(&mut e, "once:1,passive:false", 5), "once:1,passive:false");
+    }
+
+    /// (10) a composed, bubbling CustomEvent dispatched inside an open shadow root reaches document, retargeted to the
+    /// host, with its `detail`.
+    #[test]
+    fn audit_js_custom_event_detail_composed() {
+        let mut e = audit_js_page("", "<div id=\"host\"></div>", "var h = document.getElementById('host'), r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<b id=\"in\">x</b>'; document.addEventListener('ping', function (e) { L('ce:' + e.detail.k + ':' + e.composed + ':' + (e.target === h)); }); r.querySelector('#in').dispatchEvent(new CustomEvent('ping', { detail: { k: 1 }, bubbles: true, composed: true }))");
+        assert_eq!(live_loop_frames(&mut e, "ce:1:true:true", 5), "ce:1:true:true");
+    }
+
+    /// (11) classList toggle return values and replace.
+    #[test]
+    fn audit_js_classlist_toggle_replace() {
+        let mut e = audit_js_page("", "<div id=\"d\" class=\"a\"></div>", "var d = document.getElementById('d'); var t1 = d.classList.toggle('x'), t2 = d.classList.toggle('x'); var rp = d.classList.replace('a', 'b'); L('cl:' + t1 + ':' + t2 + ':' + rp + ':' + d.className + ':' + d.classList.contains('b'))");
+        assert_eq!(live_loop_frames(&mut e, "cl:true:false:true:b:true", 5), "cl:true:false:true:b:true");
+    }
+
+    /// (11) dataset camelCase maps both ways onto `data-*` attributes.
+    #[test]
+    fn audit_js_dataset_round_trip() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'); d.dataset.fooBar = 'x'; d.setAttribute('data-k-two', 'y'); L('ds:' + d.getAttribute('data-foo-bar') + ':' + d.dataset.kTwo)");
+        assert_eq!(live_loop_frames(&mut e, "ds:x:y", 5), "ds:x:y");
+    }
+
+    /// (11) a custom property set with `style.setProperty` reads back from the inline style and from getComputedStyle.
+    #[test]
+    fn audit_js_custom_property_set_get() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'); d.style.setProperty('--gap', '4px'); L('cp:' + d.style.getPropertyValue('--gap') + ':' + getComputedStyle(d).getPropertyValue('--gap').trim())");
+        assert_eq!(live_loop_frames(&mut e, "cp:4px:4px", 5), "cp:4px:4px");
+    }
+
+    /// (12) getBoundingClientRect, offsetParent and offsetLeft/Top of an absolute child in a relative parent.
+    #[test]
+    fn audit_js_bounding_rect_offset_parent() {
+        let body = "<div id=\"p\" style=\"position:relative;left:30px;top:40px;width:200px;height:100px\"><div id=\"c\" style=\"position:absolute;left:10px;top:20px;width:50px;height:10px\"></div></div>";
+        let mut e = audit_js_page("", body, "var c = document.getElementById('c'), r = c.getBoundingClientRect(); L('rect:' + r.left + ':' + r.top + ':' + r.width); L('op:' + c.offsetParent.id + ':' + c.offsetLeft + ':' + c.offsetTop)");
+        assert_eq!(live_loop_frames(&mut e, "rect:40:60:50,op:p:10:20", 5), "rect:40:60:50,op:p:10:20");
+    }
+
+    /// (12) `scrollIntoView({ block: 'center' })` centres a 100px target at 1500px in a 300px viewport: scrollY reads 1400
+    /// synchronously.
+    #[test]
+    fn audit_js_scroll_into_view_center() {
+        let body = "<div style=\"height:1500px\"></div><div id=\"t\" style=\"height:100px\">t</div><div style=\"height:1500px\"></div>";
+        let mut e = audit_js_page("", body, "document.getElementById('t').scrollIntoView({ block: 'center' }); L('siv:' + Math.round(scrollY))");
+        assert_eq!(live_loop_frames(&mut e, "siv:1400", 5), "siv:1400");
+    }
+
+    /// (12) `window.scrollTo(0, 200)` reads back synchronously from `window.scrollY`.
+    #[test]
+    fn audit_js_window_scroll_to_sync() {
+        let mut e = audit_js_page("", "<div style=\"height:2000px\"></div>", "scrollTo(0, 200); L('st:' + Math.round(scrollY))");
+        assert_eq!(live_loop_frames(&mut e, "st:200", 5), "st:200");
+    }
+
+    /// (12) KNOWN DEFECT: `element.scrollTo(0, 50)` on an overflow:auto box, `scrollTop` read at once. Chromium: `el:50`.
+    /// Today: `el:0` (it reads 50 only after a frame). Cause: `scroll_to` / `scroll_pos_set` (handlers/aether/src/js/cssom.rs:1435-1440)
+    /// queue `layout::request_element_scroll` and `scroll_pos_get` reads the last frame's offset; the page root reads
+    /// back at once since SR1177, an element box does not. Owed AETHER-ELEMENT-SCROLL-SYNC.
+    #[test]
+    fn audit_js_element_scroll_to_known_defect() {
+        let mut e = audit_js_page("", "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div style=\"height:400px\"></div></div>", "var s = document.getElementById('sc'); s.scrollTo(0, 50); L('el:' + s.scrollTop)");
+        assert_eq!(live_loop_frames(&mut e, "el:0", 5), "el:0");
+    }
+
+    /// (13) `new FormData(form)`: text, hidden, a checked checkbox (the unchecked one omitted), the selected option.
+    #[test]
+    fn audit_js_form_data_entries() {
+        let body = "<form id=\"f\"><input name=\"a\" value=\"1\"><input type=\"hidden\" name=\"h\" value=\"2\"><input type=\"checkbox\" name=\"c\" checked><input type=\"checkbox\" name=\"u\"><select name=\"s\"><option>x</option><option selected>y</option></select></form>";
+        let mut e = audit_js_page("", body, "L('fd:' + Array.from(new FormData(document.getElementById('f'))).map(function (p) { return p[0] + '=' + p[1]; }).join('&'))");
+        assert_eq!(live_loop_frames(&mut e, "fd:a=1&h=2&c=on&s=y", 5), "fd:a=1&h=2&c=on&s=y");
+    }
+
+    /// (13) `form.requestSubmit()` fires a cancelable `submit` whose `submitter` is null.
+    #[test]
+    fn audit_js_form_request_submit() {
+        let mut e = audit_js_page("", "<form id=\"f\"><input name=\"a\" value=\"1\"></form>", "var f = document.getElementById('f'); f.addEventListener('submit', function (e) { e.preventDefault(); L('submit:' + e.submitter + ':' + e.cancelable); }); f.requestSubmit()");
+        assert_eq!(live_loop_frames(&mut e, "submit:null:true", 20), "submit:null:true");
+    }
+
+    /// (13) KNOWN DEFECT: constraint validation. Chromium: `inv,cv:false:true:true,pm:true,ok:true:true:true`. Today:
+    /// `inv,cv:false:true:false,pm:true,ok:true:true:false`: checkValidity, the `invalid` event and `validity` are right,
+    /// but `:invalid` / `:valid` never match. Cause: css_core's `html_state` (unaos/libs/web/css_core/src/matching.rs:131)
+    /// has no validity state and answers `_ => false`; dom/select.rs:288 hands every state but hover / focus / top layer
+    /// to it. Owed AETHER-CSS-VALIDITY-PSEUDO.
+    #[test]
+    fn audit_js_constraint_validation_known_defect() {
+        let mut e = audit_js_page("", "<input id=\"r\" required><input id=\"p\" pattern=\"[0-9]+\" value=\"ab\">", "var r = document.getElementById('r'), p = document.getElementById('p'); r.addEventListener('invalid', function () { L('inv'); }); var ok = r.checkValidity(); L('cv:' + ok + ':' + r.validity.valueMissing + ':' + r.matches(':invalid')); L('pm:' + p.validity.patternMismatch); r.value = 'x'; p.value = '12'; L('ok:' + r.checkValidity() + ':' + p.checkValidity() + ':' + r.matches(':valid'))");
+        let want = "inv,cv:false:true:false,pm:true,ok:true:true:false";
+        assert_eq!(live_loop_frames(&mut e, want, 5), want);
+    }
+
+    /// (13) KNOWN DEFECT: typing into a text input fires `input` per character; committing (focus moves away) fires one
+    /// `change`. Chromium: `input:a,input:ab,change:ab`. Today: `input:a,input:ab`: a text control never fires `change`.
+    /// Cause: the only `change` dispatch is checkbox / radio activation (handlers/aether/src/js/events.rs:929); neither
+    /// `after_edit` (lib.rs:1203) nor the blur in `set_focus` (lib.rs:1132) commits one. Owed AETHER-TEXT-CHANGE-ON-COMMIT.
+    #[test]
+    fn audit_js_input_change_typing_order_known_defect() {
+        let mut e = audit_js_page("", "<input id=\"i\"><button id=\"o\">o</button>", "var i = document.getElementById('i'); i.addEventListener('input', function () { L('input:' + i.value); }); i.addEventListener('change', function () { L('change:' + i.value); })");
+        click_id(&mut e, "i");
+        e.handle_event(crate::api::events::Event::Text("a".into()));
+        e.handle_event(crate::api::events::Event::Text("b".into()));
+        click_id(&mut e, "o");
+        assert_eq!(live_loop_frames(&mut e, "input:a,input:ab", 20), "input:a,input:ab");
+        assert_eq!(live_loop_frames(&mut e, "never", 10), "input:a,input:ab", "no change ever follows");
+    }
+
+    /// (14) a checkbox click fires click, input, change in that order and checks it.
+    #[test]
+    fn audit_js_checkbox_click_event_order() {
+        let mut e = audit_js_page("", "<input type=\"checkbox\" id=\"cb\">", "var cb = document.getElementById('cb'); ['click', 'input', 'change'].forEach(function (t) { cb.addEventListener(t, function () { L(t); }); })");
+        click_id(&mut e, "cb");
+        live_loop_frames(&mut e, "never", 5);
+        js_page_eval(&mut e, "L('cb:' + document.getElementById('cb').checked); ''");
+        assert_eq!(live_loop_log(&e), "click,input,change,cb:true");
+    }
+
+    /// (14) clicking the second radio of a group unchecks the first.
+    #[test]
+    fn audit_js_radio_group_exclusive() {
+        let mut e = audit_js_page("", "<input type=\"radio\" name=\"g\" id=\"r1\" checked><input type=\"radio\" name=\"g\" id=\"r2\">", "");
+        click_id(&mut e, "r2");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('r1').checked + ':' + document.getElementById('r2').checked"), "false:true");
+    }
+
+    /// (14) clicking a `<label for>` toggles its checkbox.
+    #[test]
+    fn audit_js_label_for_activation() {
+        let mut e = audit_js_page("", "<input type=\"checkbox\" id=\"cb2\"><label for=\"cb2\" id=\"lb\">label text</label>", "");
+        click_id(&mut e, "lb");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('cb2').checked"), "true");
+    }
+
+    /// (15) `select.value = 'b'` sets selectedIndex without a change event; `add(new Option())` grows options;
+    /// selectedIndex writes read back through `value`.
+    #[test]
+    fn audit_js_select_value_option_added() {
+        let mut e = audit_js_page("", "<select id=\"s\"><option value=\"a\">A</option><option value=\"b\">B</option></select>", "var s = document.getElementById('s'); s.addEventListener('change', function () { L('change'); }); s.value = 'b'; L('sel:' + s.selectedIndex); s.add(new Option('C', 'c')); L('len:' + s.options.length); s.selectedIndex = 2; L('val:' + s.value); setTimeout(function () { L('end'); }, 10)");
+        assert_eq!(live_loop_frames(&mut e, "sel:1,len:3,val:c,end", 60), "sel:1,len:3,val:c,end");
+    }
+
+    /// (16) `details.open = true` fires `toggle` asynchronously; a summary click closes it and fires `toggle` again.
+    #[test]
+    fn audit_js_details_toggle() {
+        let mut e = audit_js_page("", "<details id=\"d\"><summary id=\"su\">Summary</summary><p>body</p></details>", "var d = document.getElementById('d'); d.addEventListener('toggle', function () { L('toggle:' + d.open); }); d.open = true; L('open:' + d.open)");
+        assert_eq!(live_loop_frames(&mut e, "open:true,toggle:true", 30), "open:true,toggle:true");
+        click_id(&mut e, "su");
+        assert_eq!(live_loop_frames(&mut e, "open:true,toggle:true,toggle:false", 30), "open:true,toggle:true,toggle:false");
+    }
+
+    /// (16) `showModal()` opens a `:modal` dialog; `close('ok')` sets returnValue and fires `close`.
+    #[test]
+    fn audit_js_dialog_show_modal_close() {
+        let mut e = audit_js_page("", "<dialog id=\"d\"><p>hi</p></dialog>", "var d = document.getElementById('d'); d.addEventListener('close', function () { L('close:' + d.returnValue); }); d.showModal(); L('modal:' + d.open + ':' + d.matches(':modal')); d.close('ok')");
+        assert_eq!(live_loop_frames(&mut e, "modal:true:true,close:ok", 30), "modal:true:true,close:ok");
+    }
+
+    /// (16) Escape on a modal dialog fires `cancel` then `close` and closes it.
+    #[test]
+    fn audit_js_dialog_escape_closes() {
+        let mut e = audit_js_page("", "<dialog id=\"d\"><p>hi</p></dialog>", "var d = document.getElementById('d'); d.addEventListener('cancel', function () { L('cancel'); }); d.addEventListener('close', function () { L('close:' + d.open); }); d.showModal()");
+        e.tick();
+        e.render_frame();
+        key(&mut e, "Escape");
+        assert_eq!(live_loop_frames(&mut e, "cancel,close:false", 30), "cancel,close:false");
+    }
+
+    /// (16) `showPopover()` / `hidePopover()`: `:popover-open` and `toggle` events with newState.
+    #[test]
+    fn audit_js_popover_show_hide() {
+        let mut e = audit_js_page("", "<div id=\"p\" popover>pop</div>", "var p = document.getElementById('p'); p.addEventListener('toggle', function (e) { L('toggle:' + e.newState); }); p.showPopover(); L('pop:' + p.matches(':popover-open'))");
+        assert_eq!(live_loop_frames(&mut e, "pop:true,toggle:open", 30), "pop:true,toggle:open");
+        js_page_eval(&mut e, "try { var p = document.getElementById('p'); p.hidePopover(); L('hide:' + p.matches(':popover-open')); } catch (x) { L('throw:' + x) }; ''");
+        let want = "pop:true,toggle:open,hide:false,toggle:closed";
+        assert_eq!(live_loop_frames(&mut e, want, 30), want);
+    }
+
+    /// (17) KNOWN DEFECT: typing into a clicked contenteditable. Chromium: `ce:insertText:x`. Today: nothing (no text, no
+    /// `input`). Cause: `editing_node` (handlers/aether/src/lib.rs:1123) keeps only `forms::is_text_editable` controls,
+    /// so `insert_text` (the `Event::Text` arm, lib.rs:904) has no target in an editing host. Owed
+    /// AETHER-CONTENTEDITABLE-TYPING.
+    #[test]
+    fn audit_js_contenteditable_typing_known_defect() {
+        let mut e = audit_js_page("", "<div id=\"ce\" contenteditable style=\"width:200px;height:40px\"></div>", "var ce = document.getElementById('ce'); ce.addEventListener('input', function (e) { L('ce:' + e.inputType + ':' + ce.textContent); })");
+        click_id(&mut e, "ce");
+        e.handle_event(crate::api::events::Event::Text("x".into()));
+        assert_eq!(live_loop_frames(&mut e, "never", 20), "");
+    }
+
+    /// (17) KNOWN DEFECT: `document.execCommand('insertText')` into a focused contenteditable. Chromium: `ex:true:ayz`.
+    /// Today: ABSENT (`typeof document.execCommand` is "undefined"; the call throws TypeError). Cause: no
+    /// `execCommand` anywhere in handlers/aether/src (grep). Owed AETHER-EXECCOMMAND.
+    #[test]
+    fn audit_js_exec_command_insert_text_known_defect() {
+        let mut e = audit_js_page("", "<div id=\"ce\" contenteditable style=\"width:200px;height:40px\">a</div>", "var ce = document.getElementById('ce'); ce.focus(); var r = document.createRange(); r.selectNodeContents(ce); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); L('ex:' + document.execCommand('insertText', false, 'yz') + ':' + ce.textContent)");
+        assert_eq!(live_loop_frames(&mut e, "throw:TypeError: undefined is not a function", 5), "throw:TypeError: undefined is not a function");
+        assert_eq!(audit_js_probe(&mut e, "typeof document.execCommand"), "undefined");
+    }
+
+    /// (18) `navigator.clipboard.writeText` exists and its promise settles (resolve or reject) without hanging.
+    #[test]
+    fn audit_js_clipboard_write_text() {
+        let mut e = audit_js_page("", "", "L('t:' + typeof (navigator.clipboard && navigator.clipboard.writeText)); navigator.clipboard.writeText('t').then(function () { L('clip:settled'); }, function () { L('clip:settled'); })");
+        assert_eq!(live_loop_frames(&mut e, "t:function,clip:settled", 30), "t:function,clip:settled");
+    }
+
+    /// (18) `focus()` / `blur` order (focus, focusin; blur, focusout) and `document.activeElement`.
+    #[test]
+    fn audit_js_focus_blur_events() {
+        let mut e = audit_js_page("", "<input id=\"a\"><input id=\"b\">", "var a = document.getElementById('a'); ['focus', 'focusin', 'blur', 'focusout'].forEach(function (t) { a.addEventListener(t, function () { L(t); }); }); a.focus(); L('f:' + document.activeElement.id); document.getElementById('b').focus(); L('act:' + document.activeElement.id)");
+        let want = "focus,focusin,f:a,blur,focusout,act:b";
+        assert_eq!(live_loop_frames(&mut e, want, 5), want);
+    }
+
+    /// (18) KNOWN DEFECT: Tab follows positive tabindex order: from a script-focused tabindex=1 the next stop is
+    /// tabindex=2, before tabindex 0. Chromium: `b`. Today: `c` (even after frames): Tab starts from `engine.focused_node`
+    /// (`focus::position`, handlers/aether/src/a11y/focus.rs:219), which a script `focus()` never sets (only `set_focus`
+    /// lib.rs:1145 and `focus::focus` focus.rs:242 write it), so Tab begins at the document and lands on the first stop.
+    /// Owed AETHER-SCRIPT-FOCUS-ENGINE-SYNC.
+    #[test]
+    fn audit_js_tabindex_order_known_defect() {
+        let mut e = audit_js_page("", "<input id=\"a\"><input id=\"b\" tabindex=\"2\"><input id=\"c\" tabindex=\"1\">", "document.getElementById('c').focus()");
+        live_loop_frames(&mut e, "never", 2);
+        key(&mut e, "Tab");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "c");
+    }
+
+    /// (19) template content cloning, DocumentFragment emptying on insert, insertAdjacentHTML, the outerHTML setter.
+    #[test]
+    fn audit_js_template_fragment_adjacent_outer() {
+        let body = "<template id=\"t\"><b>1</b><i>2</i></template><div id=\"d\"></div><p id=\"o\">old</p>";
+        let mut e = audit_js_page("", body, "var d = document.getElementById('d'); d.appendChild(document.getElementById('t').content.cloneNode(true)); L('tpl:' + d.children.length); var f = document.createDocumentFragment(); f.appendChild(document.createElement('u')); d.appendChild(f); L('frag:' + f.childNodes.length + ':' + d.children.length); d.insertAdjacentHTML('beforeend', '<s>x</s>'); L('iah:' + d.lastElementChild.tagName); document.getElementById('o').outerHTML = '<em id=\"n\">new</em>'; L('oh:' + document.getElementById('n').tagName + ':' + !!document.getElementById('o'))");
+        let want = "tpl:2,frag:0:3,iah:S,oh:EM:false";
+        assert_eq!(live_loop_frames(&mut e, want, 5), want);
+    }
+
+    /// (19) a `<script>` inserted through innerHTML never runs.
+    #[test]
+    fn audit_js_inner_html_script_not_executed() {
+        let mut e = audit_js_page("", "", "var d = document.createElement('div'); document.body.appendChild(d); d.innerHTML = '<script>L(\"ran\")</script>'; L('set'); setTimeout(function () { L('end'); }, 20)");
+        assert_eq!(live_loop_frames(&mut e, "set,end", 60), "set,end");
+    }
+
+    /// (20) custom elements: a parser-created element upgrades at define (connectedCallback), observed attribute changes,
+    /// disconnect, `whenDefined` resolving after the synchronous callbacks.
+    #[test]
+    fn audit_js_custom_elements_lifecycle() {
+        let mut e = audit_js_page("", "<x-audit id=\"x\"></x-audit>", "class XA extends HTMLElement { static get observedAttributes() { return ['k']; } connectedCallback() { L('conn'); } disconnectedCallback() { L('disc'); } attributeChangedCallback(n, o, v) { L('attr:' + n + ':' + o + ':' + v); } } customElements.whenDefined('x-audit').then(function () { L('wd'); }); customElements.define('x-audit', XA); var x = document.getElementById('x'); L('up:' + (x instanceof XA)); x.setAttribute('k', 'v'); x.remove()");
+        let want = "conn,up:true,attr:k:null:v,disc,wd";
+        assert_eq!(live_loop_frames(&mut e, want, 20), want);
+    }
+
+    /// (21) a default slot's assignedNodes, `slotchange` for the initial assignment and again for a later light child.
+    #[test]
+    fn audit_js_shadow_slots_slotchange() {
+        let mut e = audit_js_page("", "<div id=\"hs\"><span>a</span></div>", "var hs = document.getElementById('hs'), r = hs.attachShadow({ mode: 'open' }); r.innerHTML = '<slot></slot>'; var s = r.querySelector('slot'); s.addEventListener('slotchange', function () { L('slotchange:' + s.assignedNodes().length); }); L('as:' + s.assignedNodes().length)");
+        assert_eq!(live_loop_frames(&mut e, "as:1,slotchange:1", 20), "as:1,slotchange:1");
+        js_page_eval(&mut e, "hs.appendChild(document.createElement('b')); ''");
+        assert_eq!(live_loop_frames(&mut e, "as:1,slotchange:1,slotchange:2", 20), "as:1,slotchange:1,slotchange:2");
+    }
+
+    /// (21) KNOWN DEFECT: shadow styles: `:host` sizes the host box (120px); a shadow `p` rule colours the shadow
+    /// paragraph and not a light-DOM one. Chromium: `(120, "rgb(0, 0, 0)|rgb(255, 0, 0)")`. Today: `(400, "rgb(0, 0, 0)|")`:
+    /// the light p is untouched (encapsulation holds) but the shadow tree is neither styled nor laid out. Cause: the
+    /// cascade and layout walk the light tree only (handlers/aether/src/dom/shadow.rs:4); `flat_children` (shadow.rs:511)
+    /// has no caller outside shadow.rs. Owed AETHER-SHADOW-RENDER.
+    #[test]
+    fn audit_js_shadow_style_encapsulation_host_known_defect() {
+        let mut e = audit_js_page("", "<div id=\"hs2\"></div><p id=\"lp\">light</p>", "var r2 = document.getElementById('hs2').attachShadow({ mode: 'open' }); r2.innerHTML = '<style>:host { display: block; width: 120px; } p { color: rgb(255, 0, 0); }</style><p id=\"sp\">shadow</p>'");
+        live_loop_frames(&mut e, "never", 3);
+        let w = e.box_of(&dom_by_id(&e, "hs2")).map(|b| b.2).unwrap_or(-1.0);
+        let colours = audit_js_probe(&mut e, "getComputedStyle(document.getElementById('lp')).color + '|' + getComputedStyle(r2.querySelector('#sp')).color");
+        assert_eq!((w, colours.as_str()), (400.0, "rgb(0, 0, 0)|"));
+    }
+
+    /// (21) KNOWN DEFECT: a pointer click on a button inside an open shadow root is retargeted to the host at document;
+    /// composedPath()[0] is the button. Chromium: `rt:hs3:BUTTON`. Today: `rt::BODY`: the shadow button has no box (same
+    /// cause as `audit_js_shadow_style_encapsulation_host_known_defect`, dom/shadow.rs:4/:511), so the click hits body.
+    /// Retargeting itself is pinned by `audit_js_shadow_event_retargeting_script_click`. Owed AETHER-SHADOW-RENDER.
+    #[test]
+    fn audit_js_shadow_event_retargeting_known_defect() {
+        let mut e = audit_js_page("", "<div id=\"hs3\" style=\"display:inline-block\"></div>", "var r3 = document.getElementById('hs3').attachShadow({ mode: 'open' }); r3.innerHTML = '<button style=\"width:80px;height:30px\">b</button>'; document.addEventListener('click', function (e) { L('rt:' + e.target.id + ':' + e.composedPath()[0].tagName); })");
+        live_loop_frames(&mut e, "never", 3);
+        click_id(&mut e, "hs3");
+        assert_eq!(live_loop_frames(&mut e, "rt::BODY", 10), "rt::BODY");
+    }
+
+    /// (21) a script `click()` on a button inside an open shadow root is retargeted to the host at document;
+    /// composedPath()[0] is the button (the event path without hit testing).
+    #[test]
+    fn audit_js_shadow_event_retargeting_script_click() {
+        let mut e = audit_js_page("", "<div id=\"hs4\"></div>", "var r4 = document.getElementById('hs4').attachShadow({ mode: 'open' }); r4.innerHTML = '<button>b</button>'; document.addEventListener('click', function (e) { L('rt:' + e.target.id + ':' + e.composedPath()[0].tagName); }); r4.querySelector('button').click()");
+        assert_eq!(live_loop_frames(&mut e, "rt:hs4:BUTTON", 10), "rt:hs4:BUTTON");
+    }
+
+    /// (22) URL resolution against a base and URLSearchParams serialisation.
+    #[test]
+    fn audit_js_url_search_params() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "new URL('a?b=1#c', 'https://x.test/p/').href + '|' + (function () { var q = new URLSearchParams('x=1'); q.append('y', 'a b'); return q.toString() + '|' + q.get('x'); })()");
+        assert_eq!(got, "https://x.test/p/a?b=1#c|x=1&y=a+b|1");
+    }
+
+    /// (22) TextEncoder / TextDecoder round trip of a two-byte character.
+    #[test]
+    fn audit_js_text_encoder_decoder() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "(function () { var b = new TextEncoder().encode(String.fromCharCode(233)); return b.length + ':' + new TextDecoder().decode(b).charCodeAt(0); })()");
+        assert_eq!(got, "2:233");
+    }
+
+    /// (22) structuredClone of a Map and a Date.
+    #[test]
+    fn audit_js_structured_clone() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "(function () { var m = structuredClone({ m: new Map([[1, 2]]), d: new Date(5) }); return (m.m instanceof Map) + ':' + m.m.get(1) + ':' + (m.d instanceof Date) + ':' + m.d.getTime(); })()");
+        assert_eq!(got, "true:2:true:5");
+    }
+
+    /// (22) crypto.randomUUID (v4 shape) and getRandomValues.
+    #[test]
+    fn audit_js_crypto_random() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID()) + ':' + (function () { var a = crypto.getRandomValues(new Uint8Array(16)); return a.length + ':' + a.some(function (x) { return x; }); })()");
+        assert_eq!(got, "true:16:true");
+    }
+
+    /// (22) btoa / atob.
+    #[test]
+    fn audit_js_base64() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "btoa('hi') + ':' + atob('aGk=')"), "aGk=:hi");
+    }
+
+    /// (23) Intl.NumberFormat (grouping, USD currency) and Number.toLocaleString en-US.
+    #[test]
+    fn audit_js_intl_number_format() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "new Intl.NumberFormat('en-US').format(1234567.891) + '|' + new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(1234.5) + '|' + (1234.5).toLocaleString('en-US')");
+        assert_eq!(got, "1,234,567.891|$1,234.50|1,234.5");
+    }
+
+    /// (23) Intl.DateTimeFormat en-US in UTC (default and long month).
+    #[test]
+    fn audit_js_intl_date_time_format() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' }).format(new Date('2020-01-02T03:04:05Z')) + '|' + new Date(Date.UTC(2020, 0, 2)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })");
+        assert_eq!(got, "1/2/2020|January 2, 2020");
+    }
+
+    /// (23) Date parsing of ISO strings (with Z, and date-only as UTC).
+    #[test]
+    fn audit_js_date_iso_parse() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "Date.parse('2020-01-02T03:04:05Z') + ':' + new Date('2020-01-02').getUTCDate()"), "1577934245000:2");
+    }
+
+    /// (24) performance.now monotonic and positive, mark / measure entries, PerformanceObserver exists.
+    #[test]
+    fn audit_js_performance_timing() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "(function () { var a = performance.now(); for (var i = 0, s = 0; i < 100000; i++) { s += i; } var b = performance.now(); performance.mark('ma'); performance.mark('mb'); performance.measure('m', 'ma', 'mb'); return [b >= a, a > 0, performance.getEntriesByName('ma').length, performance.getEntriesByName('m').length, performance.getEntriesByName('m')[0].entryType, typeof PerformanceObserver].join('|'); })()");
+        assert_eq!(got, "true|true|1|1|measure|function");
+    }
+
+    /// (25) KNOWN DEFECT: matchMedia('(min-width: 600px)') is false at 400 wide; resizing to 800 fires `change` with
+    /// matches true. Chromium: `mm:false,change:true`. Today: `mm:false,throw:TypeError: Illegal invocation`: `matches` is
+    /// right, but a MediaQueryList is not an EventTarget (`addEventListener` refuses it) and its legacy `addListener`
+    /// ledgers `MediaQueryList-change-never-fires`. Cause: `match_media` / `mql_listener` (handlers/aether/src/js/window.rs:678,
+    /// :716). Owed AETHER-MQL-CHANGE-EVENT.
+    #[test]
+    fn audit_js_match_media_change_known_defect() {
+        let mut e = audit_js_page("", "", "var mq = matchMedia('(min-width: 600px)'); L('mm:' + mq.matches); mq.addEventListener('change', function (e) { L('change:' + e.matches); })");
+        e.handle_event(crate::api::events::Event::Resize(800, 300));
+        let want = "mm:false,throw:TypeError: Illegal invocation";
+        assert_eq!(live_loop_frames(&mut e, want, 30), want);
+    }
+
+    /// (26) a srcdoc iframe's `parent.postMessage` reaches the page: data, `source` = the frame's window, the inherited
+    /// origin; BroadcastChannel exists.
+    #[test]
+    fn audit_js_post_message_srcdoc_iframe() {
+        let head = "<script>L('bc:' + typeof BroadcastChannel); addEventListener('message', function (e) { L('msg:' + e.data + ':' + (e.source === document.getElementById('f').contentWindow) + ':' + e.origin); });</script>";
+        let mut e = audit_js_page(head, "<iframe id=\"f\" srcdoc=\"<script>parent.postMessage('hi', '*')</script>\"></iframe>", "");
+        let want = "bc:function,msg:hi:true:https://example.com";
+        assert_eq!(live_loop_frames(&mut e, want, 60), want);
+    }
+
+    /// (27) KNOWN DEFECT: a Blob of SVG through URL.createObjectURL as an img src. Chromium: `url:blob:,load:3`. Today:
+    /// `url:blob:,error`. Cause: `images::get` (handlers/aether/src/images/mod.rs:32) decodes `data:` inline and looks
+    /// every other src up in the page image store; it never asks `api::blobstore::resolve` (api/blobstore.rs, which
+    /// fetch and script loading already use), so a `blob:` src is a store miss. Owed AETHER-IMG-BLOB-URL.
+    #[test]
+    fn audit_js_blob_object_url_img_known_defect() {
+        let mut e = audit_js_page("", "", "var svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"3\" height=\"2\"><rect width=\"3\" height=\"2\" fill=\"red\"/></svg>'; var img = new Image(); img.onload = function () { L('load:' + img.naturalWidth); }; img.onerror = function () { L('error'); }; img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })); L('url:' + img.src.slice(0, 5))");
+        assert_eq!(live_loop_frames(&mut e, "url:blob:,error", 60), "url:blob:,error");
+    }
+
+    /// (27) FileReader.readAsText of a Blob, and Blob.text().
+    #[test]
+    fn audit_js_file_reader_read_as_text() {
+        let mut e = audit_js_page("", "", "var b = new Blob(['h' + String.fromCharCode(233) + 'llo']); var fr = new FileReader(); fr.onload = function () { L('fr:' + fr.result.length + ':' + fr.result.charCodeAt(1)); b.text().then(function (t) { L('bt:' + t.length); }); }; fr.readAsText(b)");
+        assert_eq!(live_loop_frames(&mut e, "fr:5:233,bt:5", 30), "fr:5:233,bt:5");
+    }
+
+    /// (28) canvas 2d: fillRect read back through getImageData, and the canvas box paints red on the surface.
+    #[test]
+    fn audit_js_canvas_fill_get_image_data_paints() {
+        let mut e = audit_js_page("", "<canvas id=\"c\" width=\"20\" height=\"20\" style=\"display:block\"></canvas>", "var x = document.getElementById('c').getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 20, 20); L('gid:' + Array.from(x.getImageData(5, 5, 1, 1).data).join('|'))");
+        assert_eq!(live_loop_frames(&mut e, "gid:255|0|0|255", 5), "gid:255|0|0|255");
+        live_loop_frames(&mut e, "never", 3);
+        let i = (10 * e.width as usize + 10) * 4;
+        let s = e.surface();
+        assert_eq!((s[i + 2], s[i + 1], s[i]), (255, 0, 0), "the canvas paints its bitmap");
+    }
+
+    /// (28) toDataURL is a PNG data URL; measureText measures.
+    #[test]
+    fn audit_js_canvas_to_data_url_measure_text() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "(function () { var c = document.createElement('canvas'); var x = c.getContext('2d'); return c.toDataURL().indexOf('data:image/png;base64,') == 0 && x.measureText('abc').width > 0; })()");
+        assert_eq!(got, "true");
+    }
+
+    /// (28) drawImage of a loaded img copies its pixels.
+    #[test]
+    fn audit_js_canvas_draw_image() {
+        let mut e = audit_js_page("", "", "var im = new Image(); im.onload = function () { var c2 = document.createElement('canvas'); c2.width = 4; c2.height = 4; var y = c2.getContext('2d'); y.drawImage(im, 0, 0); L('di:' + y.getImageData(1, 1, 1, 1).data[1]); }; im.onerror = function () { L('err'); }; im.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"lime\"/></svg>')");
+        assert_eq!(live_loop_frames(&mut e, "di:255", 60), "di:255");
+    }
+
+    /// (29) parse-time order: inline classic, a defer script, an inline module (deferred), then DOMContentLoaded.
+    #[test]
+    fn audit_js_script_defer_module_order() {
+        let head = "<script>L('inline'); document.addEventListener('DOMContentLoaded', function () { L('dcl'); });</script><script defer src=\"data:text/javascript,L(%27defer%27)\"></script><script type=\"module\">L('module')</script>";
+        let mut e = audit_js_page(head, "", "");
+        assert_eq!(live_loop_frames(&mut e, "inline,defer,module,dcl", 30), "inline,defer,module,dcl");
+    }
+
+    /// (29) dynamic `import()` of a same-origin module and its `import.meta.url`.
+    #[test]
+    fn audit_js_dynamic_import_meta_url() {
+        let mut e = audit_js_net("", "import('/mod.js').then(function (m) { L('imp:' + m.v + ':' + (m.u === location.origin + '/mod.js')); }, function (x) { L('imperr:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "imp:42:true", 250), "imp:42:true");
+    }
+
+    /// (30) an inline `onclick` attribute sees `this` and `event`; a `javascript:` href runs on click.
+    #[test]
+    fn audit_js_inline_onclick_javascript_href() {
+        let mut e = audit_js_page("", "<button id=\"b\" onclick=\"L(this.id + ':' + event.type)\">b</button> <a id=\"j\" href=\"javascript:L('js')\">j</a>", "");
+        click_id(&mut e, "b");
+        click_id(&mut e, "j");
+        assert_eq!(live_loop_frames(&mut e, "b:click,js", 30), "b:click,js");
+    }
+
+    /// (31) window.onerror gets an uncaught timer error; `unhandledrejection` gets an unhandled rejection.
+    #[test]
+    fn audit_js_window_onerror_unhandledrejection() {
+        let mut e = audit_js_page("", "", "window.onerror = function (m) { L('err:' + /boom/.test(m)); }; addEventListener('unhandledrejection', function (e) { L('unh:' + e.reason.message); }); setTimeout(function () { throw new Error('boom'); }, 0); setTimeout(function () { Promise.reject(new Error('r')); }, 20)");
+        assert_eq!(live_loop_frames(&mut e, "err:true,unh:r", 60), "err:true,unh:r");
+    }
+
+    /// (32) KNOWN DEFECT: document.cookie round trip; navigator.userAgent / language / languages / onLine. Chromium:
+    /// `true|true|true|true|true`. Today: `true|false|true|true|true`: the user agent is "UnaOS Aether/0.1.0", with no
+    /// leading `Mozilla/5.0` token that UA sniffers test for. Cause: `USER_AGENT` (handlers/aether/src/js/window.rs:1029).
+    /// Owed AETHER-UA-MOZILLA-TOKEN.
+    #[test]
+    fn audit_js_cookie_navigator_basics_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "(document.cookie = 'auditjs=1; path=/', [document.cookie.indexOf('auditjs=1') >= 0, navigator.userAgent.indexOf('Mozilla/5.0') == 0, /^en/.test(navigator.language), navigator.languages.length > 0, navigator.onLine].join('|'))");
+        assert_eq!(got, "true|false|true|true|true");
+    }
+
+    /// (33) Element.animate returns an Animation whose `finished` resolves with it, playState finished.
+    #[test]
+    fn audit_js_element_animate_finished() {
+        let mut e = audit_js_page("", "<div id=\"a\">a</div>", "var an = document.getElementById('a').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 }); L('t:' + (an instanceof Animation)); an.finished.then(function (x) { L('fin:' + x.playState + ':' + (x === an)); })");
+        assert_eq!(live_loop_frames(&mut e, "t:true,fin:finished:true", 120), "t:true,fin:finished:true");
+    }
+
+    /// (34) readyState loading in a head script, interactive in a defer script and at DOMContentLoaded, complete at load.
+    #[test]
+    fn audit_js_ready_state_dcl_load_order() {
+        let head = "<script>L('rs:' + document.readyState); document.addEventListener('DOMContentLoaded', function () { L('dcl:' + document.readyState); }); addEventListener('load', function () { L('load:' + document.readyState); });</script><script defer src=\"data:text/javascript,L(%27defer:%27%2Bdocument.readyState)\"></script>";
+        let mut e = audit_js_page(head, "", "");
+        let want = "rs:loading,defer:interactive,dcl:interactive,load:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 30), want);
+    }
+
+    /// (35) a Range added to the Selection reads back through toString; `selectionchange` fires asynchronously.
+    #[test]
+    fn audit_js_selection_range_selectionchange() {
+        let mut e = audit_js_page("", "<p id=\"p\">hello</p>", "document.addEventListener('selectionchange', function () { L('sc'); }); var r = document.createRange(), t = document.getElementById('p').firstChild; r.setStart(t, 1); r.setEnd(t, 4); var s = getSelection(); s.removeAllRanges(); s.addRange(r); L('sel:' + s.toString() + ':' + s.rangeCount)");
+        assert_eq!(live_loop_frames(&mut e, "sel:ell:1,sc", 30), "sel:ell:1,sc");
+    }
+
+    /// (36) setPointerCapture in pointerdown: a move outside the element still targets it; pointerup releases
+    /// (`lostpointercapture`).
+    #[test]
+    fn audit_js_pointer_capture() {
+        let mut e = audit_js_page("", "<div id=\"pad\" style=\"width:100px;height:100px\"></div>", "var p = document.getElementById('pad'); p.addEventListener('pointerdown', function (e) { p.setPointerCapture(e.pointerId); L('down:' + p.hasPointerCapture(e.pointerId)); }); p.addEventListener('pointermove', function (e) { L('move:' + e.target.id); }); p.addEventListener('pointerup', function () { L('up'); }); p.addEventListener('lostpointercapture', function () { L('lost'); })");
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        e.handle_event(crate::api::events::Event::MouseUp(300.0, 250.0));
+        assert_eq!(live_loop_frames(&mut e, "down:true,move:pad,up,lost", 20), "down:true,move:pad,up,lost");
+    }
+
+    /// (36) DragEvent exists; `touch-action` computes.
+    #[test]
+    fn audit_js_drag_event_touch_action() {
+        let mut e = audit_js_page("", "<div id=\"pad\" style=\"touch-action:none\"></div>", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof DragEvent + ':' + getComputedStyle(document.getElementById('pad')).touchAction"), "function:none");
+    }
+
+    /// (37) a WebSocket to a refused loopback port fires `error` then `close` with code 1006 (no hang).
+    #[test]
+    fn audit_js_websocket_refused() {
+        let mut e = audit_js_net("", "var ws = new WebSocket('ws://127.0.0.1:DEAD/'); ws.onerror = function () { L('ws:error'); }; ws.onclose = function (e) { L('close:' + e.code); }");
+        assert_eq!(live_loop_frames(&mut e, "ws:error,close:1006", 250), "ws:error,close:1006");
+    }
+
+    /// (37) an EventSource to a refused loopback port fires `error` with readyState CONNECTING (0): HTML §9.2.3, a
+    /// network error that prevents the connection REESTABLISHES it (Chromium answers 0 too).
+    #[test]
+    fn audit_js_event_source_refused() {
+        let mut e = audit_js_net("", "var es = new EventSource('http://127.0.0.1:DEAD/'); es.onerror = function () { L('es:error:' + es.readyState); es.close(); }");
+        assert_eq!(live_loop_frames(&mut e, "es:error:0", 250), "es:error:0");
+    }
+
+    /// (38) a Worker built from a Blob URL posts a message back.
+    #[test]
+    fn audit_js_worker_blob_url() {
+        let mut e = audit_js_page("", "", "var w = new Worker(URL.createObjectURL(new Blob(['postMessage(6 * 7)'], { type: 'text/javascript' }))); w.onmessage = function (e) { L('w:' + e.data); }; w.onerror = function () { L('w:error'); }");
+        assert_eq!(live_loop_frames(&mut e, "w:42", 120), "w:42");
+    }
+
+    /// (39) `navigator.serviceWorker` exists on a loopback (secure) origin and `register()` of a 404 script settles.
+    #[test]
+    fn audit_js_service_worker_register_settles() {
+        let mut e = audit_js_net("", "L('sw:' + ('serviceWorker' in navigator)); navigator.serviceWorker.register('/sw.js').then(function () { L('reg:settled'); }, function () { L('reg:settled'); })");
+        assert_eq!(live_loop_frames(&mut e, "sw:true,reg:settled", 250), "sw:true,reg:settled");
+    }
+
+    /// (40) window.open returns null or a window without throwing.
+    #[test]
+    fn audit_js_window_open() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function (w) { return w === null || typeof w === 'object'; })(window.open('about:blank'))"), "true");
+    }
+
+    /// (40) alert / confirm / prompt return (undefined, a boolean, null or a string) without hanging.
+    #[test]
+    fn audit_js_alert_confirm_prompt_no_hang() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "typeof alert('x') + '|' + typeof confirm('x') + '|' + (function (p) { return p === null || typeof p === 'string'; })(prompt('x'))");
+        assert_eq!(got, "undefined|boolean|true");
+    }
+
+    /// (41, added) a style write is visible to an immediate layout read (offsetWidth, getComputedStyle, a class rule).
+    #[test]
+    fn audit_js_layout_read_after_style_write() {
+        let mut e = audit_js_page("<style>.wide { width: 200px !important; }</style>", "<div id=\"d\" style=\"width:50px;height:10px\"></div>", "var d = document.getElementById('d'); d.style.width = '123px'; L('ow:' + d.offsetWidth); L('cs:' + getComputedStyle(d).width); d.classList.add('wide'); L('cls:' + d.offsetWidth + ':' + d.getBoundingClientRect().width)");
+        assert_eq!(live_loop_frames(&mut e, "ow:123,cs:123px,cls:200:200", 5), "ow:123,cs:123px,cls:200:200");
+    }
+
+    /// (42, added) querySelectorAll forEach / Array.from / for-of / spread; its NodeList is static, getElementsByClassName
+    /// is live.
+    #[test]
+    fn audit_js_query_selector_all_iteration() {
+        let mut e = audit_js_page("", "<ul><li class=\"k\">a</li><li class=\"k\">b</li><li class=\"k\">c</li></ul>", "");
+        let got = audit_js_probe(&mut e, "(function () { var n = 0, f = 0; var q = document.querySelectorAll('li'); q.forEach(function () { n++; }); var a = Array.from(q).map(function (x) { return x.textContent; }).join(':'); for (var x of q) { f++; } var live = document.getElementsByClassName('k'); q[0].remove(); return ['qsa:' + n, 'arr:' + a, 'forof:' + f, 'static:' + q.length, 'live:' + live.length, 'spread:' + [...document.querySelectorAll('li')].length].join('|'); })()");
+        assert_eq!(got, "qsa:3|arr:a:b:c|forof:3|static:3|live:2|spread:2");
+    }
+
+    /// (43, added) append / prepend / before / after / replaceWith, toggleAttribute.
+    #[test]
+    fn audit_js_dom_convenience_methods() {
+        let mut e = audit_js_page("", "<div id=\"d\"><b id=\"b\">b</b><span>H</span></div>", "");
+        let got = audit_js_probe(&mut e, "(function () { var d = document.getElementById('d'), b = document.getElementById('b'); d.append('t', document.createElement('i')); d.prepend(document.createElement('u')); b.before(document.createElement('s')); b.after(document.createElement('em')); b.replaceWith(document.createElement('strong')); return Array.from(d.children).map(function (x) { return x.tagName; }).join(':') + '|' + d.toggleAttribute('data-x') + ':' + d.hasAttribute('data-x'); })()");
+        assert_eq!(got, "U:S:STRONG:EM:SPAN:I|true:true");
+    }
+
+    /// (43, added) KNOWN DEFECT: `hidden = true` lays out to offsetHeight 0; innerText omits display:none content.
+    /// Chromium: `0|tH|t`. Today: `0|tH|tH`. Cause: `inner_text_of` (handlers/aether/src/js/html.rs:498) approximates
+    /// innerText from markup (tags and the `hidden` attribute), not from the computed style, so an inline
+    /// `display:none` child is kept. Owed AETHER-INNERTEXT-RENDERED.
+    #[test]
+    fn audit_js_hidden_inner_text_known_defect() {
+        let mut e = audit_js_page("", "<div id=\"d\">t<span style=\"display:none\">H</span></div><p id=\"q\">z</p>", "");
+        let got = audit_js_probe(&mut e, "(function () { var q = document.getElementById('q'); q.hidden = true; var d = document.getElementById('d'); return q.offsetHeight + '|' + d.textContent + '|' + d.innerText; })()");
+        assert_eq!(got, "0|tH|tH");
+    }
+
+    /// (44, added) modern syntax: ?. ??, private fields and `#x in`, static blocks, at, hasOwn, replaceAll, defaults,
+    /// BigInt, flat, fromEntries, padStart.
+    #[test]
+    fn audit_js_modern_syntax() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "(function () { var o = { a: { b: null } }; class P { #x = 2; static { P.ready = 's'; } get x() { return this.#x; } static has(v) { return #x in v; } } return [o.a?.b?.c, o.a.b ?? 'd', new P().x, P.ready, P.has(new P()), [1, 2, 3].at(-1), Object.hasOwn(o, 'a'), 'a-b-c'.replaceAll('-', '+'), (({ q = 5 } = {}) => q)(), String(2n ** 64n), [1, [2, [3]]].flat(Infinity).length, Object.fromEntries([['k', 1]]).k, 'x'.padStart(3, '.')].join('|'); })()");
+        assert_eq!(got, "|d|2|s|true|3|true|a+b+c|5|18446744073709551616|3|1|..x");
+    }
+
+    /// (44, added) `for await` over an async generator.
+    #[test]
+    fn audit_js_for_await_async_generator() {
+        let mut e = audit_js_page("", "", "async function* g() { yield 1; yield 2; } (async function () { var t = 0; for await (var v of g()) { t += v; } L('fa:' + t); })()");
+        assert_eq!(live_loop_frames(&mut e, "fa:3", 10), "fa:3");
+    }
+
+    /// (45, added) Promise.allSettled / any / race, and AbortSignal.timeout aborting with TimeoutError.
+    #[test]
+    fn audit_js_promise_combinators_abort_timeout() {
+        let mut e = audit_js_page("", "", "Promise.allSettled([Promise.resolve(1), Promise.reject(new Error('x'))]).then(function (r) { L('as:' + r.map(function (x) { return x.status; }).join('|')); return Promise.any([Promise.reject(1), Promise.resolve(2)]); }).then(function (v) { L('any:' + v); return Promise.race([new Promise(function (r) { setTimeout(r, 50, 2); }), Promise.resolve(1)]); }).then(function (v) { L('race:' + v); var sg = AbortSignal.timeout(10); return new Promise(function (r) { sg.onabort = function () { r(sg.reason.name); }; }); }).then(function (n) { L('to:' + n); }, function (x) { L('rej:' + x); })");
+        let want = "as:fulfilled|rejected,any:2,race:1,to:TimeoutError";
+        assert_eq!(live_loop_frames(&mut e, want, 100), want);
+    }
+
+    /// (46, added) `window.scrollTo` fires ONE window `scroll` event after it, reading the new scrollY.
+    #[test]
+    fn audit_js_window_scroll_event() {
+        let mut e = audit_js_page("", "<div style=\"height:2000px\"></div>", "addEventListener('scroll', function () { L('scroll:' + Math.round(scrollY)); }); scrollTo(0, 100)");
+        assert_eq!(live_loop_frames(&mut e, "scroll:100", 30), "scroll:100");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "scroll:100", "one scroll event");
+    }
+
+    /// (47, added) JSON: Date toJSON, a reviver, undefined/function members dropped, NaN as null; Date toISOString.
+    #[test]
+    fn audit_js_json_and_dates() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, "[JSON.stringify({ d: new Date(0) }), JSON.parse('{\"a\":1,\"b\":2}', function (k, v) { return typeof v === 'number' ? v * 10 : v; }).b, new Date(Date.UTC(2020, 1, 29)).toISOString(), JSON.stringify({ u: undefined, n: null, f: function () {} }), JSON.stringify([NaN])].join('|')");
+        assert_eq!(got, "{\"d\":\"1970-01-01T00:00:00.000Z\"}|20|2020-02-29T00:00:00.000Z|{\"n\":null}|[null]");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
