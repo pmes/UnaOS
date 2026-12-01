@@ -28816,3 +28816,28 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAGAPSKEEPALL (LEDGER SR9829): the `close-gaps keep all` / `close-gaps keep sync` message row (named tail block) ----
+
+/// On the synth fixture with a to-black at 20 and a from-black at 25 on V1 (V1 and A1 each gapped 20..25, one sync gap):
+/// `close-gaps keep sync` keeps the faded span (an equal value: no commit) and notes it; `close-gaps keep all` keeps V1's
+/// gap, closes A1's (one commit) and notes both counts; any other `close-gaps keep <x>` names every form.
+#[test]
+fn striagapskeepall_notes_and_usage() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert!(face.verb("close-gaps keep sync"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.take().as_deref(), Some("close-gaps keep sync: closed 0 gaps, kept 1 gap"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.clone(), 0));
+    assert!(face.verb("close-gaps keep all"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.take().as_deref(), Some("close-gaps keep all: closed 1 gap, kept 1 gap"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.close_gaps_keep_all().unwrap(), 1));
+    assert!(face.verb("close-gaps keep x"));
+    assert_eq!(face.last_error.take().as_deref(), Some("close-gaps keep: say close-gaps keep, close-gaps keep all or close-gaps keep sync"));
+    assert_eq!(face.state.undo_depth(), 1, "the usage refusal commits nothing");
+    println!("striagapskeepall: A1 {:?}", face.state.timeline.tracks[1].clips);
+}

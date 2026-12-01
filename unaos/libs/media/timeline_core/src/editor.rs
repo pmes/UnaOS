@@ -1481,7 +1481,7 @@ impl EditorState {
     }
     /// The `close-gaps` / `gap <n>` words of [`EditorState::verb`]; `None` when `v` is neither.
     fn gap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if v.split_ascii_whitespace().eq(["close-gaps", "keep"]) { return Some(self.close_gaps_keep()); } if v.split_ascii_whitespace().eq(["close-gaps", "sync"]) { return Some(self.close_gaps_sync()); } if v.split_ascii_whitespace().eq(["close-gaps", "all"]) { return Some(self.close_gaps_all()); } if v.trim() == "gap" { let s = self.timeline.tb.from_ns(1_000_000_000).max(1); return Some(self.insert_gap(s)); } Some(match gap_words(v)? { // STRIAGAPSBLACK (SR909): a bare `gap` opens one second; STRIAGAPSALLTRACKS (SR929): `close-gaps all` (file tail); STRIAGAPSMORE (SR969): `close-gaps sync` (file tail); STRIAGAPSTHREE (SR9028): `close-gaps keep` (file tail)
+        if let Some(r) = self.gaps_keep_all_verb(v) { return Some(r); } if v.split_ascii_whitespace().eq(["close-gaps", "keep"]) { return Some(self.close_gaps_keep()); } if v.split_ascii_whitespace().eq(["close-gaps", "sync"]) { return Some(self.close_gaps_sync()); } if v.split_ascii_whitespace().eq(["close-gaps", "all"]) { return Some(self.close_gaps_all()); } if v.trim() == "gap" { let s = self.timeline.tb.from_ns(1_000_000_000).max(1); return Some(self.insert_gap(s)); } Some(match gap_words(v)? { // STRIAGAPSBLACK (SR909): a bare `gap` opens one second; STRIAGAPSALLTRACKS (SR929): `close-gaps all` (file tail); STRIAGAPSMORE (SR969): `close-gaps sync` (file tail); STRIAGAPSTHREE (SR9028): `close-gaps keep` (file tail); STRIAGAPSKEEPALL (SR9829): `close-gaps keep all` / `close-gaps keep sync` (file tail)
             None => self.close_gaps(),
             Some(n) => self.insert_gap(n),
         })
@@ -13483,5 +13483,39 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+
+// ---- STRIAGAPSKEEPALL (LEDGER SR9829): `close-gaps keep all` / `close-gaps keep sync` through the one commit (named tail block) ----
+// SR9028's keep rule on the all-tracks close (`Timeline::close_gaps_keep_all`) and the sync close
+// (`Timeline::close_gaps_keep_sync`): no selection is needed, each is ONE commit (one undo step), a refusal commits nothing,
+// and nothing to close commits nothing. Any other `close-gaps keep <x>` is not these words.
+impl EditorState {
+    /// Close every gap on every track, keeping each faded gap open (one commit; nothing to close commits nothing).
+    pub fn close_gaps_keep_all(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_gaps_keep_all().map_err(|(_, e)| e)?;
+        if tl != self.timeline {
+            self.commit(tl)?;
+        }
+        Ok(())
+    }
+    /// Close every span empty on every track, keeping each one whose close would drop a black fade (one commit).
+    pub fn close_gaps_keep_sync(&mut self) -> Result<(), EditError> {
+        let tl = self.timeline.close_gaps_keep_sync()?;
+        if tl != self.timeline {
+            self.commit(tl)?;
+        }
+        Ok(())
+    }
+    /// The `close-gaps keep all` / `close-gaps keep sync` words of [`EditorState::verb`]; `None` for any other word.
+    fn gaps_keep_all_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let w = v.split_ascii_whitespace();
+        if w.clone().eq(["close-gaps", "keep", "all"]) {
+            return Some(self.close_gaps_keep_all());
+        }
+        if w.eq(["close-gaps", "keep", "sync"]) {
+            return Some(self.close_gaps_keep_sync());
+        }
+        None
     }
 }

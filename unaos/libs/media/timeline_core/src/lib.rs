@@ -3228,16 +3228,7 @@ impl Timeline {
     /// STRIAGAPSALLTRACKS: close every gap on every track (each the leading one included). Refused: `(track, why)` for the
     /// first track `close_gaps` refuses, or an audio track that would lose a crossfade paired with a video transition.
     pub fn close_gaps_all(&self) -> Result<Timeline, (usize, EditError)> {
-        let mut tl = self.close_gaps_all_once().unwrap_or_else(|| self.clone()); // STRIAGAPSTHREE (SR9028): the finished value validated once; refused, the chain below names the track (file tail)
-        for t in 0..tl.tracks.len() {
-            tl = tl.close_gaps(t).map_err(|e| (t, e))?;
-        }
-        for t in 0..tl.tracks.len() {
-            if tl.paired_xfades(t) < self.paired_xfades(t) {
-                return Err((t, EditError::Transition));
-            }
-        }
-        Ok(tl)
+        self.close_gaps_all_on(false) // STRIAGAPSKEEPALL (SR9829): SR929's body (with SR9028's fast path) moved verbatim to `close_gaps_all_on` (file tail)
     }
 
     /// STRIAGAPSALLTRACKS: how many gaps [`Timeline::close_gaps_all`] would close (every track's [`Timeline::gap_count`]).
@@ -3654,16 +3645,7 @@ impl Timeline {
     /// span: an equal value.
     pub fn close_gaps_sync(&self) -> Result<Timeline, EditError> {
         let mut tl = self.clone();
-        for _ in 0..self.sync_gaps().len() {
-            let Some(&(s, e)) = tl.sync_gaps().first() else { break };
-            for t in 0..tl.tracks.len() {
-                let k = &tl.tracks[t];
-                if s > 0 && k.clips.iter().any(|c| c.end() == s) && k.clips.iter().any(|c| c.at == e) {
-                    tl.drop_gap_blacks(t, s, e);
-                }
-                tl.shift_from(t, e, s - e, None);
-            }
-        }
+        tl.sync_close_on(false); // STRIAGAPSKEEPALL (SR9829): SR969's loop moved verbatim to `sync_close_on` (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -4068,10 +4050,10 @@ impl Timeline {
 
     /// STRIAGAPSTHREE: every track closed raw ([`Timeline::close_gaps_on`]), the finished value validated ONCE; `None`
     /// when that validate refuses.
-    fn close_gaps_all_once(&self) -> Option<Timeline> {
+    fn close_gaps_all_once(&self, keep: bool) -> Option<Timeline> { // STRIAGAPSKEEPALL (SR9829): `keep` threaded (file tail)
         let mut tl = self.clone();
         for t in 0..tl.tracks.len() {
-            tl.close_gaps_on(t, false).ok()?;
+            tl.close_gaps_on(t, keep).ok()?; // STRIAGAPSKEEPALL (SR9829): `keep` threaded (file tail)
         }
         tl.validate().ok()?;
         Some(tl)
@@ -8077,5 +8059,69 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+
+// ---- STRIAGAPSKEEPALL (LEDGER SR9829): `keep` on the all-tracks close and the sync close (named tail block) ----
+// SR9028's keep rule (a gap stays open when closing it would remove its black fade) threaded through the two multi-track
+// closes. `close_gaps_all_on` is SR929's body moved verbatim (`close_gaps_all` its one-line delegate, keep = false): with
+// `keep` its fast path closes each track through `close_gaps_on(t, true)` and its naming chain through `close_gaps_keep`,
+// and the paired-crossfade check runs either way. `sync_close_on` is SR969's loop moved verbatim (`close_gaps_sync` calls it
+// with keep = false, so `get(0)` is the old `first()`): with `keep` a sync gap `s..e` stays open when some track abuts it on
+// both sides (`sync_abuts`, the old drop test) and carries a black fade of it (`gap_black`), exactly the fade the close
+// would drop; the leading sync gap (s = 0) always closes, as `close_gaps_on`'s keep spares only inner gaps.
+impl Timeline {
+    /// STRIAGAPSKEEPALL: SR929's all-tracks close (SR9028's fast path first), every track closed with `keep`.
+    fn close_gaps_all_on(&self, keep: bool) -> Result<Timeline, (usize, EditError)> {
+        let mut tl = self.close_gaps_all_once(keep).unwrap_or_else(|| self.clone());
+        for t in 0..tl.tracks.len() {
+            tl = (if keep { tl.close_gaps_keep(t) } else { tl.close_gaps(t) }).map_err(|e| (t, e))?;
+        }
+        for t in 0..tl.tracks.len() {
+            if tl.paired_xfades(t) < self.paired_xfades(t) {
+                return Err((t, EditError::Transition));
+            }
+        }
+        Ok(tl)
+    }
+
+    /// STRIAGAPSKEEPALL: close every gap on every track but an inner gap carrying a black fade, which stays open with it.
+    /// Refused as [`Timeline::close_gaps_all`]: `(track, why)`.
+    pub fn close_gaps_keep_all(&self) -> Result<Timeline, (usize, EditError)> {
+        self.close_gaps_all_on(true)
+    }
+
+    /// STRIAGAPSKEEPALL: SR969's sync loop in place; with `keep`, a sync gap whose close would drop a black fade stays open.
+    /// No validate: the caller validates.
+    fn sync_close_on(&mut self, keep: bool) {
+        let mut k = 0;
+        for _ in 0..self.sync_gaps().len() {
+            let Some(&(s, e)) = self.sync_gaps().get(k) else { break };
+            if keep && s > 0 && (0..self.tracks.len()).any(|t| self.sync_abuts(t, s, e) && self.tracks[t].transitions.iter().any(|x| gap_black(x, s, e))) {
+                k += 1;
+                continue;
+            }
+            for t in 0..self.tracks.len() {
+                if s > 0 && self.sync_abuts(t, s, e) {
+                    self.drop_gap_blacks(t, s, e);
+                }
+                self.shift_from(t, e, s - e, None);
+            }
+        }
+    }
+
+    /// STRIAGAPSKEEPALL: `track` has a clip ending at `s` and one starting at `e` (its own gap `s..e` closes fully).
+    fn sync_abuts(&self, track: usize, s: i64, e: i64) -> bool {
+        let k = &self.tracks[track];
+        k.clips.iter().any(|c| c.end() == s) && k.clips.iter().any(|c| c.at == e)
+    }
+
+    /// STRIAGAPSKEEPALL: close every span empty on every track but one whose close would drop a black fade (the leading
+    /// span always closes). Nothing to close: an equal value.
+    pub fn close_gaps_keep_sync(&self) -> Result<Timeline, EditError> {
+        let mut tl = self.clone();
+        tl.sync_close_on(true);
+        tl.validate()?;
+        Ok(tl)
     }
 }

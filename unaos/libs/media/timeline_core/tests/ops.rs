@@ -9209,3 +9209,79 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAGAPSKEEPALL (LEDGER SR9829): `keep` on the all-tracks close and the sync close (named tail block) ----
+
+/// SR909's black base with A1 A[0,10)@0 | B[0,5)@12: `close_gaps_keep_all` keeps V1's faded 10..20 gap open (V1 is
+/// `close_gaps_keep(0)`'s V1) and closes A1's plain 10..12 gap; one gap is left. With keep off on this faded fixture the
+/// moved body is still SR929's chain of `close_gaps`, so a slip in the move fails here.
+#[test]
+fn striagapskeepall_keep_all_keeps_a_faded_gap_open() {
+    let mut k = striagapsblack_base();
+    let (a, b) = (k.tracks[1].clips[0].src, k.tracks[0].clips[1].src);
+    k.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 12)];
+    assert_eq!(k.validate(), Ok(()));
+    let c = k.close_gaps_keep_all().unwrap();
+    assert_eq!(c.tracks[0], k.close_gaps_keep(0).unwrap().tracks[0]);
+    let ats: Vec<i64> = c.tracks[1].clips.iter().map(|x| x.at).collect();
+    assert_eq!(ats, vec![0, 10]);
+    assert_eq!((c.gap_count_all(), c.validate()), (1, Ok(())));
+    assert_eq!(c.close_gaps_keep_all().unwrap(), c);
+    assert_eq!(k.close_gaps_all().unwrap(), k.close_gaps(0).unwrap().close_gaps(1).unwrap(), "keep off: SR929's chain");
+    let (tl, _, _) = striagapclose_base();
+    assert_eq!(tl.close_gaps_keep_all().unwrap(), tl.close_gaps_all().unwrap(), "no fade: the plain close");
+    println!("striagapskeepall: keep all V1 {:?} A1 {ats:?}", c.tracks[0].clips.iter().map(|x| x.at).collect::<Vec<_>>());
+}
+
+/// SR909's black base: the sync gaps are 10..20 (V1 abuts both sides and carries its to-black and from-black) and 40..45
+/// (no fade). `close_gaps_keep_sync` leaves 10..20 open with both fades and closes 40..45: here that is V1's keep close
+/// (A1's one clip sits before both). With keep off on this faded fixture the moved loop is still V1's own close.
+#[test]
+fn striagapskeepall_keep_sync_keeps_a_faded_sync_gap_open() {
+    let k = striagapsblack_base();
+    assert_eq!(k.sync_gaps(), vec![(10, 20), (40, 45)]);
+    let c = k.close_gaps_keep_sync().unwrap();
+    assert_eq!(c, k.close_gaps_keep(0).unwrap());
+    assert_eq!(c.sync_gaps(), vec![(10, 20)]);
+    let xs: Vec<(i64, bool, bool)> = c.tracks[0].transitions.iter().map(|x| (x.at, x.from_black, x.to_black)).collect();
+    assert_eq!(xs, vec![(10, false, true), (20, true, false), (30, false, false), (50, false, true)]);
+    assert_eq!(c.close_gaps_keep_sync().unwrap(), c);
+    assert_eq!(k.close_gaps_sync().unwrap(), k.close_gaps(0).unwrap(), "keep off: SR969's loop");
+    println!("striagapskeepall: keep sync V1 {:?}", c.tracks[0].clips.iter().map(|x| x.at).collect::<Vec<_>>());
+}
+
+/// SR969's differing layouts (a from-black at 25 on V1, sync gaps 0..5 leading and 18..25): the leading span always closes
+/// under keep, and 18..25 closes too (V1 does not abut its start), so the keep sync close is the plain sync close.
+#[test]
+fn striagapskeepall_keep_sync_closes_the_leading_gap() {
+    let mut k = Timeline::new(25);
+    let (a, b) = (k.add_source("A", 100), k.add_source("B", 60));
+    k.add_track(Kind::Video);
+    k.add_track(Kind::Audio);
+    k.tracks[0].clips = vec![Clip::new(a, 0, 10, 5), Clip::new(b, 20, 30, 25)];
+    k.tracks[1].clips = vec![Clip::new(a, 0, 10, 8), Clip::new(b, 20, 30, 30)];
+    let k = k.add_transition_from_black(0, 25, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert_eq!(k.sync_gaps(), vec![(0, 5), (18, 25)]);
+    let c = k.close_gaps_keep_sync().unwrap();
+    assert_eq!(c, k.close_gaps_sync().unwrap());
+    assert_eq!((c.tracks[0].clips[0].at, c.sync_gaps()), (0, Vec::<(i64, i64)>::new()));
+}
+
+/// Both words through THE verb dispatch: no selection needed, one commit each, a second is an equal value (nothing), undo
+/// restores; a trailing word or another keep form is not these words.
+#[test]
+fn striagapskeepall_editor_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let k = striagapsblack_base();
+    let mut st = EditorState::new(k.clone());
+    assert_eq!(st.verb("close-gaps keep sync"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (k.close_gaps_keep_sync().unwrap(), 1));
+    assert_eq!(st.verb("close-gaps keep all"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1, "nothing left to close: no commit");
+    assert!(st.undo());
+    assert_eq!(st.timeline, k);
+    assert_eq!(st.verb("close-gaps keep all"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (k.close_gaps_keep_all().unwrap(), 1));
+    assert_eq!(st.verb("close-gaps keep all x"), None);
+    assert_eq!(st.verb("close-gaps keep none"), None);
+}
