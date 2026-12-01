@@ -35010,3 +35010,39 @@ fn striasnapshotedlautosave_autosave_carries_and_recover_installs() {
     assert_eq!(h.state.snapshot_names(), Vec::<&str>::new(), "parse_kept reads all or nothing");
     println!("striasnapshotedlautosave: keep v1, {AUTOSAVE_EDITS} splits -> autosave carries v1; recover lists v1; broken line -> named refusal");
 }
+
+// ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): the range words name the joins they dropped and trimmed (named tail block) ----
+
+/// The synth fixture (V1 = A1 = A[13,23)@0 B[0,10)@10 A[23,33)@25) with a Dissolve on V1 at 10 dur 4 (A's handle 23..27,
+/// B's head 0..4) and an explicit audio crossfade on A1 at 10 dur 4, marked `a..b`.
+fn striaextractxfadenote_face(a: i64, b: i64) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let tl = tl.add_audio_xfade(1, 10, 4, timeline_core::Curve::EqualPower).unwrap().set_marks((Some(a), Some(b))).unwrap();
+    Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// Hand-worked: marks 12..15 trim both joins to dur 2 (they reach across 12): `lift-marks` and `extract-marks` each note
+/// `<word>: 2 joins trimmed to the in mark`, no error, one undo step; marks 10..15 drop both (cut ON the in mark):
+/// `lift-marks: 2 joins dropped`.
+#[test]
+fn striaextractxfadenote_face_note() {
+    let mut face = striaextractxfadenote_face(12, 15);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("lift-marks: 2 joins trimmed to the in mark"));
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 2);
+    let mut face = striaextractxfadenote_face(12, 15);
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("extract-marks: 2 joins trimmed to the in mark"));
+    assert_eq!(face.state.undo_depth(), 1);
+    let mut face = striaextractxfadenote_face(10, 15);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("lift-marks: 2 joins dropped"));
+    assert!(face.state.timeline.tracks[0].transitions.is_empty());
+    println!("striaextractxfadenote: lift-marks 12..15 -> 2 joins trimmed, 10..15 -> 2 joins dropped");
+}
