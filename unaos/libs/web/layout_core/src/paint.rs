@@ -292,7 +292,7 @@ pub struct PaintStyle<H: Host> {
     /// AETHERTEXTELLIPSISCLAMP (SR1267): `line-clamp` / `-webkit-line-clamp` (css-overflow-4): low bits N (0 = none), bit 31 [`crate::css::CLAMP_WEBKIT_BOX`] = `display` is `-webkit-box` / `-webkit-inline-box`; read through [`crate::inline::clamp_of`].
     pub line_clamp: Option<u32>,
     /// AETHERCSSBORDERCOLORSTORED (SR1058): a border colour declared on a side with no entry (style none here), kept per side [top, right, bottom, left] as (colour or the grey carrier, currentcolor) for the road that creates the side later (`border-width`, a style longhand, the merge onto an earlier rule's sides).
-    pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>,
+    pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>, pub collapse_grid: Option<Rc<crate::table::CollapseGrid>>, // AETHERTABLECOLLAPSEBORDERS (SR1274): a collapsed table's border grid (`table::layout_table` writes it after the cascade; the painter reads it)
     /// AETHERLAYOUTREMAINDERS (SR1299): `will-change` bits (1 a stacking context, 2 a fixed / absolute containing block), layout or
     /// paint containment (a containing block and a stacking context), `mix-blend-mode` other than normal (a stacking context;
     /// blending not painted), `aspect-ratio: auto && <ratio>` (a replaced box's natural ratio wins).
@@ -413,7 +413,7 @@ impl<H: Host> Default for PaintStyle<H> {
             outline_offset: None,
             currentcolor: 0,
             color_scheme: None, sys_color: None, sys_background: None, sys_border: None,
-            border_pending: None,
+            border_pending: None, collapse_grid: None,
             will_change: None, contain_cb: None, blend: None, aspect_auto: None, // AETHERLAYOUTREMAINDERS (SR1299)
         }
     }

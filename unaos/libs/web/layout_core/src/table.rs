@@ -11,8 +11,8 @@
 //! shrink-to-fit), distributes the difference over the columns in
 //! proportion to their max-content widths, and fixes every cell's
 //! border-box width to its columns. Rows stretch their cells to one
-//! height. `border-collapse: collapse` overlaps adjacent cell borders
-//! (each later cell/row is pulled back by the border it shares);
+//! height. `border-collapse: collapse` gives each grid line ONE border, its
+//! winner, half to each side (AETHERTABLECOLLAPSEBORDERS tail block);
 //! the separated model spaces cells by `border-spacing` (UA 2px), also
 //! around the table's edge.
 //!
@@ -175,14 +175,14 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
     if ncols == 0 {
         return;
     }
-    let cell_w = |tree: &LayoutTree<H>, c: NodeId| tree.taffy.layout(c).map(|l| l.size.width).unwrap_or(0.0);
+    let cg = if collapse { collapse_resolve(tree, table, &rows, &grid, &spanning, ncols) } else { None }; let trim = |tree: &LayoutTree<H>, c: NodeId| collapse_trim(tree, cg.as_ref(), c); let cell_w = |tree: &LayoutTree<H>, c: NodeId| tree.taffy.layout(c).map(|l| l.size.width).unwrap_or(0.0) - trim(tree, c);
     let mut maxw = vec![0.0f32; ncols];
     let mut minw = vec![0.0f32; ncols];
     let fixed_layout = paint.table_fixed == Some(true);
     for line in &grid {
         for &(c, col, span) in line {
             if span == 1 {
-                let mn = min_content(tree, c);
+                let mn = min_content(tree, c) - trim(tree, c);
                 maxw[col] = maxw[col].max(cell_w(tree, c)).max(mn);
                 minw[col] = minw[col].max(mn);
             }
@@ -192,7 +192,7 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
         for &(c, col, span) in line {
             if span > 1 {
                 let have: f32 = minw[col..col + span].iter().sum::<f32>() + spacing * (span - 1) as f32;
-                let need = min_content(tree, c);
+                let need = min_content(tree, c) - trim(tree, c);
                 if need > have {
                     let add = (need - have) / span as f32;
                     for w in &mut minw[col..col + span] {
@@ -223,7 +223,7 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
         }
         tree.taffy.style(c).map(|s| s.border.left.into_raw().value()).unwrap_or(0.0)
     };
-    let shared = if collapse {
+    let shared = if collapse && cg.is_none() {
         grid.iter().flat_map(|l| l.iter().skip(1)).map(|&(c, _, _)| overlap(tree, c)).fold(0.0f32, f32::max)
     } else {
         0.0
@@ -232,12 +232,12 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
     // Table width: the containing width when the author fixed it or the
     // columns overflow it, else shrink to the columns.
     let Ok(tl) = tree.taffy.layout(table).cloned() else { return };
-    let edges = tl.padding.left + tl.padding.right + tl.border.left + tl.border.right;
+    let edges = tl.padding.left + tl.padding.right + cg.as_ref().map_or(tl.border.left + tl.border.right, |g| g.table[1] + g.table[3]);
     let avail = (tl.size.width - edges).max(0.0);
     // Collapsed cells are widened by the shared border and pulled back by
     // the same amount, so only the separated model's spacing takes room.
     let gaps = spacing * (ncols + 1) as f32;
-    let kinds = declared_columns(tree, table, &grid, ncols, &minw, &mut maxw); let sum: f32 = maxw.iter().sum::<f32>() + gaps;
+    let kinds = declared_columns(tree, table, &grid, ncols, &minw, &mut maxw, &trim); let sum: f32 = maxw.iter().sum::<f32>() + gaps;
     let fixed = paint.has_width == Some(true) || fixed_layout;
     let total_min: f32 = minw.iter().sum();
     let mut target = if fixed || sum > avail { avail } else { sum };
@@ -252,7 +252,7 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
         let mut w: Vec<Option<f32>> = col_decls(tree, table, ncols).into_iter().map(|d| d.map(|(k, v)| if k == 2 { v * room } else { v })).collect();
         if let Some(first) = grid.first() {
             for &(c, col, span) in first {
-                if let Some(bw) = declared_cell_width(tree, c).map(|(k, v, pad)| if k == 2 { v * room + pad } else { v }) {
+                if let Some(bw) = declared_cell_width(tree, c).map(|(k, v, pad)| (if k == 2 { v * room + pad } else { v }) - if pad > 0.0 { trim(tree, c) } else { 0.0 }) { // AETHERTABLECOLLAPSEBORDERS (SR1274): a content-box cell counts half of each collapsed border (composed onto SR1294's reader at the fold)
                     for k in &mut w[col..col + span] {
                         *k = k.or(Some(bw / span as f32));
                     }
@@ -271,9 +271,9 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
         .map(|c| widths[..c].iter().sum::<f32>() + spacing * c as f32)
         .collect();
 
-    // Table box.
+    let cg = cg.map(|g| collapse_store(tree, table, g, &widths)); // Table box.
     if let Ok(st) = tree.taffy.style(table) {
-        let mut st = st.clone();
+        let mut st = st.clone(); collapse_table_style(&mut st, cg.as_deref(), fixed, tl.size.width);
         if !fixed || target > avail + 0.5 {
             st.size.width = Dimension::length(target + edges);
             st.box_sizing = BoxSizing::BorderBox;
@@ -324,7 +324,7 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
             if let Ok(st) = tree.taffy.style(c) {
                 let mut st = st.clone();
                 st.size.width = Dimension::length(w);
-                st.box_sizing = BoxSizing::BorderBox;
+                st.box_sizing = BoxSizing::BorderBox; collapse_cell_style(&mut st, cg.as_deref(), c);
                 st.flex_shrink = 0.0;
                 st.flex_grow = 0.0;
                 if spans_rows {
@@ -439,10 +439,10 @@ fn col_decls<H: Host>(tree: &LayoutTree<H>, table: NodeId, ncols: usize) -> Vec<
 /// declaration), `(2, fraction)` percent (it wins over px, css-tables-3 §3.9.2), from [`col_decls`] then every
 /// single-column cell ([`declared_cell_width`]). A fixed column's max-content becomes max(its px, its min-content); its
 /// min-content stays the content's (a cell width is no minimum: a 100px cell in a 50px table is 50 in Chromium 158).
-fn declared_columns<H: Host>(tree: &LayoutTree<H>, table: NodeId, grid: &[Vec<(NodeId, usize, usize)>], ncols: usize, minw: &[f32], maxw: &mut [f32]) -> Vec<(u8, f32)> {
+fn declared_columns<H: Host>(tree: &LayoutTree<H>, table: NodeId, grid: &[Vec<(NodeId, usize, usize)>], ncols: usize, minw: &[f32], maxw: &mut [f32], trim: &dyn Fn(&LayoutTree<H>, NodeId) -> f32) -> Vec<(u8, f32)> {
     let mut kinds: Vec<(u8, f32)> = col_decls(tree, table, ncols).into_iter().map(|d| d.unwrap_or((0, 0.0))).collect();
     for &(c, col, span) in grid.iter().flatten() {
-        let Some((k, v, _)) = declared_cell_width(tree, c).filter(|_| span == 1) else { continue };
+        let Some((k, v, pad)) = declared_cell_width(tree, c).filter(|_| span == 1) else { continue }; let v = if k == 1 && pad > 0.0 { v - trim(tree, c) } else { v }; // AETHERTABLECOLLAPSEBORDERS (SR1274): a content-box cell counts half of each collapsed border (composed at the fold)
         let cur = kinds[col];
         if k > cur.0 || (k == cur.0 && v > cur.1) {
             kinds[col] = (k, v);
@@ -587,5 +587,162 @@ pub fn unvalign_cells<H: Host>(tree: &mut LayoutTree<H>, moved: Vec<(NodeId, Len
             st.padding.top = p;
             let _ = tree.taffy.set_style(c, st);
         }
+    }
+}
+
+// ---- AETHERTABLECOLLAPSEBORDERS (LEDGER SR1274): collapsed borders, one winner per grid-line segment, half to each side (named tail block) ----
+
+/// AETHERTABLECOLLAPSEBORDERS (SR1274): one collapsed grid-line segment's winning border (CSS 2.2 §17.6.2.1): its width,
+/// its style code (`css::border_style_code`), and the box and side [top, right, bottom, left] it came from (the painter
+/// takes its colour there).
+#[derive(Debug, Clone, Copy)]
+pub struct CollapseEdge {
+    pub w: f32,
+    pub style: u8,
+    pub owner: NodeId,
+    pub side: u8,
+}
+
+/// AETHERTABLECOLLAPSEBORDERS (SR1274): a `border-collapse: collapse` table's border grid, made by `layout_table` and kept
+/// on the table's `PaintStyle::collapse_grid` for the painter. `cols`: the ncols + 1 vertical line offsets from the
+/// table's content-box left; `h`: (rows + 1) x ncols horizontal segments, `v`: rows x (ncols + 1) vertical segments
+/// (row-major; None = no line); `table` / `cells`: the used borders [top, right, bottom, left], half of each side's
+/// widest winner (Blink `TableBorders::GetCellBorders`: max over the spanned edges, then / 2, no odd-pixel bias).
+#[derive(Debug, Clone, Default)]
+pub struct CollapseGrid {
+    pub ncols: usize,
+    pub rows: Vec<NodeId>,
+    pub cols: Vec<f32>,
+    pub h: Vec<Option<CollapseEdge>>,
+    pub v: Vec<Option<CollapseEdge>>,
+    pub table: [f32; 4],
+    pub cells: crate::NodeMap<[f32; 4]>,
+}
+
+/// AETHERTABLECOLLAPSEBORDERS (SR1274): the conflict order after `hidden` / `none` (§17.6.2.1 steps 3-4): the wider
+/// border, then the style (double > solid > dashed > dotted; the 3D styles are folded into solid by the parser).
+pub fn collapse_rank(e: &CollapseEdge) -> (f32, u8) {
+    (e.w, [3u8, 2, 1, 4][e.style.min(3) as usize])
+}
+
+/// The border `b` contributes on `side`: None for a `none` side or a zero width; the width is the pass-one layout's
+/// (the cascaded used width, `border-width` folded).
+fn collapse_side<H: Host>(tree: &LayoutTree<H>, b: NodeId, side: usize) -> Option<CollapseEdge> {
+    let p = tree.paint_map.get(&b)?;
+    p.border?[side]?;
+    let l = tree.taffy.layout(b).ok()?;
+    let w = [l.border.top, l.border.right, l.border.bottom, l.border.left][side];
+    (w > 0.0).then(|| CollapseEdge { w, style: p.border_style.map_or(0, |s| s[side]), owner: b, side: side as u8 })
+}
+
+/// The winner of `cands` (ordered left / top cell, right / bottom cell, table): only a strictly higher rank replaces,
+/// so a cell beats the table and the left / top border wins a full tie (ltr).
+fn collapse_win(cands: [Option<CollapseEdge>; 3]) -> Option<CollapseEdge> {
+    cands.into_iter().flatten().fold(None, |best: Option<CollapseEdge>, e| match best {
+        Some(b) if collapse_rank(&e) <= collapse_rank(&b) => Some(b),
+        _ => Some(e),
+    })
+}
+
+/// The table's border grid: a slot-owner map over the rows (rowspans and colspans fill their slots), each segment the
+/// winner of the two slot owners' facing sides (and the table's side on an outer line; none between two slots of ONE
+/// spanning cell), each cell's and the table's used border half of its sides' widest winners.
+fn collapse_resolve<H: Host>(
+    tree: &LayoutTree<H>,
+    table: NodeId,
+    rows: &[NodeId],
+    grid: &[Vec<(NodeId, usize, usize)>],
+    spanning: &[(NodeId, usize, usize, usize)],
+    ncols: usize,
+) -> Option<CollapseGrid> {
+    let nr = rows.len();
+    let mut slot: Vec<Option<NodeId>> = vec![None; nr * ncols];
+    for (ri, line) in grid.iter().enumerate() {
+        for &(c, col, span) in line {
+            let rs = spanning.iter().find(|s| s.0 == c).map_or(1, |s| s.3);
+            for r in ri..(ri + rs).min(nr) {
+                for k in col..(col + span).min(ncols) {
+                    slot[r * ncols + k] = Some(c);
+                }
+            }
+        }
+    }
+    let at = |r: usize, k: usize| slot[r * ncols + k];
+    let side = |b: Option<NodeId>, s: usize| b.and_then(|b| collapse_side(tree, b, s));
+    let mut g = CollapseGrid { ncols, rows: rows.to_vec(), ..Default::default() };
+    for r in 0..nr {
+        for k in 0..=ncols {
+            let (l, rt) = (if k > 0 { at(r, k - 1) } else { None }, if k < ncols { at(r, k) } else { None });
+            let outer = if k == 0 { side(Some(table), 3) } else if k == ncols { side(Some(table), 1) } else { None };
+            g.v.push(if l.is_some() && l == rt { None } else { collapse_win([side(l, 1), side(rt, 3), outer]) });
+        }
+    }
+    for r in 0..=nr {
+        for c in 0..ncols {
+            let (t, b) = (if r > 0 { at(r - 1, c) } else { None }, if r < nr { at(r, c) } else { None });
+            let outer = if r == 0 { side(Some(table), 0) } else if r == nr { side(Some(table), 2) } else { None };
+            g.h.push(if t.is_some() && t == b { None } else { collapse_win([side(t, 2), side(b, 0), outer]) });
+        }
+    }
+    let wv = |g: &CollapseGrid, r: usize, k: usize| g.v[r * (ncols + 1) + k].map_or(0.0, |e| e.w);
+    let wh = |g: &CollapseGrid, r: usize, c: usize| g.h[r * ncols + c].map_or(0.0, |e| e.w);
+    let max = |it: &mut dyn Iterator<Item = f32>| it.fold(0.0f32, f32::max) / 2.0;
+    for (ri, line) in grid.iter().enumerate() {
+        for &(c, col, span) in line {
+            let rs = spanning.iter().find(|s| s.0 == c).map_or(1, |s| s.3).min(nr - ri);
+            let ce = (col + span).min(ncols);
+            let half = [
+                max(&mut (col..ce).map(|k| wh(&g, ri, k))),
+                max(&mut (ri..ri + rs).map(|r| wv(&g, r, ce))),
+                max(&mut (col..ce).map(|k| wh(&g, ri + rs, k))),
+                max(&mut (ri..ri + rs).map(|r| wv(&g, r, col))),
+            ];
+            g.cells.insert(c, half);
+        }
+    }
+    g.table = [
+        max(&mut (0..ncols).map(|k| wh(&g, 0, k))),
+        max(&mut (0..nr).map(|r| wv(&g, r, ncols))),
+        max(&mut (0..ncols).map(|k| wh(&g, nr, k))),
+        max(&mut (0..nr).map(|r| wv(&g, r, 0))),
+    ];
+    Some(g)
+}
+
+/// What the pass-one width of `cell` (full cascaded borders) carries beyond its collapsed half borders.
+fn collapse_trim<H: Host>(tree: &LayoutTree<H>, g: Option<&CollapseGrid>, cell: NodeId) -> f32 {
+    let Some(half) = g.and_then(|g| g.cells.get(&cell)) else { return 0.0 };
+    tree.taffy.layout(cell).map_or(0.0, |l| (l.border.left + l.border.right) - (half[1] + half[3]))
+}
+
+/// Takes the column widths into the grid and keeps it on the table for the painter.
+fn collapse_store<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, mut g: CollapseGrid, widths: &[f32]) -> Rc<CollapseGrid> {
+    g.cols = (0..=widths.len()).map(|k| widths[..k].iter().sum::<f32>()).collect();
+    let g = Rc::new(g);
+    if let Some(p) = tree.paint_map.get_mut(&table) {
+        p.collapse_grid = Some(g.clone());
+    }
+    g
+}
+
+fn collapse_rect(h: [f32; 4]) -> taffy::geometry::Rect<LengthPercentage> {
+    taffy::geometry::Rect { top: LengthPercentage::length(h[0]), right: LengthPercentage::length(h[1]), bottom: LengthPercentage::length(h[2]), left: LengthPercentage::length(h[3]) }
+}
+
+/// The collapsed table's border is half its outer lines' winners; a width-fixed one keeps its pass-one border box as a
+/// border-box length (Blink's UA `table { box-sizing: border-box }`), so its cells fill that width less the half borders.
+fn collapse_table_style(st: &mut Style, g: Option<&CollapseGrid>, fixed: bool, border_box: f32) {
+    let Some(g) = g else { return };
+    st.border = collapse_rect(g.table);
+    if fixed {
+        st.size.width = Dimension::length(border_box);
+        st.box_sizing = BoxSizing::BorderBox;
+    }
+}
+
+/// A collapsed cell's border is its half widths.
+fn collapse_cell_style(st: &mut Style, g: Option<&CollapseGrid>, cell: NodeId) {
+    if let Some(h) = g.and_then(|g| g.cells.get(&cell)) {
+        st.border = collapse_rect(*h);
     }
 }

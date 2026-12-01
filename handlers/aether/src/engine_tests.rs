@@ -2652,7 +2652,7 @@ mod tests {
     }
 
     /// CSS 2.2 §17.5.2.2 / §17.6: columns line up across rows, a 100% wide
-    /// table widens its columns in proportion, collapsed borders overlap.
+    /// table widens its columns in proportion, collapsed cells abut.
     #[test]
     fn test_table_layout_kat() {
         let t = laid_out(
@@ -2662,9 +2662,9 @@ mod tests {
         let (a, b, c, d) = (rect_by_id(&t, "a").unwrap(), rect_by_id(&t, "b").unwrap(), rect_by_id(&t, "c").unwrap(), rect_by_id(&t, "d").unwrap());
         assert_eq!(a.2, c.2, "column 1 cells share a width");
         assert_eq!(b.0, d.0, "column 2 starts at one x");
-        assert_eq!(b.0, a.0 + a.2 - 1.0, "collapsed: the shared border overlaps by 1px");
+        assert_eq!(b.0, a.0 + a.2, "collapsed: the cells abut (half the shared border each)");
         assert!((d.0 + d.2 - a.0 - 400.0).abs() <= 1.0, "the columns fill the 400px table: {a:?} {d:?}");
-        assert_eq!(c.1, a.1 + a.3 - 1.0, "rows overlap by the shared border");
+        assert_eq!(c.1, a.1 + a.3, "rows abut");
     }
 
     /// vertical-align: super grows its line box by Blink's shift
@@ -24328,18 +24328,18 @@ hello!</pre>
         assert!(a.0 > b.0, "browser: the first block is right of the second ({} vs {})", a.0, b.0);
     }
 
-    /// SR1255 (27a) KNOWN DEFECT: two `border: 2px` cells in `border-collapse: collapse`. Browser: the cells abut (cell b's
-    /// rect starts where a's ends: the shared border is split half and half). Today: b starts 2px inside a. Cause: the collapse
-    /// model pulls each later cell back by the whole shared border (unaos/libs/web/layout_core/src/table.rs:335-336, also the
-    /// module note :14-15). Owed AETHER-TABLE-COLLAPSE-HALF-BORDERS.
+    /// SR1255 (27a): two `border: 2px` cells in `border-collapse: collapse`. Browser: the cells abut (cell b's
+    /// rect starts where a's ends: the shared border is split half and half). AETHER-TABLE-COLLAPSE-HALF-BORDERS BUILT by
+    /// SR1274 (unaos/libs/web/layout_core/src/table.rs AETHERTABLECOLLAPSEBORDERS tail block: each cell takes half of
+    /// every line's winner).
     #[test]
-    fn audit_css_table_border_collapse_known_defect() {
+    fn audit_css_table_border_collapse() {
         let mut e = audit_css_engine(
             "td { border: 2px solid rgb(0, 0, 0); width: 50px }",
             r#"<table style="border-collapse:collapse"><tr><td id="a">x</td><td id="b">y</td></tr></table>"#,
         );
         let (a, b) = (imgalt_rect(&mut e, "a"), imgalt_rect(&mut e, "b"));
-        assert_eq!(b.0.round(), (a.0 + a.2).round() - 2.0, "today: a 2px overlap (browser: 0)");
+        assert_eq!(b.0.round(), (a.0 + a.2).round(), "browser: the cells abut");
     }
 
     /// SR1255 (27b): a `colspan=2` cell is as wide as the two cells below it.
@@ -25614,6 +25614,200 @@ hello!</pre>
         stylesheet_import_wait(&mut e, 60, |_| false);
         assert_eq!(pll_total(&hits), 0);
     }
+
+    // ---- AETHERTABLECOLLAPSEBORDERS (LEDGER SR1274): collapsed table borders, one centred line per grid segment (named tail block) ----
+
+    const TC_K: (u8, u8, u8) = (0, 0, 0);
+    const TC_Y: (u8, u8, u8) = (255, 255, 0);
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): a collapsed 3x3 table `#t` of cells `c<row><col>`, `extra` appended to the
+    /// cell CSS (`td { width: 48px; padding: 0; border: <border> solid black; yellow background and text }`).
+    fn tc_engine(border: &str, extra: &str) -> crate::AetherEngine {
+        let css = format!("td {{ width: 48px; padding: 0; border: {border} solid rgb(0, 0, 0); background: rgb(255, 255, 0); color: rgb(255, 255, 0) }} {extra}");
+        let rows: String = (0..3).map(|r| format!("<tr>{}</tr>", (0..3).map(|c| format!("<td id=\"c{r}{c}\">x</td>")).collect::<String>())).collect();
+        audit_css_engine(&css, &format!("<table id=\"t\" style=\"border-collapse:collapse\">{rows}</table>"))
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): the runs of non-background pixels (neither yellow nor white) along row `y`
+    /// (`across`) or column `y` (down), as (start, end exclusive, colour).
+    fn tc_runs(e: &crate::AetherEngine, across: bool, at: usize, len: usize) -> Vec<(usize, usize, (u8, u8, u8))> {
+        let mut out: Vec<(usize, usize, (u8, u8, u8))> = Vec::new();
+        for i in 0..len {
+            let p = if across { imgalt_px(e, i, at) } else { imgalt_px(e, at, i) };
+            if p == TC_Y || p == (255, 255, 255) {
+                continue;
+            }
+            match out.last_mut() {
+                Some(r) if r.1 == i && r.2 == p => r.1 = i + 1,
+                _ => out.push((i, i + 1, p)),
+            }
+        }
+        out
+    }
+
+    fn tc_mid(r: (f64, f64, f64, f64)) -> usize {
+        (r.1 + r.3 / 2.0) as usize
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): uniform 1px borders. Chromium: each cell takes half of every line (0.5px),
+    /// the table half of its outer lines: cells at x 0.5 / 49.5 / 98.5, 49 wide, table 148; taffy's pixel rounding
+    /// reports 1 / 50 / 99. One 1px line per grid line at x 0 / 49 / 98 / 147, cell background on both sides.
+    #[test]
+    fn table_collapse_uniform_1px() {
+        let mut e = tc_engine("1px", "");
+        let (a, b, c, d) = (imgalt_rect(&mut e, "c00"), imgalt_rect(&mut e, "c01"), imgalt_rect(&mut e, "c02"), imgalt_rect(&mut e, "c10"));
+        assert_eq!((a.0, a.2, b.0, c.0), (1.0, 49.0, 50.0, 99.0));
+        assert_eq!((b.0, c.0), (a.0 + a.2, b.0 + b.2), "the cells abut");
+        assert_eq!(d.1, a.1 + a.3, "the rows abut");
+        assert_eq!(imgalt_rect(&mut e, "t").2, 148.0);
+        let y = tc_mid(a);
+        assert_eq!(tc_runs(&e, true, y, 200), vec![(0, 1, TC_K), (49, 50, TC_K), (98, 99, TC_K), (147, 148, TC_K)]);
+        for x in [1, 48, 50, 97, 99, 146] {
+            assert_eq!(imgalt_px(&e, x, y), TC_Y, "background beside the line at x {x}");
+        }
+        let col = tc_runs(&e, false, 25, 150);
+        assert_eq!(col.len(), 4, "four horizontal lines: {col:?}");
+        assert!(col.iter().all(|r| r.1 - r.0 == 1 && r.2 == TC_K), "each a single black pixel: {col:?}");
+        assert_eq!(col[0].0, 0);
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): 2px (halves 1px: cells 50 wide at 1 / 51 / 101, table 152 = Chromium) and
+    /// 3px (halves 1.5px: Chromium x 1.5 / 52.5, 51 wide, table 156; lines 3px at 0 / 51 / 102 / 153).
+    #[test]
+    fn table_collapse_2px_and_3px() {
+        let mut e = tc_engine("2px", "");
+        let (a, b) = (imgalt_rect(&mut e, "c00"), imgalt_rect(&mut e, "c01"));
+        assert_eq!((a.0, a.2, b.0), (1.0, 50.0, 51.0));
+        assert_eq!(imgalt_rect(&mut e, "t").2, 152.0);
+        assert_eq!(tc_runs(&e, true, tc_mid(a), 200), vec![(0, 2, TC_K), (50, 52, TC_K), (100, 102, TC_K), (150, 152, TC_K)]);
+        let col = tc_runs(&e, false, 25, 150);
+        assert!(col.len() == 4 && col.iter().all(|r| r.1 - r.0 == 2), "{col:?}");
+        let mut e = tc_engine("3px", "");
+        let (a, b) = (imgalt_rect(&mut e, "c00"), imgalt_rect(&mut e, "c01"));
+        assert_eq!((a.2, b.0), (51.0, a.0 + a.2));
+        assert_eq!(imgalt_rect(&mut e, "t").2, 156.0);
+        assert_eq!(tc_runs(&e, true, tc_mid(a), 200), vec![(0, 3, TC_K), (51, 54, TC_K), (102, 105, TC_K), (153, 156, TC_K)]);
+        let col = tc_runs(&e, false, 25, 150);
+        assert!(col.len() == 4 && col.iter().all(|r| r.1 - r.0 == 3), "{col:?}");
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): the centre cell's 4px red border wins all four of its lines; its column is
+    /// 48 + 2 + 2 = 52 wide and columns 0 / 2 widen by (4 - 1) / 2 = 1.5 (lines at 0.5 / 51 / 103 / 153.5, table 154).
+    #[test]
+    fn table_collapse_wider_cell_wins() {
+        let red = (255, 0, 0);
+        let mut e = tc_engine("1px", "#c11 { border: 4px solid rgb(255, 0, 0) }");
+        let (m, top) = (imgalt_rect(&mut e, "c11"), imgalt_rect(&mut e, "c01"));
+        assert_eq!((m.0, m.2, top.0), (51.0, 52.0, 51.0));
+        assert_eq!(imgalt_rect(&mut e, "t").2, 154.0);
+        assert_eq!(tc_runs(&e, true, tc_mid(m), 200), vec![(0, 1, TC_K), (49, 53, red), (101, 105, red), (153, 154, TC_K)]);
+        assert_eq!(tc_runs(&e, true, tc_mid(top), 200), vec![(0, 1, TC_K), (51, 52, TC_K), (103, 104, TC_K), (153, 154, TC_K)]);
+        let col: Vec<(usize, (u8, u8, u8))> = tc_runs(&e, false, 77, 150).into_iter().map(|r| (r.1 - r.0, r.2)).collect();
+        assert_eq!(col, vec![(1, TC_K), (4, red), (4, red), (1, TC_K)]);
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): at equal width solid beats dashed: the shared line of a dashed blue and a
+    /// solid black 2px cell is unbroken black; the dashed cell's own outer line keeps its gaps.
+    #[test]
+    fn table_collapse_solid_beats_dashed() {
+        let mut e = audit_css_engine(
+            "td { width: 48px; padding: 0; background: rgb(255, 255, 0); color: rgb(255, 255, 0) } #a { border: 2px dashed rgb(0, 0, 255) } #b { border: 2px solid rgb(0, 0, 0) }",
+            r#"<table style="border-collapse:collapse"><tr><td id="a">x</td><td id="b">x</td></tr></table>"#,
+        );
+        let a = imgalt_rect(&mut e, "a");
+        let ys = (a.1 as usize + 3)..((a.1 + a.3) as usize - 3);
+        assert!(ys.clone().all(|y| imgalt_px(&e, 50, y) == TC_K && imgalt_px(&e, 51, y) == TC_K), "the shared line is solid black");
+        let outer: Vec<(u8, u8, u8)> = ys.map(|y| imgalt_px(&e, 0, y)).collect();
+        assert!(outer.contains(&(0, 0, 255)) && outer.iter().any(|&p| p != (0, 0, 255)), "the outer line is dashed blue (its gaps show the table's half, unpainted): {outer:?}");
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): a 3px green table border wins the outer lines over the 1px cells (the
+    /// inner lines stay 1px black); the table holds half of each outer line: 50 + 49 + 50 + 1.5 + 1.5 = 152 (Chromium).
+    #[test]
+    fn table_collapse_table_border_outer_winner() {
+        let g = (0, 128, 0);
+        let mut e = tc_engine("1px", "#t { border: 3px solid rgb(0, 128, 0) }");
+        assert_eq!(imgalt_rect(&mut e, "t").2, 152.0);
+        let y = tc_mid(imgalt_rect(&mut e, "c10"));
+        assert_eq!(tc_runs(&e, true, y, 200), vec![(0, 3, g), (51, 52, TC_K), (100, 101, TC_K), (149, 152, g)]);
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): a colspan=2 and a rowspan=2 cell have no internal line; their outer lines
+    /// and every other line are present.
+    #[test]
+    fn table_collapse_colspan_rowspan() {
+        let mut e = audit_css_engine(
+            "td { width: 48px; padding: 0; border: 1px solid rgb(0, 0, 0); background: rgb(255, 255, 0); color: rgb(255, 255, 0) }",
+            r#"<table style="border-collapse:collapse"><tr><td id="w" colspan="2">x</td><td id="h" rowspan="2">x</td></tr><tr><td id="r1">x</td><td>x</td></tr><tr><td>x</td><td>x</td><td>x</td></tr></table>"#,
+        );
+        let (w, r1, h) = (imgalt_rect(&mut e, "w"), imgalt_rect(&mut e, "r1"), imgalt_rect(&mut e, "h"));
+        assert_eq!(h.0, w.0 + w.2, "the rowspan cell abuts the colspan cell");
+        assert_eq!(tc_runs(&e, true, tc_mid(w), 200), vec![(0, 1, TC_K), (98, 99, TC_K), (147, 148, TC_K)]);
+        assert_eq!(tc_runs(&e, true, tc_mid(r1), 200), vec![(0, 1, TC_K), (49, 50, TC_K), (98, 99, TC_K), (147, 148, TC_K)]);
+        assert_eq!(tc_runs(&e, false, 122, 150).len(), 3, "no line inside the rowspan cell");
+        assert_eq!(tc_runs(&e, false, 25, 150).len(), 4);
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): `table-layout: fixed; width: 300px` collapsed: the table is 300 wide (Blink's
+    /// border-box table) and its three columns share 300 - 0.5 - 0.5 = 299.
+    #[test]
+    fn table_collapse_fixed_layout() {
+        let mut e = audit_css_engine(
+            "td { padding: 0; border: 1px solid rgb(0, 0, 0) }",
+            r#"<table id="t" style="border-collapse:collapse;table-layout:fixed;width:300px"><tr><td id="f0">a</td><td id="f1">b</td><td id="f2">c</td></tr></table>"#,
+        );
+        let (a, b, c) = (imgalt_rect(&mut e, "f0"), imgalt_rect(&mut e, "f1"), imgalt_rect(&mut e, "f2"));
+        assert_eq!(imgalt_rect(&mut e, "t").2, 300.0);
+        assert_eq!(a.2 + b.2 + c.2, 299.0, "{a:?} {b:?} {c:?}");
+        assert_eq!((b.0, c.0), (a.0 + a.2, b.0 + b.2));
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): a row background reaches the centre of every line around it (blue on both
+    /// sides of each 1px line pixel) and the lines paint over it (the line pixel stays black); the rows above and below
+    /// stay white past the line.
+    #[test]
+    fn table_collapse_row_background() {
+        let blue = (0, 0, 255);
+        let mut e = audit_css_engine(
+            "td { width: 48px; padding: 0; border: 1px solid rgb(0, 0, 0); color: rgb(0, 0, 255) } #r1 { background: rgb(0, 0, 255) }",
+            r#"<table style="border-collapse:collapse"><tr><td>x</td><td>x</td><td>x</td></tr><tr id="r1"><td id="m">x</td><td>x</td><td>x</td></tr><tr><td>x</td><td>x</td><td>x</td></tr></table>"#,
+        );
+        let y = tc_mid(imgalt_rect(&mut e, "m"));
+        for (x, want) in [(0, TC_K), (1, blue), (48, blue), (49, TC_K), (50, blue), (146, blue), (147, TC_K), (148, (255, 255, 255))] {
+            assert_eq!(imgalt_px(&e, x, y), want, "x {x}");
+        }
+        let lines: Vec<usize> = (0..150).filter(|&y| imgalt_px(&e, 25, y) == TC_K).collect();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        let (y1, y2) = (lines[1], lines[2]);
+        assert_eq!((imgalt_px(&e, 25, y1 - 1), imgalt_px(&e, 25, y1 + 1)), ((255, 255, 255), blue));
+        assert_eq!((imgalt_px(&e, 25, y2 - 1), imgalt_px(&e, 25, y2 + 1)), (blue, (255, 255, 255)));
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): getComputedStyle reports a collapsed cell's own specified border width (2px;
+    /// Blink halves it only in layout), its laid-out border being 1px.
+    #[test]
+    fn table_collapse_computed_border_width() {
+        let mut e = tc_engine("2px", "");
+        assert_eq!(audit_css_cs(&mut e, "c11", "border-left-width"), "2px");
+    }
+
+    /// AETHERTABLECOLLAPSEBORDERS (SR1274): each table keeps its own model: a separated table (spacing 4px) inside a
+    /// collapsed cell spaces its cells and strokes their own borders; a collapsed table inside a separated one abuts its
+    /// cells.
+    #[test]
+    fn table_collapse_nested_models() {
+        let mut e = audit_css_engine(
+            "td { padding: 0; border: 1px solid rgb(0, 0, 0) } .s td, .c td { width: 20px }",
+            r#"<table style="border-collapse:collapse"><tr><td><table class="s" style="border-collapse:separate;border-spacing:4px"><tr><td id="sa">x</td><td id="sb">x</td></tr></table></td></tr></table>
+               <table style="border-collapse:separate;border-spacing:4px"><tr><td><table class="c" style="border-collapse:collapse"><tr><td id="ca">x</td><td id="cb">x</td></tr></table></td></tr></table>"#,
+        );
+        let (sa, sb, ca, cb) = (imgalt_rect(&mut e, "sa"), imgalt_rect(&mut e, "sb"), imgalt_rect(&mut e, "ca"), imgalt_rect(&mut e, "cb"));
+        assert_eq!(sb.0, sa.0 + sa.2 + 4.0, "separated inside collapsed: 4px spacing");
+        assert_eq!(cb.0, ca.0 + ca.2, "collapsed inside separated: the cells abut");
+        assert_eq!(imgalt_px(&e, sa.0 as usize, tc_mid(sa)), TC_K, "the separated cell strokes its own left border");
+        assert_eq!(imgalt_px(&e, (sa.0 + sa.2) as usize - 1, tc_mid(sa)), TC_K, "and its right border");
+    }
+
     // ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): a text control commits `change` on blur / Enter; script focus() reaches the engine (named tail block) ----
 
     /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): `audit_js_page` with listeners on each `#id` of `ids` logging `<type>` for every type
