@@ -2247,7 +2247,7 @@ pub fn img_update_data(el: usize) {
         crate::images::get(&abs).is_some()
     } else if crate::images::has(&abs) {
         true
-    } else if abs.starts_with("http://") || abs.starts_with("https://") {
+    } else if abs.starts_with("http://") || abs.starts_with("https://") { crate::images::unfail(&abs); // AETHERIMGLAZYBROKEN (SR1228): a src / srcset / picture mutation decides a new request: the lazy pass asks again
         if !dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) {
             crate::images::request_lazy(&abs);
         }
@@ -2320,8 +2320,8 @@ Object.defineProperty(HTMLImageElement.prototype, 'decode', { writable: true, co
 
 /// AETHERIMGNATURALSRCSET (SR1222): HTML §4.8.4.3: a `loading=lazy` img whose selected http(s) source the lazy pass has
 /// not yet asked (not stored, not in flight) has a current request that is not completely available: the lazy pass's own
-/// ask rule (`AetherEngine::lazy_images_pass`). A lazy img whose fetch FAILED also reads here (no settled-failed record:
-/// owed AETHER-IMG-LAZY-BROKEN, as layout reads it Pending).
+/// ask rule (`AetherEngine::lazy_images_pass`). A lazy img whose fetch settled FAILED does not read here: it is broken,
+/// so complete (AETHERIMGLAZYBROKEN SR1228: `images::failed`, as layout reads it Failed).
 fn img_lazy_unrequested(el: usize, abs: &str) -> bool {
-    (abs.starts_with("http://") || abs.starts_with("https://")) && !crate::images::has(abs) && dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
+    (abs.starts_with("http://") || abs.starts_with("https://")) && !crate::images::has(abs) && dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) && !crate::images::failed(abs)
 }

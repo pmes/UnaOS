@@ -20,7 +20,7 @@ struct PageImages {
 
 /// Installs the current page's decoded images (see net::fetch_page).
 pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
-    STORE.with(|s| {
+    forget_failed(); STORE.with(|s| {
         let mut s = s.borrow_mut();
         s.base_url = base_url.to_string();
         s.images = images.into_iter().map(|(k, v)| (k, Rc::new(v))).collect();
@@ -542,7 +542,7 @@ pub fn take_lazy_loaded() -> usize {
                 let ok = img.is_some(); if let Some(img) = img { s.images.insert(k.clone(), Rc::new(img)); } settled.push((k, ok));
             }
         });
-        for (k, ok) in settled { crate::js::html::img_fetch_settled(&k, ok); }
+        for (k, ok) in settled { lazy_settled(&k, ok); crate::js::html::img_fetch_settled(&k, ok); }
     }
     n
 }
@@ -614,4 +614,48 @@ fn take_own_lazy_done() -> Vec<(String, Option<image::RgbaImage>)> {
     let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *q).into_iter().partition(|e| e.0 == me);
     *q = rest;
     mine.into_iter().map(|(_, k, img)| (k, img)).collect()
+}
+
+// ---- AETHERIMGLAZYBROKEN (LEDGER SR1228): one settled-failed record per (thread, url) beside LAZY_ASKED (named tail block) ----
+
+/// AETHERIMGLAZYBROKEN (SR1228): the urls whose off-thread fetch SETTLED failed (refused, fetch error, undecodable), keyed
+/// as `LAZY_ASKED` is (the asking engine thread, the absolute url). Written at the one settle ([`take_lazy_loaded`]),
+/// cleared by a new request decided on the SR1220 road ([`unfail`], `js::html::img_update_data`) and by this thread's next
+/// page ([`set_page`]). Locked alone: never held with `LAZY_ASKED`, `LAZY_DONE` or the store.
+static LAZY_FAILED: std::sync::Mutex<Option<std::collections::HashSet<(std::thread::ThreadId, String)>>> = std::sync::Mutex::new(None);
+
+/// AETHERIMGLAZYBROKEN (SR1228): `abs` settled failed for this engine thread and no new request was decided since: the lazy
+/// pass does not ask it again, a `loading=lazy` img on it is complete (broken) and layout reads it Failed (alt text).
+pub fn failed(abs: &str) -> bool {
+    LAZY_FAILED.lock().unwrap().as_ref().is_some_and(|f| f.contains(&(std::thread::current().id(), abs.to_string())))
+}
+
+/// AETHERIMGLAZYBROKEN (SR1228): a src / srcset / picture mutation decided a new request for `abs`: drop this thread's
+/// settled-failed record, so the lazy pass asks it again.
+pub fn unfail(abs: &str) {
+    if let Some(f) = LAZY_FAILED.lock().unwrap().as_mut() {
+        f.remove(&(std::thread::current().id(), abs.to_string()));
+    }
+}
+
+/// AETHERIMGLAZYBROKEN (SR1228): the road settled `abs` on this thread: a failure is recorded, a success clears the record.
+fn lazy_settled(abs: &str, ok: bool) {
+    let key = (std::thread::current().id(), abs.to_string());
+    let mut f = LAZY_FAILED.lock().unwrap();
+    if ok {
+        if let Some(f) = f.as_mut() {
+            f.remove(&key);
+        }
+    } else {
+        f.get_or_insert_with(Default::default).insert(key);
+    }
+}
+
+/// AETHERIMGLAZYBROKEN (SR1228): a new page on this engine thread: drop ONLY this thread's records (another engine thread's
+/// page keeps its own).
+fn forget_failed() {
+    let me = std::thread::current().id();
+    if let Some(f) = LAZY_FAILED.lock().unwrap().as_mut() {
+        f.retain(|(t, _)| *t != me);
+    }
 }

@@ -18810,16 +18810,81 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "c:false:0,l:true:1", 500), "c:false:0,l:true:1", "complete once its load settles");
     }
 
-    /// AETHERIMGNATURALSRCSET (SR1222): KNOWN DEFECT pinned (AETHER-IMG-LAZY-BROKEN owed): a lazy img whose fetch failed is
-    /// neither stored nor in flight, so its `error` handler reads `complete` FALSE (HTML: true, broken) until a settled-failed
-    /// record exists; layout reads the same img Pending (AETHER-IMG-ALT-LAZYFAIL).
+    /// AETHERIMGNATURALSRCSET (SR1222), flipped by AETHERIMGLAZYBROKEN (SR1228): a lazy img whose fetch failed is broken, so
+    /// its `error` handler reads `complete` TRUE (HTML), once (armed: `e:false`, repeated per refetch).
     #[test]
-    fn img_natural_srcset_lazy_failed_known_defect() {
+    fn img_natural_srcset_lazy_failed() {
         let (port, _) = img_complete_pending_server();
         let mut e = img_natural_lazy_engine(port, "/cp-missing-lazy.gif");
         e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
-        let log = live_loop_frames(&mut e, "e:false", 500);
-        assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
+        assert_eq!(live_loop_frames(&mut e, "e:true", 500), "e:true", "a failed lazy img reads complete true");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), "e:true", "one error");
+    }
+
+    // ---- AETHERIMGLAZYBROKEN (LEDGER SR1228): a settled-failed lazy img is asked once, fires one `error`, reads complete and paints its alt (named tail block) ----
+
+    /// AETHERIMGLAZYBROKEN (SR1228): one 404 lazy img (SR1220's server counts `/cp-shared` hits, 404s `/cp-missing`): scrolled
+    /// near it is asked ONCE and fires ONE `error` reading `complete` true across six more scroll passes and their frames
+    /// (armed: the lazy pass asked the unstored url again after every settle and scroll, `e:false` per round trip); its
+    /// naturalWidth is 0 and `decode()` rejects.
+    #[test]
+    fn img_lazy_broken_one_request_one_error() {
+        let (port, hits) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/cp-missing/cp-shared-lb.gif");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "e:true", 500), "e:true", "the failure settles broken");
+        for dy in [100.0, -100.0, 50.0, -50.0, 100.0, -100.0] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            live_loop_frames(&mut e, "-", 20);
+        }
+        assert_eq!(live_loop_log(&e), "e:true", "one error, no refetch loop");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request for a settled-failed lazy url");
+        e.js_engine.as_mut().unwrap().eval_string("L('n:' + z.naturalWidth + ':' + z.complete); z.decode().then(function () { L('dres'); }, function () { L('drej'); }); ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "e:true,n:0:true,drej", 50), "e:true,n:0:true,drej", "broken: naturalWidth 0, decode() rejects");
+    }
+
+    /// AETHERIMGLAZYBROKEN (SR1228): the SR1220 retry road clears the record: `z.src = z.src` on the broken lazy img and the
+    /// next lazy pass asks it ONCE more and fires ONE more `error`, then it stays settled; an EAGER 404 img's retry from its
+    /// `error` handler (`request_lazy`, which never reads the record) still settles a second `error`, unchanged.
+    #[test]
+    fn img_lazy_broken_src_set_again_requests_once() {
+        let (port, hits) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/cp-missing/cp-shared-lb2.gif");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "e:true", 500), "e:true");
+        e.js_engine.as_mut().unwrap().eval_string("z.src = z.src; ''").unwrap();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(live_loop_frames(&mut e, "e:true,e:true", 500), "e:true,e:true", "a src set re-requests");
+        for dy in [100.0, -100.0, 50.0] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            live_loop_frames(&mut e, "-", 20);
+        }
+        assert_eq!((live_loop_log(&e).as_str(), hits.load(std::sync::atomic::Ordering::SeqCst)), ("e:true,e:true", 2), "once per decided request");
+        e.js_engine.as_mut().unwrap().eval_string("var m = new Image(); m.onerror = function () { L('me:' + m.complete); if (!window.r) { window.r = 1; m.src = m.src; } }; m.src = '/cp-missing/cp-shared-eager.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "e:true,e:true,me:true,me:true", 500), "e:true,e:true,me:true,me:true", "the eager retry settles again");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!((live_loop_log(&e).as_str(), hits.load(std::sync::atomic::Ordering::SeqCst)), ("e:true,e:true,me:true,me:true", 4), "eager: one request per retry, no loop");
+    }
+
+    /// AETHERIMGLAZYBROKEN (SR1228): AETHER-IMG-ALT-LAZYFAIL: an unsized `loading=lazy` img with alt="Hi" at the top of the page
+    /// on a 404: once its `error` settles, layout reads it Failed and its alt text paints in a non-empty box (armed: Pending,
+    /// no alt ink).
+    #[test]
+    fn img_lazy_broken_alt_paints() {
+        let (port, _) = img_complete_pending_server();
+        let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0;font:16px sans-serif\"><div><img id=\"a\" loading=\"lazy\" alt=\"Hi\" src=\"/cp-missing/lb-alt.gif\"></div><script>var a = document.getElementById('a'); a.addEventListener('error', function () { L('e:' + a.complete); });</script></body></html>";
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, "e:true", 500), "e:true", "the lazy img at the top is asked at load and fails");
+        e.render_frame();
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        assert!(w > 0.5 && h > 0.5, "a broken lazy img with alt has a box ({w}x{h})");
+        let (x0, y0) = (l.max(0.0) as usize, t.max(0.0) as usize);
+        assert!(imgalt_ink(&e, x0, x0 + w.ceil() as usize, y0, y0 + h.ceil() as usize) > 0, "its alt text paints");
     }
 
     // ---- AETHERCSSOMMINMAXUSED (LEDGER SR1227): a %-math max-width keeps the auto-margin road; gCS reads the four computed (named tail block) ----
