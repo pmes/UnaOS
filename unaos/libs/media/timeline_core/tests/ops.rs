@@ -13112,6 +13112,47 @@ fn striatrackdupmeters_track_step() {
     println!("striatrackdupmeters: dup Insert(1) fwd, undo inv, redo fwd, delete none");
 }
 
+// ---- STRIATRACKDUPMETERSDRAG (LEDGER SR10181): the track maps of several steps, in step order (named tail block) ----
+
+/// V1 + A1 (two clips each), V1's first clip selected: `track-dup` tags Insert(1), then `track+ audio` Insert(3) (the slot
+/// after A1, now at 2; hand-worked). `undo 2` reads both maps undone in step order [Insert(3), Insert(1)]; `redo 2`
+/// forward [Insert(1), Insert(3)]; `walk_all("undo")` from the same depth reads as `undo 2`; an undo then a commit (the
+/// depth back where it was) reads `None`. Written, not run.
+#[test]
+fn striatrackdupmetersdrag_track_steps() {
+    use timeline_core::editor::{EditorState, TrackMap};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    for k in [Kind::Video, Kind::Audio] {
+        let t = tl.add_track(k);
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    }
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    let mark = |s: &EditorState| (s.commits(), s.undo_depth());
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.verb("track+ audio"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks.len(), 4);
+    let undone: &[Option<TrackMap>] = &[Some(TrackMap::Insert(3)), Some(TrackMap::Insert(1))];
+    let redone: &[Option<TrackMap>] = &[Some(TrackMap::Insert(1)), Some(TrackMap::Insert(3))];
+    let m0 = mark(&st);
+    assert!(st.undo_jump_word("undo 2").is_some());
+    assert_eq!(st.track_steps(m0.0, m0.1), Some((undone, false)));
+    assert_eq!(st.track_step(m0.0, m0.1), None, "two steps: the one-step view names none");
+    let m1 = mark(&st);
+    assert!(st.undo_jump_word("redo 2").is_some());
+    assert_eq!(st.track_steps(m1.0, m1.1), Some((redone, true)));
+    let m2 = mark(&st);
+    assert_eq!(st.walk_all("undo"), 2);
+    assert_eq!(st.track_steps(m2.0, m2.1), Some((undone, false)));
+    assert!(st.undo_jump_word("redo 2").is_some());
+    let m3 = mark(&st);
+    assert!(st.undo());
+    assert_eq!(st.add_track(Kind::Video), Ok(()));
+    assert_eq!(st.track_steps(m3.0, m3.1), None, "an undo then a commit: not one direction");
+    println!("striatrackdupmetersdrag: undo 2 [Insert(3), Insert(1)] inv, redo 2 [Insert(1), Insert(3)] fwd, mixed none");
+}
+
 // ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): how many joins a range lift drops and trims (named tail block) ----
 
 /// striaextractxfadetrim_wide() (V1 = A1 = A[0,10)@0 B[20,30)@10, Dissolve V1 at 10 dur 4, explicit audio crossfade A1 at
@@ -14285,4 +14326,262 @@ fn striaundohisttrackgainunity_unity_names_track() {
     assert_eq!(st.verb("track-gain A1"), Some(Ok(())));
     assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (0, 0, 2));
     assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1");
+}
+
+// ---- STRIARATEDSPANONE (LEDGER SR10170): fill and duration take ONE span conversion, `rated_span` (named tail block) ----
+
+/// NLE-RATED-SPAN-ONE. `fill-gap` asks the clip's length plus the gap through the same `rated_span` `set_duration` takes,
+/// so the two roads land on the same timeline. Hand-worked: 2x B 40..60@20 (len 10), C@50: want 30, span 60, src_out
+/// 100. Reversed 0.5x B 40..45@20 (len 10), C@34: want 14, span 7, src_in 38, at 20, end 34; C@33: want 13, span 6 has
+/// length 12, off the grid, both refused `OffGrid`, nothing changed. Written, not run.
+#[test]
+fn striaratedspanone_fill_and_duration_one_span() {
+    use timeline_core::editor::EditorState;
+    let tl = striafillgaprate_fast_track();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.set_duration(&[(0, 1)], 30, false).unwrap(), "2x: fill == duration 30");
+    assert_eq!(st.timeline.tracks[0].clips[1].src_out, 100);
+    let track = |c_at: i64| {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 200);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = vec![Clip::new(a, 40, 45, 20).at_rate(0x8000).reversed(true), Clip::new(a, 0, 10, c_at)];
+        tl.validate().unwrap();
+        tl
+    };
+    let tl = track(34);
+    assert_eq!(tl.tracks[0].clips[0].len(), 10);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.set_duration(&[(0, 0)], 14, false).unwrap(), "reversed 0.5x: fill == duration 14");
+    let b = st.timeline.tracks[0].clips[0];
+    assert_eq!((b.src_in, b.src_out, b.at, b.end(), st.undo_depth()), (38, 45, 20, 34, 1));
+    let tl = track(33);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::OffGrid)));
+    assert_eq!(tl.set_duration(&[(0, 0)], 13, false), Err(EditError::OffGrid));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striaratedspanone: 2x fill == duration 30; reversed 0.5x fill == duration 14; gap 3 both {}", EditError::OffGrid);
+}
+// ---- STRIALINKLONEMATE (LEDGER SR10179): a mate left alone by delete or lift is unlinked (named tail block) ----
+
+/// Hand-worked on `striacliplink_linked` (V1 A[0,10)@0 g1 + B[20,30)@10 g0; A1 the same): V1's A selected `alone`, then
+/// `delete`: V1 is B alone at 0 (10 - 10), A1's A, now the only member of group 1, goes to group 0 (every other field
+/// kept), A1's B untouched; one undo step, and undo puts group 1 back on both. Written, not run.
+#[test]
+fn strialinklonemate_delete_alone_unlinks_mate() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, vec![Clip { at: 0, ..tl.tracks[0].clips[1] }]);
+    assert_eq!(st.timeline.tracks[1].clips[0], Clip { group: 0, ..tl.tracks[1].clips[0] }, "the lone mate is unlinked");
+    assert_eq!(st.timeline.tracks[1].clips[1], tl.tracks[1].clips[1]);
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("strialinklonemate: alone + delete unlinks the mate, one undo step");
+}
+
+/// Hand-worked: A1's A selected `alone`, then `lift`: A1 is B alone at 10 (the hole stays), V1's A goes to group 0, V1's
+/// B untouched. Written, not run.
+#[test]
+fn strialinklonemate_lift_alone_unlinks_mate() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("lift"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips, vec![tl.tracks[1].clips[1]]);
+    assert_eq!(st.timeline.tracks[0].clips[0], Clip { group: 0, ..tl.tracks[0].clips[0] }, "the lone mate is unlinked");
+    assert_eq!(st.timeline.tracks[0].clips[1], tl.tracks[0].clips[1]);
+    assert_eq!(st.undo_depth(), 1);
+    println!("strialinklonemate: alone + lift unlinks the mate");
+}
+
+/// Hand-worked: a third member A2 A[0,10)@0 in group 1; V1's A `alone` then `delete` leaves A1's A and A2's A, two
+/// survivors, still linked to each other. Written, not run.
+#[test]
+fn strialinklonemate_two_survivors_stay_linked() {
+    let mut tl = striacliplink_linked();
+    let a2 = tl.add_track(Kind::Audio);
+    let c = tl.tracks[1].clips[0];
+    tl.tracks[a2].clips = vec![c];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].clips[0].group, st.timeline.tracks[a2].clips[0].group), (1, 1));
+    assert_eq!(st.timeline.mates(1, 0), vec![(1, 0), (a2, 0)]);
+    println!("strialinklonemate: two survivors keep their group");
+}
+
+/// Hand-worked: with A1 locked, V1's A `alone` then `delete` commits (the lock guard sees A1 byte-identical: its A keeps
+/// a lone group 1, as SR10138's skip). Written, not run.
+#[test]
+fn strialinklonemate_locked_mate_keeps_group() {
+    let lk = striacliplink_linked().set_track_lock(1, true).unwrap();
+    let mut st = EditorState::new(lk.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline.tracks[1], lk.tracks[1]);
+    println!("strialinklonemate: a locked mate keeps its group; the delete commits");
+}
+
+/// Hand-worked: V1's A `alone` then `cut` leaves A1's A in group 1 (cut is a move's first half, owed
+/// NLE-LINK-LONE-MATE-CUT), the clipboard copy keeps group 1, and `paste` at 0 lays it back on V1 [0,10): the two re-pair.
+/// Written, not run.
+#[test]
+fn strialinklonemate_cut_keeps_mate_and_paste_repairs() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("cut"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, vec![tl.tracks[0].clips[1]], "the hole stays");
+    assert_eq!(st.timeline.tracks[1], tl.tracks[1], "the mate keeps group 1");
+    assert_eq!(st.clipboard.iter().map(|e| e.2.group).collect::<Vec<_>>(), vec![1]);
+    st.seek(0);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, tl.tracks[0].clips);
+    assert_eq!(st.timeline.mates(1, 0), vec![(0, 0), (1, 0)], "re-paired");
+    println!("strialinklonemate: alone + cut keeps the mate's group; paste re-pairs");
+}
+// ---- STRIASELECTMORELOCK (LEDGER SR10180): select-invert / -under / -same and select-marks skip a locked or muted track (named tail block) ----
+
+/// SR9216's fixture (V1 A@0, A@10, A@20; V2 B[0,10)@5, B[10,20)@20) with marks 5..20, then V2 locked, hand-worked:
+/// `select-under` / `select-invert` / `select-marks [touch]` give no pick on V2; with the primary on V2 the every-track
+/// `select-under` picks on V1, the scoped `select-marks track` and `select-invert` find none and are refused
+/// `EditError::Select` with the set kept; no undo step. Written, not run.
+#[test]
+fn striaselectmorelock_invert_under_marks_skip_a_locked_track() {
+    let mut st = striaselectfwd_state();
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let (tl, d0) = (st.timeline.clone(), st.undo_depth());
+    st.timeline.tracks[1].locked = true;
+    st.seek(7);
+    assert_eq!(st.verb("select-under"), Some(Ok(())), "B@5 shows tick 7 but V2 is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    st.deselect();
+    assert_eq!(st.verb("select-invert"), Some(Ok(())), "nothing selected: every clip but V2's");
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2)]);
+    assert_eq!(st.verb("select-marks"), Some(Ok(())), "B[5,15) lies inside 5..20 but V2 is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1)], Some((0, 1))));
+    assert_eq!(st.verb("select-marks touch"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1)]);
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("select-marks track"), Some(Err(EditError::Select)), "the primary's track is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    assert_eq!(st.verb("select-invert"), Some(Err(EditError::Select)), "the primary's track is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    assert_eq!(st.verb("select-under"), Some(Ok(())), "an every-track word picks on the other tracks");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    st.timeline.tracks[1].locked = false;
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "view words: no commit");
+    println!("striaselectmorelock: locked V2 gives no pick to invert / under / marks; scoped primary there -> {}", EditError::Select);
+}
+
+/// `select-same` skips a muted or locked track: the primary's reel lives on one track only in this fixture, so a muted
+/// primary track leaves no pick (`EditError::Select`, the set kept); a locked V2 leaves V1's A clips as before. Written,
+/// not run; hand-worked.
+#[test]
+fn striaselectmorelock_same_skips_a_muted_track() {
+    let mut st = striaselectfwd_state();
+    st.timeline.tracks[1].muted = true;
+    st.select(1, 1).unwrap();
+    assert_eq!(st.verb("select-same"), Some(Err(EditError::Select)), "reel B lives only on the muted V2");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 1)], Some((1, 1))));
+    st.timeline.tracks[1].muted = false;
+    st.timeline.tracks[0].muted = true;
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-same"), Some(Err(EditError::Select)), "reel A lives only on the muted V1");
+    assert_eq!(st.set, vec![(0, 0)]);
+    st.timeline.tracks[0].muted = false;
+    st.timeline.tracks[1].locked = true;
+    assert_eq!(st.verb("select-same"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1), (0, 2)], Some((0, 0))));
+    println!("striaselectmorelock: select-same skips a muted track -> {}", EditError::Select);
+}
+
+// ---- STRIAPASTEINSERTRETARGET (LEDGER SR10183): paste-insert keeps the originals' joins on the originals (named tail block) ----
+
+/// Hand-worked: SR10147's dissolved pair (V1 A 13..23 @0, B 0..10 @10, Dissolve 2 ease In @10); copy both, seek 5,
+/// `paste-insert`: A splits at 5, the walk leaves A1@0, A'@5, B'@15, A2@25, B@30; the original's dissolve sits on the
+/// original cut at 30 (not the pasted cut at 15) and the pasted pair's own dissolve at 15; ONE undo step back.
+#[test]
+fn striapasteinsertretarget_original_keeps_its_dissolve() {
+    let mut st = striacopypastetrans_dissolved();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(5);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 5, 15, 25, 30]);
+    assert_eq!(striacopypastetrans_cuts(&st), vec![15, 30]);
+    for x in &st.timeline.tracks[0].transitions {
+        assert_eq!((x.kind, x.dur, x.ease, x.from_black, x.to_black), (timeline_core::TransitionKind::Dissolve, 2, timeline_core::Ease::In, false, false));
+    }
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    println!("striapasteinsertretarget: paste-insert at 5 keeps the original dissolve at 30, the pasted one at 15");
+}
+
+/// Hand-worked: an equal-power crossfade of 3 on A1's cut at 10; copy A1's pair, seek 5, `paste-insert`: the original
+/// crossfade on the original cut at 30, the pasted pair's at 15.
+#[test]
+fn striapasteinsertretarget_original_keeps_its_audio_xfade() {
+    let mut st = striacopypastetrans_pair();
+    st.timeline = st.timeline.add_audio_xfade(1, 10, 3, timeline_core::Curve::EqualPower).unwrap();
+    st.select(1, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(5);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    let got: Vec<(usize, i64, i64, timeline_core::Curve)> = st.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur, x.curve)).collect();
+    assert_eq!(got, vec![(1, 15, 3, timeline_core::Curve::EqualPower), (1, 30, 3, timeline_core::Curve::EqualPower)]);
+    println!("striapasteinsertretarget: paste-insert at 5 keeps the original crossfade at 30");
+}
+
+/// Hand-worked: V1 A 13..23 @0, B 0..10 @20, a to-black of 2 on B's end at 30; copy B, seek 12, `paste-insert`: B'@12..22,
+/// B pushed to 30..40; the to-black stays on B's end at 40 (the walk's nearest match was B' at 22) and B' has none.
+#[test]
+fn striapasteinsertretarget_to_black_stays_on_the_original() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 20)];
+    let tl = tl.add_transition_to_black(0, 30, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(12);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 12, 30]);
+    assert_eq!(st.timeline.tracks[0].transitions.iter().map(|x| (x.at, x.to_black)).collect::<Vec<_>>(), vec![(40, true)]);
+    println!("striapasteinsertretarget: paste-insert at 12 keeps the to-black on the original's end at 40");
+}
+
+/// Hand-worked: copy A alone from the dissolved pair, seek 10 (the dissolved cut), `paste-insert`: A' would sit in the cut
+/// (A@0, A'@10, B@20), so the original cut is gone; NLE3E refuses by name, `Transition`, and nothing changes (before
+/// SR10183 the dissolve landed on A'|B at 20 because A' has A's tail).
+#[test]
+fn striapasteinsertretarget_insert_into_the_cut_refuses() {
+    let mut st = striacopypastetrans_dissolved();
+    st.select(0, 0).unwrap();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(10);
+    assert_eq!(st.verb("paste-insert"), Some(Err(EditError::Transition)));
+    assert_eq!(st.timeline, tl0);
+    assert_eq!((st.undo_depth(), st.playhead), (0, 10));
+    println!("striapasteinsertretarget: paste-insert into the dissolved cut refuses Transition, nothing changed");
 }

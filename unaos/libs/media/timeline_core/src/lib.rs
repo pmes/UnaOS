@@ -5138,7 +5138,7 @@ mod striachaptersmp4_tests {
 // the LAST source tick and `end() - 1` a tick >= `src_in` (`len` is the ceiling). `len` is unchanged. The schedule needs no
 // arm: its continuity (`src_at(t + 1)`) holds on a descending clip, so a reversed clip seeks once and its run continues
 // backwards (the host's `vid_back` / `take_reversed` serve that). What a reversed clip does not support yet is refused
-// `Rate` by name (since SR9094 / SR9152 lifted; an off-grid cut or follow is `OffGrid` since SR9848) (NLE-REVERSE-EDIT / NLE-REVERSE-HANDLE owed): a cut through it (`cut_clean`: `split`, `place`), a
+// `Rate` by name (since SR9094 / SR9152 lifted; an off-grid cut or follow is `OffGrid` since SR9848) (NLE-REVERSE-EDIT BUILT by SR9094, NLE-REVERSE-HANDLE BUILT by SR9130): a cut through it (`cut_clean`: `split`, `place`), a
 // slide's butted follow (`slide_follows_rated`), and the editor's trims (`EditorState::trim` / `ripple_trim`). Its outgoing
 // handle runs below `src_in` at its rate (`Clip::handle_at`: STRIAREVERSEHANDLE SR9130 at 1x, STRIAREVERSERATE SR9152 at
 // any rate), so no handle is refused for being reversed.
@@ -5373,8 +5373,8 @@ mod striachaptersmkv_tests {
 // it. A trim moves one source edge and the timeline edge that SHOWS it (`trimmed_at`): forward `trim_in` keeps the end and
 // `trim_out` the start, as before; reversed, the anchors flip, so every untouched tick keeps its frame. `moved_cut` keys a
 // cut on the source tick it sees (`head_edge` / `tail_edge`). The editor names the TIMELINE edge on a reversed selection
-// (editor.rs tail `timeline_edge`). Still refused by name: a reversed OUTGOING of a handle (`validate_reverse`,
-// NLE-REVERSE-HANDLE owed), a cut or follow off a rated clip's frame grid (`OffGrid` since SR9848).
+// (editor.rs tail `timeline_edge`). Still refused by name: a cut or follow off a rated clip's frame grid (`OffGrid` since SR9848); a reversed
+// outgoing of a handle is not refused (NLE-REVERSE-HANDLE BUILT by SR9130; `validate_reverse` gone since SR9152).
 
 /// STRIAREVERSEEDIT: clip `c` cut at timeline tick `at` (head keeps `at`, the tail starts at `at`), either direction; `at`
 /// may lie past an edge (a slide's follow). `k = floor((at - c.at) * rate)` source ticks go to the head: forward the head
@@ -5603,9 +5603,10 @@ impl Clip {
 // list segment at a negative `media_rate` lays the window its magnitude would, played backwards (`lay_edit_list`).
 
 impl Clip {
-    /// STRIAREVERSEHANDLE: how many handle (timeline) ticks `k` keep `handle_at(k)` inside `0..duration`: at 1x
+    // STRIAREVERSEHANDLE: how many handle (timeline) ticks `k` keep `handle_at(k)` inside `0..duration` is `Clip::handle_room`: at 1x
+    // `duration - src_out` forward, `src_in` reversed.
     /// STRIAREVERSEHANDLE: the source tick of handle tick `k` (0 = the first tick past the clip's end): at 1x `src_out + k`
-    /// `duration - src_out` forward, `src_in - 1 - k` reversed; STRIAREVERSERATE (SR9152): the clip's own `src_at` continued, at its rate; STRIAREVERSERATE (SR9152): at the clip's rate.
+    /// forward, `src_in - 1 - k` reversed; STRIAREVERSERATE (SR9152): the clip's own `src_at` continued, at its rate.
     pub fn handle_at(&self, k: i64) -> i64 {
         self.src_at(self.end() + k) // STRIAREVERSERATE (SR9152): one rule, both directions, any rate
     }
@@ -6119,7 +6120,7 @@ impl Timeline {
         let (Some(e0), Some(e1), Some(l0), Some(l1)) = (t.clips.get(lo), t.clips.get(mid - 1), t.clips.get(mid), t.clips.get(hi - 1)) else { return false };
         let edges = [e0.at, e1.end(), l0.at, l1.end()];
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_black(track, lo, mid, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail); STRIACLIPSWAPEDGEGAP (SR10104): and a black fade of the gap between the runs (file tail)
+            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_carried(track, lo, mid, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail); STRIACLIPSWAPEDGEGAP (SR10104): and a black fade of the gap between the runs (file tail)
             Kind::Audio => {
                 [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some() && !(ci == mid && self.swap_mid_xfade(track, mid).is_some())) // STRIACLIPSWAPAUDIO (SR9265): an explicit record on the butted run-neighbour cut is carried, not a pin (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
@@ -6376,7 +6377,7 @@ impl Timeline {
             let d = if lo + i < mid { de } else { dl };
             tl = tl.place(track, Clip { at: c.at + d, ..*c }, Mode::Overwrite)?;
         }
-        self.swap_retarget_outer(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): the outer black transitions kept on the span's edges (file tail)
+        self.swap_retarget_outer(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): the outer transitions (black or plain) kept on the span's edges (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -8183,8 +8184,8 @@ mod striagainenvrate_tests {
 // an outer edge, butted to a clip outside the runs, is carried the same way (STRIACLIPSWAPEDGEPLAIN SR10162); a black one of the gap between the runs moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 impl Timeline {
     /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail,
-    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104). It takes PLAIN transitions too, despite its name: a plain one on clip `lo`'s head or clip `hi - 1`'s tail (STRIACLIPSWAPEDGEPLAIN SR10162; the rename is owed NLE-CLIP-SWAP-OUTER-NAME).
-    fn swap_outer_black(&self, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> bool {
+    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104), or a plain one on clip `lo`'s head or clip `hi - 1`'s tail (STRIACLIPSWAPEDGEPLAIN SR10162); named for what it does, an outer record the swap carries (STRIASWAPOUTERNAME SR10167; the old name said black only).
+    fn swap_outer_carried(&self, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
         let (Some(h), Some(e)) = (t.clips.get(lo), hi.checked_sub(1).and_then(|i| t.clips.get(i))) else { return false };
         let plain = !x.from_black && !x.to_black && (x.at == h.at || x.at == e.end()); // STRIACLIPSWAPEDGEPLAIN (SR10162): a plain transition on an outer edge, butted to a clip outside the runs
@@ -8194,7 +8195,7 @@ impl Timeline {
     /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer transitions on their ticks (see the block);
     /// a gap's black fade on the new gap's edge (STRIACLIPSWAPEDGEGAP SR10104).
     fn swap_retarget_outer(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
-        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, mid, hi, x)).copied().collect();
+        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_carried(track, lo, mid, hi, x)).copied().collect();
         if outer.is_empty() {
             return self.swap_retarget(tl, track, lo, mid, hi);
         }
@@ -9656,13 +9657,12 @@ mod striafreezetbtext_tests {
 // long, and on a reversed clip (SR9067) `trim_out` moves the START (`trimmed_at` anchors on the source edge the start
 // shows), so the clip grew the wrong side even at 1x. A rated or reversed pick now takes `rated_span`: the source span
 // whose timeline length (THE `Clip::len` road, `rated_len`) is the asked one, the largest such, `scale_q16(len)`. A slow
-// clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::Rate` as `cut_clean`
-// refuses an off-grid cut (its Display text reads false here: NLE-RATE-OFFGRID-TEXT). The span is laid on the source edge
+// clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::OffGrid` (SR9848) as
+// `cut_clean` refuses an off-grid cut. The span is laid on the source edge
 // the timeline END shows: forward `src_out` through `trim_out` / `ripple_trim_out`, reversed `src_in` through `trim_in` /
 // `ripple_trim_in` (both keep `at` on a reversed clip). The 1x forward path is SR9286's, unchanged.
-// Fold note (NLE-RATED-SPAN-ONE): SR9845's `fill_src_delta` (editor.rs, exec-rmbp-striafillgaprate) words the same span
-// (`scale_q16(want)`, `rated_len(n) != want` refused `Rate`); at the fold its two lines become
-// `let n = crate::rated_span(&c, want)?;`, one conversion for fill and duration.
+// NLE-RATED-SPAN-ONE (SR10170): SR9845's `fill_src_delta` (editor.rs) takes this same `rated_span`
+// (`let n = crate::rated_span(&c, want)?;`): one conversion for fill and duration, its own copy gone.
 
 /// STRIACLIPDURATIONRATE: the source span whose timeline length at `c`'s rate is exactly `want`; `OffGrid` when none (SR9848).
 pub(crate) fn rated_span(c: &Clip, want: i64) -> Result<i64, EditError> {
@@ -10505,7 +10505,7 @@ impl Timeline {
 // a from-black at its end (SR9028's one predicate `gap_black`) stays with its gap, as SR9028's keep close and SR9844's
 // reverse keep it: the to-black lands on the new gap's start (the tail of L, now the earlier run), the from-black on its
 // end (the head of E); kind, length, ease and ask kept, so the fade now sits on a different clip. SR9983's carry
-// (`swap_outer_black` / `swap_retarget_outer`) takes it; the model's handle check is the one gate, a refusal `Swap`.
+// (`swap_outer_carried` / `swap_retarget_outer`) takes it; the model's handle check is the one gate, a refusal `Swap`.
 impl Timeline {
     /// STRIACLIPSWAPEDGEGAP: the gap `start..end` between clips `mid - 1` and `mid` of `track`; `None` when they butt.
     fn swap_gap(&self, track: usize, mid: usize) -> Option<(i64, i64)> {
@@ -10582,6 +10582,7 @@ mod striawitnessjsonescface_tests {
 // same commit and one undo step. Two or more survivors stay linked to each other (seat's reading of the rows). A lone
 // member on a locked track keeps its group (the lock guard compares `group`; multi-track ops skip a locked track, SR9820,
 // SR9827): owed NLE-TRACK-CLEAR-LINK-LOCKED. Groups no removed clip held are not touched.
+// STRIALINKLONEMATE (SR10179): the editor's `delete` and `lift` words call it too, with the groups their set held.
 impl Timeline {
     /// STRIATRACKCLEARLINK: each clip that is now the ONLY member of a nonzero group in `groups`, on an unlocked track,
     /// unlinked (group 0); the timeline as it is when there is none.

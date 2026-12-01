@@ -139,7 +139,9 @@ impl EditorState {
     /// of one is `Timeline::ripple_delete`).
     pub fn ripple_delete(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
+        let groups = self.set_groups(); // STRIALINKLONEMATE (SR10179): the link groups the set's clips hold (file tail)
         let tl = self.timeline.ripple_delete_many(&self.set)?;
+        let tl = tl.unlink_lone(&groups)?; // STRIALINKLONEMATE (SR10179): a mate left alone in its group unlinked (lib.rs SR10138 tail)
         self.commit(tl)?;
         self.deselect();
         Ok(())
@@ -233,7 +235,9 @@ impl EditorState {
     /// Remove the selected clips and leave the holes (`Timeline::lift_many`, ONE edit).
     pub fn lift_selected(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
+        let groups = self.set_groups(); // STRIALINKLONEMATE (SR10179): the link groups the set's clips hold (file tail)
         let tl = self.timeline.lift_many(&self.set)?;
+        let tl = tl.unlink_lone(&groups)?; // STRIALINKLONEMATE (SR10179): a mate left alone in its group unlinked (lib.rs SR10138 tail)
         self.commit(tl)?;
         self.deselect();
         Ok(())
@@ -1295,7 +1299,7 @@ impl EditorState {
 // selection, outside the Timeline: not undone, not in the EDL, not dirtying the document, replaced WHOLE by each `copy` /
 // `cut` (so it holds at most the set's clips; `view::Drag::shown` builds its scratch state through `EditorState::new`,
 // so the clipboard never rides a drag preview). `copy` takes the set's clips (no commit); `cut` takes them then lifts them
-// through `lift_selected` (ONE commit, the holes stay). `paste` keeps the copied layout, its lowest track on the
+// through `lift_kept` (ONE commit, the holes stay; no unlink, SR10179). `paste` keeps the copied layout, its lowest track on the
 // selected clip's track (none selected: where it was copied from) and its earliest clip at the playhead, through
 // `Timeline::paste` (THE `place` road, a paste never overwrites: `EditError::Overlap`) and ONE commit; the pasted clips
 // become the set and the playhead moves to their end, so a repeat appends. Refused by name: nothing selected / an empty
@@ -1313,11 +1317,11 @@ impl EditorState {
         self.clip_joins = self.set_joins(&self.set); // STRIACOPYPASTETRANS (SR10147): the joins between the copied neighbours, after the reset cleared the old ones (file tail)
         Ok(())
     }
-    /// The selected clips onto the clipboard, then lifted (`lift_selected`, ONE commit); the clipboard changes only
-    /// when the lift lands.
+    /// The selected clips onto the clipboard, then lifted (`lift_kept`, ONE commit; a mate left alone keeps its group, so a
+    /// paste re-pairs it); the clipboard changes only when the lift lands.
     pub fn cut_selected(&mut self) -> Result<(), EditError> {
         let c = self.copied()?;
-        self.lift_selected()?;
+        self.lift_kept()?; // STRIALINKLONEMATE (SR10179): cut lifts without the unlink, so a paste re-pairs (file tail)
         self.clipboard = c; self.clip_from_reset(); // STRIACLIPBOARDSTALETRACK (SR9831): the copied tracks followed from here (file tail)
         Ok(())
     }
@@ -1329,6 +1333,7 @@ impl EditorState {
         let base = self.selection.map_or(t0, |p| p.0);
         let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().zip(&now).map(|(&(_, k, c), &t)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect(); // STRIACLIPBOARDSTALEPASTE (SR9846): each item's track read from `now` (file tail)
         let tl = self.timeline.paste_as(&items, mode)?;
+        let tl = if mode == Some(crate::Mode::Insert) { self.paste_retarget(tl, &items)? } else { tl }; // STRIAPASTEINSERTRETARGET (SR10183): the originals' transitions and crossfades back on the originals' cuts, never on a pasted one (file tail)
         let tl = self.paste_joins(tl, &items)?; // STRIACOPYPASTETRANS (SR10147): the recorded joins laid on the pasted cuts before the one commit (file tail)
         self.commit_landed(tl, &items.iter().map(|&(t, _, c)| (t, c.at)).collect::<Vec<_>>(), Some((items[0].0, items[0].2.at)), false)?; // STRIARESELECTMORE (SR9839): the one rebuild over the pasted items (file tail)
         let end = items.iter().map(|e| e.2.end()).max().unwrap_or(self.playhead);
@@ -7645,7 +7650,7 @@ mod striaclipdup_tests {
 // false)` (as `select_all` does), so the primary is its first pick. A view word: no `commit`, no undo step, the timeline
 // (and so the document's dirty reading) untouched. Nothing matching is refused by name (`EditError::Select`) before
 // the selection is touched. A word with an extra argument is not one of these words (`None`).
-// A locked or muted track (`Track::locked` / `Track::muted`) is skipped: its clips are no pick, so a primary there leaves no pick and the word is refused `EditError::Select` (STRIASELECTFWDLOCK SR10119).
+// A locked or muted track (`Track::locked` / `Track::muted`) is skipped: its clips are no pick, so a primary there leaves no pick and the word is refused `EditError::Select` (STRIASELECTFWDLOCK SR10119); every select word skips it through `select_skips` (STRIASELECTMORELOCK SR10180).
 impl EditorState {
     /// STRIASELECTFWD: `select-fwd` / `select-back` / `select-track`; `None` for any other word.
     pub fn select_fwd_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -7658,7 +7663,7 @@ impl EditorState {
             Err(e) => Err(e),
         })
     }
-    /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order (the three words: a locked or muted track skipped).
+    /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order (a locked or muted track skipped, `select_skips`).
     fn select_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
         let ph = self.playhead; if let Some(r) = self.select_more_picks(v) { return Some(r); } // STRIASELECTMORE (SR9231): `select-invert` / `select-under` / `select-same` pick here too (file tail)
         let take: fn(&Clip, i64) -> bool = match v {
@@ -7676,7 +7681,7 @@ impl EditorState {
             if only.is_some_and(|o| o != t) {
                 continue;
             }
-            if tr.locked || tr.muted { // STRIASELECTFWDLOCK (SR10119): a locked or muted track gives no pick (NLE-SELECT-FWD-LOCK)
+            if Self::select_skips(tr) { // STRIASELECTFWDLOCK (SR10119): a locked or muted track gives no pick (NLE-SELECT-FWD-LOCK); the one skip fn, STRIASELECTMORELOCK SR10180
                 continue;
             }
             for (i, c) in tr.clips.iter().enumerate() {
@@ -8155,6 +8160,7 @@ impl EditorState {
 // playhead falls inside, on every track; `select-same` every clip, on every track, of the primary's reel (compared by
 // reel NAME: `add_source` does not dedup reels; nothing selected is `EditError::NoClip`). `select_note` is THE message
 // line for all six select words, read from the set after the word.
+// A locked or muted track gives no pick (`select_skips`, STRIASELECTMORELOCK SR10180).
 impl EditorState {
     /// STRIASELECTMORE: the picks of `select-invert` / `select-under` / `select-same`; `None` for any other word.
     fn select_more_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
@@ -8169,6 +8175,9 @@ impl EditorState {
         }
         let mut picks = Vec::new();
         for (t, tr) in tl.tracks.iter().enumerate() {
+            if Self::select_skips(tr) { // STRIASELECTMORELOCK (SR10180): a locked or muted track gives no pick (NLE-SELECT-MORE-LOCK)
+                continue;
+            }
             for (i, c) in tr.clips.iter().enumerate() {
                 let take = match v {
                     "select-invert" => only.map_or(true, |o| o == t) && !self.set.contains(&(t, i)),
@@ -8756,6 +8765,7 @@ impl EditorState {
 // matching is `EditError::Select` before the selection is touched, else `select_many(picks, false)`, no commit). One
 // mark alone bounds one side (the in mark to the end, or the start to the out mark); no mark set is
 // `EditError::NoMarks`. Any other argument is not this word (`None`).
+// A locked or muted track gives no pick (`select_skips`, STRIASELECTMORELOCK SR10180).
 impl EditorState {
     /// STRIASELECTMARKS: the picks of `select-marks` / `select-marks touch`; `None` for any other word.
     fn select_marks_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
@@ -8774,6 +8784,9 @@ impl EditorState {
         };
         let mut picks = Vec::new();
         for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            if Self::select_skips(tr) { // STRIASELECTMORELOCK (SR10180): a locked or muted track gives no pick (NLE-SELECT-MORE-LOCK)
+                continue;
+            }
             for (i, c) in tr.clips.iter().enumerate() {
                 let take = if touch { c.end() > lo && c.at < hi } else { c.at >= lo && c.end() <= hi };
                 if take {
@@ -15409,7 +15422,7 @@ mod strialinkautoinsert_tests {
 // SR9379's ONE `fill_step` measures the gap in TIMELINE ticks (`fill_gap_len`) and trims a SOURCE edge. At 1x on a forward
 // clip the two are the same and the parent's delta is returned unchanged. At any other rate the source span becomes the
 // one whose timeline length (THE `Clip::len` road, `rated_len`) is the clip's length plus the gap: the largest such span,
-// `scale_q16(len + gap)` (for the out edge of a forward clip exactly `edge_delta(&c, Out, c.end() + gap)`, the drag's
+// `scale_q16(len + gap)`, through THE `rated_span` (SR10170) (for the out edge of a forward clip exactly `edge_delta(&c, Out, c.end() + gap)`, the drag's
 // conversion). A slow clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::OffGrid` (SR9848)
 // as `cut_clean` refuses an off-grid cut. A reversed clip (SR9067) shows its `src_in` side at its timeline end, so the
 // source edge is THE flip `timeline_edge` (out -> in, in -> out) and the clip grows on the gap's side. Both fill-gap
@@ -15421,10 +15434,7 @@ fn fill_src_delta(c: Clip, edge: Edge, gap: i64) -> Result<(Edge, i64), EditErro
         return Ok((edge, gap));
     }
     let want = c.len() + gap;
-    let n = crate::scale_q16(want, crate::eff_rate(c.rate_q16));
-    if crate::rated_len(n, c.rate_q16) != want {
-        return Err(EditError::OffGrid);
-    }
+    let n = crate::rated_span(&c, want)?; // NLE-RATED-SPAN-ONE (SR10170): THE span conversion `set_duration` takes (lib.rs, SR9850)
     Ok((timeline_edge(Some(c), edge, 0).0, n - (c.src_out - c.src_in)))
 }
 
@@ -15870,16 +15880,31 @@ mod striamarkerrenumberrename_tests {
 // `undo` (it always pops one): the undone entry's map sits on top of the redo side, read through `inv`. Otherwise a
 // commit or a redo: the newest undo entry's map, read through `fwd` (a commit at UNDO_MAX keeps the depth, a redo raises
 // it; both push their map on the undo side). A plain edit's entry holds `None`.
+// STRIATRACKDUPMETERSDRAG (SR10181): several steps since the mark (`undo <n>`, `undo-all`, `redo-saved`) are read by
+// `track_steps`, the one direction rule; `track_step` is its one-step view. n undos are read when the depth fell by exactly
+// n (each undo pops one); n > 1 forward steps only when it rose by exactly n (n redos, or n commits below UNDO_MAX); a mix
+// of undo and commit, or several commits at UNDO_MAX, gives `None` (NLE-TRACK-DUP-METERS-MAX owed).
 impl EditorState {
+    /// STRIATRACKDUPMETERSDRAG: the track maps of the timeline changes since `mark` (`commits()`) and `depth`
+    /// (`undo_depth()`), both taken before them, in step order, and their direction (true = forward `fwd`, false = undo
+    /// `inv`); a plain edit's step is `None`. `None` when nothing changed or the steps are not all one direction.
+    pub fn track_steps(&self, mark: usize, depth: usize) -> Option<(&[Option<TrackMap>], bool)> {
+        let n = self.commits.wrapping_sub(mark);
+        let undone = depth.checked_sub(n) == Some(self.undo.len());
+        let side = if undone { &self.track_maps.1 } else { &self.track_maps.0 };
+        if n == 0 || n > side.len() || !(undone || n == 1 || self.undo.len().checked_sub(n) == Some(depth)) {
+            return None;
+        }
+        Some((&side[side.len() - n..], !undone))
+    }
     /// STRIATRACKDUPMETERS: `(map, forward)` of the ONE timeline change since `mark` (`commits()`) and `depth`
     /// (`undo_depth()`), both taken before it; `None` when no track moved or the count since `mark` is not one.
     pub fn track_step(&self, mark: usize, depth: usize) -> Option<(TrackMap, bool)> {
-        if self.commits.wrapping_sub(mark) != 1 {
-            return None;
+        let (s, fwd) = self.track_steps(mark, depth)?;
+        match s {
+            [Some(m)] => Some((*m, fwd)),
+            _ => None,
         }
-        let undone = self.undo.len() < depth;
-        let top = if undone { self.track_maps.1.last() } else { self.track_maps.0.last() };
-        top.copied().flatten().map(|m| (m, !undone))
     }
 }
 
@@ -16153,6 +16178,74 @@ impl EditorState {
                 tl = tl.add_audio_xfade(n.0, n.2.at, a.dur, a.curve)?;
             }
         }
+        Ok(tl)
+    }
+}
+// ---- STRIALINKLONEMATE (LEDGER SR10179): a mate left alone by delete or lift unlinked (named tail block) ----
+// NLE-LINK-LONE-MATE. After `alone` the set holds one member of a link group, and `delete` (`ripple_delete`) or `lift`
+// (`lift_selected`) removed it while its mate kept the group by itself (chain mark, ", linked", a `* UNA GROUP` line of
+// one, `link_av` passing it by). Both words now hand the groups the set held to SR10138's `Timeline::unlink_lone` on the
+// edited value before the one commit: a mate left as the only member of its group goes to group 0, one undo step; two or
+// more survivors stay linked; a mate on a locked track keeps its group. `cut` keeps the plain lift (`lift_kept`), so a
+// cut then paste re-pairs as before (owed NLE-LINK-LONE-MATE-CUT); the range lifts are not touched (owed
+// NLE-LINK-LONE-MATE-RANGE).
+impl EditorState {
+    /// STRIALINKLONEMATE: the link group of each clip in the set, in set order (a bad pick skipped: the set op refuses it).
+    fn set_groups(&self) -> Vec<u32> {
+        self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i)).map(|c| c.group).collect()
+    }
+    /// STRIALINKLONEMATE: `cut`'s lift, the set lifted (`Timeline::lift_many`, ONE commit) with no unlink, then deselected.
+    fn lift_kept(&mut self) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.lift_many(&self.set)?;
+        self.commit(tl)?;
+        self.deselect();
+        Ok(())
+    }
+}
+// ---- STRIASELECTMORELOCK (LEDGER SR10180): the one skip every select word's pick loop reads (named tail block) ----
+// SR10119's condition lifted into one fn: a locked or muted track (`Track::locked` / `Track::muted`) gives no pick. Read by
+// `select_picks` (select-fwd / -back / -track), `select_more_picks` (select-invert / -under / -same) and `select_marks_picks`
+// (select-marks [touch]; `select-marks track` reaches it through that fn). A scoped form whose primary sits on a skipped
+// track finds no pick and SR9216's road refuses it `EditError::Select`; an every-track form picks on the other tracks.
+impl EditorState {
+    /// STRIASELECTMORELOCK: a locked or muted track gives no pick to any select word.
+    fn select_skips(tr: &crate::Track) -> bool {
+        tr.locked || tr.muted
+    }
+}
+
+// ---- STRIAPASTEINSERTRETARGET (LEDGER SR10183): paste-insert keeps the originals' joins on the originals (named tail block) ----
+// NLE-PASTE-INSERT-RETARGET. A pasted copy carries its original's source edges, and NLE3E's matcher (`moved_cut`, `black_cut`)
+// knows a cut by those edges and takes the nearest match. `paste` and `paste-over` move no original, so an original cut sits at
+// its old tick and wins. `paste-insert` pushes the originals on: copy V1's A@0 / B@10 with a dissolve at 10, paste-insert at 5,
+// and the walk leaves the pasted cut at 15 and the original at 30, both with A's tail; 15 is nearer, so the original's dissolve
+// landed on the pasted cut and the cut at 30 was bare (a to-black the same through `black_cut`). After the walk, the
+// paste-insert road runs NLE3E's `retarget_transitions` once more, from the pre-paste timeline, over the pasted value without
+// the pasted clips, so an original transition or explicit audio crossfade lands only on a cut of clips that were there before;
+// SR10147's `paste_joins` then lays the pasted pair's own joins. The rule is the matcher's, unchanged; `moved_cut`,
+// `black_cut`, `Timeline::paste_as` and `place` are untouched (dup / dup-ripple do not take this road). A paste-insert INTO a
+// transitioned cut whose outgoing is copied (copy A alone, paste-insert at 10) landed the transition on the copy's cut and now
+// refuses `EditError::Transition`, NLE3E's written rule (a clip inserted into the cut). Each pasted clip still starts at its
+// item's `at` after the Insert walk (ascending items, `place` moves only clips at or after the new one, copied clips never
+// overlap), so `at` names it. Cost, as read: one Timeline clone and one retarget per paste-insert.
+impl EditorState {
+    /// STRIAPASTEINSERTRETARGET: `tl` (the Insert walk's value over `items`) with every transition and explicit audio
+    /// crossfade of the pre-paste timeline retargeted onto the clips that were there before (see the block comment).
+    fn paste_retarget(&self, tl: Timeline, items: &[(usize, crate::Kind, Clip)]) -> Result<Timeline, EditError> {
+        let mut bare = tl.clone();
+        for &(t, _, c) in items {
+            if let Some(tr) = bare.tracks.get_mut(t) {
+                tr.clips.retain(|x| x.at != c.at);
+            }
+        }
+        bare.retarget_transitions(&self.timeline)?;
+        let mut tl = tl;
+        for (tr, b) in tl.tracks.iter_mut().zip(&bare.tracks) {
+            tr.transitions = b.transitions.clone();
+        }
+        tl.audio_xfades = bare.audio_xfades;
+        tl.validate()?;
         Ok(tl)
     }
 }

@@ -35714,3 +35714,28 @@ fn fold3r8_recover_same_session_sequence_reel() {
     assert!(face.state.timeline.source_by_reel("SHOT").unwrap().seq_path.is_some());
     println!("fold3r8 FINDING recover: verb {r}; last_error {:?}; note {:?}; undo {depth} -> {}; timeline changed {}", face.last_error, face.note, face.state.undo_depth(), face.state.timeline != before);
 }
+// ---- STRIASELECTMORELOCK (LEDGER SR10180): the face's select-under / select-marks / select-invert skip a locked track (named tail block) ----
+
+/// The synth fixture (V1 and A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25) with marks 5..20 and A1 locked, hand-worked:
+/// `select-under` at 12 and `select-marks` pick V1's B@10 only and the note names one clip on V1; `select-invert` on a
+/// primary in A1 is refused by name, the set kept; the document is not dirtied. Written, not run.
+#[test]
+fn striaselectmorelock_face_skips_a_locked_track() {
+    let (tl, src) = synth_fixture();
+    let mut tl = tl.set_marks((Some(5), Some(20))).unwrap();
+    tl.tracks[1].locked = true;
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.seek(12);
+    assert!(face.verb("select-under"));
+    assert_eq!(face.state.set, vec![(0, 1)], "A1 is locked");
+    assert_eq!(face.message_text().as_deref(), Some("select-under: 1 clip on V1"));
+    assert!(face.verb("select-marks"));
+    assert_eq!(face.state.set, vec![(0, 1)], "A1 is locked");
+    assert_eq!(face.message_text().as_deref(), Some("select-marks: 1 clip on V1"));
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("select-invert"));
+    assert_eq!(face.last_error.take(), Some(format!("select-invert: {}", EditError::Select)));
+    assert_eq!(face.state.set, vec![(1, 0)], "the set kept");
+    assert!(!face.dirty() && face.state.timeline == tl, "view words: the document is not dirtied");
+    println!("striaselectmorelock: locked A1 skipped by under / marks; select-invert there -> {}", EditError::Select);
+}
