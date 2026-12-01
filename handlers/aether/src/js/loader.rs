@@ -581,11 +581,11 @@ fn run_module(vm: &mut Vm, el: usize, rec: &ScriptRec, src: &str) -> Result<(), 
                 p.inline_module_seq
             });
             let base = dom::base_url(dom::node_document(el));
-            format!("{}#inline-module-{n}", base.split('#').next().unwrap_or(&base))
+            format!("{base}#inline-module-{n}") // AETHERCORSPLATFORMFIXES (SR1283): the map key; the record is named `base` itself (run_module_keyed)
         }
     };
     let r = super::enter(vm, "module", |vm| -> Result<Option<Obj>, Value> {
-        let p = vm.run_module(&name, src)?;
+        let p = run_module_keyed(vm, &name, src)?; // AETHERCORSPLATFORMFIXES (SR1283): `import.meta.url` is the base URL, the map keeps the unique key
         Ok(Some(p))
     });
     let out = match r {
@@ -904,4 +904,21 @@ fn load_blocked(vm: &mut Vm) -> bool {
             && !dom::node_ref(i).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
             && super::html::img_selected_url(i).is_some_and(|u| crate::images::pending(&u))
     })
+}
+
+// ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): an inline module's import.meta.url (named tail block) ----
+
+/// AETHERCORSPLATFORMFIXES (SR1283): `Vm::run_module` (the same load / link / evaluate) with the record NAMED by the
+/// script's base URL — HTML §8.1.3: an inline module script's base URL is the document's, and `import.meta.url` reads the
+/// record's name — while the module map keeps the unique `<base>#inline-module-<n>` KEY (`Vm::load_module` finds modules
+/// by key), so two inline modules never alias each other nor an external module at the document's own URL.
+fn run_module_keyed(vm: &mut Vm, key: &str, src: &str) -> JsResult<Obj> {
+    let url = key.find("#inline-module-").map_or(key, |i| &key[..i]);
+    let m = vm.module_from_source(js_core::string::JsStr::from_str(url), src)?;
+    if let Some(e) = vm.modules.iter_mut().rev().find(|(_, x)| *x == m) {
+        e.0 = js_core::string::JsStr::from_str(key);
+    }
+    vm.load_requested(m)?;
+    vm.link_module(m)?;
+    vm.evaluate_module(m)
 }

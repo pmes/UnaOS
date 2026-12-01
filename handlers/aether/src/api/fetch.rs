@@ -191,7 +191,7 @@ pub struct HttpReq {
 /// hop is re-checked: mixed content, CSP, the CORS check on the redirect, the tainted origin).
 fn client(req: &HttpReq) -> Result<gneiss_pal::api::http::blocking::Client, String> {
     gneiss_pal::api::http::blocking::ClientBuilder::new()
-        .user_agent("UnaOS Aether/0.1.0")
+        .user_agent(crate::js::window::USER_AGENT)
         // A long poll or a server-sent stream over fetch may sit idle for minutes between chunks.
         .timeout(Duration::from_millis(if req.timeout_ms > 0 { req.timeout_ms } else { 300_000 }))
         .max_redirects(0)
@@ -1192,7 +1192,7 @@ pub const PRELUDE: &str = r#"
             if (hasBody && (m === 'GET' || m === 'HEAD')) { throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body."); }
             if (hasBody) {
                 var ex = extract(init.body);
-                if (ex[0]) { body = ex[0]; } else { bytes = ex[1]; body = streamOf(bytes); }
+                if (ex[0]) { if (init.duplex !== 'half') { throw new TypeError("Failed to construct 'Request': The duplex member must be specified for a request with a streaming body"); } body = ex[0]; } else { bytes = ex[1]; body = streamOf(bytes); } // AETHERCORSPLATFORMFIXES (SR1283): Fetch §5.4 a stream body needs duplex 'half'
                 if (ex[2] && !headers.has('content-type')) { headers.append('content-type', ex[2]); }
             } else if (src && init.body === undefined) {
                 body = src.body; bytes = src.bytes;

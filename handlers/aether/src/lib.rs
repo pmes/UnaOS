@@ -899,7 +899,7 @@ impl AetherEngine {
                 self.surface = vec![255; (w * h * 4) as usize];
                 // Real reflow: media queries and wrap widths depend on the
                 // viewport, so relayout — not just repaint.
-                self.relayout(); self.pdf_refit(); if js::html::img_environment_change(&|n: &crate::dom::NodeRef| self.box_of(n).is_some_and(|(_, y, _, h)| images::lazy_should_load(y, h, self.scroll_y as f32, self.height as f32))) > 0 { self.relayout(); } // PDF4-FIT (SR389): re-fit after the arm (a zoom inside it re-enters Resize); AETHERIMGENVIRONMENTCHANGE (SR1246): the new environment re-selects (HTML react to environment changes); an upgrade asked lays out what the img keeps showing
+                self.relayout(); self.pdf_refit(); if js::html::img_environment_change(&|n: &crate::dom::NodeRef| self.box_of(n).is_some_and(|(_, y, _, h)| images::lazy_should_load(y, h, self.scroll_y as f32, self.height as f32))) > 0 { self.relayout(); } if let Some(js) = &mut self.js_engine { js.set_viewport(w as f32, h as f32, (self.scroll_x, self.scroll_y)); js::window::media_environment_changed(&mut js.vm); } // AETHERAUDITJSSMALLFIXES (SR1263): the new viewport reaches script now and every MediaQueryList that flipped queues its `change`; PDF4-FIT (SR389): re-fit after the arm (a zoom inside it re-enters Resize); AETHERIMGENVIRONMENTCHANGE (SR1246): the new environment re-selects (HTML react to environment changes); an upgrade asked lays out what the img keeps showing
             }
             api::events::Event::Text(text) => {
                 // Typed characters land at the caret of the focused text control (input or textarea
@@ -2146,7 +2146,7 @@ struct HitLayer {
 }
 
 fn hit_skipped(layout: &layout::LayoutTree, id: taffy::prelude::NodeId) -> bool {
-    layout.paint_map.get(&id).and_then(|p| p.hidden).unwrap_or(false)
+    false // AETHERHITRECTTRANSFORM (SR1266): visibility and pointer-events are the shared predicate's (`hit_ok`); `paint.hidden` (also opacity: 0) skips nothing
         || layout.taffy.style(id).map(|s| s.display == taffy::style::Display::None).unwrap_or(false)
 }
 
@@ -2257,7 +2257,7 @@ fn hit_ifc(cx: &HitCtx, root: taffy::prelude::NodeId, content: (f32, f32), clip:
     for f in &il.frags {
         if let layout::inline::Frag::Box { node, x, y, w, h, .. } = f {
             let r = (content.0 + x, content.1 + y, content.0 + x + w, content.1 + y + h);
-            if cx.inside(r, clip) && !hit_skipped(layout, *node) {
+            if cx.inside(r, clip) && !hit_skipped(layout, *node) && hit_ok(layout, *node) {
                 let d = depth(*node);
                 if best.is_none_or(|(bd, _)| d >= bd) {
                     best = Some((d, *node));
@@ -2276,14 +2276,15 @@ fn hit_context(cx: &HitCtx, node: taffy::prelude::NodeId, parent: (f32, f32), cl
         return None;
     }
     let o = hit_origin(cx, node, parent);
+    let mapped = hit_mapped(cx, node, o); let cx = mapped.as_ref().unwrap_or(cx); // AETHERHITRECTTRANSFORM (SR1266): a transformed context hits the inverse-mapped point
     let mut entries = Vec::new();
     let mut layers = Vec::new();
     let inner = hit_box_entries(cx, node, o, clip, &mut entries);
     hit_collect(cx, node, o, inner, &mut entries, &mut layers);
     layers.sort_by_key(|l| l.z); // stable: equal z keeps tree order
     let hit_entry = |e: &HitEntry| match *e {
-        HitEntry::Box(id, r, c) => cx.inside(r, c).then_some((id, false)),
-        HitEntry::Ifc(id, content, c) => hit_ifc(cx, id, content, c),
+        HitEntry::Box(id, r, c) => (cx.inside(r, c) && hit_ok(cx.layout, id)).then_some((id, false)),
+        HitEntry::Ifc(id, content, c) => hit_ifc(cx, id, content, c).filter(|h| hit_ok(cx.layout, h.0)),
     };
     for l in layers.iter().rev().filter(|l| l.z >= 0) {
         if let Some(h) = hit_context(cx, l.node, l.parent_origin, l.clip) {
@@ -2925,6 +2926,31 @@ impl AetherEngine {
         let (Some((_, by, _, _)), Some(adv), Some(l)) = (self.box_of(node), self.control_advancer(node), self.layout_tree.as_ref()) else { return false };
         render::textarea_upstream_at(l, node, &adv, &forms::control_value(node), at, self.textarea_point_row(&adv, y, by, self.control_insets(node).1))
     }
+}
+
+// ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): the shared hit predicate and the transformed context's point (named tail block) ----
+
+/// AETHERHITRECTTRANSFORM (SR1266): whether box `id` (asked only once the point is inside it) is a hit target: its element
+/// (a text run's parent element) through `js::cssom::hit_excluded`, the ONE predicate `elementFromPoint` shares
+/// (pointer-events, visibility from the cascade; `opacity: 0` is a target). An anonymous box is a target.
+fn hit_ok(layout: &layout::LayoutTree, id: taffy::prelude::NodeId) -> bool {
+    let Some(n) = layout.node_map.get(&id) else { return true };
+    let el = if n.is_element() { Some(n.clone()) } else { n.parent().filter(|p| p.is_element()) };
+    el.is_none_or(|e| !js::cssom::hit_excluded(e.id().0))
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): the hit context of a transformed box `node` (border box at document `o`): the point
+/// inverse-mapped through T(o)·M·T(-o), M the painter's matrix (`PaintStyle::transform_matrix` on this engine's tree, so
+/// a running animation's value), so the box and its subtree are hit where they are PAINTED (nested transforms compose
+/// as the contexts recurse). None (the caller's context) for a box with no transform field: no matrix work. A singular
+/// matrix maps the point nowhere.
+fn hit_mapped<'a>(cx: &HitCtx<'a>, node: taffy::prelude::NodeId, o: (f32, f32)) -> Option<HitCtx<'a>> {
+    use layout_core::paint::{mat_apply, mat_invert, mat_mul};
+    let p = cx.layout.paint_map.get(&node).filter(|p| p.transform.as_ref().is_some_and(|t| !t.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some())?;
+    let l = cx.layout.taffy.layout(node).ok()?;
+    let m = mat_mul(mat_mul([1.0, 0.0, 0.0, 1.0, o.0, o.1], p.transform_matrix(l.size.width, l.size.height)?), [1.0, 0.0, 0.0, 1.0, -o.0, -o.1]);
+    let (px, py) = mat_invert(m).map_or((f32::NAN, f32::NAN), |i| mat_apply(i, cx.px, cx.py));
+    Some(HitCtx { px, py, top: cx.top.clone(), ..*cx })
 }
 
 // ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): the engine's focused node and the page's activeElement move together through ONE focus update road (named tail block) ----

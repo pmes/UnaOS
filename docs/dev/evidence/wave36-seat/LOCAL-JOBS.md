@@ -178,3 +178,48 @@ L10 (new, heavy): the two audits are on trunk as tests: `cargo test -p aether --
 the measured cause. On metal-free time, port the same probes to the kernel-side Aether where a twin
 exists and list which defects reproduce there (a table in `docs/dev/OS/`), so cloud fixes can be
 checked on the ring-3 build.
+
+## 2026-12-01 10:40Z update — more shared-core changes, and two ports the cloud cannot do
+
+Standing orders L1–L10 stand. Folded since 07:15Z: SR1258–SR1265, SR1270, SR1272, SR1273, SR1276
+(the five audits are on trunk as `audit_css_` / `audit_js_` / `audit_forms_` / `audit_text_` /
+`audit_api_` tests; a sixth and seventh, `audit_gfx_` and `audit_layout_`, are being written).
+**Grid (SR1264) is on trunk as `ef61cb093`: the L9 user-aether build on both arches against its
+taffy 0.15.0 lock is now due.**
+
+Queued to fold, each touching code ring-3 links (build user-aether after each lands):
+
+- SR1266: `layout_core::tree` fixed-under-transform containing block.
+- SR1267: `PaintStyle::{text_overflow, line_clamp}`, `inline::{TextCut, text_cut, line_clamp_height}`,
+  `blockwidth` lone inline-block shrink.
+- SR1268: `css_core` colour parser gains `oklch` / `oklab` / `lab` / `lch` / `color()` / `color-mix()`
+  with its own f64 math helpers (no libm); `PaintStyle::{accent_color, isolate}`.
+- SR1269: `PaintStyle::contents`; `display: contents` no longer ledgered. **Ring-3's box builder does
+  not splice a contents element's children** (owed AETHER-DISPLAY-CONTENTS-GENERATED): L11 below.
+- SR1274: `PaintStyle::collapse_grid` (an `Rc<table::CollapseGrid>`), `table::{CollapseEdge,
+  CollapseGrid, collapse_rank}`; collapsed cells get half borders in layout. A ring-3 painter that
+  strokes each cell's own border will now draw half-width lines for collapsed tables: L12 below.
+- SR1275: `scroll::scroll_size` skips an abspos box whose containing block is outside the scroller.
+- SR1277: `PaintStyle::break_avoid`; gap reaches taffy only for flex / grid containers.
+- SR1280: `is_inline` now includes `textarea`; select intrinsic width is its widest option.
+- SR1281: `TextMode` gains `break_before`, `hyphens`, `tab_size`, `line_break`; `overflow_wrap` codes
+  are now 0 normal / 1 break-word / 2 anywhere; `PaintStyle::{hyphens, tab_size, line_break}`.
+- SR1282: `ParseCx.lh` (ring-3 uses `ParseCx::new`, so nothing to touch);
+  `PaintStyle::{text_indent, list_inside, first_line_color}`.
+- SR1287 (building): `replaced_media` gains `svg`, so ring-3 stops boxing an inline svg's children.
+
+L11 (port, cloud cannot): `layout_core/src/lines.rs` is the line breaker ring-3 runs; the host runs
+`handlers/aether/src/fonts/lines.rs`. SR1281 gave the ring-3 twin the span-wrap fix, `<wbr>` and the
+min-content change, but NOT: no-break spaces staying unbroken, the visible hyphen at a broken soft
+hyphen, `hyphens: none`, hanging trailing spaces under `pre-wrap`, `tab-size`, `line-break: anywhere`.
+Port the six host tail fns (`no_break_space`, `shy_glyph`, `shy_join`, `unit_fit`, `hang_widths`,
+`tab_fill`) and their one-line hooks into the twin, and run the `audit_text_` line-breaking probes on
+ring-3. Owed word: AETHER-LINE-BREAK-KERNEL-TWIN.
+
+L12 (port, cloud cannot): the ring-3 painter for collapsed tables (SR1274) and for
+`display: contents` (SR1269), then inline SVG (SR1287: the host rasterizes through resvg; ring-3 has
+no rasterizer, so it keeps the box and paints nothing: owed AETHER-SVG-INLINE-ELF).
+
+L13 (reference): the cloud now checks browser expectations against a real headless Chromium, offline.
+The harness is at `docs/dev/evidence/wave36-seat/audit-oracle/` once SR1285 folds (README has the
+launch flags). Of 688 audit facts, 678 agreed; the table is `audit-oracle-SR1285.md` beside it.
