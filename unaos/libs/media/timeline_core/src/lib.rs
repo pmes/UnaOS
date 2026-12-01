@@ -502,6 +502,7 @@ pub enum EditError {
     FreezeBase, // STRIAFREEZETBTEXT (SR9864): a freeze / freeze-all on a timeline whose time base is not 1/fps (no whole-frame hold)
     DurationStep, // STRIACLIPDURSTEPRIPPLE (SR9878): a word after `duration-` / `duration+` that is not `ripple`
     HoldMix, // STRIAFREEZEMIX (SR9852): a freeze with the playhead inside a transition's mix (or under a transition to black), which a one-clip hold cannot show
+    SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap or reverse-order word (STRIACLIPREVERSEAUDIOPAIR SR9885) would change an implied audio fade on a track it does not move
 }
 
 impl core::fmt::Display for EditError {
@@ -535,7 +536,7 @@ impl core::fmt::Display for EditError {
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout", EditError::SameTrack => "the selection is already on that track", // STRIACLIPSTOTRACK (SR9381)
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
-            EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges, or a selection that is not one run on one track",
+            EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges or an implied audio fade inside it, or a selection that is not one run on one track",
             EditError::Locked => "the track is locked",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
@@ -580,6 +581,7 @@ impl core::fmt::Display for EditError {
             EditError::FreezeBase => "a freeze needs a whole-frame time base (1/fps), and this timeline's is not one", // STRIAFREEZETBTEXT (SR9864)
             EditError::DurationStep => "a duration step is duration- or duration+, alone or with ripple", // STRIACLIPDURSTEPRIPPLE (SR9878)
             EditError::HoldMix => "the picture at the playhead is a transition's mix, which a freeze cannot hold (freeze on the transition's cut or past its end)", // STRIAFREEZEMIX (SR9852)
+            EditError::SwapFade => "the edit would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync / reverse-order sync carry a mirroring audio track)", // STRIACLIPREVERSEAUDIOPAIR (SR9885); STRIACLIPREVERSESYNC (SR9898): one text names the three sync forms
         })
     }
 }
@@ -6346,7 +6348,7 @@ impl Timeline {
 // a run rides with it; `place`'s `validate` and the final `validate` are the one gate. A transition or fade on a run's
 // edges is refused by name (`swap_pinned`, `EditError::Swap`; carrying it is owed NLE-CLIP-SWAP-EDGE). A derived audio
 // crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
-// NLE-CLIP-SWAP-AUDIOPAIR.
+// NLE-CLIP-SWAP-AUDIOPAIR: the swap words refuse it, `EditError::SwapFade` (STRIACLIPSWAPAUDIOPAIR SR9873, file tail).
 impl Timeline {
     /// STRIACLIPSWAPMORE: clips `lo..mid` and `mid..hi` of `track` trade order inside the span they fill (see the block).
     pub fn swap_runs(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -6528,7 +6530,7 @@ impl Timeline {
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
 // A transition on the outer run edges stays refused (`swap_pinned`). The cut's derived audio crossfade on another track
-// is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
+// is not followed (the swap words refuse it, STRIACLIPSWAPAUDIOPAIR SR9873); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
     fn swap_mid_cut(&self, track: usize, mid: usize) -> Option<i64> {
@@ -6626,10 +6628,11 @@ impl Timeline {
 // a BARE copy (no transitions, no explicit audio crossfades), then `retarget_transitions` for every record OUTSIDE the
 // run (the source-edge matcher cannot find an inner cut: its two clips trade sides), and the records strictly INSIDE the
 // run mirror by tick (`S + E - at`, fields kept). A butted pair mirrors to a butted pair, so `validate` (the mirrored
-// cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. Refused by name
-// (`reverse_pinned`, `Swap`): a transition or fade on the run edges, an inner black transition, an inner DERIVED audio
-// crossfade (owed NLE-CLIP-REVERSE-EDGE / NLE-CLIP-REVERSE-AUDIOPAIR). A derived audio crossfade on another track paired
-// to a mirrored inner video transition is not followed (as `swap_runs`): owed NLE-CLIP-REVERSE-AUDIOPAIR.
+// cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. STRIACLIPREVERSEEDGE
+// (SR9844): records ON the run edges stay on their tick and an inner black one flips (see that block). Refused by name
+// (`reverse_pinned`, `Swap`): an audio DERIVED fade on an edge head, any fade to silence in the run, an inner DERIVED
+// audio crossfade (`reverse_run_sync` lifts the derived one, STRIACLIPREVERSESYNC SR9898). A derived audio fade on another track paired to a mirrored or kept
+// video record is not followed (as `swap_runs`); the word refuses it `SwapFade` (STRIACLIPREVERSEAUDIOPAIR SR9885); `reverse-order sync` carries a mirroring audio track (SR9898).
 impl Timeline {
     /// STRIAREVERSEORDER: clips `lo..hi` of `track` reverse their order inside the span they fill (see the block).
     pub fn reverse_run(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -6639,7 +6642,7 @@ impl Timeline {
             return Err(EditError::Swap);
         }
         let (s, e) = (t.clips[lo].at, t.clips[hi - 1].end());
-        let inner = |at: i64| s < at && at < e;
+        let inner = |at: i64| s <= at && at <= e; // STRIACLIPREVERSEEDGE (SR9844): the closed span, so the edge records leave `before` too (file tail)
         let mut before = self.clone();
         before.tracks[track].transitions.retain(|x| !inner(x.at));
         before.audio_xfades.retain(|x| !(x.track == track && inner(x.at)));
@@ -6654,25 +6657,25 @@ impl Timeline {
             tl = tl.place(track, Clip { at: s + e - c.end(), ..*c }, Mode::Overwrite)?;
         }
         tl.retarget_transitions(&before)?;
-        tl.tracks[track].transitions.extend(t.transitions.iter().filter(|x| inner(x.at)).map(|x| Transition { at: s + e - x.at, ..*x }));
+        tl.tracks[track].transitions.extend(t.transitions.iter().filter(|x| inner(x.at)).map(|x| x.reversed_in(s, e))); // STRIACLIPREVERSEEDGE (SR9844): an edge record kept, an inner black one flipped (file tail)
         tl.tracks[track].transitions.sort_by_key(|x| x.at);
-        tl.audio_xfades.extend(self.audio_xfades.iter().filter(|x| x.track == track && inner(x.at)).map(|x| AudioXfade { at: s + e - x.at, ..*x }));
+        tl.audio_xfades.extend(self.audio_xfades.iter().filter(|x| x.track == track && inner(x.at)).map(|x| AudioXfade { at: reverse_tick(s, e, x.at), ..*x })); // STRIACLIPREVERSEEDGE (SR9844): an explicit edge xfade kept on its tick (file tail)
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
         tl.validate().map_err(|_| EditError::Swap)?;
         Ok(tl)
     }
 
-    /// STRIAREVERSEORDER: true when run `lo..hi` of `track` cannot mirror: video, a transition AT the run's start or end
-    /// or a from / to black one inside it; audio, a fade on the edge heads `lo` / `hi`, any fade to silence in the run,
-    /// or a DERIVED crossfade on an inner head (its video partner does not move; an explicit one mirrors).
+    /// STRIAREVERSEORDER: true when run `lo..hi` of `track` cannot mirror: video, never (STRIACLIPREVERSEEDGE SR9844: an
+    /// edge record stays on its tick, an inner black one flips, `validate` the gate); audio, a DERIVED fade on the edge
+    /// heads `lo` / `hi`, any fade to silence in the run, or a DERIVED crossfade on an inner head (its video partner does
+    /// not move; an explicit one mirrors, an explicit edge one stays).
     fn reverse_pinned(&self, track: usize, lo: usize, hi: usize) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
-        let (Some(first), Some(last)) = (t.clips.get(lo), t.clips.get(hi - 1)) else { return false };
-        let (s, e) = (first.at, last.end());
+        let (Some(_), Some(_)) = (t.clips.get(lo), t.clips.get(hi - 1)) else { return false };
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| x.at == s || x.at == e || (s < x.at && x.at < e && (x.from_black || x.to_black))),
+            Kind::Video => false, // STRIACLIPREVERSEEDGE (SR9844): no video record pins the run (file tail)
             Kind::Audio => {
-                [lo, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some())
+                [lo, hi].iter().any(|&ci| self.reverse_derived(track, ci)) // STRIACLIPREVERSEEDGE (SR9844): an explicit edge xfade no longer pins (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
                     || (lo + 1..hi).any(|ci| {
                         self.crossfade_at(track, ci).is_some() && !self.audio_xfades.iter().any(|x| x.track == track && x.at == t.clips[ci].at)
@@ -6946,15 +6949,7 @@ impl Timeline {
         if !(lo < mid && mid < hi) || hi > t.clips.len() {
             return self.swap_runs(track, lo, mid, hi);
         }
-        let mut order = self.swap_mirrors(track, lo, hi);
-        order.push((track, lo));
-        order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
-        let mut tl = self.clone();
-        for (k, klo) in order {
-            let r = tl.swap_runs_carried(self, track, lo, hi, k, klo, klo + (mid - lo), klo + (hi - lo)); // STRIASWAPSYNCKEYS (SR9297): an audio swap judged without the transitions riding in this op (file tail)
-            tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
-        }
-        Ok(tl)
+        self.sync_compose(track, lo, hi, |p, k, klo| p.swap_runs(k, klo, klo + (mid - lo), klo + (hi - lo))) // STRIACLIPREVERSESYNC (SR9898): the order and the loop moved to `sync_compose`, which reverse-order sync shares (file tail)
     }
 }
 
@@ -7084,20 +7079,20 @@ impl Timeline {
 // Inside `swap_runs_sync` a carried video transition can land on a tick where a not-yet-swapped audio mirror has a cut of
 // the same sources (equal runs of one source): `crossfade_of` pairs by tick and source, so the audio swap would be pinned
 // by the very transition that rides with it (and swapping audio first is pinned by the ORIGINAL pairing in every case).
-// So an AUDIO participant's `swap_runs` runs on a probe of the working value with the participating video tracks'
+// So an AUDIO participant's run op (`swap_runs`, or `reverse_run` for STRIACLIPREVERSESYNC SR9898) runs on a probe of the working value with the participating video tracks'
 // non-black transitions strictly inside the span hidden; they are put back after (the audio swap moves no video clip) and
 // `validate` is the gate on the restored value, where the derived crossfade pairs again on the new cut. A derived pairing
 // with a NON-participating video track, an explicit record, a fade to / from silence and every outer-edge pin still pin.
 impl Timeline {
-    /// STRIASWAPSYNCKEYS: `swap_runs(k, klo, kmid, khi)` on the sync op's working value `self`; `orig` is the op's input,
+    /// STRIASWAPSYNCKEYS: `op` (participant `k`'s run op; STRIACLIPREVERSESYNC SR9898) on the sync op's working value `self`; `orig` is the op's input,
     /// `track` / `lo..hi` its selected run (see the block).
     #[allow(clippy::too_many_arguments)]
-    fn swap_runs_carried(&self, orig: &Timeline, track: usize, lo: usize, hi: usize, k: usize, klo: usize, kmid: usize, khi: usize) -> Result<Timeline, EditError> {
+    fn run_carried(&self, orig: &Timeline, track: usize, lo: usize, hi: usize, k: usize, op: impl FnOnce(&Timeline) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
         if self.tracks.get(k).is_none_or(|t| t.kind != Kind::Audio) {
-            return self.swap_runs(k, klo, kmid, khi);
+            return op(self);
         }
         let Some(run) = orig.tracks.get(track).and_then(|t| t.clips.get(lo..hi)).filter(|r| !r.is_empty()) else {
-            return self.swap_runs(k, klo, kmid, khi);
+            return op(self);
         };
         let (s, e) = (run[0].at, run[run.len() - 1].end());
         let vids: Vec<usize> = orig
@@ -7111,7 +7106,7 @@ impl Timeline {
         for &v in &vids {
             probe.tracks[v].transitions.retain(|x| x.from_black || x.to_black || x.at <= s || x.at >= e);
         }
-        let mut tl = probe.swap_runs(k, klo, kmid, khi)?;
+        let mut tl = op(&probe)?;
         for &v in &vids {
             tl.tracks[v].transitions = self.tracks[v].transitions.clone();
         }
@@ -8080,7 +8075,7 @@ impl Track {
 // top down, then audio from A1, ONE `Timeline::clip_at` per track; the picks `(track, clip)` in that order. Its callers:
 // editor.rs `EditorState::select_here` (SR9461) and the host face's `playhead_info_line` (SR9438). The schedule's own
 // `top` (and the kernel Player's `shown_clip`) pick only the top video clip and walk audio from the top: owed
-// NLE-CLIPS-AT-TOP.
+// NLE-CLIPS-AT-TOP, built by SR9830: schedule.rs `top` skips off clips; this listing keeps its order.
 impl Timeline {
     /// STRIACLIPSATWALK: every clip showing tick `t`, video tracks from the top down then audio from A1.
     pub fn clips_at(&self, t: i64) -> Vec<(usize, usize)> {
@@ -8569,4 +8564,309 @@ fn healed(a: &Clip, b: &Clip) -> Option<Clip> {
         && (h.src_in, h.src_out) == (a.src_in, a.src_out)
         && (w.src_in, w.src_out, w.at) == (b.src_in, b.src_out, b.at))
         .then_some(j)
+}
+
+// ---- STRIAALIGNLINKED (LEDGER SR9832): linked mates ride their leader's align delta (named tail block) ----
+// NLE-ALIGN-LINKED. The align words and `butt` (editor.rs `align`, `align_here`, `align_end_here`, `butt`) gave every
+// set member its OWN anchor, so a linked pair (`Clip::group`, `Timeline::mates`) of unequal lengths came apart. Every other
+// move on this line carries mates by ONE shared delta (`move_many`, the linked slide; the linked trim by one source delta),
+// so here each link group IN THE SET has one LEADER: the primary for its own group, else the group's first pick in
+// `(track, idx)` order. Leaders and every group-0 pick go to the op unchanged; each other set member of a group is a RIDER
+// moved by its leader's delta (landing minus original `at`) through THE per-pick walk `align_each`, one rider per call.
+// Only set members ride: a mate narrowed out of the set (`alone`, `select-video`) stays where it is, as for every set op.
+// `stay` (align-start / align-end): a group with a pick on the primary's track stays whole (delta 0), as that pick is
+// left out of the align. A leader with no landing (butt's pick alone on its track) gives its riders delta 0.
+// THE ZIP: a leader's landing is found by pairing each track's leaders in idx order with that track's landings in `at`
+// order. The orders agree for each op: `align_to`, `align_here` and `align_end_here` go through `align_each`, which
+// refuses two picks on one track, so a track holds at most one leader and one landing (`align_to` lands nothing on the
+// primary's track: those leaders get no delta, and their groups stay anyway); `butt` lands every pick of a busy track
+// and never reorders a track (an unselected clip between two picks is refused, each later pick meets the running end of
+// the one before), so its landings on a track sorted by `at` are its leaders in idx order (the primary's landing comes
+// first in its list, which the sort undoes). Riders move leftward ones in ascending `at`, then rightward ones in
+// descending `at`, each found by `clip_at` on its unmoved tick (unique: the value has no overlap), so no rider meets
+// another's old place unless two riders cross (owed NLE-ALIGN-LINKED-CROSS). A rider that does not move is landed only
+// when its track has other landings, so `align_land` keeps it in the set. Every pick riding with no leader to move is
+// the unchanged value (no step). Group 0 everywhere: every pick leads and the op sees the same picks.
+impl Timeline {
+    /// STRIAALIGNLINKED: `op` (an align op) run on the leaders of `picks`, then each rider moved by its leader's delta;
+    /// returns the value and the op's landings followed by the riders'.
+    pub fn align_ride(&self, picks: &[(usize, usize)], primary: Option<(usize, usize)>, stay: bool, op: impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        let mut picks = picks.to_vec();
+        picks.sort_unstable();
+        picks.dedup();
+        let group = |p: (usize, usize)| self.tracks.get(p.0).and_then(|t| t.clips.get(p.1)).map_or(0, |c| c.group);
+        let on_stay = |p: (usize, usize)| stay && primary.is_some_and(|pr| pr.0 == p.0);
+        let held: Vec<u32> = picks.iter().copied().filter(|&p| on_stay(p)).map(|p| group(p)).filter(|&g| g != 0).collect();
+        let mut lead_of: Vec<(u32, (usize, usize))> = Vec::new();
+        if let Some(pr) = primary.filter(|&p| picks.contains(&p) && group(p) != 0) {
+            lead_of.push((group(pr), pr));
+        }
+        let mut leaders: Vec<(usize, usize)> = Vec::new();
+        let mut riders: Vec<((usize, usize), Option<(usize, usize)>)> = Vec::new();
+        for &p in &picks {
+            let g = group(p);
+            if g == 0 || on_stay(p) {
+                leaders.push(p);
+            } else if held.contains(&g) {
+                riders.push((p, None));
+            } else {
+                match lead_of.iter().find(|l| l.0 == g) {
+                    Some(&(_, l)) if l == p => leaders.push(p),
+                    Some(&(_, l)) => riders.push((p, Some(l))),
+                    None => {
+                        lead_of.push((g, p));
+                        leaders.push(p);
+                    }
+                }
+            }
+        }
+        if !riders.is_empty() && leaders.iter().all(|&p| on_stay(p)) {
+            return Ok((self.clone(), Vec::new()));
+        }
+        let (mut tl, mut landed, pre) = self.align_lead(&leaders, &riders, &op)?; // STRIAALIGNLEADCROSS (SR9872): on the op's Overlap, retried once with every rider parked (lib.rs tail)
+        let mut delta: Vec<((usize, usize), i64)> = Vec::new();
+        for t in 0..self.tracks.len() {
+            let mut ats: Vec<i64> = landed.iter().filter(|l| l.0 == t).map(|l| l.1).collect();
+            ats.sort_unstable();
+            for (&l, at) in leaders.iter().filter(|l| l.0 == t).zip(ats) {
+                if let Some(c) = self.tracks[t].clips.get(l.1) {
+                    delta.push((l, at - c.at));
+                }
+            }
+        }
+        let mut moves: Vec<(usize, i64, i64)> = Vec::new();
+        for &(r, l) in &riders {
+            let c = *self.tracks.get(r.0).ok_or(EditError::NoTrack)?.clips.get(r.1).ok_or(EditError::NoClip)?;
+            let d = l.and_then(|l| delta.iter().find(|x| x.0 == l)).map_or(0, |x| x.1);
+            moves.push((r.0, c.at, d));
+        }
+        moves.sort_by_key(|&(t, at, d)| if d < 0 { (0u8, at, t) } else { (1u8, -at, t) });
+        tl.align_unpark(&mut moves, pre)?; // STRIAALIGNLEADCROSS (SR9872): a retried word's riders back from the retry's park (lib.rs tail)
+        let mut still: Vec<(usize, i64)> = Vec::new();
+        let park = tl.align_park(&moves)?; // STRIAALIGNLINKEDCROSS (SR9863): the moving riders parked past the value first (lib.rs tail)
+        for (t, at, d) in moves {
+            if d == 0 {
+                still.push((t, at));
+                continue;
+            }
+            let i = tl.clip_at(t, at + park).ok_or(EditError::NoClip)?; // STRIAALIGNLINKEDCROSS (SR9863): found at its park (lib.rs tail)
+            tl = tl.align_each(alloc::vec![(t, i)], |_| at + d)?.0;
+            landed.push((t, at + d));
+        }
+        for (t, at) in still {
+            if landed.iter().any(|l| l.0 == t) {
+                landed.push((t, at));
+            }
+        }
+        Ok((tl, landed))
+    }
+}
+// ---- STRIAALIGNLINKEDCROSS (LEDGER SR9863): moving riders parked past the value, then landed (named tail block) ----
+// NLE-ALIGN-LINKED-CROSS. `align_ride` laid its riders one at a time, so each landing was validated against the OTHER
+// riders' old places: two riders on one track that must pass each other (A1 [0, 10) +20 and [20, 30) -20) were refused
+// `Overlap` although the end state is legal. No op moves several clips to their OWN targets under one validate
+// (`move_many` / `move_riding` take one delta; `place` carves), so every moving rider (delta != 0) first leaves for a PARK
+// in ONE `move_riding` transaction by one delta `P`, then the parent's walk lands each at `at + delta` (`align_each`).
+// THE BOUND: `P` is the largest of the value's `end()` and every mover's landing end `at + delta + len`, so each parked
+// clip starts at `at + P >= P` (`at >= 0`), past every clip of the value and every landing; the parked clips are one
+// track's disjoint clips shifted by one delta, so they stay disjoint. Every value on the way is the fixed clips, a subset
+// of the landings and parked clips that touch nothing, so a landing is refused (`Overlap`, `Negative`) exactly when the
+// END state is. Overflow: every sum is `checked_add`, and a parked end `end() + P <= 2 * max end` fits i64 for any value
+// whose clips end below `i64::MAX / 2` ticks; past that the park is skipped (`P = 0`) and the parent's walk runs as before.
+// A join on a rider's cut is refused `Transition` by the park's `retarget_transitions`, as the walk's `move_clip` refused
+// it, so whenever the walk succeeded the value is the same; a word with two faults may now name the other one. `self` is
+// replaced only on success: a refusal leaves the caller's timeline (the editor commits nothing). No mover: `P = 0`, no edit.
+impl Timeline {
+    /// STRIAALIGNLINKEDCROSS: park every mover of `moves` (`(track, at, delta)`, delta != 0, found by `clip_at(track, at)`)
+    /// by one delta past the value and every landing; returns that delta (0: nothing parked).
+    fn align_park(&mut self, moves: &[(usize, i64, i64)]) -> Result<i64, EditError> {
+        let mut picks: Vec<(usize, usize)> = Vec::new();
+        let mut bound = Some(self.end());
+        for &(t, at, d) in moves.iter().filter(|m| m.2 != 0) {
+            let i = self.clip_at(t, at).ok_or(EditError::NoClip)?;
+            let len = self.tracks[t].clips[i].len();
+            bound = bound.zip(at.checked_add(d).and_then(|x| x.checked_add(len))).map(|(b, x)| b.max(x));
+            picks.push((t, i));
+        }
+        let Some(p) = bound.filter(|_| !picks.is_empty()) else { return Ok(0) };
+        if picks.iter().any(|&(t, i)| self.tracks[t].clips[i].end().checked_add(p).is_none()) {
+            return Ok(0);
+        }
+        *self = self.move_riding(&picks, p)?;
+        Ok(p)
+    }
+}
+
+// ---- STRIAALIGNLEADCROSS (LEDGER SR9872): a leader into a rider's old spot, the op retried with the riders parked (named tail block) ----
+// NLE-ALIGN-LINKED-LEADCROSS. `align_ride` runs the leaders' op FIRST with every rider in its old place, so a LEADER that
+// must land where a rider of another group still sits on its track was refused `Overlap` although the end state is legal
+// (align-start to V2 [20, 30) with V1 [0, 10) linked to A1 [20, 30) and an A1 pick at [50, 60)). The op still runs first,
+// as before; ONLY on its `Overlap` is it retried once on a value in which every rider (moving or not) is parked past the
+// value in ONE `move_riding` by `align_lead_park` (twice the value's end, the ONE park distance and its overflow check:
+// a parked end is at most three times the end), the leaders found there by position (`clip_at` on each one's original
+// `at`: leaders never park). The ops read the riders only through indices: a leader behind a rider on its track (found by
+// position), a rider BETWEEN two leaders on its track (`butt`'s between-picks rule) and a rider AHEAD of the primary on
+// its track (`butt` finds its captured `sel` by position, SR9886; `align_to`'s primary track holds no rider under `stay`);
+// for a rider between the retry is not tried and the op's `Overlap` stands (owed NLE-ALIGN-LINKED-LEADCROSS-BETWEEN). Every retry
+// failure returns that first `Overlap`, so a word that succeeded or was refused before this block is byte-identical
+// (no retry, distance 0). After a retry the parent's zip runs on the original value as before; `align_unpark` then sends
+// every rider that does not move back by the distance in ONE `move_riding` (a leader on its spot: a true end-state
+// collision, `Overlap`) and rewrites every mover's `(track, at, delta)` to `(track, at + pre, delta - pre)`, so the
+// parent's `align_park` finds it at its park and the parent's walk lands it at its original `at + delta`.
+impl Timeline {
+    /// STRIAALIGNLEADCROSS: the retry's park distance, twice the value's end; `None` when nothing parks or a parked end
+    /// (at most three times the end) would not fit i64.
+    fn align_lead_park(&self) -> Option<i64> {
+        let e = self.end();
+        e.checked_mul(3).and(e.checked_mul(2)).filter(|&p| p > 0)
+    }
+    /// STRIAALIGNLEADCROSS: `op` on the leaders; on its `Overlap` retried once with every rider parked by
+    /// [`Timeline::align_lead_park`]; returns the op's value and landings and the park distance (0: no retry).
+    fn align_lead(&self, leaders: &[(usize, usize)], riders: &[((usize, usize), Option<(usize, usize)>)], op: &impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>, i64), EditError> {
+        match op(self, leaders) {
+            Ok((tl, landed)) => return Ok((tl, landed, 0)),
+            Err(EditError::Overlap) => {}
+            Err(e) => return Err(e),
+        }
+        let parked: Vec<(usize, usize)> = riders.iter().map(|r| r.0).collect();
+        let between = |&(t, i): &(usize, usize)| leaders.iter().any(|l| l.0 == t && l.1 < i) && leaders.iter().any(|l| l.0 == t && l.1 > i);
+        if parked.is_empty() || parked.iter().any(|r| between(r)) { // STRIAALIGNLEADAHEAD (SR9886): a rider ahead of the primary no longer blocks the retry (lib.rs tail)
+            return Err(EditError::Overlap);
+        }
+        let Some(p) = self.align_lead_park() else { return Err(EditError::Overlap) };
+        let Ok(tl) = self.move_riding(&parked, p) else { return Err(EditError::Overlap) };
+        let mut found: Vec<(usize, usize)> = Vec::with_capacity(leaders.len());
+        for &(t, i) in leaders {
+            let at = self.tracks.get(t).and_then(|tr| tr.clips.get(i)).ok_or(EditError::Overlap)?.at;
+            found.push((t, tl.clip_at(t, at).ok_or(EditError::Overlap)?));
+        }
+        let (tl, landed) = op(&tl, &found).map_err(|_| EditError::Overlap)?;
+        Ok((tl, landed, p))
+    }
+    /// STRIAALIGNLEADCROSS: after a retry parked by `pre`, every rider of `moves` that does not move goes back by `pre`
+    /// in one `move_riding`, every mover's tuple is rewritten to its park; `pre` 0: nothing.
+    fn align_unpark(&mut self, moves: &mut [(usize, i64, i64)], pre: i64) -> Result<(), EditError> {
+        if pre == 0 {
+            return Ok(());
+        }
+        let mut back: Vec<(usize, usize)> = Vec::new();
+        for m in moves.iter_mut() {
+            if m.2 == 0 {
+                back.push((m.0, self.clip_at(m.0, m.1 + pre).ok_or(EditError::NoClip)?));
+            } else {
+                m.1 += pre;
+                m.2 -= pre;
+            }
+        }
+        if !back.is_empty() {
+            *self = self.move_riding(&back, -pre)?;
+        }
+        Ok(())
+    }
+}
+// ---- STRIAALIGNLEADAHEAD (LEDGER SR9886): a rider ahead of the primary, the retry taken (named tail block) ----
+// NLE-ALIGN-LINKED-LEADCROSS-AHEAD. SR9872's retry was refused when a rider sat ahead of the primary on its track, since a
+// park renumbers that track. Of the four ops only `butt` reads a captured index on a track that can hold a parked rider
+// (`align_here` / `align_end_here` read none; `align_to`'s primary track holds no rider under `stay`); `butt`'s closure
+// (editor.rs `EditorState::butt`) now finds `sel` by position on the value it is handed, so that guard is gone and
+// align-here / align-end-here retry. No code in this block. A word the guard refused `Overlap` may now land (a legal end
+// state) or name the walk's fault (e.g. `Negative`). The argument that a retried landing never meets a parked rider:
+// a retry helps only when the op's first `Overlap` met a rider R (`R.end <= end`); `align_to` and `butt` land below the
+// end; align-here lands every leader at `ph < R.end`, align-end-here ends every leader at `ph < R.end + len`, each length
+// at most the end, so every landing ends below twice the end, where a parked rider starts. Owed
+// NLE-ALIGN-LINKED-LEADCROSS-BETWEEN: a rider between two leaders cannot be landed without reordering `butt`'s track.
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): a swap keeps the implied fades of the audio tracks it does not move (named tail block) ----
+// NLE-CLIP-SWAP-AUDIOPAIR. A run op (the swap words and reverse-order, STRIACLIPREVERSEAUDIOPAIR SR9885) never changes an
+// implied audio fade (`audio_crossfade`, `crossfade_at`, `fade_to_silence`) on an audio track whose clips it does not move:
+// SR922's `same_implied_fades` is the one walk, refused by name `EditError::SwapFade`. An audio track the op moved is
+// judged by the op's own pin (`swap_pinned`, `Swap`) and its carry, so its clips are cleared in both values before the
+// walk (derivation reads only video tracks and the asked audio track's own clips). The editor's swap and reverse-order word roads ask it
+// once before `commit`; the model op `swap_runs` does not (the sync form composes it video first, so a direct caller
+// still parts the fade, SR9265 test (d)). The follow is `swap-next sync` / `swap-prev sync` / `reverse-order sync` (STRIACLIPREVERSESYNC SR9898).
+impl Timeline {
+    /// STRIACLIPSWAPAUDIOPAIR: `Ok` when every audio track whose clips `after` leaves as they are keeps every implied
+    /// fade it has in `self`; `EditError::SwapFade` when one is lost, changed or gained (see the block).
+    pub fn swap_keeps_fades(&self, after: &Timeline) -> Result<(), EditError> {
+        let (mut a, mut b) = (self.clone(), after.clone());
+        for k in 0..a.tracks.len().min(b.tracks.len()) {
+            if a.tracks[k].kind == Kind::Audio && a.tracks[k].clips != b.tracks[k].clips {
+                a.tracks[k].clips.clear();
+                b.tracks[k].clips.clear();
+            }
+        }
+        a.same_implied_fades(&b, 0, 0).map_err(|_| EditError::SwapFade)
+    }
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): the sync compose both run ops share, and the sync reverse (named tail block) ----
+// NLE-CLIP-REVERSE-SYNC. `sync_compose` is the swap sync form's compose MOVED out of `swap_runs_sync` (SR9279) to take the
+// participant's run op: every track whose clips mirror `lo..hi` of `track` (`swap_mirrors`, a run test) plus the track,
+// VIDEO first, on ONE working value, each through `run_carried` (SR9297's probe: an audio participant's op runs with the
+// participating video's inner non-black transitions hidden); the selected track's refusal as its bare op names it, a
+// mirror's as `EditError::Swap`. `reverse_run_sync` is `reverse_run` composed that way: the mirroring audio run reverses
+// with its picture, its derived crossfades pair again on the mirrored cuts, and `reverse_pinned`'s inner DERIVED pin does
+// not fire inside the probe (the same mechanism that lifts the swap's). A track that does not mirror is left alone; the
+// editor's word then asks `swap_keeps_fades` (`SwapFade`) as the bare form does.
+impl Timeline {
+    /// STRIACLIPREVERSESYNC: `op(probe, k, klo)` on `track` and on every track that mirrors run `lo..hi`, video first.
+    fn sync_compose(&self, track: usize, lo: usize, hi: usize, op: impl Fn(&Timeline, usize, usize) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
+        let mut order = self.swap_mirrors(track, lo, hi);
+        order.push((track, lo));
+        order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
+        let mut tl = self.clone();
+        for (k, klo) in order {
+            let r = tl.run_carried(self, track, lo, hi, k, |p| op(p, k, klo)); // STRIASWAPSYNCKEYS (SR9297): an audio participant judged without the transitions riding in this op
+            tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
+        }
+        Ok(tl)
+    }
+
+    /// STRIACLIPREVERSESYNC: [`Timeline::reverse_run`] on `track` and on every track that mirrors run `lo..hi`, video first
+    /// (see the block); bad indices are the bare op's refusal.
+    pub fn reverse_run_sync(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if hi < lo + 2 || hi > t.clips.len() {
+            return self.reverse_run(track, lo, hi);
+        }
+        self.sync_compose(track, lo, hi, |p, k, klo| p.reverse_run(k, klo, klo + (hi - lo)))
+    }
+}
+
+// ---- STRIACLIPREVERSEEDGE (LEDGER SR9844): edge and black records through the run mirror (named tail block) ----
+// NLE-CLIP-REVERSE-EDGE. `Timeline::reverse_run` mirrors clips `lo..hi` inside the span `s..e`; the edit points AT `s`
+// and `e` do not move (the span is kept: the old last clip now starts at `s`, the old first clip now ends at `e`), so a
+// record ON an edge (a transition, a from-black at `s`, a to-black at `e`, an explicit audio xfade) stays on its tick
+// over the new clip. A record strictly inside mirrors by tick (`s + e - at`); an inner black one travels with its gap,
+// which the mirror puts on the clip's other side, so a from-black turns to-black and a to-black from-black (kind, dur,
+// ease, want ride; a wipe keeps its direction). `validate` stays the one gate (the new incoming's length, the new
+// outgoing's handle, nothing starting inside a to-black), any refusal `EditError::Swap`. NOT built: the other reading,
+// where an edge record travels with its clip (a from-black head becoming a to-black tail). Still refused by name
+// (`reverse_pinned`): an audio DERIVED fade on an edge head (`reverse_derived`), a fade to silence, an inner derived
+// crossfade (owed NLE-CLIP-REVERSE-AUDIOPAIR). Not followed, a silent loss (owed NLE-CLIP-REVERSE-AUDIOPAIR): on a V1
+// run A,B with a from-black on A at `s` over an A1 clip of A's reel at `s`, the A1 fade from silence vanishes after
+// `reverse-order` on V1 (the from-black now heads B, and `black_pair` pairs by the reel).
+
+/// STRIACLIPREVERSEEDGE: where a record at tick `at` lands under the mirror of span `s..e`: strictly inside, `s + e - at`;
+/// on an edge (or outside), `at`.
+fn reverse_tick(s: i64, e: i64, at: i64) -> i64 {
+    if s < at && at < e { s + e - at } else { at }
+}
+
+impl Transition {
+    /// STRIACLIPREVERSEEDGE: this record under the mirror of span `s..e`: an edge one kept, an inner one mirrored by
+    /// tick with `from_black` / `to_black` swapped (a plain one has neither, so only its tick moves).
+    fn reversed_in(self, s: i64, e: i64) -> Transition {
+        if s < self.at && self.at < e {
+            Transition { at: s + e - self.at, from_black: self.to_black, to_black: self.from_black, ..self }
+        } else {
+            self
+        }
+    }
+}
+
+impl Timeline {
+    /// STRIACLIPREVERSEEDGE: true when the head of clip `ci` of `track` carries a DERIVED fade (a crossfade paired to a
+    /// video transition, a fade from silence under a from-black), not an explicit [`AudioXfade`] on its tick.
+    fn reverse_derived(&self, track: usize, ci: usize) -> bool {
+        self.crossfade_at(track, ci).is_some_and(|x| !self.audio_xfades.iter().any(|a| a.track == track && a.at == x.at))
+    }
 }

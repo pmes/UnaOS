@@ -5823,7 +5823,7 @@ fn striareverseorder_mirrors_run_keeps_span_and_gaps() {
 }
 
 /// Butted A|B with a dissolve on their cut: reversed, the dissolve sits on the mirrored cut B|A (28, fields kept) and
-/// rides back; a mirrored cut whose new outgoing source has no handle, or a transition on the run's head, is `Swap`.
+/// rides back; a mirrored cut whose new outgoing source has no handle is `Swap`; a from-black on the run's head stays on it.
 #[test]
 fn striareverseorder_inner_transition_mirrors_or_refuses() {
     let (tl, a, b) = base();
@@ -5840,7 +5840,7 @@ fn striareverseorder_inner_transition_mirrors_or_refuses() {
     let h = h.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
     assert_eq!(h.reverse_run(0, 0, 3), Err(EditError::Swap), "B[50,60) has no handle as the mirrored outgoing");
     let head = g.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(head.reverse_run(0, 0, 3), Err(EditError::Swap), "a transition on the run's head");
+    assert_eq!(head.reverse_run(0, 0, 3).unwrap().tracks[0].transitions, vec![head.tracks[0].transitions[0], timeline_core::Transition { at: 28, ..x0 }], "a from-black on the run's head stays on it (STRIACLIPREVERSEEDGE SR9844)");
     println!("striareverseorder: dissolve 10 -> 28 on the mirrored cut");
 }
 
@@ -9769,4 +9769,647 @@ fn striacliphealrate_heal_word_over_a_reversed_split() {
     assert!(st.undo());
     assert_eq!(st.timeline, cut);
     println!("striacliphealrate: bare heal over a reversed split, one undo step");
+}
+
+// ---- STRIAALIGNLINKED (LEDGER SR9832): linked mates ride their leader's align delta (named tail block) ----
+
+/// V1 (0), V2 (1), A1 (2): V1 [20, 30) linked (group 1) to the longer A1 [20, 34); V2 [50, 60) unlinked.
+fn striaalignlinked_pair() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 20)];
+    tl.tracks[1].clips = vec![Clip::new(a, 50, 60, 50)];
+    tl.tracks[2].clips = vec![Clip::new(a, 0, 14, 20)];
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (2, 0)], 1).unwrap()
+}
+
+/// The pair moves by its leader's (V1's) delta under align-end, align-end-here and align-here, the A1 mate's offset kept
+/// (before: each member to its own anchor, A1 at 46 / 42), ONE undo step each; after `alone` the mate stays.
+#[test]
+fn striaalignlinked_mates_ride() {
+    let tl = striaalignlinked_pair();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(0, 0), (1, 0), (2, 0)]));
+    assert_eq!(st.verb("align-end"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (50, 50), "V1 ends at 60, A1 rides +30");
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (2, 0)]);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(56);
+    assert_eq!(st.playhead, 56);
+    assert_eq!(st.verb("align-end-here"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (46, 46), "V1 ends at 56, A1 rides +26");
+    assert_eq!(st.undo_depth(), 1);
+    st.seek(0);
+    assert_eq!(st.verb("align-here"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (0, 0));
+    assert_eq!(st.undo_depth(), 2);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    st.seek(5);
+    assert_eq!(st.verb("align-here"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (5, 20), "a mate out of the set stays");
+}
+
+/// Two linked V1 / A1 pairs: `butt` leads with BOTH V1 clips on one track (the primary's landing first in the op's list),
+/// so the zip pairs V1's leaders in idx order with V1's landings in `at` order: the second pair moves -20 and its A1 mate
+/// rides to 10 (before: butted to the shorter first A1 clip's end, 6). A rider that would land on its track's other clip
+/// refuses the whole word `Overlap`, nothing committed.
+#[test]
+fn striaalignlinked_butt_pairs() {
+    let pairs = |first_a: i64| {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 100);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 30, 30)];
+        tl.tracks[1].clips = vec![Clip::new(a, 0, first_a, 0), Clip::new(a, 20, 26, 30)];
+        tl.validate().unwrap();
+        tl.set_group(&[(0, 0), (1, 0)], 1).unwrap().set_group(&[(0, 1), (1, 1)], 2).unwrap()
+    };
+    let tl = pairs(6);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1), (1, 0), (1, 1)]));
+    assert_eq!(st.verb("butt"), Some(Ok(())));
+    let ats = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| c.at).collect::<Vec<_>>();
+    assert_eq!((ats(&st.timeline, 0), ats(&st.timeline, 1)), (vec![0, 10], vec![0, 10]));
+    assert_eq!((st.undo_depth(), st.selection), (1, Some((0, 1))));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)], "the unmoved A1 mate stays in the set");
+    let tl = pairs(14);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("butt"), Some(Err(EditError::Overlap)), "A1's second clip at 10 would overlap [0, 14)");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// align-start: the primary's out-of-sync mate and the mate of a pick on the primary's track stay (their groups are left
+/// out whole; before: both moved to 40 on A1 and the word was refused `Overlap`); the unlinked V2 pick aligns. A lone
+/// selected pair is the unchanged value: no step.
+#[test]
+fn striaalignlinked_primary_group_stays() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 20, 30, 0), Clip::new(a, 0, 10, 40)];
+    tl.tracks[1].clips = vec![Clip::new(a, 50, 60, 10)];
+    tl.tracks[2].clips = vec![Clip::new(a, 20, 30, 0), Clip::new(a, 0, 10, 42)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 1), (2, 1)], 1).unwrap().set_group(&[(0, 0), (2, 0)], 2).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.select_add(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.selection, st.set.len()), (Some((0, 1)), 5));
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    let ats = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| c.at).collect::<Vec<_>>();
+    assert_eq!((ats(&st.timeline, 0), ats(&st.timeline, 1), ats(&st.timeline, 2)), (vec![0, 40], vec![40], vec![0, 42]));
+    assert_eq!(st.undo_depth(), 1);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.set, vec![(0, 1), (2, 1)]);
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "the pair alone: nothing to align, no step");
+}
+
+// ---- STRIAALIGNLINKEDCROSS (LEDGER SR9863): two riders on one track pass each other (named tail block) ----
+
+/// V1 (0) [0, 10) linked (group 1) to A1 (2) [0, 10); V2 (1) [20, 50) linked (group 2) to A1's second clip at `at2`.
+fn striaalignlinkedcross_tl(at2: i64) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[1].clips = vec![Clip::new(a, 20, 50, 20)];
+    tl.tracks[2].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 30, at2)];
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (2, 0)], 1).unwrap().set_group(&[(1, 0), (2, 1)], 2).unwrap()
+}
+
+/// align-end-here at 30: V1 rides +20, V2 -20, so A1's riders [0, 10) +20 and [20, 30) -20 must pass each other (before:
+/// refused `Overlap` by the one-at-a-time walk); now both land, the A1 clips swapped, ONE undo step.
+#[test]
+fn striaalignlinkedcross_riders_pass() {
+    let tl = striaalignlinkedcross_tl(20);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(0, 0), (1, 0), (2, 0), (2, 1)]));
+    st.seek(30);
+    assert_eq!(st.verb("align-end-here"), Some(Ok(())));
+    let t = &st.timeline;
+    assert_eq!((t.tracks[0].clips[0].at, t.tracks[1].clips[0].at), (20, 0), "the leaders end at the playhead");
+    let a1: Vec<(i64, u32, i64)> = t.tracks[2].clips.iter().map(|c| (c.at, c.group, c.src_in)).collect();
+    assert_eq!(a1, vec![(0, 2, 20), (20, 1, 0)], "the riders passed each other");
+    assert_eq!(st.undo_depth(), 1);
+}
+
+/// A true end-state collision still refuses: A1's group-2 rider at [40, 50) lands -20 on [20, 30), where the group-1 rider
+/// lands +20: `Overlap`, whole; the park leaves nothing behind (the timeline is the caller's, no step).
+#[test]
+fn striaalignlinkedcross_true_collision_refused() {
+    let tl = striaalignlinkedcross_tl(40);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    st.seek(30);
+    assert_eq!(st.verb("align-end-here"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+// ---- STRIAALIGNLEADCROSS (LEDGER SR9872): a leader into a rider's old spot, the op retried with the riders parked (named tail block) ----
+
+/// V1 (0) at `v1` linked (group 1) to A1 (2) [20, 30); V2 (1) [20, 30) and A1's [50, 60) unlinked.
+fn striaalignleadcross_tl(v1: i64) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, v1)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 20)];
+    tl.tracks[2].clips = vec![Clip::new(a, 0, 10, 20), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (2, 0)], 1).unwrap()
+}
+
+/// align-start to V2: the A1 pick lands at 20 where V1's rider sat (before: refused `Overlap` by the op), the rider
+/// rides V1's +20 to 40; ONE undo step, the primary kept.
+#[test]
+fn striaalignleadcross_leader_into_rider_spot() {
+    let tl = striaalignleadcross_tl(0);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(2, 1).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(0, 0), (1, 0), (2, 0), (2, 1)]));
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    let t = &st.timeline;
+    assert_eq!(t.tracks[0].clips[0].at, 20, "V1 starts at the primary's start");
+    let a1: Vec<(i64, u32)> = t.tracks[2].clips.iter().map(|c| (c.at, c.group)).collect();
+    assert_eq!(a1, vec![(20, 0), (40, 1)], "the leader took the rider's old spot, the rider rode +20");
+    assert_eq!((st.undo_depth(), st.selection), (1, Some((1, 0))));
+}
+
+/// V1 already at 20, so its rider does not move: the A1 pick still lands on it, a true end-state collision: `Overlap`,
+/// whole; the retry's park leaves nothing behind (no step).
+#[test]
+fn striaalignleadcross_still_rider_refused() {
+    let tl = striaalignleadcross_tl(20);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(2, 1).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!(st.verb("align-start"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// `butt` with a rider BETWEEN its two A1 picks: the between-picks rule still refuses `Overlap` (no retry), no step.
+#[test]
+fn striaalignleadcross_butt_between_kept() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 20)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 20), Clip::new(a, 0, 10, 40)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 0), (1, 1)], 1).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.select_add(1, 2).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (1, 1), (1, 2)]);
+    assert_eq!(st.verb("butt"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// The no-retry road: a word whose op succeeds gives the op's value with the rider moved by its leader's delta and the
+/// op's landings followed by the rider's, as before this block (SR9832's pair under align-end to V2).
+#[test]
+fn striaalignleadcross_no_retry_same() {
+    let tl = striaalignlinked_pair();
+    let (op_tl, op_l) = tl.align_to((1, 0), &[(0, 0), (1, 0)], true).unwrap();
+    assert_eq!(op_l, vec![(0, 50)]);
+    let mut want = op_tl.clone();
+    want.tracks[2].clips[0].at = 50;
+    let got = tl.align_ride(&[(0, 0), (1, 0), (2, 0)], Some((1, 0)), true, |t, p| t.align_to((1, 0), p, true)).unwrap();
+    assert_eq!(got, (want, vec![(0, 50), (2, 50)]));
+}
+
+// ---- STRIAALIGNLEADAHEAD (LEDGER SR9886): a rider ahead of the primary, the retry taken (named tail block) ----
+
+/// V1 X (0) at `x` linked (group 1) to A1 R [25, 35) (ahead of the primary); A1 P [50, 60) unlinked. X selected (R joins),
+/// then P added as the primary.
+fn striaalignleadahead_st(x: i64) -> (Timeline, timeline_core::editor::EditorState) {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, x)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 25), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(0, 0), (1, 0), (1, 1)]));
+    (tl, st)
+}
+
+/// align-here at 20 and align-end-here at 30: P lands on R's old spot (before: the retry was refused for a rider ahead of
+/// the primary, `Overlap`), R rides X's +20 to 45; ONE undo step, the primary follows P.
+#[test]
+fn striaalignleadahead_here_rider_ahead() {
+    for (word, ph) in [("align-here", 20), ("align-end-here", 30)] {
+        let (_, mut st) = striaalignleadahead_st(0);
+        st.seek(ph);
+        assert_eq!(st.verb(word), Some(Ok(())), "{word}");
+        let t = &st.timeline;
+        assert_eq!(t.tracks[0].clips[0].at, 20, "{word}: X at 20");
+        let a1: Vec<(i64, u32)> = t.tracks[1].clips.iter().map(|c| (c.at, c.group)).collect();
+        assert_eq!(a1, vec![(20, 0), (45, 1)], "{word}: P took R's old spot, R rode +20");
+        assert_eq!((st.undo_depth(), st.selection), (1, Some((1, 0))), "{word}");
+    }
+}
+
+/// X already at 20, so R does not ride and P still lands on it: a true end-state collision, `Overlap` as before (the
+/// retry is taken now and refused), nothing committed.
+#[test]
+fn striaalignleadahead_ahead_still_refused() {
+    let (tl, mut st) = striaalignleadahead_st(20);
+    st.seek(20);
+    assert_eq!(st.verb("align-here"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// `butt` with a rider ahead of the primary on its track and no rider between leaders: A1 R [0, 10) (linked to V1 X),
+/// L [20, 30), P [50, 60) primary. P butts to 30, R stays (X does not move); `sel` found by position puts P's landing
+/// first, so the primary stays on P.
+#[test]
+fn striaalignleadahead_butt_rider_ahead() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 20), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    st.select_add(1, 2).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 2)), vec![(0, 0), (1, 0), (1, 1), (1, 2)]));
+    assert_eq!(st.verb("butt"), Some(Ok(())));
+    let ats = |k: usize| st.timeline.tracks[k].clips.iter().map(|c| c.at).collect::<Vec<_>>();
+    assert_eq!((ats(0), ats(1)), (vec![0], vec![0, 20, 30]));
+    assert_eq!((st.undo_depth(), st.selection), (1, Some((1, 2))));
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (1, 1), (1, 2)]);
+}
+
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): a swap keeps the implied fades of the audio tracks it does not move (named tail block) ----
+
+/// SR9265 (d)'s ground (V1 = A1 = A[0,10)@0 | B[20,26)@10 under a dissolve 5 at 10): the model op still parts the
+/// derived crossfade (a direct caller), `swap_keeps_fades` names it `SwapFade`, the bare `swap-next` word is refused with
+/// no undo step and the timeline kept, and `swap-next sync` carries A1 so the crossfade is back at 6 in one undo step.
+#[test]
+fn striaclipswapaudiopair_bare_video_swap_refuses_parting() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 10)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let v = g.swap_clips(0, 0).unwrap();
+    assert_eq!(v.crossfade_at(1, 1), None, "the model op parts the fade (SR9265 (d))");
+    assert_eq!(g.swap_keeps_fades(&v), Err(EditError::SwapFade));
+    assert_eq!(g.swap_keeps_fades(&g), Ok(()));
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::SwapFade)));
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &g), "refused: no undo step, the timeline kept");
+    assert_eq!(st.verb("swap-next sync"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.timeline.crossfade_at(1, 1), Some(Crossfade { at: 6, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    println!("striaclipswapaudiopair: swap-next -> {}; swap-next sync carries the crossfade to 6", EditError::SwapFade);
+}
+
+/// An A1 that pairs with V1's dissolve but does not mirror it (A[0,10)@0 | B[20,30)@10): the sync word moves no audio,
+/// so it is refused `SwapFade` too; with A1 empty the bare word carries the dissolve to 6; the text names both sync words.
+#[test]
+fn striaclipswapaudiopair_unmirrored_sync_refuses_unpaired_passes() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 10)];
+    let plain = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's cut pairs with the dissolve");
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("swap-next sync"), Some(Err(EditError::SwapFade)), "no mirror: the sync word moves no audio");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g));
+    let mut st = EditorState::new(plain.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].at, 6, "no paired audio: the dissolve is carried");
+    let text = EditError::SwapFade.to_string();
+    assert!(text.contains("swap-next sync") && text.contains("swap-prev sync"), "{text}");
+    println!("striaclipswapaudiopair: unmirrored sync refused, unpaired bare swap carried to 6");
+}
+// ---- STRIACLIPREVERSEAUDIOPAIR (LEDGER SR9885): reverse-order keeps the implied fades of the audio tracks it does not move (named tail block) ----
+
+/// V1 = A[0,10)@0 | B[20,30)@10 | A[40,45)@33 under a dissolve 5 at 10, A1 = A[0,10)@0 | B[20,30)@10 (its cut at 10
+/// pairs with the dissolve): the model op mirrors the dissolve to 28 and parts A1's derived crossfade (a direct caller),
+/// `swap_keeps_fades` names it `SwapFade`, the `reverse-order` word is refused with no undo step and the timeline and the
+/// selection kept; with the transition removed the word reverses the run in one undo step.
+#[test]
+fn striaclipreverseaudiopair_word_refuses_parting() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    let r = g.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].transitions[0].at, 28, "the dissolve mirrors");
+    assert_eq!(r.crossfade_at(1, 1), None, "the model op parts the fade");
+    assert_eq!(g.swap_keeps_fades(&r), Err(EditError::SwapFade));
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let (set, sel) = (st.set.clone(), st.selection);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::SwapFade)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g), "refused: no undo step, the timeline kept");
+    assert_eq!((st.set.clone(), st.selection), (set, sel), "the selection kept");
+    let plain = g.remove_transition(0, 10).unwrap();
+    let mut st = EditorState::new(plain.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (1, &plain.reverse_run(0, 0, 3).unwrap()));
+    println!("striaclipreverseaudiopair: reverse-order -> {}; without the transition it reverses", EditError::SwapFade);
+}
+
+/// The one `SwapFade` text names the three sync forms (STRIACLIPREVERSESYNC SR9898: `reverse-order sync`); a V1 run with a
+/// dissolve and A1 empty still reverses (no audio fade to keep).
+#[test]
+fn striaclipreverseaudiopair_text_names_both() {
+    use timeline_core::editor::EditorState;
+    let text = EditError::SwapFade.to_string();
+    for w in ["swap-next sync", "swap-prev sync", "reverse-order sync"] { // STRIACLIPREVERSESYNC (SR9898): the one text names three sync forms
+        assert!(text.contains(w), "{w} in {text}");
+    }
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].at, 28, "no paired audio: the dissolve mirrors");
+    println!("striaclipreverseaudiopair: the text names both words; unpaired run mirrored");
+}
+
+/// On a locked V1 the `reverse-order` word is refused `Locked` (the commit's lock guard, now returned): the timeline and
+/// the selection are kept and no undo step is pushed.
+#[test]
+fn striaclipreverseaudiopair_locked_track_refuses() {
+    use timeline_core::editor::EditorState;
+    let (mut g, _, _) = swapmore_three();
+    g.tracks[0].locked = true;
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let (set, sel) = (st.set.clone(), st.selection);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::Locked)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g), "no undo step, the timeline kept");
+    assert_eq!((st.set.clone(), st.selection), (set, sel), "the selection kept");
+    println!("striaclipreverseaudiopair: locked V1 -> {}", EditError::Locked);
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): reverse-order sync reverses the mirroring tracks in one op (named tail block) ----
+
+/// V1 = A1 = A[0,10)@0 | B[20,30)@10 | A[40,45)@33 with a dissolve 5 on V1's cut at 10.
+fn striaclipreversesync_ground() -> (Timeline, SourceId, SourceId) {
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    (g, a, b)
+}
+
+/// The sync reverse is the video reverse then the audio reverse in one op: V1 == A1 == A[40,45)@0 | B@18 | A[0,10)@28, the
+/// dissolve at 28 and A1's derived crossfade on the mirrored cut at 28; from A1 the same value; no fade parted
+/// (`swap_keeps_fades` Ok); the word `reverse-order sync` is ONE undo step with the primary following its clip, while the
+/// bare `reverse-order` stays refused `SwapFade`.
+#[test]
+fn striaclipreversesync_mirrors_in_one_op() {
+    use timeline_core::editor::EditorState;
+    let (g, a, b) = striaclipreversesync_ground();
+    let s = g.reverse_run_sync(0, 0, 3).unwrap();
+    assert_eq!(s, g.reverse_run(0, 0, 3).unwrap().reverse_run(1, 0, 3).unwrap(), "video first, then audio");
+    let want = vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 18), Clip::new(a, 0, 10, 28)];
+    assert_eq!((&s.tracks[0].clips, &s.tracks[1].clips), (&want, &want));
+    assert_eq!(s.tracks[0].transitions.iter().map(|x| x.at).collect::<Vec<_>>(), vec![28]);
+    assert_eq!(s.crossfade_at(1, 2).map(|x| x.at), Some(28), "the derived crossfade follows its dissolve");
+    assert_eq!(g.reverse_run_sync(1, 0, 3).unwrap(), s, "from the audio track: the same value");
+    assert_eq!(g.swap_keeps_fades(&s), Ok(()));
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::SwapFade)), "the bare word parts the fade");
+    assert_eq!(st.undo_depth(), 0);
+    assert_eq!(st.verb("reverse-order sync"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline, st.selection), (1, &s, Some((0, 2))));
+    assert_eq!(st.verb("reverse-order sync"), Some(Ok(())));
+    assert_eq!(st.timeline, g, "and back");
+    println!("striaclipreversesync: V1 and A1 reversed in one op, crossfade at 28");
+}
+
+/// The audio run's own inner DERIVED crossfade (A1's cut at 10, paired with V1's dissolve) pins the bare reverse of A1
+/// (`Swap`); the sync form from A1 moves the picture first and judges the audio on SR9297's probe, so the pin lifts and the
+/// value is the one from V1.
+#[test]
+fn striaclipreversesync_lifts_inner_pin() {
+    let (g, _, _) = striaclipreversesync_ground();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's inner cut at 10 pairs with the dissolve");
+    assert_eq!(g.reverse_run(1, 0, 3), Err(EditError::Swap), "the bare audio reverse: the derived crossfade pins");
+    assert_eq!(g.reverse_run_sync(1, 0, 3), g.reverse_run_sync(0, 0, 3), "the sync form lifts the pin");
+    assert!(g.reverse_run_sync(1, 0, 3).is_ok());
+    println!("striaclipreversesync: the inner derived pin lifts in sync");
+}
+
+/// An A1 that pairs with V1's dissolve but does not mirror the run (A[0,10)@0 | B[20,30)@10): the sync word moves no audio,
+/// so it is refused `SwapFade` with no undo step; a partial A1 with nothing paired is left alone; bad indices are the bare
+/// op's refusals.
+#[test]
+fn striaclipreversesync_unmirrored_and_partial() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let mut p = tl.clone();
+    p.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    assert_eq!(p.reverse_run_sync(0, 0, 3), p.reverse_run(0, 0, 3), "a partial mirror is left alone");
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's cut pairs with the dissolve");
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order sync"), Some(Err(EditError::SwapFade)), "no mirror: the sync word moves no audio");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g));
+    assert_eq!(g.reverse_run_sync(5, 0, 2), Err(EditError::NoTrack));
+    assert_eq!(g.reverse_run_sync(0, 0, 1), Err(EditError::Swap), "one clip");
+    assert_eq!(g.reverse_run_sync(0, 0, 4), Err(EditError::Swap), "past the track");
+    println!("striaclipreversesync: unmirrored sync refused, partial mirror alone");
+}
+
+// ---- STRIASELECTHEREKINDALONE (LEDGER SR9828): `select-here video|audio alone`, no link mate of the other kind (named tail block) ----
+
+/// V1's clip at 0 linked to an A1 clip at 0: `select-here video` still brings the A1 mate (SR9496 unchanged), the
+/// `alone` forms keep only the named kind; no clip of the kind refuses `NoClip` with the selection kept; a bad kind word
+/// and the bare `select-here alone` refuse `NotKind`; no edit, no undo step.
+#[test]
+fn striaselectherekindalone_drops_other_kind_mates() {
+    let (mut tl, a, _b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[0].clips[0].group = 1;
+    tl.tracks[1].clips[0].group = 1;
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.seek(2);
+    assert_eq!(st.verb("select-here video"), Some(Ok(())));
+    assert_eq!(st.set.clone(), vec![(0, 0), (1, 0)], "the bare kind form still brings the A1 mate");
+    assert_eq!(st.verb("select-here video alone"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "video alone: no audio mate");
+    assert_eq!(st.verb("select-here audio alone"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "audio alone: no video mate");
+    st.seek(15);
+    assert_eq!(st.verb("select-here audio alone"), Some(Err(EditError::NoClip)), "no audio clip at 15");
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "the selection kept");
+    assert_eq!(st.verb("select-here up alone"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.verb("select-here alone"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.verb("select-video"), Some(Ok(())), "SR9505 through the same retain");
+    assert_eq!(st.set.clone(), vec![(0, 0), (0, 1)]);
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}
+
+// ---- STRIACLIPSATTOP (LEDGER SR9830): the host words that take the shown clip skip an off clip (named tail block) ----
+
+/// M3: with V2's clip off over V1's at the playhead, `mark-clip`, `match_clip` and `Timeline::freeze` take V1's clip,
+/// the one the picture shows.
+#[test]
+fn striaclipsattop_host_words_take_the_shown_clip() {
+    let mut tl = Timeline::new(25);
+    let (a, b) = (tl.add_source("A", 50), tl.add_source("B", 50));
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 6, 2)];
+    tl.tracks[1].clips = vec![Clip { off: true, ..Clip::new(b, 0, 10, 0) }];
+    let (_, track) = tl.freeze(3, 2).unwrap();
+    assert_eq!(track, 0, "freeze holds V1's frame");
+    let mut st = EditorState::new(tl.clone());
+    st.seek(3);
+    assert_eq!(st.match_clip(), Some(tl.tracks[0].clips[0]), "match takes V1's clip");
+    assert_eq!(st.verb("mark-clip"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(2), Some(8)), "mark-clip marks V1's clip");
+    println!("striaclipsattop: the host words take the shown clip");
+}
+
+// ---- STRIALINKNOTECOUNTUNLINK (LEDGER SR9884): unlink reads linked_count, the one linked rule (named tail block) ----
+
+/// `unlink` commits by SR9394's `linked_count`: an unlinked set commits nothing; a set with two linked clips commits ONE
+/// step and leaves every group 0; a second `unlink` commits nothing.
+#[test]
+fn strialinknotecountunlink_unlink_commits_by_linked_count() {
+    let tl = strialinkmore_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.linked_count(), 0, "an unlinked clip");
+    assert_eq!(st.verb("unlink"), Some(Ok(())), "nothing linked: no commit");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.set.len(), st.linked_count()), (3, 2), "(0, 1) brings its mate (1, 1)");
+    assert_eq!(st.verb("unlink"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.linked_count()), (1, 0), "one step, nothing linked");
+    assert!(st.timeline.tracks.iter().flat_map(|t| &t.clips).all(|c| c.group == 0), "every group 0");
+    assert_eq!(st.verb("unlink"), Some(Ok(())), "again: nothing linked");
+    assert_eq!(st.undo_depth(), 1, "no second step");
+}
+
+// ---- STRIACLIPREVERSEEDGE (LEDGER SR9844): edge and black records through the run mirror (named tail block) ----
+
+/// A from-black on the run's head and a to-black on its tail stay on their ticks over the new clips, and reversing again
+/// is the original; a dissolve on the cut before a run of two stays on that cut, and refuses `Swap` when it is longer
+/// than the new incoming clip.
+#[test]
+fn striaclipreverseedge_edge_transitions_stay_on_the_edges() {
+    use timeline_core::{Transition, TransitionKind};
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let g = g.add_transition_from_black(0, 0, TransitionKind::Dissolve, 5).unwrap().add_transition_to_black(0, 38, TransitionKind::Dissolve, 3).unwrap();
+    let r = g.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 18), Clip::new(a, 0, 10, 28)]);
+    assert_eq!(r.tracks[0].transitions, g.tracks[0].transitions, "the head's from-black at 0 and the tail's to-black at 38 stay");
+    assert_eq!(r.reverse_run(0, 0, 3).unwrap(), g, "and reverse back");
+    let mut p = tl.clone();
+    p.tracks[0].clips = g.tracks[0].clips.clone();
+    let p5 = p.add_transition(0, 10, TransitionKind::Dissolve, 5).unwrap();
+    let x = p5.tracks[0].transitions[0];
+    let r = p5.reverse_run(0, 1, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 45, 10), Clip::new(b, 20, 30, 28)]);
+    assert_eq!(r.tracks[0].transitions, vec![Transition { at: 10, ..x }], "the edge cut keeps its dissolve over the new incoming");
+    let p6 = p.add_transition(0, 10, TransitionKind::Dissolve, 6).unwrap();
+    assert_eq!(p6.reverse_run(0, 1, 3), Err(EditError::Swap), "the new incoming A[40,45) is 5 ticks long");
+    println!("striaclipreverseedge: edge records stay at 0 / 38 and at 10");
+}
+
+/// An inner from-black travels with its gap: mirrored it ends its clip, so it turns to-black on the mirrored tick and
+/// turns back; a to-black whose black would cover the next clip's start refuses `Swap`.
+#[test]
+fn striaclipreverseedge_inner_black_flips() {
+    use timeline_core::{Transition, TransitionKind};
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 14), Clip::new(a, 40, 45, 24)];
+    let g4 = g.add_transition_from_black(0, 14, TransitionKind::Dissolve, 4).unwrap();
+    let x = g4.tracks[0].transitions[0];
+    let r = g4.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 5), Clip::new(a, 0, 10, 19)]);
+    assert_eq!(r.tracks[0].transitions, vec![Transition { at: 15, from_black: false, to_black: true, ..x }], "from-black at 14 is to-black at 15");
+    assert_eq!(r.reverse_run(0, 0, 3).unwrap(), g4, "and flips back");
+    let g5 = g.add_transition_from_black(0, 14, TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(g5.reverse_run(0, 0, 3), Err(EditError::Swap), "the black 15..20 covers A's start at 19");
+    println!("striaclipreverseedge: from-black 14 -> to-black 15");
+}
+
+/// On an audio run an explicit crossfade on the edge cut stays on its tick; a DERIVED crossfade there (a video dissolve
+/// pairing the same cut) still refuses `Swap` (owed NLE-CLIP-REVERSE-AUDIOPAIR).
+#[test]
+fn striaclipreverseedge_audio_edge_explicit_rides_derived_refuses() {
+    use timeline_core::{Curve, TransitionKind};
+    let (tl, a, b) = base();
+    let mut h = tl.clone();
+    h.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    h.validate().unwrap();
+    let g = h.add_audio_xfade(1, 10, 3, Curve::Linear).unwrap();
+    let r = g.reverse_run(1, 1, 3).unwrap();
+    assert_eq!(r.tracks[1].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 45, 10), Clip::new(b, 20, 30, 15)]);
+    assert_eq!(r.audio_xfades, g.audio_xfades, "the explicit crossfade stays at 10");
+    let d = h.add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+    assert!(d.crossfade_at(1, 1).is_some(), "V1's dissolve pairs A1's cut at 10");
+    assert_eq!(d.reverse_run(1, 1, 3), Err(EditError::Swap), "a derived crossfade on the edge head");
+    println!("striaclipreverseedge: explicit xfade kept at 10, derived refused");
 }
