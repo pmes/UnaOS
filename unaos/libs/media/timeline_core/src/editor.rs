@@ -6344,7 +6344,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("zoom0", "zoom to the default"),
     ("size", "cycle the clip's size policy"),
     ("point prev", "playhead to the clip's previous point"), ("point next", "playhead to the clip's next point"), // STRIAPANSEEKPT (SR9131): the Alt , / . keys' phrases
-    ("export-up", "move the last waiting export up"), ("export-down", "move the first waiting export down"), // STRIAEXPORTREORDERKEY (SR9142): the Alt+[ / Alt+] rows
+    ("export-up", "move the last waiting export up"), ("export-down", "move the first waiting export down"), ("export-drop", "drop the newest waiting export"), ("export-clear", "drop every waiting export (the running one goes on)"), // STRIAEXPORTCLEAR (SR9166): the Alt+BackSpace / Alt+Shift+BackSpace rows (they move to timeline_core editor::HELP with SR9128 at the fold); STRIAEXPORTREORDERKEY (SR9142): the Alt+[ / Alt+] rows
     ("seqrate", "the clip's image sequence: next frame rate"), // STRIAKSEQRATEFACE (SR9151): the `@` key's row
     ("target", "step the insert target track (off, V1, ... , off)"), // STRIAKTARGET (SR9182): moves to timeline_core editor::HELP with SR9128 at the fold
     ("pan-key", "set a pan point at the playhead"), ("pan-unkey", "clear the pan point at the playhead"), // STRIAKPANKEYS (SR9189): the pan point keys' phrases
