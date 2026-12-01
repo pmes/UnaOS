@@ -1,0 +1,29 @@
+j4-check: one whole `./arroyo check` on exec-l3-justify2 at 2d09b2e34 (the merge of seat-l1-stria a18630c99 plus the fourth pass's comment and doc commit)
+
+Command: cd unaos && CARGO_BUILD_JOBS=6 ./arroyo check
+Start 2026-12-01T13:10:22Z.
+End 2026-12-01T14:50:13Z.
+rc=1.
+Log: 93767 lines, ran to its final line.
+git status --short was empty before and after.
+No QEMU in this run.
+
+Final line: "check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)".
+
+Kernel cfg legs: 98 listed, 98 leg lines, every one rc=0.
+knob→leg coverage OK, knob→builder wiring OK, knob-parity OK, window-parity OK, kernel cfg coverage OK (98 legs).
+EL0 user blob 51 bytes OK; x86_64 OK; aarch64 OK; bootloader OK.
+userspace x86_64 OK (15 crates, user-abiprobe among them); userspace aarch64 OK (11 crates).
+builder (host) OK; user-linux-hello (host) OK; midden_core tests OK; mbench self-test 55/55.
+VERBALIAS: dispatcher=15241 groups=9 guards=2 violations=0 -> PASS.
+
+Red, each also red in the seat line's last whole check (l1-check2.txt, seat-l1-stria 85691471a):
+GATE-HOSTTESTS: gneiss_pal tests/audio_track.rs, 4 passed 1 failed (flac_in_mp4_and_matroska_is_exact: sfx.flac download, curl exit 22, HTTP 429). l1-check2 had 3 passed 2 failed from the same cause.
+GATE-FAMILY: +current, +release, +sample (the same three rows).
+GATE-ROOTS: crates/user-linux-rust NAMED BY NO LEG (the same binary).
+GATES: 25 run 23 green -> FAIL; status rc=1 (rows=417 ... -> FAIL), deps rc=1 (90 crates, 24 failing). The same two gates.
+
+Against l1-check2.txt: no leg and no gate is red here and green there.
+The one difference read: audio_track failed one test here and two there; both from HTTP 429 on the vector download.
+As in l1-check2, the check returns at the gates step, so GATE-TESTROOTS, GATE-FC2, GATE-LBA32 and GATE-LEDGER did not run inside it; they were not run alone for this pass.
+Not run: the tegra-polarity check, the strict check, foldleg, twoboot, any esp image.

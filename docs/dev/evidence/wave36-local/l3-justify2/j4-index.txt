@@ -1,8 +1,60 @@
 l3-justify2 fourth pass: SR10083 AETHERJUSTIFYDECO (answers MEASURE justify third pass, FAIL on 9cf8b8f56 + 7f4ad32c5)
-branch exec-l3-justify2; merge of seat-l1-stria a18630c99 at d26699055; local seat; 2026-12-01
+branch exec-l3-justify2; merge of seat-l1-stria a18630c99 at d26699055; comment and doc repairs at 2d09b2e34; local seat; 2026-12-01
 
 Correction to index.txt (third pass), which is left as committed:
 index.txt says each j3 mutation was reverted with git apply -R and "git diff empty before the next run".
 That holds for m2, m3, m4 and g2 only.
 g1 and m1 ran with the fix 9cf8b8f56 still uncommitted, so git diff held the fix before g1, before m1 and after m1's revert.
 The third pass's tree snapshots, taken by git diff during each run, held 161 lines (g1) and 163 lines (m1: the fix plus the mutation).
+
+Merge (d26699055): five files conflicted, each an adjacent append; no other file conflicted.
+paint.rs and main.rs tails: the seat's block first, then this branch's; the closing brace git took out is put back.
+main.rs call site: radius_witness, then lay, then justify_witness, each on its own line.
+Token counts ({ } ( ) [ ], fn, #[test]) in both .rs files equal parent1 + parent2 - base 6dd74a67a.
+x86-aether.spec: the sorted REQUIRE / FORBID lines equal the union of both parents, 15 lines.
+LEDGER.md: 1411 rows = 1113 + 1409 - 1111; no row of either parent missing; SR10083 in one row.
+handlers.md L90: each side's clause inserted once at its own place; 119 lines.
+
+Compile: user-aether with arroyo's own build_user_aether_x86 cargo line (CARGO_BUILD_JOBS=6) on 2d09b2e34, rc=0, 0 errors.
+
+Every run: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6 ./arroyo test 900.
+One QEMU at a time; the 1-minute load read before each start (2.06, 2.02, 6.98; none above 16).
+j4-run-<tag>.txt: HEAD and the git diff line count during the run, banner, arroyo rc and verdict lines, sidecar, justify gate lines +-5, the seat line's witness lines, completion line, hand replay rc and justify rows, artifact count.
+j4-mutation-m5.diff: the third pass's m1 (j3-mutation-m1.diff) as applied on 2d09b2e34.
+m5 was reverted with git apply -R, after which git diff and git status --short were empty.
+git diff and git status --short were empty before g3, before m5, after m5's revert and after g4.
+Every gate line of each run comes before that run's complete_line.
+
+run   tree                               capture                       arroyo   replay   justify-paint
+g3    2d09b2e34, git diff empty          complete (line 6113)          rc=1     rc=1     PASS, twice (two Aether starts)
+m5    2d09b2e34 + m1's mark line         complete (line 6132)          rc=1     rc=1     FAIL reason=plain-mark (dejavu start); FAIL reason=ul-hole,find-hole,plain-mark (font8x8 start)
+g4    2d09b2e34, git diff empty          complete (line 6208)          rc=1     rc=1     PASS, twice (two Aether starts)
+
+g3 and g4, each line identical on both starts and identical field for field to the third pass's g2:
+:: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+The third pass's g2 printed each line once; g3 and g4 print each twice, because Aether started twice in each run.
+m5, the start with font=dejavu-sans, the same line as the third pass's m1:
+:: AETHER: justify-paint -> FAIL reason=plain-mark runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..59 plain_ink=50 ::
+m5, the first start, which logged `:: AETHER: start src=path bytes=3296 font=font8x8 font_why=parse font_code=0 ::`:
+:: AETHER: justify -> PASS lines=2 right=200.00 box=200.00 gaps=5 gap=3.20 spread=1.00 last_gaps=0 last_max=0.00 each=3.00,3.00,4.00,3.00,3.00 ::
+:: AETHER: justify-paint -> FAIL reason=ul-hole,find-hole,plain-mark runs=6/6 ink_r=197 box_r=200 ul_holes=113 ul=1..195 find_holes=9 find=30..85 plain=3..49 plain_ink=38 ::
+That font8x8 start was seen once, in m5 only (none in g3, g4 or the six third-pass captures); not diagnosed.
+
+The seat line's witnesses, each PASS on g3, m5 and g4:
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+:: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+:: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+:: AETHERPANEL: w1=Some("PASS panel=60 page=0 ink=190 ptop=150 leak=0") w2=Some("PASS panel=60 page=60 ink=130 ptop=90 leak=0") -> PASS ::
+
+Hand replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-aether.spec.
+g3: 9/9 REQUIREs met, every named FORBID clear; rc=1 from the default FORBIDs `-> FAIL` and `FAIL ::` (96 hits).
+g4: 9/9 REQUIREs met, every named FORBID clear; rc=1 from the default FORBIDs (97 hits).
+m5: 8/9 REQUIREs met; the justify-paint REQUIRE missing and its FORBID hit (2 hits); the other named rows as on g3.
+The default-FORBID hits are lines outside this work.
+Their families: BATTERY, MENUBATT, BEZEL, BRIGHTKEYS, BRIGHTSTEP, DOCK, DOCKID, DOCKPINS, I8042, NOTIFY, NOTELEMETRY, POWER-UI, PREFS-FIXTURE, PUMPWEDGE, QUARRYHOVER, SCROLLVIEW, SETTINGS, SETTINGS-USERS, SOFTY, TEXTSCALE, VERDICTS, APPMENU2, PERFHUD, LOGINRENDER, HELPVERB, OPENERS, [vugres], [wc-d] verify (not every family on every run).
+Among them, absent from the third pass's g2: :: AETHER: clip -> FAIL reason=refused ::, :: AETHER: net ... -> FAIL reason=dns code=-38 ::, :: AETHER: nav -> FAIL reason=no-page code=-38 ::, HELPVERB, OPENERS.
+No KERNEL PANIC and no stack overflow line in g3, m5 or g4; the default PANIC FORBID is clear on all three.
+
+Whole check: j4-check.txt.
