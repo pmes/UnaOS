@@ -24465,29 +24465,28 @@ hello!</pre>
         (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| f(imgalt_px(e, x, y))).count()
     }
 
-    /// SR1255 (31c) KNOWN DEFECT: `::placeholder { color: rgb(255, 0, 0) }`. Browser: red placeholder ink. Today: none. Cause: rules on this pseudo-element are only ledgered
-    /// (`pseudo-element-rule:`, handlers/aether/src/css/mod.rs:142-143 in `ledger_rules`) and never styled.
-    /// Owed AETHER-CSS-PLACEHOLDER-PSEUDO.
+    /// SR1255 (31c): `::placeholder { color: rgb(255, 0, 0) }`: red placeholder ink, as the browser. AETHERPSEUDOPLACEHOLDERSELECTION
+    /// (SR1269) styles the pseudo-element (the pseudo store's slot 3, `render::placeholder_ink`); was a known-defect pin.
     #[test]
-    fn audit_css_placeholder_known_defect() {
+    fn audit_css_placeholder() {
         let mut e = audit_css_engine(
             "#i::placeholder { color: rgb(255, 0, 0) }",
             r#"<input id="i" placeholder="MMMMMM" style="font-size:20px;width:200px;height:40px">"#,
         );
         e.render_frame();
-        assert_eq!(audit_css_count(&mut e, "i", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: not red (browser: red ink)");
+        assert!(audit_css_count(&mut e, "i", |p| p.0 > 200 && p.1 < 80 && p.2 < 80) > 0, "red placeholder ink");
     }
 
-    /// SR1255 (31d) KNOWN DEFECT: `::selection { background-color: rgb(0, 255, 0) }` over a script selection. Browser: a green
-    /// selection background. Today: none green. Cause: rules on this pseudo-element are only ledgered
-    /// (`pseudo-element-rule:`, handlers/aether/src/css/mod.rs:142-143 in `ledger_rules`) and never styled.
-    /// Owed AETHER-CSS-SELECTION-PSEUDO.
+    /// SR1255 (31d): `::selection { background-color: rgb(0, 255, 0) }` over a script selection: a green selection background,
+    /// as the browser. AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the pseudo store's slot 4, `render::selection_ink`; was a
+    /// known-defect pin.
     #[test]
-    fn audit_css_selection_pseudo_known_defect() {
+    fn audit_css_selection_pseudo() {
         let mut e = audit_css_engine("#s::selection { background-color: rgb(0, 255, 0) }", r#"<span id="s" style="font-size:20px">MMMMMM</span>"#);
         js_page_eval(&mut e, "getSelection().selectAllChildren(document.getElementById('s')); ''");
+        e.tick(); // SR1269: the engine's flush (a selection / DOM change repaints from the tick)
         e.render_frame();
-        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 < 40 && p.1 > 220 && p.2 < 40), 0, "today: not green (browser: green)");
+        assert!(audit_css_count(&mut e, "s", |p| p.0 < 40 && p.1 > 220 && p.2 < 40) > 0, "a green selection background");
     }
 
     /// SR1255 (32a): `pointer-events: none` on an overlay: `elementFromPoint` finds what is under it.
@@ -24824,18 +24823,221 @@ hello!</pre>
         assert_eq!((h.2, h.3), (0.0, 0.0));
     }
 
-    /// SR1255 (45b) KNOWN DEFECT: a `display: contents` wrapper in a flex row. Browser: its children are flex items: `#b` at
-    /// (50, 0). Today: `#b` at (0, 10), stacked inside the wrapper as a block. Cause: `display: contents` falls to
-    /// `apply_display`'s `other =>` arm, which only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093), so the wrapper keeps
-    /// a box. Owed AETHER-LAYOUT-DISPLAY-CONTENTS.
+    /// SR1255 (45b): a `display: contents` wrapper in a flex row: its children are flex items, `#b` at (50, 0), as the
+    /// browser. AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the wrapper generates no box (`layout::contents_children`); was a
+    /// known-defect pin.
     #[test]
-    fn audit_css_display_contents_known_defect() {
+    fn audit_css_display_contents() {
         let mut e = audit_css_engine(
             "#f { display: flex } #f span { display: block; width: 50px; height: 10px }",
             r#"<div id="f"><div style="display:contents"><span id="a"></span><span id="b"></span></div></div>"#,
         );
         let b = imgalt_rect(&mut e, "b");
-        assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
+        assert_eq!((b.0.round(), b.1.round()), (50.0, 0.0), "the wrapper's children are flex items");
+    }
+
+    // ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): ::placeholder, ::selection and display: contents (named tail block) ----
+
+    /// SR1269: red-ish pixels (`::placeholder` / `color` red at full alpha).
+    fn pseudo_red(p: (u8, u8, u8)) -> bool {
+        p.0 > 200 && p.1 < 80 && p.2 < 80
+    }
+
+    /// SR1269: an empty field paints its `::placeholder` colour; a field without the class keeps the UA grey.
+    #[test]
+    fn pseudo_placeholder_red_before_typing() {
+        let mut e = audit_css_engine(
+            ".r::placeholder { color: rgb(255, 0, 0) } input { font-size: 20px; width: 200px; height: 40px; display: block }",
+            r#"<input id="i" class="r" placeholder="MMMMMM"><input id="g" placeholder="MMMMMM">"#,
+        );
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", pseudo_red) > 0, "red placeholder ink");
+        assert_eq!(audit_css_count(&mut e, "g", pseudo_red), 0, "no rule: the UA grey");
+        assert!(audit_css_count(&mut e, "g", |p| (100..140).contains(&p.0) && p.0 == p.1 && p.1 == p.2) > 0, "the UA darkGray ink");
+    }
+
+    /// SR1269: the typed value paints in the field's own colour, never the placeholder's.
+    #[test]
+    fn pseudo_placeholder_typed_value_own_colour() {
+        let mut e = audit_css_engine(
+            "#i::placeholder { color: rgb(255, 0, 0) } #i { color: rgb(0, 0, 255); font-size: 20px; width: 200px; height: 40px }",
+            r#"<input id="i" placeholder="MMMMMM" value="MMMMMM">"#,
+        );
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "i", pseudo_red), 0, "no placeholder ink under a value");
+        assert!(audit_css_count(&mut e, "i", |p| p.2 > 200 && p.0 < 80 && p.1 < 80) > 0, "the value in the field's blue");
+    }
+
+    /// SR1269: a class toggle restyles the placeholder (the pseudo is re-cascaded with its element, as ::before).
+    #[test]
+    fn pseudo_placeholder_class_toggle_restyles() {
+        let mut e = audit_css_engine(
+            ".r::placeholder { color: rgb(255, 0, 0) } #i { font-size: 20px; width: 200px; height: 40px }",
+            r#"<input id="i" placeholder="MMMMMM">"#,
+        );
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "i", pseudo_red), 0, "no class: grey");
+        js_page_eval(&mut e, "document.getElementById('i').className = 'r'; ''");
+        e.tick(); // SR1269: the engine's flush (a selection / DOM change repaints from the tick)
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", pseudo_red) > 0, "the class turns the placeholder red");
+        js_page_eval(&mut e, "document.getElementById('i').className = ''; ''");
+        e.tick(); // SR1269: the engine's flush (a selection / DOM change repaints from the tick)
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "i", pseudo_red), 0, "and back to grey");
+    }
+
+    /// SR1269: `::placeholder { opacity }` thins the ink (no full-red pixel, pink ones).
+    #[test]
+    fn pseudo_placeholder_opacity() {
+        let mut e = audit_css_engine(
+            "#i::placeholder { color: rgb(255, 0, 0); opacity: 0.4 } #i { font-size: 20px; width: 200px; height: 40px }",
+            r#"<input id="i" placeholder="MMMMMM">"#,
+        );
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "i", pseudo_red), 0, "no full-strength red");
+        assert!(audit_css_count(&mut e, "i", |p| p.0 > 220 && (120..230).contains(&p.1) && p.1.abs_diff(p.2) < 12) > 0, "pink, thinned red ink");
+    }
+
+    /// SR1269: a `::selection` background is green over a selected range of the element.
+    #[test]
+    fn pseudo_selection_green_over_range() {
+        let mut e = audit_css_engine("#s::selection { background-color: rgb(0, 255, 0) }", r#"<p id="s" style="font-size:20px;margin:0">MMMMMM</p>"#);
+        js_page_eval(&mut e, "getSelection().selectAllChildren(document.getElementById('s')); ''");
+        e.tick(); // SR1269: the engine's flush (a selection / DOM change repaints from the tick)
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "s", |p| p.0 < 40 && p.1 > 220 && p.2 < 40) > 0, "green selection");
+        assert_eq!(audit_css_count(&mut e, "s", |p| p.2 > 150 && p.0 < 60 && p.1 < 120), 0, "not the default blue");
+    }
+
+    /// SR1269: a child span with no ::selection rule takes its ancestor's (CSS Pseudo 4 §3.6).
+    #[test]
+    fn pseudo_selection_inherits_to_child_span() {
+        let mut e = audit_css_engine(
+            "#p::selection { background-color: rgb(0, 255, 0) }",
+            r#"<p id="p" style="font-size:20px;margin:0">ab <span id="c">MMMMMM</span></p>"#,
+        );
+        js_page_eval(&mut e, "getSelection().selectAllChildren(document.getElementById('p')); ''");
+        e.tick(); // SR1269: the engine's flush (a selection / DOM change repaints from the tick)
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "c", |p| p.0 < 40 && p.1 > 220 && p.2 < 40) > 0, "the span's selected text is green");
+    }
+
+    /// SR1269: text outside the rule's element keeps the default selection colours.
+    #[test]
+    fn pseudo_selection_default_elsewhere() {
+        let mut e = audit_css_engine(
+            "#s::selection { background-color: rgb(0, 255, 0) } p { font-size: 20px; margin: 0 }",
+            r#"<p id="s">MMMMMM</p><p id="o">MMMMMM</p>"#,
+        );
+        js_page_eval(&mut e, "getSelection().selectAllChildren(document.body); ''");
+        e.tick(); // SR1269: the engine's flush (a selection / DOM change repaints from the tick)
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "s", |p| p.0 < 40 && p.1 > 220 && p.2 < 40) > 0, "the rule's element: green");
+        assert_eq!(audit_css_count(&mut e, "o", |p| p.0 < 40 && p.1 > 220 && p.2 < 40), 0, "elsewhere: no green");
+        assert!(audit_css_count(&mut e, "o", |p| p.2 > 150 && p.0 < 60 && p.1 < 120) > 0, "elsewhere: the default blue");
+    }
+
+    /// SR1269: under a block parent the contents element's margin and padding move nothing: its children sit at the parent's
+    /// content origin, stacked.
+    #[test]
+    fn display_contents_block_parent() {
+        let mut e = audit_css_engine(
+            "#w { display: contents; margin: 30px; padding: 7px; border: 3px solid black } #w div { height: 10px }",
+            r#"<div id="w"><div id="a"></div><div id="b"></div></div>"#,
+        );
+        let (a, b) = (imgalt_rect(&mut e, "a"), imgalt_rect(&mut e, "b"));
+        assert_eq!((a.0, a.1, b.0, b.1), (0.0, 0.0, 0.0, 10.0));
+    }
+
+    /// SR1269: every child of a contents element is a flex item of the flex parent.
+    #[test]
+    fn display_contents_flex_items_are_children() {
+        let mut e = audit_css_engine(
+            "#f { display: flex } #f span { display: block; width: 50px; height: 10px }",
+            r#"<div id="f"><span id="z"></span><div style="display:contents"><span id="a"></span><span id="b"></span><span id="c"></span></div></div>"#,
+        );
+        let xs: Vec<(f64, f64)> = ["z", "a", "b", "c"].iter().map(|id| imgalt_rect(&mut e, id)).map(|r| (r.0, r.1)).collect();
+        assert_eq!(xs, vec![(0.0, 0.0), (50.0, 0.0), (100.0, 0.0), (150.0, 0.0)], "four flex items in one row");
+    }
+
+    /// SR1269: an inherited property set on the contents element reaches its children.
+    #[test]
+    fn display_contents_inherited_colour() {
+        let mut e = audit_css_engine(
+            "#f { display: flex } #w { display: contents; color: rgb(255, 0, 0); font-size: 20px }",
+            r#"<div id="f"><div id="w"><span id="a">MMMMMM</span></div></div>"#,
+        );
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "a", pseudo_red) > 0, "the child's text is red");
+        assert!(imgalt_rect(&mut e, "a").3 > 20.0, "and 20px tall type");
+    }
+
+    /// SR1269: the contents element's own background is not painted.
+    #[test]
+    fn display_contents_no_own_background() {
+        let mut e = audit_css_engine(
+            "#w { display: contents; background: rgb(0, 255, 0); padding: 10px } #a { width: 100px; height: 20px }",
+            r#"<div id="w"><div id="a"></div></div>"#,
+        );
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "a", |p| p.1 > 200 && p.0 < 60), 0, "no green");
+    }
+
+    /// SR1269: getBoundingClientRect of a contents element is all zeros.
+    #[test]
+    fn display_contents_rect_zeros() {
+        let mut e = audit_css_engine("#w { display: contents } #a { height: 20px }", r#"<div style="height:30px"></div><div id="w"><div id="a"></div></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "w"), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(imgalt_rect(&mut e, "a").1, 30.0);
+    }
+
+    /// SR1269: a click lands on the promoted child.
+    #[test]
+    fn display_contents_click_reaches_child() {
+        let mut e = audit_css_engine(
+            "#f { display: flex } #w { display: contents } #a, #b { width: 50px; height: 20px }",
+            r#"<script>window.hits = '';</script><div id="f"><div id="w" onclick="hits += 'w'"><div id="a" onclick="hits += 'a'"></div><div id="b"></div></div></div>"#,
+        );
+        click_id(&mut e, "a");
+        assert_eq!(js_page_eval(&mut e, "hits"), "aw", "the child, then the bubble through its DOM parent");
+    }
+
+    /// SR1269: toggling contents <-> block relays out both ways (the contents round's rebuild).
+    #[test]
+    fn display_contents_toggle_relayouts() {
+        let mut e = audit_css_engine(
+            "#f { display: flex } #f span { display: block; width: 50px; height: 10px } .c { display: contents }",
+            r#"<div id="f"><div id="w" class="c"><span id="a"></span><span id="b"></span></div></div>"#,
+        );
+        let at = |e: &mut crate::AetherEngine| { let r = imgalt_rect(e, "b"); (r.0, r.1) };
+        assert_eq!(at(&mut e), (50.0, 0.0));
+        js_page_eval(&mut e, "document.getElementById('w').className = ''; ''");
+        e.render_frame();
+        assert_eq!(at(&mut e), (0.0, 10.0), "a block wrapper stacks them");
+        js_page_eval(&mut e, "document.getElementById('w').className = 'c'; ''");
+        e.render_frame();
+        assert_eq!(at(&mut e), (50.0, 0.0), "contents again: flex items");
+    }
+
+    /// SR1269: `display: contents` on a replaced / form element computes to `none` (css-display-3 App. B): no box.
+    #[test]
+    fn display_contents_replaced_is_none() {
+        let mut e = audit_css_engine("#i { display: contents } #n { height: 10px }", r#"<input id="i" value="x"><div id="n"></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "i").2, 0.0, "the input has no box");
+        assert_eq!(imgalt_rect(&mut e, "n").1, 0.0, "the next block takes its place");
+    }
+
+    /// SR1269 (the seat's condition 1): an `@container` rule that makes the wrapper contents settles in ONE apply (the
+    /// container round's moved set rebuilds once; three cascades at most).
+    #[test]
+    fn display_contents_with_container_settles() {
+        let mut e = audit_css_engine(
+            "#c { container-type: inline-size; width: 300px; display: flex } @container (min-width: 100px) { #w { display: contents } } #c span { display: block; width: 50px; height: 10px }",
+            r#"<div id="c"><div id="w"><span id="a"></span><span id="b"></span></div></div>"#,
+        );
+        let b = imgalt_rect(&mut e, "b");
+        assert_eq!((b.0, b.1), (50.0, 0.0), "the container query's contents wrapper promotes its children");
     }
 
     // ---- AETHERSTICKYSCROLLERANIMFILL (LEDGER SR1270): sticky in an inner scroller on the shell's frame, the delay-phase fill read by getComputedStyle and paint, block multicol rects (named tail block) ----

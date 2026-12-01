@@ -3073,7 +3073,7 @@ impl MathParser<'_> {
 
 /// `display` value -> Aether's box approximation (flex-backed).
 fn apply_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
-    match value {
+    contents_display(value, style); match value { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the `contents` flag first (tail block)
         "none" => style.display = Some(Display::None),
         // Real flex containers: CSS flex semantics (see fold_into).
         "flex" | "inline-flex" | "-webkit-box" | "-webkit-inline-box" | "-webkit-flex"
@@ -3095,6 +3095,7 @@ fn apply_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
             style.flex_container = Some(false);
             style.flex_direction = Some(FlexDirection::Row);
         }
+        "contents" => {} // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): no box (the host splices the children; AETHER.ELF's builder does not yet, owed)
         "grid" | "inline-grid" => apply_display_grid(style), // AETHERLAYOUTGRID (SR1264)
         "inherit" | "initial" | "unset" | "revert" => {}
         other => H::record_css(&format!("display:{}", other)),
@@ -5946,5 +5947,15 @@ fn line_clamp_block<H: Host>(display: Option<&str>, style: &mut SpecifiedStyle<H
     if lc & CLAMP_WEBKIT_BOX != 0 && lc & !CLAMP_WEBKIT_BOX != 0 && style.flex_container == Some(true) {
         style.flex_container = Some(false);
         style.paint.flex_container = Some(false);
+    }
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): the `display: contents` flag (named tail block) ----
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a display keyword other than the CSS-wide four records whether it is
+/// `contents` (a later `display: block` clears an earlier `contents`); `display` itself keeps the last box keyword.
+fn contents_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
+    if !matches!(value, "inherit" | "initial" | "unset" | "revert") {
+        style.paint.contents = Some(value == "contents");
     }
 }
