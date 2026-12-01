@@ -19830,16 +19830,18 @@ fn striatoptail_face_words_and_refusal() {
 
 // ---- STRIAENTRYUSAGE (LEDGER SR9210): a bare argument word is refused with its usage; a wide hint stays on its row (named tail block) ----
 
-/// The entry line fires a bare `mark` and gets `mark`'s usage (not "not a face word"), nothing commits; on a narrow labelled
+/// The entry line fires a bare `slip` and gets `slip`'s usage (not "not a face word"), nothing commits; on a narrow labelled
 /// face the hint of an open `size ` paints nothing outside the message row (it ends in the ellipsis at the row's edge).
+/// SR10224: the word was `mark`, but a bare `mark` lays a marker (SR835's `marker_word`, in the tree since before SR9210,
+/// whose base had no marker word), so it is no bare argument word; `slip` needs its delta.
 #[test]
 fn striaentryusage_bare_word_refused_with_usage() {
     let mut f = nle5dkeyshelp_face(640, 480, true);
     assert!(striagotomore_key(&mut f, "Ctrl+Return"));
-    assert!(striagotomore_text(&mut f, "mark"));
-    assert_eq!(f.entry_hint().as_deref(), Some(timeline_core::editor::MARK_USAGE));
+    assert!(striagotomore_text(&mut f, "slip"));
+    assert_eq!(f.entry_hint().as_deref(), Some(timeline_core::editor::SLIP_USAGE));
     assert!(striagotomore_key(&mut f, "Return"));
-    assert_eq!(f.last_error.take().as_deref(), Some("mark: usage: mark in|out|clear"));
+    assert_eq!(f.last_error.take().as_deref(), Some("slip: usage: slip <delta>"));
     assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
     let mut n = nle5dkeyshelp_face(200, 160, true);
     let closed = n.paint();
@@ -19847,7 +19849,8 @@ fn striaentryusage_bare_word_refused_with_usage() {
     assert!(striagotomore_text(&mut n, "size"));
     assert!(n.entry_hint().is_some());
     let open = n.paint();
-    let l = n.layout();
+    let l = n.layout().with_message(true); // SR10224: the painted geometry; `layout()` is the pointer geometry, which has no message row (SR747)
+    assert_eq!(l.message_h, stria::nle_face::MESSAGE_H, "the narrow labelled face has a message row");
     let row = (l.message_y as usize)..((l.message_y + l.message_h) as usize);
     let stride = l.w as usize * 4;
     for (y, (a, b)) in closed.chunks(stride).zip(open.chunks(stride)).enumerate() {
