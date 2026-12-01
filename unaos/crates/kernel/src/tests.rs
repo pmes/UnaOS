@@ -6917,14 +6917,14 @@ pub mod bootlist {
 // interrupts live. `SKIP` while a real hold is open (the root's unlock owns the target).
 
 /// KEYBOOT2: `tests keyboot` — KEYBOOT's fixture, then the unlock leg.
-#[cfg(all(feature = "login", any(target_arch = "aarch64", feature = "unafs")))]
+#[cfg(all(feature = "lumen", feature = "login", any(target_arch = "aarch64", feature = "unafs")))] // SR9675: `keyring` rides `lumen`, and `register("keyboot", ..)` sits in `ensure_lumen`
 fn keyboot_tests() {
     crate::keyring::keyboot_selftest();
     keyboot_unlock_leg(); keyboot_words_key_leg(); // WORDSPOINTER (B1094): the recovery-words sheet's key path, headless (file tail). LINE-NEUTRAL fold, code first.
 }
 
 /// KEYBOOT2: the unlock leg (see the section head).
-#[cfg(all(feature = "login", any(target_arch = "aarch64", feature = "unafs")))]
+#[cfg(all(feature = "lumen", feature = "login", any(target_arch = "aarch64", feature = "unafs")))] // SR9675: calls `keyring::volkey_seal`
 fn keyboot_unlock_leg() {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
@@ -8637,7 +8637,7 @@ fn holdstage_tests() {
 // pointer pin is not held (`pin=released`; the headless sheet never pins). No window, no words, no pin.
 
 /// WORDSPOINTER: the words key leg (see the section head).
-#[cfg(all(feature = "login", any(target_arch = "aarch64", feature = "unafs")))]
+#[cfg(all(feature = "lumen", feature = "login", any(target_arch = "aarch64", feature = "unafs")))] // SR9675: its one caller is `keyboot_tests`
 fn keyboot_words_key_leg() {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
     {
