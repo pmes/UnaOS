@@ -28840,3 +28840,29 @@ fn striafreezemarkers_face_markers_follow() {
     assert_eq!(ats(&face), vec![2, 20], "plain freeze leaves the markers");
     println!("striafreezemarkers: markers 2, 20; freeze-all 1 at 5 -> 2, 45; undo -> 2, 20; freeze 1 -> 2, 20");
 }
+
+// ---- STRIAINSERTALLMARKERS (LEDGER SR9822): the markers ride the all-track insert (named tail block) ----
+
+/// synth_fixture (25 fps) with markers at 2 and 20: `insert-all` of B 0..10 at 15 moves the marker at 20 by 10 (2 stays);
+/// one undo restores 2 and 20; a single-track `insert` leaves the markers.
+#[test]
+fn striainsertallmarkers_face_markers_follow() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(2, "A").unwrap().mark(20, "B").unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    let ats = |f: &Face| f.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<i64>>();
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("insert-all"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 30], "the marker after the insert point rides the insert");
+    assert_eq!(face.state.undo_depth(), 1, "the insert and the markers: one step");
+    assert!(face.state.undo());
+    assert_eq!(ats(&face), vec![2, 20], "one undo restores the markers");
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("insert"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 20], "a single-track insert leaves the markers");
+    println!("striainsertallmarkers: markers 2, 20; insert-all of 10 at 15 -> 2, 30; undo -> 2, 20; insert -> 2, 20");
+}

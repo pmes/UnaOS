@@ -788,6 +788,7 @@ impl Timeline {
         t.clips.push(clip);
         sort(t);
         if mode == Mode::InsertAll { tl.ripple_others(track, clip.at, clip.len()); } tl.retarget_transitions(self)?; tl.validate()?;
+        if mode == Mode::InsertAll { tl = tl.ripple_markers(clip.at, clip.len()); } // STRIAINSERTALLMARKERS (SR9822): the markers ride the all-track insert (file tail)
         Ok(tl)
     }
 
@@ -8179,5 +8180,118 @@ mod striafreezemarkers_tests {
         assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![2, 37]);
         assert!(st.undo());
         assert_eq!(st.timeline, tl, "one undo restores clips, marks and markers together");
+    }
+}
+
+// ---- STRIAINSERTALLMARKERS (LEDGER SR9822): the markers ride the all-track insert (named tail block) ----
+// `Mode::InsertAll` makes the same room on EVERY track (`place`'s Insert arm on the target track, SR985's `ripple_others`
+// on the rest), so the timeline's markers ride SR9808's `ripple_markers(clip.at, clip.len())` on the one line below
+// place's InsertAll line, in place's value, hence the insert's one commit and one undo step: a marker at or after the
+// insert point moves whole, a range marker spanning it grows, a range ending at it stays. The ride is infallible, so it
+// follows place's `retarget_transitions` / `validate` (neither reads a marker). Every road reaching InsertAll lands on
+// `place`: `insert-all` (selected clip, reel range, loaded source) and `insert-marked-all`. The kernel Player sends no
+// InsertAll word. A single-track Insert leaves the markers (they are timeline-wide; the other tracks did not move).
+// The export marks are NOT ridden: SR905 keeps `insert-marked-all`'s marks on the laid record range (editor.rs
+// `striainsertmarkskeysnext_marked_and_reel_shapes` "marks kept"), and a ride would move them past it: a ruling for Peter.
+// Owed: NLE-INSERT-SYNC-MARKS (that ruling), NLE-PASTE-INSERT-SYNC-MARKERS (SR9610's `paste_insert_sync`, unfolded),
+// NLE-INSERT-ALL-AV (`insert-all` of a loaded AV source calls `place(.., InsertAll)` once per track, so every track
+// ripples twice; the markers ride twice with it, pinned below).
+// Fold note: sibling SR9823 gives `ripple_markers` a signed `by` on another branch; this call passes `clip.len() >= 1`.
+
+#[cfg(test)]
+mod striainsertallmarkers_tests {
+    extern crate std;
+    use super::*;
+    use crate::editor::EditorState;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len, colour).
+    fn fixture(ms: &[(i64, i64, u8)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len, colour)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+            tl.markers[j].colour = colour;
+        }
+        tl
+    }
+
+    fn ticks(tl: &Timeline) -> Vec<(i64, i64, &str, u8)> {
+        tl.markers.iter().map(|m| (m.at, m.len, m.name.as_str(), m.colour)).collect()
+    }
+
+    fn ats(tl: &Timeline) -> Vec<i64> {
+        tl.markers.iter().map(|m| m.at).collect()
+    }
+
+    #[test]
+    fn striainsertallmarkers_place_moves_markers_at_or_after() {
+        let tl = fixture(&[(2, 0, 0), (3, 4, 1), (5, 10, 2), (7, 0, 3), (12, 3, 1), (30, 0, 0)]).set_marks((Some(2), Some(35))).unwrap();
+        let ins = tl.place(0, Clip::new(SourceId(1), 0, 10, 7), Mode::InsertAll).unwrap();
+        assert_eq!(
+            ticks(&ins),
+            alloc::vec![
+                (2, 0, "M1", 0),   // a point before the insert point stays
+                (3, 4, "M2", 1),   // a range ending exactly at the insert point stays
+                (5, 20, "M3", 2),  // a range spanning the insert point grows by the clip's length
+                (17, 0, "M4", 3),  // a point exactly at the insert point moves
+                (22, 3, "M5", 1),  // a range after moves whole
+                (40, 0, "M6", 0),  // a point after moves
+            ]
+        );
+        assert_eq!(ins.marks, (Some(2), Some(35)), "the export marks are not ridden (NLE-INSERT-SYNC-MARKS owed)");
+        assert_eq!(ins.validate(), Ok(()));
+        std::println!("striainsertallmarkers: insert-all of 10 at 7 moves every marker >= 7, grows the range spanning 7");
+    }
+
+    #[test]
+    fn striainsertallmarkers_single_track_insert_leaves_markers() {
+        let tl = fixture(&[(2, 0, 0), (5, 10, 0), (12, 0, 0)]);
+        let ins = tl.place(0, Clip::new(SourceId(1), 0, 10, 7), Mode::Insert).unwrap();
+        assert_eq!(ins.markers, tl.markers, "one track moved: the markers stay");
+        assert_eq!(ins.end(), tl.end() + 10);
+    }
+
+    #[test]
+    fn striainsertallmarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0)]);
+        let mut st = EditorState::new(tl.clone());
+        st.select(0, 1).unwrap();
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the insert and the markers: one step");
+        assert_eq!(ats(&st.timeline), alloc::vec![2, 22]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips and markers together");
+        let tm = fixture(&[(2, 0, 0), (12, 0, 0)]).set_marks((Some(5), Some(9))).unwrap();
+        let mut sm = EditorState::new(tm);
+        sm.select(0, 1).unwrap();
+        assert_eq!(sm.verb("insert-marked-all"), Some(Ok(())));
+        assert_eq!(ats(&sm.timeline), alloc::vec![2, 16], "B 0..4 into 5..9: the marker at 12 rides by 4");
+        assert_eq!(sm.timeline.marks, (Some(5), Some(9)), "marks kept (SR905)");
+    }
+
+    /// NLE-INSERT-ALL-AV (owed): `insert-all` of a loaded AV source (B, whole reel 0..50, on V1 and A1) at 7 calls
+    /// `place(.., InsertAll)` once per track, so every track ripples TWICE (by 100, not 50). The markers ride twice WITH
+    /// that double ripple, so they still sit on their frames. This assert follows the double ripple and must change with
+    /// it: the NLE-INSERT-ALL-AV fix flips it to 62 / 80.
+    #[test]
+    fn striainsertallmarkers_av_source_double_ride_follows_the_double_ripple() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0), (30, 0, 0)]);
+        let mut st = EditorState::new(tl);
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1);
+        let b_on_a1 = st.timeline.tracks[1].clips.iter().find(|c| c.src == SourceId(1) && c.src_in == 0 && c.src_out == 10).map(|c| c.at);
+        assert_eq!(b_on_a1, Some(130), "A1's B@30 moved twice by 50 (the double ripple)");
+        assert_eq!(ats(&st.timeline), alloc::vec![2, 112, 130], "the markers ride twice with it (NLE-INSERT-ALL-AV)");
     }
 }
