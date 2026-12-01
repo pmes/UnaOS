@@ -1920,7 +1920,7 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                     let intrinsic = H::img_intrinsic(dom_node);
                     let (w, h) = img_aspect_wh(attr_px("width"), attr_px("height"), intrinsic); // AETHERIMGAUTOWIDTHASPECT (SR1234): one attribute given, the other follows the intrinsic ratio
                     if let Some(run) = img_alt_extent::<H>(tree, node_id, &size) { out.text.insert(node_id, run); } else if let (Some(w), Some(h)) = img_icon_box::<H>(tree, node_id, w, h) { // AETHERIMGALT (SR681): a failed img laid out as its inline alt text
-                        out.imgs.insert(node_id, (w, h)); img_aspect_media(out.media, node_id, intrinsic, (w, h)); // AETHERIMGAUTOWIDTHASPECT (SR1234): a loaded img rides the replaced-media road
+                        out.imgs.insert(node_id, (w, h)); img_aspect_media(out.media, node_id, intrinsic.filter(|&(iw, ih)| iw > 0.0 && ih > 0.0).or(attr_px("width").zip(attr_px("height"))), (w, h)); // AETHERIMGAUTOWIDTHASPECT (SR1234): a loaded img rides the replaced-media road; AETHERIMGATTRHINTHEIGHTAUTO (SR1239): before load the attributes give the ratio
                     }
                 }
             } else if dom_node.is_text() {
@@ -4355,14 +4355,31 @@ fn img_pin_style<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Styl
     }
     let attr = |n: &str| node.attr(n).and_then(|v| v.trim().parse::<f32>().ok()).is_some();
     let wa = replaced_auto_width::<H>(tree, id, st);
-    if st.size.height == Dimension::auto() && attr("height") {
+    if st.size.height == Dimension::auto() && attr("height") && tree.paint_map.get(&id).and_then(|p| p.has_height) != Some(false) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `height:auto` overrides the hint
         st.size.height = Dimension::length(h);
     }
-    if wa && (attr("width") || st.size.height == Dimension::auto()) {
+    if wa && ((attr("width") && tree.paint_map.get(&id).and_then(|p| p.has_width) != Some(false)) || (st.size.height == Dimension::auto() && !img_flex_stretched::<H>(tree, id, st))) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `width:auto` overrides the hint; a stretched column-flex item keeps its auto width
         st.size.width = Dimension::length(w);
     } else if wa && st.aspect_ratio.is_none() {
         st.size.width = Dimension::auto();
         st.aspect_ratio = Some(ratio);
     }
     true
+}
+
+// ---- AETHERIMGATTRHINTHEIGHTAUTO (LEDGER SR1239): a stretched column-flex img keeps its auto width (named tail block) ----
+
+/// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `id` is an item of a real (author) column flex container that stretches it on the
+/// cross axis: align-self (else the container's align-items) `stretch` or `normal` (css-align-3 §6.1) and neither inline
+/// margin auto (css-flexbox-1 §9.4 step 11). [`img_pin_style`] then leaves its width auto, so taffy hands the measure the
+/// stretched width and the media arm derives the height from the ratio (§9.8, §9.2 step 3B).
+fn img_flex_stretched<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style) -> bool {
+    let Some(parent) = tree.taffy.parent(id) else { return false };
+    let Ok(ps) = tree.taffy.style(parent) else { return false };
+    let align = st.align_self.unwrap_or(ps.align_items);
+    tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true)
+        && matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse)
+        && (align == taffy::style::AlignItems::STRETCH || align == taffy::style::AlignItems::NORMAL)
+        && st.margin.left != LengthPercentageAuto::auto()
+        && st.margin.right != LengthPercentageAuto::auto()
 }
