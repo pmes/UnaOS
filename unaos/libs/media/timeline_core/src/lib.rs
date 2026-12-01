@@ -4419,7 +4419,6 @@ mod striafreezethree_tests {
 /// re-exports every name) and the kernel's `nle export --preset` (`video/export.rs`) read the same rows.
 pub mod export_presets {
     use alloc::string::String;
-    use alloc::vec::Vec;
 
     /// One export preset: a video word (the host's `VIDEO_NAMES`), an audio word (the host's `audio_named`), the H.264
     /// knobs it sets and the frame's divisor.
@@ -4456,12 +4455,12 @@ pub mod export_presets {
 
     /// The preset named `word`; None for any other word.
     pub fn preset_named(word: &str) -> Option<&'static ExportPreset> {
-        PRESETS.iter().find(|p| p.name == word)
+        preset_in(&PRESETS, word) // STRIAEXPORTPRESETUSER (SR9891): THE lookup over the built-in table (file tail)
     }
 
     /// The preset names as the usages and refusals spell them: `web|archive|proxy`.
     pub fn preset_words() -> String {
-        PRESETS.iter().map(|p| p.name).collect::<Vec<_>>().join("|")
+        preset_words_in(&PRESETS) // STRIAEXPORTPRESETUSER (SR9891): the names of the built-in table (file tail)
     }
 
     /// The coded size of a `w x h` frame divided by `div`: each side divided, rounded down to even (4:2:0), at least 2.
@@ -4477,16 +4476,17 @@ pub mod export_presets {
             let knobs: String = [("crf", self.crf), ("aq", self.aq), ("scenecut", self.scenecut)].iter().filter_map(|(k, v)| v.map(|v| alloc::format!(" {k}={v}"))).collect();
             alloc::format!("{}: {} + {}{knobs}{}", self.name, self.video, self.audio, if self.scale > 1 { alloc::format!(" scale=1/{}", self.scale) } else { String::new() })
         }
-        /// The AAC-LC rate the audio word names: `aac` = [`AAC_KBPS`], `aac:K` = K (K > 0); None for any other word (the kernel's
+        /// The AAC-LC rate the audio word names: `aac` = [`AAC_KBPS`], `aac:K` = K (K in digits, > 0); None for any other word (the kernel's
         /// export, which has no other audio word a preset can name, refuses it).
         pub fn aac_kbps(&self) -> Option<u32> {
             match self.audio.split_once(':') {
                 None => (self.audio == "aac").then_some(AAC_KBPS),
-                Some(("aac", k)) => k.parse::<u32>().ok().filter(|&k| k > 0),
+                Some(("aac", k)) => crate::aac_kbps_word(k), // STRIAAACRATEPLUS (SR9876): THE digits-only rate rule, the host's audio_named reads it too
                 Some(_) => None,
             }
         }
     }
+    pub use super::export_presets_user::*; // STRIAEXPORTPRESETUSER (SR9891): the table-taking lookup and the operator rows' parser (file tail)
 }
 
 // ---- STRIAXFORMKEYS (LEDGER SR9049): per-clip placement keyframes, linear between points through the one clamp (named tail block) ----
@@ -5963,7 +5963,7 @@ impl Timeline {
 // A preset is one export request under a name (`Timeline::export_presets`, in save order, names unique): the directory,
 // the video and audio words (kept as words: the face's tables judge them when the preset runs) and where its range came
 // from. Edited only by the pure ops below through the editor's ONE commit (undo / redo / dirty for free) and kept in the
-// EDL as `* UNA EXPORT` (edl.rs tail). The Player reads none of it.
+// EDL as `* UNA EXPORT` (edl.rs tail), the knob preset's word as `* UNA EXPORTKNOB` (STRIAEXPORTPRESETOPTS SR9917). The Player reads none of it.
 
 /// STRIAEXPORTPRESET (SR9198): where a preset's range comes from when it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5984,6 +5984,7 @@ pub struct ExportPreset {
     pub fmt: String,
     pub audio: String,
     pub range: PresetRange,
+    pub knob: Option<String>, // STRIAEXPORTPRESETOPTS (SR9917): the knob preset's word (`export_presets::PRESETS`) the saved export ran with; edl keeps it as `* UNA EXPORTKNOB` (edl.rs tail)
 }
 
 impl Timeline {
@@ -6016,7 +6017,7 @@ mod striaexportpreset_tests {
     use super::*;
 
     fn p(name: &str, fmt: &str) -> ExportPreset {
-        ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from(fmt), audio: String::from("wav"), range: PresetRange::Whole }
+        ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from(fmt), audio: String::from("wav"), range: PresetRange::Whole, knob: None }
     }
 
     /// STRIAEXPORTPRESET M3: put appends in save order, replaces a same-named preset in place, refuses an identical one.
@@ -8091,4 +8092,140 @@ impl Timeline {
 /// else the reel's own.
 pub fn reel_box(reel: (u32, u32), project: (u32, u32)) -> (u32, u32) {
     if project.0 > 0 && project.1 > 0 { project } else { reel }
+}
+
+// ---- STRIAEXPORTPRESETUSER (LEDGER SR9891): the operator's preset rows through THE lookup (named tail block) ----
+// NLE-EXPORT-PRESET-USER (owed by SR871 .. SR9021: the operator's own presets, not document state). THE lookup takes its
+// table ([`preset_in`], [`preset_words_in`]; `export_presets::preset_named` / `preset_words` read the built-in
+// `export_presets::PRESETS` through them, byte-identical), and ONE parser ([`parse_user_presets`]) reads the operator's
+// rows back in the form `ExportPreset::words` prints ([`USER_PRESET_FORM`]), so a listed line pastes back as a row. The
+// video and audio words are kept as words: the host's tables judge them. qp is not a knob of the form (`words` prints
+// none): a row takes the built-in table's. No store row exists yet (owed NLE-EXPORT-PRESET-USER-STORE): the host face takes
+// the text at open (`stria::nle_face::Face::with_export_presets`). Re-exported by `export_presets` (one `pub use` line).
+pub mod export_presets_user {
+    use super::export_presets::{ExportPreset, PRESETS};
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    /// The one row form, the inverse of `ExportPreset::words`.
+    pub const USER_PRESET_FORM: &str = "<name>: <video> + <audio>[ crf=N][ aq=N][ scenecut=N][ scale=1/N]";
+    /// A row with no `<name>: ` before its words.
+    pub const USER_PRESET_NO_NAME: &str = "has no `<name>: ` before its words";
+    /// A name holding whitespace or a separator.
+    pub const USER_PRESET_BAD_NAME: &str = "names a preset with whitespace, `:`, `,` or `;` in it";
+    /// The `preset` word's own `none`.
+    pub const USER_PRESET_NONE: &str = "names `none`, the preset word's no-preset";
+    /// A built-in name (`web`, `archive`, `proxy`).
+    pub const USER_PRESET_BUILTIN: &str = "names a built-in preset";
+    /// A name an earlier row took.
+    pub const USER_PRESET_TWICE: &str = "names a preset an earlier row named";
+    /// No `<video> + <audio>` after the name.
+    pub const USER_PRESET_NO_PLUS: &str = "has no `<video> + <audio>` after its name";
+    /// A knob word outside the form.
+    pub const USER_PRESET_KNOB: &str = "has a knob other than crf=N, aq=N, scenecut=N, scale=1/N";
+    /// The same knob given twice in one row.
+    pub const USER_PRESET_KNOB_TWICE: &str = "names one knob twice";
+    /// A knob value that is not a number 0..=255.
+    pub const USER_PRESET_VALUE: &str = "has a knob value that is not a number 0..=255";
+    /// A crf above the encoder's 51.
+    pub const USER_PRESET_CRF: &str = "has a crf above 51";
+    /// A scale that is not `1/N`, N 1..=255.
+    pub const USER_PRESET_SCALE: &str = "has a scale that is not 1/N with N 1..=255";
+
+    /// The preset named `word` in `table`; None for any other word. THE lookup (`preset_named` is it over the built-ins).
+    pub fn preset_in(table: &'static [ExportPreset], word: &str) -> Option<&'static ExportPreset> {
+        table.iter().find(|p| p.name == word)
+    }
+
+    /// The names of `table` as the usages and refusals spell them, `|`-joined.
+    pub fn preset_words_in(table: &[ExportPreset]) -> String {
+        table.iter().map(|p| p.name).collect::<Vec<_>>().join("|")
+    }
+
+    /// The rows of an operator's text: split on a newline or `;`, each trimmed, blank rows skipped (the parser's and the
+    /// host's one split).
+    pub fn user_preset_rows(text: &str) -> impl Iterator<Item = &str> {
+        text.split(['\n', ';']).map(str::trim).filter(|r| !r.is_empty())
+    }
+
+    /// The one refusal line: `export presets: row `<row>` <why> (form <USER_PRESET_FORM>)`.
+    pub fn user_preset_refusal(row: &str, why: &str) -> String {
+        alloc::format!("export presets: row `{row}` {why} (form {USER_PRESET_FORM})")
+    }
+
+    /// One knob value 0..=255.
+    fn knob_value(v: &str) -> Option<u8> {
+        if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        v.parse::<u8>().ok()
+    }
+
+    /// The operator's rows of `text` as table rows, in order (qp the built-in table's, scale 1 unless given), each name
+    /// not in `builtin` and not `none`. The first refused row refuses the whole text through [`user_preset_refusal`],
+    /// naming the row and why. An empty text is no rows.
+    pub fn parse_user_presets(text: &'static str, builtin: &[ExportPreset]) -> Result<Vec<ExportPreset>, String> {
+        let mut out: Vec<ExportPreset> = Vec::new();
+        for row in user_preset_rows(text) {
+            let refuse = |why: &str| Err(user_preset_refusal(row, why));
+            let Some((name, rest)) = row.split_once(": ") else { return refuse(USER_PRESET_NO_NAME) };
+            if name.is_empty() {
+                return refuse(USER_PRESET_NO_NAME);
+            }
+            if name.chars().any(|c| c.is_whitespace() || c == ':' || c == ',' || c == ';') {
+                return refuse(USER_PRESET_BAD_NAME);
+            }
+            if name == "none" {
+                return refuse(USER_PRESET_NONE);
+            }
+            if builtin.iter().any(|p| p.name == name) {
+                return refuse(USER_PRESET_BUILTIN);
+            }
+            if out.iter().any(|p| p.name == name) {
+                return refuse(USER_PRESET_TWICE);
+            }
+            let mut words = rest.split_whitespace();
+            let (Some(video), Some("+"), Some(audio)) = (words.next(), words.next(), words.next()) else { return refuse(USER_PRESET_NO_PLUS) };
+            let mut p = ExportPreset { name, video, audio, qp: PRESETS[0].qp, crf: None, scenecut: None, aq: None, scale: 1 };
+            let mut seen: Vec<&str> = Vec::new();
+            for knob in words {
+                let Some((k, v)) = knob.split_once('=') else { return refuse(USER_PRESET_KNOB) };
+                if !["crf", "aq", "scenecut", "scale"].contains(&k) {
+                    return refuse(USER_PRESET_KNOB);
+                }
+                if seen.contains(&k) {
+                    return refuse(USER_PRESET_KNOB_TWICE);
+                }
+                seen.push(k);
+                if k == "scale" {
+                    match v.strip_prefix("1/").and_then(knob_value) {
+                        Some(n) if n >= 1 => p.scale = n,
+                        _ => return refuse(USER_PRESET_SCALE),
+                    }
+                    continue;
+                }
+                let Some(n) = knob_value(v) else { return refuse(USER_PRESET_VALUE) };
+                match k {
+                    "crf" if n > 51 => return refuse(USER_PRESET_CRF),
+                    "crf" => p.crf = Some(n),
+                    "aq" => p.aq = Some(n),
+                    _ => p.scenecut = Some(n),
+                }
+            }
+            out.push(p);
+        }
+        Ok(out)
+    }
+}
+
+// ---- STRIAAACRATEPLUS (LEDGER SR9876): the AAC rate text, digits only (named tail block) ----
+/// THE AAC-LC rate text of an `aac:K` word, kb/s: `Some(K)` only when `k` is 1 to 10 ASCII digits whose value fits a u32
+/// and is above 0 (`96` and `096` are 96). A sign (`+96`, `-96`), an empty text, any other byte, `0` and an overflow are
+/// `None` (`u32::from_str` alone takes a leading `+`). Read by [`export_presets::ExportPreset::aac_kbps`] and the host's
+/// `nle_export::audio_named`, so the preset reader and the export word share one parse.
+pub fn aac_kbps_word(k: &str) -> Option<u32> {
+    if k.is_empty() || k.len() > 10 || !k.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    k.parse::<u32>().ok().filter(|&n| n > 0)
 }

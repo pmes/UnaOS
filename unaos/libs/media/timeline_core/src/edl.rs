@@ -215,6 +215,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             xease_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xkey_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xform_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; crop_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; group_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pan_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pankeys_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") { // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail) // STRIAPAN (SR861): the `* UNA PAN` line (file tail)
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
+            export_knob_comment(l, line, &mut tl)?; // STRIAEXPORTPRESETOPTS (SR9917): `* UNA EXPORTKNOB` after its preset's `* UNA EXPORT` line (file tail)
             marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; off_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; label_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; export_comment(l, line, &mut tl)?; name_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail); STRIAEXPORTPRESET (SR9198): `* UNA EXPORT` (file tail)
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
@@ -2327,7 +2328,7 @@ fn export_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlErro
     if name.is_empty() || fmt.is_empty() || audio.is_empty() || dir.is_empty() || tl.export_preset(&name).is_some() {
         return Err(bad());
     }
-    let p = crate::ExportPreset { name, dir, fmt: String::from(fmt), audio: String::from(audio), range };
+    let p = crate::ExportPreset { name, dir, fmt: String::from(fmt), audio: String::from(audio), range, knob: None }; // STRIAEXPORTPRESETOPTS (SR9917): the word arrives on its own `* UNA EXPORTKNOB` line
     *tl = tl.put_export_preset(p).ok_or_else(bad)?;
     Ok(())
 }
@@ -2343,6 +2344,7 @@ fn export_lines(tl: &Timeline) -> String {
                 crate::PresetRange::Marker(m) => format!("marker {}", quote(m)),
             };
             format!("* UNA EXPORT {} {} {} {range} {}\n", quote(&p.name), p.fmt, p.audio, quote(&p.dir))
+                + &export_knob_line(p) // STRIAEXPORTPRESETOPTS (SR9917): the preset's `* UNA EXPORTKNOB` line, empty with no word (file tail)
         })
         .collect()
 }
@@ -2361,7 +2363,7 @@ mod striaexportpreset_tests {
     }
 
     fn preset(name: &str, range: PresetRange) -> ExportPreset {
-        ExportPreset { name: String::from(name), dir: String::from("/out/say \"x\""), fmt: String::from("png"), audio: String::from("aac:96"), range }
+        ExportPreset { name: String::from(name), dir: String::from("/out/say \"x\""), fmt: String::from("png"), audio: String::from("aac:96"), range, knob: None }
     }
 
     /// STRIAEXPORTPRESET M3: no preset writes no EXPORT line; three presets (one per range kind, quotes in the names and
@@ -2742,4 +2744,87 @@ pub fn parse_kept(text: &str, fps_if_absent: u32) -> Result<Vec<(String, Timelin
 fn recreated(tl: &Timeline, ti: usize) -> bool {
     let Some(t) = tl.tracks.get(ti) else { return false };
     tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty()) || !tracks_line(tl).is_empty()
+}
+
+// ---- STRIAEXPORTPRESETOPTS (LEDGER SR9917): the knob preset's word on its own `* UNA EXPORTKNOB` line (named tail block) ----
+// `* UNA EXPORTKNOB "<name>" <word>` is the knob preset's word ([`crate::ExportPreset::knob`], a name of
+// [`crate::export_presets::PRESETS`]) the saved export ran with, written directly after that preset's `* UNA EXPORT` line
+// and only when a word is kept, so every document without one writes byte for byte as before (the `* UNA EXPORT` line and
+// its parser are unchanged). The name is read by the one quote reader [`unquote_head`], the word by the one lookup
+// [`crate::export_presets::preset_named`]. A syntax error: a name no `* UNA EXPORT` line has named yet, an unknown or
+// missing word, trailing text, or a second knob line for one name. An older build skips the line as an unknown comment
+// and runs the preset at the default encoder settings.
+
+/// STRIAEXPORTPRESETOPTS: a `* UNA EXPORTKNOB` line applied to the preset of its name; any other line is left alone.
+fn export_knob_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA EXPORTKNOB ") else { return Ok(()) };
+    let bad = || EdlError::Syntax { line };
+    let (name, rest) = unquote_head(r).ok_or_else(bad)?;
+    let word = rest.strip_prefix(' ').ok_or_else(bad)?;
+    let knob = crate::export_presets::preset_named(word).ok_or_else(bad)?;
+    let p = tl.export_presets.iter_mut().find(|p| p.name == name).ok_or_else(bad)?;
+    if p.knob.is_some() {
+        return Err(bad());
+    }
+    p.knob = Some(String::from(knob.name));
+    Ok(())
+}
+
+/// STRIAEXPORTPRESETOPTS: the preset's `* UNA EXPORTKNOB` line (empty with no word kept).
+fn export_knob_line(p: &crate::ExportPreset) -> String {
+    p.knob.as_ref().map(|w| format!("* UNA EXPORTKNOB {} {w}\n", quote(&p.name))).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod striaexportpresetopts_tests {
+    use super::*;
+    use crate::{Clip, ExportPreset, Kind, PresetRange, Timeline};
+
+    fn cut() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl
+    }
+
+    fn preset(name: &str, knob: Option<&str>) -> ExportPreset {
+        ExportPreset { name: String::from(name), dir: String::from("/d"), fmt: String::from("h264"), audio: String::from("aac:64"), range: PresetRange::Whole, knob: knob.map(String::from) }
+    }
+
+    /// STRIAEXPORTPRESETOPTS M3: two presets, one with a knob word and one without: the knob line follows its own preset's
+    /// EXPORT line only, the document parses back equal and rewrites byte-equal; with no word kept no knob line is written
+    /// and the text is the same as the plain preset's (byte-identical to the documents before this line existed).
+    #[test]
+    fn striaexportpresetopts_knob_round_trip() {
+        let tl = cut().put_export_preset(preset("P \"x\"", Some("proxy"))).unwrap().put_export_preset(preset("Q", None)).unwrap();
+        let s = write(&tl, "T").unwrap();
+        let want = "* UNA EXPORT \"P \\\"x\\\"\" h264 aac:64 all \"/d\"\n* UNA EXPORTKNOB \"P \\\"x\\\"\" proxy\n* UNA EXPORT \"Q\" h264 aac:64 all \"/d\"\n";
+        assert!(s.contains(want), "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back, tl);
+        assert_eq!(write(&back, "T").unwrap(), s);
+        let plain = cut().put_export_preset(preset("Q", None)).unwrap();
+        let p = write(&plain, "T").unwrap();
+        assert!(!p.contains("EXPORTKNOB"), "{p}");
+        assert!(p.contains("* UNA EXPORT \"Q\" h264 aac:64 all \"/d\"\n"), "{p}");
+        assert_eq!(parse(&p, 25).unwrap(), plain);
+    }
+
+    /// STRIAEXPORTPRESETOPTS M3: a malformed knob line is refused by name at its own line.
+    #[test]
+    fn striaexportpresetopts_bad_knob_lines_refused() {
+        let head = write(&cut(), "T").unwrap();
+        let with = |l: &str| head.replacen("* UNA FPS 25\n", &format!("* UNA FPS 25\n* UNA EXPORT \"A\" png wav all \"/d\"\n{l}\n"), 1);
+        for bad in ["* UNA EXPORTKNOB \"B\" proxy", "* UNA EXPORTKNOB \"A\" fast", "* UNA EXPORTKNOB \"A\" proxy x", "* UNA EXPORTKNOB \"A\" ",
+                    "* UNA EXPORTKNOB \"A\"", "* UNA EXPORTKNOB A proxy"] {
+            assert_eq!(parse(&with(bad), 25), Err(EdlError::Syntax { line: 5 }), "{bad}");
+        }
+        let twice = with("* UNA EXPORTKNOB \"A\" web\n* UNA EXPORTKNOB \"A\" proxy");
+        assert_eq!(parse(&twice, 25), Err(EdlError::Syntax { line: 6 }));
+        let before = head.replacen("* UNA FPS 25\n", "* UNA FPS 25\n* UNA EXPORTKNOB \"A\" web\n* UNA EXPORT \"A\" png wav all \"/d\"\n", 1);
+        assert_eq!(parse(&before, 25), Err(EdlError::Syntax { line: 4 }), "a name no EXPORT line has named yet");
+        let ok = parse(&with("* UNA EXPORTKNOB \"A\" web"), 25).unwrap();
+        assert_eq!(ok.export_preset("A").and_then(|p| p.knob.as_deref()), Some("web"));
+    }
 }

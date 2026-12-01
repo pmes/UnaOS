@@ -19825,7 +19825,7 @@ fn striaentryusage_bare_word_refused_with_usage() {
 }
 // ---- STRIAEXPORTPRESETDIR (LEDGER SR9218): a preset directory relative to the document (named tail block) ----
 
-/// The one path rule: under the document's folder → the remainder; outside, the folder itself, or already relative →
+/// The one path rule: under the document's folder → the remainder; the folder itself → `.` (STRIAEXPORTPRESETDIRSELF SR9882); outside, or already relative →
 /// unchanged; a relative directory is read back against the folder; with no document everything stays as stored.
 #[test]
 fn striaexportpresetdir_rel_path_rule() {
@@ -19833,7 +19833,7 @@ fn striaexportpresetdir_rel_path_rule() {
     assert_eq!(stria::nle::preset_doc_rel_path("/proj/out", doc), "out");
     assert_eq!(stria::nle::preset_doc_rel_path("/proj/a/b", doc), "a/b");
     assert_eq!(stria::nle::preset_doc_rel_path("/elsewhere/out", doc), "/elsewhere/out");
-    assert_eq!(stria::nle::preset_doc_rel_path("/proj", doc), "/proj", "the folder itself stays absolute (owed DIRSELF)");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj", doc), ".", "the folder itself is `.` (DIRSELF, SR9882)");
     assert_eq!(stria::nle::preset_doc_rel_path("/projx/out", doc), "/projx/out", "a sibling folder is not under it");
     assert_eq!(stria::nle::preset_doc_rel_path("out", doc), "out");
     assert_eq!(stria::nle::preset_store_dir(std::path::Path::new("/proj/out"), Some(doc)), "out");
@@ -29647,4 +29647,970 @@ fn striasequndoexport_next_input_retries_after_a_held_build() {
     assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4"), "one acting input lands the follow");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striasequndoexport: undo behind a held proxy build -> busy; build ends; one input -> SHOT 7..=9");
+}
+
+// ---- STRIAEXPORTAGAINSNAPSHOT (LEDGER SR9887): export-again as-exported replays the timeline the last export rendered (named tail block) ----
+
+/// Any other `export-again <form>` is the usage line; `as-exported` before any export has ended refuses by name; neither
+/// starts a job, pushes an undo step or dirties the document. Bare `export-again` keeps its own refusal.
+#[test]
+fn striaexportagainsnapshot_usage_and_refused_before_any_finish() {
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    let depth = f.state.undo_depth();
+    assert!(f.verb("export-again now"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again: usage: export-again [as-exported]"));
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again as-exported: nothing finished yet"));
+    assert!(f.verb("export-again"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again: nothing finished yet"));
+    assert!(!f.exporting() && f.last_export_dir().is_none());
+    assert_eq!(f.state.undo_depth(), depth);
+    assert!(!f.dirty());
+    println!("striaexportagainsnapshot: usage and nothing finished yet");
+}
+
+/// A marked export, then the out mark moved: `as-exported` replays the range as exported (5..15) and leaves the live
+/// timeline as it was; bare `export-again` takes the live marks (5..20); with the out mark then cleared `as-exported`
+/// replays that last export over its own marks (5..20), not refused.
+#[test]
+fn striaexportagainsnapshot_replays_the_marks_as_exported() {
+    let a = nlefaceexport_dir("again-snap-marks");
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb(&format!("export {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    f.state.seek(20);
+    assert!(f.verb("out"));
+    let _ = f.last_error.take();
+    let live = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.state.timeline, live, "the live timeline is back in place");
+    assert_eq!(f.marks(), (Some(5), Some(20)));
+    assert_eq!(f.wait_exports(), 1);
+    let snap = f.last_error.take().expect("the snapshot replay's line");
+    assert!(snap.contains(" ticks 5..15, "), "{snap}");
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    let fresh = f.last_error.take().expect("the live replay's line");
+    assert!(fresh.contains(" ticks 5..20, "), "{fresh}");
+    assert!(f.verb("out"), "the same tick again clears the out mark");
+    let _ = f.last_error.take();
+    let live = f.state.timeline.clone();
+    assert!(f.verb("export-again as-exported"), "the last export (5..20) is replayed over its own marks");
+    assert_eq!(f.state.timeline, live);
+    assert_eq!(f.wait_exports(), 1);
+    let again = f.last_error.take().expect("the snapshot replay's line");
+    assert!(again.contains(" ticks 5..20, "), "{again}");
+    assert_eq!(f.state.undo_depth(), depth);
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportagainsnapshot: \"{snap}\" then live \"{fresh}\"");
+}
+
+/// A marker entry's marker removed live: `as-exported` finds it on the snapshot by name and replays its range.
+#[test]
+fn striaexportagainsnapshot_marker_gone_live() {
+    let base = striaexportrange_dir("again-snap");
+    let mut f = striaexportrange_face("Take");
+    f.state.seek(25);
+    assert!(f.verb(&format!("export marker {} png", base.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = (f.last_error.take(), f.note.take());
+    f.state.seek(24);
+    assert!(f.verb("unmark"));
+    let _ = (f.last_error.take(), f.note.take());
+    let live = f.state.timeline.clone();
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.state.timeline, live, "the marker stays gone on the live timeline");
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the replay's line");
+    assert!(line.starts_with("export: Take: 6 frames ticks 24..30, "), "{line}");
+    let _ = std::fs::remove_dir_all(&base);
+    println!("striaexportagainsnapshot: marker gone live, \"{line}\"");
+}
+
+/// With a job running the snapshot queues behind it (the queue line), and the queued request renders the snapshot's
+/// range even after the live marks move.
+#[test]
+fn striaexportagainsnapshot_queues_the_snapshot() {
+    let (a, b) = (nlefaceexport_dir("again-snap-run-a"), nlefaceexport_dir("again-snap-run-b"));
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb(&format!("export {} png", b.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    f.export_paused_at(&a, "png", 3).unwrap();
+    nlefaceexport_until(&f, (3, 10));
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export: queued (1 waiting)"));
+    assert_eq!(f.export_queued(), 1);
+    f.state.seek(20);
+    assert!(f.verb("out"));
+    let _ = f.last_error.take();
+    assert!(f.export_skip());
+    assert_eq!(f.wait_exports(), 2);
+    let line = f.last_error.take().expect("the replay's line");
+    assert!(line.contains(" ticks 5..15, ") && line.ends_with(&format!(" -> {}", b.display())), "{line}");
+    assert_eq!(f.marks(), (Some(5), Some(20)));
+    let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
+    println!("striaexportagainsnapshot: queued snapshot, then \"{line}\"");
+}
+
+/// The replay refusing (busy: a job running and `EXPORT_QUEUE_MAX` waiting) still swaps the live timeline back.
+#[test]
+fn striaexportagainsnapshot_refusal_keeps_the_live_timeline() {
+    let (a, b) = (nlefaceexport_dir("again-snap-busy-a"), nlefaceexport_dir("again-snap-busy-b"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png", b.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    f.state.seek(5);
+    assert!(f.verb("in"));
+    let _ = f.last_error.take();
+    f.export_paused_at(&a, "png", 3).unwrap();
+    nlefaceexport_until(&f, (3, 35)); // only the in mark set: the whole timeline
+    for n in 0..stria::nle_face::EXPORT_QUEUE_MAX {
+        assert!(f.verb(&format!("export --all {} png", nlefaceexport_dir(&format!("again-snap-busy-{n}")).display())));
+        assert_eq!(f.last_error.take(), Some(format!("export: queued ({} waiting)", n + 1)));
+    }
+    let live = f.state.timeline.clone();
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again as-exported: busy (3/35)"));
+    assert_eq!(f.state.timeline, live, "the live timeline is back after the refusal");
+    assert_eq!(f.marks(), (Some(5), None));
+    assert_eq!(f.export_queued(), stria::nle_face::EXPORT_QUEUE_MAX);
+    assert!(f.cancel_export() && f.wait_export());
+    let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
+    println!("striaexportagainsnapshot: busy refusal, live timeline kept");
+}
+
+// ---- STRIAEXPORTAGAINSOURCES (LEDGER SR9900): export-again as-exported names the range's reels reloaded since that export (named tail block) ----
+
+/// A whole export, then reel A reloaded: `as-exported` starts over the current media and the message row names A; the
+/// replayed job's own line carries no SR9116 clause (it started after the reload); a second `as-exported` (no reload since)
+/// and bare `export-again` say nothing of it. No undo step, the document clean.
+#[test]
+fn striaexportagainsources_reload_since_is_named() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("again-sources");
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    let depth = face.state.undo_depth();
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take().as_deref(), Some("A reloaded or relinked since that export (the replay renders the current media)"));
+    assert_eq!(face.wait_exports(), 1);
+    let line = face.last_error.take().expect("the replay's result line");
+    assert!(line.ends_with(&format!(" -> {}", out.display())), "started after the reload: no clause: {line}");
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take(), None, "nothing reloaded since the last export");
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb("export-again"));
+    assert_eq!(face.last_error.take(), None, "bare export-again is unchanged");
+    assert_eq!(face.wait_exports(), 1);
+    assert_eq!(face.state.undo_depth(), depth);
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportagainsources: A reloaded -> named, then silent");
+}
+
+/// The marked range [0, 10) reads only reel A: a reload of B since that export says nothing on `as-exported`.
+#[test]
+fn striaexportagainsources_reel_outside_range_silent() {
+    let (dir, _, pb, mut face, _) = striaproxyoff_face("again-sources-range");
+    face.state.set_marks((Some(0), Some(10))).unwrap();
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    std::fs::write(&pb, synth_source(6000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take(), None, "B is outside the exported range");
+    assert_eq!(face.wait_exports(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportagainsources: B outside [0,10) silent");
+}
+
+/// A form `export-again` does not take after a reload is exactly the usage line: no replay, no clause.
+#[test]
+fn striaexportagainsources_usage_no_clause() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("again-sources-usage");
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.verb("export-again now"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export-again: usage: export-again [as-exported]"));
+    assert!(!face.exporting());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportagainsources: usage after a reload, no clause");
+}
+
+// ---- STRIAEXPORTAGAINRELINK (LEDGER SR9912): export-again as-exported also names the range's sequence reels relinked since that export (named tail block) ----
+// The kept snapshot's `seq_path` against the live model's: a sequence reel relinked (or redone) since that export is named
+// on the message row; one undone back to the exported pattern is not. Written, not run here.
+
+/// Two 4x4 three-frame sequences (A 7..=9, B 1..=3) and a face whose reel `SEQ` opened at A: (face, export dir, A, B).
+fn striaexportagainrelink_face(name: &str) -> (Face, std::path::PathBuf, String, String) {
+    let a = striaimportimagesequence_dir(&format!("again-relink-{name}-a"), 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir(&format!("again-relink-{name}-b"), 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (face, path) = striaseqrelinkundo_doc_face(&format!("again-relink-{name}"), &a, None);
+    let out = path.parent().unwrap().join("export");
+    (face, out, a, b)
+}
+
+/// An export at A, then `seq-relink SEQ <B>`: `as-exported` starts and names SEQ; the replay adds no undo step.
+#[test]
+fn striaexportagainrelink_seq_relink_is_named() {
+    let (mut face, out, _, b) = striaexportagainrelink_face("named");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None);
+    let depth = face.state.undo_depth();
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take().as_deref(), Some("SEQ reloaded or relinked since that export (the replay renders the current media)"));
+    assert_eq!(face.wait_exports(), 1);
+    assert_eq!(face.state.undo_depth(), depth, "the replay is a view word");
+    let _ = std::fs::remove_dir_all(&out);
+    println!("striaexportagainrelink: export at A, seq-relink B -> SEQ named");
+}
+
+/// An export at A, a relink to B undone back to A: the same files reopened, `as-exported` says nothing of SEQ.
+#[test]
+fn striaexportagainrelink_undo_back_is_silent() {
+    let (mut face, out, _, b) = striaexportagainrelink_face("undo");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error, None, "the old files open");
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take(), None, "the pattern is the exported one");
+    assert_eq!(face.wait_exports(), 1);
+    let _ = std::fs::remove_dir_all(&out);
+    println!("striaexportagainrelink: relink B undone to A -> silent");
+}
+
+/// A relink to B undone to A, an export at A, then redo to B: `as-exported` names SEQ.
+#[test]
+fn striaexportagainrelink_redo_is_named() {
+    let (mut face, out, a, b) = striaexportagainrelink_face("redo");
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(a.as_str()));
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb("redo"));
+    assert_eq!(face.last_error, None, "the new files open");
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take().as_deref(), Some("SEQ reloaded or relinked since that export (the replay renders the current media)"));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = std::fs::remove_dir_all(&out);
+    println!("striaexportagainrelink: export at A, redo to B -> SEQ named");
+}
+
+// ---- STRIAEXPORTAGAINOPTS (LEDGER SR9908): export-again keeps the export's encoder settings (named tail block) ----
+
+/// An export with `--preset proxy` (crf 32, scale 1/2), then `export-again`: the replay renders with the preset's settings,
+/// byte-equal to the first run (the encoder is deterministic: striaexportpresetsnext_face_proxy_is_the_scaled_table_encoder).
+#[test]
+fn striaexportagainopts_replays_the_preset_settings() {
+    let a = nlefaceexport_dir("againopts-proxy");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let first = f.last_error.take().expect("the first line");
+    assert!(first.starts_with("export: 35 frames, ") && first.contains(" h264 + aac:64 in "), "{first}");
+    let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
+    let _ = std::fs::remove_dir_all(&a);
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    let second = f.last_error.take().expect("the replay's line");
+    assert!(second.starts_with("export: 35 frames, ") && second.contains(" h264 + aac:64 in "), "{second}");
+    assert_eq!(std::fs::read(a.join("movie.mp4")).unwrap(), bytes, "the replay is the proxy preset's encoder, not the defaults");
+    assert!(!f.dirty());
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportagainopts: replayed \"{second}\"");
+}
+
+/// A preset export that waited in the queue keeps its settings through the job: `export-again` replays it byte-equal.
+#[test]
+fn striaexportagainopts_queued_preset_replays_its_settings() {
+    let (held, b) = (nlefaceexport_dir("againopts-held"), nlefaceexport_dir("againopts-queued"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    f.export_paused_at(&held, "png", 1).unwrap();
+    assert!(f.verb(&format!("export --all {} --preset proxy", b.display())));
+    assert_eq!(f.last_error.take().as_deref(), Some("export: queued (1 waiting)"));
+    assert!(f.export_skip());
+    assert_eq!(f.wait_exports(), 2);
+    let line = f.last_error.take().expect("the queued job's line");
+    assert!(line.contains(" h264 + aac:64 in "), "{line}");
+    let bytes = std::fs::read(b.join("movie.mp4")).unwrap();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    assert_eq!(std::fs::read(b.join("movie.mp4")).unwrap(), bytes, "the queued request's settings rode the job into export-again");
+    let _ = std::fs::remove_dir_all(&held);
+    let _ = std::fs::remove_dir_all(&b);
+    println!("striaexportagainopts: queued proxy replayed, {} bytes", bytes.len());
+}
+
+/// A document preset keeps a knob preset's settings as its word (STRIAEXPORTPRESETOPTS SR9917): saving after a preset export
+/// notes plainly; after a default export the note stays as it was.
+#[test]
+fn striaexportagainopts_preset_save_says_settings_not_kept() {
+    let (a, c) = (nlefaceexport_dir("againopts-save-proxy"), nlefaceexport_dir("againopts-save-png"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save P"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved P"))); // STRIAEXPORTPRESETOPTS (SR9917): the proxy word is kept, so no suffix
+    assert!(f.verb(&format!("export --all {} png", c.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Q"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved Q")));
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&c);
+    println!("striaexportagainopts: proxy save noted, png save plain");
+}
+
+// ---- STRIAEXPORTPRESETOPTS (LEDGER SR9917): a document preset keeps the knob preset's word (named tail block) ----
+
+/// A `--preset proxy` export saved as a preset keeps the word `proxy` and the document writes its `* UNA EXPORTKNOB` line;
+/// a png export saved beside it keeps none and writes no knob line.
+#[test]
+fn striaexportpresetopts_save_keeps_the_knob() {
+    let (a, c) = (nlefaceexport_dir("presetopts-save-proxy"), nlefaceexport_dir("presetopts-save-png"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save P"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved P")));
+    assert_eq!(f.state.timeline.export_preset("P").and_then(|p| p.knob.as_deref()), Some("proxy"));
+    assert!(f.verb(&format!("export --all {} png", c.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Q"));
+    assert_eq!(f.state.timeline.export_preset("Q").map(|p| p.knob.clone()), Some(None));
+    let text = edl::write(&f.state.timeline, "T").unwrap();
+    assert!(text.contains(&format!("* UNA EXPORT \"P\" h264 aac:64 all \"{}\"\n* UNA EXPORTKNOB \"P\" proxy\n* UNA EXPORT \"Q\" png wav all \"{}\"\n", a.display(), c.display())), "{text}");
+    assert_eq!(text.matches("EXPORTKNOB").count(), 1);
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&c);
+    println!("striaexportpresetopts: P keeps proxy, Q keeps none");
+}
+
+/// `export-preset run` of a preset that kept `proxy` renders with the proxy settings: byte-equal to the export it was saved
+/// from (the encoder is deterministic: striaexportpresetsnext_face_proxy_is_the_scaled_table_encoder).
+#[test]
+fn striaexportpresetopts_run_replays_the_knob() {
+    let a = nlefaceexport_dir("presetopts-run");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
+    assert!(f.verb("export-preset save P"));
+    let _ = std::fs::remove_dir_all(&a);
+    assert!(f.verb("export-preset run P"));
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the run's line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert_eq!(std::fs::read(a.join("movie.mp4")).unwrap(), bytes, "the run is the proxy preset's encoder, not the defaults");
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpresetopts: ran \"{line}\"");
+}
+
+/// The kept word survives the document: written, parsed into a fresh face, and run, the preset renders byte-equal.
+#[test]
+fn striaexportpresetopts_reopened_document_runs_the_knob() {
+    let a = nlefaceexport_dir("presetopts-reopen");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
+    assert!(f.verb("export-preset save P"));
+    let text = edl::write(&f.state.timeline, "T").unwrap();
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, f.state.timeline);
+    let _ = std::fs::remove_dir_all(&a);
+    let (_, src2) = synth_fixture();
+    let mut g = nlefaceexport_face(back, src2);
+    assert!(g.verb("export-preset run P"));
+    assert_eq!(g.wait_exports(), 1);
+    assert_eq!(std::fs::read(a.join("movie.mp4")).unwrap(), bytes, "the reopened preset runs at its kept word's settings");
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpresetopts: reopened run, {} bytes", bytes.len());
+}
+
+// ---- STRIAEXPORTPRESETUSER (LEDGER SR9891): the operator's export preset rows on the face (named tail block) ----
+// Written, not run (code-only arc).
+
+#[test]
+fn striaexportpresetuser_face_picks_and_cycles() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.preset_table().iter().map(|p| p.name).collect::<Vec<_>>(), ["web", "archive", "proxy", "tiny"]);
+    for want in ["web", "archive", "proxy", "tiny"] {
+        assert!(face.verb("preset"));
+        assert_eq!(face.export_preset().map(|p| p.name), Some(want));
+    }
+    assert_eq!(face.message_text(), Some("preset tiny: h264 + aac:48 crf=40 scale=1/4".to_string()));
+    assert!(face.verb("preset"));
+    assert_eq!(face.export_preset(), None, "the cycle ends at none after the operator's rows");
+    assert!(face.verb("preset tiny"));
+    assert_eq!(face.export_preset().map(|p| p.words()), Some("tiny: h264 + aac:48 crf=40 scale=1/4".to_string()));
+    assert!(face.verb("preset gif"));
+    assert_eq!(face.last_error.take(), Some("preset: unknown preset gif (web|archive|proxy|tiny)".to_string()));
+    assert!(face.verb("preset web tiny"));
+    assert_eq!(face.last_error.take(), Some("preset: usage: preset [none|web|archive|proxy|tiny]".to_string()));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false), "view only");
+    println!("striaexportpresetuser: preset steps web, archive, proxy, tiny, none");
+}
+
+#[test]
+fn striaexportpresetuser_export_takes_user_row() {
+    use stria::nle_export::{Container, PresetOpts, audio_named, export_as_with, scaled, video_named_with};
+    let (named, direct) = (nlefaceexport_dir("user-tiny"), nlefaceexport_dir("user-tiny-direct"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4");
+    assert!(face.verb(&format!("export {} --preset tiny", named.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the result line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:48 in "), "{line}");
+    let p = *face.preset_table().iter().find(|p| p.name == "tiny").unwrap();
+    let (tl, src) = synth_fixture();
+    std::fs::create_dir_all(&direct).unwrap();
+    let enc = scaled(video_named_with(p.video, tl.tb, p.opts()).unwrap(), 4);
+    export_as_with(&tl, 0..tl.end(), &src, &direct, enc, audio_named(p.audio).unwrap(), Container::Mp4, &mut |_, _| Ok(())).unwrap();
+    assert_eq!(std::fs::read(named.join("movie.mp4")).unwrap(), std::fs::read(direct.join("movie.mp4")).unwrap(), "the operator's row is the table's encoder at a quarter size, byte-exact");
+    println!("striaexportpresetuser: tiny {line}");
+}
+
+#[test]
+fn striaexportpresetuser_refused_text_keeps_builtins() {
+    use timeline_core::export_presets::{USER_PRESET_BUILTIN, user_preset_refusal};
+    let (tl, src) = synth_fixture();
+    let face = nlefaceexport_face(tl.clone(), src).with_export_presets("ok: png + wav; web: h264 + aac");
+    assert_eq!(face.last_error, Some(user_preset_refusal("web: h264 + aac", USER_PRESET_BUILTIN)));
+    assert_eq!(face.preset_table().len(), 3, "a refused text keeps the built-in table whole");
+    let face = nlefaceexport_face(tl.clone(), synth_fixture().1).with_export_presets("a: gif + wav");
+    assert_eq!(face.last_error, Some(user_preset_refusal("a: gif + wav", "has an unknown format gif (h264|png|i420|y4m|raw)")));
+    let face = nlefaceexport_face(tl.clone(), synth_fixture().1).with_export_presets("a: h264 + ogg");
+    assert_eq!(face.last_error, Some(user_preset_refusal("a: h264 + ogg", "has an unknown audio ogg (wav|aac|mp4|none)")));
+    assert_eq!(face.preset_table().len(), 3);
+    let face = nlefaceexport_face(tl, synth_fixture().1).with_export_presets(" ;\n");
+    assert_eq!((face.last_error.clone(), face.preset_table().len()), (None, 3), "blank text: nothing said, the built-ins");
+}
+
+#[test]
+fn striaexportpresetuser_unknown_names_every_row() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4\nlossless: png + wav");
+    assert!(face.verb(&format!("export {} --preset gif", nlefaceexport_dir("user-gif").display())));
+    assert_eq!(face.last_error.take().as_deref().map(|l| l.contains("unknown preset gif (web|archive|proxy|tiny|lossless)")), Some(true));
+    assert!(face.verb(&format!("export {} --preset", nlefaceexport_dir("user-none").display())));
+    assert_eq!(face.last_error.take().as_deref().map(|l| l.contains("--preset needs one of web|archive|proxy|tiny|lossless")), Some(true));
+}
+
+// ---- STRIAEXPORTQUEUEREORDER (LEDGER SR9922): the waiting entries in order (named tail block) ----
+
+/// `Face::export_queue_entries` names every waiting entry front first, past export-list's cap of three: after `export-up 5`
+/// the fifth entry reads fourth (export-list shows only the first three); a read, no undo step, no dirty document; a
+/// marker entry queued by `export markers` reads its real name (`M 2`, not the safe `M_2`).
+#[test]
+fn striaexportqueuereorder_entries_front_first_with_marker_names() {
+    let a = nlefaceexport_dir("reorder-a");
+    let dirs: Vec<std::path::PathBuf> = ["b", "c", "d", "e", "f"].iter().map(|s| nlefaceexport_dir(&format!("reorder-{s}"))).collect();
+    let mut face = striaexportqueue_paused(&a);
+    assert!(face.export_queue_entries().is_empty(), "a running job alone: nothing waits");
+    for x in &dirs {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let names: Vec<String> = dirs.iter().map(|d| striaexportrangeband_name(d)).collect();
+    let want = |order: [usize; 5]| order.iter().map(|&i| (names[i].clone(), "png".to_string())).collect::<Vec<_>>();
+    assert_eq!(face.export_queue_entries(), want([0, 1, 2, 3, 4]));
+    let (depth, tl, dirty) = (face.state.undo_depth(), face.state.timeline.clone(), face.dirty());
+    assert!(face.verb("export-up 5"));
+    assert_eq!(face.export_queue_entries(), want([0, 1, 2, 4, 3]), "the fifth entry is fourth");
+    assert!(face.last_error.take().is_some_and(|l| l.ends_with(", +2 more")), "export-list stops at three");
+    assert_eq!((face.state.undo_depth(), &face.state.timeline, face.dirty()), (depth, &tl, dirty), "no undo step, not dirty");
+    assert!(face.verb("export-clear"));
+    assert!(face.export_queue_entries().is_empty());
+    assert!(face.cancel_export() && face.wait_export());
+    let _ = std::fs::remove_dir_all(&a);
+    let dir = striaexportrange_dir("reorder-names");
+    let mut f = striaexportrange_face("M 2");
+    assert!(f.verb(&format!("export markers {} png", dir.display())));
+    assert_eq!(f.export_queue_entries(), vec![("M 2".to_string(), "png".to_string())], "the marker's real name");
+    assert!(f.verb("export-clear"));
+    assert!(f.cancel_export() && f.wait_export());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportqueuereorder: five entries front first, the fifth moved fourth; M 2 by its real name");
+}
+
+// ---- STRIAEXPORTPRESETDIRSELF (LEDGER SR9882): the document's own folder as a preset directory (named tail block) ----
+
+/// The folder itself (with or without a trailing `/`) is stored `.`; a sibling sharing the name's start is not; a document
+/// at the root stores `/` as `.`; `.` reads back as the document's folder (`/` at the root), and stays `.` with no document.
+/// Written, not run.
+#[test]
+fn striaexportpresetdirself_folder_is_dot() {
+    let doc = std::path::Path::new("/proj/cut.edl");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj", doc), ".");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj/", doc), ".");
+    assert_eq!(stria::nle::preset_doc_rel_path("/projx", doc), "/projx", "a sibling folder is not the folder");
+    let root = std::path::Path::new("/cut.edl");
+    assert_eq!(stria::nle::preset_doc_rel_path("/", root), ".");
+    assert_eq!(stria::nle::preset_doc_rel_path("/out", root), "out");
+    assert_eq!(stria::nle::preset_store_dir(std::path::Path::new("/proj"), Some(doc)), ".");
+    assert_eq!(stria::nle::preset_doc_resolve(".", Some(doc)), "/proj");
+    assert_eq!(stria::nle::preset_doc_resolve(".", Some(root)), "/");
+    assert_eq!(stria::nle::preset_doc_resolve(".", None), ".");
+    println!("striaexportpresetdirself: /proj under /proj/cut.edl stored as ., read back as /proj");
+}
+
+/// A preset saved on a face opened from `D/proj.edl` whose export went into `D` itself keeps `.` in the document; the same
+/// text opened from a moved folder `D2/proj.edl` runs into `D2`, and the resolved run saves back to the same text.
+/// Written, not run.
+#[test]
+fn striaexportpresetdirself_moved_folder_runs_into_it() {
+    let d = fresh_dir("striaexportpresetdirself", "proj-a");
+    let doc = d.join("proj.edl");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src).with_doc(Some(doc.as_path()));
+    assert!(f.verb(&format!("export --all {} png", d.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Here"));
+    assert_eq!(f.note.take().as_deref(), Some("export-preset: saved Here"));
+    assert_eq!(f.state.timeline.export_preset("Here").map(|p| p.dir.as_str()), Some("."), "the document's own folder stored as .");
+    let text = edl::write(&f.state.timeline, "proj").unwrap();
+    assert!(text.contains("* UNA EXPORT \"Here\" png wav all \".\"\n"), "{text}");
+    let d2 = fresh_dir("striaexportpresetdirself", "proj-moved");
+    let doc2 = d2.join("proj.edl");
+    std::fs::write(&doc2, text.as_bytes()).unwrap();
+    let back = edl::parse(&std::fs::read_to_string(&doc2).unwrap(), 25).unwrap();
+    let (_, src) = synth_fixture();
+    let mut g = nlefaceexport_face(back, src).with_doc(Some(doc2.as_path()));
+    assert!(g.verb("export-preset run Here"));
+    assert_eq!(g.wait_exports(), 1);
+    let line = g.last_error.take().expect("the run's line");
+    assert!(line.ends_with(&format!(" -> {}", d2.display())), "{line}");
+    assert!(d2.join("000034.png").is_file(), "exported into the moved document's folder");
+    assert_eq!(g.last_export_dir(), Some(d2.as_path()));
+    assert!(g.verb("export-preset save Here"));
+    assert_eq!(g.last_error.take().as_deref(), Some("export-preset save: Here is already saved"), "the resolved run saves back to .");
+    let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&d2));
+    println!("striaexportpresetdirself: moved folder ran \"{line}\"");
+}
+
+// ---- STRIAAACRATECAP (LEDGER SR9867): the AAC-LC rate cap, refused by name (named tail block) ----
+
+#[test]
+fn striaaacratecap_cap_values() {
+    use stria::nle_export::{aac_ceiling, aac_max_bitrate};
+    // the three encoder constants nle_export mirrors (audio_core aac/enc.rs :126 / :129 / :130): a drift moves these
+    assert_eq!(aac_max_bitrate(48_000, 1), Some(281_156), "48 kHz mono");
+    assert_eq!(aac_max_bitrate(48_000, 2), Some(569_156), "48 kHz stereo");
+    assert_eq!(aac_max_bitrate(96_000, 2), Some(1_138_312), "96 kHz stereo");
+    assert_eq!(aac_max_bitrate(44_000, 2), None, "not an AAC rate");
+    assert_eq!(aac_max_bitrate(48_000, 6), None, "more than two channels");
+    assert_eq!(aac_ceiling(), (1138, 96_000));
+    println!("striaaacratecap: caps 281156 / 569156 / 1138312 b/s, ceiling 1138 kb/s at 96000 Hz");
+}
+
+#[test]
+fn striaaacratecap_face_ceiling_refused_by_name() {
+    let root = nlefaceexport_dir("aacratecap-ceiling");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for k in ["1139", "5000"] {
+        for v in [format!("export {} png aac:{k}", root.display()), format!("export {} aac:{k}", root.display())] {
+            assert!(face.verb(&v));
+            let e = face.last_error.take().expect("the refusal");
+            assert!(e.starts_with(&format!("export: aac rate \"{k}\": above the AAC-LC ceiling of 1138 kb/s (2 channels at 96000 Hz); the words are export ")), "{v}: {e}");
+            assert!(!face.exporting() && !root.exists(), "{v}: a refused rate makes nothing");
+        }
+    }
+    // at the ceiling the mono 48 kHz mix's own cap (281 kb/s) refuses it at the face too (STRIAAACRATECAPFACE SR9871): no job
+    assert!(face.verb(&format!("export {} png aac:1138", root.display())));
+    let line = face.last_error.take().expect("the message line");
+    assert_eq!(line, "export: aac: aac:1138 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(!face.exporting() && !root.exists(), "the mix's cap makes nothing");
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaaacratecap: aac:1139 / aac:5000 refused before any job; aac:1138 -> {line}");
+}
+
+#[test]
+fn striaaacratecap_export_above_mix_cap_ends_at_first_audio() {
+    use stria::nle_export::{AudioOut, Container, PngSequence, export_as_with};
+    // the sink's backstop: the face refuses this before any job (STRIAAACRATECAPFACE SR9871), so the export door is driven directly
+    let dir = nlefaceexport_dir("aacratecap-mix");
+    let (tl, src) = synth_fixture();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut frames = 0u64;
+    let e = export_as_with(&tl, 0..tl.end(), &src, &dir, Box::new(PngSequence), AudioOut::Aac(282), Container::Mp4, &mut |n, _| {
+        frames = n;
+        Ok(())
+    })
+    .err()
+    .expect("the cap ends the export");
+    let line = e.to_string();
+    assert_eq!(line, "aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(frames < 35, "ended at the first audio step, not after the whole encode ({frames} frames)");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecap: {line}");
+}
+
+#[test]
+fn striaaacratecap_export_at_cap_runs() {
+    let dir = nlefaceexport_dir("aacratecap-at-cap");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb(&format!("export {} png aac:281", dir.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" + aac:281") && !line.contains("AAC-LC cap"), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecap: {line}");
+}
+
+// ---- STRIAAACRATECAPFACE (LEDGER SR9871): the mix's own AAC cap, refused by the face before any job (named tail block) ----
+
+/// `nle::mix_format` is render's own format walk: the synth mix (mono at SYNTH_RATE) as render reports it, the project
+/// rate overriding, and no format for a range with no audio reel (the gap 20..25).
+#[test]
+fn striaaacratecapface_mix_format_is_renders() {
+    use stria::nle::mix_format;
+    let (tl, mut src) = synth_fixture();
+    let mut sink = Pcm::default();
+    let r = render(&tl, 0..tl.end(), &src, &mut sink).unwrap();
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((r.rate, r.channels)));
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((SYNTH_RATE, 1)));
+    assert_eq!(mix_format(&tl, 20..25, &src).unwrap(), None, "a gap holds no audio reel");
+    src.set_audio_rate(44_100);
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((44_100, 1)), "the project rate overrides");
+    println!("striaaacratecapface: mix format ({SYNTH_RATE}, 1), 44100 with the project rate, none over a gap");
+}
+
+/// `export <dir> [png] aac:282` over the mono 48 kHz mix is refused at the face by the sink's own text: no job, no dir;
+/// `aac:281` (at the cap) starts the job.
+#[test]
+fn striaaacratecapface_face_refuses_mix_cap_before_job() {
+    let dir = nlefaceexport_dir("aacratecapface-face");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for v in [format!("export {} png aac:282", dir.display()), format!("export {} aac:282", dir.display())] {
+        assert!(face.verb(&v));
+        let line = face.last_error.take().expect("the refusal");
+        assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)", "{v}");
+        assert!(!face.exporting() && !dir.exists(), "{v}: a refused rate makes nothing");
+    }
+    assert!(face.verb(&format!("export {} png aac:281", dir.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.exporting());
+    assert!(face.wait_export());
+    let _ = face.last_error.take();
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecapface: aac:282 refused before any job; aac:281 runs");
+}
+
+/// The queue and the marker road ride the same check: behind a running job `export <d2> png aac:282` queues nothing,
+/// and `export marker <dir> png aac:282` over M1 (12..20) is refused under the word's own prefix with no png written.
+#[test]
+fn striaaacratecapface_queue_and_markers_refused() {
+    let (a, b) = (nlefaceexport_dir("aacratecapface-running"), nlefaceexport_dir("aacratecapface-queued"));
+    let mut face = striaexportqueue_paused(&a);
+    assert!(face.verb(&format!("export {} png aac:282", b.display())));
+    let line = face.last_error.take().expect("the refusal");
+    assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert_eq!(face.export_queued(), 0, "a refused request queues nothing");
+    assert!(!b.exists());
+    assert!(face.cancel_export());
+    assert!(face.wait_export());
+    let _ = face.last_error.take();
+    let dir = striaexportrange_dir("aacratecapface");
+    let mut f = striaexportrange_face("M2");
+    f.state.seek(12);
+    assert!(f.verb(&format!("export marker {} png aac:282", dir.display())));
+    let line = f.last_error.take().expect("the refusal");
+    assert_eq!(line, "export marker: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(!f.exporting() && f.export_queued() == 0 && striaexportrange_pngs(&dir.join("M1")) == 0);
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecapface: queued and marker roads refused by name, nothing queued");
+}
+
+// ---- STRIAAACRATEPLUS (LEDGER SR9876): a signed aac rate refused by SR887's text (named tail block) ----
+
+/// Rule: `aac:+96` (and `aac:+0`, `aac:-96`) is refused by name in the 2- and 3-word forms, SR887's text byte-identical,
+/// before any job; the audio table refuses the sign and still takes `aac:96` and `aac:096` (both 96 kb/s).
+#[test]
+fn striaaacrateplus_sign_refused_by_name() {
+    use stria::nle_export::{AudioOut, audio_named};
+    let root = nlefaceexport_dir("aacrateplus-refused");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for (w, k) in [("aac:+96", "+96"), ("aac:+0", "+0"), ("aac:-96", "-96")] {
+        for v in [format!("export {} png {w}", root.display()), format!("export {} {w}", root.display())] {
+            assert!(face.verb(&v));
+            let e = face.last_error.take().expect("the refusal");
+            assert!(e.starts_with(&format!("export: aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")), "{v}: {e}");
+            assert!(!face.exporting() && !root.exists(), "{v}: a refused rate makes nothing");
+        }
+    }
+    assert_eq!(audio_named("aac:+96"), None, "a sign is refused");
+    assert_eq!(audio_named("aac:96"), Some(AudioOut::Aac(96)));
+    assert_eq!(audio_named("aac:096"), Some(AudioOut::Aac(96)), "leading zeros stay taken");
+    println!("striaaacrateplus: aac:+96 aac:+0 aac:-96 refused by name in the 2- and 3-word forms; aac:096 -> 96");
+}
+
+// ---- STRIAENTRYARGAACRATE (LEDGER SR9907): Tab completes aac:<k> from the rates the model names (named tail block) ----
+
+/// The open entry `export aac:` hints the two rates the model names (proxy's 64, the default 128), Tab cycles them in
+/// order and wraps; an `aac:<k>` matching none hints the rate rule SR887's refusal spells; nothing commits.
+#[test]
+fn striaentryargaacrate_tab_cycles_rates() {
+    let mut f = nle5dkeyshelp_face(640, 480, true);
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut f, "export aac:"));
+    assert_eq!(f.entry_hint().as_deref(), Some("2: aac:64 aac:128"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:64"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:128"));
+    assert!(striagotomore_key(&mut f, "Tab"));
+    assert_eq!(f.entry(), Some("export aac:64"), "the cycle wraps");
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert!(striagotomore_key(&mut f, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut f, "export aac:9"));
+    assert_eq!(f.entry_hint().as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
+    assert!(striagotomore_key(&mut f, "Escape"));
+    assert_eq!(f.state.undo_depth(), 0, "completion and hint commit nothing");
+    println!("striaentryargaacrate: `export aac:` -> 2: aac:64 aac:128, Tab cycles, `export aac:9` -> the rate rule");
+}
+
+// ---- STRIAENTRYARGTRACK (LEDGER SR9906): Tab completes a track label through the one table (named tail block) ----
+
+/// M3: Tab past `mute ` cycles the tracks by their labels and wraps; a prefix narrows; no match is taken and changes nothing;
+/// Return fires the completed word through the one verb road.
+#[test]
+fn striaentryargtrack_tab_completes_a_track() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "mute "));
+    for w in ["mute V1", "mute A1", "mute V1"] {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "track-lock A"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("track-lock A1"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "clips-to x"));
+    assert!(!striagotomore_key(&mut face, "Tab"), "no track label starts with `x`");
+    assert_eq!(face.entry(), Some("clips-to x"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "mute A"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("mute A1"));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert!(face.state.timeline.tracks[1].muted, "A1 muted through the one verb road");
+    assert!(!face.state.timeline.tracks[0].muted);
+    println!("striaentryargtrack: mute <Tab> -> V1, A1, V1; track-lock A -> A1; clips-to x refused");
+}
+
+/// M3: the open entry's hint past a track word lists the tracks (count and first labels) from the same table.
+#[test]
+fn striaentryargtrack_hint_lists_tracks() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "solo "));
+    assert_eq!(face.entry_hint().as_deref(), Some("2: V1 A1"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "track-gain "));
+    assert_eq!(face.entry_hint().as_deref(), Some("2: V1 A1"), "track-gain's first argument offers the tracks");
+    assert!(striagotomore_key(&mut face, "Escape"));
+    println!("striaentryargtrack: solo / track-gain hint -> 2: V1 A1");
+}
+
+// ---- STRIAEXPORTFRAMEFORMAT (LEDGER SR9948): a frame path whose extension is not png is refused (named tail block) ----
+
+/// `frame_format`: no extension and `png` in any case pass; `jpg`, `jpeg`, `webp` are refused naming the path and the one text.
+#[test]
+fn striaexportframeformat_frame_format_kats() {
+    use std::path::Path;
+    use stria::nle_face::{FRAME_FORMATS, frame_format};
+    for ok in ["a.png", "a.PNG", "a.Png", "dir/b.tar.png", "noext", ".png"] {
+        assert!(frame_format(Path::new(ok)).is_ok(), "{ok}");
+    }
+    for bad in ["a.jpg", "a.jpeg", "a.webp", "a.png.jpg"] {
+        let e = frame_format(Path::new(bad)).expect_err(bad);
+        assert_eq!(e.to_string(), format!("{bad}: {FRAME_FORMATS}"));
+    }
+    println!("striaexportframeformat: png / none pass; jpg jpeg webp refused: {FRAME_FORMATS}");
+}
+
+/// `save_frame` refuses a `.jpg` path before any render and writes no file; an extensionless path is still a PNG.
+#[test]
+fn striaexportframeformat_save_frame_refuses_and_writes_nothing() {
+    use stria::nle_face::{FRAME_FORMATS, save_frame};
+    let (tl, src) = synth_fixture();
+    let dir = fresh_dir("nle", "striaexportframeformat-save");
+    let jpg = dir.join("seven.jpg");
+    let e = save_frame(&tl, &src, 7, &jpg).expect_err("a jpg path");
+    assert_eq!(e.to_string(), format!("{}: {FRAME_FORMATS}", jpg.display()));
+    assert!(!jpg.exists(), "nothing written");
+    let bare = dir.join("seven");
+    assert_eq!(save_frame(&tl, &src, 7, &bare).unwrap(), (64, 48));
+    assert!(std::fs::read(&bare).unwrap().starts_with(b"\x89PNG"), "an extensionless path is a PNG");
+    println!("striaexportframeformat: seven.jpg refused, seven written as PNG");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The face's `frame x.webp`: the message `frame: <path>: <FRAME_FORMATS>`, no file, `frame_saved` cleared; `frame x.PNG` writes.
+#[test]
+fn striaexportframeformat_face_frame_word_refuses_by_name() {
+    use stria::nle_face::FRAME_FORMATS;
+    let dir = fresh_dir("nle", "striaexportframeformat-face");
+    let doc = dir.join("reel.edl");
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&doc));
+    face.state.seek(12);
+    assert!(face.verb("frame"));
+    assert!(face.frame_saved().is_some(), "the default path is a PNG and is written");
+    let webp = dir.join("still.webp");
+    assert!(face.verb(&format!("frame {}", webp.display())));
+    let want = format!("frame: {}: {FRAME_FORMATS}", webp.display());
+    assert_eq!(face.frame_message(), Some(want.as_str()));
+    assert!(!webp.exists(), "nothing written");
+    assert_eq!(face.frame_saved(), None, "a refused frame clears the saved path");
+    let upper = dir.join("still.PNG");
+    assert!(face.verb(&format!("frame {}", upper.display())));
+    assert!(upper.exists());
+    assert_eq!(face.last_error.take().as_deref(), Some("frame: still.PNG"));
+    println!("striaexportframeformat: face refused -> {want}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- STRIAEXPORTLONEAUDIO (LEDGER SR9856): a lone audio word on the export verb is the audio, not a directory (named tail block) ----
+
+/// `export aac:96` with a document: the default `<stem>-export` directory, h264, AAC at 96 kb/s; no `aac:96` directory.
+/// Writes files under the test's scratch dir only.
+#[test]
+fn striaexportloneaudio_lone_aac96_default_dir() {
+    use gneiss_pal::dsp::demux::{Codec, Demuxer, TrackKind};
+    let root = nlefaceexport_dir("loneaudio-aac96");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).with_doc(Some(root.join("doc.edl").as_path()));
+    let _ = (face.last_error.take(), face.note.take());
+    assert!(face.verb("export aac:96"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    let dir = root.join("doc-export");
+    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}", dir.display())), "{line}");
+    let d = Demuxer::open(std::fs::read(dir.join("movie.mp4")).unwrap()).unwrap();
+    let a = d.tracks().iter().find(|t| t.kind == TrackKind::Audio).expect("an audio track");
+    assert_eq!(a.codec, Codec::Aac, "AAC-LC");
+    assert_eq!(a.btrt.map(|(_, _, avg)| avg), Some(96_000), "the lone word's 96 kb/s is the track's avgBitrate");
+    assert!(!root.join("aac:96").exists() && !std::path::Path::new("aac:96").exists(), "the word made no directory");
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaexportloneaudio: {line}");
+}
+
+/// No document: every lone audio word is the audio, so the verb asks for the directory it lacks; a lone bad rate meets
+/// SR887's refusal. Nothing starts, no directory is made.
+#[test]
+fn striaexportloneaudio_lone_words_no_doc() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for w in ["wav", "aac", "mp4", "none", "aac:96"] {
+        assert!(face.verb(&format!("export {w}")));
+        assert_eq!(face.last_error.take().as_deref(), Some("export: no directory (no document path)"), "{w}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    for (w, k) in [("aac:0", "0"), ("aac:x", "x")] {
+        assert!(face.verb(&format!("export {w}")));
+        let e = face.last_error.take().expect("the refusal");
+        assert!(e.starts_with(&format!("export: aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")), "{w}: {e}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    println!("striaexportloneaudio: 5 lone audio words ask for the directory, 2 bad rates refused by name");
+}
+
+/// A picked preset leaves a lone audio word as the audio; `--preset` beside a lone audio or format word is refused by
+/// SR871's own text (both made a directory of that word before).
+#[test]
+fn striaexportloneaudio_preset_keeps_lone_audio() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("preset web"));
+    let _ = (face.last_error.take(), face.note.take());
+    assert!(face.verb("export aac"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export: no directory (no document path)"));
+    assert!(face.verb("export aac:0"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("export: aac rate \"0\": ")), "a bad rate under a picked preset");
+    for w in ["aac", "none", "png", "h264"] {
+        assert!(face.verb(&format!("export {w} --preset web")));
+        assert_eq!(face.last_error.take().as_deref(), Some("export: --preset web takes only [<dir>]"), "{w}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    println!("striaexportloneaudio: the picked preset keeps the lone audio; --preset beside a lone audio / format word refused");
+}
+
+/// `export marker <audio>` reads the lone word as the audio too (the one `export_audio_word`): no document asks for
+/// the directory; with one, the marker's range lands in `<stem>-export/<marker>` with that audio. Scratch dir only.
+#[test]
+fn striaexportloneaudio_export_marker_lone_audio() {
+    let mut f = striaexportrange_face("M2");
+    assert!(f.verb("export marker aac"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export marker: no directory (no document path)"));
+    assert!(!f.exporting() && f.export_queued() == 0 && !std::path::Path::new("aac").exists());
+    let root = striaexportrange_dir("loneaudio-marker");
+    let mut f = striaexportrange_face("M2").with_doc(Some(root.join("doc.edl").as_path()));
+    let _ = (f.last_error.take(), f.note.take());
+    assert!(f.verb("export marker aac:96"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the result line");
+    let dir = root.join("doc-export").join("M2");
+    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}", dir.display())), "{line}");
+    assert!(dir.join("movie.mp4").exists() && !root.join("aac:96").exists());
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaexportloneaudio: export marker aac:96 -> {line}");
 }

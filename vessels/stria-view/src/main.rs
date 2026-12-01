@@ -204,6 +204,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out" | "extend-in-ripple" | "extend-out-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAEXTENDRIPPLE (SR9249): and the ripple extend words; STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
         [w @ ("kind" | "ease" | "clip-pick" | "transition-pick" | "select-here" | "marker-every" | "key-for" | "words" | "key-of" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "doc-info" | "gaps" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both" | "snapshot" | "snapshot-restore" | "snapshot-drop" | "split-every" | "split-count" | "swap-next" | "swap-prev" | "move-here" | "duration" | "play-around" | "replace" | "select-short" | "select-gaps-short" | "used" | "copy-here" | "track-clear" | "track-clear-after" | "track-clear-before" | "clips-to" | "attrs-paste" | "marker-move" | "track-clear-marks" | "play-around" | "track-cut-marks" | "fill-gap" | "fill-gap-before" | "select-same-attrs" | "source-select" | "marker-pick"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words; STRIASNAPSHOTFACE (SR9258): `snapshot:a`, `snapshot-restore:a`, `snapshot-drop:a`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIASPLITCOUNT (SR9277): `split-count:3`; STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIACLIPDURATION (SR9286): `duration:15`; STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAREPLACELINKED (SR9298): `replace:all`; STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIASOURCEUSED (SR9316): `used:all`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAMARKERMOVE (SR9385): `marker-move:20`; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIAPLAYAROUNDLEN (SR9395): `play-around:5`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIAMARKERPICK (SR9511): `marker-pick:2`
+        ["export-again", form] => SMessage::Input { target: SURFACE.into(), text: format!("export-again {form}") }, // STRIAEXPORTAGAINSNAPSHOT (SR9887): `export-again:as-exported` replays the timeline the last export rendered (any other form: the face's usage line)
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
@@ -293,7 +294,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = json_str(&errors.join("; ")); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face) + &rows_json(&face) + &loop_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail); STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail); STRIALOOPMARKSPAINT (SR9349): `"loop":true` while loop-marks repeats (file tail)
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &queue_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &note_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail); STRIAEXPORTQUEUEREORDER (SR9922): the waiting entries in order (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"redo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -4410,7 +4411,7 @@ mod striaexportpresetdir_tests {
     use super::*;
 
     fn preset(name: &str, dir: &str, range: timeline_core::PresetRange) -> timeline_core::ExportPreset {
-        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range }
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range, knob: None }
     }
 
     /// STRIAEXPORTPRESETDIR M3: no `"presets"` on a fresh face; two presets (a relative directory, a marker range) listed
@@ -4831,7 +4832,7 @@ mod striaexportpresetwitness_tests {
     use super::*;
 
     fn preset(name: &str, dir: &str) -> timeline_core::ExportPreset {
-        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range: timeline_core::PresetRange::Whole }
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range: timeline_core::PresetRange::Whole, knob: None }
     }
 
     /// STRIAEXPORTPRESETWITNESS M3: `export-preset-save:<name>` / `export-preset-drop:<name>` carry the name to the face's
@@ -8607,5 +8608,65 @@ mod striawatchrelinksave_tests {
         assert!(!f.dirty());
         let _ = std::fs::remove_dir_all(&dir);
         println!("striawatchrelinksave witness: A opened from {}/moved/A2.mp4 with no --src", dir.display());
+    }
+}
+
+// ---- STRIAEXPORTQUEUEREORDER (LEDGER SR9922): the waiting entries in order (named tail block) ----
+/// The witness's `"queue"` field, only while export requests wait: every waiting entry front first as
+/// `{"name":"<name>","fmt":"<fmt>"}` (`Face::export_queue_entries`; the name through `json_str`). Absent while nothing
+/// waits, so the default line is unchanged. The existing `export-up:<n>` / `export-down:<n>` / `export-drop:<n>` tokens
+/// reorder what it shows.
+fn queue_json(face: &Face) -> String {
+    let entries = face.export_queue_entries();
+    if entries.is_empty() {
+        return String::new();
+    }
+    let items: Vec<String> = entries.iter().map(|(name, fmt)| format!("{{\"name\":\"{}\",\"fmt\":\"{}\"}}", json_str(name), json_str(fmt))).collect();
+    format!(",\"queue\":[{}]", items.join(","))
+}
+
+#[cfg(test)]
+mod striaexportqueuereorder_tests {
+    use super::*;
+
+    /// STRIAEXPORTQUEUEREORDER (SR9922): no field while nothing waits (idle, and a running job alone); three queued entries
+    /// read front first; the existing `export-up:3` / `export-down:1` / `export-drop:2` tokens reorder and drop what the
+    /// field shows (each token's one message the renumbered export-list line); `export-clear` empties it again.
+    #[test]
+    fn striaexportqueuereorder_witness_queue_field_follows_tokens() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let at = |s: &str| exe.parent().expect("its directory").join(format!("striaexportqueuereorder-witness-{s}"));
+        let (a, b, c, d) = (at("a"), at("b"), at("c"), at("d"));
+        let _ = std::fs::remove_dir_all(&a);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(queue_json(&face), "", "idle: the default line is unchanged");
+        face.export_paused_at(&a, "png", 3).unwrap();
+        assert_eq!(queue_json(&face), "", "a running job alone: the line is unchanged");
+        for x in [&b, &c, &d] {
+            assert!(face.verb(&format!("export {} png", x.display())));
+        }
+        let _ = face.last_error.take();
+        let field = |names: [&str; 3]| format!(",\"queue\":[{}]", names.iter().map(|n| format!("{{\"name\":\"striaexportqueuereorder-witness-{n}\",\"fmt\":\"png\"}}")).collect::<Vec<_>>().join(","));
+        let list = |names: [&str; 3]| format!("export: 3 waiting: {}", names.iter().enumerate().map(|(i, n)| format!("#{} striaexportqueuereorder-witness-{n} png", i + 1)).collect::<Vec<_>>().join(", "));
+        assert_eq!(queue_json(&face), field(["b", "c", "d"]));
+        let ms = token(&mut face, "export-up:2").expect("the existing token");
+        assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-up 2"), "{ms:?}");
+        assert_eq!(drive(&mut face, "export-up:3"), vec![list(["b", "d", "c"])]);
+        assert_eq!(queue_json(&face), field(["b", "d", "c"]));
+        assert_eq!(drive(&mut face, "export-down:1"), vec![list(["d", "b", "c"])]);
+        assert_eq!(queue_json(&face), field(["d", "b", "c"]));
+        assert_eq!(drive(&mut face, "export-drop:2"), vec!["export: 2 waiting: #1 striaexportqueuereorder-witness-d png, #2 striaexportqueuereorder-witness-c png".to_string()]);
+        assert_eq!(queue_json(&face), r#","queue":[{"name":"striaexportqueuereorder-witness-d","fmt":"png"},{"name":"striaexportqueuereorder-witness-c","fmt":"png"}]"#);
+        assert_eq!(queued_json(&face), r#","queued":2"#);
+        assert!(face.verb("export-clear"));
+        assert_eq!((queue_json(&face), queued_json(&face)), (String::new(), String::new()));
+        assert!(face.cancel_export());
+        assert!(face.wait_export());
+        for x in [&b, &c, &d] {
+            assert!(!x.exists(), "a dropped request made nothing");
+        }
+        let _ = std::fs::remove_dir_all(&a);
+        println!("striaexportqueuereorder witness: b,c,d -> b,d,c -> d,b,c -> d,c -> cleared");
     }
 }

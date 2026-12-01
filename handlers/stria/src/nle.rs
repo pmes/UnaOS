@@ -494,31 +494,9 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
     let on = tl.playing(); let tl: &Timeline = &on; let steps = schedule(tl, range.clone(), &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the length check reads each sequence reel's effective rate (file tail); STRIACLIPOFFMORE (SR9219): ONE playing view per render (timeline_core `Timeline::playing`): the schedule, the audio runs and the render's own reads
     let runs = audio_runs(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the same length check (file tail)
     let mut r = RenderReport::default();
-    let mut afmt: Option<(u32, u16)> = None;
-    for s in &steps {
-        let Some(src) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue }; // NLE3cBLACK: a to-black step sizes by its outgoing
-        if titled(tl, src) || seq_size(sources, src, s.kind, &mut r) { continue; } let m = sources.get(src)?; // STRIATITLECLIP (SR828): a title sizes no frame (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence sizes by its first file's header (file tail)
-        match s.kind {
-            Kind::Video if r.width == 0 => {
-                if let Some(i) = m.video {
-                    let t = &m.demux.tracks()[i];
-                    (r.width, r.height) = (t.width, t.height);
-                }
-            }
-            Kind::Audio if afmt.is_none() => {
-                if let Some(i) = m.audio {
-                    let t = &m.demux.tracks()[i];
-                    afmt = Some((t.sample_rate, t.channels.max(1)));
-                }
-            }
-            _ => {}
-        }
-    }
+    let afmt = format_walk(tl, &steps, sources, &mut r)?; // STRIAAACRATECAPFACE (SR9871): the format walk, ONE fn the face's export check asks too (file tail)
     title_size(tl, sources, &steps, &mut r); if r.width == 0 && steps.iter().find(|s| s.kind == Kind::Video).is_some_and(|s| sink.frame_wanted(s.out_t)) { // STRIATITLECLIP (SR828): a title-only range's size (file tail); STRIALOUDNESSNEXT (SR995): only a sink that wants the first video frame is refused (file tail)
         return Err(RenderError::NoSize);
-    }
-    if sources.audio_rate > 0 {
-        afmt = afmt.map(|(_, ch)| (sources.audio_rate, ch));
     }
     if let Some((rate, ch)) = afmt {
         (r.rate, r.channels) = (rate, ch);
@@ -2906,7 +2884,7 @@ impl Sources {
 // `export-preset save` stores its directory made absolute and, when the face has a document, relative to the document's
 // folder when under it ([`preset_store_dir`]); `export-preset run` reads a relative one back against that folder
 // ([`preset_doc_resolve`]), so a project folder can move and its presets still export beside it. ONE path rule: these
-// fns have the SAME behaviour as STRIASEQRELINK's `seq_doc_dir` / `seq_doc_rel_path` / `seq_doc_resolve` (branch
+// fns have the SAME behaviour (but the folder itself, stored `.`, which a sequence pattern never is: STRIAEXPORTPRESETDIRSELF SR9882) as STRIASEQRELINK's `seq_doc_dir` / `seq_doc_rel_path` / `seq_doc_resolve` (branch
 // exec-rmbp-striaseqrelink); the fold keeps one.
 
 /// STRIAEXPORTPRESETDIR: the absolute folder of the document `doc` (its parent joined onto the current directory when
@@ -2919,11 +2897,12 @@ fn preset_doc_dir(doc: &std::path::Path) -> String {
 }
 
 /// STRIAEXPORTPRESETDIR: directory `p` as the document `doc` writes it: the remainder when `p` lies under the document's
-/// folder, else `p` unchanged (a relative `p` is the document's text already).
+/// folder, the folder itself `.` (STRIAEXPORTPRESETDIRSELF SR9882), else `p` unchanged (a relative `p` is the document's text already).
 pub fn preset_doc_rel_path(p: &str, doc: &std::path::Path) -> String {
     let dir = format!("{}/", preset_doc_dir(doc));
     match p.strip_prefix(dir.as_str()) {
         Some(rest) if !rest.is_empty() => String::from(rest),
+        _ if p.trim_end_matches('/') == dir.trim_end_matches('/') => String::from("."), // STRIAEXPORTPRESETDIRSELF (SR9882): the document's own folder is `.`, so a moved project runs into its new folder
         _ => String::from(p),
     }
 }
@@ -2940,9 +2919,10 @@ pub fn preset_store_dir(dir: &std::path::Path, doc: Option<&std::path::Path>) ->
 }
 
 /// STRIAEXPORTPRESETDIR: a preset's stored directory `p` as the run takes it: a relative one joined onto the document
-/// `doc`'s folder; an absolute one, or any with no document, as stored.
+/// `doc`'s folder (`.` is the folder itself, STRIAEXPORTPRESETDIRSELF SR9882); an absolute one, or any with no document, as stored.
 pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
+        Some(doc) if p == "." => Some(preset_doc_dir(doc)).filter(|d| !d.is_empty()).unwrap_or_else(|| String::from("/")), // STRIAEXPORTPRESETDIRSELF (SR9882): `.` reads back as the document's folder (`/` for a document at the root)
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
     }
@@ -3070,4 +3050,44 @@ impl Sources {
             }
         }
     }
+}
+
+// ---- STRIAAACRATECAPFACE (LEDGER SR9871): render's format walk, ONE fn the face asks too (named tail block) ----
+/// [`render`]'s format walk over its `steps`: the first video reel's track sizes `r` (a sequence reel by its first file,
+/// a title sizes nothing), the first audio reel's track gives the mix `(rate, channels)`, then a non-zero
+/// [`Sources::set_audio_rate`] overrides the rate. `None`: no audio step in the range (render then sends no pcm).
+fn format_walk(tl: &Timeline, steps: &[timeline_core::schedule::Step], sources: &Sources, r: &mut RenderReport) -> Result<Option<(u32, u16)>, RenderError> {
+    let mut afmt: Option<(u32, u16)> = None;
+    for s in steps {
+        let Some(src) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue }; // NLE3cBLACK: a to-black step sizes by its outgoing
+        if titled(tl, src) || seq_size(sources, src, s.kind, r) { continue; } let m = sources.get(src)?; // STRIATITLECLIP (SR828): a title sizes no frame (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence sizes by its first file's header (file tail)
+        match s.kind {
+            Kind::Video if r.width == 0 => {
+                if let Some(i) = m.video {
+                    let t = &m.demux.tracks()[i];
+                    (r.width, r.height) = (t.width, t.height);
+                }
+            }
+            Kind::Audio if afmt.is_none() => {
+                if let Some(i) = m.audio {
+                    let t = &m.demux.tracks()[i];
+                    afmt = Some((t.sample_rate, t.channels.max(1)));
+                }
+            }
+            _ => {}
+        }
+    }
+    if sources.audio_rate > 0 {
+        afmt = afmt.map(|(_, ch)| (sources.audio_rate, ch));
+    }
+    Ok(afmt)
+}
+
+/// The mix format [`render`] would give ticks `range` of `tl`: the same playing view and schedule, then [`format_walk`]
+/// over a scratch report. The face's export verb asks it before any job (`nle_face` STRIAAACRATECAPFACE tail).
+pub fn mix_format(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources) -> Result<Option<(u32, u16)>, RenderError> {
+    let on = tl.playing();
+    let tl: &Timeline = &on;
+    let steps = schedule(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?;
+    format_walk(tl, &steps, sources, &mut RenderReport::default())
 }
