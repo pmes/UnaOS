@@ -16573,7 +16573,7 @@ fn striaseqimport_undone_id_is_no_title_reel() {
     let t = face.state.timeline.source_by_reel("T1").expect("the title");
     assert_eq!(t.id, SourceId(0), "the title took the undone import's id");
     assert_eq!(face.state.selection, Some((0, 0)), "the title clip selected");
-    assert_eq!(face.reel_line(), None, "a title has no reel line (no stale sequence summary)");
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 10 centre FFFFFF"), "a title's line is its style (no stale sequence summary)"); // STRIATITLESTYLEHOVER (SR9910): moved in place
     face.save().unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("SEQRATE"), "the save writes no SEQRATE for the title: {text}");
@@ -27226,7 +27226,7 @@ fn striawords_lists_the_matching_words() {
     let note = f.note.take().expect("a words note");
     let n = VERBS.iter().filter(|v| v.contains("mark")).count() + 5; // STRIAWORDSARGS (SR9484): + mark-in, mark-out, mark in, mark out, mark clear (KEYS-only actions)
     assert!(n > 8, "more than eight mark words");
-    assert!(note.starts_with("words mark: mark (m), unmark, marker- (;), marker+ (')"), "{note}");
+    assert!(note.starts_with("words mark: mark in|out|clear (m), unmark, marker- (;), marker+ (')"), "{note}"); // STRIAWORDSSYNTAX (SR9937): mark's argument form before its key
     assert!(note.ends_with(&format!("; {n} words and actions")), "{note}");
     let list = note.strip_prefix("words mark: ").unwrap().split("; ").next().unwrap();
     assert_eq!(list.split(", ").count(), 8, "{note}");
@@ -29242,4 +29242,352 @@ fn striawatchrelinkbutton_selected_and_refusal() {
     assert_eq!(face.entry().map(str::to_string), Some(format!("relink B {} ", pb.display())), "the lost reel wins");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striawatchrelinkbutton selected: refusal, then relink A, then the lost B wins");
+}
+
+// ---- STRIACLIPINFOHOVERLEAVE (LEDGER SR9909): another Surface's pointer message clears the face's pointer (named tail block) ----
+/// On a split face (preview Surface 0, tracks Surface 1) a move on the tracks over B makes `clip-info` the hover note; a
+/// preview resize keeps the pointer; a move on the preview Surface clears it, so `clip-info` refuses again. No undo step,
+/// not dirty. Written, not run.
+#[test]
+fn striaclipinfohoverleave_another_surface_clears_the_pointer() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).on_surfaces(0, 1);
+    let l = face.layout();
+    let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 1));
+    assert_eq!((face.pointer(), face.hovered_clip()), (Some((x, y)), Some((0, 1))), "the tracks Surface's pointer over B");
+    assert!(face.verb("clip-info"));
+    assert!(face.last_error.take().is_none());
+    assert!(face.note.take().is_some_and(|n| n.starts_with("clip-info (hover): B on V1")));
+    let (pw, ph) = face.split().unwrap().preview_canvas;
+    face.on(&bandy::SMessage::BrowserResize(pw, ph, 0));
+    assert_eq!(face.pointer(), Some((x, y)), "a resize is not a pointer message");
+    face.on(&bandy::SMessage::BrowserMouseMove(5.0, 5.0, 0));
+    assert_eq!((face.pointer(), face.hovered_clip()), (None, None), "the pointer went to the preview Surface");
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-info: no clip selected"), None));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false), "no edit");
+    println!("striaclipinfohoverleave: a preview Surface move cleared the tracks pointer");
+}
+
+// ---- STRIAKEYFORHELP (LEDGER SR9889): key-for, key-of and words read the help's key table (named tail block) ----
+
+/// With a keys file loaded, `key-for`, `key-of` and `words` name the chords the help shows (the face's own table, not
+/// the built-in one): an added chord is named, a rebound one is not; a chord bound to `key-for` reads its HELP phrase
+/// in the help; the default face's notes are unchanged; view words: the timeline, the undo stack and dirty unmoved.
+#[test]
+fn striakeyforhelp_key_words_read_the_help_table() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, help_phrase, synth_fixture};
+    let face = |keys: Option<&str>| {
+        let (tl, src) = synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        match keys {
+            Some(k) => f.with_keys(k),
+            None => f,
+        }
+    };
+    let mut f = face(None);
+    assert!(f.verb("key-for marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I"));
+
+    let mut f = face(Some("F6 = marker-clips"));
+    assert_eq!(f.last_error.take(), None, "the keys file is taken");
+    let tl0 = f.state.timeline.clone();
+    assert!(f.verb("key-for marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I, F6"));
+    let rows = f.help_rows_shown();
+    let row = rows.iter().find(|r| r.1 == help_phrase("marker-clips")).expect("a marker-clips help row");
+    assert_eq!(row.0, "Ctrl+Alt+Shift+I / F6", "the help shows the same keys in the same order");
+    assert!(f.verb("key-of F6"));
+    assert_eq!(f.note.take(), Some(format!("key-of F6: marker-clips ({})", help_phrase("marker-clips"))));
+    assert_eq!(f.state.timeline, tl0);
+    assert_eq!(f.state.undo_depth(), 0);
+    assert!(!f.dirty(), "view words are not dirty");
+
+    let mut f = face(Some("Ctrl+Alt+Shift+I = split"));
+    assert_eq!(f.last_error.take(), None, "the keys file is taken");
+    assert!(f.verb("key-for marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("key-for marker-clips: no key"));
+    assert!(!f.help_rows_shown().iter().any(|r| r.1 == help_phrase("marker-clips")), "no marker-clips help row");
+    assert!(f.verb("key-of Ctrl+Alt+Shift+I"));
+    assert_eq!(f.note.take(), Some(format!("key-of Ctrl+Alt+Shift+I: split ({})", help_phrase("split"))));
+
+    let mut f = face(Some("+ = split"));
+    assert_eq!(f.last_error.take(), None, "the keys file is taken");
+    assert!(f.verb("words zoom+"));
+    let note = f.note.take().expect("a words note");
+    assert!(note.contains("zoom+ (=)"), "words names the face's first key: {note}");
+
+    let f = face(Some("F6 = key-for"));
+    assert_ne!(help_phrase("key-for"), "key-for", "a phrase, not the word");
+    assert!(f.help_rows_shown().iter().any(|r| r.0 == "F6" && r.1 == help_phrase("key-for")), "the F6 row reads the phrase");
+    println!("striakeyforhelp: key-for / key-of / words read the face's key table");
+}
+
+// ---- STRIASOURCESELECTBIN (LEDGER SR9903): a Ctrl / Cmd release on a bin row selects every clip of its source (named tail block) ----
+
+/// On the synthetic cut with the bin on Surface 2 (rows A, B and an added unused C): a Ctrl release on row 0 selects A's
+/// four clips (primary (0,0)) with the `source-select` note, no undo step, no dirt, the playhead, the marks and the
+/// timeline untouched; a Super (Cmd) release on row 1 selects B's two; row 2 (C) refuses `C is unused`, the set kept; a
+/// Shift+Ctrl release is still the load (the set kept, no undo step); a release under the last row is false; on a fresh
+/// face a plain release still inserts (one undo step). With two sources reeled `A` the second row refuses by the bin's
+/// text, the selection kept. Written, not run.
+#[test]
+fn striasourceselectbin_ctrl_release_selects_the_rows_source() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let up = |face: &mut Face, row: usize, mods: u8| {
+        let (x, y) = timeline_core::view::bin_point(row);
+        face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods, surface: 2 })
+    };
+    let (mut tl0, src) = synth_fixture();
+    tl0.add_source("C", 50);
+    tl0.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.seek(12);
+    assert!(up(&mut face, 0, bandy::MOD_CONTROL));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 4 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)], 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    assert!(up(&mut face, 1, bandy::MOD_SUPER));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select B: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]));
+    assert!(up(&mut face, 2, bandy::MOD_CONTROL));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-select: C is unused"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "the set kept");
+    up(&mut face, 0, bandy::MOD_SHIFT | bandy::MOD_CONTROL);
+    assert_eq!((face.note.take(), face.state.set.clone(), face.state.undo_depth()), (None, vec![(0, 1), (1, 1)], 0), "Shift wins: the load");
+    assert!(!up(&mut face, 3, bandy::MOD_CONTROL), "under the last row");
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    let (tl, src) = synth_fixture();
+    let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    assert!(up(&mut plain, 1, 0));
+    assert_eq!(plain.state.undo_depth(), 1, "a plain release still inserts");
+    let mut tl1 = Timeline::new(25);
+    let a0 = tl1.add_source("A", 30);
+    let a1 = tl1.add_source("A", 30);
+    tl1.add_track(Kind::Video);
+    tl1.tracks[0].clips = vec![Clip::new(a0, 0, 10, 0), Clip::new(a1, 0, 10, 10)];
+    let mut face = Face::new(EditorState::new(tl1.clone()), Sources::new(&tl1), (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.select(0, 0).unwrap();
+    assert!(up(&mut face, 1, bandy::MOD_CONTROL));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-select: bin row 2: reel 'A' does not name this source (the word takes the first source of a name)"));
+    assert_eq!((face.state.selection, face.state.undo_depth(), &face.state.timeline), (Some((0, 0)), 0, &tl1), "the selection kept");
+    println!("striasourceselectbin: Ctrl row A 4 clips, Cmd row B 2, C unused, Shift+Ctrl loads, plain inserts, second A refused");
+}
+// ---- STRIATITLESTYLEHOVER (LEDGER SR9910): a title clip's idle line names its style (named tail block) ----
+
+/// The synth fixture with a title "Hello" inserted at tick 0 on V1 (selected), labels on.
+fn striatitlestylehover_face() -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 144), PixelOrder::Rgba, true);
+    face.state.seek(0);
+    assert!(face.verb("title Hello"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    face
+}
+
+/// Rule: a selected title clip's idle line (and the witness's reel line) is `T1: title style: <size> <align> <RRGGBB>`,
+/// following a step once its note is cleared; a graded title reads its grade after the style.
+#[test]
+fn striatitlestylehover_selected_title_names_its_style() {
+    let mut face = striatitlestylehover_face();
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 10 centre FFFFFF"));
+    assert_eq!(face.message_text(), face.reel_line(), "no note: the idle line");
+    assert!(face.verb("title-size+"));
+    assert_eq!(face.message_text().as_deref(), Some("title style: 15 centre FFFFFF"), "the step's note first");
+    face.note = None;
+    assert_eq!(face.message_text().as_deref(), Some("T1: title style: 15 centre FFFFFF"), "then the idle line follows the style");
+    assert!(face.verb("bright+"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 15 centre FFFFFF bright 50 contrast 0 sat 0"));
+    println!("striatitlestylehover: selected title -> T1: title style: 10 centre FFFFFF; graded -> style then grade");
+}
+
+/// Rule: with a media clip selected, a title clip dwelt under the pointer for HOVER_DWELL ticks names its style; off it, the
+/// selected clip's line comes back.
+#[test]
+fn striatitlestylehover_hovered_title_names_its_style() {
+    use stria::nle_face::HOVER_DWELL;
+    let mut face = striatitlestylehover_face();
+    let (t, i) = face.state.selection.expect("the title selected");
+    let at = face.state.timeline.tracks[t].clips[i].at;
+    face.state.select(1, 0).unwrap();
+    let media = face.reel_line().expect("the media clip's line");
+    assert!(media.starts_with("A: "), "{media}");
+    let l = face.layout();
+    let row_y = l.tracks_y as f64 + 10.0;
+    assert!(matches!(l.hit(&face.state.timeline, l.x_of(at + 1) as f64 + 0.5, row_y), stria::nle_face::Hit::Clip(tt, ii, _) if (tt, ii) == (t, i)), "the pointer spot is the title clip");
+    face.on(&bandy::SMessage::BrowserMouseMove(l.x_of(at + 1) as f64 + 0.5, row_y, 0));
+    for _ in 0..HOVER_DWELL {
+        face.tick();
+    }
+    assert_eq!(face.hover_dwelt(), Some((t, i)));
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 10 centre FFFFFF"), "the dwelt title names its style");
+    face.on(&bandy::SMessage::BrowserMouseMove(l.x_of(at + 1) as f64 + 0.5, l.ruler_y as f64 + 1.0, 0));
+    assert_eq!(face.reel_line(), Some(media), "off the title: the selected clip's line");
+    println!("striatitlestylehover: dwelt hover over T1 -> T1: title style: 10 centre FFFFFF");
+}
+
+/// Rule (behaviour change): `info` on a selected title stands its style line where it refused `info: T1: no media summary`;
+/// no undo step, the document not dirtied.
+#[test]
+fn striatitlestylehover_info_names_title_style() {
+    let mut face = striatitlestylehover_face();
+    let (undo, dirty) = (face.state.undo_depth(), face.dirty());
+    assert!(face.verb("info"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.message_text().as_deref(), Some("info: T1: title style: 10 centre FFFFFF"));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (undo, dirty));
+    println!("striatitlestylehover: info on T1 -> info: T1: title style: 10 centre FFFFFF");
+}
+
+// ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button's `track-info button` reads no pointer (named tail block) ----
+
+/// With nothing selected and the pointer on an A1 clip, `track-info button` notes what the bare word notes with no pointer
+/// (V1, the highest video track); the bare word still hovers A1; a selection on A1 gives A1. A view word. Written, not run.
+#[test]
+fn striatrackinfohoverbtn_button_reads_no_pointer() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let n0 = striatrackinfo_note(&mut face).expect("a note with no pointer");
+    assert!(n0.starts_with("track-info: V1,"), "{n0}");
+    let (x, y) = face.layout().point(1, 5);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    assert!(face.verb(stria::nle_face::TRACK_INFO_BUTTON));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.note.as_deref(), Some(n0.as_str()), "the button reads no pointer");
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.selection), (0, false, None), "a view word");
+    let hover = striatrackinfo_note(&mut face).expect("a hover note");
+    assert!(hover.starts_with("track-info (hover): A1,"), "{hover}");
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb(stria::nle_face::TRACK_INFO_BUTTON));
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("track-info: A1,")), "{:?}", face.note);
+    println!("striatrackinfohoverbtn: the button notes {n0:?} with the pointer on A1; the bare word {hover:?}");
+}
+
+// ---- STRIAKEYSSTORELIVE (LEDGER SR9905): the key map re-taken while open (named tail block) ----
+
+/// A changed key map text replaces the overlay on an open face: `j stop` now stops, `p` is no longer the map's.
+#[test]
+fn striakeysstorelive_live_text_replaces_the_map() {
+    let mut f = striakeyboardmap_face("p play");
+    f.set_keymap("j stop");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.keymap(), &parse_keymap("j stop").unwrap());
+    assert!(striakeyboardmap_text(&mut f, " "));
+    assert!(f.playing);
+    assert!(striakeyboardmap_text(&mut f, "j"));
+    assert!(!f.playing, "j stops under the new map");
+    println!("striakeysstorelive: p play -> j stop while open");
+}
+
+/// A refused text keeps the overlay in force and names why by the same text the open uses.
+#[test]
+fn striakeysstorelive_refused_text_keeps_the_map_in_force() {
+    let mut f = striakeyboardmap_face("p play");
+    f.set_keymap("p spilt");
+    assert_eq!(f.last_error.take().as_deref(), Some("keys: line 1: unknown action \"spilt\""));
+    assert_eq!(f.keymap(), &parse_keymap("p play").unwrap(), "the map in force is kept");
+    f.set_keymap("? none");
+    assert_eq!(f.last_error.take().as_deref(), Some("keys: no key shows the help"));
+    assert_eq!(f.keymap(), &parse_keymap("p play").unwrap());
+    assert!(striakeyboardmap_text(&mut f, "p"));
+    assert!(f.playing, "p still plays");
+    println!("striakeysstorelive: refused texts keep p play");
+}
+
+/// Empty text is the empty map: the built-in table alone.
+#[test]
+fn striakeysstorelive_empty_text_is_the_builtin_table() {
+    let mut f = striakeyboardmap_face("p play");
+    f.set_keymap("");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(f.keymap().is_empty());
+    println!("striakeysstorelive: \"\" -> the built-in table");
+}
+
+/// Re-taking a map is view-only: no undo step, nothing dirtied.
+#[test]
+fn striakeysstorelive_view_only() {
+    let (tl, src) = synth_fixture();
+    let before = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (640, 480), PixelOrder::Rgba, false).with_keymap("p play");
+    f.set_keymap("j stop");
+    f.set_keymap("j spilt");
+    assert!(!f.dirty());
+    assert_eq!(f.state.timeline, before);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, before, "no undo step to take back");
+    println!("striakeysstorelive: view-only");
+}
+// ---- STRIAWORDSSYNTAX (LEDGER SR9937): words names each listed word's argument form (named tail block) ----
+
+/// A listed word with a usage row reads `<word> <args> (<key>)` (the row of the one usage lookup after its word); a word
+/// without one is unchanged; the eight-item cap holds; with labels on, `words export` is fitted to the message row (ends
+/// in an ellipsis, a head of the whole note); a view word: no undo step, not dirty.
+#[test]
+fn striawordssyntax_lists_the_argument_forms() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, head) in [
+        ("words ease", "words ease: ease [linear|in|out|inout]"),
+        ("words goto", "words goto: goto <timecode|frames>"),
+        ("words export", "words export: export [--all] [<dir>] ["),
+        ("words mark", "words mark: mark in|out|clear (m), "),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        let note = f.note.take().expect("a words note");
+        assert!(note.starts_with(head), "{w}: {note}");
+    }
+    assert!(f.verb("words shuttle"));
+    assert_eq!(f.note.take().as_deref(), Some("words shuttle: shuttle- (j), shuttle+ (l)"), "no row: unchanged");
+    assert!(f.verb("words mark"));
+    let note = f.note.take().expect("a words note");
+    assert_eq!(note.strip_prefix("words mark: ").unwrap().split("; ").next().unwrap().split(", ").count(), 8, "{note}");
+    assert!(f.verb("words export"));
+    let whole = f.note.take().expect("a words note");
+    let (tl2, src2) = synth_fixture();
+    let mut g = Face::new(EditorState::new(tl2), src2, (320, 160), PixelOrder::Rgba, true);
+    assert!(g.verb("words export"));
+    let fit = g.note.take().expect("a words note");
+    assert!(fit.ends_with('…') && fit.len() < whole.len() && whole.starts_with(fit.trim_end_matches('…')), "{fit}");
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty() && !g.dirty(), "a view word is not dirty");
+    assert_eq!((f.state.undo_depth(), g.state.undo_depth()), (0, 0), "words pushed no undo step");
+    println!("striawordssyntax: words export -> {fit}");
+}
+// ---- STRIAXFORMHOVERLEAVE (LEDGER SR9929): any Surface but the split preview's clears its hover pointer (named tail block) ----
+
+/// On a split face with a bin (preview Surface 0, tracks 1, bin 2) a move on the preview Surface onto a placed, selected
+/// clip's top-left handle lights it; a bin resize keeps it lit; a bin move repaints and unlights it (HANDLE again);
+/// nothing is edited. Written, not run.
+#[test]
+fn striaxformhoverleave_bin_surface_unlights_the_handle() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.select_at(0, 12).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("pip"));
+    let _ = face.paint_role(Role::Preview);
+    let l = face.layout_for(Role::Preview).with_message(false);
+    let (sw, sh) = face.still().map(|s| (s.width, s.height)).expect("a preview still");
+    let rest = timeline_core::view::XformDrag::rest(&face.state, l, sw, sh).expect("a placed clip selected at the playhead");
+    let (x0, y0, _, _) = rest.rect();
+    let o = (y0 as usize * l.w as usize + x0 as usize) * 4;
+    let (tl, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
+    assert!(face.on(&SMessage::BrowserMouseMove(x0 as f64, y0 as f64, 0)), "onto the top-left handle on the preview Surface: repaint");
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::SELECT, "the hovered handle");
+    let (bw, bh) = face.bin().expect("a bin Surface").canvas;
+    let _ = face.on(&SMessage::BrowserResize(bw, bh, 2));
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::SELECT, "a resize is not a pointer message");
+    assert!(face.on(&SMessage::BrowserMouseMove(5.0, 5.0, 2)), "the pointer on the bin Surface: repaint");
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::HANDLE, "unlit");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, depth, dirty), "hover edits nothing");
+    println!("striaxformhoverleave: a bin Surface move unlit the preview handle");
 }

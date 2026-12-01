@@ -240,7 +240,7 @@ fn drive_on(face: &mut Face, script: &str, surfaces: Option<(u32, u32)>, presses
     let mut errors = Vec::new(); let mut clip_empty = false; // STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail)
     for tok in script.split(',').filter(|t| !t.is_empty()) {
         let (tok, aux) = match tok.strip_prefix("aux:") { Some(rest) => (rest, true), None => (tok, false) };
-        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { striawitnesscliptext_token(face, tok, &mut clip_empty).or_else(|| tick_token(face, tok)).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| watch_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail); STRIAWITNESSWATCH (SR9255): `watch` runs one idle reel-watch pass now (file tail); STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail)
+        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { striawitnesscliptext_token(face, tok, &mut clip_empty).or_else(|| tick_token(face, tok)).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| striasourceselectbin_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| watch_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail); STRIAWITNESSWATCH (SR9255): `watch` runs one idle reel-watch pass now (file tail); STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail); STRIASOURCESELECTBIN (SR9903): `binselect:<row>` (file tail)
             Some(ms) => {
                 for mut m in ms {
                     if let (Some((editor, other)), Some(s)) = (surfaces, m.surface_mut()) {
@@ -654,7 +654,7 @@ fn transport() -> TetraNode {
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("fill-gaps", "Fill Gaps"), // STRIAFILLGAPSALL (SR9420): every gap on the selection's track filled, one undo step (THE `fill-gaps` verb)
         button("clip-info", "Clip ?"), // STRIACLIPINFO (SR9422): notes the primary selected clip (reel, track, place, length, source range)
-        button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
+        button(nle_face::TRACK_INFO_BUTTON, "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note; STRIATRACKINFOHOVERBTN (SR9950): the press reads no pointer (`track-info button`)
         button("marks-info", "Marks ?"), // STRIAMARKSINFO (SR9425): the export marks described on the note (THE `marks-info` verb)
         button("undo-info", "Undo ?"), // STRIAUNDOINFO (SR9434): the history note, both depths and where the save sits (THE `undo-info` verb)
         button("transition-info", "Transition ?"), // STRIATRANSITIONINFO (SR9439): the selected transition's note (THE `transition-info` word)
@@ -8723,5 +8723,86 @@ mod striawatchrelinkbutton_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut f, "relink-edit"), vec![nle_face::RELINK_EDIT_REFUSAL.to_string()]);
         assert_eq!(f.entry(), None);
+    }
+}
+
+// ---- STRIACLIPINFOHOVERLEAVE (LEDGER SR9909): `aux:move` clears the editor's pointer, so `clip-info` refuses (named tail block) ----
+#[cfg(test)]
+mod striaclipinfohoverleave_tests {
+    use super::*;
+
+    /// On the two-Surface tree (editor Surface 1, aux 0), `move:<x>:<y>` over B then `aux:move:5:5` leaves no pointer, so
+    /// `clip-info` with nothing selected refuses `clip-info: no clip selected`. Written, not run.
+    #[test]
+    fn striaclipinfohoverleave_aux_move_clears_the_pointer() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surface(1);
+        let l = f.layout();
+        let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut f, &format!("move:{x}:{y},aux:move:5:5,clip-info"), Some((1, 0)), &mut presses);
+        assert!(errors.iter().any(|e| e.contains("clip-info: no clip selected")), "{errors:?}");
+        assert!(f.pointer().is_none(), "the aux Surface's move cleared the editor's pointer");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}
+
+// ---- STRIASOURCESELECTBIN (LEDGER SR9903): the `binselect:<row>` token, a Ctrl release on a bin row (named tail block) ----
+
+/// `binselect:<row>`: a Ctrl release on that bin row (`binload`'s shape with `MOD_CONTROL`), stamped with the bin's
+/// Surface number into `Face::on`: the face selects every clip of the row's source through its `source-select` word.
+/// `None` for any other token, and with no bin (a bad token).
+fn striasourceselectbin_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
+    let row = tok.strip_prefix("binselect:")?.parse::<usize>().ok()?;
+    let b = face.bin()?;
+    let (x, y) = timeline_core::view::bin_point(row);
+    face.on(&SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_CONTROL, surface: b.n });
+    Some(Vec::new())
+}
+
+#[cfg(test)]
+mod striasourceselectbin_tests {
+    use super::*;
+
+    /// `binselect:0` on a split face with its bin selects A's four clips with the `source-select` note and no error;
+    /// `binselect:1` selects B's two; no undo step; without a bin the token is bad. Written, not run.
+    #[test]
+    fn striasourceselectbin_binselect_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+        assert!(drive(&mut face, "binselect:0").is_empty());
+        assert_eq!(face.note.take().as_deref(), Some("source-select A: 4 clips selected"));
+        assert_eq!(face.state.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
+        assert!(drive(&mut face, "binselect:1").is_empty());
+        assert_eq!((face.state.set.clone(), face.state.undo_depth()), (vec![(0, 1), (1, 1)], 0));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut plain, "binselect:0"), vec!["bad token binselect:0".to_string()]);
+    }
+}
+// ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button fires `track-info button`, which reads no pointer (named tail block) ----
+#[cfg(test)]
+mod striatrackinfohoverbtn_tests {
+    use super::*;
+
+    /// The `Track ?` button sits before `help` and fires `nle_face::TRACK_INFO_BUTTON`; with the pointer left on an A1 clip
+    /// and nothing selected, its action notes V1 (the highest video track), not the hovered row. Written, not run.
+    #[test]
+    fn striatrackinfohoverbtn_button_reads_no_pointer() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { label, .. } if label == "Track ?")).expect("a Track ? button");
+        assert!(at < help, "Track ? before help");
+        let TetraNode::Button { id, action, .. } = &row[at] else { panic!("not a button") };
+        assert_eq!(id, nle_face::TRACK_INFO_BUTTON);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = f.layout().point(1, 5);
+        let errors = drive(&mut f, &format!("move:{x}:{y}"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.on(action));
+        assert_eq!(f.last_error, None);
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("track-info: V1,")), "{:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
     }
 }

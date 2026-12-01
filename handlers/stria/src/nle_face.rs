@@ -249,6 +249,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
+        if let Some(r) = self.pointer_leave(msg) { return r; } // STRIACLIPINFOHOVERLEAVE (SR9909): another Surface's pointer message clears the face's pointer (file tail)
         if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); self.note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
         let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
@@ -568,7 +569,7 @@ impl Face {
         let (w, h) = self.canvas;
         Layout::of_role(self.pointer_role(), w, h, &self.state).anchor(self.view, self.state.playhead).with_headers(self.headers, &self.state).with_rows(self.pointer_role(), self.row_h()).with_row0(self.row0) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail)
     }
-    /// The last pointer position the surface reported.
+    /// The last pointer position the surface reported (cleared by another Surface's pointer message: `Face::pointer_leave`).
     pub fn pointer(&self) -> Option<(f64, f64)> {
         self.pointer
     }
@@ -4533,7 +4534,7 @@ impl Face {
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
         let s = self.pcache.summary(&self.sources, c.src); // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail)
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()); let name = format!("{}{}", reel_named(&c, name), label_tag(&c)); // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)`; STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
-        reel_words(name, s, grade_note(c.grade)) // STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity
+        reel_words(name, self.state.clip_title_style(c).map(timeline_core::editor::title_style_line).or(s), grade_note(c.grade)) // STRIATITLESTYLEHOVER (SR9910): a title clip's summary is its style line (timeline_core editor.rs tail); STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity
     }
     /// STRIASOURCEINFO (SR875): the `info` word: the selected clip's reel line as `info: <reel>: <summary>`, standing
     /// [`INFO_SECS`] (a new `info` restarts it). Refused on the message line: nothing selected `info: no such clip`
@@ -5322,10 +5323,7 @@ impl Face {
     /// STRIAKEYBOARDMAP (SR886): the face with a person's key map ([`parse_keymap`]); a refused map leaves the static table
     /// and its reason on the message row (`last_error`). Empty text is the empty map. View-only: no undo step, no dirty.
     pub fn with_keymap(mut self, text: &str) -> Face { // fold: SR886's with_keys renamed; with_keys is SR9161's keys file (KEYMAP-TWO-TABLES)
-        match parse_keymap(text) {
-            Ok(m) => self.keymap = m,
-            Err(e) => self.last_error = Some(e.to_string()),
-        }
+        self.set_keymap(text); // STRIAKEYSSTORELIVE (SR9905): THE match lives in `set_keymap` (file tail)
         self
     }
     /// STRIAKEYBOARDMAP (SR886): the face's key overlay.
@@ -5567,7 +5565,7 @@ impl Face {
                 set(self, BinSurface { buttons: true, ..b });
                 self.bin_press(x, y) // STRIABINTHREE (SR9025): a press grabs the thumb or arms a row's range (file tail)
             }
-            SMessage::BrowserButton { down: false, x, y, mods, .. } => if mods & bandy::MOD_SHIFT != 0 { self.bin_load(x, y) } else { self.bin_release(x, y) }, // STRIABINTHREE (SR9025): a drag's end, else the click (file tail); STRIASOURCEVIEWER (SR9045): Shift on the release loads the row's reel (file tail)
+            SMessage::BrowserButton { down: false, x, y, mods, .. } => if mods & bandy::MOD_SHIFT != 0 { self.bin_load(x, y) } else if mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 { self.bin_select(x, y) } else { self.bin_release(x, y) }, // STRIABINTHREE (SR9025): a drag's end, else the click (file tail); STRIASOURCEVIEWER (SR9045): Shift on the release loads the row's reel (file tail); STRIASOURCESELECTBIN (SR9903): Ctrl / Cmd on the release selects the row's source's clips (file tail)
             SMessage::BrowserClick(x, y, _) if !b.buttons => self.bin_click(x, y),
             SMessage::BrowserScroll(_, dy, _) => self.bin_scroll(dy), // STRIABINSCROLL (SR939): the wheel scrolls the rows (file tail)
             SMessage::BrowserMouseMove(x, y, _) => self.bin_move(x, y), _ => false, // STRIABINTHREE (SR9025): a move drives the press's drag (file tail)
@@ -10474,7 +10472,7 @@ impl Face {
             return;
         }
         if let Ok(s) = self.state.selected_title_style() {
-            self.note = Some(format!("title style: {}", s.words()));
+            self.note = Some(timeline_core::editor::title_style_line(s)); // STRIATITLESTYLEHOVER (SR9910): the one style line (timeline_core editor.rs tail)
         }
     }
 }
@@ -12032,22 +12030,22 @@ impl Face {
 // Surface's), and the placement drag already reads that Surface's own coordinates (`xform_drag_surface`). `Face::on`'s first
 // call is [`Face::xform_split_pointer`]: every pointer message of the preview Surface writes `xform_at` (a drag's moves and
 // release too, so the hover after a release stands where the pointer is); a bare move there (no placement drag live)
-// returns whether the lit corner changed; a button goes on to `xform_drag_on`. A pointer message of the tracks Surface
+// returns whether the lit corner changed; a button goes on to `xform_drag_on`. A pointer message of any other Surface (tracks, bin)
 // clears `xform_at`; when a corner was lit it runs `Face::on` once more (the cleared field makes this call fall through)
 // and asks the repaint that unlights it. `xform_hover` reads `xform_at` for `Role::Preview`: the corner is still the press
-// rule's (`view::XformDrag::hover`), the square still `view::paint_xform_hover`. Owed: NLE-XFORM-HOVER-LEAVE (bandy carries
-// no leave message: a pointer that leaves for no Surface keeps the last lit corner).
+// rule's (`view::XformDrag::hover`), the square still `view::paint_xform_hover`. NLE-XFORM-HOVER-LEAVE built by SR9929 (any
+// Surface but the preview clears it); owed NLE-XFORM-HOVER-LEAVE-BUS (no bandy leave message: a pointer that leaves for no Surface keeps the last lit corner).
 
 impl Face {
     /// STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (`Some(repaint)` for a bare move
-    /// there, or the tracks Surface's message that unlit a corner); `None` hands the message on.
+    /// there, or another Surface's message that unlit a corner); `None` hands the message on.
     fn xform_split_pointer(&mut self, msg: &SMessage) -> Option<bool> {
         let s = self.split?;
         if s.preview == s.tracks {
             return None;
         }
         let got = msg.surface()?;
-        if got == s.tracks {
+        if got != s.preview { // STRIAXFORMHOVERLEAVE (SR9929): any Surface but the preview (tracks, bin) clears the hover pointer (file tail)
             if self.xform_at.is_none() || matches!(msg, SMessage::BrowserResize(..)) {
                 return None;
             }
@@ -17702,7 +17700,7 @@ mod striascrollfollowhit_tests {
 }
 
 // ---- STRIATRACKINFO (LEDGER SR9423): the track-info view word's track note (named tail block) ----
-// `track-info` describes the primary selection's track (nothing selected: the row under the pointer, else the highest video track) on
+// `track-info` describes the primary selection's track (nothing selected: the row under the pointer, else the highest video track; the Track ? button's `track-info button`: no hover) on
 // the face note (SR9394's slot): `track-info: <label>, <n> clip(s), <first start> .. <last end>[, <k> transition(s)]`, or
 // `track-info: <label>, empty` for a track without clips; no track refuses `track-info: no such track` in `last_error`.
 // A view word: read-only calls only, no undo step, the timeline, playhead, selection and marks untouched. Owed
@@ -17711,10 +17709,12 @@ mod striascrollfollowhit_tests {
 impl Face {
     /// STRIATRACKINFO: the `track-info` word, its track (the selection's, the hovered row's, the highest video) on the note; `None` for any other word.
     fn track_info_word(&mut self, v: &str) -> Option<bool> {
+        let button = v == TRACK_INFO_BUTTON; // STRIATRACKINFOHOVERBTN (SR9950): the Track ? button's form reads no pointer (file tail)
+        let v = if button { "track-info" } else { v };
         if v != "track-info" {
             return None;
         }
-        let hover = if self.state.selection.is_none() { self.track_info_hover_row() } else { None }; // STRIATRACKINFOHOVER (SR9467): the row under the pointer (file tail)
+        let hover = if self.state.selection.is_none() && !button { self.track_info_hover_row() } else { None }; // STRIATRACKINFOHOVER (SR9467): the row under the pointer (file tail)
         let tl = &self.state.timeline;
         let t = match self.state.selection {
             Some((t, _)) => Some(t),
@@ -18123,7 +18123,7 @@ impl Face {
 // With nothing selected, `clip-info` names the clip under THE pointer (`Face::hovered_clip`: THE `Layout::hit` through
 // `Face::layout` at the last reported position, nothing during a live drag) under the head `clip-info (hover)`, through the
 // parent's one note fn `clip_info_note`; no clip under it: the parent's refusal stands. No dwell (an explicit word). Owed
-// NLE-CLIP-INFO-HOVER-LEAVE (the face gets no pointer-leave message: the last position off the tracks still names a clip).
+// NLE-CLIP-INFO-HOVER-LEAVE built by SR9909 (`Face::pointer_leave`); owed NLE-CLIP-INFO-HOVER-LEAVE-BUS (a window leave has no bandy message).
 
 impl Face {
     /// STRIACLIPINFOHOVER: the hovered clip's `clip-info (hover)` note; `None` with no pointer, a live drag, or no clip under it.
@@ -18140,10 +18140,10 @@ impl Face {
 // `key_label`: " " reads `Space`, an AppKit private-use key is not shown): a success is the face `note` (`key-for
 // marker-clips: Ctrl+Alt+Shift+I`, keys joined ", "; `key-for export: no key` for a word or action with no key), a
 // refusal `last_error` (`key-for: name a word (key-for <word>)`, `key-for: '<arg>' is not a word`).
-// Owed: NLE-KEY-FOR-KERNEL (the kernel Player names EDIT_KEYS for a word), NLE-KEY-FOR-HELP (a help phrase / search).
+// Owed: NLE-KEY-FOR-KERNEL (the kernel Player names EDIT_KEYS for a word), NLE-KEY-FOR-HELP BUILT by SR9889 (STRIAKEYFORHELP tail block).
 
-/// The face's key table as `key-for` reads it. The fold swaps this for the face's configured key table (a sibling arc
-/// makes the keys configurable); until then it is [`KEYS`].
+/// The built-in key table [`KEYS`]: the delegates [`keys_for`] / [`action_of`], `key_actions` and key-for's is-a-word test
+/// read it; `key-for`, `key-of` and `words` read the face's own ([`Face::keys`], STRIAKEYFORHELP SR9889).
 fn key_table() -> &'static [(&'static str, &'static str)] {
     KEYS
 }
@@ -18151,7 +18151,7 @@ fn key_table() -> &'static [(&'static str, &'static str)] {
 /// The keys bound to the action `act`, in table order, each as the help shows it ([`key_label`]; an unshown key is left
 /// out). Empty when no key names the action.
 pub fn keys_for(act: &str) -> Vec<&'static str> {
-    key_table().iter().filter(|(_, a)| *a == act).filter_map(|&(k, _)| key_label(k)).collect()
+    keys_for_in(key_table(), act) // STRIAKEYFORHELP (SR9889): the one filter, over the built-in table
 }
 
 impl Face {
@@ -18162,7 +18162,7 @@ impl Face {
             return None;
         }
         let arg = w.collect::<Vec<_>>().join(" ");
-        let keys = keys_for(&arg);
+        let keys = keys_for_in(self.keys(), &arg); // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
         if arg.is_empty() {
             self.last_error = Some(String::from("key-for: name a word (key-for <word>)"));
         } else if !keys.is_empty() {
@@ -18560,8 +18560,8 @@ fn around_no_tc(v: &str) -> String {
 // ---- STRIATRACKINFOHOVER (LEDGER SR9467): the track row under the pointer (named tail block) ----
 // With nothing selected `track-info` describes the row under the pointer, head `track-info (hover)`: THE layout hit
 // (`Layout::hit` through `Face::layout` at `Face::pointer`, the call `hovered_clip` makes) on a clip or an empty spot of a
-// track. The ruler, off the band, no pointer or a live drag: no row, the parent's fallback. A selection wins. Owed
-// NLE-TRACK-INFO-HOVER-BUTTON (a button press leaves the pointer at its last spot over the canvas).
+// track. The ruler, off the band, no pointer or a live drag: no row, the parent's fallback. A selection wins.
+// NLE-TRACK-INFO-HOVER-BUTTON built by SR9950 (`TRACK_INFO_BUTTON`: the Track ? button's form reads no pointer).
 
 impl Face {
     /// STRIATRACKINFOHOVER: the track row under the pointer (a clip or an empty spot); `None` while a drag is live, with no
@@ -18695,7 +18695,7 @@ mod striaviewinfomore_tests {
 // ---- STRIAWORDS (LEDGER SR9471): the words word lists the VERBS words a text names (named tail block) ----
 // `words <text>` (the Words ? button sends the bare word) is a view word: it touches no state, so no undo step and the
 // document is not dirty. It walks the ONE word list ([`VERBS`], in its order) for the words containing the text (ASCII
-// case-insensitive) and names each word's first key through the parent's ONE lookup [`keys_for`]: a success is the face
+// case-insensitive) and names each word's first key through the parent's ONE lookup [`keys_for_in`] over [`Face::keys`]: a success is the face
 // `note` (`words zoom: zoom- (-), zoom+ (+)`, at most [`WORDS_SHOWN`] then `; <n> words`; a bare `words` notes the
 // count), a refusal `last_error` (`words: nothing matches '<text>'`).
 // Owed: NLE-WORDS-KERNEL (the kernel Player's words), NLE-WORDS-ARGS (KEYS-only actions and argument words).
@@ -18724,13 +18724,13 @@ impl Face {
         let shown: Vec<String> = hits
             .iter()
             .take(WORDS_SHOWN)
-            .map(|x| match keys_for(x).first() {
+            .map(|x| match keys_for_in(self.keys(), x).first() { // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
                 Some(k) => format!("{x} ({k})"),
                 None => x.to_string(),
             })
             .collect();
         let more = if hits.len() > WORDS_SHOWN { format!("; {} {}", hits.len(), words_noun(&hits)) } else { String::new() };
-        self.note = Some(format!("words {text}: {}{more}", shown.join(", ")));
+        self.note = Some(self.words_fit(format!("words {text}: {}{more}", shown.iter().zip(&hits).map(|(s, x)| format!("{x}{}{}", words_syntax(x), &s[x.len()..])).collect::<Vec<String>>().join(", ")))); // STRIAWORDSSYNTAX (SR9937): each listed word's argument form before its key, the note fitted to the row (file tail)
         Some(true)
     }
 }
@@ -19149,7 +19149,7 @@ impl Face {
 // `words <text>` walks the KEYS actions that are not VERBS words after the words (one walk, one filter, one lookup
 // [`keys_for`], one cap [`WORDS_SHOWN`]): each reads `<action> (<first key>)`. The actions come from the parent's ONE
 // table accessor [`key_table`], deduped, in table order. The count suffix says `words and actions` when an action is
-// among the hits; the bare note counts both kinds. Owed: NLE-WORDS-SYNTAX (the argument forms of words).
+// among the hits; the bare note counts both kinds. NLE-WORDS-SYNTAX BUILT by SR9937 (STRIAWORDSSYNTAX tail block).
 
 /// The distinct [`key_table`] actions that are not [`VERBS`] words, in table order.
 fn key_actions() -> Vec<&'static str> {
@@ -19658,7 +19658,7 @@ impl Face {
 // ---- STRIAKEYOF (LEDGER SR9502): the key-of word names the action a key fires (named tail block) ----
 // `key-of <key name>` (the Key Of ? button sends the bare word) is a view word: it touches no state, so no undo step
 // and the document is not dirty. The name is matched whole, ASCII case-sensitive, against the parent's ONE key table
-// [`key_table`] as the key road matches it, or against a key's shown name through the ONE [`key_label`] (`Space` finds
+// [`Face::keys`] (SR9889) as the key road matches it, or against a key's shown name through the ONE [`key_label`] (`Space` finds
 // the space key). A success is the face `note` (`key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip
 // start)`, the phrase through the ONE [`help_phrase`] and left out when it is the action itself; `key-of F5: no
 // action`), the bare word a refusal `last_error` (`key-of: name a key (key-of <key name>)`).
@@ -19667,7 +19667,7 @@ impl Face {
 /// The action the key named `name` fires: the first [`key_table`] entry whose name is `name`, or whose shown name
 /// ([`key_label`]) is `name`. `None` when no key of that name fires anything.
 pub fn action_of(name: &str) -> Option<&'static str> {
-    key_table().iter().find(|&&(k, _)| k == name || key_label(k) == Some(name)).map(|&(_, a)| a)
+    action_of_in(key_table(), name) // STRIAKEYFORHELP (SR9889): the one find, over the built-in table
 }
 
 impl Face {
@@ -19680,7 +19680,7 @@ impl Face {
         let name = w.collect::<Vec<_>>().join(" ");
         if name.is_empty() {
             self.last_error = Some(String::from("key-of: name a key (key-of <key name>)"));
-        } else if let Some(act) = action_of(&name) {
+        } else if let Some(act) = action_of_in(self.keys(), &name) { // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
             let phrase = help_phrase(act);
             let tail = if phrase != act { format!(" ({phrase})") } else { String::new() };
             self.note = Some(format!("key-of {name}: {act}{tail}"));
@@ -20549,3 +20549,146 @@ mod striawatchrelinkbutton_tests {
         assert_eq!(f.state.undo_depth(), depth);
     }
 }
+
+// ---- STRIACLIPINFOHOVERLEAVE (LEDGER SR9909): another Surface's pointer message clears the face's pointer (named tail block) ----
+// NLE-CLIP-INFO-HOVER-LEAVE: `Face.pointer` is the last position the face's own Surface reported, and `takes` drops every
+// other Surface's pointer message, so a pointer gone to the preview, bin or aux Surface left `hovered_clip` (and the
+// `clip-info (hover)` road, the reel hover line, `track-info`'s hover, the band cursor, the wheel anchor) on a stale spot.
+// `Face::on`'s first call is [`Face::pointer_leave`]: a pointer message (not a resize) stamped with another Surface clears
+// `pointer`, unless a drag or a source scrub is live (those write `pointer` from the preview Surface themselves). When a
+// dwelt reel hover line goes out it runs `self.on(msg)` once more and asks the repaint. That recursion ends after one step:
+// the cleared field makes the second call's `pointer_leave` return `None`, so the message goes on down the usual road.
+// Owed: NLE-CLIP-INFO-HOVER-LEAVE-BUS (bandy carries no window-leave message: a pointer that leaves for no Surface keeps
+// its last position until bandy sends one).
+
+impl Face {
+    /// STRIACLIPINFOHOVERLEAVE: another Surface's pointer message clears the face's pointer (`Some(true)` when a dwelt
+    /// hover line went out; the message was handed on once); `None` hands the message on unchanged.
+    fn pointer_leave(&mut self, msg: &SMessage) -> Option<bool> {
+        let (want, got) = (self.surface?, msg.surface()?);
+        if got == want || self.pointer.is_none() || self.drag.is_some() || self.src_scrub.is_some() || matches!(msg, SMessage::BrowserResize(..)) {
+            return None;
+        }
+        let was = self.hovered_clip();
+        self.pointer = None;
+        if !(self.hover_moved(was) && self.labels.is_some()) {
+            return None;
+        }
+        let _ = self.on(msg);
+        Some(true)
+    }
+}
+// ---- STRIAKEYFORHELP (LEDGER SR9889): key-for, key-of and words read the help's key table (named tail block) ----
+// NLE-KEY-FOR-HELP. The help paints [`Face::keys`] (SR9161: the built-in [`KEYS`] or a keys file's), while `key-for`,
+// `key-of` and `words` read the built-in table, so with a keys file loaded they named chords the help did not show. The
+// one filter and the one find now take a table: `key-for`, `key-of` and `words` pass the face's own, [`keys_for`] and
+// [`action_of`] stay one-line delegates over the built-in table. timeline_core's HELP gains `key-for`'s phrase, so a
+// keys-file chord bound to it reads a phrase in the help. View words still: no undo step, not dirty.
+
+/// The keys bound to the action `act` in the key table `keys`, in table order, each as the help shows it ([`key_label`];
+/// an unshown key is left out). Empty when no key names the action.
+pub fn keys_for_in<'a, S: AsRef<str>>(keys: &'a [(S, &'static str)], act: &str) -> Vec<&'a str> {
+    keys.iter().filter(|(_, a)| *a == act).filter_map(|(k, _)| key_label(k.as_ref())).collect()
+}
+
+/// The action the key named `name` fires in the key table `keys`: the first entry whose name is `name`, or whose shown
+/// name ([`key_label`]) is `name`. `None` when no key of that name fires anything.
+pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Option<&'static str> {
+    keys.iter().find(|(k, _)| k.as_ref() == name || key_label(k.as_ref()) == Some(name)).map(|(_, a)| *a)
+}
+
+// ---- STRIASOURCESELECTBIN (LEDGER SR9903): a Ctrl / Cmd release on a bin row selects every clip of its source (named tail block) ----
+// NLE-SOURCE-SELECT-BIN (SR9510's owed "a click on a bin entry"). A plain release on a bin row inserts its reel (SR885 /
+// SR9025) and a Shift release loads it (SR9045), so the select act rides Control or Super (Mac Cmd) on the release, the
+// pair `Drag::begin_with` reads; Shift wins (Shift+Ctrl stays the load). The row (`view::bin_hit_from`, the stored
+// source order: SR9214's shown order is not threaded there) sends `source-select <reel>` through `Face::verb`, so SR9510's
+// `source_select_word` does the lookup, the select-set road, the note and the refusals. That word takes the first source
+// of a name, so a row its reel cannot name (a later duplicate, an empty or edge-spaced reel) is refused by
+// `bin_select_refusal` before the word, the selection kept. A view act: no undo step, not dirty. A live range drag is
+// dropped, not laid.
+impl Face {
+    /// A Ctrl / Cmd release on the bin at `(x, y)`: every clip of that row's source selected through the `source-select`
+    /// word; false under the last row.
+    fn bin_select(&mut self, x: f64, y: f64) -> bool {
+        let Some(s) = self.split else { return false };
+        let Some(b) = s.bin else { return false };
+        self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
+        let tl = &self.state.timeline;
+        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
+        let Some(src) = tl.sources.get(i) else { return false };
+        let reel = src.reel.clone();
+        if reel.is_empty() || reel.trim() != reel || tl.source_by_reel(&reel).map(|s| s.id) != Some(src.id) {
+            self.last_error = Some(bin_select_refusal(i + 1, &reel));
+            return true;
+        }
+        self.verb(&format!("source-select {reel}"))
+    }
+}
+
+/// STRIASOURCESELECTBIN (SR9903): THE refusal for bin row `n` (from 1) whose reel the `source-select` word cannot name.
+fn bin_select_refusal(n: usize, reel: &str) -> String {
+    format!("source-select: bin row {n}: reel '{reel}' does not name this source (the word takes the first source of a name)")
+}
+// ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button's word reads no pointer (named tail block) ----
+// NLE-TRACK-INFO-HOVER-BUTTON: a button press is `SMessage::Input` with no Surface (bandy's `SMessage::surface` is `None`),
+// and the transport row is a Button, not a Surface, so nothing clears or updates `Face.pointer` when it fires: the bare
+// `track-info` would describe the row the pointer last crossed on its way to the button. The face cannot tell a press from
+// the typed word (both send the same text), so the `Track ?` button fires its own form, [`TRACK_INFO_BUTTON`]:
+// `track_info_word` reads it as `track-info` with no hover (the selection's track, else the highest video track; the note
+// head `track-info`). The bare word (typed, `--do track-info`) keeps SR9467's hover.
+
+/// STRIATRACKINFOHOVERBTN: the `Track ?` button's word, `track-info` that never reads the pointer.
+pub const TRACK_INFO_BUTTON: &str = "track-info button";
+// ---- STRIAKEYSSTORELIVE (LEDGER SR9905): the key map re-taken while open (named tail block) ----
+// NLE-KEYS-STORE-LIVE: a changed key map text (Principia's `stria.keys`, SR917) takes effect on an open face through
+// [`Face::set_keymap`], THE one road SR886's [`parse_keymap`] match lives on ([`Face::with_keymap`] is its delegate at the
+// open). A refused text keeps the overlay in force, whatever it is, and names why on `last_error` by the same
+// [`KeymapError`] text; "" is the empty map (the built-in table). View-only: no undo step, nothing dirtied, no paint change.
+// The face reads no store. Owed NLE-KEYS-STORE-WATCH, the lane (stria-view hears no Principia broadcast today): on
+// `SMessage::Principia(PrincipiaCommand::PrefChanged { ns, key, value, .. }) if ns == nle_face::KEYS_NS && key ==
+// nle_face::KEYS_KEY` -> `face.set_keymap(&nle_face::keys_text(c.keymap.as_deref(), || value.and_then(Str text)))`
+// (`value: None` = unset -> "" the built-in table; the flag still wins).
+impl Face {
+    /// STRIAKEYSSTORELIVE (SR9905): the face's key overlay re-taken from `text` ([`parse_keymap`]); a refusal is
+    /// `last_error` and the overlay in force is kept.
+    pub fn set_keymap(&mut self, text: &str) {
+        match parse_keymap(text) {
+            Ok(m) => self.keymap = m,
+            Err(e) => self.last_error = Some(e.to_string()),
+        }
+    }
+}
+// ---- STRIAWORDSSYNTAX (LEDGER SR9937): words names each listed word's argument form (named tail block) ----
+// NLE-WORDS-SYNTAX. `words <text>` lists each word with a usage row as `<word> <args> (<key>)`: the args are the row of
+// the ONE word -> usage lookup [`entry_usage`] (the entry hint and the usage refusals read it) after its leading word, so
+// `goto <timecode|frames>`, `mark in|out|clear (m)` (`mark`'s row lists no name form); a word without a row is
+// byte-identical. The finished note is fitted to the message row through the entry hint's ONE [`elide_hint`] (the row's
+// text width; labels off: whole), so `words export` ends in an ellipsis on a narrow glass. A view word still: no undo
+// step, not dirty. Owed: NLE-WORDS-KERNEL.
+
+/// ` <args>` of `word`'s [`entry_usage`] row (the row after its leading word; a row that does not begin with the word
+/// whole); empty when the word has no row (a KEYS action such as `mark in` is looked up whole, so it has none).
+fn words_syntax(word: &str) -> String {
+    let Some(row) = entry_usage(word) else { return String::new() };
+    match row.strip_prefix(word) {
+        Some(rest) if rest.starts_with(' ') => format!(" {}", rest.trim_start()),
+        _ => format!(" {row}"),
+    }
+}
+
+impl Face {
+    /// The `words` note `s` fitted to the message row's text width through [`elide_hint`] (from `tc_split + 4` to the
+    /// row's right edge, as `paint_message` places it); `s` whole with labels off.
+    fn words_fit(&self, s: String) -> String {
+        let Some(style) = self.labels.as_ref() else { return s };
+        let l = self.layout();
+        elide_hint(style, &s, l.w as f32 - (self.tc_split(l) + 4) as f32)
+    }
+}
+// ---- STRIAXFORMHOVERLEAVE (LEDGER SR9929): any Surface but the split preview's clears its hover pointer (named tail block) ----
+// NLE-XFORM-HOVER-LEAVE: SR9126's clear-and-unlight branch in [`Face::xform_split_pointer`] ran only for the tracks Surface,
+// so a bin Surface pointer message (or any other numbered Surface's) left `xform_at`, the lit handle and the preview grab
+// cursor stale. Its test is now "any Surface but the preview" (resize still kept out, the one re-entry still ends after one
+// step because the second call sees `xform_at == None`). The later `if got != s.preview { return None; }` is now
+// unreachable; it is left untouched so the edit stays one line. Owed: NLE-XFORM-HOVER-LEAVE-BUS (bandy carries no leave
+// message), the same bus need as SR9909's NLE-CLIP-INFO-HOVER-LEAVE-BUS.
