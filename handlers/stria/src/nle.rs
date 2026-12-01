@@ -2907,7 +2907,7 @@ impl Sources {
 // `export-preset save` stores its directory made absolute and, when the face has a document, relative to the document's
 // folder when under it ([`preset_store_dir`]); `export-preset run` reads a relative one back against that folder
 // ([`preset_doc_resolve`]), so a project folder can move and its presets still export beside it. ONE path rule: these
-// fns have the SAME behaviour as STRIASEQRELINK's `seq_doc_dir` / `seq_doc_rel_path` / `seq_doc_resolve` (branch
+// fns have the SAME behaviour (but the folder itself, stored `.`, which a sequence pattern never is: STRIAEXPORTPRESETDIRSELF SR9882) as STRIASEQRELINK's `seq_doc_dir` / `seq_doc_rel_path` / `seq_doc_resolve` (branch
 // exec-rmbp-striaseqrelink); the fold keeps one.
 
 /// STRIAEXPORTPRESETDIR: the absolute folder of the document `doc` (its parent joined onto the current directory when
@@ -2920,11 +2920,12 @@ fn preset_doc_dir(doc: &std::path::Path) -> String {
 }
 
 /// STRIAEXPORTPRESETDIR: directory `p` as the document `doc` writes it: the remainder when `p` lies under the document's
-/// folder, else `p` unchanged (a relative `p` is the document's text already).
+/// folder, the folder itself `.` (STRIAEXPORTPRESETDIRSELF SR9882), else `p` unchanged (a relative `p` is the document's text already).
 pub fn preset_doc_rel_path(p: &str, doc: &std::path::Path) -> String {
     let dir = format!("{}/", preset_doc_dir(doc));
     match p.strip_prefix(dir.as_str()) {
         Some(rest) if !rest.is_empty() => String::from(rest),
+        _ if p.trim_end_matches('/') == dir.trim_end_matches('/') => String::from("."), // STRIAEXPORTPRESETDIRSELF (SR9882): the document's own folder is `.`, so a moved project runs into its new folder
         _ => String::from(p),
     }
 }
@@ -2941,9 +2942,10 @@ pub fn preset_store_dir(dir: &std::path::Path, doc: Option<&std::path::Path>) ->
 }
 
 /// STRIAEXPORTPRESETDIR: a preset's stored directory `p` as the run takes it: a relative one joined onto the document
-/// `doc`'s folder; an absolute one, or any with no document, as stored.
+/// `doc`'s folder (`.` is the folder itself, STRIAEXPORTPRESETDIRSELF SR9882); an absolute one, or any with no document, as stored.
 pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
+        Some(doc) if p == "." => Some(preset_doc_dir(doc)).filter(|d| !d.is_empty()).unwrap_or_else(|| String::from("/")), // STRIAEXPORTPRESETDIRSELF (SR9882): `.` reads back as the document's folder (`/` for a document at the root)
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
     }
