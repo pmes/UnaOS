@@ -19789,6 +19789,115 @@ hello!</pre>
         assert_eq!(sesi(&mut e, "0"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "the SVG style paints and getComputedStyle agrees");
         assert_eq!(sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#x{color:red}'; document.head.appendChild(s)").0, SESI_RED, "a re-collect keeps the SVG style");
     }
+
+    // ---- AETHERDOCUMENTSTYLESHEETS (LEDGER SR1243): a style element's own CSSStyleSheet, its CSSOM edits in paint, document.styleSheets (named tail block) ----
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): an empty style element appended, as CSS-in-JS in production mode appends it.
+    const DSS_EMPTY: &str = "window.s = document.createElement('style'); document.head.appendChild(s)";
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): the probe: `s.sheet.insertRule` on an appended empty style paints, getComputedStyle
+    /// agrees, and the element's text is untouched (armed: `s.sheet` was undefined, a TypeError).
+    #[test]
+    fn document_stylesheets_insert_rule_paints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let (p, cs) = sesi(&mut e, &format!("{DSS_EMPTY}; s.sheet.insertRule('#t{{background-color:rgb(255, 0, 0)}}')"));
+        assert_eq!(p, SESI_RED, "the inserted rule paints");
+        assert_eq!(cs, "rgb(255, 0, 0)", "getComputedStyle agrees with the pixels");
+        assert_eq!(js_page_eval(&mut e, "String(s.sheet instanceof CSSStyleSheet) + '|' + s.textContent.length + '|' + s.sheet.cssRules.length"), "true|0|1");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): 2,000 insertRule calls then getComputedStyle in the SAME task read the last rule;
+    /// each call sent exactly ONE serialised rule (the publish is incremental, not the whole sheet again); the next frames
+    /// re-collect ONCE.
+    #[test]
+    fn document_stylesheets_two_thousand_inserts_incremental() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let rules = crate::js::cssom::style_om_rules();
+        let base = crate::js::cssom::style_recollects();
+        let cs = js_page_eval(
+            &mut e,
+            &format!("{DSS_EMPTY}; for (var i = 0; i < 1999; i++) {{ s.sheet.insertRule('.c' + i + '{{color:red}}', s.sheet.cssRules.length); }} s.sheet.insertRule('#t{{background-color:rgb(0, 0, 255)}}', s.sheet.cssRules.length); getComputedStyle(document.getElementById('t')).backgroundColor"),
+        );
+        assert_eq!(cs, "rgb(0, 0, 255)", "getComputedStyle in the same task reads the last rule");
+        assert_eq!(crate::js::cssom::style_om_rules() - rules, 2000, "one rule serialised per insertRule");
+        assert_eq!(sesi(&mut e, "0").0, SESI_BLUE, "the 2,000-rule sheet paints");
+        assert_eq!(crate::js::cssom::style_recollects() - base, 1, "one re-collect for the whole task");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): deleteRule unpaints.
+    #[test]
+    fn document_stylesheets_delete_rule_unpaints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, &format!("{DSS_EMPTY}; s.sheet.insertRule('#t{{background-color:rgb(255, 0, 0)}}')")).0, SESI_RED);
+        let (p, cs) = sesi(&mut e, "s.sheet.deleteRule(0)");
+        assert_eq!(p, SESI_WHITE, "the deleted rule no longer paints");
+        assert_ne!(cs, "rgb(255, 0, 0)");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): a declaration edit, a selectorText edit and a nested grouping rule's insertRule on a
+    /// parsed sheet repaint (each re-serialises its one top-level rule).
+    #[test]
+    fn document_stylesheets_rule_edits_repaint() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let setup = "window.s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)} @media all {#zz{color:red}}'; document.head.appendChild(s)";
+        assert_eq!(sesi(&mut e, setup).0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s.sheet.cssRules[0].style.setProperty('background-color', 'rgb(0, 0, 255)')"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "style edit");
+        assert_eq!(sesi(&mut e, "s.sheet.cssRules[0].selectorText = '#nope'").0, SESI_WHITE, "selectorText edit");
+        assert_eq!(sesi(&mut e, "s.sheet.cssRules[1].insertRule('#t{background-color:rgb(255, 0, 0)}', 0)"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "nested insertRule");
+        assert_eq!(js_page_eval(&mut e, "String(s.textContent.indexOf('#nope'))"), "-1", "the element's text is untouched");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): `sheet.disabled` and `style.disabled` drop and restore the sheet, CSSOM edits kept.
+    #[test]
+    fn document_stylesheets_disabled_toggles() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, &format!("{DSS_EMPTY}; s.sheet.insertRule('#t{{background-color:rgb(255, 0, 0)}}')")).0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s.sheet.disabled = true").0, SESI_WHITE, "sheet.disabled drops it");
+        assert_eq!(js_page_eval(&mut e, "String(s.disabled) + '|' + s.hasAttribute('disabled')"), "true|false");
+        assert_eq!(sesi(&mut e, "s.disabled = false").0, SESI_RED, "style.disabled = false restores it with its edits");
+        let plain = "window.p = document.createElement('style'); p.textContent = '#t{background-color:rgb(0, 0, 255)}'; document.head.appendChild(p)";
+        assert_eq!(sesi(&mut e, plain).0, SESI_BLUE);
+        assert_eq!(sesi(&mut e, "p.disabled = true").0, SESI_RED, "an unmutated sheet disabled drops too");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): the stale guard: rewriting the text after CSSOM edits recreates the sheet (a new
+    /// object, the edits gone, the new text paints); an old sheet's later edit never paints.
+    #[test]
+    fn document_stylesheets_text_replaces_sheet() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, &format!("{DSS_EMPTY}; window.old = s.sheet; old.insertRule('#t{{background-color:rgb(255, 0, 0)}}')")).0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s.textContent = '#t{background-color:rgb(0, 0, 255)}'"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "the new text paints");
+        assert_eq!(js_page_eval(&mut e, "String(s.sheet !== old) + '|' + s.sheet.cssRules.length + '|' + s.sheet.cssRules[0].selectorText + '|' + old.ownerNode"), "true|1|#t|null");
+        assert_eq!(sesi(&mut e, "old.insertRule('#t{background-color:rgb(255, 0, 0)}', 0)").0, SESI_BLUE, "the old sheet's edit never paints");
+        assert_eq!(sesi(&mut e, "s.media = 'print'").0, SESI_WHITE, "a media change applies");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): document.styleSheets is a live StyleSheetList in tree order; ownerNode, href, media,
+    /// identity.
+    #[test]
+    fn document_stylesheets_list_order_owner() {
+        let mut e = live_loop_engine("<style id=\"a\" media=\"screen\">#q{}</style>", SESI_BODY, "");
+        let got = js_page_eval(
+            &mut e,
+            "var l = document.styleSheets; var n0 = l.length; var b = document.createElement('style'); b.id = 'b'; document.body.appendChild(b); var c = document.createElement('style'); c.id = 'c'; document.head.insertBefore(c, document.getElementById('a')); \
+             var ids = []; for (var x of l) { ids.push(x.ownerNode.id); } \
+             [l instanceof StyleSheetList, l === document.styleSheets, n0, l.length, ids.join(','), l[0] === c.sheet, l.item(2) === b.sheet, l.item(9), l[1].href, l[1].media.mediaText, c.sheet === c.sheet, String(l)].join('|')",
+        );
+        assert_eq!(got, "true|true|1|3|c,a,b|true|true|||screen|true|[object StyleSheetList]");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): a disconnected or non-CSS style has no sheet and is not listed.
+    #[test]
+    fn document_stylesheets_disconnected_null() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let got = js_page_eval(
+            &mut e,
+            "var d = document.createElement('style'); var r1 = d.sheet; document.head.appendChild(d); var r2 = d.sheet !== null; d.remove(); var r3 = d.sheet; \
+             var t = document.createElement('style'); t.setAttribute('type', 'text/plain'); document.head.appendChild(t); \
+             [r1, r2, r3, t.sheet, document.styleSheets.length].join('|')",
+        );
+        assert_eq!(got, "|true|||0");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
