@@ -15146,8 +15146,9 @@ impl Face {
 pub const IN_USAGE: &str = "in [<timecode|frames>]";
 /// STRIAENTRYUSAGE (SR9210): `out`'s usage (bare `out` marks at the playhead, again clears).
 pub const OUT_USAGE: &str = "out [<timecode|frames>]";
-/// STRIAENTRYUSAGE (SR9210): the end of a hint that does not fit the row.
-const ENTRY_ELLIPSIS: char = '…';
+/// STRIAENTRYUSAGE (SR9210): the end of a hint that does not fit the row. NLE-CLIP-NAME-ELIDE-FOLD (SR10169): the core's
+/// one char, [`view::ELLIPSIS`].
+const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
 
 /// STRIAENTRYUSAGE (SR9210): `; usage: <row>` for a word with an [`ENTRY_USAGE`] row, else empty.
 fn usage_tail(word: &str) -> String {
@@ -15155,19 +15156,10 @@ fn usage_tail(word: &str) -> String {
 }
 
 /// STRIAENTRYUSAGE (SR9210): `s` when it is at most `w` px wide in `style`, else its longest head that fits with
-/// [`ENTRY_ELLIPSIS`] after it (the ellipsis alone when nothing does).
+/// [`ENTRY_ELLIPSIS`] after it (the ellipsis alone when nothing does). NLE-CLIP-NAME-ELIDE-FOLD (SR10169): through the
+/// core's one [`view::elide`] over the shaper's width.
 fn elide_hint(style: &TextStyle, s: &str, w: f32) -> String {
-    if style.width(s) <= w {
-        return s.to_string();
-    }
-    let mut head: Vec<char> = s.chars().collect();
-    loop {
-        let t = format!("{}{ENTRY_ELLIPSIS}", head.iter().collect::<String>().trim_end());
-        if head.is_empty() || style.width(&t) <= w {
-            return t;
-        }
-        head.pop();
-    }
+    view::elide(s, w, |t| style.width(t))
 }
 
 impl Face {
@@ -24262,3 +24254,27 @@ impl Face {
 // session (`seq`) recovered with no pattern and the next save dropped it. `autosave.written` still holds the live
 // timeline (pending / tick compare unchanged). Owed: NLE-SEQ-AUTOSAVE-OPEN (`recover` opens no sequence reel the face's
 // Sources lack: no picture for it until the document is saved and reopened).
+// ---- STRIAELIDEFOLD (LEDGER SR10169): the entry hint elides through the core's one rule (named tail block) ----
+// NLE-CLIP-NAME-ELIDE-FOLD: `elide_hint` is a one-line call into `view::elide` over the shaper's width and
+// `ENTRY_ELLIPSIS` reads `view::ELLIPSIS`; the hint and the `words` note paint the same strings as before.
+
+#[cfg(test)]
+mod striaelidefold_tests {
+    use super::*;
+
+    /// Hand-worked with one px per char, s = "in [<timecode|frames>]" (22 chars): at 22 it fits whole; at 10 the head
+    /// "in [<time" + U+2026 is 10 wide; at 4 the head "in " trims to "in" + U+2026 (3 wide). Written, not run.
+    #[test]
+    fn striaelidefold_hint_rides_core() {
+        assert_eq!(ENTRY_ELLIPSIS, '\u{2026}');
+        let s = "in [<timecode|frames>]";
+        let f = |x: &str| x.chars().count() as f32;
+        assert_eq!(view::elide(s, 22.0, f), s);
+        assert_eq!(view::elide(s, 10.0, f), "in [<time\u{2026}");
+        assert_eq!(view::elide(s, 4.0, f), "in\u{2026}");
+        let st = TextStyle::new(&["sans"], 11.0);
+        for w in [f32::MAX, st.width(s) / 2.0] {
+            assert_eq!(elide_hint(&st, s, w), view::elide(s, w, |t| st.width(t)), "{w}");
+        }
+    }
+}
