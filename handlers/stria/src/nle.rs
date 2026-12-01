@@ -2177,7 +2177,7 @@ fn take_reversed(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, sl
 }
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): clip_alone measures a clip on a fresh track (named tail block) ----
 // `clip_alone` rebuilds every track through `Timeline::add_track` (the ONE `Track` literal) instead of clearing the clone's,
-// so a per-track flag (SR837's mute / solo, SR864's track gain, when they fold) is at its default: a clip on a muted
+// so a per-track flag (SR837's mute / solo, SR864's track gain, SR9200's lock; all folded) is at its default: a clip on a muted
 // track is measured as if unmuted (NLE-NORMALIZE-LUFS-MUTE), with no field named here. The old clear loop is a no-op.
 // ---- STRIAWAVECACHEPREF (LEDGER SR9098): the per-user peak cache dir a read-only media dir falls back to (named tail block) ----
 // SR9071 wrote `<media>.una-peaks` beside the media and dropped a failed write, so a read-only media dir cached nothing.
