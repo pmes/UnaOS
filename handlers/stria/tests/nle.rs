@@ -4194,9 +4194,9 @@ fn striacliplistall_empty_and_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-list foo"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, here, marks, reel <name> or track <label>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
     assert!(face.verb("clip-list all x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all, here, marks, reel <name> or track <label>"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
     println!("striacliplistall: refusals name the argument");
 }
 
@@ -4244,7 +4244,7 @@ fn striacliplistreel_refusals() {
     assert!(face.verb("clip-list reel b"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no source named b"), None), "case-sensitive");
     assert!(face.verb("clip-list reelx"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'reelx' is not all, here, marks, reel <name> or track <label>"), None)); // STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'reelx' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
     println!("striacliplistreel: refusals name the reel");
 }
 
@@ -4333,7 +4333,7 @@ fn striacliplisthere_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-list here x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'here x' is not all, here, marks, reel <name> or track <label>"), None)); // STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'here x' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTMARKS (SR9654): the five forms
     let (mut tl, src) = synth_fixture();
     tl.tracks.clear();
     let mut face = nlefaceexport_face(tl, src);
@@ -4391,7 +4391,7 @@ fn striacliplistmarks_refusals() {
     }
     face.state.timeline.marks = (Some(0), Some(35));
     assert!(face.verb("clip-list marks x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'marks x' is not all, here, marks, reel <name> or track <label>"), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'marks x' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None));
     let (mut tl, src) = synth_fixture();
     tl.tracks.clear();
     let mut face = nlefaceexport_face(tl, src);
@@ -4399,4 +4399,46 @@ fn striacliplistmarks_refusals() {
     assert!(face.verb("clip-list marks"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track"), None), "no track at all");
     println!("striacliplistmarks: refusals name the five forms");
+}
+
+// ---- STRIACLIPLISTLONG (LEDGER SR9672): `long` as the last token adds each clip's length (named tail block) ----
+
+#[test]
+fn striacliplistlong_forms() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("clip-list all long"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all long: 6 clips: V1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10, A 00:00:01:00 +00:00:00:10; A1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10 ..")), "the all note with lengths, the head names long last");
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word");
+    assert!(face.verb("clip-list here long"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list here long: 2 clips: V1: [A 00:00:00:00 +00:00:00:10]; A1: [A 00:00:00:00 +00:00:00:10]")));
+    assert!(face.verb("clip-list track V1 long"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list track V1 long: 3 clips: V1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10, A 00:00:01:00 +00:00:00:10")));
+    assert!(face.verb("clip-list long"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list long: V1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10, A 00:00:01:00 +00:00:00:10")), "the bare window with lengths");
+    face.state.timeline.marks = (Some(5), Some(20));
+    assert!(face.verb("clip-list marks long"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list marks long: 2 clips: V1: B 00:00:00:10 +00:00:00:10; A1: B 00:00:00:10 +00:00:00:10")));
+    face.state.timeline.marks = (Some(11), Some(19));
+    assert!(face.verb("clip-list marks long"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list marks long: no clip")));
+    assert!(face.verb("clip-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all: 6 clips: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00; A1: [A 00:00:00:00], B 00:00:00:10 ..")), "the all note unchanged");
+    assert!(face.verb("clip-list"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00")), "the bare word unchanged");
+    println!("striacliplistlong: {:?}", face.note);
+}
+
+#[test]
+fn striacliplistlong_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list long long"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'long' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None));
+    assert!(face.verb("clip-list foo long"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None));
+    assert!(face.verb("clip-list reel B long"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no source named B long"), None), "the reel form takes the whole rest as the name");
+    println!("striacliplistlong: refusals name the token");
 }
