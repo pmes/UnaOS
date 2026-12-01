@@ -6499,7 +6499,7 @@ mod striasourcedrag_tests {
         assert_eq!((d.to_track, d.origin_tick + d.delta), (0, 15));
         assert!(d.moved());
         let c = Clip::new(SourceId(1), 1, 3, 15);
-        let want = tl0.place(0, c, Mode::Overwrite).unwrap().place(1, c, Mode::Overwrite).unwrap();
+        let want = tl0.place(0, c, Mode::Overwrite).unwrap().place(1, c, Mode::Overwrite).unwrap().link_laid(&[0, 1], c); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(d.shown(&st).map(|s| s.timeline), Some(want.clone()), "the live preview");
         assert_eq!(st.timeline, tl0, "nothing committed while dragging");
         assert_eq!(d.finish(&mut st), Ok(()));
@@ -6525,7 +6525,7 @@ mod striasourcedrag_tests {
         assert_eq!(d.to_track, 1);
         assert_eq!(d.finish(&mut st), Ok(()));
         let c = Clip::new(SourceId(1), 1, 3, 5);
-        assert_eq!(st.timeline, tl0.place(1, c, Mode::Insert).unwrap().place(0, c, Mode::Insert).unwrap());
+        assert_eq!(st.timeline, tl0.place(1, c, Mode::Insert).unwrap().place(0, c, Mode::Insert).unwrap().link_laid(&[0, 1], c)); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         st.source = None;
         assert!(Drag::begin_source(&st, l, 10.0, 5.0, false, false).is_none());
     }

@@ -3517,7 +3517,7 @@ impl EditorState {
         for &t in rest {
             tl = tl.place(t, clip, mode)?;
         }
-        self.commit(tl)?;
+        self.commit(tl.link_laid(tracks, clip))?; // STRIALINKAUTOINSERT (SR9811): an AV lay's V / A pair linked, same commit (lib.rs tail)
         self.select_at(first, clip.at).unwrap_or_else(|_| self.deselect());
         self.seek(clip.end());
         Ok(())
@@ -3550,10 +3550,10 @@ mod striabinmore_tests {
         st.seek(5);
         let c = Clip::new(SourceId(2), 0, 50, 5);
         assert_eq!(st.place_tracks_at_playhead(&[0, 1], SourceId(2), 0, 50, Mode::Insert), Ok(()));
-        let want = tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap();
+        let want = tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(st.timeline, want);
         assert_eq!(st.timeline.tracks[0].clips, st.timeline.tracks[1].clips, "both tracks carry the same cut");
-        assert_eq!((st.selection, st.selected(), st.playhead, st.undo_depth()), (Some((0, 1)), Some(c), 55, 1));
+        assert_eq!((st.selection, st.selected(), st.playhead, st.undo_depth()), (Some((0, 1)), Some(Clip { group: 1, ..c }), 55, 1)); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
         assert!(st.undo());
         assert_eq!(st.timeline, tl0, "ONE undo restores both tracks");
     }
@@ -4804,8 +4804,8 @@ mod striasourceviewer_tests {
         st.seek(5);
         assert_eq!(st.verb("insert"), Some(Ok(())));
         let c = Clip::new(SourceId(2), 10, 20, 5);
-        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): C keeps its marks on the document
-        assert_eq!((st.undo_depth(), st.playhead, st.selected()), (1, 15, Some(c)));
+        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c)); // STRIASOURCEMARKSDOC (SR9180): C keeps its marks on the document
+        assert_eq!((st.undo_depth(), st.playhead, st.selected()), (1, 15, Some(Clip { group: 1, ..c }))); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
         assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(10), Some(20))), "the source stays loaded, marks kept");
         assert!(st.undo());
         assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap()); // STRIASOURCEMARKSDOC (SR9180): undo keeps C's marks
@@ -5868,7 +5868,7 @@ mod striasourcedrag_tests {
         let tl0 = st.timeline.clone();
         assert_eq!(st.drop_source(1, 4, Mode::Overwrite), Ok(()));
         let c = Clip::new(SourceId(1), 2, 50, 4);
-        assert_eq!(st.timeline, tl0.place(1, c, Mode::Overwrite).unwrap().place(2, c, Mode::Overwrite).unwrap());
+        assert_eq!(st.timeline, tl0.place(1, c, Mode::Overwrite).unwrap().place(2, c, Mode::Overwrite).unwrap().link_laid(&[1, 2], c)); // STRIALINKAUTOINSERT (SR9811): the V2 / A1 pair linked
         assert_eq!((st.undo_depth(), st.playhead, st.source.is_some()), (1, 52, true));
         assert!(st.undo());
         assert_eq!(st.timeline, tl0);
@@ -13483,5 +13483,95 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+
+// ---- STRIALINKAUTOINSERT (LEDGER SR9811): the AV lay's pair linked, tests (named tail block) ----
+#[cfg(test)]
+mod strialinkautoinsert_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// A 0..10 at 0 on V1 and A1 (an unlinked equal pair `link_av` would link); V2 empty; B (50 ticks) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in [0, 2] {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        st
+    }
+
+    fn groups(st: &EditorState, t: usize) -> Vec<u32> {
+        st.timeline.tracks[t].clips.iter().map(|c| c.group).collect()
+    }
+
+    /// An insert of a loaded AV source lays B on V1 and A1 as ONE linked pair: the set takes both, a move carries both.
+    #[test]
+    fn strialinkautoinsert_av_insert_links_and_moves_together() {
+        let mut st = state();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let b = Clip::new(SourceId(1), 0, 50, 10);
+        assert_eq!((st.timeline.tracks[0].clips[1], st.timeline.tracks[2].clips[1]), (Clip { group: 1, ..b }, Clip { group: 1, ..b }));
+        assert_eq!((groups(&st, 0), groups(&st, 1), groups(&st, 2)), (alloc::vec![0, 1], alloc::vec![], alloc::vec![0, 1]));
+        assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 1)), alloc::vec![(0, 1), (2, 1)], 1));
+        assert_eq!(st.move_set(3), Ok(()));
+        assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[2].clips[1].at), (13, 13), "the pair moves together");
+    }
+
+    /// A video-only source lays V1 alone and links nothing.
+    #[test]
+    fn strialinkautoinsert_video_only_stays_unlinked() {
+        let mut st = state();
+        let a1 = st.timeline.tracks[2].clone();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video]), Ok(()));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(SourceId(1), 0, 50, 10));
+        assert_eq!(st.timeline.tracks[2], a1, "A1 untouched");
+        let mut one = state();
+        assert_eq!(one.place_at_playhead(2, SourceId(1), 0, 5, Mode::Insert), Ok(()));
+        assert_eq!(groups(&one, 2), alloc::vec![0, 0], "a one-track lay links nothing");
+    }
+
+    /// One undo removes the laid clips and their link together.
+    #[test]
+    fn strialinkautoinsert_undo_removes_clips_and_link() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert!(st.undo());
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    }
+
+    /// Only the laid pair links: A's equal V1 / A1 pair (unlinked, or parted by `unlink`) stays unlinked.
+    #[test]
+    fn strialinkautoinsert_unlinked_pair_stays_unlinked() {
+        let mut st = state();
+        st.timeline.tracks[0].clips[0].group = 7;
+        st.timeline.tracks[2].clips[0].group = 7;
+        assert_eq!(st.select(0, 0), Ok(()));
+        assert_eq!(st.verb("unlink"), Some(Ok(())));
+        assert_eq!((groups(&st, 0), groups(&st, 2)), (alloc::vec![0], alloc::vec![0]));
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.verb("overwrite"), Some(Ok(())));
+        assert_eq!((groups(&st, 0), groups(&st, 2)), (alloc::vec![0, 1], alloc::vec![0, 1]), "A stays parted, B links");
+    }
+
+    /// A drop on V2 lays V2 and A1 and links that pair (`link_av` reads V1 / A1 only).
+    #[test]
+    fn strialinkautoinsert_drop_v2_a1_links() {
+        let mut st = state();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.drop_source(1, 10, Mode::Insert), Ok(()));
+        assert_eq!((groups(&st, 0), groups(&st, 1), groups(&st, 2)), (alloc::vec![0], alloc::vec![1], alloc::vec![0, 1]));
+        assert_eq!(st.timeline.tracks[1].clips[0], Clip { group: 1, ..Clip::new(SourceId(1), 0, 50, 10) });
     }
 }

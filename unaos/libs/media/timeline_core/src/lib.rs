@@ -8079,3 +8079,25 @@ impl Timeline {
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
     }
 }
+
+// ---- STRIALINKAUTOINSERT (LEDGER SR9811): the pair one lay laid, linked (named tail block) ----
+// `EditorState::place_tracks_at_playhead` (SR976) is THE road that lays one source range on several tracks in one act
+// (`insert` / `overwrite` of a loaded source, the source drop, the bin's unused AV reel). `link_laid` gives the copy it
+// laid on the first video track and the copy on the first audio track of that act ONE fresh group (SR911's rule: same
+// tick, same length; here the same clip) through SR863's `set_group` + `next_group`, inside the lay's own commit. It
+// touches no other clip: a pair the user parted with `unlink` stays parted, and an EDL-loaded pair is not linked here
+// (that is `link_av`). The copy is found by `*c == clip`: after `place` no OTHER clip on that track starts at `clip.at`
+// (Insert shifts every clip at or after it, the split tail included, by `clip.len()`; Overwrite carves `at..end`), so
+// the match is the laid copy. `set_group` cannot fail here: both picks are indices just found, and `validate` (which
+// reads no group) passed in `place`; the unlinked fallback is unreachable and kept only to stay total.
+impl Timeline {
+    /// STRIALINKAUTOINSERT: the clip `clip` just laid on the first video and the first audio track of `tracks` given ONE
+    /// fresh group; unchanged when `tracks` lacks either kind or either copy is not found.
+    pub fn link_laid(&self, tracks: &[usize], clip: Clip) -> Timeline {
+        let first = |k: Kind| tracks.iter().copied().find(|&t| self.tracks.get(t).is_some_and(|tr| tr.kind == k));
+        let at = |t: usize| self.tracks[t].clips.iter().position(|c| *c == clip);
+        let (Some(v), Some(a)) = (first(Kind::Video), first(Kind::Audio)) else { return self.clone() };
+        let (Some(i), Some(j)) = (at(v), at(a)) else { return self.clone() };
+        self.set_group(&[(v, i), (a, j)], self.next_group()).unwrap_or_else(|_| self.clone())
+    }
+}

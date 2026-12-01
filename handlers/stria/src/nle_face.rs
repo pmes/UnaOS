@@ -6850,9 +6850,9 @@ mod striabinscroll_tests {
         f.state.seek(15);
         assert!(f.on(&click(2, view::bin_point(2))));
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
-        assert_eq!(f.state.timeline, tl0.place(0, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap().place(1, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap());
+        assert_eq!(f.state.timeline, tl0.place(0, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap().place(1, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap().link_laid(&[0, 1], Clip::new(c, 0, 50, 15))); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(f.state.timeline.tracks[1].clips.iter().filter(|x| x.src == c).count(), 1, "the audio track too (STRIABINMORE SR976)");
-        assert_eq!((f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(Clip::new(c, 0, 50, 15)), 65, 1));
+        assert_eq!((f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(Clip { group: 1, ..Clip::new(c, 0, 50, 15) }), 65, 1)); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
         assert!(f.verb("undo"));
         assert_eq!(f.state.timeline, tl0);
     }
@@ -8151,8 +8151,8 @@ mod striabinmore_tests {
         assert!(f.on(&click(2, view::bin_point(2))));
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
         let laid = Clip::new(c, 0, 50, 15);
-        assert_eq!(f.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap().place(1, laid, Mode::Insert).unwrap());
-        assert_eq!((f.state.selection.map(|p| p.0), f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(0), Some(laid), 65, 1));
+        assert_eq!(f.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap().place(1, laid, Mode::Insert).unwrap().link_laid(&[0, 1], laid)); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
+        assert_eq!((f.state.selection.map(|p| p.0), f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(0), Some(Clip { group: 1, ..laid }), 65, 1)); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
         assert!(f.verb("undo"));
         assert_eq!(f.state.timeline, tl0, "one undo restores both tracks");
     }
@@ -9198,7 +9198,7 @@ mod striabinthree_tests {
         assert!(f.on(&button(false, (316.0, y))));
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
         let laid = Clip::new(c, 25, 50, 15);
-        assert_eq!(f.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap().place(1, laid, Mode::Insert).unwrap());
+        assert_eq!(f.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap().place(1, laid, Mode::Insert).unwrap().link_laid(&[0, 1], laid)); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(f.state.undo_depth(), 1);
     }
 }
@@ -10042,7 +10042,7 @@ mod striasourceviewer_tests {
         assert!(f.verb("insert"));
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
         let c = Clip::new(SourceId(1), 1, 3, 15);
-        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
+        assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c)); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
         assert_eq!((f.state.undo_depth(), f.state.playhead), (1, 17));
         assert!(f.verb("undo"));
         assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap()); // STRIASOURCEMARKSDOC (SR9180): undo keeps B's marks
@@ -10871,7 +10871,7 @@ mod striasourcedrag_tests {
 
     fn laid(tl: &Timeline, at: i64, mode: Mode) -> Timeline {
         let c = Clip::new(SourceId(1), 1, 3, at);
-        tl.place(0, c, mode).unwrap().place(1, c, mode).unwrap()
+        tl.place(0, c, mode).unwrap().place(1, c, mode).unwrap().link_laid(&[0, 1], c) // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
     }
 
     /// One Surface: a press in the preview band dragged onto V1 at tick 15 overwrites B 1..3 there on V1 and A1 at the
