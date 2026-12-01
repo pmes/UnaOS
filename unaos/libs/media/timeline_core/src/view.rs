@@ -10957,7 +10957,7 @@ mod striascrollfollowhit_tests {
 // ---- STRIATRACKGAINDRAG (LEDGER SR9987): drag a track's gain badge (named tail block) ----
 // NLE-TRACK-GAIN-DRAG (SR901's owed id). A press (no shift, no slip modifier) inside a track's painted gain badge (SR901's
 // [`paint_track_gains`] box; [`track_gain_badge_rect`] is its rect by the painter's own expression) begins a
-// [`DragKind::TrackGain`] from [`Drag::begin_grab`]'s first line, so both faces take it: the host through `press_grab`, the
+// [`DragKind::TrackGain`] from [`Drag::begin_grab`]'s first line, so both faces take it: the host through `Face::press_track_gain` (SR10043, first), the
 // kernel Player through `edit_begin`. The pointer's y travel steps the gain by [`crate::editor::GAIN_STEP_CDB`] per
 // [`TGAIN_DRAG_PX`] px (up is louder), from the track's gain at the press, clamped to the clip range; no snap, no guide. The
 // release commits ONCE through `EditorState::set_track_gain_at` (one undo step, `drag track gain <+delta>`; the selection
@@ -10984,7 +10984,7 @@ pub fn track_gain_badge_rect(l: &Layout, tl: &Timeline, row: usize) -> Option<(i
 impl Drag {
     /// STRIATRACKGAINDRAG (SR9987): the track gain drag a press at `(x, y)` begins on a painted gain badge; `None` with
     /// `shift` or `slip`, off the canvas, or off every badge.
-    fn begin_track_gain(st: &EditorState, l: Layout, x: f64, y: f64, shift: bool, slip: bool) -> Option<Drag> {
+    pub fn begin_track_gain(st: &EditorState, l: Layout, x: f64, y: f64, shift: bool, slip: bool) -> Option<Drag> {
         if shift || slip || !l.on_canvas(x, y) {
             return None;
         }
