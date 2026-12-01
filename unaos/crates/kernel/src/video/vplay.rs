@@ -1231,7 +1231,7 @@ fn edl_mix(
                 }
             }
             match title_card(reels, o, w, h, mix).map(Ok).unwrap_or_else(|| edl_tick(reels, tb, mix, o, m.src_t, m.seek.is_some(), slow, true, rep)) { // STRIAKTITLE (LEDGER SR9009): a title as the outgoing is its card (file tail) // STRIAKRATED (SR9179): the outgoing's handle at its rate, held or decoded forward through THE edl_frame (file tail)
-                Ok((ow, oh, px, _)) if (ow, oh) == (w, h) => edl_graded(og, unpack(crop_rgb(px.rgb(), w, h, oc.0, oc.1).as_deref().unwrap_or(px.rgb()))), // STRIAGRADENEXT (SR992): the outgoing frame graded, from-black stays black (file tail) // STRIAKCROP (SR9010): the outgoing through its clip's crop (file tail)
+                Ok((ow, oh, px, _)) if (ow, oh) == (w, h) => { let g = edl_grade(og, px); unpack(crop_rgb(g.rgb(), w, h, oc.0, oc.1).as_deref().unwrap_or(g.rgb())) } // STRIAGRADENEXT (SR992): the outgoing frame graded, from-black stays black (file tail) // STRIAKCROP (SR9010): the outgoing through its clip's crop (file tail); keeper fold SR10233: graded THEN cropped, the incoming's and the host's order, so a crop's bars stay black through the dissolve
                 Ok((ow, oh, px, _)) if ow * oh > 0 && px.rgb().len() == ow * oh => mix_fit(rep, o, &px, ow, oh, w, h, fit), // STRIAHANDLEFIT (SR9117): another size fitted, not refused (file tail)
                 Ok((ow, oh, _, _)) => {
                     *mix = None;
