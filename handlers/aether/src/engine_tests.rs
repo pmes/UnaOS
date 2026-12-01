@@ -18592,6 +18592,84 @@ hello!</pre>
         assert_eq!(at[0], "t,call,wc,tcx,r", "WAAPI cancel synchronous; the CSS cancel in the same frame's send-events step: {d:?}");
         assert!(!d.iter().any(|f| f.split(',').filter(|x| *x == "tcx" || *x == "wc").count() > 0 && !f.contains("call")), "each once: {d:?}");
     }
+
+    // ---- AETHERIMGNATURALSRCSET (LEDGER SR1222): currentSrc / naturalWidth / naturalHeight follow the selected source; an unasked lazy img is not complete (named tail block) ----
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a solid PNG of `w` x `h` as a data: URL.
+    fn img_natural_png(w: u32, h: u32) -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): `srcset` x descriptors, w descriptors with `sizes`, and a `<picture>` whose `media`
+    /// source matches: `currentSrc` is the SELECTED candidate's url and the natural size its image's (raw: density
+    /// correction is owed, AETHER-IMG-DENSITY-CORRECTED), and `decode()` resolves (armed: `""`, 0x0, the picture's img read
+    /// its own `src`, and `decode()` rejected `EncodingError`).
+    #[test]
+    fn img_natural_srcset_data_and_picture() {
+        let (a, b, c) = (img_natural_png(3, 2), img_natural_png(6, 4), img_natural_png(8, 8));
+        let mut e = live_loop_engine(
+            "",
+            &format!("<img id=\"x\" srcset=\"{a} 1x, {b} 2x\"><img id=\"y\" srcset=\"{a} 400w, {b} 1600w\" sizes=\"100vw\"><picture><source media=\"(min-width: 1px)\" srcset=\"{c}\"><img id=\"p\" src=\"{a}\"></picture>"),
+            &format!("var W = {{ x: '{a}', y: '{b}', p: '{c}' }}; L(['x', 'y', 'p'].map(function (k) {{ var i = document.getElementById(k); return k + ':' + (i.currentSrc === W[k]) + ':' + i.naturalWidth + 'x' + i.naturalHeight + ':' + i.complete; }}).join(';')); \
+              document.getElementById('x').decode().then(function () {{ L('dx'); }}, function () {{ L('dx-rej'); }}); document.getElementById('p').decode().then(function () {{ L('dp'); }}, function () {{ L('dp-rej'); }})"),
+        );
+        let want = "x:true:3x2:true;y:true:6x4:true;p:true:8x8:true,dx,dp";
+        assert_eq!(live_loop_frames(&mut e, want, 50), want, "the selected source's url and raw size; decode() resolves");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a plain `src` img reads every getter as before; `src=""` reads `currentSrc` ""
+    /// (HTML / Chromium: no selected source; before: the document's url).
+    #[test]
+    fn img_natural_srcset_plain_src_unchanged() {
+        let a = img_natural_png(3, 2);
+        let e = live_loop_engine(
+            "",
+            &format!("<img id=\"s\" src=\"{a}\"><img id=\"n\" src=\"\">"),
+            &format!("var s = document.getElementById('s'), n = document.getElementById('n'); L('s:' + (s.currentSrc === '{a}') + ':' + s.naturalWidth + 'x' + s.naturalHeight + ':' + s.complete); L('n:' + JSON.stringify(n.currentSrc) + ':' + n.naturalWidth + ':' + n.complete)"),
+        );
+        assert_eq!(live_loop_log(&e), "s:true:3x2:true,n:\"\":0:true");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a page on SR1220's 127.0.0.1 server with one `loading=lazy` img 3000 px below the
+    /// fold, logging its `load` / `error` with `complete`, loaded as the shell loads a page.
+    fn img_natural_lazy_engine(port: u16, src: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\"><div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"{src}\"><script>var z = document.getElementById('z'); z.addEventListener('load', function () {{ L('l:' + z.complete + ':' + z.naturalWidth); }}); z.addEventListener('error', function () {{ L('e:' + z.complete); }});</script></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, &[], true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a lazy img loaded as the shell loads a page: 3000 px below the fold it has a source
+    /// it will fetch, so `complete` is false (armed: true); scrolled near, its `load` handler reads `complete` true and the
+    /// natural size.
+    #[test]
+    fn img_natural_srcset_lazy_complete_http() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/nz-lazy.gif");
+        live_loop_frames(&mut e, "-", 20);
+        e.js_engine.as_mut().unwrap().eval_string("L('c:' + z.complete + ':' + z.naturalWidth); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "c:false:0", "an unasked lazy img with a source is not complete");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "c:false:0,l:true:1", 500), "c:false:0,l:true:1", "complete once its load settles");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): KNOWN DEFECT pinned (AETHER-IMG-LAZY-BROKEN owed): a lazy img whose fetch failed is
+    /// neither stored nor in flight, so its `error` handler reads `complete` FALSE (HTML: true, broken) until a settled-failed
+    /// record exists; layout reads the same img Pending (AETHER-IMG-ALT-LAZYFAIL).
+    #[test]
+    fn img_natural_srcset_lazy_failed_known_defect() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/cp-missing-lazy.gif");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        let log = live_loop_frames(&mut e, "e:false", 500);
+        assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
