@@ -8618,7 +8618,7 @@ mod striabindrag_tests {
         let errors = drive(&mut face, &script);
         assert!(errors.is_empty(), "{errors:?}");
         let c = Clip::new(SourceId(1), 0, 50, 10);
-        assert_eq!(face.state.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap());
+        assert_eq!(face.state.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c)); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(face.state.undo_depth(), 1);
         println!("striabindrag witness: --split --bin --do {script} -> B 0..50 at 10 on V1 and A1");
     }

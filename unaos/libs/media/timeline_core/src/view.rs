@@ -11700,7 +11700,7 @@ mod striadragshownsource_tests {
         assert_eq!(c.replays, 2, "a source change during a source drag replays");
         assert_eq!(*kept, d.shown(&st).expect("A's drop previews"), "the kept state is a fresh shown");
         let a = Clip::new(SourceId(0), 0, 40, 15);
-        assert_eq!(kept.timeline, tl0.place(0, a, Mode::Overwrite).unwrap().place(1, a, Mode::Overwrite).unwrap(), "A's whole reel laid");
+        assert_eq!(kept.timeline, tl0.place(0, a, Mode::Overwrite).unwrap().place(1, a, Mode::Overwrite).unwrap().link_laid(&[0, 1], a), "A's whole reel laid"); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert!(c.get(Some(&d), &st).is_some());
         assert_eq!(c.replays, 2, "an unchanged source is a hit");
         assert_eq!(st.verb("unload"), Some(Ok(())));

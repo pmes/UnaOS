@@ -20278,7 +20278,7 @@ mod striabindrag_tests {
     /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
     fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
         let c = Clip::new(SourceId(1), a, z, at);
-        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c) // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
     }
 
     /// Row B pressed and moved straight up onto V1 at tick 10 (B's start: the snap keeps it): the source drag lives with
@@ -20387,7 +20387,7 @@ mod striabindragkeptmarks_tests {
     /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
     fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
         let c = Clip::new(SourceId(1), a, z, at);
-        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c) // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
     }
 
     /// B keeps 5..20; row B carried straight up onto V1 at tick 10: the monitor shows B's kept marks, the release inserts
@@ -20492,7 +20492,7 @@ mod striabindragrangemarks_tests {
     /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
     fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
         let c = Clip::new(SourceId(1), a, z, at);
-        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c) // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
     }
 
     /// Row B dragged along (SR9025's 0..25), then up onto the tracks: the monitor holds the range for the drag.
