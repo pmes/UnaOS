@@ -11855,7 +11855,7 @@ impl EditorState {
         if n == 0 {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(n)
     }
     /// STRIAMARKERSELECTION (SR9418): the start tick of every selected clip (picks that no longer resolve skipped),
@@ -11990,7 +11990,7 @@ impl EditorState {
         if filled + parts == 0 { // STRIAFILLGAPSPARTIAL (SR9470): a part fill alone commits
             return Err(first.unwrap_or(EditError::NoGap));
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok((filled, parts, skipped)) // STRIAFILLGAPSPARTIAL (SR9470): the part count
     }
 }
@@ -12157,7 +12157,7 @@ impl EditorState {
         for &at in &ats {
             tl = tl.unmark(at).ok_or(EditError::Marker)?;
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(ats.len())
     }
     /// STRIAMARKERCLEARMARKS (SR9457): the word of [`EditorState::verb`]; `None` for any other word.
@@ -12797,7 +12797,7 @@ impl EditorState {
         if n == 0 {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(n)
     }
     /// STRIAMARKERSNAP (SR9477): the word of [`EditorState::verb`]; `None` for any other word.
@@ -13089,7 +13089,7 @@ impl EditorState {
         for (at, name) in &plan {
             tl = marker_renamed(&tl, *at, name).ok_or(EditError::Marker)?;
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(plan.len())
     }
     /// STRIAMARKERRENUMBER (SR9494): the word of [`EditorState::verb`]; `None` for any other word.
