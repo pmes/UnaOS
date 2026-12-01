@@ -23665,6 +23665,1201 @@ hello!</pre>
         live_loop_frames(&mut e, "-", 60);
         assert_eq!(lazy_hits(&hits), "/s0.otf:1", "nothing more for ASCII text");
     }
+
+    // ---- AETHERAUDITCSSPATTERNS (LEDGER SR1255): the everyday-CSS audit (named tail block) ----
+
+    /// AETHERAUDITCSSPATTERNS (SR1255): a 400x200 page (`sel_engine`) with `css` in the head and `body` in a margin-0,
+    /// 16px sans-serif body.
+    fn audit_css_engine(css: &str, body: &str) -> crate::AetherEngine {
+        sel_engine(&format!(
+            "<!doctype html><html><head><style>{css}</style></head><body style=\"margin:0;font:16px sans-serif\">{body}</body></html>"
+        ))
+    }
+
+    /// AETHERAUDITCSSPATTERNS (SR1255): `getComputedStyle(#id).getPropertyValue(prop)`.
+    fn audit_css_cs(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        js_page_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{prop}')"))
+    }
+
+    /// SR1255 (1) KNOWN DEFECT: a sticky `top: 0` header inside a 100px `overflow: auto` scroller scrolled by 50 (flow y 30).
+    /// Browser: `getBoundingClientRect().top` 0 (held at the scroller's top). Today: 30, the unscrolled flow place. Cause: the
+    /// rect road `client_rect` (handlers/aether/src/js/cssom.rs:1058-1062, `scroller_shifted` + `sticky_held_at`) does not
+    /// move a box inside an inner scroller by that scroller's offset or hold (not traced further; the paint is wrong too:
+    /// `audit_css_sticky_in_scroller_paint_known_defect`; the hold for an inner scroller is `sticky_scroller` /
+    /// `sticky_hold`, unaos/libs/web/layout_core/src/scroll.rs:724 / :789). Owed AETHER-STICKY-INNER-SCROLLER.
+    #[test]
+    fn audit_css_sticky_in_scroller_known_defect() {
+        let mut e = audit_css_engine(
+            "#sc { height: 100px; overflow: auto } #hd { position: sticky; top: 0; height: 20px; background: rgb(0, 255, 0) }",
+            r#"<div id="sc"><div style="height:30px"></div><div id="hd"></div><div style="height:400px"></div></div>"#,
+        );
+        js_page_eval(&mut e, "document.getElementById('sc').scrollTop = 50; ''");
+        e.render_frame();
+        assert_eq!(imgalt_rect(&mut e, "hd").1.round(), 30.0, "today: the unscrolled flow y (browser: 0)");
+    }
+
+    /// SR1255 (1b) KNOWN DEFECT: the same scrolled scroller. Browser: the green header paints at the scroller's top (5, 5).
+    /// Today: white there (the header is not held at the top). Cause: as (1): the inner-scroller hold (`sticky_scroller` /
+    /// `sticky_hold`, unaos/libs/web/layout_core/src/scroll.rs:724 / :789) does not reach this box; not traced further.
+    /// Owed AETHER-STICKY-INNER-SCROLLER.
+    #[test]
+    fn audit_css_sticky_in_scroller_paint_known_defect() {
+        let mut e = audit_css_engine(
+            "#sc { height: 100px; overflow: auto } #hd { position: sticky; top: 0; height: 20px; background: rgb(0, 255, 0) }",
+            r#"<div id="sc"><div style="height:30px"></div><div id="hd"></div><div style="height:400px"></div></div>"#,
+        );
+        js_page_eval(&mut e, "document.getElementById('sc').scrollTop = 50; ''");
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255), "today: not held at the top (browser: green)");
+    }
+
+    /// SR1255 (2a): flex `gap: 10px 20px` puts 20px between items on a row.
+    #[test]
+    fn audit_css_flex_gap_row() {
+        let mut e = audit_css_engine(
+            "#f { display: flex; gap: 10px 20px } #f div { width: 50px; height: 20px; flex: none }",
+            r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#,
+        );
+        let xs: Vec<f64> = ["a", "b", "c"].iter().map(|i| imgalt_rect(&mut e, i).0.round()).collect();
+        assert_eq!(xs, vec![0.0, 70.0, 140.0], "browser: x 0 / 70 / 140");
+    }
+
+    /// SR1255 (2b): `flex-wrap: wrap` with a row gap: the third item wraps 10px below the first row.
+    #[test]
+    fn audit_css_flex_wrap_gap() {
+        let mut e = audit_css_engine(
+            "#w { display: flex; flex-wrap: wrap; width: 130px; gap: 10px 20px } #w div { width: 50px; height: 20px }",
+            r#"<div id="w"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#,
+        );
+        let b = imgalt_rect(&mut e, "b");
+        let c = imgalt_rect(&mut e, "c");
+        assert_eq!((b.0.round(), b.1.round()), (70.0, 0.0), "browser: b at (70, 0)");
+        assert_eq!((c.0.round(), c.1.round()), (0.0, 30.0), "browser: c wraps to (0, 30)");
+    }
+
+    /// SR1255 (3a) KNOWN DEFECT: `repeat(3, 1fr); gap: 10px` in 320px. Browser: three 100-wide columns at x 0 / 110 / 220.
+    /// Today: each item at x 0, 320 wide (stacked). Cause: `display: grid` is
+    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
+    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    #[test]
+    fn audit_css_grid_repeat_fr_gap_known_defect() {
+        let mut e = audit_css_engine(
+            "#g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 320px } #g div { height: 20px }",
+            r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#,
+        );
+        let r: Vec<(f64, f64)> = ["a", "b", "c"].iter().map(|i| { let r = imgalt_rect(&mut e, i); (r.0.round(), r.2.round()) }).collect();
+        assert_eq!(r, vec![(0.0, 320.0), (0.0, 320.0), (0.0, 320.0)], "today: stacked full width (browser: (0,100) (110,100) (220,100))");
+    }
+
+    /// SR1255 (3b) KNOWN DEFECT: a `grid-column: span 2` item. Browser: 210 wide. Today: 320 (the whole box). Cause: `display: grid` is
+    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
+    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    #[test]
+    fn audit_css_grid_span_two_known_defect() {
+        let mut e = audit_css_engine(
+            "#g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 320px } #g div { height: 20px } #a { grid-column: span 2 }",
+            r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "a").2.round(), 320.0, "today: full width (browser: 210)");
+    }
+
+    /// SR1255 (3c) KNOWN DEFECT: `grid-template-areas: "h h" "s m"`. Browser: `#m` at (100, 20), 200 wide. Today: (0, 0), 300
+    /// wide (the first child of a block). Cause: `display: grid` is
+    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
+    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    #[test]
+    fn audit_css_grid_template_areas_known_defect() {
+        let mut e = audit_css_engine(
+            r#"#a { display: grid; width: 300px; grid-template-columns: 100px 1fr; grid-template-rows: 20px 20px; grid-template-areas: "h h" "s m" } #h { grid-area: h } #s { grid-area: s } #m { grid-area: m }"#,
+            r#"<div id="a"><div id="m"></div><div id="s"></div><div id="h"></div></div>"#,
+        );
+        let m = imgalt_rect(&mut e, "m");
+        assert_eq!((m.0.round(), m.1.round(), m.2.round()), (0.0, 0.0, 300.0), "today: (0, 0, 300) (browser: (100, 20, 200))");
+    }
+
+    /// SR1255 (4) KNOWN DEFECT: `repeat(auto-fill, minmax(100px, 1fr))` in 350px. Browser: columns 116.67 wide, item 4 on row 2
+    /// at x 0. Today: item 1 is 350 wide. Cause: `display: grid` is
+    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
+    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    #[test]
+    fn audit_css_grid_auto_fill_minmax_known_defect() {
+        let mut e = audit_css_engine(
+            "#g { display: grid; width: 350px; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)) } #g div { height: 20px }",
+            r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "a").2.round(), 350.0, "today: full width (browser: 116.67)");
+    }
+
+    /// SR1255 (5a): `var(--x, fallback)` with `--x` unset takes the fallback.
+    #[test]
+    fn audit_css_custom_prop_fallback() {
+        let mut e = audit_css_engine("#t { color: var(--x, rgb(255, 0, 0)) }", r#"<div id="t">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "color"), "rgb(255, 0, 0)");
+    }
+
+    /// SR1255 (5b): a custom property set on a parent is inherited by a child's `var()`.
+    #[test]
+    fn audit_css_custom_prop_inherited() {
+        let mut e = audit_css_engine("#p { --c: rgb(0, 128, 0) } #t { color: var(--c) }", r#"<div id="p"><div id="t">x</div></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (5c): `calc(var(--n) * 1px)` with a unitless custom property.
+    #[test]
+    fn audit_css_custom_prop_calc() {
+        let mut e = audit_css_engine("#t { --n: 42; width: calc(var(--n) * 1px); height: 5px }", r#"<div id="t"></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "t").2.round(), 42.0);
+    }
+
+    /// SR1255 (6a): `:has()` matches a parent of a matching descendant.
+    #[test]
+    fn audit_css_selector_has() {
+        let mut e = audit_css_engine(
+            ".p { background-color: rgb(255, 0, 0) } .p:has(.k) { background-color: rgb(0, 128, 0) }",
+            r#"<div id="p" class="p"><span class="k">k</span></div>"#,
+        );
+        assert_eq!(audit_css_cs(&mut e, "p", "background-color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (6b): `:where()` has zero specificity: a later `:where(#w)` loses to an earlier `.w`.
+    #[test]
+    fn audit_css_selector_where_specificity() {
+        let mut e = audit_css_engine(".w { color: rgb(0, 128, 0) } :where(#w) { color: rgb(255, 0, 0) }", r#"<div id="w" class="w">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "w", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (6c): `:is()` takes its most specific argument: `:is(#i)` beats a later `.i.i`.
+    #[test]
+    fn audit_css_selector_is_specificity() {
+        let mut e = audit_css_engine(":is(#i) { color: rgb(0, 128, 0) } .i.i { color: rgb(255, 0, 0) }", r#"<div id="i" class="i">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "i", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (6d): `:not(.a, .b)` (a selector list) matches only elements that are neither.
+    #[test]
+    fn audit_css_selector_not_list() {
+        let mut e = audit_css_engine(
+            "span:not(.a, .b) { color: rgb(0, 128, 0) }",
+            r#"<span id="a" class="a">a</span><span id="b" class="b">b</span><span id="c" class="c">c</span>"#,
+        );
+        assert_eq!(audit_css_cs(&mut e, "a", "color"), "rgb(0, 0, 0)");
+        assert_eq!(audit_css_cs(&mut e, "b", "color"), "rgb(0, 0, 0)");
+        assert_eq!(audit_css_cs(&mut e, "c", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (6e): `:nth-child(2n+1 of .x)` counts only the `.x` siblings.
+    #[test]
+    fn audit_css_selector_nth_child_of() {
+        let mut e = audit_css_engine(
+            "p { margin: 0 } :nth-child(2n+1 of .x) { color: rgb(0, 128, 0) }",
+            r#"<div><p id="n1" class="x">1</p><p id="n2">2</p><p id="n3" class="x">3</p><p id="n4" class="x">4</p></div>"#,
+        );
+        assert_eq!(audit_css_cs(&mut e, "n1", "color"), "rgb(0, 128, 0)", "first .x");
+        assert_eq!(audit_css_cs(&mut e, "n3", "color"), "rgb(0, 0, 0)", "second .x");
+        assert_eq!(audit_css_cs(&mut e, "n4", "color"), "rgb(0, 128, 0)", "third .x");
+    }
+
+    /// SR1255: a 100x100 red SVG as a data URI.
+    const AUDIT_CSS_RED_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'><rect width='100' height='100' fill='red'/></svg>";
+
+    /// SR1255 (7): a red square img in a 200x100 box with `object-fit` / `object-position` `style`, ticked and painted.
+    fn audit_css_fit_engine(style: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine("", &format!(r#"<img id="i" style="display:block;width:200px;height:100px;{style}" src="{AUDIT_CSS_RED_SVG}">"#));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1255 (7a) KNOWN DEFECT: `object-fit: contain`, a red square in 200x100. Browser: the side bars empty (white at x 10).
+    /// Today: red (stretched to fill). Cause: the `<img>` painter blits the decoded image over the whole box
+    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
+    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    #[test]
+    fn audit_css_object_fit_contain_known_defect() {
+        let e = audit_css_fit_engine("object-fit:contain");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "today: stretched (browser: white)");
+    }
+
+    /// SR1255 (7b): `object-fit: cover` fills the box.
+    #[test]
+    fn audit_css_object_fit_cover() {
+        let e = audit_css_fit_engine("object-fit:cover");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "browser: the image reaches the side");
+    }
+
+    /// SR1255 (7c) KNOWN DEFECT: `object-fit: contain; object-position: left`. Browser: red at x 10, white at x 190. Today: red at
+    /// both (stretched). Cause: the `<img>` painter blits the decoded image over the whole box
+    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
+    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    #[test]
+    fn audit_css_object_position_known_defect() {
+        let e = audit_css_fit_engine("object-fit:contain;object-position:left");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0));
+        assert_eq!(imgalt_px(&e, 190, 50), (255, 0, 0), "today: stretched (browser: white)");
+    }
+
+    /// SR1255 (8): `aspect-ratio: 16/9` with a width gives the height.
+    #[test]
+    fn audit_css_aspect_ratio() {
+        let mut e = audit_css_engine("#a { width: 160px; aspect-ratio: 16/9 }", r#"<div id="a"></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "a").3.round(), 90.0);
+    }
+
+    /// SR1255 (9a): `font-size: clamp(10px, 5vw, 30px)` at a 400px viewport is 20px.
+    #[test]
+    fn audit_css_clamp_font_size() {
+        let mut e = audit_css_engine("#t { font-size: clamp(10px, 5vw, 30px) }", r#"<div id="t">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "font-size"), "20px");
+    }
+
+    /// SR1255 (9b): `width: min(50%, 150px)` in 400px is 150.
+    #[test]
+    fn audit_css_min_width_fn() {
+        let mut e = audit_css_engine("#t { width: min(50%, 150px); height: 5px }", r#"<div id="t"></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "t").2.round(), 150.0);
+    }
+
+    /// SR1255 (9c): `width: max(100px, 10%)` in 400px is 100.
+    #[test]
+    fn audit_css_max_width_fn() {
+        let mut e = audit_css_engine("#t { width: max(100px, 10%); height: 5px }", r#"<div id="t"></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "t").2.round(), 100.0);
+    }
+
+    /// SR1255 (10a): a mandatory y snap container lands a programmatic `scrollTo(0, 130)` on the 100px snap point.
+    #[test]
+    fn audit_css_scroll_snap_mandatory() {
+        let mut e = live_loop_engine(
+            "<style>#s { height: 100px; overflow: auto; scroll-snap-type: y mandatory } #s div { height: 100px; scroll-snap-align: start }</style>",
+            r#"<div id="s"><div></div><div></div><div></div></div>"#,
+            "document.getElementById('s').scrollTo(0, 130)",
+        );
+        live_loop_frames(&mut e, "-", 60);
+        assert_eq!(js_num(&mut e, "document.getElementById('s').scrollTop").round(), 100.0);
+    }
+
+    /// SR1255 (10b): `scroll-behavior: smooth`: a `scrollTop` write reads the old offset at once and reaches the target after frames.
+    #[test]
+    fn audit_css_scroll_behavior_smooth() {
+        let mut e = live_loop_engine(
+            "<style>#s { height: 100px; overflow: auto; scroll-behavior: smooth }</style>",
+            r#"<div id="s"><div style="height:600px"></div></div>"#,
+            "var s = document.getElementById('s'); s.scrollTop = 200; L('at' + Math.round(s.scrollTop))",
+        );
+        assert_eq!(live_loop_log(&e), "at0", "browser: the flight has not started");
+        live_loop_frames(&mut e, "-", 150);
+        assert_eq!(js_num(&mut e, "document.getElementById('s').scrollTop").round(), 200.0, "browser: landed");
+    }
+
+    /// SR1255 (11a) KNOWN DEFECT: `text-overflow: ellipsis` on a clipped nowrap line. Browser: the line ends in "…", so its last
+    /// 16 columns differ from the `clip` line's. Today: the two lines paint identically. Cause: unparsed: `text-overflow` has no
+    /// `apply_declaration` arm and falls to the catch-all that ledgers `property:text-overflow`
+    /// (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-CSS-TEXT-OVERFLOW-ELLIPSIS.
+    #[test]
+    fn audit_css_text_overflow_ellipsis_known_defect() {
+        let mut e = audit_css_engine(
+            ".t { width: 100px; height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; margin-bottom: 10px }",
+            r#"<div class="t" id="c" style="text-overflow:clip">abcdefghijklmnopqrstuvwxyz abcdefghij</div><div class="t" id="l" style="text-overflow:ellipsis">abcdefghijklmnopqrstuvwxyz abcdefghij</div>"#,
+        );
+        e.render_frame();
+        assert_eq!(imgalt_ink(&e, 101, 400, 0, 50), 0, "no ink right of the boxes");
+        let sig = |e: &crate::AetherEngine, y0: usize| -> Vec<(u8, u8, u8)> { (y0..y0 + 20).flat_map(|y| (84..100).map(move |x| (x, y))).map(|(x, y)| imgalt_px(e, x, y)).collect() };
+        assert_eq!(sig(&e, 0), sig(&e, 30), "today: no ellipsis (browser: the ends differ)");
+    }
+
+    /// SR1255 (11b) KNOWN DEFECT: `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2`, 20px lines.
+    /// Browser: 40 tall. Today: 100 (all five lines). Cause: unparsed: `-webkit-line-clamp` (and `line-clamp`) reach the
+    /// `apply_declaration` catch-all (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-CSS-LINE-CLAMP.
+    #[test]
+    fn audit_css_line_clamp_known_defect() {
+        let mut e = audit_css_engine(
+            "#l { width: 100px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }",
+            r#"<div id="l">one two three four five six seven eight nine ten eleven twelve</div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0, "today: unclamped (browser: 40)");
+    }
+
+    /// SR1255 (12) KNOWN DEFECT: `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)` box at (30, 50). Browser:
+    /// at (30, 50) (a transformed ancestor is the fixed box's containing block). Today: (0, 0), the viewport. Cause: the
+    /// viewport is always a fixed box's containing block (`fixed_viewport`, unaos/libs/web/layout_core/src/tree.rs:2136-2138;
+    /// no transformed-ancestor check). Owed AETHER-LAYOUT-FIXED-TRANSFORM-CB.
+    #[test]
+    fn audit_css_fixed_in_transformed_known_defect() {
+        let mut e = audit_css_engine(
+            "#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; transform: translateX(0) } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }",
+            r#"<div id="p"><div id="f"></div></div>"#,
+        );
+        let f = imgalt_rect(&mut e, "f");
+        assert_eq!((f.0.round(), f.1.round()), (0.0, 0.0), "today: the viewport (browser: (30, 50))");
+    }
+
+    /// SR1255 (13): a red `z-index: 100` child inside `.ctx` (with `ctx` extra style) under a green `z-index: 1` sibling.
+    fn audit_css_stack_px(ctx: &str) -> (u8, u8, u8) {
+        let e = audit_css_engine(
+            ".w { position: relative; height: 60px } .ctx { position: relative } .r { position: absolute; top: 0; left: 0; width: 50px; height: 50px; background: rgb(255, 0, 0); z-index: 100 } .g { position: absolute; top: 0; left: 0; width: 50px; height: 50px; background: rgb(0, 255, 0); z-index: 1 }",
+            &format!(r#"<div class="w"><div class="ctx" style="{ctx}"><div class="r"></div></div><div class="g"></div></div>"#),
+        );
+        imgalt_px(&e, 25, 25)
+    }
+
+    /// SR1255 (13 control): with no stacking context on the parent, `z-index: 100` paints above `z-index: 1`.
+    #[test]
+    fn audit_css_stacking_control() {
+        assert_eq!(audit_css_stack_px(""), (255, 0, 0));
+    }
+
+    /// SR1255 (13a): `opacity < 1` makes a stacking context: its z-index 100 child stays under the z-index 1 sibling.
+    #[test]
+    fn audit_css_stacking_opacity() {
+        assert_eq!(audit_css_stack_px("opacity:0.99"), (0, 255, 0));
+    }
+
+    /// SR1255 (13b) KNOWN DEFECT: `isolation: isolate` on the parent. Browser: green (a stacking context, so its z-index 100 child
+    /// stays under the z-index 1 sibling). Today: red. Cause: unparsed: `isolation` reaches the `apply_declaration` catch-all
+    /// (unaos/libs/web/layout_core/src/css.rs:1813-1815), so the stacking test (handlers/aether/src/render/mod.rs:1071) never
+    /// sees it. Owed AETHER-CSS-ISOLATION.
+    #[test]
+    fn audit_css_stacking_isolation_known_defect() {
+        assert_eq!(audit_css_stack_px("isolation:isolate"), (255, 0, 0), "today: no stacking context (browser: green)");
+    }
+
+    /// SR1255 (13c): a `transform` makes a stacking context.
+    #[test]
+    fn audit_css_stacking_transform() {
+        assert_eq!(audit_css_stack_px("transform:translateZ(0)"), (0, 255, 0));
+    }
+
+    /// SR1255 (14a): `inset: 0` on an absolute child fills its relative parent.
+    #[test]
+    fn audit_css_inset_shorthand() {
+        let mut e = audit_css_engine(
+            "#p { position: relative; margin-left: 10px; width: 200px; height: 100px } #c { position: absolute; inset: 0 }",
+            r#"<div id="p"><div id="c"></div></div>"#,
+        );
+        let c = imgalt_rect(&mut e, "c");
+        assert_eq!((c.0.round(), c.1.round(), c.2.round(), c.3.round()), (10.0, 0.0, 200.0, 100.0));
+    }
+
+    /// SR1255 (14b): `margin-inline: 20px` in ltr is left and right margin.
+    #[test]
+    fn audit_css_margin_inline() {
+        let mut e = audit_css_engine("#t { margin-inline: 20px; height: 5px }", r#"<div id="t"></div>"#);
+        let t = imgalt_rect(&mut e, "t");
+        assert_eq!((t.0.round(), t.2.round()), (20.0, 360.0));
+    }
+
+    /// SR1255 (14c): `padding-block: 10px` is top and bottom padding.
+    #[test]
+    fn audit_css_padding_block() {
+        let mut e = audit_css_engine("#t { padding-block: 10px }", r#"<div id="t"></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "padding-top"), "10px");
+        assert_eq!(imgalt_rect(&mut e, "t").3.round(), 20.0);
+    }
+
+    /// SR1255 (14d): `inset-inline-start: 15px` in ltr is `left`.
+    #[test]
+    fn audit_css_inset_inline_start() {
+        let mut e = audit_css_engine(
+            "#p { position: relative; height: 50px } #c { position: absolute; top: 0; inset-inline-start: 15px; width: 10px; height: 10px }",
+            r#"<div id="p"><div id="c"></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "c").0.round(), 15.0);
+    }
+
+    /// SR1255 (15): `#t` is green when the `@media` `q` applies at 400x200.
+    fn audit_css_media(q: &str) -> String {
+        let mut e = audit_css_engine(&format!("#t {{ color: rgb(255, 0, 0) }} @media {q} {{ #t {{ color: rgb(0, 128, 0) }} }}"), r#"<div id="t">x</div>"#);
+        audit_css_cs(&mut e, "t", "color")
+    }
+
+    /// SR1255 (15a): `(min-width: 300px)` applies at 400px.
+    #[test]
+    fn audit_css_media_min_width() {
+        assert_eq!(audit_css_media("(min-width: 300px)"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (15b): range syntax: `(width >= 300px)` applies at 400px, `(width >= 600px)` does not.
+    #[test]
+    fn audit_css_media_range_syntax() {
+        assert_eq!(audit_css_media("(width >= 300px)"), "rgb(0, 128, 0)");
+        assert_eq!(audit_css_media("(width >= 600px)"), "rgb(255, 0, 0)");
+    }
+
+    /// SR1255 (15c): `(hover: hover)` applies on a desktop pointer.
+    #[test]
+    fn audit_css_media_hover() {
+        assert_eq!(audit_css_media("(hover: hover)"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (15d): `(prefers-color-scheme: dark)` does not apply under the default light scheme.
+    #[test]
+    fn audit_css_media_prefers_dark() {
+        assert_eq!(audit_css_media("(prefers-color-scheme: dark)"), "rgb(255, 0, 0)");
+    }
+
+    /// SR1255 (15e): `matchMedia` with range syntax.
+    #[test]
+    fn audit_css_matchmedia_range() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(js_page_eval(&mut e, "String(matchMedia('(width >= 300px)').matches)"), "true");
+    }
+
+    /// SR1255 (16): `@container (min-width: 300px)` applies inside a 380px inline-size container only.
+    #[test]
+    fn audit_css_container_query() {
+        let mut e = audit_css_engine(
+            ".c { container-type: inline-size } #c1 { width: 380px } #c2 { width: 200px } @container (min-width: 300px) { .t { color: rgb(0, 128, 0) } }",
+            r#"<div class="c" id="c1"><div class="t" id="t1">a</div></div><div class="c" id="c2"><div class="t" id="t2">b</div></div>"#,
+        );
+        assert_eq!(audit_css_cs(&mut e, "t1", "color"), "rgb(0, 128, 0)", "browser: the wide container matches");
+        assert_eq!(audit_css_cs(&mut e, "t2", "color"), "rgb(0, 0, 0)", "browser: the narrow one does not");
+    }
+
+    /// SR1255 (17): `#t` is green when `@supports cond` holds.
+    fn audit_css_supports(cond: &str) -> String {
+        let mut e = audit_css_engine(&format!("#t {{ color: rgb(255, 0, 0) }} @supports {cond} {{ #t {{ color: rgb(0, 128, 0) }} }}"), r#"<div id="t">x</div>"#);
+        audit_css_cs(&mut e, "t", "color")
+    }
+
+    /// SR1255 (17a) KNOWN DEFECT: `@supports (display: grid)`. Browser: holds. Today: does not. Cause: `@supports` answers from `declaration_supported`
+    /// (handlers/aether/src/css/mod.rs:1477 `property_supported` + the SR1048 value check), which reports `display: grid` false
+    /// because the engine drops it (unaos/libs/web/layout_core/src/css.rs:3093). Honest today; it flips with AETHER-LAYOUT-GRID.
+    #[test]
+    fn audit_css_supports_decl_known_defect() {
+        assert_eq!(audit_css_supports("(display: grid)"), "rgb(255, 0, 0)", "today: false (browser: true)");
+    }
+
+    /// SR1255 (17b): `@supports selector(:has(a))` holds.
+    #[test]
+    fn audit_css_supports_selector() {
+        assert_eq!(audit_css_supports("selector(:has(a))"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (17c) KNOWN DEFECT: `@supports not (display: grid)`. Browser: does not hold. Today: holds. Cause: `@supports` answers from `declaration_supported`
+    /// (handlers/aether/src/css/mod.rs:1477 `property_supported` + the SR1048 value check), which reports `display: grid` false
+    /// because the engine drops it (unaos/libs/web/layout_core/src/css.rs:3093). Honest today; it flips with AETHER-LAYOUT-GRID.
+    #[test]
+    fn audit_css_supports_not_known_defect() {
+        assert_eq!(audit_css_supports("not (display: grid)"), "rgb(0, 128, 0)", "today: true (browser: false)");
+    }
+
+    /// SR1255 (18a): `@layer base, theme;` orders the layers by the statement: theme wins though base comes later.
+    #[test]
+    fn audit_css_layer_order() {
+        let mut e = audit_css_engine(
+            "@layer base, theme; @layer theme { #t { color: rgb(0, 128, 0) } } @layer base { #t { color: rgb(255, 0, 0) } }",
+            r#"<div id="t">x</div>"#,
+        );
+        assert_eq!(audit_css_cs(&mut e, "t", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (18b): unlayered rules beat layered ones whatever the specificity.
+    #[test]
+    fn audit_css_layer_unlayered_wins() {
+        let mut e = audit_css_engine("#u { color: rgb(0, 128, 0) } @layer x { #u.u { color: rgb(255, 0, 0) } }", r#"<div id="u" class="u">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "u", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (19a): nesting with `&`: `.a { & .b {} }`.
+    #[test]
+    fn audit_css_nesting_ampersand() {
+        let mut e = audit_css_engine(".a { color: rgb(255, 0, 0); & .b { color: rgb(0, 128, 0) } }", r#"<div class="a"><span class="b" id="b">x</span></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "b", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (19b): relaxed nesting without `&`: `.c { .d {} }`.
+    #[test]
+    fn audit_css_nesting_relaxed() {
+        let mut e = audit_css_engine(".c { color: rgb(255, 0, 0); .d { color: rgb(0, 128, 0) } }", r#"<div class="c"><span class="d" id="d">x</span></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (19c): a nested compound with a pseudo-class: `.e { &:not(.z) {} }`.
+    #[test]
+    fn audit_css_nesting_pseudo() {
+        let mut e = audit_css_engine(".e { color: rgb(255, 0, 0); &:not(.z) { color: rgb(0, 128, 0) } }", r#"<div class="e" id="e">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "e", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (20a): an opacity transition reaches its end value.
+    #[test]
+    fn audit_css_transition_opacity_end() {
+        let mut e = live_loop_engine(
+            "<style>#t { height: 10px; opacity: 0; transition: opacity 30ms linear } #t.on { opacity: 1 }</style>",
+            r#"<div id="t"></div>"#,
+            "var t = document.getElementById('t'); t.addEventListener('transitionend', function () { L('te'); }); t.classList.add('on')",
+        );
+        assert_eq!(live_loop_frames(&mut e, "te", 100), "te");
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1");
+    }
+
+    /// SR1255 (20b) KNOWN DEFECT (serialization only): a transform transition ends (`transitionend` arrives). Browser:
+    /// `getComputedStyle().transform` = `matrix(1, 0, 0, 1, 50, 0)`. Today: `translatex(50px)`, the cascaded text. Cause:
+    /// `computed_value` answers `transform` from the cascaded declaration (handlers/aether/src/js/cssom.rs:1146) rather than
+    /// resolving it to a matrix. Owed AETHER-CSSOM-TRANSFORM-MATRIX.
+    #[test]
+    fn audit_css_transition_transform_end_known_defect() {
+        let mut e = live_loop_engine(
+            "<style>#t { height: 10px; width: 10px; transition: transform 30ms linear } #t.on { transform: translateX(50px) }</style>",
+            r#"<div id="t"></div>"#,
+            "var t = document.getElementById('t'); t.addEventListener('transitionend', function () { L('te'); }); t.classList.add('on')",
+        );
+        assert_eq!(live_loop_frames(&mut e, "te", 100), "te");
+        assert_eq!(audit_css_cs(&mut e, "t", "transform"), "translatex(50px)", "today: cascaded text (browser: matrix(1, 0, 0, 1, 50, 0))");
+    }
+
+    /// SR1255 (20c) KNOWN DEFECT: `animation: k 30ms linear 150ms both` (opacity 0.2 -> 0.7), read one frame after it starts.
+    /// Browser: `0.2` during the delay (backwards fill). Today: `1`, the base value. Cause: not reached in one read: the
+    /// before-phase fill is coded (`fills`, unaos/libs/web/layout_core/src/anim.rs:1473-1474), so the delay-phase value does not
+    /// reach getComputedStyle's report on that frame. Owed AETHER-ANIM-FILL-BACKWARDS-DELAY.
+    #[test]
+    fn audit_css_keyframes_fill_both_known_defect() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0.2 } to { opacity: 0.7 } } #t { height: 10px } #t.a { animation: k 30ms linear 150ms both }</style>",
+            r#"<div id="t"></div>"#,
+            "var t = document.getElementById('t'); t.addEventListener('animationend', function () { L('ae'); }); t.classList.add('a')",
+        );
+        live_loop_frames(&mut e, "-", 1);
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1", "today: no backwards fill (browser: 0.2)");
+    }
+
+    /// SR1255 (21) KNOWN DEFECT (geometry read only): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)` in
+    /// 200x100. Browser: `getBoundingClientRect()` at (80, 40) (it includes transforms). Today: (100, 50), the untransformed box.
+    /// Cause: `client_rect` (handlers/aether/src/js/cssom.rs:1058-1062) never applies the box's transform. Owed AETHER-CSSOM-RECT-TRANSFORM.
+    #[test]
+    fn audit_css_translate_centring_known_defect() {
+        let mut e = audit_css_engine(
+            "#p { position: relative; width: 200px; height: 100px } #c { position: absolute; top: 50%; left: 50%; width: 40px; height: 20px; transform: translate(-50%, -50%); background: rgb(0, 0, 255) }",
+            r#"<div id="p"><div id="c"></div></div>"#,
+        );
+        let c = imgalt_rect(&mut e, "c");
+        assert_eq!((c.0.round(), c.1.round()), (100.0, 50.0), "today: untransformed (browser: (80, 40))");
+    }
+
+    /// SR1255 (21b): the translate-centred box PAINTS centred: blue at (100, 50), nothing at its untransformed right edge.
+    #[test]
+    fn audit_css_translate_centring_paint() {
+        let e = audit_css_engine(
+            "#p { position: relative; width: 200px; height: 100px } #c { position: absolute; top: 50%; left: 50%; width: 40px; height: 20px; transform: translate(-50%, -50%); background: rgb(0, 0, 255) }",
+            r#"<div id="p"><div id="c"></div></div>"#,
+        );
+        assert_eq!(imgalt_px(&e, 100, 50), (0, 0, 255));
+        assert_eq!(imgalt_px(&e, 125, 55), (255, 255, 255), "nothing painted at the untransformed place");
+    }
+
+    /// SR1255 (22a): `margin: auto` centres a flex item on both axes.
+    #[test]
+    fn audit_css_margin_auto_flex() {
+        let mut e = audit_css_engine("#f { display: flex; height: 100px } #c { margin: auto; width: 100px; height: 20px }", r#"<div id="f"><div id="c"></div></div>"#);
+        let c = imgalt_rect(&mut e, "c");
+        assert_eq!((c.0.round(), c.1.round()), (150.0, 40.0));
+    }
+
+    /// SR1255 (22b): `margin: auto` centres a grid item on both axes.
+    #[test]
+    fn audit_css_margin_auto_grid() {
+        let mut e = audit_css_engine("#g { display: grid; height: 100px } #c { margin: auto; width: 100px; height: 20px }", r#"<div id="g"><div id="c"></div></div>"#);
+        let c = imgalt_rect(&mut e, "c");
+        assert_eq!((c.0.round(), c.1.round()), (150.0, 40.0));
+    }
+
+    /// SR1255 (23a): `border-radius` + `overflow: hidden` clips a child to the rounded shape.
+    #[test]
+    fn audit_css_radius_overflow_clip() {
+        let e = audit_css_engine(
+            "#p { width: 100px; height: 100px; border-radius: 50px; overflow: hidden } #c { width: 100px; height: 100px; background: rgb(255, 0, 0) }",
+            r#"<div id="p"><div id="c"></div></div>"#,
+        );
+        assert_eq!(imgalt_px(&e, 3, 3), (255, 255, 255), "browser: the corner is clipped");
+        assert_eq!(imgalt_px(&e, 50, 50), (255, 0, 0));
+    }
+
+    /// SR1255 (23b): a `box-shadow` spread paints outside the box.
+    #[test]
+    fn audit_css_box_shadow_spread() {
+        let e = audit_css_engine("#b { margin: 20px; width: 50px; height: 50px; box-shadow: 0 0 0 5px rgb(0, 0, 255) }", r#"<div id="b"></div>"#);
+        assert_eq!(imgalt_px(&e, 17, 45), (0, 0, 255));
+    }
+
+    /// SR1255 (24a): a horizontal `linear-gradient` runs from red at the left to blue at the right.
+    #[test]
+    fn audit_css_linear_gradient() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(to right, rgb(255, 0, 0), rgb(0, 0, 255)) }", r#"<div id="g"></div>"#);
+        let (l, r) = (imgalt_px(&e, 2, 10), imgalt_px(&e, 197, 10));
+        assert!(l.0 > 200 && l.2 < 60, "left {l:?}");
+        assert!(r.2 > 200 && r.0 < 60, "right {r:?}");
+    }
+
+    /// SR1255 (24b) KNOWN DEFECT: `linear-gradient(green, green) 0 0 / 50% 100% no-repeat, blue`. Browser: green on the left half,
+    /// blue on the right. Today: green on both. Cause: a gradient layer is painted over the whole box
+    /// (`effects::paint_gradient(g, box_sx, box_sy, bw, bh, ..)`, handlers/aether/src/render/mod.rs:2747) without its layer's
+    /// `background-size` / `-position` / `-repeat`, which only the url-image layer resolves (`resolve_bg_geometry`, :2754).
+    /// Owed AETHER-PAINT-GRADIENT-LAYER-GEOMETRY.
+    #[test]
+    fn audit_css_multiple_backgrounds_known_defect() {
+        let e = audit_css_engine(
+            "#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 50% 100% no-repeat, rgb(0, 0, 255) }",
+            r#"<div id="g"></div>"#,
+        );
+        assert_eq!(imgalt_px(&e, 50, 10), (0, 255, 0), "the top layer");
+        assert_eq!(imgalt_px(&e, 150, 10), (0, 255, 0), "today: the layer fills the box (browser: blue)");
+    }
+
+    /// SR1255 (24c): `background-size: cover` stretches a small image over the whole box.
+    #[test]
+    fn audit_css_background_size_cover() {
+        let mut e = audit_css_engine(
+            r#"#b { width: 200px; height: 100px; background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='red'/></svg>") no-repeat; background-size: cover }"#,
+            r#"<div id="b"></div>"#,
+        );
+        e.tick();
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 2, 2), (255, 0, 0));
+        assert_eq!(imgalt_px(&e, 197, 97), (255, 0, 0));
+    }
+
+    /// SR1255 (25a): `filter: blur(4px)` bleeds colour outside the box.
+    #[test]
+    fn audit_css_filter_blur() {
+        let e = audit_css_engine("#b { margin: 20px; width: 20px; height: 20px; background: rgb(255, 0, 0); filter: blur(4px) }", r#"<div id="b"></div>"#);
+        let p = imgalt_px(&e, 18, 30);
+        assert!(p.1 < 250, "browser: 2px outside the box is tinted, got {p:?}");
+    }
+
+    /// SR1255 (25b): `backdrop-filter: invert(1)` inverts what is painted behind it.
+    #[test]
+    fn audit_css_backdrop_filter() {
+        let e = audit_css_engine(
+            "#bg { position: absolute; top: 0; left: 0; width: 200px; height: 200px; background: rgb(255, 255, 255) } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; backdrop-filter: invert(1) }",
+            r#"<div id="bg"></div><div id="o"></div>"#,
+        );
+        assert_eq!(imgalt_px(&e, 50, 50), (0, 0, 0));
+    }
+
+    /// SR1255 (26): `writing-mode: vertical-rl` stacks block children from right to left.
+    #[test]
+    fn audit_css_writing_mode_vertical_rl() {
+        let mut e = audit_css_engine("#v { writing-mode: vertical-rl } #v div { width: 20px; height: 50px }", r#"<div id="v"><div id="v1"></div><div id="v2"></div></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "v1"), imgalt_rect(&mut e, "v2"));
+        assert!(a.0 > b.0, "browser: the first block is right of the second ({} vs {})", a.0, b.0);
+    }
+
+    /// SR1255 (27a) KNOWN DEFECT: two `border: 2px` cells in `border-collapse: collapse`. Browser: the cells abut (cell b's
+    /// rect starts where a's ends: the shared border is split half and half). Today: b starts 2px inside a. Cause: the collapse
+    /// model pulls each later cell back by the whole shared border (unaos/libs/web/layout_core/src/table.rs:335-336, also the
+    /// module note :14-15). Owed AETHER-TABLE-COLLAPSE-HALF-BORDERS.
+    #[test]
+    fn audit_css_table_border_collapse_known_defect() {
+        let mut e = audit_css_engine(
+            "td { border: 2px solid rgb(0, 0, 0); width: 50px }",
+            r#"<table style="border-collapse:collapse"><tr><td id="a">x</td><td id="b">y</td></tr></table>"#,
+        );
+        let (a, b) = (imgalt_rect(&mut e, "a"), imgalt_rect(&mut e, "b"));
+        assert_eq!(b.0.round(), (a.0 + a.2).round() - 2.0, "today: a 2px overlap (browser: 0)");
+    }
+
+    /// SR1255 (27b): a `colspan=2` cell is as wide as the two cells below it.
+    #[test]
+    fn audit_css_table_colspan() {
+        let mut e = audit_css_engine(
+            "",
+            r#"<table style="border-spacing:0"><tr><td id="w" colspan="2">x</td></tr><tr><td id="c1" style="width:50px">a</td><td id="c2" style="width:70px">b</td></tr></table>"#,
+        );
+        let (w, c1, c2) = (imgalt_rect(&mut e, "w"), imgalt_rect(&mut e, "c1"), imgalt_rect(&mut e, "c2"));
+        assert_eq!(w.2.round(), (c1.2 + c2.2).round());
+    }
+
+    /// SR1255 (27c): a `rowspan=2` cell is as tall as the two rows.
+    #[test]
+    fn audit_css_table_rowspan() {
+        let mut e = audit_css_engine(
+            "",
+            r#"<table style="border-spacing:0"><tr><td id="r" rowspan="2">x</td><td id="r1" style="height:30px">a</td></tr><tr><td id="r2" style="height:40px">b</td></tr></table>"#,
+        );
+        let (r, r1, r2) = (imgalt_rect(&mut e, "r"), imgalt_rect(&mut e, "r1"), imgalt_rect(&mut e, "r2"));
+        assert_eq!(r.3.round(), (r1.3 + r2.3).round());
+    }
+
+    /// SR1255 (27d): `table-layout: fixed` takes the first row's widths: 100px and the rest.
+    #[test]
+    fn audit_css_table_layout_fixed() {
+        let mut e = audit_css_engine(
+            "td { padding: 0 }",
+            r#"<table style="table-layout:fixed;width:300px;border-spacing:0"><tr><td id="f1" style="width:100px">a</td><td id="f2">bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</td></tr></table>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "f1").2.round(), 100.0);
+        assert_eq!(imgalt_rect(&mut e, "f2").2.round(), 200.0);
+    }
+
+    /// SR1255 (28) KNOWN DEFECT: `columns: 2; column-gap: 0` around four 50px blocks. Browser: block 3 at (200, 0) (two balanced
+    /// columns). Today: (0, 100), one column. Cause: multicol fragments only an inline formatting context
+    /// (`multicol::is_multicol` / `balance_ifc` are entered from the inline pass, unaos/libs/web/layout_core/src/inline.rs:327);
+    /// block children are not fragmented. Owed AETHER-LAYOUT-MULTICOL-BLOCKS.
+    #[test]
+    fn audit_css_multicol_known_defect() {
+        let mut e = audit_css_engine(
+            "#m { width: 400px; columns: 2; column-gap: 0 } #m div { height: 50px }",
+            r#"<div id="m"><div id="m1"></div><div id="m2"></div><div id="m3"></div><div id="m4"></div></div>"#,
+        );
+        let m3 = imgalt_rect(&mut e, "m3");
+        assert_eq!((m3.0.round(), m3.1.round()), (0.0, 100.0), "today: one column (browser: (200, 0))");
+    }
+
+    /// SR1255 (29a): `clear: both` moves a block below a float.
+    #[test]
+    fn audit_css_float_clear() {
+        let mut e = audit_css_engine("", r#"<div style="float:left;width:100px;height:50px"></div><div id="c" style="clear:both;height:10px"></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "c").1.round(), 50.0);
+    }
+
+    /// SR1255 (29b): the clearfix (`::after { content: ""; display: table; clear: both }`) makes a parent contain its float.
+    #[test]
+    fn audit_css_clearfix() {
+        let mut e = audit_css_engine(
+            r#".cf::after { content: ""; display: table; clear: both }"#,
+            r#"<div id="p" class="cf"><div style="float:left;width:100px;height:50px"></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "p").3.round(), 50.0);
+    }
+
+    /// SR1255 (29c) KNOWN DEFECT: a 100x100 float with `shape-outside: circle(50%)`. Browser: the first line wraps the circle (an
+    /// inline-block there starts near x 88). Today: x 100 (the float's box). Cause: unparsed: `shape-outside` reaches the
+    /// `apply_declaration` catch-all (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-CSS-SHAPE-OUTSIDE.
+    #[test]
+    fn audit_css_shape_outside_known_defect() {
+        let mut e = audit_css_engine(
+            "",
+            r#"<div style="float:left;width:100px;height:100px;shape-outside:circle(50%)"></div><span id="s" style="display:inline-block;width:10px;height:10px"></span>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "s").0.round(), 100.0, "today: the float's box (browser: about 88)");
+    }
+
+    /// SR1255 (30a): `::before { content: attr(data-x) }` generates the attribute's text.
+    #[test]
+    fn audit_css_before_attr() {
+        let mut e = audit_css_engine(
+            ".g::before { content: attr(data-x) }",
+            r#"<span id="g" class="g" data-x="WWWW" style="display:inline-block"></span> <span id="z" style="display:inline-block"></span>"#,
+        );
+        assert!(imgalt_rect(&mut e, "g").2 > 20.0, "browser: four W's wide");
+    }
+
+    /// SR1255 (30b): CSS counters: the tenth `counter(n)` (two digits) is wider than the first.
+    #[test]
+    fn audit_css_counters() {
+        let spans: String = (1..=10).map(|i| format!(r#"<span class="c" id="c{i}"></span> "#)).collect();
+        let mut e = audit_css_engine(
+            "#w { counter-reset: n } .c { display: inline-block; counter-increment: n } .c::before { content: counter(n) }",
+            &format!(r#"<div id="w">{spans}</div>"#),
+        );
+        let (a, b) = (imgalt_rect(&mut e, "c1").2, imgalt_rect(&mut e, "c10").2);
+        assert!(a > 0.0 && b > a + 3.0, "browser: '1' then '10' ({a} vs {b})");
+    }
+
+    /// SR1255 (31a): a script-focused text input matches `:focus-visible`.
+    #[test]
+    fn audit_css_focus_visible() {
+        let mut e = audit_css_engine("#i:focus-visible { background-color: rgb(0, 128, 0) }", r#"<input id="i">"#);
+        js_page_eval(&mut e, "document.getElementById('i').focus(); ''");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (31b): `:focus-within` matches the parent of the focused input.
+    #[test]
+    fn audit_css_focus_within() {
+        let mut e = audit_css_engine("#w:focus-within { background-color: rgb(0, 128, 0) }", r#"<div id="w"><input id="i"></div>"#);
+        js_page_eval(&mut e, "document.getElementById('i').focus(); ''");
+        assert_eq!(audit_css_cs(&mut e, "w", "background-color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255: how many painted pixels in `#id`'s box satisfy `f`.
+    fn audit_css_count(e: &mut crate::AetherEngine, id: &str, f: impl Fn((u8, u8, u8)) -> bool) -> usize {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, y0) = (l.max(0.0) as usize, t.max(0.0) as usize);
+        let (x1, y1) = (((l + w) as usize).min(e.width as usize), ((t + h) as usize).min(199));
+        let e: &crate::AetherEngine = e;
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| f(imgalt_px(e, x, y))).count()
+    }
+
+    /// SR1255 (31c) KNOWN DEFECT: `::placeholder { color: rgb(255, 0, 0) }`. Browser: red placeholder ink. Today: none. Cause: rules on this pseudo-element are only ledgered
+    /// (`pseudo-element-rule:`, handlers/aether/src/css/mod.rs:142-143 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-PLACEHOLDER-PSEUDO.
+    #[test]
+    fn audit_css_placeholder_known_defect() {
+        let mut e = audit_css_engine(
+            "#i::placeholder { color: rgb(255, 0, 0) }",
+            r#"<input id="i" placeholder="MMMMMM" style="font-size:20px;width:200px;height:40px">"#,
+        );
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "i", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: not red (browser: red ink)");
+    }
+
+    /// SR1255 (31d) KNOWN DEFECT: `::selection { background-color: rgb(0, 255, 0) }` over a script selection. Browser: a green
+    /// selection background. Today: none green. Cause: rules on this pseudo-element are only ledgered
+    /// (`pseudo-element-rule:`, handlers/aether/src/css/mod.rs:142-143 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-SELECTION-PSEUDO.
+    #[test]
+    fn audit_css_selection_pseudo_known_defect() {
+        let mut e = audit_css_engine("#s::selection { background-color: rgb(0, 255, 0) }", r#"<span id="s" style="font-size:20px">MMMMMM</span>"#);
+        js_page_eval(&mut e, "getSelection().selectAllChildren(document.getElementById('s')); ''");
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 < 40 && p.1 > 220 && p.2 < 40), 0, "today: not green (browser: green)");
+    }
+
+    /// SR1255 (32a): `pointer-events: none` on an overlay: `elementFromPoint` finds what is under it.
+    #[test]
+    fn audit_css_pointer_events_none_hit() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
+            r#"<div id="u"></div><div id="o"></div>"#,
+        );
+        assert_eq!(js_page_eval(&mut e, "String(document.elementFromPoint(50, 50).id)"), "u");
+    }
+
+    /// SR1255 (32b) KNOWN DEFECT: a click on a `pointer-events: none` overlay. Browser: the click lands on `#u` under it. Today:
+    /// on the overlay `#o`. Cause: the engine's hit test for input events (`hit_test_at`, handlers/aether/src/lib.rs:693) never
+    /// reads `pointer-events`; only `elementFromPoint`'s own walk filters it (handlers/aether/src/js/cssom.rs:1568).
+    /// Owed AETHER-HIT-POINTER-EVENTS-NONE.
+    #[test]
+    fn audit_css_pointer_events_none_click_known_defect() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
+            r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o" onclick="hits += 'o'"></div>"#,
+        );
+        click_id(&mut e, "o");
+        assert_eq!(js_page_eval(&mut e, "hits"), "o", "today: the overlay (browser: u)");
+    }
+
+    /// SR1255 (32c): `user-select: none` computes (Chromium's Selection API ignores it, so the computed value is the observable).
+    #[test]
+    fn audit_css_user_select_none() {
+        let mut e = audit_css_engine("#t { user-select: none }", r#"<div id="t">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "user-select"), "none");
+    }
+
+    /// SR1255 (32d): `cursor: pointer` is the cursor over the element.
+    #[test]
+    fn audit_css_cursor_pointer() {
+        let mut e = audit_css_engine("#c { cursor: pointer; width: 100px; height: 50px }", r#"<div id="c"></div>"#);
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 25.0));
+        assert_eq!(e.cursor(), "pointer");
+    }
+
+    /// SR1255 (33): `elementFromPoint` over a 100x100 overlay with `style` covering `#base`.
+    fn audit_css_overlay_hit(style: &str) -> String {
+        let mut e = audit_css_engine(
+            "#base { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px }",
+            &format!(r#"<div id="base"></div><div id="o" style="{style}"></div>"#),
+        );
+        js_page_eval(&mut e, "String(document.elementFromPoint(50, 50).id)")
+    }
+
+    /// SR1255 (33a): a `visibility: hidden` overlay is not hit.
+    #[test]
+    fn audit_css_visibility_hidden_hit() {
+        assert_eq!(audit_css_overlay_hit("visibility:hidden"), "base");
+    }
+
+    /// SR1255 (33b): a `display: none` overlay is not hit.
+    #[test]
+    fn audit_css_display_none_hit() {
+        assert_eq!(audit_css_overlay_hit("display:none"), "base");
+    }
+
+    /// SR1255 (33c) KNOWN DEFECT: `elementFromPoint` over an `opacity: 0` overlay. Browser: the overlay (opacity 0 is still a
+    /// hit-test target). Today: `base` under it. Cause: as far as one read goes, the painter's "visibility:hidden / opacity:0 keep
+    /// their space but paint nothing" skip (handlers/aether/src/render/mod.rs:2602) leaves the box out of the frame boxes
+    /// `elementFromPoint` walks (handlers/aether/src/js/cssom.rs:1534). Owed AETHER-HIT-OPACITY-ZERO.
+    #[test]
+    fn audit_css_opacity_zero_hit_known_defect() {
+        assert_eq!(audit_css_overlay_hit("opacity:0"), "base", "today: not hit (browser: o)");
+    }
+
+    /// SR1255 (34a): `width: fit-content` is the text's width, about 76 for "hello world" (the run-1 reference, an `inline-block` span of the
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
+    #[test]
+    fn audit_css_width_fit_content() {
+        let mut e = audit_css_engine("", r#"<div id="f" style="width:fit-content">hello world</div>"#);
+        let f = imgalt_rect(&mut e, "f").2;
+        assert!(f > 65.0 && f < 90.0, "browser: about 76, got {f}");
+    }
+
+    /// SR1255 (34b): `width: min-content` is the longest word, about 53 for "bbbbbb" (the run-1 reference, an `inline-block` span of the
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
+    #[test]
+    fn audit_css_width_min_content() {
+        let mut e = audit_css_engine("", r#"<div id="m" style="width:min-content">aa bbbbbb</div>"#);
+        let m = imgalt_rect(&mut e, "m").2;
+        assert!(m > 45.0 && m < 62.0, "browser: about 53, got {m}");
+    }
+
+    /// SR1255 (34c): `width: max-content` overflows a 100px parent with the unwrapped line, about 172 (the run-1 reference, an `inline-block` span of the
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
+    #[test]
+    fn audit_css_width_max_content() {
+        let mut e = audit_css_engine("", r#"<div style="width:100px"><div id="x" style="width:max-content">alpha beta gamma delta</div></div>"#);
+        let x = imgalt_rect(&mut e, "x").2;
+        assert!(x > 155.0 && x < 190.0, "browser: about 172, got {x}");
+    }
+
+    /// SR1255 (35a): a unitless `line-height` inherits as the number: 2 x 20px = 40px.
+    #[test]
+    fn audit_css_line_height_unitless() {
+        let mut e = audit_css_engine("#p { font-size: 10px; line-height: 2 } #c { font-size: 20px }", r#"<div id="p"><div id="c">x</div></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "c", "line-height"), "40px");
+    }
+
+    /// SR1255 (35b): a block holding only a 50x50 inline-block is taller than 50 (the baseline gap under it).
+    #[test]
+    fn audit_css_baseline_gap_inline_block() {
+        let mut e = audit_css_engine("", r#"<div id="d"><span style="display:inline-block;width:50px;height:50px"></span></div>"#);
+        let h = imgalt_rect(&mut e, "d").3;
+        assert!(h > 52.0, "browser: about 55, got {h}");
+    }
+
+    /// SR1255 (35c): a block holding only a 50x50 img is taller than 50 (the classic gap under an image).
+    #[test]
+    fn audit_css_baseline_gap_img() {
+        let mut e = audit_css_engine("", &format!(r#"<div id="d"><img style="width:50px;height:50px" src="{AUDIT_CSS_RED_SVG}"></div>"#));
+        e.tick();
+        e.render_frame();
+        let h = imgalt_rect(&mut e, "d").3;
+        assert!(h > 52.0, "browser: about 55, got {h}");
+    }
+
+    /// SR1255 (35d): `vertical-align: top` removes the gap: the block is 50 tall.
+    #[test]
+    fn audit_css_vertical_align_top() {
+        let mut e = audit_css_engine("", r#"<div id="d"><span style="display:inline-block;width:50px;height:50px;vertical-align:top"></span></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "d").3.round(), 50.0);
+    }
+
+    /// SR1255 (36): the width of `#t` styled `width: <w>; height: 1px` under `extra` CSS.
+    fn audit_css_unit_width(extra: &str, w: &str) -> f64 {
+        let mut e = audit_css_engine(&format!("{extra} #t {{ width: {w}; height: 1px }}"), r#"<div id="p"><div id="t"></div></div>"#);
+        imgalt_rect(&mut e, "t").2
+    }
+
+    /// SR1255 (36a): `rem` follows the root font size.
+    #[test]
+    fn audit_css_unit_rem() {
+        assert_eq!(audit_css_unit_width("html { font-size: 20px }", "2rem").round(), 40.0);
+    }
+
+    /// SR1255 (36b): `em` follows the element's (inherited) font size.
+    #[test]
+    fn audit_css_unit_em() {
+        assert_eq!(audit_css_unit_width("#p { font-size: 10px }", "3em").round(), 30.0);
+    }
+
+    /// SR1255 (36c): `50vw` at 400px.
+    #[test]
+    fn audit_css_unit_vw() {
+        assert_eq!(audit_css_unit_width("", "50vw").round(), 200.0);
+    }
+
+    /// SR1255 (36d): `50vh` at a 200px-tall viewport.
+    #[test]
+    fn audit_css_unit_vh() {
+        assert_eq!(audit_css_unit_width("", "50vh").round(), 100.0);
+    }
+
+    /// SR1255 (36e): `100dvh` at a 200px-tall viewport.
+    #[test]
+    fn audit_css_unit_dvh() {
+        assert_eq!(audit_css_unit_width("", "100dvh").round(), 200.0);
+    }
+
+    /// SR1255 (36f): `10ch` in 16px monospace is ten `0` advances, about 96 (the run-1 reference, an `inline-block` span of the
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
+    #[test]
+    fn audit_css_unit_ch() {
+        let mut e = audit_css_engine("#t { font: 16px monospace; width: 10ch; height: 1px }", r#"<div id="t"></div>"#);
+        let t = imgalt_rect(&mut e, "t").2;
+        assert!(t > 90.0 && t < 102.0, "browser: about 96, got {t}");
+    }
+
+    /// SR1255 (37a): `hsl()` computes to rgb.
+    #[test]
+    fn audit_css_colour_hsl() {
+        let mut e = audit_css_engine("#t { color: hsl(120, 100%, 25%) }", r#"<div id="t">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (37b) KNOWN DEFECT: `background-color: color-mix(in srgb, red 50%, blue)`. Browser: (128, 0, 128). Today: white
+    /// (the declaration is dropped). Cause: unparsed: `parse_color` has no `color-mix` arm (unaos/libs/web/css_core/src/color.rs:297
+    /// `_ => None`). Owed AETHER-CSS-COLOR-MIX.
+    #[test]
+    fn audit_css_colour_mix_known_defect() {
+        let e = audit_css_engine("#m { width: 50px; height: 50px; background-color: color-mix(in srgb, rgb(255, 0, 0) 50%, rgb(0, 0, 255)) }", r#"<div id="m"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 255, 255), "today: dropped (browser: (128, 0, 128))");
+    }
+
+    /// SR1255 (37c) KNOWN DEFECT: `background-color: oklch(0.628 0.2577 29.23)`. Browser: sRGB red. Today: white (dropped).
+    /// Cause: unparsed: `parse_color` has no `oklch` / `oklab` / `lab` / `lch` arm (unaos/libs/web/css_core/src/color.rs:297
+    /// `_ => None`). Owed AETHER-CSS-OKLCH.
+    #[test]
+    fn audit_css_colour_oklch_known_defect() {
+        let e = audit_css_engine("#m { width: 50px; height: 50px; background-color: oklch(0.628 0.2577 29.23) }", r#"<div id="m"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 255, 255), "today: dropped (browser: red)");
+    }
+
+    /// SR1255 (37d): `border-color: currentColor` takes `color`.
+    #[test]
+    fn audit_css_colour_current_color() {
+        let mut e = audit_css_engine("#c { color: rgb(0, 128, 0); border: 2px solid currentColor }", r#"<div id="c">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "c", "border-top-color"), "rgb(0, 128, 0)");
+    }
+
+    /// SR1255 (37e) KNOWN DEFECT: a checked checkbox with `accent-color: rgb(255, 0, 0)`. Browser: a red check box. Today: no red
+    /// pixel. Cause: unparsed: `accent-color` reaches the `apply_declaration` catch-all
+    /// (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-FORMS-ACCENT-COLOR.
+    #[test]
+    fn audit_css_accent_color_known_defect() {
+        let mut e = audit_css_engine("", r#"<input type="checkbox" id="k" checked style="accent-color:rgb(255,0,0);width:30px;height:30px;margin:0">"#);
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "k", |p| p.0 > 200 && p.1 < 60 && p.2 < 60), 0, "today: not red (browser: red)");
+    }
+
+    /// SR1255 (38a): `outline-offset: 5px` draws the outline 5px outside the border edge.
+    #[test]
+    fn audit_css_outline_offset() {
+        let e = audit_css_engine("#o { margin: 20px; width: 50px; height: 50px; outline: 2px solid rgb(255, 0, 0); outline-offset: 5px }", r#"<div id="o"></div>"#);
+        assert_eq!(imgalt_px(&e, 14, 45), (255, 0, 0), "browser: the outline 6px outside");
+        assert_eq!(imgalt_px(&e, 18, 45), (255, 255, 255), "browser: the offset gap");
+    }
+
+    /// SR1255 (38b) KNOWN DEFECT: `border: 10px solid black; border-image: linear-gradient(red, red) 1`. Browser: the border paints
+    /// red. Today: black (the border-color). Cause: unparsed: `border-image` reaches the `apply_declaration` catch-all
+    /// (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-PAINT-BORDER-IMAGE.
+    #[test]
+    fn audit_css_border_image_known_defect() {
+        let e = audit_css_engine(
+            "#b { width: 50px; height: 50px; border: 10px solid rgb(0, 0, 0); border-image: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) 1 }",
+            r#"<div id="b"></div>"#,
+        );
+        assert_eq!(imgalt_px(&e, 5, 35), (0, 0, 0), "today: the border colour (browser: red)");
+    }
+
+    /// SR1255 (39a): an absolute box with `left` and `right` and no width stretches between them.
+    #[test]
+    fn audit_css_abs_left_right_width() {
+        let mut e = audit_css_engine("#p { position: relative; width: 400px; height: 50px } #a { position: absolute; left: 20px; right: 30px; top: 0 }", r#"<div id="p"><div id="a">x</div></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "a").2.round(), 350.0);
+    }
+
+    /// SR1255 (39b): an absolute box with only `left` shrinks to fit its text, about 76 for "hello world" (the run-1 reference, an `inline-block` span of the
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
+    #[test]
+    fn audit_css_abs_shrink_to_fit() {
+        let mut e = audit_css_engine("#p { position: relative; height: 50px } #a { position: absolute; left: 20px; top: 0 }", r#"<div id="p"><div id="a">hello world</div></div>"#);
+        let a = imgalt_rect(&mut e, "a").2;
+        assert!(a > 65.0 && a < 90.0, "browser: about 76, got {a}");
+    }
+
+    /// SR1255 (34d) KNOWN DEFECT: an `inline-block` span holding text right after a block sibling. Browser: shrink-to-fit, about
+    /// 76 for "hello world". Today: 400, the containing block's width. Cause: `apply_display` turns `inline-block` into a block
+    /// (a column flex, unaos/libs/web/layout_core/src/css.rs:3080-3086) and the shrink-to-fit is left to the inline pass; an
+    /// inline-block that is the whole inline run after a block takes the placeholder full width (as far as one read goes:
+    /// `blockwidth.rs`'s placeholder turn). Owed AETHER-LAYOUT-INLINE-BLOCK-SHRINK.
+    #[test]
+    fn audit_css_inline_block_text_after_block_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="f" style="width:fit-content">hello world</div><span id="s" style="display:inline-block">hello world</span>"#);
+        assert_eq!(imgalt_rect(&mut e, "s").2.round(), 400.0, "today: full width (browser: about 76)");
+    }
+
+    /// SR1255 (40a): a `flex: 1; min-height: 0` child of a 200px column flex takes the rest (150), not its content.
+    #[test]
+    fn audit_css_flex_child_min_height_zero() {
+        let mut e = audit_css_engine(
+            "#col { display: flex; flex-direction: column; height: 200px } #hd { height: 50px; flex: none } #m { flex: 1; min-height: 0 }",
+            r#"<div id="col"><div id="hd"></div><div id="m"><div style="height:500px"></div></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "m").3.round(), 150.0);
+    }
+
+    /// SR1255 (40b): without `min-height: 0` the flex child's automatic minimum is its content (500): the classic overflow.
+    #[test]
+    fn audit_css_flex_child_min_height_auto() {
+        let mut e = audit_css_engine(
+            "#col { display: flex; flex-direction: column; height: 200px } #hd { height: 50px; flex: none } #m { flex: 1 }",
+            r#"<div id="col"><div id="hd"></div><div id="m"><div style="height:500px"></div></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "m").3.round(), 500.0);
+    }
+
+    /// SR1255 (41): `box-sizing: border-box` keeps padding and border inside the width.
+    #[test]
+    fn audit_css_box_sizing_border_box() {
+        let mut e = audit_css_engine(
+            ".b { width: 200px; height: 10px; padding: 20px; border: 5px solid rgb(0, 0, 0) }",
+            r#"<div class="b" id="bb" style="box-sizing:border-box"></div><div class="b" id="cb"></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "bb").2.round(), 200.0);
+        assert_eq!(imgalt_rect(&mut e, "cb").2.round(), 250.0);
+    }
+
+    /// SR1255 (42): `justify-content: space-between; align-items: center`.
+    #[test]
+    fn audit_css_flex_justify_align() {
+        let mut e = audit_css_engine(
+            "#f { display: flex; justify-content: space-between; align-items: center; height: 100px } #f div { width: 50px; height: 20px }",
+            r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#,
+        );
+        let xs: Vec<f64> = ["a", "b", "c"].iter().map(|i| imgalt_rect(&mut e, i).0.round()).collect();
+        assert_eq!(xs, vec![0.0, 175.0, 350.0]);
+        assert_eq!(imgalt_rect(&mut e, "b").1.round(), 40.0);
+    }
+
+    /// SR1255 (43): the responsive image: `max-width: 100%; height: auto` on an 800x400 img in 400px is 400x200.
+    #[test]
+    fn audit_css_img_max_width_auto_height() {
+        let src = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='400'><rect width='800' height='400' fill='red'/></svg>";
+        let mut e = audit_css_engine("", &format!(r#"<div style="width:400px"><img id="i" width="800" height="400" style="max-width:100%;height:auto" src="{src}"></div>"#));
+        e.tick();
+        e.render_frame();
+        let i = imgalt_rect(&mut e, "i");
+        assert_eq!((i.2.round(), i.3.round()), (400.0, 200.0));
+    }
+
+    /// SR1255 (44): the whitespace between two inline-blocks is one space wide.
+    #[test]
+    fn audit_css_inline_block_whitespace_gap() {
+        let mut e = audit_css_engine(
+            ".ib { display: inline-block; width: 50px; height: 10px }",
+            "<span class=\"ib\" id=\"a\"></span>\n<span class=\"ib\" id=\"b\"></span>",
+        );
+        let b = imgalt_rect(&mut e, "b").0;
+        assert!(b > 51.0 && b < 60.0, "browser: about 54.4, got {b}");
+    }
+
+    /// SR1255 (45a): the `hidden` attribute generates no box.
+    #[test]
+    fn audit_css_hidden_attribute() {
+        let mut e = audit_css_engine("", r#"<div id="h" hidden style="height:20px">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "h", "display"), "none");
+        let h = imgalt_rect(&mut e, "h");
+        assert_eq!((h.2, h.3), (0.0, 0.0));
+    }
+
+    /// SR1255 (45b) KNOWN DEFECT: a `display: contents` wrapper in a flex row. Browser: its children are flex items: `#b` at
+    /// (50, 0). Today: `#b` at (0, 10), stacked inside the wrapper as a block. Cause: `display: contents` falls to
+    /// `apply_display`'s `other =>` arm, which only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093), so the wrapper keeps
+    /// a box. Owed AETHER-LAYOUT-DISPLAY-CONTENTS.
+    #[test]
+    fn audit_css_display_contents_known_defect() {
+        let mut e = audit_css_engine(
+            "#f { display: flex } #f span { display: block; width: 50px; height: 10px }",
+            r#"<div id="f"><div style="display:contents"><span id="a"></span><span id="b"></span></div></div>"#,
+        );
+        let b = imgalt_rect(&mut e, "b");
+        assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
