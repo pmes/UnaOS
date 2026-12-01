@@ -8194,3 +8194,31 @@ mod striamultiselecttrackmovexfadedest_tests {
         assert_eq!(video(None).move_many_track(&[(0, 1)], 2, 5), Err(EditError::Transition), "half picked, no overlap: SR998 kept");
     }
 }
+
+// ---- STRIAEXPORTPRESETEDLCOLON (LEDGER SR9970): the one preset name rule (named tail block) ----
+// SR9234 owed NLE-EXPORT-PRESET-EDLCOLON: the save word refused a `:` / `,` preset name but an EDL could still carry one.
+// This is THE rule both readers call: the host face's save check (`stria::nle_face` `preset_name_refusal`) and the face's
+// open note (`Face::with_doc`). The EDL read (`edl::export_comment`) still takes such a name, so a document holding one
+// opens on the host and in the kernel Player alike; the face names it at open.
+
+/// STRIAEXPORTPRESETEDLCOLON (SR9970): true when stria-view's `--do` cannot carry `name` (it splits its script on `,`
+/// and each token on `:`).
+pub fn preset_name_unreachable(name: &str) -> bool {
+    name.contains([':', ','])
+}
+
+#[cfg(test)]
+mod striaexportpresetedlcolon_tests {
+    use super::preset_name_unreachable;
+
+    /// STRIAEXPORTPRESETEDLCOLON M3: a `:` or `,` anywhere flags the name; any other name (quotes, spaces, empty) is carried.
+    #[test]
+    fn striaexportpresetedlcolon_name_rule() {
+        for name in ["a:b", "a,b", ":", ",", "Daily cut:"] {
+            assert!(preset_name_unreachable(name), "{name}");
+        }
+        for name in ["Daily cut", "Take \"1\"", "", "a;b"] {
+            assert!(!preset_name_unreachable(name), "{name}");
+        }
+    }
+}

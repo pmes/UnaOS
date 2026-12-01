@@ -2563,3 +2563,27 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+// ---- STRIAEXPORTPRESETEDLCOLON (LEDGER SR9970): a `:` / `,` preset name still reads (named tail block) ----
+// The `* UNA EXPORT` grammar is unchanged: a name the witness cannot carry (`crate::preset_name_unreachable`) still parses,
+// so the document opens; the host face names such presets at open (`stria::nle_face` `Face::with_doc`).
+#[cfg(test)]
+mod striaexportpresetedlcolon_tests {
+    use super::*;
+    use crate::{Clip, ExportPreset, Kind, PresetRange};
+
+    /// STRIAEXPORTPRESETEDLCOLON M3: presets named `a:b` and `x,y` write and read back unchanged.
+    #[test]
+    fn striaexportpresetedlcolon_colon_name_still_parses() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let p = |name: &str| ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from("png"), audio: String::from("wav"), range: PresetRange::Whole };
+        let tl = tl.put_export_preset(p("a:b")).unwrap().put_export_preset(p("x,y")).unwrap();
+        let text = write(&tl, "T").unwrap();
+        assert!(text.contains("* UNA EXPORT \"a:b\" png wav all \"/out\"\n"), "{text}");
+        let back = parse(&text, 25).unwrap();
+        assert_eq!(back.export_presets, tl.export_presets);
+        assert!(crate::preset_name_unreachable(&back.export_presets[0].name));
+    }
+}

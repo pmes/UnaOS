@@ -28849,3 +28849,30 @@ fn striaclipswapsyncbutton_face_button_words() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "refused, unchanged");
     println!("striaclipswapsyncbutton: swap-next-sync moved B to 25 on V1 and A1; swap-prev-sync bare -> {msg}");
 }
+
+// ---- STRIAEXPORTPRESETEDLCOLON (LEDGER SR9970): a `:` / `,` preset name read from an EDL, named at open (named tail block) ----
+
+/// A document holding presets named `a:b` and `x,y` (and `ok`) still opens: the presets are there, the open road's message
+/// row names the two a `--do` token cannot reach (not `ok`), no undo step, not dirty; the typed word then drops `a:b`.
+#[test]
+fn striaexportpresetedlcolon_open_names_unreachable_presets() {
+    let (tl0, src) = synth_fixture();
+    let p = |name: &str| timeline_core::ExportPreset { name: name.to_string(), dir: "/out".to_string(), fmt: "png".to_string(), audio: "wav".to_string(), range: timeline_core::PresetRange::Whole };
+    let tl0 = tl0.put_export_preset(p("a:b")).unwrap().put_export_preset(p("ok")).unwrap().put_export_preset(p("x,y")).unwrap();
+    let path = common::fresh_dir("striaexportpresetedlcolon", "open").join("cut.edl");
+    std::fs::write(&path, edl::write(&tl0, "cut").unwrap()).unwrap();
+    let opened = edl::parse(&std::fs::read_to_string(&path).unwrap(), 25).expect("the document still opens");
+    assert_eq!(opened.export_presets, tl0.export_presets);
+    let mut face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert_eq!(face.last_error.as_deref(), Some("export-presets: \"a:b\", \"x,y\": a --do token cannot reach a preset name holding ':' or ','; the typed words export-preset run|drop <name> still take it"));
+    assert!(face.state.timeline.export_preset("a:b").is_some() && face.state.timeline.export_preset("x,y").is_some());
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false), "the note commits nothing");
+    face.last_error = None;
+    assert!(face.verb("export-preset drop a:b"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.note.as_deref(), Some("export-preset: dropped a:b"));
+    assert!(face.state.timeline.export_preset("a:b").is_none());
+    assert_eq!((face.state.undo_depth(), face.dirty()), (1, true));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    println!("striaexportpresetedlcolon: a ':' / ',' preset name opens, is named at open, and the typed word drops it");
+}
