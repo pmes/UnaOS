@@ -294,6 +294,7 @@ impl Face {
         if r.is_ok() { if let Some(s) = self.state.xfade_reading(v) { self.note = Some(format!("xfade: {s}")); } } if r.is_ok() { self.title_style_note(v); } if let Err(e) = r { // STRIAXFADECURVEBUTTON (SR925): after any xfade word the message row reads the crossfade (`xfade: 12 equal`); STRIATITLESTYLEFACE (SR9077): a title step word's note (file tail)
             self.last_error = Some(match self.state.xfade_refusal(v, e).or_else(|| self.state.xfade_curve_refusal(v, e)) { Some(s) => format!("{v}: {s}"), None => format!("{v}: {e}{}", self.refusal_usage(v, &e)) }); // STRIAXFADECURVE (SR904): an `xfade` refusal's audio wording (timeline_core editor.rs tail); STRIAXFADECURVEBUTTON (SR925): and `xfade-curve`'s; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
             self.last_error = Some(format!("{}{}", timeline_core::editor::refusal_note(v, &e), self.refusal_usage(v, &e))); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
+            if let Some(s) = self.state.paste_gone_note(v) { self.last_error = Some(s); } // STRIACLIPBOARDSTALEPASTE (SR9846): a paste refused for a removed copied track names the count (timeline_core editor.rs tail)
         }
         true
     }

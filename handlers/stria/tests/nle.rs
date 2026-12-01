@@ -28868,3 +28868,32 @@ fn striaclipboardstaletrack_face_note_follows_tracks() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), before, "a view word");
     println!("striaclipboardstaletrack: V1 and A1 after track+, ? after track-, V2 after track-down, A1 after track-dup");
 }
+// ---- STRIACLIPBOARDSTALEPASTE (LEDGER SR9846): paste lays each copied clip by its track as it stands now (named tail block) ----
+
+/// Copy B off V1 and A1, `track+ video` (A1 moves to index 2): `paste` lays the audio copy on A1, no refusal. After
+/// `track- A` every paste form is refused on the message line by the count text, nothing laid, the clipboard intact.
+#[test]
+fn striaclipboardstalepaste_face_paste_follows_and_refuses() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("track+ video"));
+    face.state.deselect();
+    face.state.seek(35);
+    assert!(face.verb("paste"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[3], face.state.timeline.tracks[2].clips[3]), (Clip::new(SourceId(1), 0, 10, 35), Clip::new(SourceId(1), 0, 10, 35)));
+    assert!(face.state.timeline.tracks[1].clips.is_empty(), "V2 untouched");
+    assert!(face.verb("track- A"));
+    let (tl1, depth, clip1) = (face.state.timeline.clone(), face.state.undo_depth(), face.state.clipboard.clone());
+    face.state.deselect();
+    face.state.seek(45);
+    for w in ["paste", "paste-insert", "paste-over"] {
+        assert!(face.verb(w));
+        assert_eq!(face.last_error.take(), Some(format!("{w}: 1 copied clip came from a track that was removed")), "{w}");
+    }
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), &face.state.clipboard), (&tl1, depth, &clip1), "nothing laid, the clipboard intact");
+    println!("striaclipboardstalepaste: paste after track+ video lands on A1; after track- A -> paste: 1 copied clip came from a track that was removed");
+}

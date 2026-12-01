@@ -1333,10 +1333,11 @@ impl EditorState {
     }
     /// The clipboard laid at the playhead on the selected track (see the block comment; ONE commit). STRIAPASTEINSERT (SR896): `mode` as `Timeline::paste_as` (None never overwrites, Insert ripples, Overwrite carves).
     pub fn paste_as(&mut self, mode: Option<crate::Mode>) -> Result<(), EditError> {
-        let t0 = self.clipboard.iter().map(|e| e.0).min().ok_or(EditError::NoClip)?;
+        let now = self.paste_tracks()?; // STRIACLIPBOARDSTALEPASTE (SR9846): each copied clip's track as it stands now, a gone one refuses (file tail)
+        let t0 = now.iter().copied().min().ok_or(EditError::NoClip)?; // STRIACLIPBOARDSTALEPASTE (SR9846): the lowest copied track as it stands now (file tail)
         let a0 = self.clipboard.iter().map(|e| e.2.at).min().ok_or(EditError::NoClip)?;
         let base = self.selection.map_or(t0, |p| p.0);
-        let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().map(|&(t, k, c)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect();
+        let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().zip(&now).map(|(&(_, k, c), &t)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect(); // STRIACLIPBOARDSTALEPASTE (SR9846): each item's track read from `now` (file tail)
         let tl = self.timeline.paste_as(&items, mode)?;
         self.commit(tl)?;
         self.set.clear();
@@ -13510,5 +13511,46 @@ impl EditorState {
         let rec = self.clipboard.get(i).map(|e| e.0);
         let step = self.clip_from.len() == self.clipboard.len() && self.clip_from.iter().zip(&self.clipboard).all(|(f, e)| f.0 == e.0);
         if step { self.clip_from.get(i).and_then(|f| f.1) } else { rec }
+    }
+}
+
+// ---- STRIACLIPBOARDSTALEPASTE (LEDGER SR9846): paste lays each copied clip by its track as it stands now (named tail block) ----
+// NLE-CLIPBOARD-STALE-PASTE. `paste_as` (SR854 / SR896: `paste`, `paste-insert`, `paste-over`) laid each clipboard entry
+// on `recorded - lowest recorded + base`, so after a track op the layout named other tracks (copy V1 and A1, `track+
+// video`, and the A1 clip landed on V2: `EditError::Kind`, with or without a selection). It now reads each entry's track
+// through SR9831's ONE follower `clipboard_track_now` (`paste_tracks`), with the same base / offset rule. A clip whose
+// track was removed refuses the WHOLE paste `EditError::NoTrack` before anything is laid: paste is all-or-nothing, and
+// dropping those clips would lay half a copied layout (one side of a linked pair) with no word of it; the face's text
+// (`paste_gone_note`) names the count. The clipboard itself is never touched by a refused paste. A removed track's entry
+// stays gone after the removal is undone (SR9831's rule), so paste stays refused there; a fresh `copy` recovers. With
+// SR9831's list out of step (a clipboard written without its reset) the follower answers the recorded index, so paste
+// lays exactly as before this block; with no track op since the copy every value is the recorded one (byte-identical).
+// The kernel Player's band reads `refusal_note` only, so it shows `paste: no such track` for the gone case.
+impl EditorState {
+    /// STRIACLIPBOARDSTALEPASTE: each clipboard entry's track as it stands now (`clipboard_track_now`); an empty
+    /// clipboard is an empty list; any entry whose track was removed `EditError::NoTrack`.
+    fn paste_tracks(&self) -> Result<Vec<usize>, EditError> {
+        (0..self.clipboard.len()).map(|i| self.clipboard_track_now(i).ok_or(EditError::NoTrack)).collect()
+    }
+    /// STRIACLIPBOARDSTALEPASTE: (copied clips whose track was removed, distinct recorded tracks among them).
+    pub fn clipboard_gone(&self) -> (usize, usize) {
+        let mut gone: Vec<usize> = (0..self.clipboard.len()).filter(|&i| self.clipboard_track_now(i).is_none()).map(|i| self.clipboard[i].0).collect();
+        let k = gone.len();
+        gone.sort_unstable();
+        gone.dedup();
+        (k, gone.len())
+    }
+    /// STRIACLIPBOARDSTALEPASTE: the refusal text of a paste form (`paste`, `paste-insert`, `paste-over`) while copied
+    /// clips came from a removed track; `None` for any other word or when no copied track is gone.
+    pub fn paste_gone_note(&self, v: &str) -> Option<alloc::string::String> {
+        if !matches!(v, "paste" | "paste-insert" | "paste-over") {
+            return None;
+        }
+        let (k, g) = self.clipboard_gone();
+        if k == 0 {
+            return None;
+        }
+        let clips = if k == 1 { "clip" } else { "clips" };
+        Some(if g > 1 { alloc::format!("{v}: {k} copied {clips} came from {g} tracks that were removed") } else { alloc::format!("{v}: {k} copied {clips} came from a track that was removed") })
     }
 }
