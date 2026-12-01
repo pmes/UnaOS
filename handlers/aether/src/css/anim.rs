@@ -319,3 +319,33 @@ fn transition_rendered(tree: &LayoutTree, st: &SpecifiedStyle, old: &SpecifiedSt
     let was = |n: taffy::NodeId| tree.node_map.get(&n).and_then(|n| prev.get(&n.id())).is_some_and(|s| s.display == Some(taffy::Display::None));
     old.display != Some(taffy::Display::None) && !std::iter::successors(b, |n| tree.taffy.parent(*n)).any(was)
 }
+
+// ---- AETHERSTICKYSCROLLERANIMFILL (LEDGER SR1270): the value the timeline applies now, for getComputedStyle (named tail block) ----
+
+/// AETHERSTICKYSCROLLERANIMFILL (SR1270): the numeric value (a number or length, `layout_core::anim::to_css`) the timeline
+/// applies to `prop` on `el` now, for getComputedStyle's properties outside the layout report (`opacity` ...): the last
+/// effect carrying `prop`, animations (CSS, then script) below transitions as [`sample`] composes them, each through
+/// `Timeline::effect_values` ([`commit_values`]'s road: the same phase / fill / direction / keyframe reads as the frame's
+/// sample), so the delay phase with fill backwards / both answers the first keyframe. None, after one scan of the
+/// timeline's lists, when nothing non-idle runs on `el` (a finished non-filling CSS animation is idle: the cascade
+/// answers), and for a colour, transform or discrete value (their own roads).
+pub(crate) fn applied_value(el: NodeId, prop: &str) -> Option<String> {
+    let now = now_ms();
+    let (anims, trans): (Vec<u64>, Vec<u64>) = TIMELINE.with(|t| {
+        let t = t.borrow();
+        t.animation_ids(Some(&el)).into_iter().partition(|id| t.info(*id, now).is_some_and(|i| i.kind != layout_core::anim::AnimKind::Transition))
+    });
+    if anims.is_empty() && trans.is_empty() {
+        return None;
+    }
+    let cx = parse_cx();
+    PREV.with(|p| {
+        let p = p.borrow();
+        let base = |q: &str| value_of(p.get(&el).map(|s| &**s), q);
+        TIMELINE.with(|t| {
+            let t = t.borrow();
+            anims.iter().chain(trans.iter()).rev().find_map(|id| t.effect_values::<AetherHost>(*id, now, &base, &cx)?.into_iter().find(|(q, _)| q == prop))
+        })
+    })
+    .and_then(|(_, v)| matches!(v, layout_core::anim::AnimValue::Nums(_)).then(|| layout_core::anim::to_css(&v)))
+}
