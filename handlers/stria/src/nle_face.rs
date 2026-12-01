@@ -1897,9 +1897,8 @@ impl Face {
     /// Write the timeline to the document's path; the bytes written. The face is clean after.
     pub fn save(&mut self) -> Result<usize, String> {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
-        let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
         self.keep_through_marks(); // STRIACLIPTHROUGHMARKSAVE (SR9913): the face's through-marks flag rides the document (file tail)
-        self.state.keep_source_mon(); let text = timeline_core::edl::write_kept(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.doc_timeline()), &path), title, &self.snapshot_doc(&path)).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASNAPSHOTEDL (SR9918): the kept versions after the document (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, the autosave's one fn, equal to the live one after the two keep lines (file tail); STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
+        self.state.keep_source_mon(); let text = self.doc_text(&path)?; // STRIASEQAUTOSAVE (SR10161): the one text, `doc_text` (its write: seq_doc_rel over seq_rated over doc_timeline, versions through snapshot_doc), the autosave's too (file tail); STRIASNAPSHOTEDL (SR9918): the kept versions after the document (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, the autosave's one fn, equal to the live one after the two keep lines (file tail); STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone(); self.drop_autosave();
         Ok(text.len())
@@ -5193,7 +5192,8 @@ impl Face {
     /// STRIAAUTOSAVE (SR883): `save`'s text for `doc` (the ONE writer, titled by the document's stem).
     fn doc_text(&self, doc: &std::path::Path) -> Result<String, String> {
         let title = doc.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        timeline_core::edl::write_kept(&self.doc_timeline(), title, self.state.snapshots_kept()).map_err(|e| format!("{}: {e}", doc.display())) // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the kept versions after it, raw like the timeline (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
+        let tl = crate::nle::seq_doc_rel(self.sources.seq_rated(&self.doc_timeline()), doc); // STRIASEQAUTOSAVE (SR10161): save's sequence rate, pattern and size, and paths relative to the document's folder (file tail)
+        timeline_core::edl::write_kept(&tl, title, &self.snapshot_doc(doc)).map_err(|e| format!("{}: {e}", doc.display())) // STRIASEQAUTOSAVE (SR10161): the kept versions as save writes them, `snapshot_doc` (file tail); STRIASNAPSHOTEDLAUTOSAVE (SR10090): the kept versions after it (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
     }
     /// STRIAAUTOSAVE (SR883): write the autosave atomically (the `.tmp` sibling, then rename over the autosave).
     fn write_autosave(&mut self, doc: &std::path::Path) -> Result<(), String> {
@@ -24182,8 +24182,8 @@ mod striatrackdupmeters_tests {
     }
 }
 // ---- STRIASNAPSHOTEDLAUTOSAVE (LEDGER SR10090): the autosave carries the kept versions; recover installs them (named tail block) ----
-// The autosave text (`doc_text`) is `edl::write_kept` over the timeline as saved and the store's versions RAW (the live
-// model, like the autosave's own timeline: no `seq_rated` / `seq_doc_rel`, which only `save` applies). `recover` (and
+// The autosave text (`doc_text`) is `edl::write_kept` over the timeline as saved and the store's versions as `save` writes
+// them (STRIASEQAUTOSAVE SR10161: `snapshot_doc`, `seq_rated` / `seq_doc_rel` per version; no longer raw). `recover` (and
 // `recover 1`), after its one commit succeeded, reads the same file's `* UNA SNAPSHOT` lines through the one installer the
 // open uses: `edl::parse_kept`, then `EditorState::keep_snapshots` (the parent's keep rule, re-keyed by reel, no commit).
 // The store is MERGED: a same name is replaced by the autosave's, every other version stays, so a version dropped in the
@@ -24248,3 +24248,15 @@ impl Face {
         }
     }
 }
+
+// ---- STRIASEQAUTOSAVE (LEDGER SR10161): the autosave is save's text, sequence reels and versions included (named tail block) ----
+// No fn of its own. `doc_text` writes what `save` writes: the timeline as saved (`doc_timeline`) through nle.rs
+// `Sources::seq_rated` (each open sequence reel's rate, pattern and frame size) and `seq_doc_rel` (a pattern or media path
+// under the document's folder written relative to it), the kept versions through `snapshot_doc`; `save` writes
+// `doc_text`'s bytes, so the two cannot disagree. The path handed to `seq_doc_rel` is the DOCUMENT's (`doc_path`), and the
+// autosave sits beside it (`autosave_path`: same folder), so a relative pattern names the same files when `recover` reads
+// it back: the model keeps the text, as an open does, and every later reader (the next open's `seq_doc_resolve`,
+// `seq_reopen` on undo / redo, `media_doc_paths`) joins it onto that same folder. Before, a reel imported in the lost
+// session (`seq`) recovered with no pattern and the next save dropped it. `autosave.written` still holds the live
+// timeline (pending / tick compare unchanged). Owed: NLE-SEQ-AUTOSAVE-OPEN (`recover` opens no sequence reel the face's
+// Sources lack: no picture for it until the document is saved and reopened).

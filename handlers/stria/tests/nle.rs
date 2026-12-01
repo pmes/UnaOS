@@ -35506,3 +35506,39 @@ fn striafaceusageexact_export_usage_is_the_tables() {
     assert!(!face.exporting());
     println!("striafaceusageexact: {u}");
 }
+
+// ---- STRIASEQAUTOSAVE (LEDGER SR10161): the autosave carries a sequence reel as save writes it (named tail block) ----
+// `doc_text` writes `save`'s text (`seq_rated` / `seq_doc_rel`), so a reel imported in a lost session keeps its pattern
+// through `recover` and the next save. Written, not run here; the numbers are hand-worked.
+
+#[test]
+fn striaseqautosave_imported_reel_survives_recover() {
+    let (face, tl, pat) = striaseqimport_face("seqautosave");
+    let doc = common::fresh_dir("striaseqautosave", "doc").join("seq.edl");
+    std::fs::write(&doc, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(doc.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    let auto = autosave_path(&doc);
+    for _ in 0..AUTOSAVE_SECS * 25 {
+        let _ = face.autosave_tick();
+    }
+    assert!(auto.exists(), "tick 1500 (60 s at 25 fps) writes");
+    let text = std::fs::read_to_string(&auto).unwrap();
+    assert!(text.contains(&format!("* UNA SEQRATE SHOT 12\n* UNA SEQPATH SHOT \"{pat}\" 4x4\n")), "the pattern outside the document's folder, absolute: {text}");
+    assert_eq!(face.state.timeline.source_by_reel("SHOT").expect("the reel").seq_path, None, "the live model is not rewritten");
+    let mut g = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    assert!(g.verb("recover"));
+    assert_eq!(g.last_error, None);
+    assert_eq!(g.state.undo_depth(), 1, "one undo step");
+    let s = g.state.timeline.source_by_reel("SHOT").expect("the recovered reel").clone();
+    assert_eq!((s.seq_path.as_deref(), s.seq_rate, s.seq_size), (Some(pat.as_str()), Some((12, 1)), Some((4, 4))));
+    g.save().unwrap();
+    let saved = std::fs::read_to_string(&doc).unwrap();
+    assert_eq!(saved, text, "the recovered document saves the autosave's bytes");
+    let opened = edl::parse(&saved, 25).unwrap();
+    let r = opened.source_by_reel("SHOT").expect("the saved reel").clone();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&r), Some(true), "the saved document opens the reel with no --src");
+    println!("striaseqautosave: seq SHOT <pat>@12 -> autosave SEQPATH; recover + save -> the same bytes; reopen opens SHOT");
+}
