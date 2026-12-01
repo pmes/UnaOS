@@ -1459,3 +1459,22 @@ pub fn stack_step(tl: &Timeline, t: i64, idx: &dyn SourceIndex) -> Result<Option
 pub(crate) fn top_at(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> {
     top(tl, kind, t)
 }
+// ---- STRIAOPACITYRATEFOLD (LEDGER SR9972): a point's dip on a fast clip (named tail block) ----
+
+#[cfg(test)]
+mod striaopacityratefold_tests {
+    use super::*;
+
+    /// 4x B = source 0..10 at 10 with points (0, 100 %), (1, 50 %), (2, 100 %): ticks 10..13 show source 0, 4 and 8, the
+    /// 50 % point's first showing tick is 11 (`key_at`), and no shown tick is below 100, so `dips(10, 13)` is false
+    /// (hand-worked, SR9175's row; written, not run).
+    #[test]
+    fn striaopacityratefold_fast_clip_skips_the_dip() {
+        let k = crate::OpacityKeys::NONE.with(0, 100).unwrap().with(1, 50).unwrap().with(2, 100).unwrap();
+        let c = crate::Clip::new(crate::SourceId(0), 0, 10, 10).with_opacity_keys(k).at_rate(0x4_0000);
+        assert_eq!((c.end(), c.src_at(10), c.src_at(11), c.src_at(12)), (13, 0, 4, 8));
+        assert_eq!(c.key_at(1), 11);
+        assert!((10..13).all(|t| c.opacity_at(t) == crate::OPAQUE));
+        assert!(!dips(&c, 10, 13), "no shown tick is below 100");
+    }
+}
