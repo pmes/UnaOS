@@ -4230,7 +4230,7 @@ fn striapanseekpt_keyed() -> Timeline {
 
 /// `pan next` / `pan prev` walk the SHOWN pan points (the one before the clip skipped); past the last / before the first
 /// `NoPoint`; nothing selected `NoClip`; no undo step and the document unchanged throughout. `point next|prev` (every point
-/// kind: pan only today) walk the same ticks.
+/// kind: this fixture carries pan points only) walk the same ticks.
 #[test]
 fn striapanseekpt_pan_prev_next_seek_view_only() {
     let tl = striapanseekpt_keyed();
@@ -9208,4 +9208,59 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!(st.verb("select-audio"), Some(Err(EditError::NoClip)), "A1 is empty");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+// ---- STRIAPOINTNAVOPACITY (LEDGER SR9949): point prev / next stop at the shown opacity points (named tail block) ----
+/// A video clip at 10 from source 5 to 40 (ticks 10..45) with opacity points at source 2 / 8 / 20 / 48: `key_at` puts them
+/// at 7 / 13 / 25 / 53, and only 13 and 25 are shown. `point next` walks 10 -> 13 -> 25 then `NoPoint`, `point prev` walks
+/// back to 13 then `NoPoint`; `pan next` / `pan prev` stay pan-only (`NoPoint`); no undo step, the document unchanged.
+#[test]
+fn striapointnavopacity_point_words_walk_opacity_points() {
+    let (mut tl, a, _) = base();
+    let keys = [(2, 50), (8, 0), (20, 100), (48, 30)].iter().fold(timeline_core::OpacityKeys::NONE, |k, &(t, p)| k.with(t, p).unwrap());
+    tl.tracks[0].clips = vec![Clip::new(a, 5, 40, 10).with_opacity_keys(keys)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::NoPoint)), "pan next is pan-only");
+    for to in [13, 25] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "53 is past the clip");
+    assert_eq!(st.playhead, 25);
+    assert_eq!(st.verb("pan prev"), Some(Err(EditError::NoPoint)), "pan prev is pan-only");
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "7 is before the clip");
+    assert_eq!(st.playhead, 13);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// `Clip::opacity_point_ticks` is the `key_at` map of the points kept where the clip `covers` the tick; a clip carrying
+/// pan AND opacity points: `point next` stops at the nearest of either kind, `pan next` at pan points only.
+#[test]
+fn striapointnavopacity_ticks_are_key_at() {
+    let tl = striapanseekpt_keyed();
+    let keys = timeline_core::OpacityKeys::NONE.with(25, 40).unwrap().with(38, 80).unwrap().with(60, 10).unwrap();
+    let c = tl.tracks[1].clips[0].with_opacity_keys(keys);
+    let want: Vec<i64> = c.opacity_keys.iter().map(|(k, _)| c.key_at(k)).filter(|&t| c.covers(t)).collect();
+    assert_eq!(c.opacity_point_ticks().collect::<Vec<_>>(), want);
+    assert_eq!(want, vec![10, 23], "source 60 (tick 45) is past the clip");
+    assert_eq!(Clip::new(SourceId(0), 0, 10, 0).opacity_point_ticks().count(), 0, "no points, no ticks");
+    let mut both = tl.clone();
+    both.tracks[1].clips[0] = c;
+    let mut st = EditorState::new(both.clone());
+    st.select(1, 0).unwrap();
+    st.seek(0);
+    for to in [7, 10, 15, 20, 23] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(7);
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15, "pan next skips the opacity point at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &both), "view-only");
 }
