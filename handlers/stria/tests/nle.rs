@@ -28908,3 +28908,32 @@ fn striaundostatusjump_refusals_unchanged() {
     assert!(face.verb("undo"));
     assert_eq!(face.note.as_deref(), Some("undo: 2 back, 1 forward"));
 }
+// ---- STRIAUNDOHISTRIPPLEDRAG (LEDGER SR9954): a roll / ripple / ripple-all trim drag names its undo entry (named tail block) ----
+
+/// Rule: on SR850's face (V1 clip 0's out handle at tick 10, clip 1 butted), the drag of that handle 3 ticks left names
+/// its undo entry by the op it commits, in `Drag::finish_unnamed`'s order: under the roll tool `drag roll -3` (it read
+/// `drag trim out -3`), under the ripple-all tool with Shift `drag ripple-all out -3`, with Shift `drag ripple out -3`;
+/// with no tool and no Shift it keeps `drag trim out -3`. Alt (no snap) holds the delta at -3.
+#[test]
+fn striaundohistrippledrag_face_trim_drags_name_their_step() {
+    for (tool, mods, want) in [
+        (Some("roll-tool"), bandy::MOD_ALT, "drag roll -3"),
+        (Some("ripple-all"), bandy::MOD_SHIFT | bandy::MOD_ALT, "drag ripple-all out -3"),
+        (None, bandy::MOD_SHIFT | bandy::MOD_ALT, "drag ripple out -3"),
+        (None, bandy::MOD_ALT, "drag trim out -3"),
+    ] {
+        let (mut face, _tl) = striarippletrim_face(0);
+        if let Some(t) = tool {
+            assert!(face.verb(t), "{t}");
+            face.last_error.take();
+        }
+        let l = face.layout();
+        let (x, y) = (l.x_of(10) as f64 - 2.0, l.point(0, 5).1);
+        nle3eslipdrag_drag(&mut face, x, y, -3.0 * l.zoom as f64, mods);
+        assert!(face.last_error.is_none(), "{want}: {:?}", face.last_error);
+        assert_eq!(face.state.undo_depth(), 1, "{want}");
+        assert!(face.verb("history"));
+        assert_eq!(face.last_error.take(), Some(format!("history: 1 {want}")));
+        println!("striaundohistrippledrag: {want}");
+    }
+}
