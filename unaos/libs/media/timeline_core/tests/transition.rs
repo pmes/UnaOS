@@ -1187,7 +1187,7 @@ fn striatransitionallmore_track_label_by_kind_and_number() {
     tl.add_track(Kind::Video);
     tl.add_track(Kind::Audio);
     let labels: Vec<String> = (0..5).map(|t| tl.track_label(t)).collect();
-    assert_eq!(labels, vec!["A1", "V1", "V2", "A2", "?"]);
+    assert_eq!(labels, vec!["A1", "V1", "V2", "A2", "-"]);
     println!("striatransitionallmore: labels {labels:?}");
 }
 

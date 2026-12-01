@@ -5264,13 +5264,25 @@ fn striaselectmore_refusals_and_note() {
 
 // ---- STRIATOPTAILKEYS (LEDGER SR9232): extend-in / extend-out to the playhead through trim_in / trim_out (named tail block) ----
 
+/// SR10225: the playhead never passes the timeline's end (`EditorState::seek` clamps to it since NLE6), so a playhead
+/// after the last clip needs the timeline to reach that far: `st` with one more video track holding a clip of a source
+/// `R` that runs `0..to`. The tracks before it keep their indices.
+fn striaextend_reach(st: timeline_core::editor::EditorState, to: i64) -> timeline_core::editor::EditorState {
+    let mut tl = st.timeline;
+    let r = tl.add_source("R", to);
+    let t = tl.add_track(Kind::Video);
+    tl.tracks[t].clips = vec![Clip::new(r, 0, to, 0)];
+    timeline_core::editor::EditorState::new(tl)
+}
+
 /// A[23,33)@25 selected: at 22 `extend-in` is `trim_in` at the handle tick 20, at 40 `extend-out` is `trim_out` at 38, one
-/// undo step each, selection and playhead kept; a V1 + A1 set grows both copies in ONE commit.
+/// undo step each, selection and playhead kept; a V1 + A1 set grows both copies in ONE commit. A clip on a further track
+/// runs to 60, so the playhead can stand at 40 (past A's end, 35).
 #[test]
 fn striatoptailkeys_extend_words_are_the_trim_ops() {
-    let tl0 = striatoptail_state(false).timeline;
+    let tl0 = striaextend_reach(striatoptail_state(false), 60).timeline;
     for (w, ph, want) in [("extend-in", 22, tl0.trim_in(0, 2, 20).unwrap()), ("extend-out", 40, tl0.trim_out(0, 2, 38).unwrap())] {
-        let mut st = striatoptail_state(false);
+        let mut st = striaextend_reach(striatoptail_state(false), 60);
         st.select(0, 2).unwrap();
         st.seek(ph);
         assert_eq!(st.verb(w), Some(Ok(())), "{w}");
@@ -5304,7 +5316,7 @@ fn striatoptailkeys_extend_refusals_change_nothing() {
         (Some((0, 1)), 5, "extend-in", EditError::Negative),
     ];
     for (pick, ph, w, e) in cases {
-        let mut st = striatoptail_state(true);
+        let mut st = striaextend_reach(striatoptail_state(true), 90);
         let tl0 = st.timeline.clone();
         if let Some((t, i)) = pick {
             st.select(t, i).unwrap();
@@ -5313,6 +5325,11 @@ fn striatoptailkeys_extend_refusals_change_nothing() {
         assert_eq!(st.verb(w), Some(Err(e)), "{w} at {ph}");
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
     }
+    let mut st = striatoptail_state(true);
+    st.select(0, 2).unwrap();
+    st.seek(80);
+    assert_eq!(st.playhead, 35, "the playhead stops at the timeline's end, A's own out edge");
+    assert_eq!(st.verb("extend-out"), Some(Err(EditError::NoClip)), "the last clip: the playhead is never after it");
     println!("striatoptailkeys: NoClip / Overlap / OutOfSource / Negative refused whole");
 }
 // ---- STRIACLIPNAME (LEDGER SR9221): a clip's own name (named tail block) ----
@@ -5517,7 +5534,7 @@ fn striaextendripple_refusals_change_nothing() {
         (Some((0, 1)), 5, "extend-in-ripple", EditError::Negative),
     ];
     for (pick, ph, w, e) in cases {
-        let mut st = striatoptail_state(true);
+        let mut st = striaextend_reach(striatoptail_state(true), 90); // SR10225: the playhead reaches 80 only on a timeline that long
         let tl0 = st.timeline.clone();
         if let Some((t, i)) = pick {
             st.select(t, i).unwrap();
@@ -9476,8 +9493,9 @@ fn striacommitresult_trackcutmarks_locked_keeps_the_selection() {
 }
 
 /// `track-dup` with A (V1) the primary and A1's clip in the set copies V1 right after it, and the A1 pick moves up one
-/// with its track (unlocked: three tracks, one step, the set (0,0) (2,0)); with A1 locked the copy would shift A1:
-/// the refusal, nothing moved, the set still (0,0) (1,0) (round nine moved it up before the commit).
+/// with its track (unlocked: three tracks, one step, the set (0,0) (2,0)). With A1 locked the copy is an insert that
+/// changes no track's content, so SR9835's lock guard (`lock_guard_by` through the track map) lets it pass: A1 rides to
+/// index 2 still locked with its clips untouched, the set follows it, and one undo puts the value back.
 #[test]
 fn striacommitresult_trackdup_locked_keeps_the_set() {
     use timeline_core::editor::EditorState;
@@ -9493,9 +9511,12 @@ fn striacommitresult_trackdup_locked_keeps_the_set() {
     let mut st = EditorState::new(locked.clone());
     st.select(1, 0).unwrap();
     st.select_add(0, 0).unwrap();
-    assert_eq!(st.verb("track-dup"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
-    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
-    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "refused: the set kept");
+    assert_eq!(st.verb("track-dup"), Some(Ok(())), "locked A1 untouched by the copy: the word edits");
+    assert_eq!((st.timeline.tracks.len(), st.undo_depth()), (3, 1));
+    assert_eq!(st.timeline.tracks[2], locked.tracks[1], "A1 rode to index 2, locked, its clips as before");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (2, 0)]), "the set follows its tracks");
+    assert!(st.undo());
+    assert_eq!(st.timeline, locked, "one undo step");
 }
 
 // ---- STRIATRACKORDERDRAG (LEDGER SR9988): `move_track_to` walks same-kind swaps in one commit (named tail block) ----
@@ -10165,12 +10186,13 @@ fn striatoptailreverse_top_tail() {
 }
 
 /// Reversed A[23,33)@25 selected: `extend-in` at 22 is `trim_out` at 36 (A[23,36)@22, 35 at 22; before: refused), and
-/// `extend-out` at 40 is `trim_in` at 18 (A[18,33)@25, 18 at 39, the old ticks keep their frames).
+/// `extend-out` at 40 is `trim_in` at 18 (A[18,33)@25, 18 at 39, the old ticks keep their frames). A clip on a further
+/// track runs to 60 so the playhead can stand at 40 (SR10225: `seek` stops at the timeline's end).
 #[test]
 fn striatoptailreverse_extend() {
-    let tl0 = striatoptailreverse_state(2, 0x1_0000).timeline;
+    let tl0 = striaextend_reach(striatoptailreverse_state(2, 0x1_0000), 60).timeline;
     for (w, ph, want) in [("extend-in", 22, tl0.trim_out(0, 2, 36).unwrap()), ("extend-out", 40, tl0.trim_in(0, 2, 18).unwrap())] {
-        let mut st = striatoptailreverse_state(2, 0x1_0000);
+        let mut st = striaextend_reach(striatoptailreverse_state(2, 0x1_0000), 60);
         st.select(0, 2).unwrap();
         st.seek(ph);
         assert_eq!(st.verb(w), Some(Ok(())), "{w}");
@@ -14097,7 +14119,8 @@ fn striatrackclearlink_unlinked_unchanged() {
 /// 10 dur 4) with one track locked. Hand-worked: over 12..15 the unlocked track's join (window 10..14) is trimmed to dur 2
 /// and the locked track's join stays at dur 4 with its clips; over 10..15 the unlocked join ON the in mark goes and the
 /// locked one stays. `lift-marks` over 12..15 with A1 locked is taken, ONE undo step (before SR10151 it was refused
-/// `Locked`: `fit_edge_decor` trimmed A1's crossfade and the commit's lock guard saw it). Written, not run.
+/// `Locked`: `fit_edge_decor` trimmed A1's crossfade and the commit's lock guard saw it). With V1 locked instead the lift
+/// over 12..15 refuses `LockedJoin` (SR10225), over 10..15 it is taken.
 #[test]
 fn striaextractxfadelocks_locked_joins_stay() {
     use timeline_core::editor::EditorState;
@@ -14121,11 +14144,21 @@ fn striaextractxfadelocks_locked_joins_stay() {
     assert_eq!(st.verb("lift-marks"), Some(Ok(())), "was Some(Err(Locked))");
     assert_eq!(st.undo_depth(), 1);
     assert_eq!(st.timeline, marked.lift_range(12, 15).unwrap());
+    // SR10225, V1 locked: over 12..15 the locked Dissolve (dur 4) stays and still pairs with A1's cut at 10 (NLE3b), and
+    // the lift would leave A1's incoming B[20,22) 2 ticks long, too short for that crossfade. The locked track is never
+    // changed, so the lift refuses by name (`LockedJoin`, not a bare `Handle`) and nothing moves; over 10..15 A1's
+    // incoming goes whole, the cut is gone, nothing pairs, and the lift is taken with V1 as it was.
     let v_locked = striaextractxfadetrim_wide().set_track_lock(0, true).unwrap();
-    let kept = v_locked.lift_range(12, 15).unwrap();
-    assert_eq!(kept.tracks[0].transitions, v_locked.tracks[0].transitions, "the locked V1's Dissolve stays at dur 4");
-    assert_eq!(kept.audio_xfades.iter().map(|y| (y.track, y.at, y.dur)).collect::<Vec<_>>(), vec![(1, 10, 2)]);
-    assert_eq!(v_locked.range_decor_counts(12, 15), Ok((0, 1)));
+    assert_eq!(v_locked.lift_range(12, 15), Err(EditError::LockedJoin));
+    assert_eq!(v_locked.range_decor_counts(12, 15), Ok((0, 1)), "the decor step alone still trims A1's own crossfade");
+    let vm = v_locked.set_marks((Some(12), Some(15))).unwrap();
+    let mut sv = EditorState::new(vm.clone());
+    assert_eq!(sv.verb("lift-marks"), Some(Err(EditError::LockedJoin)));
+    assert_eq!((&sv.timeline, sv.undo_depth()), (&vm, 0), "refused: nothing moved");
+    assert_eq!(timeline_core::editor::refusal_note("lift-marks", &EditError::LockedJoin), "lift-marks: a locked track's transition needs more of an audio clip than the edit leaves; unlock that track");
+    let kept = v_locked.lift_range(10, 15).unwrap();
+    assert_eq!(kept.tracks[0], v_locked.tracks[0], "the locked V1 keeps its clips and its Dissolve at dur 4");
+    assert!(kept.audio_xfades.is_empty(), "A1's crossfade on the in mark goes with its incoming clip");
     println!("striaextractxfadelocks: A1 locked, lift 12..15 -> dissolve dur {}, A1 crossfade dur {}", t.dur, lifted.audio_xfades[0].dur);
 }
 // ---- STRIACLIPSWAPEDGEPLAIN (LEDGER SR10162): a plain transition on an outer run edge stays on its tick (named tail block) ----

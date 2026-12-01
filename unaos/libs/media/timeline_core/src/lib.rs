@@ -440,6 +440,9 @@ pub enum EditError {
     Swap,
     /// STRIATRACKLOCK (SR9200): the edit would change a clip, transition or audio crossfade on a locked track.
     Locked,
+    /// SR10225: a range edit on the unlocked tracks would leave a locked video track's transition paired with an audio
+    /// cut too short for its crossfade; keeping the locked track as it is and making the edit cannot both hold.
+    LockedJoin,
     Label, // STRIACLIPLABEL (SR9203): a label word that names no `CLIP_LABELS` colour (or a label past them) (file tail)
     Select, // STRIASELECTFWD (SR9216): no clip matches a select-fwd / select-back / select-track word
     NoLabel, // STRIACLIPLABELMORE (SR9227): a bare `select-label` with an unlabelled primary clip (file tail)
@@ -538,7 +541,7 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::Grade => "color is b c s, each in -1000..=1000",
             EditError::Xform => "pip is x y and scale s in 1/1000 with x + s and y + s at most 1000",
-            EditError::NoMarks => "no in / out marks set", // STRIAINSERTMARKS (SR905)
+            EditError::NoMarks => "no in or out mark is set", // STRIAINSERTMARKS (SR905); SR10225: the one text the mark words share
             EditError::InsertForm => "insert / overwrite take nothing or <reel> <in> <out>", // STRIAINSERTMARKS (SR905)
             EditError::Crossfade => "the reorder changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRIAFREEZELEN (SR916)
             EditError::XKey => "a placement key needs the playhead on the selected clip, at most 8 points, and a point there to remove, and a keyed clip for an ease (linear|in|out|inout)",
@@ -547,6 +550,7 @@ impl core::fmt::Display for EditError {
             EditError::NoPoint => "no point that way",
             EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges or an implied audio fade inside it, or a selection that is not one run on one track",
             EditError::Locked => "the track is locked",
+            EditError::LockedJoin => "a locked track's transition needs more of an audio clip than the edit leaves; unlock that track", // SR10225
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
             EditError::NoLabel => "the selected clip has no label", // STRIACLIPLABELMORE (SR9227)
@@ -6800,6 +6804,25 @@ impl Timeline {
 impl Timeline {
     /// STRIAEXTRACTMARKS: remove ticks `a..b` from every track, leaving the gap (clips spanning `a` or `b` cut there first).
     pub fn lift_range(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        let lifted = self.lift_range_in(a, b);
+        if matches!(lifted, Err(EditError::Handle)) && self.locked_join_blocks(a, b) {
+            return Err(EditError::LockedJoin); // SR10225: the refusal names the locked track's join, not a handle
+        }
+        lifted
+    }
+
+    /// SR10225: whether the lift of `a..b` would pass with the locked video tracks' transitions set aside: then its
+    /// `Handle` comes from a locked transition's paired audio crossfade (NLE3b), which the lift may not trim.
+    fn locked_join_blocks(&self, a: i64, b: i64) -> bool {
+        let mut free = self.clone();
+        for tr in free.tracks.iter_mut().filter(|tr| tr.locked && tr.kind == Kind::Video) {
+            tr.transitions.clear();
+        }
+        free.lift_range_in(a, b).is_ok()
+    }
+
+    /// STRIAEXTRACTMARKS: the body of [`Timeline::lift_range`].
+    fn lift_range_in(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
         if a < 0 || a >= b {
             return Err(EditError::Range);
         }
