@@ -234,13 +234,14 @@ pub struct Face {
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
+    presets: &'static [crate::nle_export::ExportPreset], // STRIAEXPORTPRESETUSER (SR9891): the face's preset table, the built-ins then the operator's rows (`with_export_presets`, file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false, presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -2238,7 +2239,7 @@ impl Face {
         if words.next() != Some("export") {
             return None;
         }
-        let all = v.split_whitespace().any(|w| w == EXPORT_ALL); let args: Vec<&str> = words.filter(|w| *w != EXPORT_ALL).collect(); let (args, opts) = export_preset_words(self.picked_preset_words(args)); let (args, audio) = export_audio_word(args); // STRIAENTRYWORDS (SR9169): the `--all` word is one const (file tail)
+        let all = v.split_whitespace().any(|w| w == EXPORT_ALL); let args: Vec<&str> = words.filter(|w| *w != EXPORT_ALL).collect(); let (args, opts) = export_preset_words(self.picked_preset_words(args), self.presets); let (args, audio) = export_audio_word(args); // STRIAENTRYWORDS (SR9169): the `--all` word is one const (file tail)
         if let Some((d, t)) = self.export_progress().filter(|_| self.export_queue.len() >= EXPORT_QUEUE_MAX) { // STRIAEXPORTQUEUE (SR881): busy = running and the queue full
             self.last_error = Some(format!("export: busy ({d}/{t})"));
             return Some(true);
@@ -3733,18 +3734,18 @@ impl Face {
 // ---- STRIAEXPORTPRESETS (LEDGER SR871): the export verb's `--preset <name>` through the one preset table (named tail block) ----
 /// The `export` verb's `--preset <name>` (`export [--all] [<dir>] --preset web|archive|proxy`): no `--preset` leaves the words
 /// as they are with the face's default H.264 options (every grammar before parses the same). `--preset <p>` is removed and,
-/// with at most a directory left, the preset's video and audio words ([`crate::nle_export::PRESETS`]) are appended, so the
+/// with at most a directory left, the preset's video and audio words (`table`: the face's, SR9891) are appended, so the
 /// verb's own match and [`export_audio_word`] read them; the preset's H.264 options come back. Refused by name: a missing
 /// name, an unknown one, and a format / audio word beside a preset.
-fn export_preset_words(mut args: Vec<&str>) -> (Vec<&str>, Result<(H264Opts, u8), String>) { // STRIAEXPORTPRESETSNEXT (SR989): the preset's scale divisor beside its options (file tail)
+fn export_preset_words<'a>(mut args: Vec<&'a str>, table: &'static [crate::nle_export::ExportPreset]) -> (Vec<&'a str>, Result<(H264Opts, u8), String>) { // STRIAEXPORTPRESETSNEXT (SR989): the preset's scale divisor beside its options (file tail); STRIAEXPORTPRESETUSER (SR9891): the face's table (file tail)
     let Some(i) = args.iter().position(|w| *w == "--preset") else { return (args, Ok((H264Opts::default(), 1))) }; // STRIAEXPORTPRESETSNEXT (SR989): no preset, no scale
     args.remove(i);
     if i >= args.len() {
-        return (args, Err(format!("--preset needs one of {}", crate::nle_export::preset_words())));
+        return (args, Err(format!("--preset needs one of {}", crate::nle_export::preset_words_in(table)))); // STRIAEXPORTPRESETUSER (SR9891): every row of the face's table
     }
     let w = args.remove(i);
-    let Some(p) = crate::nle_export::preset_named(w) else {
-        return (args, Err(format!("unknown preset {w} ({})", crate::nle_export::preset_words())));
+    let Some(p) = crate::nle_export::preset_in(table, w) else { // STRIAEXPORTPRESETUSER (SR9891): THE lookup over the face's table
+        return (args, Err(format!("unknown preset {w} ({})", crate::nle_export::preset_words_in(table)))); // STRIAEXPORTPRESETUSER (SR9891)
     };
     if args.len() > 1 {
         return (args, Err(format!("--preset {} takes only [<dir>]", p.name)));
@@ -7347,7 +7348,7 @@ mod audioscrubmore_tests {
 // ---- STRIAEXPORTPRESETSMORE (LEDGER SR948): the face's picked export preset (named tail block) ----
 impl Face {
     /// The `preset` word (the transport's `Preset` button): bare, it steps the picked preset through THE table
-    /// ([`crate::nle_export::PRESETS`], in order) and back to none; `preset <name>` / `preset none` set it. The success line
+    /// (the face's table, SR9891: [`crate::nle_export::PRESETS`] then the operator's rows, in order) and back to none; `preset <name>` / `preset none` set it. The success line
     /// is the face's note (`preset web: h264 + aac crf=23 aq=10 scenecut=40`, `preset none: export's own words`, read by
     /// [`Face::message_text`] after `last_error`); an unknown name is refused on `last_error` by name, the pick unchanged.
     /// A view-only word: no undo step, the document untouched.
@@ -7356,22 +7357,22 @@ impl Face {
         if words.next() != Some("preset") {
             return None;
         }
-        let presets: &'static [crate::nle_export::ExportPreset] = &crate::nle_export::PRESETS;
+        let presets: &'static [crate::nle_export::ExportPreset] = self.presets; // STRIAEXPORTPRESETUSER (SR9891): the built-ins then the operator's rows
         let next = match (words.next(), words.next()) {
             (None, _) => match self.export_preset.and_then(|p| presets.iter().position(|q| q == p)) {
                 None => presets.first(),
                 Some(i) => presets.get(i + 1),
             },
             (Some("none"), None) => None,
-            (Some(w), None) => match crate::nle_export::preset_named(w) {
+            (Some(w), None) => match crate::nle_export::preset_in(presets, w) { // STRIAEXPORTPRESETUSER (SR9891): THE lookup over the face's table
                 Some(p) => Some(p),
                 None => {
-                    self.last_error = Some(format!("preset: unknown preset {w} ({})", crate::nle_export::preset_words()));
+                    self.last_error = Some(format!("preset: unknown preset {w} ({})", crate::nle_export::preset_words_in(presets))); // STRIAEXPORTPRESETUSER (SR9891)
                     return Some(true);
                 }
             },
             (Some(_), Some(_)) => {
-                self.last_error = Some(format!("preset: usage: preset [none|{}]", crate::nle_export::preset_words()));
+                self.last_error = Some(format!("preset: usage: preset [none|{}]", crate::nle_export::preset_words_in(presets))); // STRIAEXPORTPRESETUSER (SR9891)
                 return Some(true);
             }
         };
@@ -20110,5 +20111,58 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAEXPORTPRESETUSER (LEDGER SR9891): the operator's export preset rows through THE lookup (named tail block) ----
+// NLE-EXPORT-PRESET-USER: the operator's own rows of THE knob table, in the form `ExportPreset::words` prints
+// (timeline_core `export_presets::USER_PRESET_FORM`, one parser `parse_user_presets`). `Face::with_export_presets` takes the
+// text at open (the `with_keymap` shape): the core parser reads the rows, then the host's tables judge each row's words
+// (`VIDEO_NAMES`, `audio_named`); accepted, the face's table `Face.presets` is the built-ins then the rows (the text and the
+// table leaked ONCE at open, the table's `&'static str` fields being what the kernel's export reads too); refused, the
+// built-in table is kept and the one refusal line (`user_preset_refusal`, naming the row) is on the message row. Every
+// reader of the table goes through THE lookup (`preset_in` / `preset_words_in`): `export --preset <name>`, the `preset`
+// word and its bare cycle, a bare export's pick; a queued request copies its options. No commit, no undo step, no dirty
+// document; face thread only, set before `serve`, immutable after, no lock. No store row exists yet (owed
+// NLE-EXPORT-PRESET-USER-STORE: Principia's `stria.export_presets` and the one stria-view line that hands it here).
+
+/// STRIAEXPORTPRESETUSER (SR9891): a row's video word is no `VIDEO_NAMES` word.
+const USER_PRESET_FORMAT: &str = "has an unknown format";
+/// STRIAEXPORTPRESETUSER (SR9891): a row's audio word is no `audio_named` word.
+const USER_PRESET_AUDIO: &str = "has an unknown audio";
+
+impl Face {
+    /// STRIAEXPORTPRESETUSER (SR9891): the face with the operator's preset rows after the built-in table. Empty text (or
+    /// only blank rows): the built-in table, nothing said. A refused text keeps the built-in table and puts the one refusal
+    /// line on the message row (`last_error`). View-only: no undo step, no dirty.
+    pub fn with_export_presets(mut self, text: &str) -> Face {
+        if timeline_core::export_presets::user_preset_rows(text).next().is_none() {
+            return self;
+        }
+        let text: &'static str = Box::leak(text.to_string().into_boxed_str());
+        let rows = match timeline_core::export_presets::parse_user_presets(text, &crate::nle_export::PRESETS) {
+            Ok(rows) => rows,
+            Err(e) => {
+                self.last_error = Some(e);
+                return self;
+            }
+        };
+        for (row, p) in timeline_core::export_presets::user_preset_rows(text).zip(rows.iter()) {
+            let why = if !VIDEO_NAMES.contains(&p.video) {
+                format!("{USER_PRESET_FORMAT} {} ({})", p.video, VIDEO_NAMES.join("|"))
+            } else if crate::nle_export::audio_named(p.audio).is_none() {
+                format!("{USER_PRESET_AUDIO} {} ({})", p.audio, crate::nle_export::AUDIO_NAMES.join("|"))
+            } else {
+                continue;
+            };
+            self.last_error = Some(timeline_core::export_presets::user_preset_refusal(row, &why));
+            return self;
+        }
+        self.presets = Vec::leak(crate::nle_export::PRESETS.iter().copied().chain(rows).collect());
+        self
+    }
+    /// STRIAEXPORTPRESETUSER (SR9891): the face's preset table, the built-ins then the operator's rows.
+    pub fn preset_table(&self) -> &'static [crate::nle_export::ExportPreset] {
+        self.presets
     }
 }

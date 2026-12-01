@@ -1037,7 +1037,7 @@ pub fn export_total(tl: &Timeline, range: &std::ops::Range<i64>) -> u64 {
 /// THE preset table lives in timeline_core (STRIAEXPORTPRESETSTHREE, LEDGER SR9021: the kernel's `nle export --preset` reads
 /// the same rows); every name is re-exported here. A preset is no second table: both faces hand its words to the two tables
 /// they already read ([`VIDEO_NAMES`] through [`video_named_with`], [`audio_named`]), its knobs through [`PresetOpts::opts`].
-pub use timeline_core::export_presets::{ExportPreset, PRESETS, preset_named, preset_words};
+pub use timeline_core::export_presets::{ExportPreset, PRESETS, preset_named, preset_words, preset_in, preset_words_in}; // STRIAEXPORTPRESETUSER (SR9891): THE lookup over a face's table (timeline_core tail)
 /// The H.264 options a preset sets (the [`H264Opts`] type is this crate's, the table timeline_core's).
 pub trait PresetOpts {
     /// The H.264 options the preset sets, every other field [`H264Opts::default`]'s.
