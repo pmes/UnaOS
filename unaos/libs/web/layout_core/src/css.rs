@@ -1738,6 +1738,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 style.paint.caret_color = Some(c);
             }
         }
+        "accent-color" => { if let Some(c) = accent_color_value::<H>(value) { style.paint.accent_color = Some(c); } } // AETHERCSSCOLORMIXOKLCH (SR1268)
+        "isolation" => match value.trim().to_ascii_lowercase().as_str() { "isolate" => style.paint.isolate = Some(true), "auto" | "initial" | "unset" | "revert" => style.paint.isolate = Some(false), "inherit" => {} other => H::record_css(&format!("isolation-value:{}", clip(other))) }, // SR1268: css-compositing-1 §3.4
         "outline-offset" => {
             if let Some(px) = parse_px(value, cx) {
                 style.paint.outline_offset = Some(px);
@@ -2465,7 +2467,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         writing_mode, text_orientation, container_type, contain_size,
         scrollbar_gutter, scroll_smooth, snap_type, snap_align, snap_stop, scroll_padding, col_span,
         deco_clone, text_combine, scroll_margin, container_scroll,
-        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
+        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme, accent_color, isolate,
     );
     clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name, list_image); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
@@ -4022,7 +4024,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "text-decoration-color",
     // SR1038 / SR1045 folds: text-decoration-style / -thickness, text-underline-offset / -position (the arms landed with their folds).
     "text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position",
-    "caret-color", // SR1040 fold
+    "caret-color", "accent-color", "isolation", // SR1040 fold; SR1268: accent-color, isolation
     "color-scheme", // SR1031 fold: the color-scheme arm (inherited; `all` resets it)
 ];
 
@@ -5782,5 +5784,29 @@ fn apply_order<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
             Ok(n) => style.order = Some(n),
             Err(_) => H::record_css(&format!("order-value:{}", clip(v))),
         },
+    }
+}
+
+// ---- AETHERCSSCOLORMIXOKLCH (LEDGER SR1268): accent-color in the caret-color shape (named tail block) ----
+
+/// AETHERCSSCOLORMIXOKLCH (SR1268): an `accent-color` value (css-ui-4 §6.1: `auto | <color>`, inherited) as
+/// [`PaintStyle::accent_color`] holds it: `auto` / `initial` `Some(None)` (the forms painter's own #0075ff); a colour through
+/// `H::parse_color_alpha` `Some(Some(rgb))` (alpha not read: the painter fills opaque). `inherit` / `unset` / `revert` are
+/// None silently (the paint walk's Inherited road keeps the parent's; there is no inherit bit, so a later rule's
+/// `inherit` does not erase an earlier rule's colour); `currentcolor` is not read (None, ledgered).
+fn accent_color_value<H: Host>(v: &str) -> Option<Option<(u8, u8, u8)>> {
+    let v = v.trim();
+    if v.eq_ignore_ascii_case("auto") || v.eq_ignore_ascii_case("initial") {
+        return Some(None);
+    }
+    if ["inherit", "unset", "revert"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
+        return None;
+    }
+    match H::parse_color_alpha(v) {
+        Some((c, _)) => Some(Some(c)),
+        None => {
+            H::record_css(&format!("accent-color-value:{}", clip(v)));
+            None
+        }
     }
 }
