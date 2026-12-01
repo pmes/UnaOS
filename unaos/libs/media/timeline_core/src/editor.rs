@@ -12700,6 +12700,7 @@ fn fill_gap_len(clips: &[Clip], i: usize, c: Clip, edge: Edge) -> Result<i64, Ed
 
 /// STRIAFILLGAPSPARTIAL: `gap` clamped to `c`'s source room on `edge`; a source with no room keeps the whole gap.
 fn fill_room(tl: &Timeline, c: Clip, edge: Edge, gap: i64) -> Result<i64, EditError> {
+    if c.rate_q16 != 0x1_0000 || c.reverse { return fill_room_rated(tl, c, edge, gap); } // STRIAFILLGAPPARTIALRATE (SR9849): a rated or reversed clip's room in timeline ticks on its flipped source edge (file tail)
     let room = match edge {
         Edge::Out => tl.source(c.src).ok_or(EditError::NoSource)?.duration - c.src_out,
         Edge::In => c.src_in,
@@ -13508,4 +13509,114 @@ fn fill_src_delta(c: Clip, edge: Edge, gap: i64) -> Result<(Edge, i64), EditErro
         return Err(EditError::Rate);
     }
     Ok((timeline_edge(Some(c), edge, 0).0, n - (c.src_out - c.src_in)))
+}
+
+// ---- STRIAFILLGAPPARTIALRATE (LEDGER SR9849): partial fills measure the room in timeline ticks at the clip's rate (named tail block) ----
+// NLE-FILL-GAP-PARTIAL-RATE. SR9470's `fill_room` clamped the TIMELINE gap by the SOURCE room on the unflipped source edge:
+// a fast clip asked for more source than it had (`OutOfSource`, the walk skipped it), a slow clip under-filled or landed
+// off its frame grid (`Rate`), a reversed clip read the other edge's room. A rated or reversed clip now takes its room
+// from THE `Clip::handle_room` (timeline ticks past the timeline end; the timeline start's room is the same fn on the
+// clip with `reverse` flipped), rounded down so the parent's `fill_src_delta` lands on it and never refuses. 1x forward
+// clips keep the parent's body (the guard is `fill_src_delta`'s own test). Both partial forms (`fill-gap[-before]
+// partial`, `fill-gaps[-before] partial`) read it through `fill_step`. Derivation (in `fill_room_rated` / `fill_grid`
+// docs; the unit test below asserts each step over spans and rates; nothing has been run).
+
+/// STRIAFILLGAPPARTIALRATE: `gap` clamped to the timeline ticks of source room on `c`'s timeline `edge`, on its frame grid.
+///
+/// Derivation. N is the largest source span the clip can show with its other edge held (its span plus the source room
+/// on the flipped source edge); R = `handle_room` on that side, so `len + R = rated_len(N)`. `fill_src_delta` takes the
+/// span `scale_q16(T)` for a length T, the LARGEST span with `rated_len == T`:
+/// 1. slow (rate < 1x): `scale_q16(rated_len(N)) == N` (one more source tick already costs a new timeline tick), so R
+///    stands;
+/// 2. fast: `scale_q16(len + R)` can be N + 1 (2x, N 31: T 16 takes 32); then `rated_len(N) = T` gives (T-1)*r < N, so
+///    `scale_q16(T - 1) <= N` and R drops by one: the odd source tick (half a timeline tick at 2x) is left unused;
+/// 3. the clamped length is put on the grid by [`fill_grid`].
+/// No room (R <= 0), or a gap shorter than one grid step of a slow clip, keeps the WHOLE gap (the parent's rule): the
+/// road refuses it by its own text (`OutOfSource`, `Negative`, `Rate`) and the walk counts it skipped.
+fn fill_room_rated(tl: &Timeline, c: Clip, edge: Edge, gap: i64) -> Result<i64, EditError> {
+    let d = tl.source(c.src).ok_or(EditError::NoSource)?.duration;
+    let m = match edge {
+        Edge::Out => c,
+        Edge::In => Clip { reverse: !c.reverse, ..c },
+    };
+    let most = (c.src_out - c.src_in) + if m.reverse { c.src_in } else { d - c.src_out };
+    let mut room = m.handle_room(d);
+    if crate::scale_q16(c.len() + room, crate::eff_rate(c.rate_q16)) > most {
+        room -= 1;
+    }
+    if room <= 0 {
+        return Ok(gap);
+    }
+    let got = fill_grid(c.len() + gap.min(room), c.rate_q16) - c.len();
+    Ok(if got > 0 { got } else { gap })
+}
+
+/// STRIAFILLGAPPARTIALRATE: the largest timeline length not above `t` that `rated_len` produces at `rate_q16`.
+///
+/// Derivation: `scale_q16(t)` is the largest span n with `rated_len(n) <= t` (`rated_len` is monotone), so its length is
+/// the largest producible one not above `t`; that length's largest span is `scale_q16(t)` itself, so `fill_src_delta`
+/// finds `rated_len` equal (no `Rate`) and a span no longer than `t` allows.
+fn fill_grid(t: i64, rate_q16: u32) -> i64 {
+    crate::rated_len(crate::scale_q16(t, crate::eff_rate(rate_q16)), rate_q16)
+}
+
+#[cfg(test)]
+mod striafillgappartialrate_tests {
+    use super::*;
+    use crate::Kind;
+
+    const RATES: [u32; 4] = [0x2_0000, 0x8000, 0x1_8000, 0x1_0000];
+
+    /// The derivation's three steps, by number, over spans 1..200 at 2x, 0.5x and 1.5x.
+    #[test]
+    fn striafillgappartialrate_derivation_steps() {
+        for &r in &RATES[..3] {
+            for n in 1..200i64 {
+                let t = crate::rated_len(n, r);
+                if r < 0x1_0000 {
+                    assert_eq!(crate::scale_q16(t, r), n, "step 1: slow r={r:#x} n={n}");
+                }
+                assert!(crate::scale_q16(t - 1, r) <= n, "step 2: r={r:#x} n={n} t={t}");
+                let g = fill_grid(n, r);
+                assert!(g <= n, "step 3: not above the cap r={r:#x} cap={n}");
+                assert_eq!(crate::rated_len(crate::scale_q16(g, r), r), g, "step 3: on the grid r={r:#x} cap={n}");
+                assert_eq!(crate::scale_q16(g, r), crate::scale_q16(n, r), "step 3: the same span r={r:#x} cap={n}");
+                assert!(crate::rated_len(crate::scale_q16(n, r) + 1, r) > n, "step 3: the largest r={r:#x} cap={n}");
+            }
+        }
+    }
+
+    /// End to end over 2x, 0.5x, 1.5x and 1x, forward and reversed, both edges, source rooms 0..12 and gaps 1..30: a part
+    /// (less than the gap) always passes `fill_src_delta` inside the source; only the whole gap may be refused.
+    #[test]
+    fn striafillgappartialrate_room_never_refused() {
+        for &r in &RATES {
+            for rev in [false, true] {
+                for room in 0..12i64 {
+                    let mut tl = Timeline::new(25);
+                    let s = tl.add_source("A", 20 + room + 20);
+                    tl.add_track(Kind::Video);
+                    let c = Clip::new(s, room, room + 20, 1000).at_rate(r).reversed(rev);
+                    for edge in [Edge::Out, Edge::In] {
+                        for gap in 1..30i64 {
+                            if r == 0x1_0000 && !rev {
+                                continue;
+                            }
+                            let g = fill_room_rated(&tl, c, edge, gap).unwrap();
+                            assert!(g > 0 && g <= gap, "r={r:#x} rev={rev} room={room} {edge:?} gap={gap} -> {g}");
+                            if g == gap {
+                                continue;
+                            }
+                            let (se, k) = fill_src_delta(c, edge, g).unwrap();
+                            let (lo, hi) = match se {
+                                Edge::Out => (c.src_in, c.src_out + k),
+                                Edge::In => (c.src_in - k, c.src_out),
+                            };
+                            assert!(lo >= 0 && hi <= 20 + room + 20, "r={r:#x} rev={rev} room={room} {edge:?} gap={gap}: {lo}..{hi}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

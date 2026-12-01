@@ -9308,3 +9308,117 @@ fn striafillgaprate_walk_counts_the_rated_clip() {
     assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[0].clips[1].end(), st.undo_depth()), (20, 50, 1));
     println!("striafillgaprate: fill-gaps -> 2 gaps filled over a 2x clip");
 }
+
+// ---- STRIAFILLGAPPARTIALRATE (LEDGER SR9849): partial fills measure the room in timeline ticks at the clip's rate (named tail block) ----
+
+/// A 1x 0..10@0, B 40..60@20 at 2x (len 10, end 30), C 0..10@50, source 71 (B has 11 source ticks after its out point).
+fn striafillgappartialrate_fast_track() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 71);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 60, 20).at_rate(0x2_0000), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// The 2x clip B: `fill-gap partial` covers 5 of the 20 timeline ticks (10 source ticks; the 11th, half a tick, unused)
+/// and ends at 35, one undo step, where the parent asked for 22 source ticks and was refused `OutOfSource`;
+/// `fill-gap-before partial` has room for the whole gap (the bare word's fill); the 1x clip A keeps the parent's trim.
+#[test]
+fn striafillgappartialrate_fast_clip() {
+    use timeline_core::editor::EditorState;
+    let tl = striafillgappartialrate_fast_track();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 1, 70).unwrap(), 1));
+    assert_eq!(st.timeline.tracks[0].clips[1].end(), 35);
+    assert!(st.undo());
+    assert_eq!(st.verb("fill-gap-before partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_in(0, 1, 20).unwrap(), 1));
+    assert!(st.undo());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 20).unwrap(), 1), "1x forward: the parent's fill");
+    println!("striafillgappartialrate: 2x fill-gap partial -> end 35; before -> whole; 1x the parent's");
+}
+
+/// B 40..45@20 at 0.5x (len 10), C @40: a source of 48 fills to its end (B ends 36; the parent's 3-tick clamp was off
+/// the grid, `Rate`), a source of 49 to 38 (the parent stopped at 34); with room to spare a 3-tick gap fills its 2
+/// on-grid ticks (B ends 32; the bare word refuses `Rate`); a 1-tick gap is under one grid step and is refused `Rate`.
+#[test]
+fn striafillgappartialrate_slow_clip() {
+    use timeline_core::editor::EditorState;
+    let track = |d: i64, c_at: i64| {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", d);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = vec![Clip::new(a, 40, 45, 20).at_rate(0x8000), Clip::new(a, 0, 10, c_at)];
+        tl.validate().unwrap();
+        tl
+    };
+    for (d, c_at, src_out, end) in [(48, 40, 48, 36), (49, 40, 49, 38), (200, 33, 46, 32)] {
+        let tl = track(d, c_at);
+        let mut st = EditorState::new(tl.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("fill-gap partial"), Some(Ok(())), "source {d}, C at {c_at}");
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, src_out).unwrap(), 1), "source {d}, C at {c_at}");
+        assert_eq!(st.timeline.tracks[0].clips[0].end(), end);
+    }
+    let tl = track(200, 33);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::Rate)), "the bare word stays the parent's");
+    let tl = track(200, 31);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap partial"), Some(Err(EditError::Rate)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striafillgappartialrate: 0.5x partial -> ends 36, 38, 32; gap 1 refused {}", EditError::Rate);
+}
+
+/// A reversed 1x B 4..14@20 (A 0..10@0, C 0..10@40, source 16): its timeline end shows `src_in` (4 ticks of room), its
+/// start shows `src_out` (2 ticks). `fill-gap partial` lowers `src_in` to 0 (B 20..34; the parent read the 2 ticks after
+/// `src_out`); `fill-gap-before partial` raises `src_out` to 16 (B 18..30; the parent read `src_in`'s 4 and was refused).
+#[test]
+fn striafillgappartialrate_reversed_clip() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 16);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 4, 14, 20).reversed(true), Clip::new(a, 0, 10, 40)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_in(0, 1, 0).unwrap(), 1));
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[0].clips[1].end()), (20, 34));
+    assert!(st.undo());
+    assert_eq!(st.verb("fill-gap-before partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 1, 16).unwrap(), 1));
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[0].clips[1].end()), (18, 30));
+    println!("striafillgappartialrate: reversed partial -> 20..34, before -> 18..30");
+}
+
+/// The walks over the fast track: `fill-gaps partial` fills A whole and B in part, one commit (the parent skipped B:
+/// `(1, 0, 1)`); the face's word gives the same timeline; `fill-gaps-before partial` fills B whole, skips C (no source
+/// before its in point, 1x: refused) and passes A at tick 0 uncounted.
+#[test]
+fn striafillgappartialrate_walk_counts() {
+    use timeline_core::editor::{Edge, EditorState, fill_gaps_note_parts};
+    let tl = striafillgappartialrate_fast_track();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.fill_gaps_with(Edge::Out, true), Ok((1, 1, 0)));
+    assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[0].clips[1].end(), st.undo_depth()), (20, 35, 1));
+    let walked = st.timeline.clone();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gaps partial"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (walked, 1));
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.fill_gaps_with(Edge::In, true), Ok((1, 0, 1)));
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.undo_depth()), (10, 1));
+    println!("striafillgappartialrate: {}", fill_gaps_note_parts("fill-gaps", 1, 1, 0));
+}
