@@ -29180,3 +29180,66 @@ fn striatitleeditbutton_refusals() {
     assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
     println!("striatitleeditbutton: no selection / a media clip -> {RETITLE_EDIT_REFUSAL}");
 }
+
+// ---- STRIAWATCHRELINKBUTTON (LEDGER SR9941): the Relink Reel button opens the entry line on a reel's relink (named tail block) ----
+
+/// A lost reel: `relink-edit` opens the entry line holding `relink A <A's old file> ` with nothing committed; the old path
+/// edited away and a new one typed (holding a space: `relink` takes the rest of the line), Return relinks A through
+/// SR9181's watch road (its reload note, the reel found), with no undo step.
+#[test]
+fn striawatchrelinkbutton_lost_reel_through_the_entry() {
+    use bandy::SMessage;
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("relink-button-lost");
+    let bytes = std::fs::read(&pa).unwrap();
+    std::fs::remove_file(&pa).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.watch_lost(), vec!["A".to_string()]);
+    face.last_error = None;
+    let undo = face.state.undo_depth();
+    assert!(face.verb("relink-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let opened = format!("relink A {} ", pa.display());
+    assert_eq!(face.entry(), Some(opened.as_str()));
+    assert_eq!(face.state.undo_depth(), undo, "the press commits nothing");
+    for _ in 0..opened.len() - "relink A ".len() {
+        face.on(&SMessage::BrowserKey("BackSpace".into()));
+    }
+    assert_eq!(face.entry(), Some("relink A "));
+    let copy = dir.join("A moved.mp4");
+    std::fs::write(&copy, &bytes).unwrap();
+    face.on(&SMessage::BrowserText(copy.display().to_string()));
+    face.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(face.entry(), None);
+    assert!(face.last_error.is_none(), "a path holding a space rides the entry line: {:?}", face.last_error);
+    assert_eq!(face.note, Some(format!("watch: A: reloaded {} bytes", bytes.len())));
+    assert!(face.watch_lost().is_empty(), "the relinked reel is found");
+    assert_eq!(face.state.undo_depth(), undo, "no undo step");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawatchrelinkbutton lost: \"{opened}\" -> relink A {} reloaded", copy.display());
+}
+
+/// Nothing lost: no selection refuses by `RELINK_EDIT_REFUSAL` (the entry line stays closed); the selected clip's reel
+/// opens `relink A <A's file> `; a lost reel (B) wins over the selected A.
+#[test]
+fn striawatchrelinkbutton_selected_and_refusal() {
+    use bandy::SMessage;
+    let (dir, pa, pb, mut face, _) = striaproxyoff_face("relink-button-selected");
+    face.last_error = None;
+    assert!(face.state.selected().is_none());
+    assert!(face.verb("relink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(stria::nle_face::RELINK_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("relink-edit"));
+    assert_eq!(face.entry().map(str::to_string), Some(format!("relink A {} ", pa.display())));
+    face.on(&SMessage::BrowserKey("Escape".into()));
+    assert_eq!(face.entry(), None);
+    std::fs::remove_file(&pb).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.watch_lost(), vec!["B".to_string()]);
+    face.last_error = None;
+    assert!(face.verb("relink-edit"));
+    assert_eq!(face.entry().map(str::to_string), Some(format!("relink B {} ", pb.display())), "the lost reel wins");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawatchrelinkbutton selected: refusal, then relink A, then the lost B wins");
+}
