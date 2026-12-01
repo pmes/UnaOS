@@ -2287,7 +2287,7 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
     let (_, d) = DRAG.lock().take()?; BAND_DIRTY.store(true, Ordering::Release); // NLE6DRAGSNAP (rmbp-ledger B977): the guide and preview go (file tail)
     let word = drag_word(d.kind);
     let (from, to) = (d.origin_tick, d.origin_tick + d.delta);
-    let (tl, clips, undo, back, snapped) = {
+    let (tl, clips, undo, back, snapped, kept) = {
         let mut g = EDIT.lock();
         let e = g.as_mut().filter(|e| e.path == path)?;
         let st = &mut e.st;
@@ -2323,10 +2323,10 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
             }
         }
         let clips: usize = st.timeline.tracks.iter().map(|t| t.clips.len()).sum();
-        (st.timeline.clone(), clips, st.undo_depth(), ms(st.playhead), snapped)
+        (st.timeline.clone(), clips, st.undo_depth(), ms(st.playhead), snapped, XfadesKept::grew(&before, &st.timeline))
     };
     let saved = edit_save(path, &tl);
-    serial_println!("[nle] drag {} from={} to={} snapped={} clips={} undo={} saved={}", word, from, to, snapped, clips, undo, saved);
+    serial_println!("[nle] drag {} from={} to={} snapped={} clips={} undo={} saved={}{}", word, from, to, snapped, clips, undo, saved, kept);
     Some(back)
 }
 
@@ -2686,4 +2686,27 @@ fn mix_what(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step) -> 
 /// STRIAOPACITYNEXT: the refusal line's subject and tail for [`EdlReport::mix_what`].
 fn refuse_words(what: &str) -> (&'static str, &'static str) {
     if what == "opacity" { ("opacity", "; the top clip shows opaque") } else { ("transition", "") }
+}
+
+// ---- STRIAKMOVECARRYNOTE (LEDGER SR9673): the drag's line says the derived crossfades a set move kept (named tail block) ----
+// SR9616's `Timeline::carry_derived` writes a derived audio crossfade as an explicit `AudioXfade` record when a set move
+// (`EditorState::move_set`, the Player's road: [`edit_drag_end`]'s `Drag::finish` on a set of more than one) unpairs it.
+// The drag end counts `audio_xfades` before and after its own commit (its `before` clone, under the `EDIT` lock it holds)
+// and its `[nle] drag ...` line appends ` xfades_kept=<n>` only when the count grew; otherwise the line is byte-identical.
+// No heap (a `Display` newtype). Owed: NLE-MOVE-CARRY-NOTE-PLAYER-KEYS, NLE-MOVE-CARRY-NOTE-PLAYER-WITNESS.
+
+/// The growth of `audio_xfades` across one commit; displays nothing at 0, else ` xfades_kept=<n>`.
+struct XfadesKept(usize);
+
+impl XfadesKept {
+    /// The records `after` holds beyond `before`'s.
+    fn grew(before: &timeline_core::Timeline, after: &timeline_core::Timeline) -> Self {
+        XfadesKept(after.audio_xfades.len().saturating_sub(before.audio_xfades.len()))
+    }
+}
+
+impl core::fmt::Display for XfadesKept {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.0 == 0 { Ok(()) } else { write!(f, " xfades_kept={}", self.0) }
+    }
 }
