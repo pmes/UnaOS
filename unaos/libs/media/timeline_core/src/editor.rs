@@ -2727,7 +2727,7 @@ mod striainsertmarks_tests {
             assert_eq!(s.verb(v), None, "{v}: not this verb");
         }
         assert_eq!(s.undo_depth(), 0);
-        assert_eq!(EditError::NoMarks.to_string(), "no in / out marks set");
+        assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
     }
 }
 
@@ -13124,7 +13124,13 @@ impl EditorState {
     /// earlier. Err: `already on an edge or a marker`, or `no clip edge or marker to snap to`.
     pub fn playhead_snap_target(&self) -> Result<i64, &'static str> {
         let (ph, end) = (self.playhead, self.timeline.end().max(0));
-        let t: Vec<i64> = self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).filter(|&x| x <= end).collect();
+        let markers: Vec<i64> = self.jump_targets(Jump::Marker).into_iter().filter(|&x| x <= end).collect();
+        // No clip and no marker in range: nothing to snap to. The cut list's fixed targets (tick 0, SR836) are not an
+        // edge or a marker, so an empty timeline never words the playhead as already on one.
+        if markers.is_empty() && self.timeline.tracks.iter().all(|tr| tr.clips.is_empty()) {
+            return Err("no clip edge or marker to snap to");
+        }
+        let t: Vec<i64> = self.jump_targets(Jump::Cut).into_iter().chain(markers).filter(|&x| x <= end).collect();
         if t.contains(&ph) {
             return Err("already on an edge or a marker");
         }

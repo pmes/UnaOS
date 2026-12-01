@@ -10695,8 +10695,16 @@ mod striatrackheightfit_tests {
         for per in [None, Some(100.0)] {
             let got = labels(&st, s, per);
             assert_eq!(got.iter().filter(|(t, ..)| t == "B").count(), 0, "no label call for B at {per:?}");
-            assert_eq!(got.iter().filter(|(t, ..)| t == "A").count(), 2);
         }
+        // Both A labels are painted; at 100 px a char V1's A (a 74 px run) is elided to the ellipsis by SR9271's
+        // `fit_name`, V2's A (155 px) shows whole.
+        assert_eq!(labels(&st, s, None).iter().filter(|(t, ..)| t == "A").count(), 2);
+        let mut rec = Rec(Vec::new(), Some(100.0));
+        paint_in(&st, s, Order::Rgba, Some(&mut rec), None, None);
+        let v1a: Vec<_> = rec.0.iter().filter(|(_, _, _, clip)| *clip == (1, 79)).map(|(t, ..)| t.as_str()).collect();
+        let ell = alloc::string::String::from(ELLIPSIS);
+        assert_eq!(v1a, [ell.as_str()]);
+        assert_eq!(rec.0.iter().filter(|(t, ..)| t == "A").count(), 1);
         assert_eq!(free_run(0, 10, &mut [(2, 4), (6, 8)]), (0, 2));
         assert_eq!(free_run(0, 10, &mut [(0, 10)]), (0, 0));
     }
@@ -12010,10 +12018,13 @@ mod striazoomfitrulerlabels_tests {
         assert_eq!(got.last().map(|s| s.as_str()), Some("00:01:36:00"));
     }
 
-    /// A 110 px timecode (10 px a char) needs 117 px: the stride doubles to 800 ticks (200 px), every label whole.
+    /// A 110 px timecode (10 px a char) needs 117 px: the stride doubles to 800 ticks (200 px), every label whole. The
+    /// mark at x 600 (00:01:36:00) has 38 px before the canvas edge, so SR9945's whole-or-none rule paints no label there;
+    /// on a 720 px canvas it fits and is painted.
     #[test]
     fn striazoomfitrulerlabels_squeezed_measured() {
-        assert_eq!(ruler(640, 1, 4, 10.0), ["00:00:00:00", "00:00:32:00", "00:01:04:00", "00:01:36:00"]);
+        assert_eq!(ruler(640, 1, 4, 10.0), ["00:00:00:00", "00:00:32:00", "00:01:04:00"]);
+        assert_eq!(ruler(720, 1, 4, 10.0), ["00:00:00:00", "00:00:32:00", "00:01:04:00", "00:01:36:00"]);
     }
 
     /// Squeeze 1 keeps the old rule: zoom 8 at 25 fps (200 px a second) labels every second.
