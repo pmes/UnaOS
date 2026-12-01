@@ -249,7 +249,7 @@ fn box_inputs(layout: &LayoutTree, id: NodeId) -> Option<String> {
         return None;
     }
     let p = layout.paint_map.get(&id);
-    if p.is_some_and(|p| p.has_bg_url()) {
+    if p.is_some_and(|p| p.has_bg_url() || p.mask_image.is_some()) {
         return None;
     }
     let text = n.filter(|n| layout_core::DomNode::is_text(*n)).map(layout_core::DomNode::text);
@@ -2650,7 +2650,7 @@ fn frame_walk(
                 // painting the raw box would show a solid blob where the
                 // page means an icon glyph.
                 let mask = spec.mask_image.as_ref().map(|url| {
-                    crate::images::get(url).map(|img| {
+                    css_image(url).map(|img| {
                         let g = resolve_bg_geometry(
                             spec.mask_size.as_deref(),
                             spec.mask_position.as_deref(),
@@ -2750,7 +2750,7 @@ fn frame_walk(
                     // honouring background-size / -position / -repeat (the
                     // sprite-sheet idiom is exactly a positioned no-repeat
                     // layer of an intrinsically-sized sheet).
-                    if let Some(img) = layer.url().and_then(crate::images::get) {
+                    if let Some(img) = layer.url().and_then(css_image) {
                         let g = resolve_bg_geometry(
                             layer.size,
                             layer.position,
@@ -5547,6 +5547,44 @@ fn index_install() {
 #[cfg(test)]
 pub(crate) fn paint_index_docs() -> Vec<usize> {
     INDEX_DOCS.with(|d| d.borrow().iter().map(|e| e.0).collect())
+}
+
+// ---- AETHERCSSIMAGELATEFETCH (LEDGER SR1257): a background / mask image the painter misses is asked once of the lazy image road (named tail block) ----
+
+thread_local! {
+    /// AETHERCSSIMAGELATEFETCH (SR1257): true while a nested frame's snapshot paints (it never fetches; SR1249's `css_net_off` shape).
+    static CSS_IMAGE_ASK_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// AETHERCSSIMAGELATEFETCH (SR1257): the painter's lookup for a computed `background-image` layer or `mask-image`: the store
+/// (`images::get`), and on a miss the url is asked ONCE of the one lazy image road (`images::request_lazy`: CSP, the
+/// per-(thread, url) in-flight set, the off-thread fetch); its settle relayouts in tick and the next paint shows it.
+fn css_image(url: &str) -> Option<std::rc::Rc<image::RgbaImage>> {
+    let img = crate::images::get(url);
+    if img.is_none() && !CSS_IMAGE_ASK_OFF.with(|o| o.get()) {
+        let abs = crate::images::resolve(&crate::images::page_base(), url);
+        if css_image_should_ask(&abs, cfg!(test)) {
+            crate::images::request_lazy(&abs);
+        }
+    }
+    img
+}
+
+/// AETHERCSSIMAGELATEFETCH (SR1257): the ask decision for a missed absolute url: http(s), not in flight (SR1220), not settled
+/// failed (SR1228). `loopback_only` (true under cfg(test) alone) admits only a loopback host, so no test contacts the network.
+pub(crate) fn css_image_should_ask(abs: &str, loopback_only: bool) -> bool {
+    (abs.starts_with("http://") || abs.starts_with("https://"))
+        && (!loopback_only || abs.starts_with("http://127.0.0.1:") || abs.starts_with("http://localhost:"))
+        && !crate::images::pending(abs)
+        && !crate::images::failed(abs)
+}
+
+/// AETHERCSSIMAGELATEFETCH (SR1257): runs `f` (a nested frame's paint) with the ask held.
+pub(crate) fn css_image_ask_off<R>(f: impl FnOnce() -> R) -> R {
+    let was = CSS_IMAGE_ASK_OFF.with(|o| o.replace(true));
+    let r = f();
+    CSS_IMAGE_ASK_OFF.with(|o| o.set(was));
+    r
 }
 
 // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit through media::object_fit_rect; gradient layers sized / positioned / tiled by resolve_bg_geometry (named tail block) ----
