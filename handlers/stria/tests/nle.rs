@@ -4581,3 +4581,51 @@ fn striaclippickreelkeys_chords_pick_the_reel() {
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
     println!("striaclippickreelkeys: {:?}", face.note);
 }
+
+// ---- STRIACLIPPICKREELENDSKEYS (LEDGER SR9740): Alt+d / Alt+Shift+D fire the nameless clip-pick reel-first / reel-last (named tail block) ----
+
+#[test]
+fn striaclippickreelendskeys_rows() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    for (chord, act) in [("Alt+d", "clip-pick reel-first"), ("Alt+Shift+D", "clip-pick reel-last")] {
+        let at = KEYS.iter().position(|r| *r == (chord, act)).expect(chord);
+        assert!(at < help_at, "{chord} before ?");
+        assert_eq!(KEYS.iter().find(|(k, _)| *k == chord), Some(&(chord, act)), "{chord}: the first spelling");
+        assert!(!VERBS.contains(&act), "{act} is no VERBS word");
+        assert_ne!(help_phrase(act), act, "{act} has its own phrase");
+        let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase(act)).expect(act);
+        assert!(row.0.split(" / ").any(|k| k == chord), "{chord} not in {:?}", row.0);
+    }
+    println!("striaclippickreelendskeys: Alt+d clip-pick reel-first, Alt+Shift+D clip-pick reel-last, both before ?");
+}
+
+#[test]
+fn striaclippickreelendskeys_chords_pick_the_ends() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (depth, dirty, ph) = (face.state.undo_depth(), face.dirty(), face.state.playhead);
+    for (chord, w) in [("Alt+d", "reel-first"), ("Alt+Shift+D", "reel-last")] {
+        face.note = None;
+        assert!(face.on(&bandy::SMessage::BrowserKey(chord.into())), "{chord}");
+        assert_eq!((face.last_error.take(), face.state.selection, face.note.as_deref()), (Some(format!("clip-pick: {w} needs a name or a selection of one reel")), None, None), "nothing selected: {chord}");
+    }
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+d".into())), "a chord name as text is not taken");
+    face.state.select(0, 0).unwrap();
+    face.note = None;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+d".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some("clip-pick: already on the first clip of A on V1"), Some((0, 0)), None), "Alt+d on the first A");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+D".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 2))), "Alt+Shift+D: the last clip of the selection's reel A");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: ") && n.ends_with(", 2 of 2 of A")), "{:?}", face.note);
+    face.note = None;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+D".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some("clip-pick: already on the last clip of A on V1"), Some((0, 2)), None), "Alt+Shift+D on the last A");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+d".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))), "Alt+d: the first A");
+    assert!(face.note.as_deref().is_some_and(|n| n.ends_with(", 1 of 2 of A")), "{:?}", face.note);
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+D".into())));
+    assert_eq!((face.help_shown(), face.state.selection), (false, Some((0, 0))), "while the help shows the chord only dismisses it");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
+    println!("striaclippickreelendskeys: {:?}", face.note);
+}

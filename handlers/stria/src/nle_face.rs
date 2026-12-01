@@ -390,6 +390,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone"), // STRIALINKSELECTKEY (SR9372): GTK's Ctrl+Alt chords fire the link chain's selection words through the VERBS road (no Meta twin: owed NLE-SELECT-LINKED-KEY-MAC)
     ("Alt+j", "clip-pick reel"), // STRIACLIPPICKREELKEYS (SR9727): GTK's Alt+j fires the nameless `clip-pick reel` through Face::verb (a bare Alt+letter can be claimed by a GTK menu mnemonic first: read from code, not run; no Mac twin: owed NLE-CLIP-PICK-KEY-MAC)
     ("Alt+Shift+J", "clip-pick reel-prev"), // STRIACLIPPICKREELKEYS (SR9727): GTK's Alt+Shift+J fires the nameless `clip-pick reel-prev` (a GTK menu mnemonic can claim a bare Alt chord first: read from code, not run)
+    ("Alt+d", "clip-pick reel-first"), // STRIACLIPPICKREELENDSKEYS (SR9740): GTK's Alt+d fires the nameless `clip-pick reel-first` through the parent's clip_pick_key term (delivery through GTK read from code, not run; no Mac twin: owed NLE-CLIP-PICK-KEY-MAC)
+    ("Alt+Shift+D", "clip-pick reel-last"), // STRIACLIPPICKREELENDSKEYS (SR9740): GTK's Alt+Shift+D fires the nameless `clip-pick reel-last` (delivery through GTK read from code, not run)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2609,6 +2611,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("select-linked", "add the selection's linked clips"), ("alone", "select the clip alone, not its group"), // STRIALINKSELECTKEY (SR9372)
     ("clip-pick reel", "pick the next clip of the selected clip's reel"), // STRIACLIPPICKREELKEYS (SR9727): Alt+j
     ("clip-pick reel-prev", "pick the previous clip of the selected clip's reel"), // STRIACLIPPICKREELKEYS (SR9727): Alt+Shift+J
+    ("clip-pick reel-first", "pick the first clip of the selected clip's reel"), // STRIACLIPPICKREELENDSKEYS (SR9740): Alt+d
+    ("clip-pick reel-last", "pick the last clip of the selected clip's reel"), // STRIACLIPPICKREELENDSKEYS (SR9740): Alt+Shift+D
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3589,3 +3593,11 @@ impl ReelPick {
 fn clip_pick_key(act: &str) -> bool {
     act.split_once(' ').is_some_and(|(w, _)| w == "clip-pick")
 }
+
+// ---- STRIACLIPPICKREELENDSKEYS (LEDGER SR9740): Alt+d / Alt+Shift+D fire the nameless clip-pick reel-first / reel-last (named tail block) ----
+// No new fn: two KEYS rows (GTK's BrowserKey spelling `Alt+d` / `Alt+Shift+D`) name the actions `clip-pick reel-first`
+// and `clip-pick reel-last`; the parent's ONE `clip_pick_key` term on `Face::key`'s verb line sends them to
+// `Face::verb`, whose one `clip_pick_word` reads the nameless reel ends through the selection's reel (SR9714).
+// Refusals land in `last_error` by the parent's texts; a view word, no commit, no undo step. Delivery through GTK is
+// read from code, not run. Owed NLE-CLIP-PICK-KEY-MAC, NLE-CLIP-PICK-KERNEL; NLE-CLIP-PICK-KEY-MORE narrowed to
+// `clip-pick <n>`, first, last, next, prev, here, up, down, reel-nth and the named reel forms.
