@@ -1192,7 +1192,7 @@ pub const PRELUDE: &str = r#"
             if (hasBody && (m === 'GET' || m === 'HEAD')) { throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body."); }
             if (hasBody) {
                 var ex = extract(init.body);
-                if (ex[0]) { body = ex[0]; } else { bytes = ex[1]; body = streamOf(bytes); }
+                if (ex[0]) { if (init.duplex !== 'half') { throw new TypeError("Failed to construct 'Request': The duplex member must be specified for a request with a streaming body"); } body = ex[0]; } else { bytes = ex[1]; body = streamOf(bytes); } // AETHERCORSPLATFORMFIXES (SR1283): Fetch §5.4 a stream body needs duplex 'half'
                 if (ex[2] && !headers.has('content-type')) { headers.append('content-type', ex[2]); }
             } else if (src && init.body === undefined) {
                 body = src.body; bytes = src.bytes;

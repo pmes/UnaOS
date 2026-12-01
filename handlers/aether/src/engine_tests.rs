@@ -18650,11 +18650,11 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
     }
 
-    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended.
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended (60 more frames). AETHERAUDITORACLECHECK (SR1285): 300 ms iterations, not 30: the CSS timeline runs on real time (css/anim.rs `now_ms`, not the freezable event-loop clock), and a frame stretched past 30 ms under parallel load skipped the iteration boundary ("start:k,end:k").
     #[test]
     fn css_animation_restart_iteration_count_two() {
-        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear 2 }", "<div id=\"t\"></div>");
-        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 300ms linear 2 }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "start:k,iteration:k,end:k", 600), "start:k,iteration:k,end:k"); assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
     }
 
     /// AETHERCSSANIMATIONRESTART (SR1221): `forwards` runs once and stays listed as a finished animation (its end value held).
@@ -23969,18 +23969,17 @@ hello!</pre>
         assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0, "today: unclamped (browser: 40)");
     }
 
-    /// SR1255 (12) KNOWN DEFECT: `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)` box at (30, 50). Browser:
-    /// at (30, 50) (a transformed ancestor is the fixed box's containing block). Today: (0, 0), the viewport. Cause: the
-    /// viewport is always a fixed box's containing block (`fixed_viewport`, unaos/libs/web/layout_core/src/tree.rs:2136-2138;
-    /// no transformed-ancestor check). Owed AETHER-LAYOUT-FIXED-TRANSFORM-CB.
+    /// SR1255 (12), flipped by AETHERHITRECTTRANSFORM (SR1266): `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)`
+    /// box at (30, 50) sits at (30, 50), as the browser (a transformed ancestor is the fixed box's containing block:
+    /// `fixed_transform_cb` in unaos/libs/web/layout_core/src/tree.rs).
     #[test]
-    fn audit_css_fixed_in_transformed_known_defect() {
+    fn audit_css_fixed_in_transformed() {
         let mut e = audit_css_engine(
             "#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; transform: translateX(0) } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }",
             r#"<div id="p"><div id="f"></div></div>"#,
         );
         let f = imgalt_rect(&mut e, "f");
-        assert_eq!((f.0.round(), f.1.round()), (0.0, 0.0), "today: the viewport (browser: (30, 50))");
+        assert_eq!((f.0.round(), f.1.round()), (30.0, 50.0), "browser: the transformed box contains it");
     }
 
     /// SR1255 (13): a red `z-index: 100` child inside `.ctx` (with `ctx` extra style) under a green `z-index: 1` sibling.
@@ -24183,19 +24182,17 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1");
     }
 
-    /// SR1255 (20b) KNOWN DEFECT (serialization only): a transform transition ends (`transitionend` arrives). Browser:
-    /// `getComputedStyle().transform` = `matrix(1, 0, 0, 1, 50, 0)`. Today: `translatex(50px)`, the cascaded text. Cause:
-    /// `computed_value` answers `transform` from the cascaded declaration (handlers/aether/src/js/cssom.rs:1146) rather than
-    /// resolving it to a matrix. Owed AETHER-CSSOM-TRANSFORM-MATRIX.
+    /// SR1255 (20b), flipped by AETHERHITRECTTRANSFORM (SR1266): a transform transition ends (`transitionend` arrives) and
+    /// `getComputedStyle().transform` is `matrix(1, 0, 0, 1, 50, 0)`, as the browser (`transform_computed`, js/cssom.rs).
     #[test]
-    fn audit_css_transition_transform_end_known_defect() {
+    fn audit_css_transition_transform_end() {
         let mut e = live_loop_engine(
             "<style>#t { height: 10px; width: 10px; transition: transform 30ms linear } #t.on { transform: translateX(50px) }</style>",
             r#"<div id="t"></div>"#,
             "var t = document.getElementById('t'); t.addEventListener('transitionend', function () { L('te'); }); t.classList.add('on')",
         );
         assert_eq!(live_loop_frames(&mut e, "te", 100), "te");
-        assert_eq!(audit_css_cs(&mut e, "t", "transform"), "translatex(50px)", "today: cascaded text (browser: matrix(1, 0, 0, 1, 50, 0))");
+        assert_eq!(audit_css_cs(&mut e, "t", "transform"), "matrix(1, 0, 0, 1, 50, 0)");
     }
 
     /// SR1255 (20c): `animation: k 30ms linear 5s both` (opacity 0.2 -> 0.7), read one frame after it starts: `0.2` during the
@@ -24212,17 +24209,16 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "0.2", "browser: the first keyframe during the delay");
     }
 
-    /// SR1255 (21) KNOWN DEFECT (geometry read only): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)` in
-    /// 200x100. Browser: `getBoundingClientRect()` at (80, 40) (it includes transforms). Today: (100, 50), the untransformed box.
-    /// Cause: `client_rect` (handlers/aether/src/js/cssom.rs:1058-1062) never applies the box's transform. Owed AETHER-CSSOM-RECT-TRANSFORM.
+    /// SR1255 (21), flipped by AETHERHITRECTTRANSFORM (SR1266): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)`
+    /// in 200x100: `getBoundingClientRect()` at (80, 40), as the browser (`client_rect` applies the transforms, js/cssom.rs).
     #[test]
-    fn audit_css_translate_centring_known_defect() {
+    fn audit_css_translate_centring() {
         let mut e = audit_css_engine(
             "#p { position: relative; width: 200px; height: 100px } #c { position: absolute; top: 50%; left: 50%; width: 40px; height: 20px; transform: translate(-50%, -50%); background: rgb(0, 0, 255) }",
             r#"<div id="p"><div id="c"></div></div>"#,
         );
         let c = imgalt_rect(&mut e, "c");
-        assert_eq!((c.0.round(), c.1.round()), (100.0, 50.0), "today: untransformed (browser: (80, 40))");
+        assert_eq!((c.0.round(), c.1.round()), (80.0, 40.0));
     }
 
     /// SR1255 (21b): the translate-centred box PAINTS centred: blue at (100, 50), nothing at its untransformed right edge.
@@ -24501,18 +24497,16 @@ hello!</pre>
         assert_eq!(js_page_eval(&mut e, "String(document.elementFromPoint(50, 50).id)"), "u");
     }
 
-    /// SR1255 (32b) KNOWN DEFECT: a click on a `pointer-events: none` overlay. Browser: the click lands on `#u` under it. Today:
-    /// on the overlay `#o`. Cause: the engine's hit test for input events (`hit_test_at`, handlers/aether/src/lib.rs:693) never
-    /// reads `pointer-events`; only `elementFromPoint`'s own walk filters it (handlers/aether/src/js/cssom.rs:1568).
-    /// Owed AETHER-HIT-POINTER-EVENTS-NONE.
+    /// SR1255 (32b), flipped by AETHERHITRECTTRANSFORM (SR1266): a click on a `pointer-events: none` overlay lands on `#u`
+    /// under it, as the browser (`hit_test_at` and `elementFromPoint` share `js::cssom::hit_excluded`).
     #[test]
-    fn audit_css_pointer_events_none_click_known_defect() {
+    fn audit_css_pointer_events_none_click() {
         let mut e = audit_css_engine(
             "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
             r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o" onclick="hits += 'o'"></div>"#,
         );
         click_id(&mut e, "o");
-        assert_eq!(js_page_eval(&mut e, "hits"), "o", "today: the overlay (browser: u)");
+        assert_eq!(js_page_eval(&mut e, "hits"), "u");
     }
 
     /// SR1255 (32c): `user-select: none` computes (Chromium's Selection API ignores it, so the computed value is the observable).
@@ -24551,13 +24545,12 @@ hello!</pre>
         assert_eq!(audit_css_overlay_hit("display:none"), "base");
     }
 
-    /// SR1255 (33c) KNOWN DEFECT: `elementFromPoint` over an `opacity: 0` overlay. Browser: the overlay (opacity 0 is still a
-    /// hit-test target). Today: `base` under it. Cause: as far as one read goes, the painter's "visibility:hidden / opacity:0 keep
-    /// their space but paint nothing" skip (handlers/aether/src/render/mod.rs:2602) leaves the box out of the frame boxes
-    /// `elementFromPoint` walks (handlers/aether/src/js/cssom.rs:1534). Owed AETHER-HIT-OPACITY-ZERO.
+    /// SR1255 (33c), flipped by AETHERHITRECTTRANSFORM (SR1266): `elementFromPoint` over an `opacity: 0` overlay finds the
+    /// overlay, as the browser (measured cause: layout_core sets `paint.hidden` for opacity 0 and the walk read visibility
+    /// from it; the shared predicate reads the cascade).
     #[test]
-    fn audit_css_opacity_zero_hit_known_defect() {
-        assert_eq!(audit_css_overlay_hit("opacity:0"), "base", "today: not hit (browser: o)");
+    fn audit_css_opacity_zero_hit() {
+        assert_eq!(audit_css_overlay_hit("opacity:0"), "o");
     }
 
     /// SR1255 (34a): `width: fit-content` is the text's width, about 76 for "hello world" (the run-1 reference, an `inline-block` span of the
@@ -27645,13 +27638,13 @@ hello!</pre>
         assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
     }
 
-    /// (26) `overline`: the red rows are in the top 0.3 of the box.
+    /// (26) KNOWN DEFECT (AETHERAUDITORACLECHECK SR1285, measured in Chromium 158): `overline`. Today: the red rows are in the top 0.3 of the box (this assert). Browser: the overline paints just ABOVE the inline box (rows -2 and -1 from the box top; at a box top of 0 nothing lands on the surface, rows []), never inside it. Chromium 158: rows -2..-1. Owed AETHER-TEXT-OVERLINE-POSITION.
     #[test]
-    fn audit_text_decoration_overline_band() {
+    fn audit_text_decoration_overline_band_known_defect() {
         let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
         let h = imgalt_rect(&mut e, "u").3;
         let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
-        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "browser: over the text ({rows:?}, h {h})");
+        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "today: inside the box's top 0.3 ({rows:?}, h {h}; Chromium 158: rows -2..-1, above the box)");
     }
 
     /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
@@ -28385,7 +28378,7 @@ hello!</pre>
 
     /// (44) KNOWN DEFECT: a floated 48px `::first-letter` drop cap. Browser: line 2 starts right of the cap (x > 20).
     /// Today: at x 1. Cause: rules on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in
-    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER.
+    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER. AETHERAUDITORACLECHECK (SR1285): the stated browser value does not hold under THIS probe: rows 23..37 from x 0 meet the floated cap's own ink first (cap ink x 2..29; the text beside it starts at x 30), so a browser reads x 2 too and the assert below passes in Chromium as well; the probe must exclude the cap's columns to separate the defect. Chromium 158: 2 (text beside the cap from 30).
     #[test]
     fn audit_text_first_letter_drop_cap_known_defect() {
         let e = audit_css_engine("#p::first-letter { float: left; font-size: 48px; line-height: 1 }", AUDIT_TEXT_PARA);
@@ -29093,15 +29086,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/echo', { method: 'POST', body: new ReadableStream(), duplex: 'half' }); return 'up:' + (q.body instanceof ReadableStream); })()"), "up:true");
     }
 
-    /// KNOWN DEFECT: a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"]
-    /// does not exist, throw a TypeError"). Chromium: `throw:TypeError`. Today: `constructed`. Cause: the Request
-    /// constructor (handlers/aether/src/api/fetch.rs PRELUDE, the init reads at :1209-1242) never reads `duplex`, and
-    /// fetch() refuses every stream body (`streaming request bodies are not supported`, fetch.rs:1461). Owed
-    /// AETHER-FETCH-UPLOAD-STREAM.
+    /// a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"] does not exist,
+    /// throw a TypeError"). Chromium: `throw:TypeError`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin: the Request
+    /// constructor read no `duplex` and answered `constructed`. (fetch() still refuses a stream body: AETHER-FETCH-UPLOAD-STREAM.)
     #[test]
-    fn audit_api_request_stream_body_needs_duplex_known_defect() {
+    fn audit_api_request_stream_body_needs_duplex() {
         let mut e = audit_api_net("", "");
-        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "constructed");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "throw:TypeError");
     }
 
     // -- XMLHttpRequest --
@@ -29195,42 +29186,43 @@ hello!</pre>
 
     // -- CORS (another loopback port is another origin) --
 
-    /// KNOWN DEFECT: a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no
-    /// preflight). Chromium: `cors:cors:true`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no preflight).
+    /// Chromium: `cors:cors:true`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read `rej:TypeError`); the cause was: the fetch prelude always adds the internal pseudo-field
     /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
     /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
     /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
     /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
     /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
     #[test]
-    fn audit_api_cors_simple_get_allowed_known_defect() {
+    fn audit_api_cors_simple_get_allowed() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/text').then(function (r) { L('cors:' + r.type + ':' + r.ok); }, function (x) { L('rej:' + x.name); })");
-        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(audit_api_frames(&mut e, "cors:cors:true"), "cors:cors:true");
     }
 
-    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Today the refusal comes
-    /// at the preflight AETHER-CORS-PSEUDO-HEADER-PREFLIGHT forces, not at the response check; the page sees the same.)
+    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Since
+    /// AETHERCORSPLATFORMFIXES (SR1283) the refusal comes at the response check after a real GET, no preflight:
+    /// `cors_platform_no_acao_rejects_after_get` asserts what the server saw.)
     #[test]
     fn audit_api_cors_missing_header_rejects() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao').then(function (r) { L('nocors:resolved'); }, function (x) { L('nocors:' + x.name); })");
         assert_eq!(audit_api_frames(&mut e, "nocors:TypeError"), "nocors:TypeError");
     }
 
-    /// KNOWN DEFECT: a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`).
-    /// Chromium: `pf:v`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`). Chromium: `pf:v`.
+    /// AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read `rej:TypeError`); the cause was: the fetch prelude always adds the internal pseudo-field
     /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
     /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
     /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
     /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
     /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
     #[test]
-    fn audit_api_cors_preflight_allowed_known_defect() {
+    fn audit_api_cors_preflight_allowed() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/echo', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.json(); }).then(function (j) { L('pf:' + j.h); }, function (x) { L('rej:' + x.name); })");
-        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(audit_api_frames(&mut e, "pf:v"), "pf:v");
     }
 
-    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Today it would reject
-    /// for `:cache-mode` alone: AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.)
+    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Since
+    /// AETHERCORSPLATFORMFIXES (SR1283) it rejects for `x-test` alone: `cors_platform_custom_header_refused_only_options`.)
     #[test]
     fn audit_api_cors_preflight_refused() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('pfno:resolved'); }, function (x) { L('pfno:' + x.name); })");
@@ -29524,14 +29516,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "URL.canParse('x') + ':' + URL.canParse('https://a') + ':' + URL.canParse('x', 'https://a/')"), "false:true:true");
     }
 
-    /// KNOWN DEFECT: `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll
-    /// themselves). Chromium: `auto:manual`. Today: `auto:auto`. Cause: `history_scroll_restoration`
-    /// (handlers/aether/src/js/window.rs:1020) answers a constant "auto" and the attribute is installed with no setter
-    /// (window.rs:1572), so the write is dropped. Owed AETHER-SCROLL-RESTORATION (already owed by SR1177, carried).
+    /// `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll themselves).
+    /// Chromium: `auto:manual`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin: the getter answered a constant "auto" and
+    /// the attribute had no setter (it read `auto:auto`). Traversal restore is still owed: AETHER-SCROLL-RESTORATION.
     #[test]
-    fn audit_api_history_scroll_restoration_known_defect() {
+    fn audit_api_history_scroll_restoration() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:auto");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:manual");
     }
 
     /// the Navigation API: `navigation.currentEntry.url`. Chromium (102+): `object:https://example.com/`.
@@ -29796,14 +29787,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(function () { try { crypto.getRandomValues(new Uint8Array(65537)); return 'filled'; } catch (x) { return x.name; } })()"), "QuotaExceededError");
     }
 
-    /// KNOWN DEFECT: CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. Today: ABSENT
-    /// (`throw:ReferenceError: CompressionStream is not defined`; DecompressionStream exists). Cause: no compressor in
-    /// aether's dependencies (handlers/aether/src/api/streams.rs:13-15: the one DEFLATE encoder is git_core's, not a
-    /// dependency). Owed AETHER-COMPRESSION-STREAM.
+    /// CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. AETHERCORSPLATFORMFIXES (SR1283)
+    /// flipped this pin (it read `throw:ReferenceError: CompressionStream is not defined`): pixel_core, already a dependency,
+    /// carries the tree's one DEFLATE compressor (the audit read only git_core's).
     #[test]
-    fn audit_api_compression_stream_round_trip_known_defect() {
+    fn audit_api_compression_stream_round_trip() {
         let mut e = audit_js_page("", "", "new Response(new Blob(['hello']).stream().pipeThrough(new CompressionStream('gzip')).pipeThrough(new DecompressionStream('gzip'))).text().then(function (t) { L('cs:' + t); }, function (x) { L('rej:' + x); })");
-        let want = "throw:ReferenceError: CompressionStream is not defined";
+        let want = "cs:hello";
         assert_eq!(live_loop_frames(&mut e, want, 20), want);
     }
 
@@ -29926,14 +29916,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "m1,m2", 200), "m1,m2");
     }
 
-    /// KNOWN DEFECT: an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module
-    /// script's base URL). Chromium: `mu:https://example.com/`. Today: `mu:https://example.com/#inline-module-1`. Cause:
-    /// `run_module` (handlers/aether/src/js/loader.rs:583) names an inline module `<base>#inline-module-<n>` and that
-    /// module name is what `import.meta.url` reads. Owed AETHER-INLINE-MODULE-META-URL.
+    /// an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module script's base URL).
+    /// Chromium: `mu:https://example.com/`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read
+    /// `mu:https://example.com/#inline-module-1`: the record's name, which is what `import.meta.url` reads, was the map key).
     #[test]
-    fn audit_api_inline_module_meta_url_known_defect() {
+    fn audit_api_inline_module_meta_url() {
         let mut e = audit_js_page("<script type=\"module\">L('mu:' + import.meta.url);</script>", "", "");
-        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/#inline-module-1", 200), "mu:https://example.com/#inline-module-1");
+        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/", 200), "mu:https://example.com/");
     }
 
     /// Intl.PluralRules cardinal and ordinal en-US. Chromium: `one|other|two|few|other`.
@@ -29986,13 +29975,12 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "Number.isInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency >= 1"), "true");
     }
 
-    /// KNOWN DEFECT: navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. Today: ABSENT
-    /// (`navigator.permissions` is undefined; the call throws TypeError). Cause: the Navigator interface
-    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `permissions`. Owed AETHER-PERMISSIONS-API.
+    /// navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. AETHERCORSPLATFORMFIXES
+    /// (SR1283) flipped this pin (`navigator.permissions` was undefined, the call threw TypeError).
     #[test]
-    fn audit_api_permissions_query_known_defect() {
+    fn audit_api_permissions_query() {
         let mut e = audit_js_page("", "", "navigator.permissions.query({ name: 'geolocation' }).then(function (s) { L('perm:' + (['granted', 'denied', 'prompt'].indexOf(s.state) >= 0)); }, function (x) { L('rej:' + x); })");
-        let want = "throw:TypeError: Cannot read properties of undefined (reading 'query')";
+        let want = "perm:true";
         assert_eq!(live_loop_frames(&mut e, want, 20), want);
     }
 
@@ -30019,22 +30007,21 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(console.table([{ a: 1 }]), console.group('g'), console.groupCollapsed('h'), console.groupEnd(), console.groupEnd(), console.time('t'), console.timeLog('t'), console.timeEnd('t'), console.assert(false, 'x'), console.count(), console.countReset(), console.dir({}), console.debug('d'), 'ok')"), "ok");
     }
 
-    /// KNOWN DEFECT: Notification exists with permission `default`. Chromium: `function:default`. Today: ABSENT
-    /// (`throw:ReferenceError: Notification is not defined`, so an unguarded `Notification.permission` read throws).
-    /// Cause: no Notification interface anywhere in handlers/aether/src (grep). Owed AETHER-NOTIFICATION-API.
+    /// Notification exists and reports its permission. Chromium: `function:default` (nothing asked yet). Aether answers
+    /// `function:denied`: it has no notification surface and never prompts, so it denies honestly (AETHERCORSPLATFORMFIXES
+    /// SR1283 flipped this pin from `throw:ReferenceError: Notification is not defined`; AETHER-NOTIFICATION-SHOW owed).
     #[test]
-    fn audit_api_notification_permission_known_defect() {
+    fn audit_api_notification_permission() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "throw:ReferenceError: Notification is not defined");
+        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "function:denied");
     }
 
-    /// KNOWN DEFECT: navigator.geolocation exists. Chromium: `true:function`. Today: ABSENT (`'geolocation' in
-    /// navigator` false; reading getCurrentPosition throws TypeError). Cause: the Navigator interface
-    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `geolocation`. Owed AETHER-GEOLOCATION-API.
+    /// navigator.geolocation exists. Chromium: `true:function`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin
+    /// (`navigator.geolocation` was undefined; reading getCurrentPosition threw TypeError).
     #[test]
-    fn audit_api_geolocation_present_known_defect() {
+    fn audit_api_geolocation_present() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "throw:TypeError: Cannot read properties of undefined (reading 'getCurrentPosition')");
+        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "true:function");
     }
 
     /// requestFullscreen without user activation rejects TypeError. Chromium: `fs:TypeError`.
@@ -30528,6 +30515,434 @@ hello!</pre>
         assert_eq!(crate::layout::flat_walks(), w1);
         assert!(b.surface() == before.as_slice(), "identical pixels");
         drop(s);
+    }
+
+    // ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): CORS by the spec (asserted on what the server saw), the platform denials, inline module URLs, CompressionStream ----
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): what one `cors_platform_server` saw: per request its method, path and raw header lines.
+    type CorsSeen = std::sync::Arc<std::sync::Mutex<Vec<(String, String, Vec<String>)>>>;
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): `audit_api_server`'s thread shape (127.0.0.1:0, detached threads, 5 s reads) that
+    /// RECORDS every request in `seen` before answering. OPTIONS: ACAO `*`, Allow-Methods GET, POST, PUT, Max-Age 0 (nothing
+    /// cached between tests), Allow-Headers x-test, content-type except under `/nopre`. Otherwise 200 text/plain with
+    /// `X-Reply: r1`, the body the method, and per path: `/none` no ACAO, `/mismatch` ACAO http://127.0.0.1:1, `/expose`
+    /// ACAO `*` + `Access-Control-Expose-Headers: x-reply`, anything else ACAO `*`.
+    fn cors_platform_server(seen: CorsSeen) -> u16 {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let seen = seen.clone();
+                std::thread::spawn(move || {
+                    let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut lines = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if !rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                            break;
+                        }
+                        lines.push(line.trim_end().to_string());
+                    }
+                    let len = lines.iter().find_map(|h| h.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                    let mut body = vec![0u8; len];
+                    let _ = rd.read_exact(&mut body);
+                    let mut it = first.split_whitespace();
+                    let method = it.next().unwrap_or("GET").to_string();
+                    let path = it.next().unwrap_or("/").to_string();
+                    seen.lock().unwrap().push((method.clone(), path.clone(), lines));
+                    let head = if method == "OPTIONS" {
+                        let allow = if path.starts_with("/nopre") { "" } else { "Access-Control-Allow-Headers: x-test, content-type\r\n" };
+                        format!("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT\r\nAccess-Control-Max-Age: 0\r\n{allow}")
+                    } else {
+                        let acao = match path.as_str() {
+                            "/none" => "",
+                            "/mismatch" => "Access-Control-Allow-Origin: http://127.0.0.1:1\r\n",
+                            "/expose" => "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: x-reply\r\n",
+                            _ => "Access-Control-Allow-Origin: *\r\n",
+                        };
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Reply: r1\r\n{acao}")
+                    };
+                    let body = if method == "OPTIONS" { String::new() } else { method };
+                    let _ = c.write_all(format!("{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): a page at `http://127.0.0.1:PORT/page` on one recording server (same origin) with a
+    /// second recording server at PORT2 (another origin); runs `setup` and answers the engine and both servers' records.
+    fn cors_platform_net(body: &str, setup: &str) -> (crate::AetherEngine, CorsSeen, CorsSeen) {
+        let (same, cross): (CorsSeen, CorsSeen) = (Default::default(), Default::default());
+        let port = cors_platform_server(same.clone());
+        let port2 = cors_platform_server(cross.clone());
+        let mut e = fontface_net_engine(port, body);
+        let src = setup.replace("PORT2", &port2.to_string()).replace("PORT", &port.to_string());
+        js_page_eval(&mut e, &format!("try {{ {src} }} catch (x) {{ L('throw:' + x) }}; ''"));
+        (e, same, cross)
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): the requests a server saw, `METHOD path` joined by `,`.
+    fn cors_platform_log(s: &CorsSeen) -> String {
+        s.lock().unwrap().iter().map(|(m, p, _)| format!("{m} {p}")).collect::<Vec<_>>().join(",")
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): the preflight's `Access-Control-Request-Headers` value ('' when none was sent).
+    fn cors_platform_acrh(s: &CorsSeen) -> String {
+        let g = s.lock().unwrap();
+        g.iter().filter(|(m, _, _)| m == "OPTIONS").flat_map(|(_, _, h)| h.iter()).find_map(|l| l.to_ascii_lowercase().strip_prefix("access-control-request-headers:").map(|v| v.trim().to_string())).unwrap_or_default()
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): no request this server saw carried a header line whose name starts with `:` (an
+    /// engine pseudo-field on the wire), and no preflight listed one.
+    fn cors_platform_no_pseudo(s: &CorsSeen) -> bool {
+        let g = s.lock().unwrap();
+        !g.is_empty() && g.iter().all(|(_, _, h)| h.iter().all(|l| !l.starts_with(':'))) && !cors_platform_acrh_of(&g).contains(':')
+    }
+
+    fn cors_platform_acrh_of(g: &[(String, String, Vec<String>)]) -> String {
+        g.iter().flat_map(|(_, _, h)| h.iter()).filter_map(|l| l.to_ascii_lowercase().strip_prefix("access-control-request-headers:").map(|v| v.trim().to_string())).collect::<Vec<_>>().join(",")
+    }
+
+    /// a simple cross-origin GET goes straight out (no OPTIONS, no `:` field on the wire) and resolves `cors` with an ACAO
+    /// `*` answer. Chromium: `g:cors:GET`. Armed: before SR1283 every cors fetch preflighted for `:cache-mode` and rejected.
+    #[test]
+    fn cors_platform_simple_get_no_preflight() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao').then(function (r) { return r.text().then(function (t) { L('g:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "g:cors:GET"), "g:cors:GET");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+        assert!(cors_platform_no_pseudo(&cross), "a `:` field reached the wire (cors)");
+    }
+
+    /// a cross-origin POST with a text/plain body is simple: no preflight. Chromium: `p:cors:POST`.
+    #[test]
+    fn cors_platform_post_text_plain_simple() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { method: 'POST', body: 'x', headers: { 'Content-Type': 'text/plain' } }).then(function (r) { return r.text().then(function (t) { L('p:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "p:cors:POST"), "p:cors:POST");
+        assert_eq!(cors_platform_log(&cross), "POST /acao");
+    }
+
+    /// a cross-origin POST with `Content-Type: application/json` preflights for exactly `content-type`. Chromium: `j:cors:POST`.
+    #[test]
+    fn cors_platform_post_json_preflights() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }).then(function (r) { return r.text().then(function (t) { L('j:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "j:cors:POST"), "j:cors:POST");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /acao,POST /acao");
+        assert_eq!(cors_platform_acrh(&cross), "content-type");
+        assert!(cors_platform_no_pseudo(&cross));
+    }
+
+    /// a custom header the preflight allows: OPTIONS (listing `x-test`) then the GET. Chromium: `h:GET`.
+    #[test]
+    fn cors_platform_custom_header_allowed() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.text(); }).then(function (t) { L('h:' + t); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "h:GET"), "h:GET");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /acao,GET /acao");
+        assert_eq!(cors_platform_acrh(&cross), "x-test");
+    }
+
+    /// a custom header the preflight does not allow rejects, and the server saw ONLY the OPTIONS. Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_custom_header_refused_only_options() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /nopre");
+        assert_eq!(cors_platform_acrh(&cross), "x-test");
+    }
+
+    /// an answer without ACAO rejects AFTER the real GET (no preflight). Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_no_acao_rejects_after_get() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/none').then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /none");
+    }
+
+    /// an ACAO naming another origin rejects. Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_acao_mismatch_rejects() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/mismatch').then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /mismatch");
+    }
+
+    /// credentials `include` with ACAO `*` rejects (Fetch §4.10). Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_credentials_wildcard_rejects() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { credentials: 'include' }).then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+    }
+
+    /// `no-cors` stays opaque, status 0, with no `:` field on the wire. Chromium: `nc:opaque:0`.
+    #[test]
+    fn cors_platform_no_cors_opaque() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/none', { mode: 'no-cors' }).then(function (r) { L('nc:' + r.type + ':' + r.status); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nc:opaque:0"), "nc:opaque:0");
+        assert_eq!(cors_platform_log(&cross), "GET /none");
+        assert!(cors_platform_no_pseudo(&cross), "a `:` field reached the wire (no-cors)");
+    }
+
+    /// a same-origin POST with a custom header and a JSON type never preflights; no `:` field on the wire. Chromium:
+    /// `so:basic:POST`.
+    #[test]
+    fn cors_platform_same_origin_never_preflights() {
+        let (mut e, same, _) = cors_platform_net("", "fetch('/acao', { method: 'POST', body: '{}', headers: { 'X-Test': 'v', 'Content-Type': 'application/json' } }).then(function (r) { return r.text().then(function (t) { L('so:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "so:basic:POST"), "so:basic:POST");
+        assert_eq!(cors_platform_log(&same), "POST /acao");
+        assert!(cors_platform_no_pseudo(&same), "a `:` field reached the wire (same-origin)");
+    }
+
+    /// `Access-Control-Expose-Headers` filters what a cors response's `headers.get` sees. Chromium: `e:null:r1`.
+    #[test]
+    fn cors_platform_expose_headers() {
+        let (mut e, _, _) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao').then(function (r) { var a = r.headers.get('x-reply'); return fetch('http://127.0.0.1:PORT2/expose').then(function (r2) { L('e:' + a + ':' + r2.headers.get('x-reply')); }); }).catch(function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "e:null:r1"), "e:null:r1");
+    }
+
+    /// XHR takes the same road: a cross-origin simple GET loads with no preflight. Chromium: `x:200:GET`.
+    #[test]
+    fn cors_platform_xhr_cross_origin_get() {
+        let (mut e, _, cross) = cors_platform_net("", "var x = new XMLHttpRequest(); x.open('GET', 'http://127.0.0.1:PORT2/acao'); x.onload = function () { L('x:' + x.status + ':' + x.responseText); }; x.onerror = function () { L('xerr'); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "x:200:GET"), "x:200:GET");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+        assert!(cors_platform_no_pseudo(&cross));
+    }
+
+    /// a page cannot name a `:` header (so none can ride through the no-cors filter or the CORS lists): Headers and the
+    /// Request init both throw TypeError. Chromium: `TypeError:TypeError`.
+    #[test]
+    fn cors_platform_author_pseudo_header_refused() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a, b; try { new Headers({ ':cache-mode': 'reload' }); a = 'accepted'; } catch (x) { a = x.name; } try { new Request('/x', { mode: 'no-cors', headers: { ':top-level-site': 'https://a/' } }); b = 'accepted'; } catch (x) { b = x.name; } return a + ':' + b; })()"), "TypeError:TypeError");
+    }
+
+    /// permissions.query: denied geolocation (a PermissionStatus EventTarget), granted clipboard-write, [SameObject], an
+    /// unknown name rejects TypeError. Chromium: `p:prompt:...` for geolocation (it can prompt); Aether denies honestly.
+    #[test]
+    fn cors_platform_permissions_query() {
+        let mut e = audit_js_page("", "", "Promise.all([navigator.permissions.query({ name: 'geolocation' }), navigator.permissions.query({ name: 'clipboard-write' })]).then(function (a) { L('p:' + a[0].state + ':' + a[0].name + ':' + (a[0] instanceof EventTarget) + ':' + (a[0] instanceof PermissionStatus) + ':' + a[1].state + ':' + (navigator.permissions === navigator.permissions)); return navigator.permissions.query({ name: 'bogus' }); }).then(function () { L('unknown:resolved'); }, function (x) { L('unknown:' + x.name); })");
+        let want = "p:denied:geolocation:true:true:granted:true,unknown:TypeError";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// Notification: permission denied, maxActions 0, requestPermission resolves denied through the callback and the
+    /// promise, a constructed one fires `error` in a later task and shows nothing.
+    #[test]
+    fn cors_platform_notification_denied() {
+        let mut e = audit_js_page("", "", "L('perm:' + Notification.permission + ':' + Notification.maxActions); Notification.requestPermission(function (p) { L('cb:' + p); }).then(function (p) { L('pr:' + p); }); var n = new Notification('t', { body: 'b' }); n.onerror = function () { L('error:' + n.title); }; L('sync')");
+        let want = "perm:denied:0,sync,cb:denied,pr:denied,error:t";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// geolocation: the error callback runs after the call returns with code 1 (PERMISSION_DENIED); watchPosition answers an
+    /// id and clearWatch takes it.
+    #[test]
+    fn cors_platform_geolocation_denied_async() {
+        let mut e = audit_js_page("", "", "navigator.geolocation.getCurrentPosition(function () { L('ok'); }, function (e) { L('err:' + e.code + ':' + (e.code === e.PERMISSION_DENIED) + ':' + (e instanceof GeolocationPositionError)); }); L('sync'); var w = navigator.geolocation.watchPosition(function () {}); navigator.geolocation.clearWatch(w); L('w:' + typeof w)");
+        let want = "sync,w:number,err:1:true:true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// two inline modules each run once with their own scope (a top-level `const x` in each), each sees
+    /// `import.meta.url === document.baseURI`, and importing the document's own URL does NOT alias an inline module: it is a
+    /// real fetch (the server saw `GET /page`), refused as a non-JavaScript MIME type.
+    #[test]
+    fn cors_platform_inline_modules_base_url_no_alias() {
+        let body = "<script type=\"module\">const x = 'a'; L('m' + x + ':' + (import.meta.url === document.baseURI));</script><script type=\"module\">const x = 'b'; L('m' + x + ':' + (import.meta.url === document.baseURI)); import(document.baseURI).then(function () { L('alias'); }, function () { L('own'); });</script>";
+        let (mut e, same, _) = cors_platform_net(body, "");
+        assert_eq!(audit_api_frames(&mut e, "ma:true,mb:true,own"), "ma:true,mb:true,own");
+        assert!(cors_platform_log(&same).contains("GET /page"), "{}", cors_platform_log(&same));
+    }
+
+    /// scrollRestoration: manual sticks, an invalid value is ignored, auto comes back. Chromium: `manual:manual:auto`.
+    #[test]
+    fn cors_platform_scroll_restoration_round_trip() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { history.scrollRestoration = 'manual'; var a = history.scrollRestoration; history.scrollRestoration = 'bogus'; var b = history.scrollRestoration; history.scrollRestoration = 'auto'; return a + ':' + b + ':' + history.scrollRestoration; })()"), "manual:manual:auto");
+    }
+
+    /// a stream body: no `duplex` or a `duplex` other than 'half' throws TypeError; 'half' constructs. Chromium:
+    /// `TypeError:TypeError:ok`.
+    #[test]
+    fn cors_platform_request_stream_duplex() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var t = function (d) { try { new Request('/x', d === undefined ? { method: 'POST', body: new ReadableStream() } : { method: 'POST', body: new ReadableStream(), duplex: d }); return 'ok'; } catch (x) { return x.name; } }; return t() + ':' + t('full') + ':' + t('half'); })()"), "TypeError:TypeError:ok");
+    }
+
+    /// CompressionStream round trips through DecompressionStream in all three formats; the gzip member starts 1f 8b and its
+    /// ISIZE trailer is the input length (17). Chromium: `deflate:true|true|deflate-raw:true|true|gzip:1f8b:17|true`.
+    #[test]
+    fn cors_platform_compression_stream_formats() {
+        let mut e = audit_js_page("", "", "var out = []; ['deflate', 'deflate-raw', 'gzip'].reduce(function (p, f) { return p.then(function () { return new Response(new Blob(['hello hello hello']).stream().pipeThrough(new CompressionStream(f))).arrayBuffer().then(function (b) { var u = new Uint8Array(b); out.push(f + ':' + (f === 'gzip' ? u[0].toString(16) + u[1].toString(16) + ':' + u[u.length - 4] : u.length > 0)); return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(f))).text(); }).then(function (t) { out.push(t === 'hello hello hello'); }); }); }, Promise.resolve()).then(function () { L(out.join('|')); }, function (x) { L('rej:' + x); })");
+        let want = "deflate:true|true|deflate-raw:true|true|gzip:1f8b:17|true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    // ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): transformed rects, the computed matrix and the shared hit predicate (named tail block) ----
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a real pointer click (down + up) at viewport (`x`, `y`).
+    fn hit_rect_transform_click(e: &mut crate::AetherEngine, x: f64, y: f64) {
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `elementFromPoint(x, y).id`.
+    fn hit_rect_transform_efp(e: &mut crate::AetherEngine, x: f64, y: f64) -> String {
+        js_page_eval(e, &format!("String(document.elementFromPoint({x}, {y}).id)"))
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a 40x20 box at (100, 50) with `transform: tf`, its getBoundingClientRect rounded.
+    fn hit_rect_transform_rect(tf: &str) -> (f64, f64, f64, f64) {
+        let mut e = audit_css_engine(&format!("#c {{ position: absolute; left: 100px; top: 50px; width: 40px; height: 20px; transform: {tf} }}"), r#"<div id="c"></div>"#);
+        let r = imgalt_rect(&mut e, "c");
+        (r.0.round(), r.1.round(), r.2.round(), r.3.round())
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the centring idiom `translate(-50%, -50%)` (percentages of the box, as the painter).
+    #[test]
+    fn hit_rect_transform_translate_centring() {
+        assert_eq!(hit_rect_transform_rect("translate(-50%, -50%)"), (80.0, 40.0, 40.0, 20.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `scale(2)` about the default centre origin doubles the rect about its centre.
+    #[test]
+    fn hit_rect_transform_scale_about_centre() {
+        assert_eq!(hit_rect_transform_rect("scale(2)"), (80.0, 40.0, 80.0, 40.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `rotate(90deg)` about the centre (120, 60) swaps width and height.
+    #[test]
+    fn hit_rect_transform_rotate_swaps() {
+        assert_eq!(hit_rect_transform_rect("rotate(90deg)"), (110.0, 40.0, 20.0, 40.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a translated child of a translated parent: the transforms compose.
+    #[test]
+    fn hit_rect_transform_nested_compose() {
+        let mut e = audit_css_engine(
+            "#p { position: absolute; left: 0; top: 0; width: 100px; height: 100px; transform: translate(10px, 0) } #k { width: 20px; height: 20px; transform: translate(0, 5px) }",
+            r#"<div id="p"><div id="k"></div></div>"#,
+        );
+        let k = imgalt_rect(&mut e, "k");
+        assert_eq!((k.0.round(), k.1.round(), k.2.round(), k.3.round()), (10.0, 5.0, 20.0, 20.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a 2 s linear `transform` transition 0 -> translateX(100px), a few frames in.
+    fn hit_rect_transform_mid_transition() -> crate::AetherEngine {
+        let mut e = live_loop_engine(
+            "<style>#t { position: absolute; left: 0; top: 0; width: 10px; height: 10px; transition: transform 2000ms linear } #t.on { transform: translateX(100px) }</style>",
+            r#"<div id="t"></div>"#,
+            "document.getElementById('t').classList.add('on')",
+        );
+        for _ in 0..5 {
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        e.tick();
+        e
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): mid-transition, getBoundingClientRect reads the CURRENT value, between the endpoints.
+    #[test]
+    fn hit_rect_transform_mid_transition_rect() {
+        let mut e = hit_rect_transform_mid_transition();
+        let x = imgalt_rect(&mut e, "t").0;
+        assert!(x > 0.0 && x < 100.0, "between the endpoints, got {x}");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): mid-transition, the computed `transform` is the current matrix.
+    #[test]
+    fn hit_rect_transform_computed_during_transition() {
+        let mut e = hit_rect_transform_mid_transition();
+        let m = audit_css_cs(&mut e, "t", "transform");
+        let tx = m.strip_prefix("matrix(1, 0, 0, 1, ").and_then(|r| r.strip_suffix(", 0)")).and_then(|v| v.parse::<f64>().ok());
+        assert!(tx.is_some_and(|v| v > 0.0 && v < 100.0), "a translation between the endpoints, got {m}");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the computed `transform` of an untransformed box is `none`.
+    #[test]
+    fn hit_rect_transform_computed_none() {
+        let mut e = audit_css_engine("", r#"<div id="x" style="height:10px"></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "x", "transform"), "none");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `rotate(30deg)` computes to its cos / sin matrix (no transform-origin), 6 digits.
+    #[test]
+    fn hit_rect_transform_computed_rotate() {
+        let mut e = audit_css_engine("#r { width: 10px; height: 10px; transform: rotate(30deg) }", r#"<div id="r"></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "r", "transform"), "matrix(0.866025, 0.5, -0.5, 0.866025, 0, 0)");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a real click through a `pointer-events: none` overlay reaches the button under it, and
+    /// `elementFromPoint` agrees (one predicate).
+    #[test]
+    fn hit_rect_transform_pointer_events_none_overlay() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
+            r#"<script>window.hits = '';</script><button id="u" onclick="hits += 'u'"></button><div id="o" onclick="hits += 'o'"></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 50.0, 50.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "u");
+        assert_eq!(hit_rect_transform_efp(&mut e, 50.0, 50.0), "u");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `pointer-events: auto` child of a `none` overlay IS hit; beside it the click passes.
+    #[test]
+    fn hit_rect_transform_auto_child_of_none() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none } #k { width: 50px; height: 50px; pointer-events: auto }",
+            r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o"><div id="k" onclick="hits += 'k'"></div></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 25.0);
+        hit_rect_transform_click(&mut e, 75.0, 75.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "ku");
+        assert_eq!((hit_rect_transform_efp(&mut e, 25.0, 25.0), hit_rect_transform_efp(&mut e, 75.0, 75.0)), ("k".into(), "u".into()));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `visibility: visible` child of a `visibility: hidden` overlay IS hit (the nearest
+    /// declared value decides); the hidden overlay itself is not.
+    #[test]
+    fn hit_rect_transform_visible_child_of_hidden() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; visibility: hidden } #k { width: 50px; height: 50px; visibility: visible }",
+            r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o"><div id="k" onclick="hits += 'k'"></div></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 25.0);
+        hit_rect_transform_click(&mut e, 75.0, 75.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "ku");
+        assert_eq!((hit_rect_transform_efp(&mut e, 25.0, 25.0), hit_rect_transform_efp(&mut e, 75.0, 75.0)), ("k".into(), "u".into()));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the custom-control idiom: an `opacity: 0` checkbox laid over its styled label receives the
+    /// real click.
+    #[test]
+    fn hit_rect_transform_opacity_zero_input_click() {
+        let mut e = audit_css_engine(
+            "#l { display: block; position: relative; width: 100px; height: 40px } #f { position: absolute; left: 0; top: 0; width: 100px; height: 40px; margin: 0; opacity: 0 }",
+            r#"<script>window.hits = '';</script><label id="l">Choose<input id="f" type="checkbox" onclick="hits += 'i'"></label>"#,
+        );
+        hit_rect_transform_click(&mut e, 50.0, 20.0);
+        assert!(js_page_eval(&mut e, "hits").starts_with('i'), "the invisible input took the click");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `translateX(100px)` button is clicked where it is PAINTED, not at its layout place.
+    #[test]
+    fn hit_rect_transform_translated_button_click() {
+        let mut e = audit_css_engine(
+            "#b { position: absolute; left: 0; top: 0; width: 50px; height: 30px; margin: 0; transform: translateX(100px) }",
+            r#"<script>window.hits = '';</script><button id="b" onclick="hits += 'b'"></button>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 15.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "", "the old place does not hit it");
+        hit_rect_transform_click(&mut e, 125.0, 15.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "b", "the painted place hits it");
     }
 
     // ---- AETHERAUDITLAYOUTSHAPES (LEDGER SR1289): box-placement patterns probed against Chromium 158 (named tail block) ----
