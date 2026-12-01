@@ -10241,3 +10241,47 @@ mod striaspliteverytcwitness_tests {
         assert_eq!(face.state.undo_depth(), depth);
     }
 }
+// ---- STRIABINMONITORUNUSEDLAYWIT (LEDGER SR10107): `bin:<row>` on an unused sequence row lays it (named tail block) ----
+#[cfg(test)]
+mod striabinmonitorunusedlaywit_tests {
+    use super::*;
+    use stria::nle_export::VideoEncoder;
+    use timeline_core::{Clip, Kind, Mode, SourceId};
+
+    /// `--split --bin --do seq:SHOT:<pat>,delete,bin:0`: the witness's bin row SHOT reads unused (`-`) with its sequence
+    /// facts; `bin:0` lays SHOT 0..3 at the playhead (0) on V1 through `bin_unused` / `Sources::feeds` (SR10012), one undo
+    /// step, the clip selected, the playhead at 3, the row then `V`; `undo` puts the unused state back. Hand-worked numbers.
+    #[test]
+    fn striabinmonitorunusedlaywit_bin_token_lays_an_unused_sequence_reel() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinmonitorunusedlaywit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (n, c) in [(7u64, [200u8, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])] {
+            let px: Vec<u8> = [c[0], c[1], c[2], 255].repeat(16);
+            let png = stria::nle_export::PngSequence.encode(4, 4, &px).unwrap().remove(0).data;
+            std::fs::write(dir.join(format!("frame_{n:04}.png")), png).unwrap();
+        }
+        let pat = format!("{}/frame_%04d.png", dir.display());
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let mut face = route(&c, Face::new(EditorState::new(tl.clone()), Sources::new(&tl), c.size, PixelOrder::Rgba, false));
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, &format!("seq:SHOT:{pat},delete"), Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(face.state.timeline.tracks[0].clips.is_empty(), "SHOT is on no track");
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"SHOT","dur":"00:00:00:03","kind":"-","facts":"seq 7..=9 4x4"}]"#);
+        let tl0 = face.state.timeline.clone();
+        let depth = face.state.undo_depth();
+        let errors = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        let laid = Clip::new(SourceId(0), 0, 3, 0);
+        assert_eq!(face.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap(), "laid on V1 at the playhead");
+        assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+        assert_eq!((face.state.selected(), face.state.playhead), (Some(laid), 3));
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"SHOT","dur":"00:00:00:03","kind":"V","facts":"seq 7..=9 4x4"}]"#);
+        assert!(drive(&mut face, "undo").is_empty());
+        assert_eq!(face.state.timeline, tl0, "undo puts SHOT back on no track");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinmonitorunusedlaywit witness: seq:SHOT,delete,bin:0 -> SHOT 0..3 at 0 on V1, undo 1, playhead 3");
+    }
+}
