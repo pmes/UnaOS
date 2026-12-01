@@ -455,7 +455,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 _ => Some(1),
             };
             if !matches!(value, "inherit" | "initial" | "unset" | "revert") {
-                style.paint.list_item = Some(value == "list-item");
+                style.paint.list_item = Some(value == "list-item"); style.paint.flow_root = Some(value == "flow-root"); // AETHERFLOATBFC (SR1292): flow-root is the block arm plus this BFC marker
             }
             apply_display(value, style);
         }
@@ -1097,9 +1097,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "break-before" | "break-after" | "break-inside" | "page-break-before" | "page-break-after"
         | "page-break-inside" | "-webkit-column-break-before" | "-webkit-column-break-after"
         | "-webkit-column-break-inside" => {}
-        // Float approximation: no real float layout (text does not wrap
-        // around the box), but a floated box sizes to content and hugs its
-        // edge instead of stretching full width.
+        // Floats (AETHERFLOATBFC SR1292): the inline road and `tree::float_flow` place them; this arm
+        // sizes the box to content (width auto) on its side (the float arm below).
         "vertical-align" => {
             style.paint.vertical_align = match value {
                 "baseline" => Some((0, 0.0)),
@@ -2459,7 +2458,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
         white_space, word_break, overflow_wrap, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
         ua_vmargin, border_collapse, caption_side, border_spacing, has_width, has_height, position_kind, z_index,
-        list_item, list_style, vertical_align, float, opacity, font_size_rel, table_fixed, bg_alpha,
+        list_item, list_style, vertical_align, float, flow_root, opacity, font_size_rel, table_fixed, bg_alpha,
         stretch, word_spacing, rtl, unicode_bidi, clear, tf_translate, tf_rotate, tf_scale, transform_origin, inset_px,
         overflow, col_count, col_width, col_gap, col_fill, col_rule_width, col_rule_style, col_rule_color,
         writing_mode, text_orientation, container_type, contain_size,
@@ -3856,7 +3855,7 @@ impl<H: Host> SpecifiedStyle<H> {
         }
         if bits & INHERIT_BOX_DISPLAY != 0 {
             (self.display, self.flex_container) = (None, None);
-            (self.paint.display_kind, self.paint.flex_container, self.paint.list_item) = (None, None, None);
+            (self.paint.display_kind, self.paint.flex_container, self.paint.list_item, self.paint.flow_root) = (None, None, None, None); // AETHERFLOATBFC (SR1292): flow_root
         }
         if bits & INHERIT_BOX_WIDTH != 0 { (self.width, self.paint.has_width) = (None, None); }
         if bits & INHERIT_BOX_HEIGHT != 0 { (self.height, self.paint.has_height) = (None, None); } // AETHERIMGATTRHINTHEIGHTAUTO (SR1239)
@@ -4119,7 +4118,7 @@ pub fn erase_reverted<H: Host>(s: &mut SpecifiedStyle<H>, bits: u32) {
         s.flex_container = None;
         s.paint.flex_container = None;
         s.paint.display_kind = None;
-        s.paint.list_item = None;
+        s.paint.list_item = None; s.paint.flow_root = None; // AETHERFLOATBFC (SR1292)
     }
     for i in 0..4 {
         if bits & (2 << i) != 0 {

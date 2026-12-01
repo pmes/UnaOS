@@ -31043,13 +31043,12 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,30,400,10");
     }
 
-    /// KNOWN DEFECT: A `display: flow-root` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
-    /// Today: `0,30,400,10 0,30,400,10`. Cause: `display: flow-root` maps to the plain block box
-    /// (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and establishes no block formatting context. Owed
-    /// AETHER-LAYOUT-FLOW-ROOT-BFC.
+    /// A `display: flow-root` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
+    /// AETHERFLOATBFC (SR1292, flipped in place; was `0,30,400,10 0,30,400,10`): flow-root sets `PaintStyle::flow_root` and
+    /// `inline::is_bfc_root` keeps collapse's `joins_children` off.
     #[test]
-    fn audit_layout_collapse_prevented_flow_root_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,30,400,10 0,30,400,10", "today (Chromium 158: 0,0,400,40 0,30,400,10)");
+    fn audit_layout_collapse_prevented_flow_root() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,30,400,10");
     }
 
     /// A column flex container keeps its item's 20px top margin inside. Chromium 158: `0,0,400,30 0,20,400,10`.
@@ -31070,14 +31069,12 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#p { display: inline-block; width: 100px; vertical-align: top } #c { margin-top: 20px; height: 10px }"#, r#"<div><div id="p"><div id="c"></div></div></div>"#, "p c"), "0,0,100,30 0,20,100,10");
     }
 
-    /// KNOWN DEFECT: A float's 20px top margin never collapses with its parent: the parent stays 0 tall at y 0. Chromium 158:
-    /// `0,0,400,0 0,20,50,10`. Today: `0,20,400,0 0,20,50,10`. Cause: there is no float layout: the "float approximation"
-    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
-    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
-    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// A float's 20px top margin never collapses with its parent: the parent stays 0 tall at y 0. Chromium 158:
+    /// `0,0,400,0 0,20,50,10`. AETHERFLOATBFC (SR1292, flipped in place; was `0,20,400,0 0,20,50,10`): collapse's
+    /// `in_flow_block` refuses a float.
     #[test]
-    fn audit_layout_collapse_prevented_float_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#p { } #f { float: left; margin-top: 20px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p f"), "0,20,400,0 0,20,50,10", "today (Chromium 158: 0,0,400,0 0,20,50,10)");
+    fn audit_layout_collapse_prevented_float() {
+        assert_eq!(audit_layout_rects(r#"#p { } #f { float: left; margin-top: 20px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p f"), "0,0,400,0 0,20,50,10");
     }
 
     /// `width: 100px; margin: 0 auto` centres the block. Chromium 158: `150,0,100,10`.
@@ -31227,12 +31224,11 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0");
     }
 
-    /// KNOWN DEFECT: A `display: flow-root` parent grows to its 40px float. Chromium 158: `0,0,400,40`. Today: `0,0,400,0`.
-    /// Cause: `display: flow-root` maps to the plain block box (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and
-    /// establishes no block formatting context. Owed AETHER-LAYOUT-FLOW-ROOT-BFC.
+    /// A `display: flow-root` parent grows to its 40px float. Chromium 158: `0,0,400,40`. AETHERFLOATBFC (SR1292, flipped in
+    /// place; was `0,0,400,0`): `inline::establishes_bfc` reads `is_bfc_root`, which flow-root satisfies.
     #[test]
-    fn audit_layout_flow_root_contains_float_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0", "today (Chromium 158: 0,0,400,40)");
+    fn audit_layout_flow_root_contains_float() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,40");
     }
 
     /// An `overflow: hidden` parent grows to its 40px float. Chromium 158: `0,0,400,40`.
@@ -31241,33 +31237,26 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,40");
     }
 
-    /// KNOWN DEFECT: The media object: an `overflow: hidden` body beside a 50px left float starts at x 50 and is 350 wide.
-    /// Chromium 158: `50,0,350,20`. Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
-    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
-    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
-    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// The media object: an `overflow: hidden` body beside a 50px left float starts at x 50 and is 350 wide.
+    /// Chromium 158: `50,0,350,20`. AETHERFLOATBFC (SR1292, flipped in place; was `0,50,400,20`): the float is out of flow
+    /// (`blockwidth::float_out`) and `tree::float_flow` narrows the BFC sibling beside it.
     #[test]
-    fn audit_layout_media_object_bfc_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 50,0,350,20)");
+    fn audit_layout_media_object_bfc() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "50,0,350,20");
     }
 
-    /// KNOWN DEFECT: The media object with a 10px float margin-right: the body starts at x 60. Chromium 158: `60,0,340,20`.
-    /// Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
-    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
-    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
-    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// The media object with a 10px float margin-right: the body starts at x 60. Chromium 158: `60,0,340,20`.
+    /// AETHERFLOATBFC (SR1292, flipped in place; was `0,50,400,20`): the narrowing reads the float's margin box.
     #[test]
-    fn audit_layout_media_object_float_margin_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px; margin-right: 10px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 60,0,340,20)");
+    fn audit_layout_media_object_float_margin() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px; margin-right: 10px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "60,0,340,20");
     }
 
-    /// KNOWN DEFECT: A plain block beside a float still spans the full 400 under it. Chromium 158: `0,0,400,20`. Today:
-    /// `0,50,400,20`. Cause: there is no float layout: the "float approximation" (unaos/libs/web/layout_core/src/css.rs:1100-1142
-    /// `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it takes block space (the next block starts under
-    /// it, its margins act as an in-flow box's) and no block formatting context narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// A plain block beside a float still spans the full 400 under it. Chromium 158: `0,0,400,20`. AETHERFLOATBFC (SR1292,
+    /// flipped in place; was `0,50,400,20`): the float takes no block space.
     #[test]
-    fn audit_layout_block_beside_float_no_bfc_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 0,0,400,20)");
+    fn audit_layout_block_beside_float_no_bfc() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,0,400,20");
     }
 
     /// A right float of 60 sits at x 340 beside a left float. Chromium 158: `0,0,50,20 340,0,60,20`.
@@ -32514,6 +32503,145 @@ hello!</pre>
     #[test]
     fn audit_layout_rtl_float_inline_start() {
         assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #f { float: inline-start; width: 50px; height: 10px }"#, r#"<div id="d"><div id="f"></div></div>"#, "f"), "350,0,50,10");
+    }
+
+    // ---- AETHERFLOATBFC (LEDGER SR1292): block-level floats out of flow, BFC boxes beside them, flow-root (tests) ----
+
+    /// AETHERFLOATBFC (SR1292): the media object with a `display: flow-root` body, then a `display: flex` body: each is a
+    /// BFC beside the 50px float. Chromium 158: `0,0,50,50 50,0,350,20` both.
+    #[test]
+    fn float_bfc_media_object_flow_root_and_flex() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{display:flow-root;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "0,0,50,50 50,0,350,20");
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{display:flex;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "0,0,50,50 50,0,350,20");
+    }
+
+    const FLOAT_BFC_LINES_CSS: &str = "#m{float:left;width:50px;height:30px} #t{line-height:20px} .i{display:inline-block;width:200px;height:20px;vertical-align:top}";
+    const FLOAT_BFC_LINES: &str = r#"<span class="i" id="a"></span><span class="i" id="b"></span><span class="i" id="c"></span>"#;
+
+    /// AETHERFLOATBFC (SR1292): a plain block after a 50x30 float starts at y 0; its lines start at x 50 beside the float and
+    /// at x 0 below it (`inline::outer_floats` seeds the line breaker). Chromium 158: `0,0,400,60 50,0,200,20 50,20,200,20
+    /// 0,40,200,20`.
+    #[test]
+    fn float_bfc_plain_block_lines_shortened() {
+        let body = format!(r#"<div id="m"></div><div id="t">{FLOAT_BFC_LINES}</div>"#);
+        assert_eq!(audit_layout_rects(FLOAT_BFC_LINES_CSS, &body, "t a b c"), "0,0,400,60 50,0,200,20 50,20,200,20 0,40,200,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): the same lines one plain block deeper are shortened too. Chromium 158: `0,0,400,60 0,0,400,60
+    /// 50,0,200,20 50,20,200,20 0,40,200,20`.
+    #[test]
+    fn float_bfc_nested_plain_block_lines_shortened() {
+        let body = format!(r#"<div id="m"></div><div id="o"><div id="t">{FLOAT_BFC_LINES}</div></div>"#);
+        assert_eq!(audit_layout_rects(FLOAT_BFC_LINES_CSS, &body, "o t a b c"), "0,0,400,60 0,0,400,60 50,0,200,20 50,20,200,20 0,40,200,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a right float and an `overflow: hidden` sibling: the float at x 350, the sibling 350 wide.
+    /// Chromium 158: `350,0,50,50 0,0,350,20`.
+    #[test]
+    fn float_bfc_right_float() {
+        assert_eq!(audit_layout_rects("#m{float:right;width:50px;height:50px} #t{overflow:hidden;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "350,0,50,50 0,0,350,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): two left floats stack side by side and the BFC sibling takes the rest. Chromium 158:
+    /// `0,0,50,50 50,0,60,40 110,0,290,20`.
+    #[test]
+    fn float_bfc_two_left_floats_then_bfc() {
+        assert_eq!(audit_layout_rects("#m1{float:left;width:50px;height:50px} #m2{float:left;width:60px;height:40px} #t{overflow:hidden;height:20px}", r#"<div id="m1"></div><div id="m2"></div><div id="t"></div>"#, "m1 m2 t"), "0,0,50,50 50,0,60,40 110,0,290,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a 380px BFC does not fit beside the 50px float and drops below it. Chromium 158: `0,0,50,50
+    /// 0,50,380,20`.
+    #[test]
+    fn float_bfc_too_wide_drops_below() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;width:380px;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "0,0,50,50 0,50,380,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): an auto-width BFC is narrowed to the gap even when its content would fit: x 50, 350 wide.
+    /// Chromium 158: `50,0,350,20 50,0,300,20`.
+    #[test]
+    fn float_bfc_auto_width_bfc_narrowed() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;line-height:20px}", r#"<div id="m"></div><div id="t"><span id="s" style="display:inline-block;width:300px;height:20px;vertical-align:top"></span></div>"#, "t s"), "50,0,350,20 50,0,300,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a BFC's margin-left smaller than the float leaves it at the float edge, a larger one wins.
+    /// Chromium 158: `50,0,350,20` (20px) and `80,0,320,20` (80px).
+    #[test]
+    fn float_bfc_bfc_margin_left() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;margin-left:20px;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "50,0,350,20");
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;margin-left:80px;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "80,0,320,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): the BFC sits beside the float's MARGIN box (margin 5 10 5 5). Chromium 158: `5,5,50,50
+    /// 65,0,335,20`.
+    #[test]
+    fn float_bfc_float_margin_box() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px;margin:5px 10px 5px 5px} #t{overflow:hidden;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "5,5,50,50 65,0,335,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a parent of a 40px float and a 10px block: a plain parent is 10 tall (floats overhang), a
+    /// flow-root, `overflow: hidden` or floated parent contains the float. Chromium 158: `0,0,400,10`, `0,0,400,40`,
+    /// `0,0,400,40`, `0,0,200,40`.
+    #[test]
+    fn float_bfc_parent_heights() {
+        let body = r#"<div id="p"><div id="m"></div><div id="t"></div></div>"#;
+        let kids = "#m{float:left;width:50px;height:40px} #t{height:10px}";
+        assert_eq!(audit_layout_rects(kids, body, "p"), "0,0,400,10");
+        assert_eq!(audit_layout_rects(&format!("#p{{display:flow-root}} {kids}"), body, "p"), "0,0,400,40");
+        assert_eq!(audit_layout_rects(&format!("#p{{overflow:hidden}} {kids}"), body, "p"), "0,0,400,40");
+        assert_eq!(audit_layout_rects(&format!("#p{{float:left;width:200px}} {kids}"), body, "p"), "0,0,200,40");
+    }
+
+    /// AETHERFLOATBFC (SR1292): `clear: left` puts a block under the left float (clearance, no longer the float's own flow
+    /// space); `clear: right` does not move it. Chromium 158: `0,50,400,10` and `0,0,400,10`.
+    #[test]
+    fn float_bfc_clear_sides() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{clear:left;height:10px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,10");
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{clear:right;height:10px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,0,400,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a 200px flex item and grid item holding a float and a block: the item (a BFC) contains the
+    /// 40px float and the block starts at y 0. Chromium 158: `0,0,200,40 0,0,50,40 0,0,200,10` both.
+    #[test]
+    fn float_bfc_flex_and_grid_item() {
+        let body = r#"<div id="f"><div id="fi"><div id="m"></div><div id="t"></div></div></div>"#;
+        assert_eq!(audit_layout_rects("#f{display:flex} #fi{width:200px} #m{float:left;width:50px;height:40px} #t{height:10px}", body, "fi m t"), "0,0,200,40 0,0,50,40 0,0,200,10");
+        assert_eq!(audit_layout_rects("#f{display:grid;grid-template-columns:200px} #m{float:left;width:50px;height:40px} #t{height:10px}", body, "fi m t"), "0,0,200,40 0,0,50,40 0,0,200,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a float after a block with `margin-bottom: 20px` sits at that block's margin edge (30), the
+    /// next block's 30px margin collapses with the 20 (y 40). Chromium 158: `0,0,400,10 0,30,50,10 0,40,400,10`.
+    #[test]
+    fn float_bfc_float_after_margin_bottom() {
+        assert_eq!(audit_layout_rects("#a{height:10px;margin-bottom:20px} #m{float:left;width:50px;height:10px} #b{margin-top:30px;height:10px}", r#"<div id="a"></div><div id="m"></div><div id="b"></div>"#, "a m b"), "0,0,400,10 0,30,50,10 0,40,400,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a float after a block beside an earlier float sits at the block's bottom, beside it.
+    /// Chromium 158: `0,0,50,50 0,0,400,10 50,10,50,10`.
+    #[test]
+    fn float_bfc_float_after_block_beside_float() {
+        assert_eq!(audit_layout_rects("#m1{float:left;width:50px;height:50px} #b{height:10px} #m2{float:left;width:50px;height:10px}", r#"<div id="m1"></div><div id="b"></div><div id="m2"></div>"#, "m1 b m2"), "0,0,50,50 0,0,400,10 50,10,50,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): three 150px floats in 400: the third wraps to the first float bottom it fits under (y 20),
+    /// beside the taller first one. Chromium 158: `0,0,150,30 150,0,150,20 150,20,150,10`.
+    #[test]
+    fn float_bfc_floats_wrap() {
+        assert_eq!(audit_layout_rects(".c{float:left;width:150px}", r#"<div class="c" id="a" style="height:30px"></div><div class="c" id="b" style="height:20px"></div><div class="c" id="c" style="height:10px"></div>"#, "a b c"), "0,0,150,30 150,0,150,20 150,20,150,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a Bootstrap 3 row: three 25% columns side by side, the table clearfix gives the row their
+    /// height and the next block follows it. Chromium 158: `0,0,400,30 0,0,100,30 100,0,100,30 200,0,100,30 0,30,400,10`.
+    #[test]
+    fn float_bfc_bootstrap_row() {
+        assert_eq!(audit_layout_rects(r#".row::before,.row::after{content:"";display:table} .row::after{clear:both} .c{float:left;width:25%;height:30px}"#, r#"<div class="row" id="r"><div class="c" id="a"></div><div class="c" id="b"></div><div class="c" id="c"></div></div><div id="n" style="height:10px"></div>"#, "r a b c n"), "0,0,400,30 0,0,100,30 100,0,100,30 200,0,100,30 0,30,400,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): CSS 2.2 Appendix E: a red 50x50 float before a green 20px block paints OVER the block's
+    /// background (the painter's `floats_last`). Chromium 158: (10,10) `255,0,0`, (100,10) `0,128,0`, (10,40) `255,0,0`.
+    #[test]
+    fn float_bfc_paints_over_later_block_background() {
+        let e = audit_css_engine("#m{float:left;width:50px;height:50px;background:rgb(255,0,0)} #t{height:20px;background:rgb(0,128,0)}", r#"<div id="m"></div><div id="t"></div>"#);
+        assert_eq!([imgalt_px(&e, 10, 10), imgalt_px(&e, 100, 10), imgalt_px(&e, 10, 40)], [(255, 0, 0), (0, 128, 0), (255, 0, 0)]);
     }
 }
 

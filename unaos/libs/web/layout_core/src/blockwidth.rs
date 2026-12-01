@@ -29,7 +29,7 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
     let Ok(st) = tree.taffy.style(id).cloned() else { return };
     let kids = tree.taffy.children(id).unwrap_or_default();
     let block = crate::collapse::is_block_container_pub(tree, id, &st);
-    for &k in &kids { abs_shrink(tree, k, block, saved); } // ABSSHRINK (SR420)
+    for &k in &kids { abs_shrink(tree, k, block, saved); float_out(tree, id, k, block, saved); } // ABSSHRINK (SR420); AETHERFLOATBFC (SR1292): a block-level float leaves the flow
     if block {
         for &k in &kids {
             let Ok(kst) = tree.taffy.style(k).cloned() else { continue }; let kst = author_maxwidth_road(tree, k, kst, saved);
@@ -80,7 +80,7 @@ pub(crate) fn restore<H: Host>(tree: &mut LayoutTree<H>, saved: Saved) {
             st.size.width = old.size.width;
             st.margin.left = old.margin.left;
             st.margin.right = old.margin.right;
-            st.align_self = old.align_self;
+            st.align_self = old.align_self; st.position = old.position; st.inset = old.inset; // AETHERFLOATBFC (SR1292): `float_out` / `tree::float_flow`'s float placement
             let _ = tree.taffy.set_style(id, st);
         }
     }
@@ -242,4 +242,34 @@ fn author_maxwidth_road<H: Host>(tree: &mut LayoutTree<H>, k: NodeId, kst: Style
     saved.push((k, kst));
     let _ = tree.taffy.set_style(k, n.clone());
     n
+}
+
+// ---- AETHERFLOATBFC (LEDGER SR1292): a block-level float is out of flow for the run (named tail block) ----
+
+/// AETHERFLOATBFC (SR1292): CSS 2.2 §9.5: a float is taken out of normal flow, so the block after it starts at its
+/// top. A float child `k` of a block container `parent` that is NOT an inline formatting context root (that road places
+/// its own floats, `inline::layout_root`) becomes taffy `Absolute` for the run: every layout_core box is `Relative`
+/// (`tree::base_style`), so its containing block is `parent`, and `tree::float_flow` writes its insets from the float
+/// fit after each pass. The original style joins the same [`Saved`]: [`restore`] and the kept-tree undo put it back.
+/// A positioned float (relative / sticky, or absolute / fixed, where `float` computes to none) keeps its road.
+fn float_out<H: Host>(tree: &mut LayoutTree<H>, parent: NodeId, k: NodeId, block: bool, saved: &mut Saved) {
+    let Some(p) = tree.paint_map.get(&k) else { return };
+    if !block || !p.float.is_some_and(|f| f != 0) || p.position_kind.is_some_and(|q| q != 0) || crate::inline::is_ifc_root(tree, parent) {
+        return;
+    }
+    let Ok(kst) = tree.taffy.style(k).cloned() else { return };
+    if kst.display == Display::None || kst.position == Position::Absolute {
+        return;
+    }
+    let mut n = kst.clone();
+    n.position = Position::Absolute;
+    saved.push((k, kst));
+    let _ = tree.taffy.set_style(k, n);
+}
+
+/// AETHERFLOATBFC (SR1292): `k` is a block-level float [`float_out`] took out of flow for this run (a float, taffy
+/// `Absolute`, not a positioned box). `tree::float_flow` places these, `inline::outer_floats` shortens lines beside them.
+pub(crate) fn is_block_float<H: Host>(tree: &LayoutTree<H>, k: NodeId) -> bool {
+    tree.paint_map.get(&k).is_some_and(|p| p.float.is_some_and(|f| f != 0) && !p.position_kind.is_some_and(|q| q != 0))
+        && tree.taffy.style(k).is_ok_and(|s| s.position == Position::Absolute && s.display != Display::None)
 }

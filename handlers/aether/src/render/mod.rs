@@ -3895,7 +3895,7 @@ fn frame_walk(
             // AETHERSTYLE3 (SR103): a scroll container's children move by its offset, a multicol
             // container's by the column they were balanced into.
             let (shx, shy) = layout_core::scroll::content_shift(layout, node_id);
-            for child in layout.taffy.children(node_id).unwrap_or_default() {
+            for child in floats_last(layout, layout.taffy.children(node_id).unwrap_or_default()) { // AETHERFLOATBFC (SR1292): Appendix E step 5 after step 4
                 if is_layered(layout, child) {
                     continue;
                 }
@@ -5763,3 +5763,14 @@ pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<image::RgbaImage>,
     css_image(&u).map(|i| (i, d))
 }
 
+// ---- AETHERFLOATBFC (LEDGER SR1292): a block flow paints its floats after its in-flow blocks (named tail block) ----
+
+/// AETHERFLOATBFC (SR1292): CSS 2.2 Appendix E: in a block flow the in-flow blocks' backgrounds (step 4) come before the
+/// floats (step 5), so a float beside a paragraph or card with a background is not painted over. `kids` in tree order,
+/// the block-level floats (`layout_core`'s out-of-flow floats: a float that is not a positioned box) moved last, each
+/// group keeping its order. Lines never cross a float (they are shortened beside it), so a float painted after a later
+/// block's text covers nothing that block draws.
+fn floats_last(layout: &LayoutTree, mut kids: Vec<NodeId>) -> Vec<NodeId> {
+    kids.sort_by_key(|k| layout.paint_map.get(k).is_some_and(|p| p.float.is_some_and(|f| f != 0) && !p.position_kind.is_some_and(|q| q != 0)));
+    kids
+}

@@ -569,7 +569,7 @@ pub fn build_taffy_tree<H: Host>(
             _ => None,
         };
         // AETHERCAPTIONSIDE (SR460): a caption's align= is caption-side (`caption_side_attr`), never text-align.
-        if let Some(a) = dom_node.attr("align").filter(|a| tag != "caption" && !table_align_hint::<H>(a, &tag, &mut style, &mut paint, cx)) {
+        br_clear_hint::<H>(dom_node, &tag, &mut style, &mut paint, cx); if let Some(a) = dom_node.attr("align").filter(|a| tag != "caption" && !table_align_hint::<H>(a, &tag, &mut style, &mut paint, cx)) { // AETHERFLOATBFC (SR1292): br clear= first
             match a.trim().to_ascii_lowercase().as_str() {
                 "center" | "middle" => paint.text_align = Some(5),
                 "right" => paint.text_align = Some(6),
@@ -2147,7 +2147,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
     let is_cell = |tree: &LayoutTree<H>, id: taffy::NodeId| {
         tree.node_map.get(&id).and_then(|n| n.tag().map(|t| matches!(t.as_str(), "td" | "th"))).unwrap_or(false)
     };
-    let mut saved_widths: Vec<(taffy::NodeId, Dimension)> = Vec::new(); let alt_caps = img_alt_cap(tree, &text_info); if !alt_caps.is_empty() { run_pass(tree); }
+    let mut saved_widths: Vec<(taffy::NodeId, Dimension)> = Vec::new(); let alt_caps = img_alt_cap(tree, &text_info); if !alt_caps.is_empty() { run_pass(tree); } let mut float_saved = blockwidth::Saved::new(); // AETHERFLOATBFC (SR1292): `float_flow`'s writes
     for _ in 0..4 {
         let heights = inline::layout_all(tree, &text_info, &elem_info, fonts);
         let mut changed = false;
@@ -2238,7 +2238,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                 changed = true;
             }
         }
-        if !changed {
+        changed |= float_flow(tree, &collapsed, &mut float_saved); if !changed { // AETHERFLOATBFC (SR1292): block-level floats placed from the settled flow
             break;
         }
         run_pass(tree);
@@ -2317,7 +2317,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
             let _ = tree.taffy.set_style(id, st);
         }
     }
-    crate::writing::restore(tree, writing_saved);
+    float_restore(tree, float_saved); crate::writing::restore(tree, writing_saved); // AETHERFLOATBFC (SR1292): before the writing / collapse / width restores it layered over
     collapse::restore(tree, collapsed);
     if restore_widths {
         blockwidth::restore(tree, widths);
@@ -3821,7 +3821,7 @@ fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H
     }
     if bits & css::INHERIT_BOX_DISPLAY != 0 {
         (p.display, p.flex_container, p.flex_direction, p.flex_wrap, p.align_items) = (Some(ps.display), pp.flex_container, child.flex_direction, child.flex_wrap, child.align_items);
-        (p.paint.flex_container, p.paint.display_kind, p.paint.list_item) = (pp.flex_container, Some(pp.display_kind.unwrap_or(if inline_parent { 0 } else { 1 })), Some(pp.list_item == Some(true)));
+        (p.paint.flex_container, p.paint.display_kind, p.paint.list_item) = (pp.flex_container, Some(pp.display_kind.unwrap_or(if inline_parent { 0 } else { 1 })), Some(pp.list_item == Some(true))); p.paint.flow_root = pp.flow_root; // AETHERFLOATBFC (SR1292)
     }
     if bits & css::INHERIT_BOX_WIDTH != 0 { (p.width, p.paint.has_width) = (Some(ps.size.width), pp.has_width); }
     if bits & css::INHERIT_BOX_HEIGHT != 0 { p.height = Some(ps.size.height); }
@@ -4451,4 +4451,129 @@ fn fixed_transform_cb<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> O
         cur = tree.taffy.parent(n);
     }
     None
+}
+
+// ---- AETHERFLOATBFC (LEDGER SR1292): block-level floats placed by the one float fit, clearance, BFC boxes beside them (named tail block) ----
+
+/// AETHERFLOATBFC (SR1292): CSS 2.2 §9.5 for the block flow. Each block container holding floats
+/// `blockwidth::float_out` took out of flow is walked in tree order with the inline road's own fit
+/// (`inline::float_fit` / `float_edges`) and the floats before each child:
+/// - a float goes to the first place at or below the flow position (the bottom of the previous in-flow block's MARGIN
+///   box: its specified bottom margin, which collapse handed to the next block, does not collapse with a float) where
+///   its margin box fits, written as its insets (left / top, or right / top for a right float);
+/// - an in-flow block with `clear` gets the margin-top that puts its border top at the cleared floats' bottom (§9.5.2),
+///   and so does a clearing inline box among the blocks (the generated clearfix aether's `generated` keeps inline);
+/// - an in-flow block that establishes a BFC (`inline::is_bfc_root`) is narrowed beside the floats at its top (its
+///   margins become at least the float edges) or, when it has an author width whose border box does not fit the gap,
+///   moved below by the same fit loop (an auto-width one is always narrowed: its min-content is not checked);
+/// - a container that is itself a BFC root (not a table cell) grows (min-height) to its floats' bottom (§10.6.7).
+/// Writes join `saved` (first touch) and [`float_restore`] puts them back. Returns whether a style changed, so the IFC
+/// loop lays out again. Every placement reads only boxes BEFORE it in tree order, and `inline::outer_floats` only floats
+/// before a root's branch: no write feeds back into what decided it.
+fn float_flow<H: Host>(tree: &mut LayoutTree<H>, collapsed: &collapse::Saved, saved: &mut blockwidth::Saved) -> bool {
+    use taffy::style::{Display, Position};
+    if !tree.paint_map.values().any(|p| p.float.is_some_and(|f| f != 0)) {
+        return false;
+    }
+    let len = LengthPercentageAuto::length;
+    let mut changed = false;
+    let mut stack = vec![tree.root_node];
+    while let Some(id) = stack.pop() {
+        let kids = tree.taffy.children(id).unwrap_or_default();
+        stack.extend(kids.iter().copied());
+        if !kids.iter().any(|k| blockwidth::is_block_float(tree, *k)) {
+            continue;
+        }
+        let pl = *tree.taffy.unrounded_layout(id);
+        let (ox, oy) = (pl.border.left + pl.padding.left, pl.border.top + pl.padding.top);
+        let cw = pl.size.width - ox - pl.padding.right - pl.border.right;
+        let rtl = is_rtl(tree, id);
+        let mut floats: Vec<inline::Float> = Vec::new();
+        let mut writes: Vec<(taffy::NodeId, Style, Style)> = Vec::new();
+        let mut y = 0.0f32;
+        for k in kids {
+            let (Ok(kst), kl) = (tree.taffy.style(k).cloned(), *tree.taffy.unrounded_layout(k)) else { continue };
+            let base = saved.iter().find(|(s, _)| *s == k).map(|(_, st)| st.clone()).unwrap_or_else(|| kst.clone());
+            let mut n = kst.clone();
+            if blockwidth::is_block_float(tree, k) {
+                let (w, h) = (kl.size.width + kl.margin.left + kl.margin.right, kl.size.height + kl.margin.top + kl.margin.bottom);
+                let side = css::float_side(tree.paint_map.get(&k).and_then(|p| p.float).unwrap_or(0), rtl);
+                let (fx, fy) = inline::float_fit(&floats, w, side, y, cw);
+                floats.push(inline::Float { side, x: fx, y: fy, w, h });
+                n.inset.top = len(pl.padding.top + fy);
+                if side == 1 { n.inset.left = len(pl.padding.left + fx) } else { n.inset.right = len(pl.padding.right + cw - fx - w) }
+            } else if kst.display != Display::None && kst.position != Position::Absolute && (collapse::in_flow_block_pub(tree, k, &kst) || tree.paint_map.get(&k).and_then(|p| p.clear).is_some_and(|c| c != 0)) {
+                let mt0 = collapse::px(base.margin.top);
+                let natural = kl.location.y - oy - mt0.map_or(0.0, |m| kl.margin.top - m);
+                let mut top = natural;
+                let clear = css::clear_side(tree.paint_map.get(&k).and_then(|p| p.clear).unwrap_or(0), rtl);
+                if clear != 0 {
+                    top = floats.iter().filter(|f| clear == 3 || f.side == clear).map(|f| f.y + f.h).fold(top, f32::max);
+                }
+                let (mut ml, mut mr) = (base.margin.left, base.margin.right);
+                if inline::is_bfc_root(tree, k) && !floats.is_empty() {
+                    let need = if tree.paint_map.get(&k).and_then(|p| p.has_width) == Some(true) { kl.size.width } else { 0.0 };
+                    top = inline::float_fit(&floats, need, 1, top, cw).1;
+                    let (l, r) = inline::float_edges(&floats, top, cw);
+                    let (ml0, mr0) = (collapse::px(base.margin.left).unwrap_or(0.0), collapse::px(base.margin.right).unwrap_or(0.0));
+                    if l > ml0 { ml = len(l) }
+                    if cw - r > mr0 { mr = len(cw - r) }
+                }
+                (n.margin.left, n.margin.right) = (ml, mr);
+                if let Some(m) = mt0 { n.margin.top = len(m + top - natural) }
+                let mb = collapsed.iter().find(|(s, ..)| *s == k).and_then(|(_, _, b)| collapse::px(*b)).unwrap_or(kl.margin.bottom);
+                y = top + kl.size.height + mb;
+            } else {
+                continue;
+            }
+            writes.push((k, kst, n));
+        }
+        let st = tree.taffy.style(id).cloned();
+        let td = tree.node_map.get(&id).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "td" | "th"));
+        if let (Ok(cst), true, false) = (st, inline::is_bfc_root(tree, id), td) {
+            let base = saved.iter().find(|(s, _)| *s == id).map(|(_, st)| st.clone()).unwrap_or_else(|| cst.clone());
+            let fb = floats.iter().map(|f| f.y + f.h).fold(0.0f32, f32::max);
+            if let (true, Some(m0)) = (base.size.height.is_auto() && fb > 0.0, collapse::px(base.min_size.height)) {
+                let ev = pl.padding.top + pl.padding.bottom + pl.border.top + pl.border.bottom;
+                let mut n = cst.clone();
+                n.min_size.height = len(m0.max(if cst.box_sizing == taffy::style::BoxSizing::BorderBox { fb + ev } else { fb }));
+                writes.push((id, cst, n));
+            }
+        }
+        for (k, old, n) in writes {
+            if n == old {
+                continue;
+            }
+            if !saved.iter().any(|(s, _)| *s == k) {
+                saved.push((k, old));
+            }
+            let _ = tree.taffy.set_style(k, n);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// AETHERFLOATBFC (SR1292): puts back the margins, insets and min-height [`float_flow`] wrote (latest first).
+fn float_restore<H: Host>(tree: &mut LayoutTree<H>, saved: blockwidth::Saved) {
+    for (id, old) in saved.into_iter().rev() {
+        if let Ok(st) = tree.taffy.style(id) {
+            let mut st = st.clone();
+            (st.margin, st.inset, st.min_size.height) = (old.margin, old.inset, old.min_size.height);
+            let _ = tree.taffy.set_style(id, st);
+        }
+    }
+}
+
+/// AETHERFLOATBFC (SR1292): HTML rendering §15.3 (Blink's HTMLBRElement presentation attribute): `<br clear=left | right |
+/// all | both>` is `clear: left | right | both | both`, ONE declaration through [`apply_inline_style`] before style=""
+/// and the cascade (the [`table_align_hint`] road), read by `inline::br_clear`.
+fn br_clear_hint<H: Host>(node: &H::Node, tag: &str, style: &mut Style, paint: &mut PaintStyle<H>, cx: &ParseCx) {
+    let decl = match node.attr("clear").filter(|_| tag == "br").map(|c| c.trim().to_ascii_lowercase()).as_deref() {
+        Some("left") => "clear: left",
+        Some("right") => "clear: right",
+        Some("all" | "both") => "clear: both",
+        _ => return,
+    };
+    apply_inline_style::<H>(decl, style, paint, cx);
 }
