@@ -589,8 +589,9 @@ impl H264Encoder {
 /// Raw planar 4:2:0 (handlers.md §5 NLE5b's NLE5-I420): each frame through `h264enc_core::yuv::I420::from_rgba` (the tree's ONE
 /// RGBA -> I420 converter: BT.601 limited range, chroma the 2x2 block average), its Y, Cb, Cr planes appended to one
 /// `video.i420` (`w*h + 2*ceil(w/2)*ceil(h/2)` bytes per frame, no padding) beside the `video.json` sidecar ([`Layout::OneFile`]).
-/// The size is latched at the first frame; a later frame of another size is refused by the converter crate's own
-/// `h264enc_core::Error::FrameSize` (the value [`H264Encoder`] refuses it with), so the sidecar's one size is true.
+/// The size is latched at the first frame; a later frame of another size (an Adopt reel's size switch) is letterboxed into
+/// the latched size by `fit_into` (NLE5-RAW-SIZE-SCALE, SR10139) and [`VideoEncoder::coded_size`] states the latch, so the
+/// sidecar's one size is true.
 #[derive(Debug, Default, Clone)]
 pub struct I420Raw {
     size: std::rc::Rc<std::cell::Cell<Option<(u32, u32)>>>,
@@ -602,10 +603,10 @@ impl I420Raw {
         std::rc::Rc::clone(&self.size)
     }
 
-    /// One frame's planes, Y then Cb then Cr, through the ONE converter; a second size refused (`FrameSize`).
+    /// One frame's planes, Y then Cb then Cr, through the ONE converter; a second size is first fitted into the latch (`fit_into`).
     fn planes(&self, width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ExportError> {
         match self.size.get() {
-            Some(s) if s != (width, height) => return Err(ExportError::H264(h264enc_core::Error::FrameSize)),
+            Some(s) if s != (width, height) => return self.planes(s.0, s.1, &fit_into(s, width, height, rgba)), // NLE5-RAW-SIZE-SCALE (SR10139): the fitted frame re-enters at the latched size
             Some(_) => {}
             None => self.size.set(Some((width, height))),
         }
@@ -628,6 +629,21 @@ impl VideoEncoder for I420Raw {
     fn layout(&self) -> Layout {
         Layout::OneFile("i420")
     }
+    fn coded_size(&self, width: u32, height: u32) -> (u32, u32) {
+        self.size.get().unwrap_or((width, height)) // NLE5-RAW-SIZE-SCALE (SR10139): the latched size, so video.json states the one size the planes hold
+    }
+}
+
+/// NLE5-RAW-SIZE-SCALE (SR10139): a frame of `width x height` placed in the latched size `s` by the export's ONE fit
+/// (`timeline_core::view::Canvas::blit_fit`, Letterbox, over `FIELD`, as [`HalfSize`] does). Letterbox because an Adopt
+/// reel in a one-size output fits as Letterbox: this must stay equal to `timeline_core::Timeline::reel_fit`'s rule (Adopt
+/// in a mix is Letterbox); the encoder has no timeline to ask it (owed NLE5-RAW-SIZE-SCALE-ONE: read the rule from there).
+fn fit_into(s: (u32, u32), width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    use timeline_core::view::{Canvas, FIELD, Order, Still};
+    let mut c = Canvas::new(s.0, s.1, Order::Rgba);
+    c.rect(0, 0, s.0 as i64, s.1 as i64, FIELD);
+    c.blit_fit(&Still { width, height, rgba: rgba.to_vec() }, 0, 0, s.0, s.1);
+    c.px
 }
 
 /// YUV4MPEG2 (handlers.md §5 NLEPROBE-HDR's RAW-EXPORT): [`I420Raw`]'s planes (one plane path, one size latch) in the stream
@@ -675,6 +691,9 @@ impl VideoEncoder for Y4m {
     }
     fn layout(&self) -> Layout {
         Layout::OneFile("y4m")
+    }
+    fn coded_size(&self, width: u32, height: u32) -> (u32, u32) {
+        self.raw.coded_size(width, height) // NLE5-RAW-SIZE-SCALE (SR10139): the header's size, the latch
     }
 }
 
@@ -1097,7 +1116,8 @@ impl VideoEncoder for Scaled {
         self.inner.bitrate_hint()
     }
     fn coded_size(&self, width: u32, height: u32) -> (u32, u32) {
-        scaled_size(width, height, self.div)
+        let (dw, dh) = scaled_size(width, height, self.div);
+        self.inner.coded_size(dw, dh) // NLE5-RAW-SIZE-SCALE (SR10139): the inner's statement of it (identity but for I420Raw / Y4m's latch)
     }
 }
 

@@ -1304,12 +1304,13 @@ fn nlexfadepower_equal_power_doubles_the_midpoint_power() {
 }
 
 // ── NLERAWEXPORT (LEDGER SR689): the raw planar exports on SR394's two-size reel (handlers.md §5 NLEPROBE-HDR's RAW-EXPORT) ──
-// `video.json` states ONE size, so under Adopt both raw planar forms refuse the second size by the converter crate's own
-// name, as the H.264 export does; under Letterbox the y4m stream's header states the reel's first size at 25 fps.
+// `video.json` states ONE size, so under Adopt both raw planar forms letterbox the 1280x720 frames into the latched 768x512
+// (NLE5-RAW-SIZE-SCALE, SR10139; the H.264 export still refuses, owed NLE5-H264-ADOPT-SIZE); under Letterbox the y4m
+// stream's header states the reel's first size at 25 fps.
 
 #[test]
-fn nlerawexport_adopt_reel_refused_raw_planar() {
-    use stria::nle_export::{AudioOut, ExportError, I420Raw, VideoEncoder, Y4m, export};
+fn nlerawexport_adopt_reel_letterboxed_raw_planar() {
+    use stria::nle_export::{AudioOut, I420Raw, VideoEncoder, Y4m, export};
     use timeline_core::SizePolicy;
     let _ = nlesizeswitch_lines("");
     let Some(file) = nlesizeswitch_reel() else { return };
@@ -1321,9 +1322,18 @@ fn nlerawexport_adopt_reel_refused_raw_planar() {
     for (name, enc) in encs {
         let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
-        let e = export(&adopt, 0..4, &src, &dir, enc, AudioOut::None).unwrap_err();
-        assert!(matches!(e, ExportError::H264(h264enc_core::Error::FrameSize)), "{name}: {e}");
-        assert!(e.to_string().contains("frame does not match"), "{name}: {e}");
+        let r = export(&adopt, 0..4, &src, &dir, enc, AudioOut::None).unwrap();
+        assert_eq!(r.frames, 4, "{name}: frames 2-3 fitted, not refused");
+        let json = std::fs::read_to_string(dir.join("video.json")).unwrap();
+        assert!(json.contains("\"w\":768,\"h\":512"), "{name}: the sidecar states the latch: {json}");
+        let body = std::fs::read(dir.join(format!("video.{name}"))).unwrap();
+        let per = 768 * 512 * 3 / 2;
+        let head: &[u8] = b"YUV4MPEG2 W768 H512 F25:1 Ip A1:1 C420jpeg\n";
+        let want = if name == "y4m" { head.len() + 4 * (6 + per) } else { 4 * per };
+        assert_eq!(body.len(), want, "{name}: four frames at 768x512 (hand-worked)");
+        if name == "y4m" {
+            assert!(body.starts_with(head), "{name}: the header's size is the latch");
+        }
     }
 
     let letterbox = tl.set_size_policy(SourceId(0), SizePolicy::Letterbox).unwrap();
@@ -1341,7 +1351,7 @@ fn nlerawexport_adopt_reel_refused_raw_planar() {
         let at = head.len() + i * (6 + per);
         assert_eq!(&y4m[at..at + 6], b"FRAME\n", "frame {i}: the FRAME marker");
     }
-    println!("nlerawexport: adopt refused i420 + y4m (frame does not match); letterbox y4m 768x512 F25:1 x4 in {}", root.display());
+    println!("nlerawexport: adopt i420 + y4m letterboxed into 768x512 x4; letterbox y4m 768x512 F25:1 x4 in {}", root.display());
 }
 
 // ---- NLE3ETRIMSTRETCH (LEDGER SR692): the face's drag-trim on a transitioned cut stretches the transition (named tail block) ----
