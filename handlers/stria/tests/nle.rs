@@ -5363,3 +5363,66 @@ fn striatrackmarkskind_refused() {
     assert_eq!((face.marks(), face.state.undo_depth(), face.dirty()), ((None, None), 0, false));
     println!("striatrackmarkskind: no clip on a video track, VIDEO, no audio track");
 }
+
+// ---- STRIAGAPINFOKEY (LEDGER SR9779): the gap-info chord (named tail block) ----
+
+/// Synth fixture (fps 25; V1 A 0..10, B 10..20, gap 20..25, A 25..35): from tick 22 the chord `Alt+Shift+A` (BrowserKey)
+/// notes the V1 gap and both reels; from tick 5 it notes the reel under the playhead. A view word: no undo step, not dirty,
+/// the playhead and timeline untouched. The chord's name as BrowserText is not taken.
+#[test]
+fn striagapinfokey_chord() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+A".into())), "a chord name is read from BrowserKey only");
+    assert_eq!(face.note, None);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+A".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, between B and A")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false));
+    assert_eq!(face.state.timeline, tl0);
+    face.state.seek(5);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+A".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info: V1 no gap at 00:00:00:05, in A")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (5, 0, false));
+    println!("striagapinfokey: Alt+Shift+A -> {:?}", face.note);
+}
+
+/// While the help shows the chord only dismisses it (no note); with no track the chord is refused in `last_error` as the
+/// word is, the undo depth and the timeline unchanged.
+#[test]
+fn striagapinfokey_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(face.verb("help"));
+    assert!(face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+A".into())));
+    assert!(!face.help_shown());
+    assert_eq!((face.note.as_deref(), face.last_error.as_deref()), (None, None), "the dismiss is not applied");
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+A".into())));
+    assert_eq!(face.last_error.take(), Some(format!("gap-info: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
+    println!("striagapinfokey: help dismissed, no track refused");
+}
+
+/// KEYS has exactly one `Alt+Shift+A` row, bound to `gap-info`, a VERBS word (its button is SR9601's); its help row holds
+/// the chord and a phrase that is not the action.
+#[test]
+fn striagapinfokey_keys_and_help() {
+    use stria::nle_face::VERBS;
+    let rows: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, _)| *k == "Alt+Shift+A").collect();
+    assert_eq!(rows.len(), 1);
+    let (k, a) = *rows[0];
+    assert_eq!(a, "gap-info");
+    assert!(VERBS.contains(&a), "the key reader's VERBS road");
+    let help = help_rows();
+    let row = help.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+    assert_eq!(row.1, help_phrase(a));
+    assert!(!row.1.is_empty() && row.1 != a, "a phrase, not the action");
+    println!("striagapinfokey: {k} -> {a}, help {:?}", help_phrase(a));
+}

@@ -392,6 +392,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close"), // STRIAGAPWORDSKEYS (SR9307): GTK chords for the gap words (file tail)
     ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
     ("Alt+Shift+M", "track-marks sel"), // STRIATRACKMARKSSELKEY (SR9762): GTK chord, the in / out marks to the selected clip's track span (file tail)
+    ("Alt+Shift+A", "gap-info"), // STRIAGAPINFOKEY (SR9779): GTK chord, the gap under the playhead on the gap words' track (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2612,6 +2613,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("gap-next", "playhead to the next gap"), ("gap-prev", "playhead to the previous gap"), ("gap-close", "close the gap under the playhead"), // STRIAGAPWORDSKEYS (SR9307)
     ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
     ("track-marks sel", "marks to the selected clip's track"), // STRIATRACKMARKSSELKEY (SR9762)
+    ("gap-info", "say the gap at the playhead"), // STRIAGAPINFOKEY (SR9779)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3943,3 +3945,16 @@ impl Face {
         Ok((label, a, tl.track_end(t)))
     }
 }
+
+// ---- STRIAGAPINFOKEY (LEDGER SR9779): the gap-info chord (named tail block) ----
+// NLE-GAP-INFO-KEY. `Alt+Shift+A` (a KEYS row, GTK's BrowserKey spelling: `Alt+` then `Shift+` then the keysym `A`, read
+// from quartzite's gtk image_view.rs key path, not run) fires the bare word `gap-info` (STRIAGAPINFO SR9601): the gap
+// under the playhead on the gap words' track and the reels either side, or `<label> no gap at <tc>, <why>`; refused with no
+// track as `gap-info: <no track>`. A view word: no commit, no undo step, not dirty. `gap-info` is a VERBS word, so the key
+// reader's ONE dispatch line (`VERBS.contains(&act)`) takes it as it stands: no dispatch edit, no new fn. The spelling:
+// `Alt+Shift+A` was free on every stria ref replayed (919 refs, 747 distinct blobs) and no ref had a `gap-info` row;
+// `Alt+a` (play-around on a sibling) is a different spelling; it carries Alt (plain Shift+arrows / Home / End stay reserved
+// for extending a selection), and quartzite's window shortcuts take only `<Alt>Left` / `<Alt>Right`. The HELP row phrases
+// it. Fold note: the KEYS and HELP rows sit right after STRIATRACKMARKSSELKEY's (SR9762); sibling key arcs adding rows at
+// the same place: the fold keeps every row.
+// Owed: NLE-GAP-INFO-KEY-APPKIT (AppKit sends no Alt chord as BrowserKey), NLE-GAP-INFO-KERNEL.
