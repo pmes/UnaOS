@@ -1738,6 +1738,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 style.paint.caret_color = Some(c);
             }
         }
+        "accent-color" => { if let Some(c) = accent_color_value::<H>(value) { style.paint.accent_color = Some(c); } } // AETHERCSSCOLORMIXOKLCH (SR1268)
+        "isolation" => match value.trim().to_ascii_lowercase().as_str() { "isolate" => style.paint.isolate = Some(true), "auto" | "initial" | "unset" | "revert" => style.paint.isolate = Some(false), "inherit" => {} other => H::record_css(&format!("isolation-value:{}", clip(other))) }, // SR1268: css-compositing-1 §3.4
         "outline-offset" => {
             if let Some(px) = parse_px(value, cx) {
                 style.paint.outline_offset = Some(px);
@@ -2361,8 +2363,8 @@ pub fn resolve_vars<H: Host>(value: &str, depth: u8) -> String {
 pub fn extract_css_url(value: &str) -> Option<String> {
     let start = value.find("url(")?;
     let rest = &value[start + 4..];
-    let end = rest.find(')')?;
-    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let end = css_url_end(rest)?;
+    let inner = css_url_unescape(&rest[..end]);
     if inner.is_empty() {
         return None;
     }
@@ -2378,7 +2380,7 @@ pub fn strip_css_urls(value: &str) -> String {
     while let Some(start) = rest.find("url(") {
         out.push_str(&rest[..start]);
         out.push(' ');
-        match rest[start + 4..].find(')') {
+        match css_url_end(&rest[start + 4..]) {
             Some(end) => rest = &rest[start + 4 + end + 1..],
             None => return out,
         }
@@ -2465,7 +2467,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         writing_mode, text_orientation, container_type, contain_size,
         scrollbar_gutter, scroll_smooth, snap_type, snap_align, snap_stop, scroll_padding, col_span,
         deco_clone, text_combine, scroll_margin, container_scroll,
-        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
+        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme, accent_color, isolate,
     );
     clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name, list_image); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
@@ -4022,7 +4024,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "border-top-color", "border-right-color", "border-bottom-color", "border-left-color", "text-decoration-color",
     // SR1038 / SR1045 folds: text-decoration-style / -thickness, text-underline-offset / -position (the arms landed with their folds).
     "text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position",
-    "caret-color", // SR1040 fold
+    "caret-color", "accent-color", "isolation", // SR1040 fold; SR1268: accent-color, isolation
     "color-scheme", // SR1031 fold: the color-scheme arm (inherited; `all` resets it)
 ];
 
@@ -5481,7 +5483,7 @@ fn cursor_urls(value: &str) -> Option<Vec<(String, f32, f32)>> {
     items[..items.len().saturating_sub(1)]
         .iter()
         .map(|it| {
-            let e = it.find(')').filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?;
+            let e = 4 + css_url_end(it.get(4..).filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?)?;
             let n = it[e + 1..].split_whitespace().map(|t| t.parse::<f32>().ok()).collect::<Option<Vec<f32>>>()?;
             let (x, y) = match n[..] { [] => (0.0, 0.0), [x, y] => (x, y), _ => return None };
             Some((extract_css_url(&it[..=e])?, x, y))
@@ -5767,4 +5769,90 @@ fn merge_grid<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyle<H>) {
     for i in 0..4 {
         if s.lines[i].is_some() { d.lines[i] = s.lines[i].clone(); }
     }
+}
+
+// ---- AETHERCSSCOLORMIXOKLCH (LEDGER SR1268): accent-color in the caret-color shape (named tail block) ----
+
+/// AETHERCSSCOLORMIXOKLCH (SR1268): an `accent-color` value (css-ui-4 §6.1: `auto | <color>`, inherited) as
+/// [`PaintStyle::accent_color`] holds it: `auto` / `initial` `Some(None)` (the forms painter's own #0075ff); a colour through
+/// `H::parse_color_alpha` `Some(Some(rgb))` (alpha not read: the painter fills opaque). `inherit` / `unset` / `revert` are
+/// None silently (the paint walk's Inherited road keeps the parent's; there is no inherit bit, so a later rule's
+/// `inherit` does not erase an earlier rule's colour); `currentcolor` is not read (None, ledgered).
+fn accent_color_value<H: Host>(v: &str) -> Option<Option<(u8, u8, u8)>> {
+    let v = v.trim();
+    if v.eq_ignore_ascii_case("auto") || v.eq_ignore_ascii_case("initial") {
+        return Some(None);
+    }
+    if ["inherit", "unset", "revert"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
+        return None;
+    }
+    match H::parse_color_alpha(v) {
+        Some((c, _)) => Some(Some(c)),
+        None => {
+            H::record_css(&format!("accent-color-value:{}", clip(v)));
+            None
+        }
+    }
+}
+
+// ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): url() honours CSS string syntax (named tail block) ----
+
+/// AETHERSMALLFIXESTHREE (SR1290): css-syntax-3 §4.3.5 / §4.3.6: the byte index of the `)` that closes a `url(` whose body
+/// is `rest`: a quote opens a string that ends only at its matching unescaped quote (parentheses and commas inside it are
+/// literal), and a backslash escapes the next char in either form; None when the url is unclosed.
+fn css_url_end(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut it = rest.char_indices();
+    while let Some((i, c)) = it.next() {
+        match (quote, c) {
+            (_, '\\') => {
+                it.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ')') => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): a url body (between `url(` and its `)`) as the url, unescaped ONCE (css_core re-serializes
+/// every url as a `"`-string escaping `"` and `\`): whitespace trimmed, a quoted body's quotes dropped, css-syntax-3 §4.3.7
+/// escapes processed: `\` + 1-6 hex digits + one optional whitespace is that code point (0, a surrogate or past U+10FFFF is
+/// U+FFFD), `\` + newline is nothing, `\` + any other char is that char.
+fn css_url_unescape(body: &str) -> String {
+    let b = body.trim();
+    let (b, q) = match b.chars().next() {
+        Some(c @ ('"' | '\'')) => (&b[1..], Some(c)),
+        _ => (b, None),
+    };
+    let mut out = String::with_capacity(b.len());
+    let mut it = b.chars().peekable();
+    while let Some(c) = it.next() {
+        if Some(c) == q {
+            break;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 && it.peek().is_some_and(|h| h.is_ascii_hexdigit()) {
+            hex.extend(it.next());
+        }
+        if hex.is_empty() {
+            match it.next() {
+                Some('\n') | None => {}
+                Some(e) => out.push(e),
+            }
+            continue;
+        }
+        if it.peek().is_some_and(|w| w.is_ascii_whitespace()) {
+            it.next();
+        }
+        out.push(u32::from_str_radix(&hex, 16).ok().filter(|&n| n != 0).and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+    }
+    out.trim().to_string()
 }

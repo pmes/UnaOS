@@ -1497,7 +1497,7 @@ fn context_settings(vm: &mut Vm, v: &Value) -> JsResult<Settings> {
 
 fn canvas_get_context(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_canvas(vm, ctx)?;
-    need(vm, ctx, 1, "HTMLCanvasElement", "getContext")?;
+    need(vm, ctx, 1, "HTMLCanvasElement", "getContext")?; if page(|p| p.same_object.contains_key(&(el, SO_OFFSCREEN))) { return throw_dom(vm, "InvalidStateError", "Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen."); }
     let id = string(vm, &arg(vm, ctx, 0))?;
     // WEBGL1 (SR136): one context type per canvas — a canvas holding one kind answers null for the other.
     if matches!(id.as_str(), "webgl" | "experimental-webgl") {
@@ -1563,7 +1563,7 @@ fn canvas_to_data_url(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_canvas(vm, ctx)?;
     let t = arg(vm, ctx, 0);
     if !t.is_undefined() {
-        let ty = string(vm, &t)?.to_ascii_lowercase();
+        let ty = string(vm, &t)?.to_ascii_lowercase(); if ty == "image/jpeg" { if let Some(j) = element_jpeg(el, jpeg_quality(&arg(vm, ctx, 1))) { return Ok(s(&jpeg_data_url(&j))); } }
         if ty != "image/png" {
             // pixel_core has a PNG encoder only; the spec's fallback for an unsupported type is PNG.
             crate::ledger::record_dom(&format!("canvas-encode-fallback-png:{}", super::clip(&ty, 24)));
@@ -1696,7 +1696,7 @@ fn offscreen_get_context(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     }
     let st = context_settings(vm, &arg(vm, ctx, 1))?;
     let (w, h) = (slot_num(vm, o, 1) as usize, slot_num(vm, o, 2) as usize);
-    let sid = canvas::create(w, h, !st.alpha);
+    let sid = placeholder_bind(vm, o, canvas::create(w, h, !st.alpha));
     canvas::with(sid, |c| {
         c.will_read = st.will_read;
         c.color_space = st.color_space;
@@ -2066,14 +2066,14 @@ pub fn install(vm: &mut Vm) {
     // reflected width/height (their setters must also reset the bitmap).
     if let Some(hc) = iface("HTMLCanvasElement") {
         op(vm, hc.proto, "getContext", 1, canvas_get_context);
-        op(vm, hc.proto, "toDataURL", 0, canvas_to_data_url);
+        op(vm, hc.proto, "toDataURL", 0, canvas_to_data_url); op(vm, hc.proto, "transferControlToOffscreen", 0, canvas_transfer_control);
         attr_with(vm, hc.proto, "width", canvas_dim_get, Some(canvas_dim_set), s("width"));
         attr_with(vm, hc.proto, "height", canvas_dim_get, Some(canvas_dim_set), s("height"));
     }
 
     // The prelude: DOMMatrix, toBlob, convertToBlob, createImageBitmap.
     let g = vm.realm().global;
-    for (name, len, f) in [("__canvas_png", 1, canvas_png_native as NativeFn), ("__canvas_bitmap", 1, make_bitmap_native)] {
+    for (name, len, f) in [("__canvas_png", 1, canvas_png_native as NativeFn), ("__canvas_bitmap", 1, make_bitmap_native), ("__canvas_jpeg", 2, canvas_jpeg_native)] {
         let fo = vm.make_native(name, len, f, false);
         vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(fo), WC));
     }
@@ -2091,7 +2091,7 @@ pub fn install(vm: &mut Vm) {
 /// promise-returning canvas entry points over the natives above.
 const PRELUDE: &str = r##"
 (function () {
-    var png = globalThis.__canvas_png, mkBitmap = globalThis.__canvas_bitmap;
+    var png = globalThis.__canvas_png, mkBitmap = globalThis.__canvas_bitmap; var jpg = globalThis.__canvas_jpeg; delete globalThis.__canvas_jpeg;
     delete globalThis.__canvas_png;
     delete globalThis.__canvas_bitmap;
     var hide = function (o, name, v) {
@@ -2297,22 +2297,22 @@ const PRELUDE: &str = r##"
         if (typeof WebKitCSSMatrix === 'undefined') { hide(globalThis, 'WebKitCSSMatrix', DOMMatrix); }
     }
 
-    var blobOf = function (bytes) { return bytes === null ? null : new Blob([bytes], { type: 'image/png' }); };
+    var blobOf = function (bytes, ty) { return bytes === null ? null : new Blob([bytes], { type: ty || 'image/png' }); };
     if (typeof HTMLCanvasElement === 'function') {
         method(HTMLCanvasElement.prototype, 'toBlob', function toBlob(callback) {
             if (arguments.length < 1) { throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': 1 argument required, but only 0 present."); }
             if (typeof callback !== 'function') { throw new TypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': The callback provided as parameter 1 is not a function."); }
-            var bytes = png(this);
-            setTimeout(function () { callback(blobOf(bytes)); }, 0);
+            var jb = String(arguments[1]).toLowerCase() === 'image/jpeg' ? jpg(this, arguments[2]) : null, bytes = jb || png(this);
+            setTimeout(function () { callback(blobOf(bytes, jb && 'image/jpeg')); }, 0);
         });
     }
     if (typeof OffscreenCanvas === 'function') {
         method(OffscreenCanvas.prototype, 'convertToBlob', function convertToBlob(options) {
             var self = this;
             return new Promise(function (resolve, reject) {
-                var bytes = png(self);
+                var jb = options && String(options.type).toLowerCase() === 'image/jpeg' ? jpg(self, options.quality) : null, bytes = jb || png(self);
                 if (bytes === null) { reject(new DOMException("Failed to execute 'convertToBlob' on 'OffscreenCanvas': The canvas has no pixels.", 'IndexSizeError')); return; }
-                resolve(blobOf(bytes));
+                resolve(blobOf(bytes, jb && 'image/jpeg'));
             });
         });
     }
@@ -2328,3 +2328,111 @@ const PRELUDE: &str = r##"
 
 // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the DOMMatrix constructor root follows the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&DOMMATRIX, &mut r.dommatrix); }
+
+// ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): JPEG export and transferControlToOffscreen (named tail block) ----
+
+/// AETHERSMALLFIXESTHREE (SR1290): HTML §4.12.5.1.7 "serialization of a bitmap as a file": the quality argument when it is a
+/// Number in 0..=1, else the default 0.92 (Chromium 158: a string or 7 encodes as the default).
+fn jpeg_quality(v: &Value) -> f64 {
+    match v {
+        Value::Number(n) if (0.0..=1.0).contains(n) => *n,
+        _ => 0.92,
+    }
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): straight RGBA of surface `sid` at `w` x `h` (transparent black without a surface of that
+/// size, as `element_png`), None for a 0-sized or over-limit bitmap.
+fn surface_rgba(sid: Option<u32>, w: usize, h: usize) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || w.saturating_mul(h) > canvas::context::MAX_PIXELS {
+        return None;
+    }
+    let drawn = sid.and_then(|s| canvas::with(s, |c| ((c.w, c.h) == (w, h)).then(|| c.snapshot().rgba.to_vec())).flatten());
+    Some(drawn.unwrap_or_else(|| vec![0u8; w * h * 4]))
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): JPEG bytes of straight RGBA, alpha composited onto black (a type without alpha), through the
+/// `image` crate's encoder the `image-fallback` feature carries; None without it (the callers then answer PNG, typed image/png).
+fn jpeg_bytes(rgba: &[u8], w: usize, h: usize, q: f64) -> Option<Vec<u8>> {
+    #[cfg(feature = "image-fallback")]
+    {
+        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [0, 1, 2].map(|i| ((p[i] as u32 * p[3] as u32 + 127) / 255) as u8)).collect();
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, (q * 100.0).round().clamp(1.0, 100.0) as u8)
+            .encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8)
+            .ok()?;
+        Some(out)
+    }
+    #[cfg(not(feature = "image-fallback"))]
+    {
+        let _ = (rgba, w, h, q);
+        None
+    }
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): JPEG bytes of a canvas element's bitmap.
+fn element_jpeg(el: usize, q: f64) -> Option<Vec<u8>> {
+    let (w, h) = element_size(el);
+    jpeg_bytes(&surface_rgba(canvas::element_surface(el), w, h)?, w, h, q)
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): JPEG bytes of an OffscreenCanvas's bitmap.
+fn offscreen_jpeg(vm: &Vm, o: Obj, q: f64) -> Option<Vec<u8>> {
+    let (w, h) = (slot_num(vm, o, 1) as usize, slot_num(vm, o, 2) as usize);
+    let sid = Some(slot_num(vm, o, 0)).filter(|s| *s >= 0.0).map(|s| s as u32);
+    jpeg_bytes(&surface_rgba(sid, w, h)?, w, h, q)
+}
+
+fn jpeg_data_url(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): prelude helper `__canvas_jpeg(target, quality)`: JPEG bytes (Uint8Array) of a canvas element
+/// or OffscreenCanvas, or null (0-sized, or no encoder: toBlob / convertToBlob then take the PNG road).
+fn canvas_jpeg_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let (v, q) = (arg(vm, ctx, 0), jpeg_quality(&arg(vm, ctx, 1)));
+    let jpeg = if let Some(el) = dom::node_of(vm, &v).filter(|e| is_canvas(*e)) {
+        element_jpeg(el, q)
+    } else if let Some(o) = v.as_object().filter(|o| tag_of(vm, *o) == Some(T_OFF)) {
+        offscreen_jpeg(vm, o, q)
+    } else {
+        return vm.throw_type("Illegal invocation");
+    };
+    match jpeg {
+        Some(b) => uint8_array(vm, b),
+        None => Ok(Value::Null),
+    }
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): `same_object` key of a canvas element's placeholder OffscreenCanvas.
+const SO_OFFSCREEN: u8 = 202;
+
+/// AETHERSMALLFIXESTHREE (SR1290): HTML §4.12.5 `transferControlToOffscreen()`: an OffscreenCanvas of the element's size whose
+/// slot 4 names the placeholder element; its 2D context's surface is bound to the element (`placeholder_bind`), so the element
+/// paints what it draws. A second transfer, or an element holding a context, throws InvalidStateError (Chromium 158's text).
+fn canvas_transfer_control(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let el = this_canvas(vm, ctx)?;
+    let m = "Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas";
+    if page(|p| p.same_object.contains_key(&(el, SO_OFFSCREEN))) {
+        return throw_dom(vm, "InvalidStateError", &format!("{m} for more than one time."));
+    }
+    if page(|p| p.same_object.contains_key(&(el, SO_CTX)) || p.same_object.contains_key(&(el, super::webgl::SO_GL))) {
+        return throw_dom(vm, "InvalidStateError", &format!("{m} that has a rendering context."));
+    }
+    let (w, h) = element_size(el);
+    let proto = iface("OffscreenCanvas").map(|i| i.proto).unwrap_or_else(|| vm.intr().object_proto);
+    let o = host_obj(vm, proto, T_OFF, vec![num(-1.0), num(w as f64), num(h as f64), Value::Undefined, num(el as f64)]);
+    let r = root(vm, Value::Object(o));
+    page(|p| p.same_object.insert((el, SO_OFFSCREEN), (o, r)));
+    Ok(Value::Object(o))
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): an OffscreenCanvas's new context surface `sid`, bound to its placeholder element (slot 4)
+/// when it has one, so the element's painted bitmap is the offscreen drawing (and follows its width / height setters).
+fn placeholder_bind(vm: &Vm, o: Obj, sid: u32) -> u32 {
+    let el = slot_num(vm, o, 4);
+    if el >= 0.0 {
+        canvas::bind_element(el as usize, sid);
+    }
+    sid
+}
