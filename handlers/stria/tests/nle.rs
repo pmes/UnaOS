@@ -28816,3 +28816,27 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAFREEZEMARKERS (LEDGER SR9808): the markers ride freeze-all's hold (named tail block) ----
+
+/// synth_fixture (25 fps) with markers at 2 and 20: `freeze-all 1` at tick 5 moves the marker at 20 by the 25-tick hold
+/// (2 stays); one undo restores 2 and 20; plain `freeze 1` leaves the markers.
+#[test]
+fn striafreezemarkers_face_markers_follow() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(2, "A").unwrap().mark(20, "B").unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let ats = |f: &Face| f.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<i64>>();
+    face.state.seek(5);
+    assert!(face.verb("freeze-all 1"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 45], "the marker after the playhead rides the hold");
+    assert_eq!(face.state.undo_depth(), 1, "the hold and the markers: one step");
+    assert!(face.state.undo());
+    assert_eq!(ats(&face), vec![2, 20], "one undo restores the markers");
+    assert!(face.verb("freeze 1"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 20], "plain freeze leaves the markers");
+    println!("striafreezemarkers: markers 2, 20; freeze-all 1 at 5 -> 2, 45; undo -> 2, 20; freeze 1 -> 2, 20");
+}

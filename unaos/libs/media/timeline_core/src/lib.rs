@@ -3094,7 +3094,7 @@ impl Timeline {
         for k in (0..tl.tracks.len()).filter(|&k| k != track) {
             tl = tl.ripple_gap(k, t, ticks)?;
         }
-        Ok((tl.ripple_marks(t, ticks)?, track)) // STRIAFREEZEMARKS (SR931): the export marks at or after the hold ride the ripple
+        Ok((tl.ripple_marks(t, ticks)?.ripple_markers(t, ticks), track)) // STRIAFREEZEMARKS (SR931): the export marks at or after the hold ride the ripple; STRIAFREEZEMARKERS (SR9808): the markers ride too (file tail)
     }
 
     /// STRIAFREEZELEN: open a gap of `len` ticks at tick `at` on `track`: the clip strictly spanning `at` is split there (a
@@ -8077,5 +8077,107 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+
+// ---- STRIAFREEZEMARKERS (LEDGER SR9808): the markers ride freeze_all's ripple (named tail block) ----
+// `freeze_all` moves EVERY track by the hold's length at the playhead, so the timeline's markers ride with the export
+// marks (SR931 `ripple_marks`) in the same value, hence the hold's one commit and one undo step. For a hold of `by`
+// ticks at tick `at`: a marker (point or range) at or after `at` moves whole by `by`; a range marker spanning `at`
+// (`m.at < at < m.at + m.len`) keeps its start and grows by `by` (the hold lies inside it); every other marker stays,
+// including a range ending exactly at `at`. A range covers the half-open ticks `[at, at + len)`, so one ending at the
+// playhead holds none of the moved picture and stays. SR931's export OUT mark at the playhead differs (it moves): SR931
+// pinned ONE rule `m >= at` for both edges of the export range, so a mark is a tick, not a span; a range marker is a
+// span of its own whose ticks all lie before the hold. Order and one
+// marker per tick hold by construction (every moved marker lands at or after `at + by`, past every unmoved start), so
+// the shift cannot fail. Plain `freeze` and `title`'s Insert leave the markers.
+// Owed: NLE-INSERT-ALL-MARKERS (`ripple_others`, `Mode::InsertAll`), NLE-EXTRACT-MARKERS (`extract_range`),
+// NLE-RIPPLE-ALL-MARKERS (`ripple_all_in` / `ripple_all_out`).
+impl Timeline {
+    /// STRIAFREEZEMARKERS (SR9808): the timeline with each marker at or after `at` moved by `by`, and each range marker
+    /// spanning `at` grown by `by` (`by >= 1`: `freeze` refuses a shorter hold).
+    fn ripple_markers(&self, at: i64, by: i64) -> Timeline {
+        let mut tl = self.clone();
+        for m in tl.markers.iter_mut() {
+            if m.at >= at {
+                m.at += by;
+            } else if at < m.at + m.len {
+                m.len += by;
+            }
+        }
+        tl
+    }
+}
+
+#[cfg(test)]
+mod striafreezemarkers_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len, colour).
+    fn fixture(ms: &[(i64, i64, u8)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len, colour)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+            tl.markers[j].colour = colour;
+        }
+        tl
+    }
+
+    fn ticks(tl: &Timeline) -> Vec<(i64, i64, &str, u8)> {
+        tl.markers.iter().map(|m| (m.at, m.len, m.name.as_str(), m.colour)).collect()
+    }
+
+    #[test]
+    fn striafreezemarkers_all_moves_markers_at_or_after() {
+        let tl = fixture(&[(2, 0, 0), (3, 4, 1), (5, 10, 2), (7, 0, 3), (12, 3, 1), (30, 0, 0)]);
+        let (fr, _) = tl.freeze_all(7, 50).unwrap();
+        assert_eq!(
+            ticks(&fr),
+            alloc::vec![
+                (2, 0, "M1", 0),   // a point before the playhead stays
+                (3, 4, "M2", 1),   // a range ending exactly at the playhead stays
+                (5, 60, "M3", 2),  // a range spanning the playhead grows by the hold
+                (57, 0, "M4", 3),  // a point exactly at the playhead moves
+                (62, 3, "M5", 1),  // a range after the playhead moves whole
+                (80, 0, "M6", 0),  // a point after moves
+            ]
+        );
+        assert_eq!(fr.validate(), Ok(()));
+        let starts = fixture(&[(7, 6, 2)]).freeze_all(7, 50).unwrap().0;
+        assert_eq!(ticks(&starts), alloc::vec![(57, 6, "M1", 2)], "a range starting at the playhead moves whole");
+        let none = fixture(&[]).freeze_all(7, 50).unwrap().0;
+        assert!(none.markers.is_empty(), "no markers: nothing to ride");
+        std::println!("striafreezemarkers: freeze-all at 7 by 50 moves every marker >= 7, grows the range spanning 7");
+    }
+
+    #[test]
+    fn striafreezemarkers_plain_freeze_leaves_markers() {
+        let tl = fixture(&[(2, 0, 0), (5, 10, 0), (12, 0, 0)]);
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        assert_eq!(fr.markers, tl.markers, "one track moved: the markers stay");
+        assert_eq!(fr.end(), tl.end() + 50);
+    }
+
+    #[test]
+    fn striafreezemarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0)]).set_marks((Some(2), Some(35))).unwrap();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.seek(7);
+        assert_eq!(st.verb("freeze-all 1"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the hold, the marks and the markers: one step");
+        assert_eq!(st.timeline.marks, (Some(2), Some(60)));
+        assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![2, 37]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips, marks and markers together");
     }
 }
