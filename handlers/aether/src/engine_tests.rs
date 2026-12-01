@@ -16152,7 +16152,7 @@ hello!</pre>
             js_page_eval(e, &format!("document.title = ''; fetch('/{tag}').then(r => r.text()).then(t => {{ document.title = t + '{tag}' }}, x => {{ document.title = 'err:' + x }}); 'ok'"));
         };
         let settle = |e: &mut crate::AetherEngine| {
-            for _ in 0..300 {
+            for _ in flake_iter(300) { // AETHERTESTFLAKEHARDENING (SR1288): 300 ticks at least, then up to 30 s of wall clock
                 e.tick();
                 if !js_page_eval(e, "document.title").is_empty() {
                     break;
@@ -17785,6 +17785,7 @@ hello!</pre>
             }
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
+        flake_log_extend(e, want, max, |_| {}); // AETHERTESTFLAKEHARDENING (SR1288): an async budget (max >= 100) whose log is still an incomplete prefix of `want` keeps framing up to 30 s of wall clock
         live_loop_log(e)
     }
 
@@ -21424,7 +21425,7 @@ hello!</pre>
             }
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
-        false
+        max >= FLAKE_ASYNC_MAX && flake_frames_until(e, |e| done(&*e)) // AETHERTESTFLAKEHARDENING (SR1288): an async budget keeps framing up to 30 s of wall clock
     }
 
     fn stylesheet_import_ledgered(name: &str) -> bool {
@@ -21664,6 +21665,7 @@ hello!</pre>
             }
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
+        flake_log_extend(e, want, max, &mut each); // AETHERTESTFLAKEHARDENING (SR1288): an incomplete async wait keeps framing up to 30 s of wall clock
         live_loop_log(e)
     }
 
@@ -21796,7 +21798,7 @@ hello!</pre>
         let mut e = img_env_engine(port, 100, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, {b} 2x\">"));
         assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
         e.set_zoom_pct(200);
-        for _ in 0..500 {
+        for _ in flake_iter(500) { // AETHERTESTFLAKEHARDENING (SR1288): 500 frames at least, then up to 30 s of wall clock
             e.tick();
             e.render_frame();
             assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_RED, "a keeps painting");
@@ -21905,7 +21907,7 @@ hello!</pre>
             }
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
-        false
+        max >= FLAKE_ASYNC_MAX && flake_frames_until(e, |e| js_page_eval(e, CIN_W) != w0) // AETHERTESTFLAKEHARDENING (SR1288): an async budget keeps framing up to 30 s of wall clock
     }
 
     /// AETHERFONTFACECSSINSERTEDNET (SR1249): `script` (run after load) brings a sheet whose @font-face names `/shared.otf` for
@@ -22046,7 +22048,7 @@ hello!</pre>
         let mut e = fontface_net_engine(port, &(0..10).map(|i| format!("<span style=\"font-family: KatBurst{i}, monospace\">ab</span>")).collect::<String>()); // AETHERFONTFACELAZYLOAD (SR1253): the ten faces are used (unused faces are no longer fetched)
         js_page_eval(&mut e, "var st = document.createElement('style'), r = ''; for (var i = 0; i < 10; i++) { r += '@font-face { font-family: KatBurst' + i + '; src: url(/c' + i + '.otf) } '; } st.textContent = r; document.head.appendChild(st); ''");
         let mut n = String::new();
-        for _ in 0..1500 {
+        for _ in flake_iter(1500) { // AETHERTESTFLAKEHARDENING (SR1288): 1500 frames at least, then up to 30 s of wall clock
             e.tick();
             e.render_frame();
             n = js_page_eval(&mut e, "String(document.fonts.size)");
@@ -22071,7 +22073,7 @@ hello!</pre>
         let w0 = width(&e);
         js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatIdle; src: url(/shared.otf) }'; document.head.appendChild(st); ''");
         let mut settled_at = None;
-        for i in 0..600 {
+        for i in flake_iter(600) { // AETHERTESTFLAKEHARDENING (SR1288): 600 frames at least, then up to 30 s of wall clock (the loaded fold outran 600 frames)
             let flying = crate::fonts::webfont::net_pending();
             e.tick();
             e.render_frame();
@@ -23550,6 +23552,7 @@ hello!</pre>
             }
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
+        if max >= FLAKE_ASYNC_MAX && flake_pending(&lazy_hits(hits), want) { flake_frames_until(e, |_| !flake_pending(&lazy_hits(hits), want)); } // AETHERTESTFLAKEHARDENING (SR1288): an incomplete async wait keeps framing up to 30 s of wall clock
         live_loop_frames(e, "-", 30);
         lazy_hits(hits)
     }
@@ -28907,6 +28910,7 @@ hello!</pre>
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        flake_log_extend(e, want, FLAKE_ASYNC_MAX, |_| {}); // AETHERTESTFLAKEHARDENING (SR1288): an incomplete async wait keeps framing up to 30 s of wall clock
         live_loop_log(e)
     }
 
@@ -34328,6 +34332,60 @@ hello!</pre>
     #[test]
     fn css_color_fn_isolation_auto() {
         assert_eq!(audit_css_stack_px("isolation:auto"), (255, 0, 0));
+    }
+
+    // ---- AETHERTESTFLAKEHARDENING (LEDGER SR1288): wall-clock-bounded waits for cross-thread work (named tail block) ----
+
+    /// AETHERTESTFLAKEHARDENING (SR1288): THE async wait of this module. A test that waits on work another thread does (a loopback
+    /// fetch, a worker, the font net thread, a sheet or image load) waits through `flake_frames_until` / `flake_log_extend` /
+    /// `flake_iter`, never through a bare frame count, which a loaded fold machine outruns; new frame-wait helpers (the
+    /// `audit_*` families included) call these rather than their own loop. A passing wait ends at its condition as fast as
+    /// before; only a failing one waits the whole bound and then fails on the test's own assert with its own message.
+    const FLAKE_WALL: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// AETHERTESTFLAKEHARDENING (SR1288): a frame budget at or above this is an async wait (this module's convention: 100-3000
+    /// frames for loads); a smaller budget encodes a timing claim and stays exact.
+    const FLAKE_ASYNC_MAX: usize = 100;
+
+    /// AETHERTESTFLAKEHARDENING (SR1288): the log is an incomplete prefix of `want` (the expected sequence is still arriving and
+    /// has not diverged); `"-"` is the run-N-frames sentinel and never waits.
+    fn flake_pending(log: &str, want: &str) -> bool {
+        log != want && want != "-" && want.starts_with(log)
+    }
+
+    /// AETHERTESTFLAKEHARDENING (SR1288): the shell's frames (`tick` + `render_frame`, 4 ms apart, `live_loop_frames`' cadence)
+    /// until `cond` holds or `FLAKE_WALL` passes; answers whether it held.
+    fn flake_frames_until(e: &mut crate::AetherEngine, mut cond: impl FnMut(&mut crate::AetherEngine) -> bool) -> bool {
+        let t0 = std::time::Instant::now();
+        loop {
+            e.tick();
+            e.render_frame();
+            if cond(e) {
+                return true;
+            }
+            if t0.elapsed() >= FLAKE_WALL {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+
+    /// AETHERTESTFLAKEHARDENING (SR1288): after a log wait's `max` frames: an async budget whose log is still pending toward
+    /// `want` keeps framing (`each` after every frame) until it reads `want`, diverges, or `FLAKE_WALL` passes.
+    fn flake_log_extend(e: &mut crate::AetherEngine, want: &str, max: usize, mut each: impl FnMut(&crate::AetherEngine)) {
+        if max >= FLAKE_ASYNC_MAX && flake_pending(&live_loop_log(e), want) {
+            flake_frames_until(e, |e| {
+                each(&*e);
+                !flake_pending(&live_loop_log(e), want)
+            });
+        }
+    }
+
+    /// AETHERTESTFLAKEHARDENING (SR1288): frame indices for a hand-written wait loop that breaks on success: at least `max`, then
+    /// on until `FLAKE_WALL` of wall clock since the first.
+    fn flake_iter(max: usize) -> impl Iterator<Item = usize> {
+        let t0 = std::time::Instant::now();
+        (0..).take_while(move |&i| i < max || t0.elapsed() < FLAKE_WALL)
     }
 }
 
