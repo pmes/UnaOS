@@ -28770,6 +28770,1323 @@ hello!</pre>
         let w = js_num(&mut e, "document.getElementById('s').offsetWidth");
         assert!((30.0..40.0).contains(&w), "today: the first fragment ({w}; browser: about 75.6)");
     }
+
+    // ---- AETHERAUDITPLATFORMAPIS (LEDGER SR1276): the platform-API audit (named tail block) ----
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): one RFC 6455 echo loop for `audit_api_server`'s `/ws`: each (unfragmented)
+    /// client frame is unmasked and sent back unmasked; a ping answers a pong; a close frame is echoed and ends it.
+    fn audit_api_ws_echo(rd: &mut impl std::io::Read, w: &mut std::net::TcpStream) {
+        use std::io::Write;
+        loop {
+            let mut h = [0u8; 2];
+            if rd.read_exact(&mut h).is_err() {
+                return;
+            }
+            let op = h[0] & 0x0f;
+            let mut len = (h[1] & 0x7f) as usize;
+            if len == 126 {
+                let mut b = [0u8; 2];
+                if rd.read_exact(&mut b).is_err() {
+                    return;
+                }
+                len = u16::from_be_bytes(b) as usize;
+            } else if len == 127 {
+                let mut b = [0u8; 8];
+                if rd.read_exact(&mut b).is_err() {
+                    return;
+                }
+                len = u64::from_be_bytes(b) as usize;
+            }
+            let mut mask = [0u8; 4];
+            if h[1] & 0x80 != 0 && rd.read_exact(&mut mask).is_err() {
+                return;
+            }
+            let mut p = vec![0u8; len];
+            if rd.read_exact(&mut p).is_err() {
+                return;
+            }
+            if h[1] & 0x80 != 0 {
+                for (i, b) in p.iter_mut().enumerate() {
+                    *b ^= mask[i % 4];
+                }
+            }
+            if op == 0xA {
+                continue;
+            }
+            let mut f = vec![0x80 | if op == 0x9 { 0xA } else { op }];
+            if p.len() < 126 {
+                f.push(p.len() as u8);
+            } else {
+                f.push(126);
+                f.extend_from_slice(&(p.len() as u16).to_be_bytes());
+            }
+            f.extend_from_slice(&p);
+            if w.write_all(&f).is_err() || op == 0x8 {
+                return;
+            }
+        }
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): `audit_js_server`'s shape (127.0.0.1:0, a detached accept thread, a detached
+    /// thread per connection, never joined; every socket reads with a 5 s timeout) for the routes that need the
+    /// request: `/echo` (JSON of method, content-type, x-test, cookie, body; `X-Reply: r1`), `/redir` (302 to /echo),
+    /// `/teapot` (418), `/setcookie` (an HttpOnly and a script-visible cookie), `/noacao` (no CORS header), `/stream`
+    /// (three writes), `/page.html`, `/sse` (one event), `/lib.js`, OPTIONS (a preflight allowing x-test, except
+    /// `/nopre`), `/ws` (an RFC 6455 echo), `/text`, `/slow` (3 s), `/data.json`; anything else 404.
+    fn audit_api_server() -> u16 {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                std::thread::spawn(move || {
+                    let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut hs: Vec<(String, String)> = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if !rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':') {
+                            hs.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+                        }
+                    }
+                    let hv = |k: &str| hs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                    let mut body = vec![0u8; hv("content-length").parse::<usize>().unwrap_or(0)];
+                    let _ = rd.read_exact(&mut body);
+                    let mut it = first.split_whitespace();
+                    let method = it.next().unwrap_or("GET").to_string();
+                    let path = it.next().unwrap_or("/").to_string();
+                    if method == "OPTIONS" {
+                        let allow = if path == "/nopre" { "" } else { "Access-Control-Allow-Headers: x-test, content-type\r\n" };
+                        let _ = c.write_all(format!("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT\r\n{allow}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+                        return;
+                    }
+                    if path == "/ws" {
+                        let key = gneiss_pal::api::http::ws::accept_key(&hv("sec-websocket-key"));
+                        let _ = c.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key}\r\n\r\n").as_bytes());
+                        audit_api_ws_echo(&mut rd, &mut c);
+                        return;
+                    }
+                    if path == "/stream" {
+                        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 9\r\nConnection: close\r\n\r\n");
+                        for part in [b"aaa", b"bbb", b"ccc"] {
+                            let _ = c.write_all(part);
+                            let _ = c.flush();
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                        }
+                        return;
+                    }
+                    if path == "/sse" {
+                        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\ndata: hi\n\n");
+                        let _ = c.flush();
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        return;
+                    }
+                    if path == "/slow" {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                    }
+                    let echo = serde_json::json!({ "m": method, "ct": hv("content-type"), "h": hv("x-test"), "cookie": hv("cookie"), "body": String::from_utf8_lossy(&body) }).to_string();
+                    let (status, ty, extra, body): (&str, &str, &str, String) = match path.as_str() {
+                        "/echo" | "/nopre" => ("200 OK", "application/json", "X-Reply: r1\r\n", echo),
+                        "/redir" => ("302 Found", "text/plain", "Location: /echo\r\n", String::new()),
+                        "/teapot" => ("418 I'm a teapot", "text/plain", "", "tea".into()),
+                        "/setcookie" => ("200 OK", "text/plain", "Set-Cookie: auditapi_ho=1; HttpOnly; Path=/\r\nSet-Cookie: auditapi_vis=2; Path=/\r\n", "set".into()),
+                        "/noacao" => ("200 OK", "text/plain", "", "secret".into()),
+                        "/page.html" => ("200 OK", "text/html", "", "<!doctype html><p id=\"x\">doc</p>".into()),
+                        "/lib.js" => ("200 OK", "text/javascript", "", "self.libv = 5;".into()),
+                        "/data.json" => ("200 OK", "application/json", "", "{\"n\":7}".into()),
+                        "/text" | "/slow" => ("200 OK", "text/plain", "", "hello".into()),
+                        _ => ("404 Not Found", "text/plain", "", String::new()),
+                    };
+                    let acao = if path == "/noacao" { "" } else { "Access-Control-Allow-Origin: *\r\n" };
+                    let _ = c.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {ty}\r\n{acao}{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): `audit_js_net`'s shape on `audit_api_server`: `PORT2` in `setup` is a second
+    /// `audit_api_server` (another origin), `PORT` the page's, `DEAD` a refused port.
+    fn audit_api_net(body: &str, setup: &str) -> crate::AetherEngine {
+        let port = audit_api_server();
+        let mut e = fontface_net_engine(port, body);
+        let mut src = setup.to_string();
+        if src.contains("PORT2") {
+            src = src.replace("PORT2", &audit_api_server().to_string());
+        }
+        let src = src.replace("PORT", &port.to_string()).replace("DEAD", &audit_js_dead_port().to_string());
+        js_page_eval(&mut e, &format!("try {{ {src} }} catch (x) {{ L('throw:' + x) }}; ''"));
+        e
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): a generous wait for async work: up to 400 live-loop frames 10 ms apart
+    /// (at least 4 s of wall clock) until the log reads `want`; answers the log.
+    fn audit_api_frames(e: &mut crate::AetherEngine, want: &str) -> String {
+        for _ in 0..400 {
+            if live_loop_frames(e, want, 1) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        live_loop_log(e)
+    }
+
+    // -- fetch --
+
+    /// fetch `text()`. Chromium: `txt:hello`.
+    #[test]
+    fn audit_api_fetch_text() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text(); }).then(function (t) { L('txt:' + t); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "txt:hello"), "txt:hello");
+    }
+
+    /// fetch `blob()`: size and the content type. Chromium: `blob:5:text/plain`.
+    #[test]
+    fn audit_api_fetch_blob() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.blob(); }).then(function (b) { L('blob:' + b.size + ':' + b.type); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "blob:5:text/plain"), "blob:5:text/plain");
+    }
+
+    /// fetch `arrayBuffer()`. Chromium: `ab:5:true`.
+    #[test]
+    fn audit_api_fetch_array_buffer() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.arrayBuffer(); }).then(function (b) { L('ab:' + b.byteLength + ':' + (b instanceof ArrayBuffer)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "ab:5:true"), "ab:5:true");
+    }
+
+    /// a 418 resolves with its status, statusText and `ok` false. Chromium: `418:I'm a teapot:false`.
+    #[test]
+    fn audit_api_fetch_status_text() {
+        let mut e = audit_api_net("", "fetch('/teapot').then(function (r) { L(r.status + ':' + r.statusText + ':' + r.ok); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "418:I'm a teapot:false"), "418:I'm a teapot:false");
+    }
+
+    /// `headers.get` is case-insensitive. Chromium: `h:r1:application/json`.
+    #[test]
+    fn audit_api_fetch_headers_get() {
+        let mut e = audit_api_net("", "fetch('/echo').then(function (r) { L('h:' + r.headers.get('X-REPLY') + ':' + r.headers.get('content-type')); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "h:r1:application/json"), "h:r1:application/json");
+    }
+
+    /// iterating response headers yields lower-case names in sorted order. Chromium: `it:true:true:true`.
+    #[test]
+    fn audit_api_fetch_headers_iteration() {
+        let mut e = audit_api_net("", "fetch('/echo').then(function (r) { var k = Array.from(r.headers.keys()); L('it:' + (k.join() === k.slice().sort().join()) + ':' + (k.indexOf('x-reply') >= 0) + ':' + k.every(function (x) { return x === x.toLowerCase(); })); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "it:true:true:true"), "it:true:true:true");
+    }
+
+    /// POST of a JSON body with an explicit content-type reaches the server as sent. Chromium: `post:POST:application/json:{"a":1}`.
+    #[test]
+    fn audit_api_fetch_post_json() {
+        let mut e = audit_api_net("", "fetch('/echo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ a: 1 }) }).then(function (r) { return r.json(); }).then(function (j) { L('post:' + j.m + ':' + j.ct + ':' + j.body); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "post:POST:application/json:{\"a\":1}"), "post:POST:application/json:{\"a\":1}");
+    }
+
+    /// a FormData body sets `multipart/form-data; boundary=` and carries the field. Chromium: `fd:true:true`.
+    #[test]
+    fn audit_api_fetch_form_data_body() {
+        let mut e = audit_api_net("", "var fd = new FormData(); fd.append('a', '1'); fetch('/echo', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) { L('fd:' + (j.ct.indexOf('multipart/form-data; boundary=') == 0) + ':' + (j.body.indexOf('name=\"a\"') >= 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "fd:true:true"), "fd:true:true");
+    }
+
+    /// a URLSearchParams body sets the urlencoded content type. Chromium:
+    /// `usp:application/x-www-form-urlencoded;charset=UTF-8:a=1&b=x+y`.
+    #[test]
+    fn audit_api_fetch_url_search_params_body() {
+        let mut e = audit_api_net("", "fetch('/echo', { method: 'POST', body: new URLSearchParams({ a: '1', b: 'x y' }) }).then(function (r) { return r.json(); }).then(function (j) { L('usp:' + j.ct + ':' + j.body); }, function (x) { L('rej:' + x); })");
+        let want = "usp:application/x-www-form-urlencoded;charset=UTF-8:a=1&b=x+y";
+        assert_eq!(audit_api_frames(&mut e, want), want);
+    }
+
+    /// `redirect: 'follow'` (the default): `redirected` true, `url` the final one. Chromium: `rd:true:true:200`.
+    #[test]
+    fn audit_api_fetch_redirect_follow() {
+        let mut e = audit_api_net("", "fetch('/redir', { redirect: 'follow' }).then(function (r) { L('rd:' + r.redirected + ':' + /\\/echo$/.test(r.url) + ':' + r.status); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "rd:true:true:200"), "rd:true:true:200");
+    }
+
+    /// a refused connection rejects with a TypeError. Chromium: `nf:TypeError:true`.
+    #[test]
+    fn audit_api_fetch_network_failure_type_error() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:DEAD/').then(function () { L('nf:resolved'); }, function (x) { L('nf:' + x.name + ':' + (x instanceof TypeError)); })");
+        assert_eq!(audit_api_frames(&mut e, "nf:TypeError:true"), "nf:TypeError:true");
+    }
+
+    /// the network-failure TypeError's message is Chromium's `Failed to fetch` (apps match on it). Chromium: `msg:Failed to fetch`.
+    #[test]
+    fn audit_api_fetch_network_failure_message() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:DEAD/').then(function () { L('msg:resolved'); }, function (x) { L('msg:' + x.message); })");
+        assert_eq!(audit_api_frames(&mut e, "msg:Failed to fetch"), "msg:Failed to fetch");
+    }
+
+    /// after `abort()`, `signal.aborted` and an AbortError DOMException `reason`, synchronously. Chromium: `true:AbortError:true`.
+    #[test]
+    fn audit_api_fetch_abort_signal_state() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new AbortController(); c.abort(); return c.signal.aborted + ':' + c.signal.reason.name + ':' + (c.signal.reason instanceof DOMException); })()"), "true:AbortError:true");
+    }
+
+    /// a fetch under `AbortSignal.timeout(50)` rejects with TimeoutError. Chromium: `to:TimeoutError`.
+    #[test]
+    fn audit_api_fetch_abort_signal_timeout() {
+        let mut e = audit_api_net("", "fetch('/slow', { signal: AbortSignal.timeout(50) }).then(function () { L('to:resolved'); }, function (x) { L('to:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "to:TimeoutError"), "to:TimeoutError");
+    }
+
+    /// `credentials` / `mode` / `cache` / `referrerPolicy` init members are accepted. Chromium: `opt:true`.
+    #[test]
+    fn audit_api_fetch_init_options_accepted() {
+        let mut e = audit_api_net("", "fetch('/text', { credentials: 'include', mode: 'cors', cache: 'no-store', referrerPolicy: 'no-referrer' }).then(function (r) { L('opt:' + r.ok); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "opt:true"), "opt:true");
+    }
+
+    /// `new Request` resolves its url against the page and keeps method and headers. Chromium: `POST:true:v`.
+    #[test]
+    fn audit_api_request_constructor() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/x?y=1', { method: 'POST', headers: { 'X-Test': 'v' }, body: 'b' }); return q.method + ':' + (q.url === location.origin + '/x?y=1') + ':' + q.headers.get('x-test'); })()"), "POST:true:v");
+    }
+
+    /// `Request.clone()` keeps url and method. Chromium: `true:PUT`.
+    #[test]
+    fn audit_api_request_clone() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/c', { method: 'PUT' }); var k = q.clone(); return (k.url === q.url) + ':' + k.method; })()"), "true:PUT");
+    }
+
+    /// `new Response(body, init)`: status, ok, headers, json(). Chromium: `resp:201:true:v:1`.
+    #[test]
+    fn audit_api_response_constructor() {
+        let mut e = audit_js_page("", "", "var r = new Response('{\"a\":1}', { status: 201, headers: { 'X-K': 'v' } }); r.json().then(function (j) { L('resp:' + r.status + ':' + r.ok + ':' + r.headers.get('x-k') + ':' + j.a); })");
+        assert_eq!(live_loop_frames(&mut e, "resp:201:true:v:1", 100), "resp:201:true:v:1");
+    }
+
+    /// the static `Response.json()` sets application/json. Chromium: `rj:application/json:2`.
+    #[test]
+    fn audit_api_response_json_static() {
+        let mut e = audit_js_page("", "", "var r = Response.json({ a: 2 }); r.json().then(function (j) { L('rj:' + r.headers.get('content-type') + ':' + j.a); })");
+        assert_eq!(live_loop_frames(&mut e, "rj:application/json:2", 100), "rj:application/json:2");
+    }
+
+    /// Headers append combines with `, `; set / delete / has. Chromium: `1, 2|false|3`.
+    #[test]
+    fn audit_api_headers_constructor_ops() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var h = new Headers({ a: '1' }); h.append('A', '2'); var g = h.get('a'); h.set('b', '3'); h.delete('a'); return g + '|' + h.has('a') + '|' + h.get('b'); })()"), "1, 2|false|3");
+    }
+
+    /// `response.clone()`: both bodies readable. Chromium: `cl:hello:hello`.
+    #[test]
+    fn audit_api_fetch_response_clone() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { var k = r.clone(); return Promise.all([r.text(), k.text()]); }).then(function (t) { L('cl:' + t[0] + ':' + t[1]); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "cl:hello:hello"), "cl:hello:hello");
+    }
+
+    /// reading a body twice: `bodyUsed` true, the second read rejects TypeError. Chromium: `used:true,second:TypeError`.
+    #[test]
+    fn audit_api_fetch_body_used_twice() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text().then(function () { L('used:' + r.bodyUsed); return r.text(); }); }).then(function () { L('second:ok'); }, function (x) { L('second:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "used:true,second:TypeError"), "used:true,second:TypeError");
+    }
+
+    /// `response.body` is a ReadableStream read to `done` with getReader(), chunk by chunk. Chromium: `rd:true:aaabbbccc`.
+    #[test]
+    fn audit_api_fetch_body_reader_chunks() {
+        let mut e = audit_api_net("", "fetch('/stream').then(function (r) { var rd = r.body.getReader(), s = '', isStream = r.body instanceof ReadableStream; function pump() { return rd.read().then(function (c) { if (c.done) { L('rd:' + isStream + ':' + s); return; } s += new TextDecoder().decode(c.value); return pump(); }); } return pump(); }).then(null, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "rd:true:aaabbbccc"), "rd:true:aaabbbccc");
+    }
+
+    /// a ReadableStream request body with `duplex: 'half'` constructs and exposes `request.body`. Chromium: `up:true`.
+    #[test]
+    fn audit_api_request_stream_body_duplex() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/echo', { method: 'POST', body: new ReadableStream(), duplex: 'half' }); return 'up:' + (q.body instanceof ReadableStream); })()"), "up:true");
+    }
+
+    /// KNOWN DEFECT: a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"]
+    /// does not exist, throw a TypeError"). Chromium: `throw:TypeError`. Today: `constructed`. Cause: the Request
+    /// constructor (handlers/aether/src/api/fetch.rs PRELUDE, the init reads at :1209-1242) never reads `duplex`, and
+    /// fetch() refuses every stream body (`streaming request bodies are not supported`, fetch.rs:1461). Owed
+    /// AETHER-FETCH-UPLOAD-STREAM.
+    #[test]
+    fn audit_api_request_stream_body_needs_duplex_known_defect() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "constructed");
+    }
+
+    // -- XMLHttpRequest --
+
+    /// readyState through `onreadystatechange`: 1 at open, then 2, 3, 4. Chromium: `rs:1234`.
+    #[test]
+    fn audit_api_xhr_ready_state_sequence() {
+        let mut e = audit_api_net("", "var rs = [], x = new XMLHttpRequest(); x.onreadystatechange = function () { rs.push(x.readyState); }; x.onloadend = function () { L('rs:' + rs.join('')); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "rs:1234"), "rs:1234");
+    }
+
+    /// the progress event order of a small GET: loadstart first, at least one progress, then load, loadend. Chromium:
+    /// `ev:loadstart,progress,load,loadend` (the NUMBER of progress events is left open: XHR §3.6.9 fires one per chunk
+    /// at most every 50 ms plus one at end-of-body, Aether fires two for this one-chunk body, Chromium's throttle is
+    /// believed to fire one; unsure, so repeats are collapsed).
+    #[test]
+    fn audit_api_xhr_event_order() {
+        let mut e = audit_api_net("", "var ev = [], x = new XMLHttpRequest(); ['loadstart', 'progress', 'load', 'loadend'].forEach(function (t) { x.addEventListener(t, function () { if (ev[ev.length - 1] !== t) { ev.push(t); } if (t == 'loadend') { L('ev:' + ev.join(',')); } }); }); x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "ev:loadstart,progress,load,loadend"), "ev:loadstart,progress,load,loadend");
+    }
+
+    /// the default responseType is '' and responseText the body. Chromium: `rt::hello`.
+    #[test]
+    fn audit_api_xhr_response_text() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.onload = function () { L('rt:' + x.responseType + ':' + x.responseText); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "rt::hello"), "rt::hello");
+    }
+
+    /// responseType arraybuffer. Chromium: `xab:true:5`.
+    #[test]
+    fn audit_api_xhr_array_buffer() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.responseType = 'arraybuffer'; x.onload = function () { L('xab:' + (x.response instanceof ArrayBuffer) + ':' + x.response.byteLength); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xab:true:5"), "xab:true:5");
+    }
+
+    /// responseType blob. Chromium: `xb:true:5:text/plain`.
+    #[test]
+    fn audit_api_xhr_blob() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/text'); x.responseType = 'blob'; x.onload = function () { L('xb:' + (x.response instanceof Blob) + ':' + x.response.size + ':' + x.response.type); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xb:true:5:text/plain"), "xb:true:5:text/plain");
+    }
+
+    /// responseType document parses an HTML response. Chromium: `xd:true:doc`.
+    #[test]
+    fn audit_api_xhr_document() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/page.html'); x.responseType = 'document'; x.onload = function () { L('xd:' + (x.response instanceof Document) + ':' + x.response.getElementById('x').textContent); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xd:true:doc"), "xd:true:doc");
+    }
+
+    /// setRequestHeader reaches the server. Chromium: `srh:v`.
+    #[test]
+    fn audit_api_xhr_set_request_header() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/echo'); x.setRequestHeader('X-Test', 'v'); x.onload = function () { L('srh:' + JSON.parse(x.responseText).h); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "srh:v"), "srh:v");
+    }
+
+    /// getResponseHeader is case-insensitive; getAllResponseHeaders has lower-case `name: value\r\n` lines. Chromium: `gr:r1:true`.
+    #[test]
+    fn audit_api_xhr_get_response_header() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/echo'); x.onload = function () { L('gr:' + x.getResponseHeader('X-Reply') + ':' + (x.getAllResponseHeaders().indexOf('x-reply: r1\\r\\n') >= 0)); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "gr:r1:true"), "gr:r1:true");
+    }
+
+    /// abort() of a sent request: `abort` sees readyState 4 and status 0, then readyState is 0. Chromium: `abort:4:0,after:0`.
+    #[test]
+    fn audit_api_xhr_abort() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/slow'); x.onabort = function () { L('abort:' + x.readyState + ':' + x.status); }; x.onload = function () { L('load'); }; x.send(); x.abort(); L('after:' + x.readyState)");
+        assert_eq!(audit_api_frames(&mut e, "abort:4:0,after:0"), "abort:4:0,after:0");
+    }
+
+    /// `timeout` fires `ontimeout`, readyState 4. Chromium: `to:4`.
+    #[test]
+    fn audit_api_xhr_timeout() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/slow'); x.timeout = 50; x.ontimeout = function () { L('to:' + x.readyState); }; x.onload = function () { L('load'); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "to:4"), "to:4");
+    }
+
+    /// `xhr.upload` is an XMLHttpRequestUpload EventTarget. Chromium: `true:function`.
+    #[test]
+    fn audit_api_xhr_upload_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var x = new XMLHttpRequest(); return (x.upload instanceof XMLHttpRequestUpload) + ':' + typeof x.upload.addEventListener; })()"), "true:function");
+    }
+
+    /// a FormData POST sends multipart. Chromium: `xfd:POST:true`.
+    #[test]
+    fn audit_api_xhr_form_data_post() {
+        let mut e = audit_api_net("", "var fd = new FormData(); fd.append('k', 'v'); var x = new XMLHttpRequest(); x.open('POST', '/echo'); x.onload = function () { var j = JSON.parse(x.responseText); L('xfd:' + j.m + ':' + (j.ct.indexOf('multipart/form-data; boundary=') == 0)); }; x.send(fd)");
+        assert_eq!(audit_api_frames(&mut e, "xfd:POST:true"), "xfd:POST:true");
+    }
+
+    // -- CORS (another loopback port is another origin) --
+
+    /// KNOWN DEFECT: a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no
+    /// preflight). Chromium: `cors:cors:true`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
+    /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
+    /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
+    /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
+    /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
+    #[test]
+    fn audit_api_cors_simple_get_allowed_known_defect() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/text').then(function (r) { L('cors:' + r.type + ':' + r.ok); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+    }
+
+    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Today the refusal comes
+    /// at the preflight AETHER-CORS-PSEUDO-HEADER-PREFLIGHT forces, not at the response check; the page sees the same.)
+    #[test]
+    fn audit_api_cors_missing_header_rejects() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao').then(function (r) { L('nocors:resolved'); }, function (x) { L('nocors:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nocors:TypeError"), "nocors:TypeError");
+    }
+
+    /// KNOWN DEFECT: a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`).
+    /// Chromium: `pf:v`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
+    /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
+    /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
+    /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
+    /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
+    #[test]
+    fn audit_api_cors_preflight_allowed_known_defect() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/echo', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.json(); }).then(function (j) { L('pf:' + j.h); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+    }
+
+    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Today it would reject
+    /// for `:cache-mode` alone: AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.)
+    #[test]
+    fn audit_api_cors_preflight_refused() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('pfno:resolved'); }, function (x) { L('pfno:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "pfno:TypeError"), "pfno:TypeError");
+    }
+
+    /// `mode: 'no-cors'` resolves opaque with status 0. Chromium: `nc:opaque:0`.
+    #[test]
+    fn audit_api_cors_no_cors_opaque() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao', { mode: 'no-cors' }).then(function (r) { L('nc:' + r.type + ':' + r.status); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nc:opaque:0"), "nc:opaque:0");
+    }
+
+    // -- WebSocket, EventSource, beacon --
+
+    /// a loopback WebSocket opens (readyState 1, empty protocol) and echoes text. Chromium: `open:1:,msg:hi`.
+    #[test]
+    fn audit_api_websocket_open_echo_text() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.onopen = function () { L('open:' + ws.readyState + ':' + ws.protocol); ws.send('hi'); }; ws.onmessage = function (e) { L('msg:' + e.data); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "open:1:,msg:hi"), "open:1:,msg:hi");
+    }
+
+    /// binaryType arraybuffer echoes a binary frame as an ArrayBuffer. Chromium: `bin:true:3:2`.
+    #[test]
+    fn audit_api_websocket_binary_array_buffer() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = function () { ws.send(new Uint8Array([1, 2, 3])); }; ws.onmessage = function (e) { L('bin:' + (e.data instanceof ArrayBuffer) + ':' + e.data.byteLength + ':' + new Uint8Array(e.data)[1]); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "bin:true:3:2"), "bin:true:3:2");
+    }
+
+    /// the default binaryType is blob and a binary frame arrives as a Blob. Chromium: `bt:blob:true:3`.
+    #[test]
+    fn audit_api_websocket_binary_blob_default() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); var bt = ws.binaryType; ws.onopen = function () { ws.send(new Uint8Array([1, 2, 3]).buffer); }; ws.onmessage = function (e) { L('bt:' + bt + ':' + (e.data instanceof Blob) + ':' + e.data.size); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "bt:blob:true:3"), "bt:blob:true:3");
+    }
+
+    /// close(4000, 'bye'): the echoed close gives code, reason, wasClean. Chromium: `close:4000:bye:true`.
+    #[test]
+    fn audit_api_websocket_close_code() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.onopen = function () { ws.close(4000, 'bye'); }; ws.onclose = function (e) { L('close:' + e.code + ':' + e.reason + ':' + e.wasClean); }");
+        assert_eq!(audit_api_frames(&mut e, "close:4000:bye:true"), "close:4000:bye:true");
+    }
+
+    /// an EventSource delivers a `data:` event as `message`. Chromium: `sse:hi:1`.
+    #[test]
+    fn audit_api_event_source_message() {
+        let mut e = audit_api_net("", "var es = new EventSource('/sse'); es.onmessage = function (e) { L('sse:' + e.data + ':' + es.readyState); es.close(); }");
+        assert_eq!(audit_api_frames(&mut e, "sse:hi:1"), "sse:hi:1");
+    }
+
+    /// navigator.sendBeacon to a loopback url returns true. Chromium: `true`.
+    #[test]
+    fn audit_api_send_beacon_true() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "navigator.sendBeacon('/echo', 'x')"), "true");
+    }
+
+    // -- Web Storage (the storage fixture held) --
+
+    /// length, key(i), key out of range null, clear. Chromium: `2:a,b:null|0`.
+    #[test]
+    fn audit_api_local_storage_length_key_clear() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_clear");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.clear(); localStorage.setItem('a', '1'); localStorage.setItem('b', '2'); var s = localStorage.length + ':' + [localStorage.key(0), localStorage.key(1)].sort().join() + ':' + localStorage.key(5); localStorage.clear(); return s + '|' + localStorage.length; })()"), "2:a,b:null|0");
+    }
+
+    /// values are coerced to strings; a property write stores an item. Chromium: `string:1|[object Object]|q`.
+    #[test]
+    fn audit_api_local_storage_string_coercion() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_coerce");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.setItem('n', 1); localStorage.setItem('o', {}); localStorage.p = 'q'; return typeof localStorage.getItem('n') + ':' + localStorage.getItem('n') + '|' + localStorage.getItem('o') + '|' + localStorage.getItem('p'); })()"), "string:1|[object Object]|q");
+    }
+
+    /// a 1 MiB value stays under the quota. Chromium: `1048576`.
+    #[test]
+    fn audit_api_local_storage_one_megabyte() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_big");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.setItem('big', 'x'.repeat(1 << 20)); return localStorage.getItem('big').length; })()"), "1048576");
+    }
+
+    /// sessionStorage length and clear. Chromium: `2:0`.
+    #[test]
+    fn audit_api_session_storage_length_clear() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ss");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { sessionStorage.clear(); sessionStorage.setItem('a', '1'); sessionStorage.setItem('b', '2'); var n = sessionStorage.length; sessionStorage.clear(); return n + ':' + sessionStorage.length; })()"), "2:0");
+    }
+
+    // -- cookies (the jar is shared by host: every name is this test's own) --
+
+    /// `max-age=0` deletes a cookie. Chromium: `true:false`.
+    #[test]
+    fn audit_api_cookie_max_age_delete() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_ma=1; path=/'; var a = document.cookie.indexOf('auditapi_ma=1') >= 0; document.cookie = 'auditapi_ma=; max-age=0; path=/'; return a + ':' + (document.cookie.indexOf('auditapi_ma') >= 0); })()"), "true:false");
+    }
+
+    /// a past `expires` deletes a cookie. Chromium: `true:false`.
+    #[test]
+    fn audit_api_cookie_expires_delete() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_ex=1; path=/'; var a = document.cookie.indexOf('auditapi_ex=1') >= 0; document.cookie = 'auditapi_ex=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; return a + ':' + (document.cookie.indexOf('auditapi_ex') >= 0); })()"), "true:false");
+    }
+
+    /// `SameSite=Lax` and `SameSite=None; Secure` (on https) are accepted. Chromium: `true:true`.
+    #[test]
+    fn audit_api_cookie_same_site_accepted() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_lax=1; SameSite=Lax; path=/'; document.cookie = 'auditapi_none=1; SameSite=None; Secure; path=/'; return (document.cookie.indexOf('auditapi_lax=1') >= 0) + ':' + (document.cookie.indexOf('auditapi_none=1') >= 0); })()"), "true:true");
+    }
+
+    /// `document.cookie` joins cookies with `; `. Chromium: `true`.
+    #[test]
+    fn audit_api_cookie_join_separator() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_j1=1; path=/'; document.cookie = 'auditapi_j2=2; path=/'; var p = document.cookie.split('; '); return p.indexOf('auditapi_j1=1') >= 0 && p.indexOf('auditapi_j2=2') >= 0; })()"), "true");
+    }
+
+    /// a loopback `Set-Cookie: ...; HttpOnly` is hidden from script and sent back; its sibling is visible. Chromium:
+    /// `dc:true:false,sent:true`.
+    #[test]
+    fn audit_api_cookie_http_only() {
+        let mut e = audit_api_net("", "fetch('/setcookie').then(function () { L('dc:' + /auditapi_vis=2/.test(document.cookie) + ':' + /auditapi_ho/.test(document.cookie)); return fetch('/echo').then(function (r) { return r.json(); }); }).then(function (j) { L('sent:' + /auditapi_ho=1/.test(j.cookie)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "dc:true:false,sent:true"), "dc:true:false,sent:true");
+    }
+
+    // -- IndexedDB (the storage fixture held) --
+
+    /// open with an upgrade: oldVersion 0, newVersion 1, the store created. Chromium: `up:0:1,ok:true`.
+    #[test]
+    fn audit_api_idb_open_upgrade() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_up");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function (e) { L('up:' + e.oldVersion + ':' + e.newVersion); q.result.createObjectStore('s'); }; q.onsuccess = function () { L('ok:' + q.result.objectStoreNames.contains('s')); }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "up:0:1,ok:true"), "up:0:1,ok:true");
+    }
+
+    /// put then get in transactions. Chromium: `get:5`.
+    #[test]
+    fn audit_api_idb_put_get() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_put");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { q.result.createObjectStore('s'); }; q.onsuccess = function () { var db = q.result, tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put({ v: 5 }, 'k'); tx.oncomplete = function () { var g = db.transaction('s').objectStore('s').get('k'); g.onsuccess = function () { L('get:' + g.result.v); }; }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "get:5"), "get:5");
+    }
+
+    /// a cursor walks keys in order. Chromium: `cur:a,b,c`.
+    #[test]
+    fn audit_api_idb_cursor() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_cur");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { var s = q.result.createObjectStore('s'); s.put(2, 'b'); s.put(1, 'a'); s.put(3, 'c'); }; q.onsuccess = function () { var ks = [], c = q.result.transaction('s').objectStore('s').openCursor(); c.onsuccess = function () { var k = c.result; if (k) { ks.push(k.key); k.continue(); } else { L('cur:' + ks.join()); } }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "cur:a,b,c"), "cur:a,b,c");
+    }
+
+    /// an index looks a record up by its indexed field. Chromium: `idx:1`.
+    #[test]
+    fn audit_api_idb_index() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_idx");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { var s = q.result.createObjectStore('s', { keyPath: 'id' }); s.createIndex('by', 'n'); s.put({ id: 1, n: 'x' }); s.put({ id: 2, n: 'y' }); }; q.onsuccess = function () { var g = q.result.transaction('s').objectStore('s').index('by').get('x'); g.onsuccess = function () { L('idx:' + g.result.id); }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "idx:1"), "idx:1");
+    }
+
+    /// deleteDatabase, then a fresh open upgrades from 0 again. Chromium: `del,re:0`.
+    #[test]
+    fn audit_api_idb_delete_database() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_del");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { q.result.createObjectStore('s'); }; q.onsuccess = function () { q.result.close(); var d = indexedDB.deleteDatabase('auditapi_db'); d.onsuccess = function () { L('del'); var r = indexedDB.open('auditapi_db', 1); r.onupgradeneeded = function (e) { L('re:' + e.oldVersion); }; }; d.onerror = function () { L('delerr'); }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "del,re:0"), "del,re:0");
+    }
+
+    // -- Cache API, service worker, storage estimate (the storage fixture held) --
+
+    /// `caches` put / match round trip on a loopback (secure) origin. Chromium: `cache:true:x`.
+    #[test]
+    fn audit_api_cache_put_match() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_cache");
+        let mut e = audit_api_net("", "var has = 'caches' in window; caches.open('auditapi_c').then(function (c) { return c.put('/k', new Response('x')).then(function () { return c.match('/k'); }); }).then(function (r) { return r.text(); }).then(function (t) { L('cache:' + has + ':' + t); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "cache:true:x"), "cache:true:x");
+    }
+
+    /// an uncontrolled page's `navigator.serviceWorker.controller` is null. Chromium: `null`.
+    #[test]
+    fn audit_api_service_worker_controller_null() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_sw");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "navigator.serviceWorker.controller"), "null");
+    }
+
+    /// `navigator.storage.estimate()` resolves numeric usage and a positive quota. Chromium: `est:number:true`.
+    #[test]
+    fn audit_api_storage_estimate() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_est");
+        let mut e = audit_api_net("", "navigator.storage.estimate().then(function (s) { L('est:' + typeof s.usage + ':' + (s.quota > 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "est:number:true"), "est:number:true");
+    }
+
+    // -- navigation, history, URL --
+
+    /// pushState with a path changes pathname / search / href. Chromium: `/a/b|?x=1|https://example.com/a/b?x=1`.
+    #[test]
+    fn audit_api_history_push_state_path() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(history.pushState(null, '', '/a/b?x=1'), location.pathname + '|' + location.search + '|' + location.href)"), "/a/b|?x=1|https://example.com/a/b?x=1");
+    }
+
+    /// pushState to another origin throws SecurityError. Chromium: `throw:SecurityError`.
+    #[test]
+    fn audit_api_history_push_state_cross_origin() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { history.pushState(null, '', 'https://other.test/'); return 'pushed'; } catch (x) { return 'throw:' + x.name; } })()"), "throw:SecurityError");
+    }
+
+    /// back() then forward() fire popstate with each entry's state. Chromium: `pop:1,pop:2`.
+    #[test]
+    fn audit_api_history_back_forward() {
+        let mut e = audit_js_page("", "", "var n = 0; addEventListener('popstate', function (e) { L('pop:' + (e.state && e.state.a)); if (n++ == 0) { history.forward(); } }); history.pushState({ a: 1 }, '', '#1'); history.pushState({ a: 2 }, '', '#2'); history.back()");
+        assert_eq!(live_loop_frames(&mut e, "pop:1,pop:2", 200), "pop:1,pop:2");
+    }
+
+    /// hashchange carries `oldURL`. Chromium: `old:https://example.com/`.
+    #[test]
+    fn audit_api_hashchange_old_url() {
+        let mut e = audit_js_page("", "", "addEventListener('hashchange', function (e) { L('old:' + e.oldURL); }); location.hash = 'q'");
+        assert_eq!(live_loop_frames(&mut e, "old:https://example.com/", 200), "old:https://example.com/");
+    }
+
+    /// `location.assign` stages a navigation the shell carries out. Chromium: navigates to `https://example.com/next`.
+    #[test]
+    fn audit_api_location_assign_staged() {
+        let mut e = audit_js_page("", "", "location.assign('https://example.com/next')");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/next"));
+    }
+
+    /// `location.replace` stages a navigation. Chromium: navigates to `https://example.com/r`.
+    #[test]
+    fn audit_api_location_replace_staged() {
+        let mut e = audit_js_page("", "", "location.replace('https://example.com/r')");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/r"));
+    }
+
+    /// `location.reload` stages a navigation to the page itself. Chromium: reloads `https://example.com/`.
+    #[test]
+    fn audit_api_location_reload_staged() {
+        let mut e = audit_js_page("", "", "location.reload()");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/"));
+    }
+
+    /// location's parts. Chromium: `https://example.com|example.com|https:|/p|?q=1|#h`.
+    #[test]
+    fn audit_api_location_parts() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(history.pushState(null, '', '/p?q=1#h'), [location.origin, location.host, location.protocol, location.pathname, location.search, location.hash].join('|'))"), "https://example.com|example.com|https:|/p|?q=1|#h");
+    }
+
+    /// URL `../` and protocol-relative resolution. Chromium: `https://a.test/x/c|https://b.test/p`.
+    #[test]
+    fn audit_api_url_relative_resolution() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new URL('../c', 'https://a.test/x/y/z').href + '|' + new URL('//b.test/p', 'https://a.test/').href"), "https://a.test/x/c|https://b.test/p");
+    }
+
+    /// mutating `url.searchParams` updates `href`. Chromium: `https://a.test/p?y=2+3`.
+    #[test]
+    fn audit_api_url_search_params_updates_href() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var u = new URL('https://a.test/p?x=1'); u.searchParams.set('y', '2 3'); u.searchParams.delete('x'); return u.href; })()"), "https://a.test/p?y=2+3");
+    }
+
+    /// URLSearchParams sort (stable), entries iteration and `size`. Chromium: `a=1&a=0&b=2|3`.
+    #[test]
+    fn audit_api_url_search_params_sort_iterate() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new URLSearchParams('b=2&a=1&a=0'); q.sort(); return Array.from(q.entries()).map(function (p) { return p.join('='); }).join('&') + '|' + q.size; })()"), "a=1&a=0&b=2|3");
+    }
+
+    /// special characters encode as the URL Standard says. Chromium: `k=a%26b%3Dc%2Bd+%C3%A9|/a%20b`.
+    #[test]
+    fn audit_api_url_special_characters() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new URLSearchParams({ k: 'a&b=c+d ' + String.fromCharCode(233) }).toString() + '|' + new URL('https://a.test/a b').pathname"), "k=a%26b%3Dc%2Bd+%C3%A9|/a%20b");
+    }
+
+    /// `URL.canParse`. Chromium (120+): `false:true:true`.
+    #[test]
+    fn audit_api_url_can_parse() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "URL.canParse('x') + ':' + URL.canParse('https://a') + ':' + URL.canParse('x', 'https://a/')"), "false:true:true");
+    }
+
+    /// KNOWN DEFECT: `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll
+    /// themselves). Chromium: `auto:manual`. Today: `auto:auto`. Cause: `history_scroll_restoration`
+    /// (handlers/aether/src/js/window.rs:1020) answers a constant "auto" and the attribute is installed with no setter
+    /// (window.rs:1572), so the write is dropped. Owed AETHER-SCROLL-RESTORATION (already owed by SR1177, carried).
+    #[test]
+    fn audit_api_history_scroll_restoration_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:auto");
+    }
+
+    /// the Navigation API: `navigation.currentEntry.url`. Chromium (102+): `object:https://example.com/`.
+    #[test]
+    fn audit_api_navigation_api_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof navigation + ':' + (navigation.currentEntry && navigation.currentEntry.url)"), "object:https://example.com/");
+    }
+
+    // -- timers and scheduling --
+
+    /// ten nested setTimeout(0) take at least the HTML §8.6 clamp (4 ms from level 5). Chromium: `clamp:true`.
+    #[test]
+    fn audit_api_timer_nested_clamp() {
+        let mut e = audit_js_page("", "", "var t0 = performance.now(), n = 0; function f() { if (++n < 10) { setTimeout(f, 0); } else { L('clamp:' + (performance.now() - t0 >= 15)); } } setTimeout(f, 0)");
+        assert_eq!(live_loop_frames(&mut e, "clamp:true", 300), "clamp:true");
+    }
+
+    /// a 20 ms interval's third tick is at least ~60 ms in. Chromium: `iv:true`.
+    #[test]
+    fn audit_api_timer_interval_cadence() {
+        let mut e = audit_js_page("", "", "var t0 = performance.now(), n = 0, iv = setInterval(function () { if (++n == 3) { clearInterval(iv); L('iv:' + (performance.now() - t0 >= 55)); } }, 20)");
+        assert_eq!(live_loop_frames(&mut e, "iv:true", 300), "iv:true");
+    }
+
+    /// rAF timestamps increase and are not ahead of performance.now(). Chromium: `raf:true:true:number`.
+    #[test]
+    fn audit_api_raf_timestamp_increasing() {
+        let mut e = audit_js_page("", "", "requestAnimationFrame(function (t1) { requestAnimationFrame(function (t2) { L('raf:' + (t2 > t1) + ':' + (t1 <= performance.now()) + ':' + typeof t1); }); })");
+        assert_eq!(live_loop_frames(&mut e, "raf:true:true:number", 200), "raf:true:true:number");
+    }
+
+    /// requestIdleCallback with a timeout option runs; a cancelled one does not. Chromium: `idle:boolean`.
+    #[test]
+    fn audit_api_idle_callback_timeout_cancel() {
+        let mut e = audit_js_page("", "", "var id = requestIdleCallback(function () { L('cancelled'); }); cancelIdleCallback(id); requestIdleCallback(function (d) { L('idle:' + typeof d.didTimeout); }, { timeout: 50 })");
+        assert_eq!(live_loop_frames(&mut e, "idle:boolean", 200), "idle:boolean");
+    }
+
+    /// `scheduler.postTask` resolves with the callback's value. Chromium (94+): `pt:7`.
+    #[test]
+    fn audit_api_scheduler_post_task() {
+        let mut e = audit_js_page("", "", "scheduler.postTask(function () { return 7; }, { priority: 'user-visible' }).then(function (v) { L('pt:' + v); })");
+        assert_eq!(live_loop_frames(&mut e, "pt:7", 200), "pt:7");
+    }
+
+    /// `performance.timeOrigin` is an epoch-ms number. Chromium: `true`.
+    #[test]
+    fn audit_api_performance_time_origin() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof performance.timeOrigin === 'number' && performance.timeOrigin > 1e12"), "true");
+    }
+
+    /// one `navigation` timing entry of type navigate. Chromium: `1:navigate`.
+    #[test]
+    fn audit_api_performance_navigation_entry() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var n = performance.getEntriesByType('navigation'); return n.length + ':' + (n[0] && n[0].type); })()"), "1:navigate");
+    }
+
+    /// a finished fetch leaves a `resource` entry with initiatorType fetch. Chromium: `res:1:fetch`.
+    #[test]
+    fn audit_api_performance_resource_entry() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text(); }).then(function () { setTimeout(function () { var es = performance.getEntriesByType('resource').filter(function (x) { return /\\/text$/.test(x.name); }); L('res:' + es.length + ':' + (es[0] && es[0].initiatorType)); }, 0); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "res:1:fetch"), "res:1:fetch");
+    }
+
+    /// a PerformanceObserver of type mark sees a later mark. Chromium: `po:auditapi_m`.
+    #[test]
+    fn audit_api_performance_observer_mark() {
+        let mut e = audit_js_page("", "", "new PerformanceObserver(function (l) { L('po:' + l.getEntries().map(function (x) { return x.name; }).join()); }).observe({ type: 'mark' }); performance.mark('auditapi_m')");
+        assert_eq!(live_loop_frames(&mut e, "po:auditapi_m", 200), "po:auditapi_m");
+    }
+
+    // -- observers --
+
+    /// IntersectionObserver with an element root: intersecting, rootBounds the root's box. Chromium: `io:true:100`.
+    #[test]
+    fn audit_api_intersection_root_element() {
+        let body = "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div id=\"t\" style=\"height:20px\">t</div><div style=\"height:500px\"></div></div>";
+        let mut e = audit_js_page("", body, "new IntersectionObserver(function (es) { L('io:' + es[0].isIntersecting + ':' + Math.round(es[0].rootBounds.height)); }, { root: document.getElementById('sc') }).observe(document.getElementById('t'))");
+        assert_eq!(live_loop_frames(&mut e, "io:true:100", 200), "io:true:100");
+    }
+
+    /// disconnect before the first update: no callback. Chromium: `end`.
+    #[test]
+    fn audit_api_intersection_disconnect() {
+        let mut e = audit_js_page("", "<div id=\"t\">t</div>", "var o = new IntersectionObserver(function () { L('cb'); }); o.observe(document.getElementById('t')); o.disconnect(); setTimeout(function () { L('end'); }, 100)");
+        assert_eq!(live_loop_frames(&mut e, "end", 300), "end");
+    }
+
+    /// a target half inside the viewport reports intersectionRatio 0.5. Chromium: `r:0.5`.
+    #[test]
+    fn audit_api_intersection_ratio_half() {
+        let body = "<div style=\"height:250px\"></div><div id=\"t\" style=\"height:100px\">t</div><div style=\"height:500px\"></div>";
+        let mut e = audit_js_page("", body, "new IntersectionObserver(function (es) { L('r:' + Math.round(es[0].intersectionRatio * 10) / 10); }, { threshold: [0, 0.5, 1] }).observe(document.getElementById('t'))");
+        assert_eq!(live_loop_frames(&mut e, "r:0.5", 200), "r:0.5");
+    }
+
+    /// the entry's target, boundingClientRect, time and rootBounds. Chromium: `f:true:20:true:400`.
+    #[test]
+    fn audit_api_intersection_entry_fields() {
+        let mut e = audit_js_page("", "<div id=\"t\" style=\"height:20px\">t</div>", "var t = document.getElementById('t'); new IntersectionObserver(function (es) { var x = es[0]; L('f:' + (x.target === t) + ':' + Math.round(x.boundingClientRect.height) + ':' + (x.time > 0) + ':' + Math.round(x.rootBounds.width)); }).observe(t)");
+        assert_eq!(live_loop_frames(&mut e, "f:true:20:true:400", 200), "f:true:20:true:400");
+    }
+
+    /// ResizeObserver borderBoxSize / contentBoxSize and contentRect's padding offset. Chromium: `ro:100:130:100:10`.
+    #[test]
+    fn audit_api_resize_observer_box_sizes() {
+        let mut e = audit_js_page("", "<div id=\"b\" style=\"width:100px;height:10px;padding:10px;border:5px solid\"></div>", "new ResizeObserver(function (es) { var x = es[0]; L('ro:' + Math.round(x.contentRect.width) + ':' + Math.round(x.borderBoxSize[0].inlineSize) + ':' + Math.round(x.contentBoxSize[0].inlineSize) + ':' + Math.round(x.contentRect.x)); }).observe(document.getElementById('b'))");
+        assert_eq!(live_loop_frames(&mut e, "ro:100:130:100:10", 200), "ro:100:130:100:10");
+    }
+
+    /// unobserve stops later notifications. Chromium: `ro,end`.
+    #[test]
+    fn audit_api_resize_observer_unobserve() {
+        let mut e = audit_js_page("", "<div id=\"b\" style=\"width:100px;height:10px\"></div>", "var b = document.getElementById('b'), o = new ResizeObserver(function () { L('ro'); o.unobserve(b); b.style.width = '150px'; setTimeout(function () { L('end'); }, 100); }); o.observe(b)");
+        assert_eq!(live_loop_frames(&mut e, "ro,end", 300), "ro,end");
+    }
+
+    /// MutationObserver attributeOldValue. Chromium: `mo:class:a`.
+    #[test]
+    fn audit_api_mutation_attribute_old_value() {
+        let mut e = audit_js_page("", "<div id=\"d\" class=\"a\"></div>", "var d = document.getElementById('d'); new MutationObserver(function (rs) { L('mo:' + rs[0].attributeName + ':' + rs[0].oldValue); }).observe(d, { attributes: true, attributeOldValue: true }); d.className = 'b'");
+        assert_eq!(live_loop_frames(&mut e, "mo:class:a", 100), "mo:class:a");
+    }
+
+    /// MutationObserver characterDataOldValue. Chromium: `cd:x:y`.
+    #[test]
+    fn audit_api_mutation_character_data_old_value() {
+        let mut e = audit_js_page("", "<p id=\"p\">x</p>", "var t = document.getElementById('p').firstChild; new MutationObserver(function (rs) { L('cd:' + rs[0].oldValue + ':' + rs[0].target.data); }).observe(t, { characterData: true, characterDataOldValue: true }); t.data = 'y'");
+        assert_eq!(live_loop_frames(&mut e, "cd:x:y", 100), "cd:x:y");
+    }
+
+    /// takeRecords empties the queue: the callback never runs. Chromium: `tr:1:childList,end`.
+    #[test]
+    fn audit_api_mutation_take_records() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'), o = new MutationObserver(function () { L('cb'); }); o.observe(d, { childList: true }); d.appendChild(document.createElement('i')); var r = o.takeRecords(); L('tr:' + r.length + ':' + r[0].type); setTimeout(function () { L('end'); }, 50)");
+        assert_eq!(live_loop_frames(&mut e, "tr:1:childList,end", 200), "tr:1:childList,end");
+    }
+
+    /// attributeFilter reports only the named attribute. Chromium: `af:1:data-a`.
+    #[test]
+    fn audit_api_mutation_attribute_filter() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'); new MutationObserver(function (rs) { L('af:' + rs.length + ':' + rs[0].attributeName); }).observe(d, { attributeFilter: ['data-a'] }); d.setAttribute('data-b', '1'); d.setAttribute('data-a', '1')");
+        assert_eq!(live_loop_frames(&mut e, "af:1:data-a", 100), "af:1:data-a");
+    }
+
+    /// disconnect drops the pending records. Chromium: `end`.
+    #[test]
+    fn audit_api_mutation_disconnect() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'), o = new MutationObserver(function () { L('cb'); }); o.observe(d, { childList: true }); d.appendChild(document.createElement('i')); o.disconnect(); setTimeout(function () { L('end'); }, 50)");
+        assert_eq!(live_loop_frames(&mut e, "end", 200), "end");
+    }
+
+    // -- structured data --
+
+    /// structuredClone of a Set and a cycle. Chromium: `true:2:true:true`.
+    #[test]
+    fn audit_api_structured_clone_set_cycle() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var o = { s: new Set([1, 2]) }; o.self = o; var c = structuredClone(o); return (c.s instanceof Set) + ':' + c.s.size + ':' + (c.self === c) + ':' + (c !== o); })()"), "true:2:true:true");
+    }
+
+    /// structuredClone of a function throws DataCloneError. Chromium: `DataCloneError`.
+    #[test]
+    fn audit_api_structured_clone_function_throws() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { structuredClone({ f: function () {} }); return 'cloned'; } catch (x) { return x.name; } })()"), "DataCloneError");
+    }
+
+    /// TextDecoder `stream: true` holds a split sequence. Chromium: `|233`.
+    #[test]
+    fn audit_api_text_decoder_streaming() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var d = new TextDecoder(); return d.decode(new Uint8Array([0xC3]), { stream: true }) + '|' + d.decode(new Uint8Array([0xA9])).charCodeAt(0); })()"), "|233");
+    }
+
+    /// a fatal TextDecoder throws TypeError on invalid UTF-8. Chromium: `TypeError`.
+    #[test]
+    fn audit_api_text_decoder_fatal() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array([0xFF])); return 'decoded'; } catch (x) { return x.name; } })()"), "TypeError");
+    }
+
+    /// TextDecoder label normalisation and utf-16le. Chromium: `utf-8|windows-1252|hi`.
+    #[test]
+    fn audit_api_text_decoder_labels() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new TextDecoder('UTF8').encoding + '|' + new TextDecoder('latin1').encoding + '|' + new TextDecoder('utf-16le').decode(new Uint8Array([104, 0, 105, 0]))"), "utf-8|windows-1252|hi");
+    }
+
+    /// atob of an invalid string throws InvalidCharacterError. Chromium: `InvalidCharacterError`.
+    #[test]
+    fn audit_api_atob_invalid() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { atob('*'); return 'decoded'; } catch (x) { return x.name; } })()"), "InvalidCharacterError");
+    }
+
+    /// btoa of a non-Latin-1 string throws InvalidCharacterError. Chromium: `InvalidCharacterError`.
+    #[test]
+    fn audit_api_btoa_non_latin1() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { btoa(String.fromCharCode(0x100)); return 'encoded'; } catch (x) { return x.name; } })()"), "InvalidCharacterError");
+    }
+
+    /// Blob size, lower-cased type, slice (also negative). Chromium: `5:text/plain:2:2`.
+    #[test]
+    fn audit_api_blob_size_type_slice() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var b = new Blob(['abc', 'de'], { type: 'Text/Plain' }); return b.size + ':' + b.type + ':' + b.slice(1, 3).size + ':' + b.slice(-2).size; })()"), "5:text/plain:2:2");
+    }
+
+    /// Blob arrayBuffer() and stream(). Chromium: `ab:5,st:true:5`.
+    #[test]
+    fn audit_api_blob_array_buffer_stream() {
+        let mut e = audit_js_page("", "", "var b = new Blob(['hello']); b.arrayBuffer().then(function (ab) { L('ab:' + ab.byteLength); return b.stream().getReader().read(); }).then(function (c) { L('st:' + (c.value instanceof Uint8Array) + ':' + c.value.length); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "ab:5,st:true:5", 200), "ab:5,st:true:5");
+    }
+
+    /// File name, lastModified, a Blob. Chromium: `n.txt:42:true:1`.
+    #[test]
+    fn audit_api_file_constructor() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var f = new File(['a'], 'n.txt', { type: 'text/plain', lastModified: 42 }); return f.name + ':' + f.lastModified + ':' + (f instanceof Blob) + ':' + f.size; })()"), "n.txt:42:true:1");
+    }
+
+    /// FileReader.readAsDataURL. Chromium: `du:data:text/plain;base64,aGk=`.
+    #[test]
+    fn audit_api_file_reader_data_url() {
+        let mut e = audit_js_page("", "", "var fr = new FileReader(); fr.onload = function () { L('du:' + fr.result); }; fr.readAsDataURL(new Blob(['hi'], { type: 'text/plain' }))");
+        assert_eq!(live_loop_frames(&mut e, "du:data:text/plain;base64,aGk=", 200), "du:data:text/plain;base64,aGk=");
+    }
+
+    /// FileReader.readAsArrayBuffer's events in order and the result. Chromium: `ev:loadstart,progress,load,loadend:2`.
+    #[test]
+    fn audit_api_file_reader_array_buffer_events() {
+        let mut e = audit_js_page("", "", "var ev = [], fr = new FileReader(); ['loadstart', 'progress', 'load', 'loadend'].forEach(function (t) { fr.addEventListener(t, function () { ev.push(t); if (t == 'loadend') { L('ev:' + ev.join(',') + ':' + fr.result.byteLength); } }); }); fr.readAsArrayBuffer(new Blob(['hi']))");
+        let want = "ev:loadstart,progress,load,loadend:2";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// fetch of a blob: object URL; after revokeObjectURL the fetch rejects TypeError. Chromium: `ou:ob,after:TypeError`.
+    #[test]
+    fn audit_api_object_url_fetch_revoke() {
+        let mut e = audit_js_page("", "", "var u = URL.createObjectURL(new Blob(['ob'])); fetch(u).then(function (r) { return r.text(); }).then(function (t) { L('ou:' + t); URL.revokeObjectURL(u); return fetch(u); }).then(function () { L('after:resolved'); }, function (x) { L('after:' + x.name); })");
+        assert_eq!(live_loop_frames(&mut e, "ou:ob,after:TypeError", 200), "ou:ob,after:TypeError");
+    }
+
+    /// crypto.subtle.digest SHA-256 of `abc` (FIPS 180-2 vector). Chromium: the hex below.
+    #[test]
+    fn audit_api_subtle_digest_sha256() {
+        let mut e = audit_js_page("", "", "crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc')).then(function (b) { L('d:' + Array.from(new Uint8Array(b)).map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('')); }, function (x) { L('rej:' + x); })");
+        let want = "d:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// getRandomValues over 65536 bytes throws QuotaExceededError. Chromium: `QuotaExceededError`.
+    #[test]
+    fn audit_api_get_random_values_quota() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { crypto.getRandomValues(new Uint8Array(65537)); return 'filled'; } catch (x) { return x.name; } })()"), "QuotaExceededError");
+    }
+
+    /// KNOWN DEFECT: CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. Today: ABSENT
+    /// (`throw:ReferenceError: CompressionStream is not defined`; DecompressionStream exists). Cause: no compressor in
+    /// aether's dependencies (handlers/aether/src/api/streams.rs:13-15: the one DEFLATE encoder is git_core's, not a
+    /// dependency). Owed AETHER-COMPRESSION-STREAM.
+    #[test]
+    fn audit_api_compression_stream_round_trip_known_defect() {
+        let mut e = audit_js_page("", "", "new Response(new Blob(['hello']).stream().pipeThrough(new CompressionStream('gzip')).pipeThrough(new DecompressionStream('gzip'))).text().then(function (t) { L('cs:' + t); }, function (x) { L('rej:' + x); })");
+        let want = "throw:ReferenceError: CompressionStream is not defined";
+        assert_eq!(live_loop_frames(&mut e, want, 20), want);
+    }
+
+    // -- messaging --
+
+    /// window.postMessage to self: asynchronous, cloned data, origin, source. Chromium:
+    /// `sync,pm:1:true:https://example.com:true`.
+    #[test]
+    fn audit_api_post_message_self() {
+        let mut e = audit_js_page("", "", "var o = { a: [1] }; addEventListener('message', function (e) { L('pm:' + e.data.a[0] + ':' + (e.data !== o) + ':' + e.origin + ':' + (e.source === window)); }); postMessage(o, '*'); L('sync')");
+        let want = "sync,pm:1:true:https://example.com:true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// a mismatched targetOrigin is dropped. Chromium: `m:y`.
+    #[test]
+    fn audit_api_post_message_target_origin_mismatch() {
+        let mut e = audit_js_page("", "", "addEventListener('message', function (e) { L('m:' + e.data); }); postMessage('x', 'https://other.test'); postMessage('y', '*')");
+        assert_eq!(live_loop_frames(&mut e, "m:y", 200), "m:y");
+        assert_eq!(live_loop_frames(&mut e, "never", 10), "m:y");
+    }
+
+    /// MessageChannel: port2 posts, port1 receives. Chromium: `mc:p:true`.
+    #[test]
+    fn audit_api_message_channel_ports() {
+        let mut e = audit_js_page("", "", "var ch = new MessageChannel(); ch.port1.onmessage = function (e) { L('mc:' + e.data + ':' + (e.target === ch.port1)); }; ch.port2.postMessage('p')");
+        assert_eq!(live_loop_frames(&mut e, "mc:p:true", 200), "mc:p:true");
+    }
+
+    /// a transferred ArrayBuffer is detached in the sender. Chromium: `det:0,got:8`.
+    #[test]
+    fn audit_api_message_channel_transfer() {
+        let mut e = audit_js_page("", "", "var ch = new MessageChannel(), ab = new ArrayBuffer(8); ch.port1.onmessage = function (e) { L('got:' + e.data.byteLength); }; ch.port2.postMessage(ab, [ab]); L('det:' + ab.byteLength)");
+        assert_eq!(live_loop_frames(&mut e, "det:0,got:8", 200), "det:0,got:8");
+    }
+
+    /// BroadcastChannel reaches the other channel of the name, not the sender. Chromium: `bc:z,end`.
+    #[test]
+    fn audit_api_broadcast_channel_pair() {
+        let mut e = audit_js_page("", "", "var a = new BroadcastChannel('auditapi_bc_pair'), b = new BroadcastChannel('auditapi_bc_pair'); a.onmessage = function () { L('self'); }; b.onmessage = function (e) { L('bc:' + e.data); setTimeout(function () { L('end'); }, 50); }; a.postMessage('z')");
+        assert_eq!(live_loop_frames(&mut e, "bc:z,end", 300), "bc:z,end");
+    }
+
+    /// a Worker's importScripts of a blob: script. Chromium: `w:5`.
+    #[test]
+    fn audit_api_worker_import_scripts() {
+        let mut e = audit_js_page("", "", "var lib = URL.createObjectURL(new Blob(['self.libv = 5;'], { type: 'text/javascript' })); var w = new Worker(URL.createObjectURL(new Blob(['importScripts(\"' + lib + '\"); postMessage(self.libv);'], { type: 'text/javascript' }))); w.onmessage = function (e) { L('w:' + e.data); }; w.onerror = function (e) { L('w:error:' + e.message); }");
+        assert_eq!(live_loop_frames(&mut e, "w:5", 300), "w:5");
+    }
+
+    /// an uncaught error in a Worker fires `error` on the Worker object with its message. Chromium: `we:true`.
+    #[test]
+    fn audit_api_worker_error_event() {
+        let mut e = audit_js_page("", "", "var w = new Worker(URL.createObjectURL(new Blob(['throw new Error(\"wboom\");'], { type: 'text/javascript' }))); w.onerror = function (e) { L('we:' + /wboom/.test(e.message)); e.preventDefault(); }");
+        assert_eq!(live_loop_frames(&mut e, "we:true", 300), "we:true");
+    }
+
+    /// terminate() stops a Worker's messages. Chromium: `n:1`.
+    #[test]
+    fn audit_api_worker_terminate() {
+        let mut e = audit_js_page("", "", "var n = 0, w = new Worker(URL.createObjectURL(new Blob(['setInterval(function () { postMessage(1); }, 5);'], { type: 'text/javascript' }))); w.onmessage = function () { if (n++ == 0) { w.terminate(); setTimeout(function () { L('n:' + n); }, 150); } }");
+        assert_eq!(live_loop_frames(&mut e, "n:1", 400), "n:1");
+    }
+
+    /// SharedWorker exists. Chromium (desktop): `function`.
+    #[test]
+    fn audit_api_shared_worker_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof SharedWorker"), "function");
+    }
+
+    // -- events and the rest of the platform --
+
+    /// `new EventTarget()` dispatches to its listener. Chromium: `true:1`.
+    #[test]
+    fn audit_api_event_target_constructor() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var t = new EventTarget(), n = 0; t.addEventListener('x', function (e) { n += e.target === t ? 1 : 0; }); return t.dispatchEvent(new Event('x')) + ':' + n; })()"), "true:1");
+    }
+
+    /// a listener's `signal` option removes it at abort. Chromium: `1`.
+    #[test]
+    fn audit_api_listener_signal_option() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new AbortController(), n = 0, d = document.body; d.addEventListener('x', function () { n++; }, { signal: c.signal }); d.dispatchEvent(new Event('x')); c.abort(); d.dispatchEvent(new Event('x')); return n; })()"), "1");
+    }
+
+    /// stopImmediatePropagation stops the target's later listeners and the bubble. Chromium: `a`.
+    #[test]
+    fn audit_api_stop_immediate_propagation() {
+        let mut e = audit_js_page("", "<div id=\"p\"><span id=\"s\">s</span></div>", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var l = [], s = document.getElementById('s'); document.getElementById('p').addEventListener('x', function () { l.push('p'); }); s.addEventListener('x', function (e) { l.push('a'); e.stopImmediatePropagation(); }); s.addEventListener('x', function () { l.push('b'); }); s.dispatchEvent(new Event('x', { bubbles: true })); return l.join(); })()"), "a");
+    }
+
+    /// composedPath in the light tree: target to window. Chromium: `6:SPAN:true`.
+    #[test]
+    fn audit_api_composed_path_light() {
+        let mut e = audit_js_page("", "<div><span id=\"s\">s</span></div>", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var p; var s = document.getElementById('s'); s.addEventListener('x', function (e) { p = e.composedPath(); }); s.dispatchEvent(new Event('x')); return p.length + ':' + p[0].tagName + ':' + (p[p.length - 1] === window); })()"), "6:SPAN:true");
+    }
+
+    /// lifecycle handlers exist; a shown page is visible. Chromium: `true|true|true|visible|false`.
+    #[test]
+    fn audit_api_lifecycle_visibility() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "['onbeforeunload' in window, 'onpagehide' in window, 'onvisibilitychange' in document, document.visibilityState, document.hidden].join('|')"), "true|true|true|visible|false");
+    }
+
+    /// document.currentScript in an inline script, null in a timer. Chromium: `cs:cs,t:null`.
+    #[test]
+    fn audit_api_current_script() {
+        let mut e = audit_js_page("<script id=\"cs\">L('cs:' + document.currentScript.id); setTimeout(function () { L('t:' + document.currentScript); }, 0);</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "cs:cs,t:null", 200), "cs:cs,t:null");
+    }
+
+    /// top-level await in an inline module. Chromium: `m1,m2`.
+    #[test]
+    fn audit_api_module_top_level_await() {
+        let mut e = audit_js_page("<script type=\"module\">L('m1'); await Promise.resolve(); L('m2');</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "m1,m2", 200), "m1,m2");
+    }
+
+    /// KNOWN DEFECT: an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module
+    /// script's base URL). Chromium: `mu:https://example.com/`. Today: `mu:https://example.com/#inline-module-1`. Cause:
+    /// `run_module` (handlers/aether/src/js/loader.rs:583) names an inline module `<base>#inline-module-<n>` and that
+    /// module name is what `import.meta.url` reads. Owed AETHER-INLINE-MODULE-META-URL.
+    #[test]
+    fn audit_api_inline_module_meta_url_known_defect() {
+        let mut e = audit_js_page("<script type=\"module\">L('mu:' + import.meta.url);</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/#inline-module-1", 200), "mu:https://example.com/#inline-module-1");
+    }
+
+    /// Intl.PluralRules cardinal and ordinal en-US. Chromium: `one|other|two|few|other`.
+    #[test]
+    fn audit_api_intl_plural_rules() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new Intl.PluralRules('en-US'), o = new Intl.PluralRules('en-US', { type: 'ordinal' }); return [c.select(1), c.select(2), o.select(2), o.select(3), o.select(11)].join('|'); })()"), "one|other|two|few|other");
+    }
+
+    /// Intl.Collator numeric, case-insensitive primary order. Chromium: `a,a2,a10,b,C`.
+    #[test]
+    fn audit_api_intl_collator() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "['b', 'a10', 'C', 'a', 'a2'].sort(new Intl.Collator('en', { numeric: true }).compare).join()"), "a,a2,a10,b,C");
+    }
+
+    /// Intl.RelativeTimeFormat. Chromium: `1 day ago|yesterday|in 2 hours`.
+    #[test]
+    fn audit_api_intl_relative_time_format() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Intl.RelativeTimeFormat('en').format(-1, 'day') + '|' + new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-1, 'day') + '|' + new Intl.RelativeTimeFormat('en').format(2, 'hours')"), "1 day ago|yesterday|in 2 hours");
+    }
+
+    /// Intl.ListFormat. Chromium: `a, b, and c|a or b`.
+    #[test]
+    fn audit_api_intl_list_format() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Intl.ListFormat('en', { type: 'conjunction' }).format(['a', 'b', 'c']) + '|' + new Intl.ListFormat('en', { type: 'disjunction' }).format(['a', 'b'])"), "a, b, and c|a or b");
+    }
+
+    /// Date toLocaleString en-US in UTC (U+202F before AM normalised: Chromium builds differ, unsure). Chromium:
+    /// `1/2/2020, 3:04:05 AM`.
+    #[test]
+    fn audit_api_date_to_locale_string() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Date(Date.UTC(2020, 0, 2, 3, 4, 5)).toLocaleString('en-US', { timeZone: 'UTC' }).replace(/\\u202f/g, ' ')"), "1/2/2020, 3:04:05 AM");
+    }
+
+    /// getTimezoneOffset is an integer number of minutes. Chromium: `true`.
+    #[test]
+    fn audit_api_date_timezone_offset() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "Number.isInteger(new Date(2020, 0, 1).getTimezoneOffset())"), "true");
+    }
+
+    /// navigator.hardwareConcurrency is a positive integer. Chromium: `true`.
+    #[test]
+    fn audit_api_hardware_concurrency() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "Number.isInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency >= 1"), "true");
+    }
+
+    /// KNOWN DEFECT: navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. Today: ABSENT
+    /// (`navigator.permissions` is undefined; the call throws TypeError). Cause: the Navigator interface
+    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `permissions`. Owed AETHER-PERMISSIONS-API.
+    #[test]
+    fn audit_api_permissions_query_known_defect() {
+        let mut e = audit_js_page("", "", "navigator.permissions.query({ name: 'geolocation' }).then(function (s) { L('perm:' + (['granted', 'denied', 'prompt'].indexOf(s.state) >= 0)); }, function (x) { L('rej:' + x); })");
+        let want = "throw:TypeError: Cannot read properties of undefined (reading 'query')";
+        assert_eq!(live_loop_frames(&mut e, want, 20), want);
+    }
+
+    /// matchMedia for prefers-reduced-motion and `media` serialisation. Chromium (default settings):
+    /// `false:true:(prefers-color-scheme: dark)`.
+    #[test]
+    fn audit_api_match_media_reduced_motion() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "matchMedia('(prefers-reduced-motion: reduce)').matches + ':' + matchMedia('(prefers-reduced-motion: no-preference)').matches + ':' + matchMedia('(prefers-color-scheme: dark)').media"), "false:true:(prefers-color-scheme: dark)");
+    }
+
+    /// innerWidth / innerHeight / devicePixelRatio / screen / outerWidth / clientWidth at 400x300. Chromium:
+    /// `400|300|1|true|true|true|400`.
+    #[test]
+    fn audit_api_window_metrics() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "[innerWidth, innerHeight, devicePixelRatio, screen.width >= innerWidth, outerWidth >= innerWidth, screen.availWidth > 0, document.documentElement.clientWidth].join('|')"), "400|300|1|true|true|true|400");
+    }
+
+    /// the console's table / group / time / assert / count / dir do not throw. Chromium: `ok`.
+    #[test]
+    fn audit_api_console_methods() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(console.table([{ a: 1 }]), console.group('g'), console.groupCollapsed('h'), console.groupEnd(), console.groupEnd(), console.time('t'), console.timeLog('t'), console.timeEnd('t'), console.assert(false, 'x'), console.count(), console.countReset(), console.dir({}), console.debug('d'), 'ok')"), "ok");
+    }
+
+    /// KNOWN DEFECT: Notification exists with permission `default`. Chromium: `function:default`. Today: ABSENT
+    /// (`throw:ReferenceError: Notification is not defined`, so an unguarded `Notification.permission` read throws).
+    /// Cause: no Notification interface anywhere in handlers/aether/src (grep). Owed AETHER-NOTIFICATION-API.
+    #[test]
+    fn audit_api_notification_permission_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "throw:ReferenceError: Notification is not defined");
+    }
+
+    /// KNOWN DEFECT: navigator.geolocation exists. Chromium: `true:function`. Today: ABSENT (`'geolocation' in
+    /// navigator` false; reading getCurrentPosition throws TypeError). Cause: the Navigator interface
+    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `geolocation`. Owed AETHER-GEOLOCATION-API.
+    #[test]
+    fn audit_api_geolocation_present_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "throw:TypeError: Cannot read properties of undefined (reading 'getCurrentPosition')");
+    }
+
+    /// requestFullscreen without user activation rejects TypeError. Chromium: `fs:TypeError`.
+    #[test]
+    fn audit_api_request_fullscreen_rejects() {
+        let mut e = audit_js_page("", "", "document.body.requestFullscreen().then(function () { L('fs:resolved'); }, function (x) { L('fs:' + x.name); })");
+        assert_eq!(live_loop_frames(&mut e, "fs:TypeError", 200), "fs:TypeError");
+    }
+
+    /// the `navigator.share` feature check is consistent with canShare (both absent on desktop Linux). Chromium: `true:true`.
+    #[test]
+    fn audit_api_navigator_share_check() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var s = typeof navigator.share; return (s === 'undefined' || s === 'function') + ':' + (typeof navigator.canShare === s); })()"), "true:true");
+    }
+
+    /// document.fonts.ready resolves with the FontFaceSet, status loaded. Chromium: `fr:true:loaded`.
+    #[test]
+    fn audit_api_fonts_ready() {
+        let mut e = audit_js_page("", "", "document.fonts.ready.then(function (f) { L('fr:' + (f === document.fonts) + ':' + document.fonts.status); })");
+        assert_eq!(live_loop_frames(&mut e, "fr:true:loaded", 200), "fr:true:loaded");
+    }
+
+    /// reportError fires a synchronous window `error` ErrorEvent. Chromium: `re:rx:true,after`.
+    #[test]
+    fn audit_api_report_error() {
+        let mut e = audit_js_page("", "", "addEventListener('error', function (e) { L('re:' + e.error.message + ':' + (e instanceof ErrorEvent)); e.preventDefault(); }); reportError(new Error('rx')); L('after')");
+        assert_eq!(live_loop_frames(&mut e, "re:rx:true,after", 100), "re:rx:true,after");
+    }
+
+    /// window.onerror gets five arguments, the fifth the Error. Chromium: `oe:5:true:number`.
+    #[test]
+    fn audit_api_window_onerror_arguments() {
+        let mut e = audit_js_page("", "", "window.onerror = function (m, s, l, c, err) { L('oe:' + arguments.length + ':' + (err instanceof Error) + ':' + typeof l); return true; }; setTimeout(function () { throw new Error('q'); }, 0)");
+        assert_eq!(live_loop_frames(&mut e, "oe:5:true:number", 200), "oe:5:true:number");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
