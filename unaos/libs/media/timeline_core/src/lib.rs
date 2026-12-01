@@ -6109,7 +6109,7 @@ impl Timeline {
 
 // ---- STRIARAZORALL (LEDGER SR9205): one cut across several tracks (named tail block) ----
 impl Timeline {
-    /// STRIARAZORALL: [`Timeline::split`] at `t` on each of `tracks` (sorted, deduped) as ONE edit, on the running value.
+    /// STRIARAZORALL: [`Timeline::split_linked`] at `t` on each of `tracks` (sorted, deduped; one a linked split already cut skipped) as ONE edit, on the running value.
     /// None named -> `NoClip`; any refusal (a named track with no clip strictly spanning `t`, or a cut `validate`
     /// refuses, e.g. inside a transition's span) refuses the whole set.
     pub fn split_many(&self, tracks: &[usize], t: i64) -> Result<Timeline, EditError> {
@@ -6121,7 +6121,7 @@ impl Timeline {
         ks.dedup();
         let mut tl = self.clone();
         for k in ks {
-            tl = tl.split(k, t)?;
+            if tl.spanning(k, t).is_some() || self.spanning(k, t).is_none() { tl = tl.split_linked(k, t)?; } // STRIASPLITALLLINK (SR9879): the linked split (tails share a fresh group); a track an earlier linked split already cut is skipped, a track with no clip spanning `t` in `self` still refuses as before
         }
         Ok(tl)
     }

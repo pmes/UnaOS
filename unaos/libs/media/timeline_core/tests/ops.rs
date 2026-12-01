@@ -9434,3 +9434,76 @@ fn striaclipboardstalepaste_paste_no_track_op_unchanged() {
     let want = tl0.paste(&[(0, Kind::Video, Clip::new(a, 0, 10, 40)), (1, Kind::Audio, Clip::new(a, 0, 10, 40))]).unwrap();
     assert_eq!(st.timeline, want);
 }
+// ---- STRIASPLITALLLINK (LEDGER SR9879): split-all / split-sel / split-marks cut a linked pair through the linked split (named tail block) ----
+
+/// `split-all` at 4 on V1 + A1 whose first clips are linked (group 1) is `split_linked(0, 4)`: the heads keep group 1, the
+/// tails share ONE fresh group 2 (two linked pairs, not one group of four), the tails are the selection, one undo step.
+/// `split_many` skips A1 once V1's linked split has cut it; a named track with nothing spanning still refuses as before.
+#[test]
+fn striasplitalllink_split_all_pairs_halves() {
+    use timeline_core::editor::EditorState;
+    let ln = striacliplink_linked();
+    let want = ln.split_linked(0, 4).unwrap();
+    assert_eq!(ln.split_many(&[0, 1], 4), Ok(want.clone()));
+    assert_eq!(ln.split_many(&[0, 9], 4), Err(EditError::NoTrack));
+    let tl = striacliplink_base();
+    assert_eq!(tl.split_many(&[0, 1], 4).unwrap(), tl.split(0, 4).unwrap().split(1, 4).unwrap(), "unlinked: split per track");
+    let mut st = EditorState::new(ln);
+    st.seek(4);
+    assert_eq!(st.verb("split-all"), Some(Ok(())));
+    assert_eq!(st.timeline, want);
+    for k in 0..2 {
+        let c = &st.timeline.tracks[k].clips;
+        assert_eq!((c[0].group, c[1].group), (1, 2), "track {k}: the head keeps the id, the tail a fresh one");
+    }
+    assert_eq!(st.timeline.mates(0, 1), vec![(0, 1), (1, 1)]);
+    assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 1)), vec![(0, 1), (1, 1)], 1));
+    println!("striasplitalllink: split-all at 4 on a linked pair -> heads group 1, tails group 2");
+}
+
+/// `split-marks` with the in mark at 4 and `split-sel` with the linked V1 clip selected (its mate comes with it) give the
+/// same linked cut as `split_linked(0, 4)`.
+#[test]
+fn striasplitalllink_split_marks_and_sel_pair() {
+    use timeline_core::editor::EditorState;
+    let mut m = striacliplink_linked();
+    m.marks = (Some(4), None);
+    assert_eq!(m.split_marks(), m.split_linked(0, 4));
+    let ln = striacliplink_linked();
+    let mut st = EditorState::new(ln.clone());
+    st.select(0, 0).unwrap();
+    st.seek(4);
+    assert_eq!(st.verb("split-sel"), Some(Ok(())));
+    assert_eq!(st.timeline, ln.split_linked(0, 4).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    println!("striasplitalllink: split-marks at 4 and split-sel on the pair -> the linked cut");
+}
+// ---- STRIASPLITSELLINKSET (LEDGER SR9892): split-sel's set follows every clip the linked split cut (named tail block) ----
+
+/// After `alone` on the linked V1 clip, `split-sel` at 4 is handed V1 only, yet `split_linked` cuts A1's mate too: the
+/// set holds BOTH right halves (the mate's tail on the track not given included), the primary stays the V1 tail (the
+/// old primary's track was cut), one undo step. Unlinked, the same steps cut V1 alone and the set is its tail alone.
+#[test]
+fn striasplitsellinkset_split_sel_alone_selects_the_mate() {
+    use timeline_core::editor::EditorState;
+    let ln = striacliplink_linked();
+    let mut st = EditorState::new(ln.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.set.clone(), vec![(0, 0)], "alone: the mate left the set");
+    st.seek(4);
+    assert_eq!(st.verb("split-sel"), Some(Ok(())));
+    assert_eq!(st.timeline, ln.split_linked(0, 4).unwrap());
+    assert_eq!(st.set.clone(), vec![(0, 1), (1, 1)], "the mate's tail joins the set");
+    assert_eq!(st.selection, Some((0, 1)), "the primary: the V1 tail");
+    assert_eq!(st.undo_depth(), 1);
+
+    let tl = striacliplink_base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(4);
+    assert_eq!(st.verb("split-sel"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.split(0, 4).unwrap());
+    assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 1)), vec![(0, 1)], 1), "unlinked: the given track only");
+    println!("striasplitsellinkset: alone + split-sel at 4 on a linked pair -> set [(0,1), (1,1)], primary (0,1)");
+}

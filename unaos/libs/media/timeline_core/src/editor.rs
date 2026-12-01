@@ -7185,7 +7185,7 @@ mod striasourcekept_tests {
 }
 // ---- STRIARAZORALL (LEDGER SR9205): `split-all` / `split-sel` cut several tracks at the playhead in one commit (named tail block) ----
 // `split-all` cuts every track whose clip the playhead falls strictly inside; `split-sel` cuts only the tracks of the
-// selected clips the playhead falls strictly inside. Both run `Timeline::split_many` (THE one `Timeline::split` per
+// selected clips the playhead falls strictly inside. Both run `Timeline::split_many` (THE one `Timeline::split_linked` per
 // track on a running value: any refusal, e.g. a cut inside a transition's span, refuses the whole word with nothing
 // changed) through the ONE `commit` (one undo step); the right-hand halves become the selection. Nothing under the
 // playhead is `EditError::NoClip`. Owed: NLE-RAZOR-ALL-KERNEL-KEY (the kernel Player's EDIT_KEYS line, a granted byte),
@@ -7215,14 +7215,15 @@ impl EditorState {
         let tracks: Vec<usize> = self.set.iter().filter(|&&(t, i)| self.razor_under(t) == Some(i)).map(|&(t, _)| t).collect();
         self.split_tracks(&tracks)
     }
-    /// ONE commit of `Timeline::split_many` over `tracks`; the right halves become the set, the primary the right half on
-    /// the old primary's track when that track was cut, else the first.
+    /// ONE commit of `Timeline::split_many` over `tracks`; the right halves of every track the cut changed (a linked mate's
+    /// on a track not given too) become the set, the primary the right half on the old primary's track when that track was cut, else the first.
     fn split_tracks(&mut self, tracks: &[usize]) -> Result<(), EditError> {
         let tl = self.timeline.split_many(tracks, self.playhead)?;
+        let cut: Vec<usize> = (0..tl.tracks.len()).filter(|&k| self.timeline.spanning(k, self.playhead).is_some() && tl.spanning(k, self.playhead).is_none()).collect(); // STRIASPLITSELLINKSET (SR9892): every track the word cut, a linked mate's too
         let old = self.selection.map(|p| p.0);
         self.commit(tl)?;
         let ph = self.playhead;
-        let mut set: Vec<(usize, usize)> = tracks.iter().filter_map(|&k| self.timeline.clip_at(k, ph).map(|i| (k, i))).collect();
+        let mut set: Vec<(usize, usize)> = cut.iter().filter_map(|&k| self.timeline.clip_at(k, ph).map(|i| (k, i))).collect(); // STRIASPLITSELLINKSET (SR9892): from what the cut changed, not the tracks given
         set.sort_unstable();
         set.dedup();
         self.selection = old.and_then(|t| set.iter().copied().find(|p| p.0 == t)).or(set.first().copied());
