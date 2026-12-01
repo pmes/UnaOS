@@ -455,7 +455,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 _ => Some(1),
             };
             if !matches!(value, "inherit" | "initial" | "unset" | "revert") {
-                style.paint.list_item = Some(value == "list-item");
+                style.paint.list_item = Some(value == "list-item"); style.paint.flow_root = Some(value == "flow-root"); // AETHERFLOATBFC (SR1292): flow-root is the block arm plus this BFC marker
             }
             apply_display(value, style);
         }
@@ -1097,9 +1097,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "break-before" | "break-after" | "break-inside" | "page-break-before" | "page-break-after"
         | "page-break-inside" | "-webkit-column-break-before" | "-webkit-column-break-after"
         | "-webkit-column-break-inside" => {}
-        // Float approximation: no real float layout (text does not wrap
-        // around the box), but a floated box sizes to content and hugs its
-        // edge instead of stretching full width.
+        // Floats (AETHERFLOATBFC SR1292): the inline road and `tree::float_flow` place them; this arm
+        // sizes the box to content (width auto) on its side (the float arm below).
         "vertical-align" => {
             style.paint.vertical_align = match value {
                 "baseline" => Some((0, 0.0)),
@@ -2364,8 +2363,8 @@ pub fn resolve_vars<H: Host>(value: &str, depth: u8) -> String {
 pub fn extract_css_url(value: &str) -> Option<String> {
     let start = value.find("url(")?;
     let rest = &value[start + 4..];
-    let end = rest.find(')')?;
-    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let end = css_url_end(rest)?;
+    let inner = css_url_unescape(&rest[..end]);
     if inner.is_empty() {
         return None;
     }
@@ -2381,7 +2380,7 @@ pub fn strip_css_urls(value: &str) -> String {
     while let Some(start) = rest.find("url(") {
         out.push_str(&rest[..start]);
         out.push(' ');
-        match rest[start + 4..].find(')') {
+        match css_url_end(&rest[start + 4..]) {
             Some(end) => rest = &rest[start + 4 + end + 1..],
             None => return out,
         }
@@ -2462,7 +2461,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
         white_space, word_break, overflow_wrap, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
         ua_vmargin, border_collapse, caption_side, border_spacing, has_width, has_height, position_kind, z_index,
-        list_item, list_style, vertical_align, float, opacity, font_size_rel, table_fixed, bg_alpha,
+        list_item, list_style, vertical_align, float, flow_root, opacity, font_size_rel, table_fixed, bg_alpha,
         stretch, word_spacing, rtl, unicode_bidi, clear, tf_translate, tf_rotate, tf_scale, transform_origin, inset_px,
         overflow, col_count, col_width, col_gap, col_fill, col_rule_width, col_rule_style, col_rule_color,
         writing_mode, text_orientation, container_type, contain_size,
@@ -3860,7 +3859,7 @@ impl<H: Host> SpecifiedStyle<H> {
         }
         if bits & INHERIT_BOX_DISPLAY != 0 {
             (self.display, self.flex_container) = (None, None);
-            (self.paint.display_kind, self.paint.flex_container, self.paint.list_item) = (None, None, None);
+            (self.paint.display_kind, self.paint.flex_container, self.paint.list_item, self.paint.flow_root) = (None, None, None, None); // AETHERFLOATBFC (SR1292): flow_root
         }
         if bits & INHERIT_BOX_WIDTH != 0 { (self.width, self.paint.has_width) = (None, None); }
         if bits & INHERIT_BOX_HEIGHT != 0 { (self.height, self.paint.has_height) = (None, None); } // AETHERIMGATTRHINTHEIGHTAUTO (SR1239)
@@ -4123,7 +4122,7 @@ pub fn erase_reverted<H: Host>(s: &mut SpecifiedStyle<H>, bits: u32) {
         s.flex_container = None;
         s.paint.flex_container = None;
         s.paint.display_kind = None;
-        s.paint.list_item = None;
+        s.paint.list_item = None; s.paint.flow_root = None; // AETHERFLOATBFC (SR1292)
     }
     for i in 0..4 {
         if bits & (2 << i) != 0 {
@@ -5485,7 +5484,7 @@ fn cursor_urls(value: &str) -> Option<Vec<(String, f32, f32)>> {
     items[..items.len().saturating_sub(1)]
         .iter()
         .map(|it| {
-            let e = it.find(')').filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?;
+            let e = 4 + css_url_end(it.get(4..).filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?)?;
             let n = it[e + 1..].split_whitespace().map(|t| t.parse::<f32>().ok()).collect::<Option<Vec<f32>>>()?;
             let (x, y) = match n[..] { [] => (0.0, 0.0), [x, y] => (x, y), _ => return None };
             Some((extract_css_url(&it[..=e])?, x, y))
@@ -5811,6 +5810,68 @@ fn accent_color_value<H: Host>(v: &str) -> Option<Option<(u8, u8, u8)>> {
             None
         }
     }
+}
+
+// ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): url() honours CSS string syntax (named tail block) ----
+
+/// AETHERSMALLFIXESTHREE (SR1290): css-syntax-3 §4.3.5 / §4.3.6: the byte index of the `)` that closes a `url(` whose body
+/// is `rest`: a quote opens a string that ends only at its matching unescaped quote (parentheses and commas inside it are
+/// literal), and a backslash escapes the next char in either form; None when the url is unclosed.
+fn css_url_end(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut it = rest.char_indices();
+    while let Some((i, c)) = it.next() {
+        match (quote, c) {
+            (_, '\\') => {
+                it.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ')') => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): a url body (between `url(` and its `)`) as the url, unescaped ONCE (css_core re-serializes
+/// every url as a `"`-string escaping `"` and `\`): whitespace trimmed, a quoted body's quotes dropped, css-syntax-3 §4.3.7
+/// escapes processed: `\` + 1-6 hex digits + one optional whitespace is that code point (0, a surrogate or past U+10FFFF is
+/// U+FFFD), `\` + newline is nothing, `\` + any other char is that char.
+fn css_url_unescape(body: &str) -> String {
+    let b = body.trim();
+    let (b, q) = match b.chars().next() {
+        Some(c @ ('"' | '\'')) => (&b[1..], Some(c)),
+        _ => (b, None),
+    };
+    let mut out = String::with_capacity(b.len());
+    let mut it = b.chars().peekable();
+    while let Some(c) = it.next() {
+        if Some(c) == q {
+            break;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 && it.peek().is_some_and(|h| h.is_ascii_hexdigit()) {
+            hex.extend(it.next());
+        }
+        if hex.is_empty() {
+            match it.next() {
+                Some('\n') | None => {}
+                Some(e) => out.push(e),
+            }
+            continue;
+        }
+        if it.peek().is_some_and(|w| w.is_ascii_whitespace()) {
+            it.next();
+        }
+        out.push(u32::from_str_radix(&hex, 16).ok().filter(|&n| n != 0).and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+    }
+    out.trim().to_string()
 }
 
 // ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): `aspect-ratio: auto && <ratio>`, will-change, layout / paint containment (named tail block) ----

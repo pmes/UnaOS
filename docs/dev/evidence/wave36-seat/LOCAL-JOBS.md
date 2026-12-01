@@ -223,3 +223,22 @@ no rasterizer, so it keeps the box and paints nothing: owed AETHER-SVG-INLINE-EL
 L13 (reference): the cloud now checks browser expectations against a real headless Chromium, offline.
 The harness is at `docs/dev/evidence/wave36-seat/audit-oracle/` once SR1285 folds (README has the
 launch flags). Of 688 audit facts, 678 agreed; the table is `audit-oracle-SR1285.md` beside it.
+
+## 2026-12-01 13:00Z update
+
+- Queued to fold (shared core): SR1293 `AETHERFLEXORDERRTL` (branch `exec-rmbp-aetherflexorderrtl`). It uses
+  `taffy::Style::direction`, the `FLEX_START` / `FLEX_END` alignment constants and `Layout::margin`, and adds
+  `SpecifiedStyle::order`. The host builds taffy 0.15.1; `unaos/crates/user-aether/Cargo.lock` pins 0.15.0.
+  L14: after it lands, build user-aether on both arches; if 0.15.0 lacks any of the three, move the ring-3 lock
+  to 0.15.1 and say so in the ledger row.
+- On trunk since the last note: SR1268 (colour functions), SR1287 (inline SVG paint: shared `tree.rs` change of
+  6 lines), SR1288 (test waits). L12 (ring-3 painter for inline SVG) can start from SR1287's
+  `render/mod.rs` tail block.
+- Found by the input audit (SR1291, queued): `vessels/aether-shell` sends MouseDown and MouseUp together at
+  release time, and the GTK face has no key-release handler. L15 (code-only, for the seat that owns the
+  shells): route `BrowserButton` at press time and add key release / repeat to the face; the engine half is
+  SR1295 / SR1296.
+- Queued to fold (shared core): SR1292 `AETHERFLOATBFC` (branch `exec-rmbp-aetherfloatbfc`): block-level floats
+  leave the flow in `layout_core` (`inline.rs`, `tree.rs`, `blockwidth.rs`, `collapse.rs`, `paint.rs` gains
+  `PaintStyle::flow_root`). L16: the ring-3 painter (`unaos/crates/user-aether/src/paint.rs` ~:440) still paints
+  in tree order; port the host's `floats_last` ordering (owed AETHER-LAYOUT-FLOAT-PAINT-ORDER-KERNEL).

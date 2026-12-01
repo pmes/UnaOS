@@ -79,7 +79,7 @@ enum Item {
     Text(NodeId),
     Atomic(NodeId),
     Float(NodeId, u8),
-    Break,
+    Break(NodeId), // AETHERFLOATBFC (SR1292): the <br>, for its clearance
 }
 
 fn tag<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> Option<String> {
@@ -175,7 +175,7 @@ fn collect<H: Host>(tree: &LayoutTree<H>, id: NodeId, out: &mut Vec<Item>) {
             continue;
         }
         if tag(tree, k).as_deref() == Some("br") {
-            out.push(Item::Break);
+            out.push(Item::Break(k));
             continue;
         }
         if is_atomic(tree, k) {
@@ -263,12 +263,12 @@ enum Piece {
     Atomic { node: NodeId, parent: NodeId, x: f32 },
 }
 
-struct Float {
-    side: u8,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
+pub(crate) struct Float {
+    pub(crate) side: u8,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) w: f32,
+    pub(crate) h: f32,
 }
 
 /// Inputs the IFC needs about boxes that are not text.
@@ -349,7 +349,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     let mut parent_of: NodeMap<NodeId> = NodeMap::new();
 
     let mut out = InlineLayout::default();
-    let mut floats: Vec<Float> = Vec::new();
+    let mut floats: Vec<Float> = outer_floats(tree, root); // AETHERFLOATBFC (SR1292): the floats of the block flows around this root
     let mut pending_floats: Vec<(NodeId, u8)> = Vec::new();
     let mut y = 0.0f32;
     let mut stack: Vec<NodeId> = Vec::new(); // open inline boxes
@@ -361,36 +361,14 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     // css-text-3 §6.1: start/end resolve against the paragraph direction → 0 left, 1 center, 2 right.
     let mut align = align_code(root_run.text_align, root_run.mode.rtl); let mut last_align = last_line_align(align, root_run.text_align_last, root_run.mode.rtl); let plaintext = tree.node_map.get(&root).is_some_and(|n| crate::unicode_bidi_tag(&tag(tree, root).unwrap_or_default(), tree.paint_map.get(&root).and_then(|p| p.unicode_bidi), n) == 5); let mut para_rtl = root_run.mode.rtl; if plaintext { (align, last_align, para_rtl) = plaintext_align(tree, ctx, &root_run, &items, 0, 0); } // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): its direction per line; AETHERBIDIPLAINTEXTPERLINE (SR1183): a plaintext root's first paragraph; AETHERTEXTALIGNLAST (SR1062): the map moved to align_code; the last / forced-break line's code
 
-    let edges = |floats: &[Float], y: f32| -> (f32, f32) {
-        let mut l = 0.0f32;
-        let mut r = avail_w;
-        for f in floats {
-            if y >= f.y && y < f.y + f.h {
-                if f.side == 1 {
-                    l = l.max(f.x + f.w);
-                } else {
-                    r = r.min(f.x);
-                }
-            }
-        }
-        (l, r.max(l))
-    };
+    let edges = |floats: &[Float], y: f32| -> (f32, f32) { float_edges(floats, y, avail_w) }; // AETHERFLOATBFC (SR1292): the one fit, shared with the block flow
 
     let place_float = |floats: &mut Vec<Float>, out: &mut InlineLayout, id: NodeId, side: u8, y: f32| {
         let (w, h, _) = atomic_box(tree, ctx, id, &default_run);
-        let mut fy = y;
-        // Move down past floats until it fits (§9.5.1 rule 8 approximation).
-        loop {
-            let (l, r) = edges(floats, fy);
-            if r - l >= w || floats.iter().all(|f| fy >= f.y + f.h) {
-                let x = if side == 1 { l } else { r - w };
-                floats.push(Float { side, x, y: fy, w, h });
-                let m = tree.taffy.layout(id).map(|l| (l.margin.left, l.margin.top)).unwrap_or((0.0, 0.0));
-                out.frags.push(Frag::Atomic { node: id, x: x + m.0, y: fy + m.1 });
-                break;
-            }
-            fy = floats.iter().filter(|f| f.y + f.h > fy).map(|f| f.y + f.h).fold(f32::MAX, f32::min);
-        }
+        let (x, fy) = float_fit(floats, w, side, y, avail_w); // AETHERFLOATBFC (SR1292): the fit loop lifted to `float_fit`
+        floats.push(Float { side, x, y: fy, w, h });
+        let m = tree.taffy.layout(id).map(|l| (l.margin.left, l.margin.top)).unwrap_or((0.0, 0.0));
+        out.frags.push(Frag::Atomic { node: id, x: x + m.0, y: fy + m.1 });
     };
 
     // Ends the current line: vertical alignment, fragments, advance y.
@@ -766,7 +744,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                     pending_floats.push((*id, *side));
                 }
             }
-            Item::Break => {
+            Item::Break(br) => {
                 let (left, right) = edges(&floats, y);
                 finish_line(
                     tree, ctx, root, root_m, &default_run, &shift, &mut pieces, &line_open, &stack, cur_x,
@@ -775,7 +753,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                 for (f, side) in pending_floats.drain(..) {
                     place_float(&mut floats, &mut out, f, side, y);
                 }
-                line_open = stack.clone();
+                line_open = stack.clone(); y = br_clear(tree, *br, &floats, y, crate::tree::is_rtl(tree, root)); // AETHERFLOATBFC (SR1292): a clearing <br> moves the next line below the floats
                 cur_x = 0.0;
                 has_content = false;
                 forced = false;
@@ -915,12 +893,8 @@ fn atomic_shift<F: Fonts + ?Sized>(ctx: &Ctx<F>, parent: NodeId, fallback: &Text
 
 /// Block formatting context roots contain their floats (§10.6.7).
 fn establishes_bfc<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> bool {
-    let p = tree.paint_map.get(&id);
-    p.and_then(|p| p.display_kind) == Some(2)
-        || p.and_then(|p| p.clip).unwrap_or(false)
-        || p.and_then(|p| p.float).is_some_and(|f| f != 0)
-        || matches!(p.and_then(|p| p.position_kind), Some(2 | 3))
-        || matches!(tag(tree, id).as_deref(), Some("td" | "th" | "body"))
+    is_bfc_root(tree, id) // AETHERFLOATBFC (SR1292): the one predicate; the body's containment stays this road's own
+        || matches!(tag(tree, id).as_deref(), Some("body"))
 }
 
 /// Every IFC root in the tree, children before parents (an inline-block's
@@ -1400,7 +1374,7 @@ fn plaintext_align<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F
     let mut iso = 0usize;
     'scan: for (k, it) in items.iter().enumerate().skip(from) {
         match it {
-            Item::Break => break,
+            Item::Break(_) => break,
             Item::Open(id) if iso > 0 || tree.node_map.get(id).is_some_and(|n| matches!(crate::unicode_bidi_tag(&tag(tree, *id).unwrap_or_default(), None, n), 2 | 4 | 5)) => iso += 1,
             Item::Close(_) if iso > 0 => iso -= 1,
             Item::Text(id) => {
@@ -1428,4 +1402,96 @@ fn plaintext_align<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F
     let rtl = found.unwrap_or(root_run.mode.rtl);
     let align = align_code(root_run.text_align, rtl);
     (align, last_line_align(align, root_run.text_align_last, rtl), rtl)
+}
+
+// ---- AETHERFLOATBFC (LEDGER SR1292): the one float fit, the BFC predicate and the floats around an IFC (named tail block) ----
+
+/// AETHERFLOATBFC (SR1292): the line edges (left, right) at `y` in an `avail` wide content box that the floats leave
+/// free (CSS 2.2 §9.5: a float shortens every line box beside it). The inline road's `edges` and the block flow's
+/// `tree::float_flow` both read it.
+pub(crate) fn float_edges(floats: &[Float], y: f32, avail: f32) -> (f32, f32) {
+    let mut l = 0.0f32;
+    let mut r = avail;
+    for f in floats {
+        if y >= f.y && y < f.y + f.h {
+            if f.side == 1 {
+                l = l.max(f.x + f.w);
+            } else {
+                r = r.min(f.x);
+            }
+        }
+    }
+    (l, r.max(l))
+}
+
+/// AETHERFLOATBFC (SR1292): where a `w` wide margin box on `side` (1 left, else right) goes at or below `y`: (x, y),
+/// moving down past floats until it fits (§9.5.1 rule 8 approximation). The inline road's `place_float` and the block
+/// flow's `tree::float_flow` (floats, and a BFC box's drop below) both call it.
+pub(crate) fn float_fit(floats: &[Float], w: f32, side: u8, y: f32, avail: f32) -> (f32, f32) {
+    let mut fy = y;
+    loop {
+        let (l, r) = float_edges(floats, fy, avail);
+        if r - l >= w || floats.iter().all(|f| fy >= f.y + f.h) {
+            return (if side == 1 { l } else { r - w }, fy);
+        }
+        fy = floats.iter().filter(|f| f.y + f.h > fy).map(|f| f.y + f.h).fold(f32::MAX, f32::min);
+    }
+}
+
+/// AETHERFLOATBFC (SR1292): `id` establishes a block formatting context (CSS 2.2 §9.4.1, css-display-3 §2.3): an
+/// inline-block, overflow other than visible, a float, an absolutely positioned / fixed box, `display: flow-root`, a
+/// flex / grid container or item, a table cell. It contains its floats (§10.6.7), keeps its children's margins apart
+/// (collapse.rs) and is placed beside a float rather than under it (`tree::float_flow`).
+pub(crate) fn is_bfc_root<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> bool {
+    let p = tree.paint_map.get(&id);
+    p.and_then(|p| p.display_kind) == Some(2)
+        || p.and_then(|p| p.clip).unwrap_or(false)
+        || p.and_then(|p| p.float).is_some_and(|f| f != 0)
+        || matches!(p.and_then(|p| p.position_kind), Some(2 | 3))
+        || p.and_then(|p| p.flow_root) == Some(true)
+        || p.and_then(|p| p.flex_container) == Some(true)
+        || tree.taffy.parent(id).and_then(|q| tree.paint_map.get(&q)).and_then(|q| q.flex_container) == Some(true)
+        || matches!(tag(tree, id).as_deref(), Some("td" | "th"))
+}
+
+/// AETHERFLOATBFC (SR1292): the block-level floats (`blockwidth::is_block_float`) of the block flows `root` sits in, up
+/// to its nearest BFC root, in `root`'s content-box space: a plain block's lines are shortened by a float beside it, at
+/// any depth of plain blocks (§9.5). Only floats BEFORE the root's branch in tree order count: a later float is placed
+/// from this root's height, so seeing it would let the two feed each other. A BFC root sees none (it is narrowed).
+fn outer_floats<H: Host>(tree: &LayoutTree<H>, root: NodeId) -> Vec<Float> {
+    let mut out = Vec::new();
+    if establishes_bfc(tree, root) {
+        return out;
+    }
+    let rl = *tree.taffy.unrounded_layout(root);
+    let (mut ox, mut oy) = (rl.border.left + rl.padding.left, rl.border.top + rl.padding.top);
+    let mut cur = root;
+    while let Some(p) = tree.taffy.parent(cur) {
+        let cl = *tree.taffy.unrounded_layout(cur);
+        (ox, oy) = (ox + cl.location.x, oy + cl.location.y);
+        let rtl = crate::tree::is_rtl(tree, p);
+        for k in tree.taffy.children(p).unwrap_or_default().into_iter().take_while(|k| *k != cur) {
+            let kl = *tree.taffy.unrounded_layout(k);
+            if !crate::blockwidth::is_block_float(tree, k) {
+                continue;
+            }
+            let side = crate::css::float_side(tree.paint_map.get(&k).and_then(|q| q.float).unwrap_or(0), rtl);
+            out.push(Float { side, x: kl.location.x - kl.margin.left - ox, y: kl.location.y - kl.margin.top - oy, w: kl.size.width + kl.margin.left + kl.margin.right, h: kl.size.height + kl.margin.top + kl.margin.bottom });
+        }
+        if is_bfc_root(tree, p) {
+            break;
+        }
+        cur = p;
+    }
+    out
+}
+
+/// AETHERFLOATBFC (SR1292): CSS 2.2 §9.5.2 on a `<br>` (`clear` from CSS or the HTML `clear` attribute, `tree::br_clear_hint`):
+/// the line after it starts below the floats it clears, those of this root and of the block flows around it.
+fn br_clear<H: Host>(tree: &LayoutTree<H>, br: NodeId, floats: &[Float], y: f32, rtl: bool) -> f32 {
+    let c = crate::css::clear_side(tree.paint_map.get(&br).and_then(|p| p.clear).unwrap_or(0), rtl);
+    if c == 0 {
+        return y;
+    }
+    floats.iter().filter(|f| c == 3 || f.side == c).map(|f| f.y + f.h).fold(y, f32::max)
 }

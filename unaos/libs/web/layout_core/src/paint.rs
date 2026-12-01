@@ -164,6 +164,8 @@ pub struct PaintStyle<H: Host> {
     pub vertical_align: Option<(u8, f32)>,
     /// float: 0 none, 1 left, 2 right, 3 inline-start, 4 inline-end (SR1157: resolved by `css::float_side`).
     pub float: Option<u8>,
+    /// AETHERFLOATBFC (SR1292): `display: flow-root` (css-display-3 §2.3): a block box that establishes a block formatting context (`inline::is_bfc_root`).
+    pub flow_root: Option<bool>,
     /// opacity in [0, 1] (0 also sets `hidden`).
     pub opacity: Option<f32>,
     /// table-layout: fixed (true) / auto (false). On tables.
@@ -351,7 +353,7 @@ impl<H: Host> Default for PaintStyle<H> {
             bg_gradient: None,
             shadows: None,
             vertical_align: None,
-            float: None,
+            float: None, flow_root: None,
             opacity: None,
             table_fixed: None,
             bg_alpha: None,

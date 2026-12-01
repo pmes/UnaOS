@@ -7454,17 +7454,18 @@ mod tests {
         rows
     }
 
-    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-offset: 4px` paints the same band 4 rows lower than the auto
-    /// twin (each measured from its own box top).
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-offset: 4px` paints the same band 4 rows below the BASELINE
+    /// (css-text-decor-4 §2.5), not below the auto position: rows from each box top. Chromium 158: auto [19, 20], 4px
+    /// [22, 23] (AETHERSMALLFIXESTHREE SR1290 moved the pin from "auto + 4", granted by the seat).
     #[test]
-    fn text_underline_offset_four_rows_lower() {
+    fn text_underline_offset_from_baseline() {
         let mut e = text_underline_engine();
         let auto = text_underline_rows(&mut e, "ua", css_wide_red);
         let off = text_underline_rows(&mut e, "uo", css_wide_red);
         assert!(!auto.is_empty() && !off.is_empty(), "both paint red: {auto:?} {off:?}");
         let (ta, to) = (imgalt_rect(&mut e, "ua").1.floor() as i64, imgalt_rect(&mut e, "uo").1.floor() as i64);
-        assert_eq!(off[0] as i64 - to, auto[0] as i64 - ta + 4, "4 rows lower: {off:?} vs {auto:?}");
-        assert_eq!(off.len(), auto.len(), "the same band height");
+        let rel = |r: &[usize], t: i64| r.iter().map(|&y| y as i64 - t).collect::<Vec<_>>();
+        assert_eq!((rel(&auto[..], ta), rel(&off[..], to)), (vec![19, 20], vec![22, 23]), "Chromium 158: auto [19, 20], 4px [22, 23]");
     }
 
     /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-position: under` paints below every row of the "gyp" glyph
@@ -12191,18 +12192,19 @@ b</div>
     /// AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (SR1116): a span that decorates on its own under a 3px div paints its underline
     /// 3 rows lower than its twin under a plain div (each from its own box top; armed: before SR1116 deco_ink reset the
     /// offset at the decorating span and both painted at auto), and so does a `<u>` under a 3px div.
+    /// AETHERSMALLFIXESTHREE (SR1290, granted): the 3px offset is from the baseline. Chromium 158: rows from each box top:
+    /// `#ia` [19, 20], `#io` [21, 22], `#iu` [21, 22].
     #[test]
     fn underline_offset_inherit_paints_lower() {
         let mut e = underline_offset_inherit_engine();
         let auto = text_underline_rows(&mut e, "ia", css_wide_red);
         let ta = imgalt_rect(&mut e, "ia").1.floor() as i64;
-        assert!(!auto.is_empty(), "the auto twin paints red: {auto:?}");
+        assert_eq!(auto.iter().map(|&y| y as i64 - ta).collect::<Vec<_>>(), vec![19, 20], "the auto twin (Chromium 158: [19, 20])");
         for id in ["io", "iu"] {
             let off = text_underline_rows(&mut e, id, css_wide_red);
             assert!(!off.is_empty(), "{id} paints red");
             let t = imgalt_rect(&mut e, id).1.floor() as i64;
-            assert_eq!(off[0] as i64 - t, auto[0] as i64 - ta + 3, "{id} 3 rows lower: {off:?} vs {auto:?}");
-            assert_eq!(off.len(), auto.len(), "{id} the same band height");
+            assert_eq!(off.iter().map(|&y| y as i64 - t).collect::<Vec<_>>(), vec![21, 22], "{id}: 3px below the baseline (Chromium 158: [21, 22]): {off:?} vs {auto:?}");
         }
     }
 
@@ -12874,22 +12876,27 @@ b</div>
 
     /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the overline paints red rows above the strike band (at baseline − ascent,
     /// the top of the glyphs) and none in the underline band (armed: before SR1128 `#ov` painted no red row).
+    /// AETHERSMALLFIXESTHREE (SR1290, granted move): the overline sits ABOVE the box. Chromium 158 (rows from each div's top,
+    /// 8px above scanned): `#ov` [] (top 0: off the surface), `#po` [-2, -1], `#ts2` [11, 12], `#tu2` [19, 20].
     #[test]
     fn overline_paints_above() {
         let mut e = overline_engine();
-        let (over, under, strike) = (text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"), text_decoration_line_reset_rows(&mut e, "ts2"));
-        assert!(!over.is_empty(), "armed: the overline paints red rows");
+        assert_eq!(small_fixes_three_rows(&mut e, "ov"), Vec::<i64>::new(), "Chromium 158: [] (off the surface)");
+        let (over, under, strike) = (small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"), small_fixes_three_rows(&mut e, "ts2"));
+        assert_eq!((&over, &strike, &under), (&vec![-2, -1], &vec![11, 12], &vec![19, 20]), "Chromium 158");
         assert!(!under.is_empty() && !strike.is_empty(), "the twins paint: {under:?} {strike:?}");
         let top = *strike.iter().min().unwrap();
         assert!(over.iter().all(|r| *r < top), "the overline sits above the strike band: {over:?} vs {strike:?}");
         assert!(over.iter().all(|r| !under.contains(r)), "no overline row in the underline band: {over:?} vs {under:?}");
     }
 
-    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands.
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands. AETHERSMALLFIXESTHREE (SR1290,
+    /// granted move): Chromium 158: `#ou` [-2, -1, 19, 20] = `#po`'s overline band [-2, -1] + `#tu2`'s underline [19, 20].
     #[test]
     fn overline_underline_both() {
         let mut e = overline_engine();
-        let (both, over, under) = (text_decoration_line_reset_rows(&mut e, "ou"), text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"));
+        let (both, over, under) = (small_fixes_three_rows(&mut e, "ou"), small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"));
+        assert_eq!(both, vec![-2, -1, 19, 20], "Chromium 158");
         assert!(!over.is_empty() && !under.is_empty(), "the twins paint: {over:?} {under:?}");
         assert!(over.iter().all(|r| both.contains(r)), "the overline band: {both:?} vs {over:?}");
         assert!(under.iter().all(|r| both.contains(r)), "the underline band: {both:?} vs {under:?}");
@@ -12900,9 +12907,7 @@ b</div>
     #[test]
     fn overline_propagates_into_child() {
         let mut e = overline_engine();
-        let (through, over) = (text_decoration_line_reset_rows(&mut e, "po"), text_decoration_line_reset_rows(&mut e, "ov"));
-        assert!(!over.is_empty(), "armed: the overline paints");
-        assert_eq!(through, over, "the parent's overline paints through the span");
+        assert_eq!(small_fixes_three_rows(&mut e, "po"), vec![-2, -1], "the parent's overline paints through the span (AETHERSMALLFIXESTHREE SR1290 granted move; Chromium 158: [-2, -1])");
         assert_eq!(font_shorthand_cs(&mut e, "pos", "textDecorationLine"), "none");
     }
 
@@ -12921,9 +12926,8 @@ b</div>
     #[test]
     fn overline_link_no_underline() {
         let mut e = overline_engine();
-        let (link, over) = (text_decoration_line_reset_rows(&mut e, "ao"), text_decoration_line_reset_rows(&mut e, "ov"));
-        assert!(!over.is_empty(), "armed: the overline paints");
-        assert_eq!(link, over, "the link paints the overline only");
+        let (link, over) = (small_fixes_three_rows(&mut e, "ao"), small_fixes_three_rows(&mut e, "po"));
+        assert_eq!((&link, &over), (&vec![-2, -1], &vec![-2, -1]), "the link paints the overline only (AETHERSMALLFIXESTHREE SR1290 granted move; Chromium 158: [-2, -1] both)");
         assert_eq!(font_shorthand_cs(&mut e, "aol", "textDecorationLine"), "overline");
     }
 
@@ -27637,13 +27641,14 @@ hello!</pre>
         assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
     }
 
-    /// (26) KNOWN DEFECT (AETHERAUDITORACLECHECK SR1285, measured in Chromium 158): `overline`. Today: the red rows are in the top 0.3 of the box (this assert). Browser: the overline paints just ABOVE the inline box (rows -2 and -1 from the box top; at a box top of 0 nothing lands on the surface, rows []), never inside it. Chromium 158: rows -2..-1. Owed AETHER-TEXT-OVERLINE-POSITION.
+    /// (26) `overline` paints just ABOVE the inline box (rows -2 and -1 from the box top), never inside it: at a box top of 0
+    /// nothing lands on the surface. Chromium 158: rows [] (AETHERSMALLFIXESTHREE SR1290 flipped the SR1285 pin).
     #[test]
-    fn audit_text_decoration_overline_band_known_defect() {
+    fn audit_text_decoration_overline_band() {
         let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
         let h = imgalt_rect(&mut e, "u").3;
         let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
-        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "today: inside the box's top 0.3 ({rows:?}, h {h}; Chromium 158: rows -2..-1, above the box)");
+        assert!(rows.is_empty(), "browser: above the box, off the surface ({rows:?}, h {h}; Chromium 158: rows [])");
     }
 
     /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
@@ -30998,10 +31003,10 @@ hello!</pre>
         assert!(audit_gfx_nums(&got, r##"data:image/png;base64,"##, 3.0), "{got}");
     }
 
-    /// (23) KNOWN DEFECT: toDataURL('image/jpeg', 0.5) is a JPEG data URL. Chromium 158: `data:image/jpeg;base64,`. Today: `data:image/png;base64,i`. Cause: `canvas_to_data_url` (handlers/aether/src/js/canvas.rs:1562-1572) falls back to PNG for every type but image/png (pixel_core has a PNG encoder only). Owed AETHER-CANVAS-JPEG-ENCODE.
+    /// (23) toDataURL('image/jpeg', 0.5) is a JPEG data URL. Chromium 158: `data:image/jpeg;base64,` (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_canvas_to_data_url_jpeg_known_defect() {
-        assert_eq!(audit_gfx_cv(r##"return C.toDataURL('image/jpeg', 0.5).slice(0, 23);"##), r##"data:image/png;base64,i"##, "today (Chromium: data:image/jpeg;base64,)");
+    fn audit_gfx_canvas_to_data_url_jpeg() {
+        assert_eq!(audit_gfx_cv(r##"return C.toDataURL('image/jpeg', 0.5).slice(0, 23);"##), r##"data:image/jpeg;base64,"##);
     }
 
     /// (23) an unsupported type falls back to PNG. Chromium 158: `data:image/png;base64,`.
@@ -31037,10 +31042,10 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##""##, r##"var o = new OffscreenCanvas(10, 10); var x = o.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10); return (x instanceof OffscreenCanvasRenderingContext2D) + ':' + Array.from(x.getImageData(5, 5, 1, 1).data).join();"##), r##"true:255,0,0,255"##);
     }
 
-    /// (24) KNOWN DEFECT: transferControlToOffscreen is a function and answers an OffscreenCanvas of the element's size. Chromium 158: `true:20x30`. Today: `absent`. Cause: HTMLCanvasElement gets getContext / toDataURL / width / height only (handlers/aether/src/js/canvas.rs:2067-2072); no transferControlToOffscreen. Owed AETHER-CANVAS-TRANSFER-CONTROL.
+    /// (24) transferControlToOffscreen is a function and answers an OffscreenCanvas of the element's size. Chromium 158: `true:20x30` (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_canvas_transfer_control_to_offscreen_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="20" height="30"></canvas>"##, r##"var c = document.getElementById('c'); if (typeof c.transferControlToOffscreen !== 'function') return 'absent'; var o = c.transferControlToOffscreen(); return (o instanceof OffscreenCanvas) + ':' + o.width + 'x' + o.height;"##), r##"absent"##, "today (Chromium: true:20x30)");
+    fn audit_gfx_canvas_transfer_control_to_offscreen() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="20" height="30"></canvas>"##, r##"var c = document.getElementById('c'); if (typeof c.transferControlToOffscreen !== 'function') return 'absent'; var o = c.transferControlToOffscreen(); return (o instanceof OffscreenCanvas) + ':' + o.width + 'x' + o.height;"##), r##"true:20x30"##);
     }
 
     /// (25) the devicePixelRatio idiom: width = css*dpr, scale(dpr, dpr), the drawing lands in CSS units. Chromium 158: `1:100:0,0,0,255`.
@@ -31257,11 +31262,11 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<img id="i" style="width:100px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"100x50"##);
     }
 
-    /// (50) KNOWN DEFECT: CSS background-image: an svg data URL. Chromium 158: [[0,0,255],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: `extract_css_url` (unaos/libs/web/layout_core/src/css.rs:2361-2364) ends the URL at the first `)` even inside quotes, so the SVG is cut at `rgb(0,0,255`. Owed AETHER-CSS-URL-QUOTED-PAREN.
+    /// (50) CSS background-image: an svg data URL whose quoted text holds `rgb(0,0,255)`. Chromium 158: [[0,0,255],[255,255,255]] (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_svg_css_background_image_known_defect() {
+    fn audit_gfx_svg_css_background_image() {
         let got = audit_gfx_px(r##"#b { width: 100px; height: 100px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='rgb(0,0,255)'/%3E%3C/svg%3E") }"##, r##"<div id="b"></div>"##, r##""##, &[(50, 50), (150, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(0, 0, 255), (255, 255, 255)], 8), "{got:?}");
     }
 
     /// (51) the D3 road: createElementNS + setAttribute builds a visible circle. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
@@ -31670,11 +31675,11 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"cb:image/png:true"##, 400), r##"cb:image/png:true"##);
     }
 
-    /// (23) KNOWN DEFECT: toBlob(cb, 'image/jpeg') calls back with an image/jpeg Blob. Chromium 158: `blob:image/jpeg`. Today: `blob:image/png`. Cause: the PRELUDE's `toBlob` (handlers/aether/src/js/canvas.rs:2300-2306) ignores its type argument: `blobOf` always makes an image/png Blob of the PNG bytes. Owed AETHER-CANVAS-JPEG-ENCODE.
+    /// (23) toBlob(cb, 'image/jpeg') calls back with an image/jpeg Blob. Chromium 158: `blob:image/jpeg` (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_canvas_to_blob_jpeg_type_known_defect() {
+    fn audit_gfx_canvas_to_blob_jpeg_type() {
         let mut e = audit_js_page("", r##""##, r##"var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { L('blob:' + b.type); }, 'image/jpeg', 0.8)"##);
-        assert_eq!(live_loop_frames(&mut e, r##"blob:image/png"##, 400), r##"blob:image/png"##, "today (Chromium: blob:image/jpeg)");
+        assert_eq!(live_loop_frames(&mut e, r##"blob:image/jpeg"##, 400), r##"blob:image/jpeg"##);
     }
 
     /// (53) stroke-dasharray in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
@@ -32770,13 +32775,12 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,30,400,10");
     }
 
-    /// KNOWN DEFECT: A `display: flow-root` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
-    /// Today: `0,30,400,10 0,30,400,10`. Cause: `display: flow-root` maps to the plain block box
-    /// (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and establishes no block formatting context. Owed
-    /// AETHER-LAYOUT-FLOW-ROOT-BFC.
+    /// A `display: flow-root` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
+    /// AETHERFLOATBFC (SR1292, flipped in place; was `0,30,400,10 0,30,400,10`): flow-root sets `PaintStyle::flow_root` and
+    /// `inline::is_bfc_root` keeps collapse's `joins_children` off.
     #[test]
-    fn audit_layout_collapse_prevented_flow_root_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,30,400,10 0,30,400,10", "today (Chromium 158: 0,0,400,40 0,30,400,10)");
+    fn audit_layout_collapse_prevented_flow_root() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,30,400,10");
     }
 
     /// A column flex container keeps its item's 20px top margin inside. Chromium 158: `0,0,400,30 0,20,400,10`.
@@ -32797,14 +32801,12 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#p { display: inline-block; width: 100px; vertical-align: top } #c { margin-top: 20px; height: 10px }"#, r#"<div><div id="p"><div id="c"></div></div></div>"#, "p c"), "0,0,100,30 0,20,100,10");
     }
 
-    /// KNOWN DEFECT: A float's 20px top margin never collapses with its parent: the parent stays 0 tall at y 0. Chromium 158:
-    /// `0,0,400,0 0,20,50,10`. Today: `0,20,400,0 0,20,50,10`. Cause: there is no float layout: the "float approximation"
-    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
-    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
-    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// A float's 20px top margin never collapses with its parent: the parent stays 0 tall at y 0. Chromium 158:
+    /// `0,0,400,0 0,20,50,10`. AETHERFLOATBFC (SR1292, flipped in place; was `0,20,400,0 0,20,50,10`): collapse's
+    /// `in_flow_block` refuses a float.
     #[test]
-    fn audit_layout_collapse_prevented_float_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#p { } #f { float: left; margin-top: 20px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p f"), "0,20,400,0 0,20,50,10", "today (Chromium 158: 0,0,400,0 0,20,50,10)");
+    fn audit_layout_collapse_prevented_float() {
+        assert_eq!(audit_layout_rects(r#"#p { } #f { float: left; margin-top: 20px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p f"), "0,0,400,0 0,20,50,10");
     }
 
     /// `width: 100px; margin: 0 auto` centres the block. Chromium 158: `150,0,100,10`.
@@ -32949,12 +32951,11 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0");
     }
 
-    /// KNOWN DEFECT: A `display: flow-root` parent grows to its 40px float. Chromium 158: `0,0,400,40`. Today: `0,0,400,0`.
-    /// Cause: `display: flow-root` maps to the plain block box (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and
-    /// establishes no block formatting context. Owed AETHER-LAYOUT-FLOW-ROOT-BFC.
+    /// A `display: flow-root` parent grows to its 40px float. Chromium 158: `0,0,400,40`. AETHERFLOATBFC (SR1292, flipped in
+    /// place; was `0,0,400,0`): `inline::establishes_bfc` reads `is_bfc_root`, which flow-root satisfies.
     #[test]
-    fn audit_layout_flow_root_contains_float_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0", "today (Chromium 158: 0,0,400,40)");
+    fn audit_layout_flow_root_contains_float() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,40");
     }
 
     /// An `overflow: hidden` parent grows to its 40px float. Chromium 158: `0,0,400,40`.
@@ -32963,33 +32964,26 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,40");
     }
 
-    /// KNOWN DEFECT: The media object: an `overflow: hidden` body beside a 50px left float starts at x 50 and is 350 wide.
-    /// Chromium 158: `50,0,350,20`. Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
-    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
-    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
-    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// The media object: an `overflow: hidden` body beside a 50px left float starts at x 50 and is 350 wide.
+    /// Chromium 158: `50,0,350,20`. AETHERFLOATBFC (SR1292, flipped in place; was `0,50,400,20`): the float is out of flow
+    /// (`blockwidth::float_out`) and `tree::float_flow` narrows the BFC sibling beside it.
     #[test]
-    fn audit_layout_media_object_bfc_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 50,0,350,20)");
+    fn audit_layout_media_object_bfc() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "50,0,350,20");
     }
 
-    /// KNOWN DEFECT: The media object with a 10px float margin-right: the body starts at x 60. Chromium 158: `60,0,340,20`.
-    /// Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
-    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
-    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
-    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// The media object with a 10px float margin-right: the body starts at x 60. Chromium 158: `60,0,340,20`.
+    /// AETHERFLOATBFC (SR1292, flipped in place; was `0,50,400,20`): the narrowing reads the float's margin box.
     #[test]
-    fn audit_layout_media_object_float_margin_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px; margin-right: 10px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 60,0,340,20)");
+    fn audit_layout_media_object_float_margin() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px; margin-right: 10px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "60,0,340,20");
     }
 
-    /// KNOWN DEFECT: A plain block beside a float still spans the full 400 under it. Chromium 158: `0,0,400,20`. Today:
-    /// `0,50,400,20`. Cause: there is no float layout: the "float approximation" (unaos/libs/web/layout_core/src/css.rs:1100-1142
-    /// `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it takes block space (the next block starts under
-    /// it, its margins act as an in-flow box's) and no block formatting context narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    /// A plain block beside a float still spans the full 400 under it. Chromium 158: `0,0,400,20`. AETHERFLOATBFC (SR1292,
+    /// flipped in place; was `0,50,400,20`): the float takes no block space.
     #[test]
-    fn audit_layout_block_beside_float_no_bfc_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 0,0,400,20)");
+    fn audit_layout_block_beside_float_no_bfc() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,0,400,20");
     }
 
     /// A right float of 60 sits at x 340 beside a left float. Chromium 158: `0,0,50,20 340,0,60,20`.
@@ -34824,6 +34818,326 @@ hello!</pre>
         let r = svgi_rect(&mut e, "s");
         assert!(r.0 == 0.0 && (r.1 - 18.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
         assert_eq!(imgalt_px(&e, 10, (r.1 + 5.0) as usize), SVGI_R);
+    }
+
+    // ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): quoted url() strings, JPEG export, transferControlToOffscreen, decoration rows (named tail block) ----
+    // Every `Chromium 158` value was MEASURED in the container's headless Chromium 158.0.8127.36 (Playwright, one worker, no
+    // network: `--host-resolver-rules` mapping every host but 127.0.0.1 to NOTFOUND, every non-local request aborted and
+    // asserted absent) on the page each helper builds.
+
+    /// SR1290: a 100x100 `#b` whose background-image is `url` (written into the declaration as-is), sampled inside and outside.
+    fn small_fixes_three_bg(url: &str) -> Vec<(u8, u8, u8)> {
+        audit_gfx_px(&format!("#b {{ width: 100px; height: 100px; background-image: {url} }}"), r#"<div id="b"></div>"#, "", &[(50, 50), (150, 50)])
+    }
+
+    /// SR1290: a double-quoted svg data url holding a LONE `)` (in `<desc>`) and `rgb(0,128,0)` paints. Chromium 158: [[0,128,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_url_quoted_lone_paren() {
+        let got = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3E)%3C/desc%3E%3Crect width='10' height='10' fill='rgb(0,128,0)'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&got, &[(0, 128, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: a double-quoted url whose svg uses backslash-escaped double quotes. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_url_escaped_quote() {
+        let got = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"%3E%3Crect width=\"10\" height=\"10\" fill=\"rgb(255,0,0)\"/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: the url is unescaped exactly once on its way to the decoder: `bl\ue` is `blue` (Chromium 158: [[0,0,255],[255,255,255]]),
+    /// `%5C` stays a percent escape the data: url decodes (Chromium 158: [[0,128,0],[255,255,255]]) and `\\` is one backslash
+    /// in the svg text (Chromium 158: [[255,128,0],[255,255,255]]).
+    #[test]
+    fn small_fixes_three_url_unescaped_once() {
+        let esc = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='bl\ue'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&esc, &[(0, 0, 255), (255, 255, 255)], 8), "backslash escape: {esc:?}");
+        let pct = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3Ea%5Cb%3C/desc%3E%3Crect width='10' height='10' fill='rgb(0,128,0)'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&pct, &[(0, 128, 0), (255, 255, 255)], 8), "%5C: {pct:?}");
+        let dbl = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3Ea\\b%3C/desc%3E%3Crect width='10' height='10' fill='rgb(255,128,0)'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&dbl, &[(255, 128, 0), (255, 255, 255)], 8), "escaped backslash: {dbl:?}");
+    }
+
+    /// SR1290: an UNQUOTED url is unchanged (Chromium 158: [[255,0,255],[255,255,255]] at (25,25) / (75,75), 50px no-repeat),
+    /// and an unquoted `\)` is a literal parenthesis (Chromium 158: [[0,255,255],[255,255,255]]).
+    #[test]
+    fn small_fixes_three_url_unquoted() {
+        let svg = "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22%23ff00ff%22%2F%3E%3C%2Fsvg%3E";
+        let got = audit_gfx_px(&format!("#b {{ width: 100px; height: 100px; background: url({svg}) no-repeat; background-size: 50px 50px }}"), r#"<div id="b"></div>"#, "", &[(25, 25), (75, 75)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 255), (255, 255, 255)], 8), "{got:?}");
+        let got = small_fixes_three_bg(r#"url(data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Cdesc%3E\)%3C%2Fdesc%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22%2300ffff%22%2F%3E%3C%2Fsvg%3E)"#);
+        assert!(audit_gfx_near(&got, &[(0, 255, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: image-set's url option goes through the same extractor: a lone `)` inside its quotes. Chromium 158: [[0,128,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_image_set_quoted_lone_paren() {
+        let got = small_fixes_three_bg(r#"image-set(url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3E)%3C/desc%3E%3Crect width='10' height='10' fill='rgb(0,128,0)'/%3E%3C/svg%3E") 1x)"#);
+        assert!(audit_gfx_near(&got, &[(0, 128, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: toDataURL('image/jpeg') is a JFIF stream (SOI ff d8 ff is `/9j/` in base64). Chromium 158: `data:image/jpeg;base64,/9j/`.
+    #[test]
+    fn small_fixes_three_jpeg_prefix() {
+        assert_eq!(audit_gfx_cv("X.fillStyle = 'rgb(200,40,60)'; X.fillRect(0, 0, 100, 100); return C.toDataURL('image/jpeg', 0.92).slice(0, 27);"), "data:image/jpeg;base64,/9j/");
+    }
+
+    /// SR1290: the default quality is 0.92, an out-of-range quality is the default, the type is case-insensitive. Chromium 158:
+    /// `true,true,data:image/jpeg;base64`.
+    #[test]
+    fn small_fixes_three_jpeg_quality_default() {
+        assert_eq!(audit_gfx_cv("X.fillStyle = 'rgb(200,40,60)'; X.fillRect(0, 0, 100, 100); X.fillStyle = 'rgb(10,200,30)'; X.fillRect(20, 20, 50, 30); return [C.toDataURL('image/jpeg') === C.toDataURL('image/jpeg', 0.92), C.toDataURL('image/jpeg', 7) === C.toDataURL('image/jpeg'), C.toDataURL('IMAGE/JPEG').slice(0, 22)].join();"), "true,true,data:image/jpeg;base64");
+    }
+
+    /// SR1290: quality 0.1 encodes shorter than 0.9. Chromium 158: `true`.
+    #[test]
+    fn small_fixes_three_jpeg_quality_size() {
+        assert_eq!(audit_gfx_cv("for (var i = 0; i < 100; i += 10) { X.fillStyle = 'rgb(' + (i * 2) + ',' + (255 - i * 2) + ',' + i + ')'; X.fillRect(i, 0, 10, 100); } X.beginPath(); X.arc(50, 50, 30, 0, 7); X.fillStyle = 'white'; X.fill(); return C.toDataURL('image/jpeg', 0.1).length < C.toDataURL('image/jpeg', 0.9).length;"), "true");
+    }
+
+    /// SR1290: the JPEG decodes back through an <img> to the source colour within 8 per channel, and transparent pixels come
+    /// out opaque BLACK (naturalWidth / naturalHeight: a detached <img>'s `width` reads 0 in Aether, a separate gap). Chromium 158:
+    /// `rt:100x100:true:true`.
+    #[test]
+    fn small_fixes_three_jpeg_round_trip() {
+        let mut e = audit_js_page("", "", "var C = document.createElement('canvas'); C.width = 100; C.height = 100; var X = C.getContext('2d'); X.fillStyle = 'rgb(200,40,60)'; X.fillRect(0, 0, 100, 100); X.clearRect(50, 0, 50, 100); var i = new Image(); i.onload = function () { var D = document.createElement('canvas'); D.width = 100; D.height = 100; var y = D.getContext('2d'); y.drawImage(i, 0, 0); var a = y.getImageData(25, 50, 1, 1).data, b = y.getImageData(75, 50, 1, 1).data; var n = function (p, r, g, bl) { return Math.abs(p[0] - r) <= 8 && Math.abs(p[1] - g) <= 8 && Math.abs(p[2] - bl) <= 8 && p[3] === 255; }; L('rt:' + i.naturalWidth + 'x' + i.naturalHeight + ':' + n(a, 200, 40, 60) + ':' + n(b, 0, 0, 0)); }; i.src = C.toDataURL('image/jpeg', 0.92);");
+        assert_eq!(live_loop_frames(&mut e, "rt:100x100:true:true", 400), "rt:100x100:true:true");
+    }
+
+    /// SR1290: toBlob(cb, 'image/jpeg', q) hands real JPEG bytes (SOI ff d8 ff). Chromium 158: `jb:image/jpeg:255,216,255`.
+    #[test]
+    fn small_fixes_three_jpeg_to_blob_bytes() {
+        let mut e = audit_js_page("", "", "var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { b.arrayBuffer().then(function (a) { var u = new Uint8Array(a); L('jb:' + b.type + ':' + u[0] + ',' + u[1] + ',' + u[2]); }); }, 'image/jpeg', 0.8)");
+        assert_eq!(live_loop_frames(&mut e, "jb:image/jpeg:255,216,255", 400), "jb:image/jpeg:255,216,255");
+    }
+
+    /// SR1290: OffscreenCanvas.convertToBlob({ type: 'image/jpeg' }). Chromium 158: `cj:image/jpeg:true`.
+    #[test]
+    fn small_fixes_three_jpeg_convert_to_blob() {
+        let mut e = audit_js_page("", "", "var o = new OffscreenCanvas(4, 4); o.getContext('2d').fillRect(0, 0, 4, 4); o.convertToBlob({ type: 'image/jpeg', quality: 0.5 }).then(function (b) { L('cj:' + b.type + ':' + (b.size > 0)); }, function (e) { L('rej:' + e); })");
+        assert_eq!(live_loop_frames(&mut e, "cj:image/jpeg:true", 400), "cj:image/jpeg:true");
+    }
+
+    /// SR1290: a second transferControlToOffscreen, getContext after a transfer, and a transfer of a canvas holding a context
+    /// throw InvalidStateError (Chromium 158's three messages, below).
+    #[test]
+    fn small_fixes_three_transfer_control_throws() {
+        let c = r#"<canvas id="c" width="20" height="30"></canvas>"#;
+        assert_eq!(audit_gfx_js(c, "var c = document.getElementById('c'); c.transferControlToOffscreen(); c.transferControlToOffscreen(); return 'no throw';"), "throw:InvalidStateError: Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas for more than one time.");
+        assert_eq!(audit_gfx_js(c, "var c = document.getElementById('c'); c.transferControlToOffscreen(); return String(c.getContext('2d'));"), "throw:InvalidStateError: Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.");
+        assert_eq!(audit_gfx_js(c, "var c = document.getElementById('c'); c.getContext('2d'); c.transferControlToOffscreen(); return 'no throw';"), "throw:InvalidStateError: Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context.");
+    }
+
+    /// SR1290: the transferred OffscreenCanvas's context is an OffscreenCanvasRenderingContext2D whose `canvas` is it; the element
+    /// keeps its size. Chromium 158: `true:true:100x100`.
+    #[test]
+    fn small_fixes_three_transfer_control_context() {
+        assert_eq!(audit_gfx_js(r#"<canvas id="c" width="100" height="100"></canvas>"#, "var c = document.getElementById('c'); var o = c.transferControlToOffscreen(); var x = o.getContext('2d'); return (x.canvas === o) + ':' + (x instanceof OffscreenCanvasRenderingContext2D) + ':' + c.width + 'x' + c.height;"), "true:true:100x100");
+    }
+
+    /// SR1290: a red rect drawn on the transferred OffscreenCanvas shows on the element. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_transfer_control_paints() {
+        let got = audit_gfx_px("", r#"<canvas id="c" width="100" height="100" style="display:block"></canvas><script>var x = document.getElementById('c').transferControlToOffscreen().getContext('2d'); x.fillStyle = 'rgb(255,0,0)'; x.fillRect(10, 10, 40, 40);</script>"#, "", &[(30, 30), (70, 70)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: resizing the OffscreenCanvas resizes the bitmap the element paints, scaled into a CSS-sized 100x100 box: a 25px
+    /// rect on a 50x50 bitmap covers the box's top-left 50px, the blue background shows past it. Chromium 158:
+    /// [[255,0,0],[255,0,0],[0,0,255]] at (10,10) / (40,40) / (60,60). (An attribute-sized element's box following the bitmap's
+    /// size is owed: AETHER-OFFSCREEN-PLACEHOLDER-INTRINSIC-SIZE.)
+    #[test]
+    fn small_fixes_three_transfer_control_resize() {
+        let got = audit_gfx_px("", r#"<canvas id="c" width="100" height="100" style="display:block;width:100px;height:100px;background:rgb(0,0,255)"></canvas><script>var o = document.getElementById('c').transferControlToOffscreen(); var x = o.getContext('2d'); o.width = 50; o.height = 50; x.fillStyle = 'rgb(255,0,0)'; x.fillRect(0, 0, 25, 25);</script>"#, "", &[(10, 10), (40, 40), (60, 60)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 0, 0), (0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: the rows (from floor of the span's box top, scanning 8px above and below it) of `line` red decoration on a
+    /// `mmmm` span with `style` AFTER the shorthand (which resets the thickness), in a padding-top:20px div on `audit_css_engine`'s page.
+    fn small_fixes_three_deco(line: &str, style: &str) -> Vec<i64> {
+        let mut e = audit_css_engine("", &format!(r#"<div style="padding-top:20px"><span id="u" style="text-decoration:{line} rgb(255,0,0);{style}">mmmm</span></div>"#));
+        let (l, t, w, h) = imgalt_rect(&mut e, "u");
+        let (x0, x1) = (l.floor() as usize, ((l + w).ceil() as usize).min(e.width as usize));
+        let (y0, y1) = (t.floor() as usize - 8, (t + h).ceil() as usize + 8);
+        (y0..y1).filter(|&y| (x0..x1).any(|x| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 })).map(|y| y as i64 - t.floor() as i64).collect()
+    }
+
+    /// SR1290: overline sits ABOVE the box by its thickness; underline and line-through as measured. Chromium 158 (overline /
+    /// underline / line-through): 16px [-1] / [15] / [9]; 20px [-2,-1] / [19,20] / [11,12]; 30px [-3,-2,-1] / [29,30,31] / [17,18,19].
+    #[test]
+    fn small_fixes_three_decoration_rows() {
+        for (fs, o, u, l) in [(16, vec![-1], vec![15], vec![9]), (20, vec![-2, -1], vec![19, 20], vec![11, 12]), (30, vec![-3, -2, -1], vec![29, 30, 31], vec![17, 18, 19])] {
+            let st = format!("font-size:{fs}px");
+            assert_eq!((small_fixes_three_deco("overline", &st), small_fixes_three_deco("underline", &st), small_fixes_three_deco("line-through", &st)), (o, u, l), "{fs}px");
+        }
+    }
+
+    /// SR1290: `text-decoration-thickness: 4px` at 20px: every line takes its offset from THAT thickness. Chromium 158: overline
+    /// [-4,-3,-2,-1], underline [20,21,22,23], line-through [10,11,12,13].
+    #[test]
+    fn small_fixes_three_decoration_thickness_rows() {
+        let st = "font-size:20px;text-decoration-thickness:4px";
+        assert_eq!(small_fixes_three_deco("overline", st), vec![-4, -3, -2, -1]);
+        assert_eq!(small_fixes_three_deco("underline", st), vec![20, 21, 22, 23]);
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![10, 11, 12, 13]);
+    }
+
+    /// SR1290: `text-underline-offset: 5px` at 20px puts the underline 5px below the baseline and moves no other line. Chromium
+    /// 158: underline [23,24], overline [-2,-1], line-through [11,12].
+    #[test]
+    fn small_fixes_three_decoration_underline_offset_rows() {
+        let st = "font-size:20px;text-underline-offset:5px";
+        assert_eq!(small_fixes_three_deco("underline", st), vec![23, 24]);
+        assert_eq!(small_fixes_three_deco("overline", st), vec![-2, -1]);
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![11, 12]);
+    }
+
+    /// SR1290: element `id`'s rows holding a `css_wide_red` pixel, from floor of its box top, scanning from 8px ABOVE the box (an
+    /// overline paints there) to 8px below it (the SR1128 overline pins' reader; `text_decoration_line_reset_rows` starts at the top).
+    fn small_fixes_three_rows(e: &mut crate::AetherEngine, id: &str) -> Vec<i64> {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = ((t.floor() - 8.0).max(0.0) as usize, ((t + h).ceil() as usize + 8).min(sh));
+        (y0..y1).filter(|&y| (x0..x1).any(|x| css_wide_red(imgalt_px(e, x, y)))).map(|y| y as i64 - t.floor() as i64).collect()
+    }
+
+    // ---- AETHERFLOATBFC (LEDGER SR1292): block-level floats out of flow, BFC boxes beside them, flow-root (tests) ----
+
+    /// AETHERFLOATBFC (SR1292): the media object with a `display: flow-root` body, then a `display: flex` body: each is a
+    /// BFC beside the 50px float. Chromium 158: `0,0,50,50 50,0,350,20` both.
+    #[test]
+    fn float_bfc_media_object_flow_root_and_flex() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{display:flow-root;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "0,0,50,50 50,0,350,20");
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{display:flex;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "0,0,50,50 50,0,350,20");
+    }
+
+    const FLOAT_BFC_LINES_CSS: &str = "#m{float:left;width:50px;height:30px} #t{line-height:20px} .i{display:inline-block;width:200px;height:20px;vertical-align:top}";
+    const FLOAT_BFC_LINES: &str = r#"<span class="i" id="a"></span><span class="i" id="b"></span><span class="i" id="c"></span>"#;
+
+    /// AETHERFLOATBFC (SR1292): a plain block after a 50x30 float starts at y 0; its lines start at x 50 beside the float and
+    /// at x 0 below it (`inline::outer_floats` seeds the line breaker). Chromium 158: `0,0,400,60 50,0,200,20 50,20,200,20
+    /// 0,40,200,20`.
+    #[test]
+    fn float_bfc_plain_block_lines_shortened() {
+        let body = format!(r#"<div id="m"></div><div id="t">{FLOAT_BFC_LINES}</div>"#);
+        assert_eq!(audit_layout_rects(FLOAT_BFC_LINES_CSS, &body, "t a b c"), "0,0,400,60 50,0,200,20 50,20,200,20 0,40,200,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): the same lines one plain block deeper are shortened too. Chromium 158: `0,0,400,60 0,0,400,60
+    /// 50,0,200,20 50,20,200,20 0,40,200,20`.
+    #[test]
+    fn float_bfc_nested_plain_block_lines_shortened() {
+        let body = format!(r#"<div id="m"></div><div id="o"><div id="t">{FLOAT_BFC_LINES}</div></div>"#);
+        assert_eq!(audit_layout_rects(FLOAT_BFC_LINES_CSS, &body, "o t a b c"), "0,0,400,60 0,0,400,60 50,0,200,20 50,20,200,20 0,40,200,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a right float and an `overflow: hidden` sibling: the float at x 350, the sibling 350 wide.
+    /// Chromium 158: `350,0,50,50 0,0,350,20`.
+    #[test]
+    fn float_bfc_right_float() {
+        assert_eq!(audit_layout_rects("#m{float:right;width:50px;height:50px} #t{overflow:hidden;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "350,0,50,50 0,0,350,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): two left floats stack side by side and the BFC sibling takes the rest. Chromium 158:
+    /// `0,0,50,50 50,0,60,40 110,0,290,20`.
+    #[test]
+    fn float_bfc_two_left_floats_then_bfc() {
+        assert_eq!(audit_layout_rects("#m1{float:left;width:50px;height:50px} #m2{float:left;width:60px;height:40px} #t{overflow:hidden;height:20px}", r#"<div id="m1"></div><div id="m2"></div><div id="t"></div>"#, "m1 m2 t"), "0,0,50,50 50,0,60,40 110,0,290,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a 380px BFC does not fit beside the 50px float and drops below it. Chromium 158: `0,0,50,50
+    /// 0,50,380,20`.
+    #[test]
+    fn float_bfc_too_wide_drops_below() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;width:380px;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "0,0,50,50 0,50,380,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): an auto-width BFC is narrowed to the gap even when its content would fit: x 50, 350 wide.
+    /// Chromium 158: `50,0,350,20 50,0,300,20`.
+    #[test]
+    fn float_bfc_auto_width_bfc_narrowed() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;line-height:20px}", r#"<div id="m"></div><div id="t"><span id="s" style="display:inline-block;width:300px;height:20px;vertical-align:top"></span></div>"#, "t s"), "50,0,350,20 50,0,300,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a BFC's margin-left smaller than the float leaves it at the float edge, a larger one wins.
+    /// Chromium 158: `50,0,350,20` (20px) and `80,0,320,20` (80px).
+    #[test]
+    fn float_bfc_bfc_margin_left() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;margin-left:20px;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "50,0,350,20");
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{overflow:hidden;margin-left:80px;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "80,0,320,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): the BFC sits beside the float's MARGIN box (margin 5 10 5 5). Chromium 158: `5,5,50,50
+    /// 65,0,335,20`.
+    #[test]
+    fn float_bfc_float_margin_box() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px;margin:5px 10px 5px 5px} #t{overflow:hidden;height:20px}", r#"<div id="m"></div><div id="t"></div>"#, "m t"), "5,5,50,50 65,0,335,20");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a parent of a 40px float and a 10px block: a plain parent is 10 tall (floats overhang), a
+    /// flow-root, `overflow: hidden` or floated parent contains the float. Chromium 158: `0,0,400,10`, `0,0,400,40`,
+    /// `0,0,400,40`, `0,0,200,40`.
+    #[test]
+    fn float_bfc_parent_heights() {
+        let body = r#"<div id="p"><div id="m"></div><div id="t"></div></div>"#;
+        let kids = "#m{float:left;width:50px;height:40px} #t{height:10px}";
+        assert_eq!(audit_layout_rects(kids, body, "p"), "0,0,400,10");
+        assert_eq!(audit_layout_rects(&format!("#p{{display:flow-root}} {kids}"), body, "p"), "0,0,400,40");
+        assert_eq!(audit_layout_rects(&format!("#p{{overflow:hidden}} {kids}"), body, "p"), "0,0,400,40");
+        assert_eq!(audit_layout_rects(&format!("#p{{float:left;width:200px}} {kids}"), body, "p"), "0,0,200,40");
+    }
+
+    /// AETHERFLOATBFC (SR1292): `clear: left` puts a block under the left float (clearance, no longer the float's own flow
+    /// space); `clear: right` does not move it. Chromium 158: `0,50,400,10` and `0,0,400,10`.
+    #[test]
+    fn float_bfc_clear_sides() {
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{clear:left;height:10px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,10");
+        assert_eq!(audit_layout_rects("#m{float:left;width:50px;height:50px} #t{clear:right;height:10px}", r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,0,400,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a 200px flex item and grid item holding a float and a block: the item (a BFC) contains the
+    /// 40px float and the block starts at y 0. Chromium 158: `0,0,200,40 0,0,50,40 0,0,200,10` both.
+    #[test]
+    fn float_bfc_flex_and_grid_item() {
+        let body = r#"<div id="f"><div id="fi"><div id="m"></div><div id="t"></div></div></div>"#;
+        assert_eq!(audit_layout_rects("#f{display:flex} #fi{width:200px} #m{float:left;width:50px;height:40px} #t{height:10px}", body, "fi m t"), "0,0,200,40 0,0,50,40 0,0,200,10");
+        assert_eq!(audit_layout_rects("#f{display:grid;grid-template-columns:200px} #m{float:left;width:50px;height:40px} #t{height:10px}", body, "fi m t"), "0,0,200,40 0,0,50,40 0,0,200,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a float after a block with `margin-bottom: 20px` sits at that block's margin edge (30), the
+    /// next block's 30px margin collapses with the 20 (y 40). Chromium 158: `0,0,400,10 0,30,50,10 0,40,400,10`.
+    #[test]
+    fn float_bfc_float_after_margin_bottom() {
+        assert_eq!(audit_layout_rects("#a{height:10px;margin-bottom:20px} #m{float:left;width:50px;height:10px} #b{margin-top:30px;height:10px}", r#"<div id="a"></div><div id="m"></div><div id="b"></div>"#, "a m b"), "0,0,400,10 0,30,50,10 0,40,400,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a float after a block beside an earlier float sits at the block's bottom, beside it.
+    /// Chromium 158: `0,0,50,50 0,0,400,10 50,10,50,10`.
+    #[test]
+    fn float_bfc_float_after_block_beside_float() {
+        assert_eq!(audit_layout_rects("#m1{float:left;width:50px;height:50px} #b{height:10px} #m2{float:left;width:50px;height:10px}", r#"<div id="m1"></div><div id="b"></div><div id="m2"></div>"#, "m1 b m2"), "0,0,50,50 0,0,400,10 50,10,50,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): three 150px floats in 400: the third wraps to the first float bottom it fits under (y 20),
+    /// beside the taller first one. Chromium 158: `0,0,150,30 150,0,150,20 150,20,150,10`.
+    #[test]
+    fn float_bfc_floats_wrap() {
+        assert_eq!(audit_layout_rects(".c{float:left;width:150px}", r#"<div class="c" id="a" style="height:30px"></div><div class="c" id="b" style="height:20px"></div><div class="c" id="c" style="height:10px"></div>"#, "a b c"), "0,0,150,30 150,0,150,20 150,20,150,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): a Bootstrap 3 row: three 25% columns side by side, the table clearfix gives the row their
+    /// height and the next block follows it. Chromium 158: `0,0,400,30 0,0,100,30 100,0,100,30 200,0,100,30 0,30,400,10`.
+    #[test]
+    fn float_bfc_bootstrap_row() {
+        assert_eq!(audit_layout_rects(r#".row::before,.row::after{content:"";display:table} .row::after{clear:both} .c{float:left;width:25%;height:30px}"#, r#"<div class="row" id="r"><div class="c" id="a"></div><div class="c" id="b"></div><div class="c" id="c"></div></div><div id="n" style="height:10px"></div>"#, "r a b c n"), "0,0,400,30 0,0,100,30 100,0,100,30 200,0,100,30 0,30,400,10");
+    }
+
+    /// AETHERFLOATBFC (SR1292): CSS 2.2 Appendix E: a red 50x50 float before a green 20px block paints OVER the block's
+    /// background (the painter's `floats_last`). Chromium 158: (10,10) `255,0,0`, (100,10) `0,128,0`, (10,40) `255,0,0`.
+    #[test]
+    fn float_bfc_paints_over_later_block_background() {
+        let e = audit_css_engine("#m{float:left;width:50px;height:50px;background:rgb(255,0,0)} #t{height:20px;background:rgb(0,128,0)}", r#"<div id="m"></div><div id="t"></div>"#);
+        assert_eq!([imgalt_px(&e, 10, 10), imgalt_px(&e, 100, 10), imgalt_px(&e, 10, 40)], [(255, 0, 0), (0, 128, 0), (255, 0, 0)]);
     }
 
     // ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): block replaced boxes, inline containing blocks, the inline static position, relative % insets, aspect-ratio, overflow: clip, will-change / contain / mix-blend-mode (Chromium 158, offline, 400x200) ----
