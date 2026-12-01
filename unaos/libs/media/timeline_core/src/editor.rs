@@ -15409,7 +15409,7 @@ mod strialinkautoinsert_tests {
 // SR9379's ONE `fill_step` measures the gap in TIMELINE ticks (`fill_gap_len`) and trims a SOURCE edge. At 1x on a forward
 // clip the two are the same and the parent's delta is returned unchanged. At any other rate the source span becomes the
 // one whose timeline length (THE `Clip::len` road, `rated_len`) is the clip's length plus the gap: the largest such span,
-// `scale_q16(len + gap)` (for the out edge of a forward clip exactly `edge_delta(&c, Out, c.end() + gap)`, the drag's
+// `scale_q16(len + gap)`, through THE `rated_span` (SR10170) (for the out edge of a forward clip exactly `edge_delta(&c, Out, c.end() + gap)`, the drag's
 // conversion). A slow clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::OffGrid` (SR9848)
 // as `cut_clean` refuses an off-grid cut. A reversed clip (SR9067) shows its `src_in` side at its timeline end, so the
 // source edge is THE flip `timeline_edge` (out -> in, in -> out) and the clip grows on the gap's side. Both fill-gap
@@ -15421,10 +15421,7 @@ fn fill_src_delta(c: Clip, edge: Edge, gap: i64) -> Result<(Edge, i64), EditErro
         return Ok((edge, gap));
     }
     let want = c.len() + gap;
-    let n = crate::scale_q16(want, crate::eff_rate(c.rate_q16));
-    if crate::rated_len(n, c.rate_q16) != want {
-        return Err(EditError::OffGrid);
-    }
+    let n = crate::rated_span(&c, want)?; // NLE-RATED-SPAN-ONE (SR10170): THE span conversion `set_duration` takes (lib.rs, SR9850)
     Ok((timeline_edge(Some(c), edge, 0).0, n - (c.src_out - c.src_in)))
 }
 
