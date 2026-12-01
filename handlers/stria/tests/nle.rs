@@ -5255,3 +5255,56 @@ fn striatrackmarkssel_refused() {
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striatrackmarkssel: no selection, SEL");
 }
+
+// ---- STRIATRACKMARKSSELKEY (LEDGER SR9762): the track-marks sel chord (named tail block) ----
+
+/// Synth fixture (fps 25, V1 and A1 each 0..35): with A1's first clip selected, from tick 12 the chord `Alt+Shift+M`
+/// (BrowserKey) sets the marks 0..35 in one undo step, dirty, the note wording A1, the playhead and the selection unmoved;
+/// a second press is refused as already spanning A1 (no new undo step); the chord's name as BrowserText is not taken.
+#[test]
+fn striatrackmarksselkey_chord() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.state.select(1, 0).is_ok());
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+M".into())), "a chord name is read from BrowserKey only");
+    assert_eq!((face.marks(), face.state.undo_depth()), ((None, None), 0));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+M".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks A1: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty(), face.state.playhead), ((Some(0), Some(35)), 1, true, 12));
+    assert_eq!(face.state.selection, Some((1, 0)));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+M".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span A1"), (Some(0), Some(35)), 1));
+    println!("striatrackmarksselkey: Alt+Shift+M -> A1 marks 0..35, already");
+}
+
+/// Nothing selected: the chord is refused in `last_error`, the marks, the undo depth and the playhead unchanged, not dirty.
+#[test]
+fn striatrackmarksselkey_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+M".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-marks: sel needs a selected clip"));
+    assert_eq!((face.marks(), face.state.playhead, face.state.undo_depth(), face.dirty()), ((None, None), 5, 0, false));
+    println!("striatrackmarksselkey: no selection, refused");
+}
+
+/// KEYS has exactly one `Alt+Shift+M` row, bound to `track-marks sel`, which is no VERBS word (no button); its help row
+/// holds the chord and a phrase that is not the action.
+#[test]
+fn striatrackmarksselkey_keys_and_help() {
+    use stria::nle_face::VERBS;
+    let rows: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, _)| *k == "Alt+Shift+M").collect();
+    assert_eq!(rows.len(), 1);
+    let (k, a) = *rows[0];
+    assert_eq!(a, "track-marks sel");
+    assert!(!VERBS.contains(&a), "a key's action, no button");
+    let help = help_rows();
+    let row = help.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+    assert_eq!(row.1, help_phrase(a));
+    assert!(!row.1.is_empty() && row.1 != a, "a phrase, not the action");
+    println!("striatrackmarksselkey: {k} -> {a}, help {:?}", help_phrase(a));
+}

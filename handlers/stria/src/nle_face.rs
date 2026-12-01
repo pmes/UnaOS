@@ -391,6 +391,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close"), // STRIAGAPWORDSKEYS (SR9307): GTK chords for the gap words (file tail)
     ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
+    ("Alt+Shift+M", "track-marks sel"), // STRIATRACKMARKSSELKEY (SR9762): GTK chord, the in / out marks to the selected clip's track span (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -500,7 +501,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "track-marks sel" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIATRACKMARKSSELKEY (SR9762): the track-marks sel chord, the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2610,6 +2611,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("gap-next", "playhead to the next gap"), ("gap-prev", "playhead to the previous gap"), ("gap-close", "close the gap under the playhead"), // STRIAGAPWORDSKEYS (SR9307)
     ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
+    ("track-marks sel", "marks to the selected clip's track"), // STRIATRACKMARKSSELKEY (SR9762)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3894,3 +3896,16 @@ impl Face {
         self.gap_info_track(Some(arg))
     }
 }
+
+// ---- STRIATRACKMARKSSELKEY (LEDGER SR9762): the track-marks sel chord (named tail block) ----
+// NLE-TRACK-MARKS-SEL-KEY. `Alt+Shift+M` (a KEYS row, GTK's BrowserKey spelling: `Alt+` then `Shift+` then the keysym
+// `M`) fires the parent's face word `track-marks sel` (STRIATRACKMARKSSEL SR9755): the in / out marks to the span of the
+// track that holds the primary selection in one commit, or the parent's refusal `track-marks: sel needs a selected clip`.
+// `track-marks sel` is not a VERBS word (the word is `track-marks`), so the key reader's ONE dispatch line admits it by one
+// narrow term (`act == "track-marks sel"`) and it rides `Face::verb`; no new fn. The spelling: `Alt+Shift+M` was free on
+// every stria ref replayed (906 refs, 733 distinct blobs); `Alt+m` (`unmark all` on a sibling) is a different spelling, and
+// fold2-rmbp-stria's `mark-track` is `Ctrl+Alt+Shift+T`; it carries Alt (plain Shift+arrows / Home / End stay reserved
+// for extending a selection), and quartzite's window shortcuts take only `<Alt>Left` / `<Alt>Right`. The HELP row phrases
+// it. Fold note: the sibling STRIATRACKENDSELKEY (SR9750) adds `|| act == "track-end sel"` on the same dispatch line and
+// its rows at the same place: the fold keeps both terms and both rows.
+// Owed: NLE-TRACK-MARKS-SEL-KEY-APPKIT (AppKit sends no Alt chord as BrowserKey), NLE-TRACK-MARKS-SEL-KERNEL.
