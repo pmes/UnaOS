@@ -897,6 +897,7 @@ fn load_blocked(vm: &mut Vm) -> bool {
     if super::window::frames::navs_pending() {
         return true;
     }
+    if crate::css::stylesheets_block_load() { return true; } // AETHERLOADWAITSSTYLESHEETS (SR1250): a blocking stylesheet, its @imports or the parser links' seed still owed
     let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
     imgs.into_iter().any(|i| {
         dom::in_main_document(i)

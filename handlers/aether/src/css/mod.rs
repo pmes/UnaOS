@@ -2367,7 +2367,7 @@ pub fn take_script_links_settled() -> usize {
             None if !preload => LINKED.with(|l| l.borrow_mut().retain(|e| !(same_doc(&e.0, arena) && e.1 == el))),
             None => {}
         }
-        crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+        link_load_or_hold(el, ok); // AETHERLOADWAITSSTYLESHEETS (SR1250): load / error queued as before, or the load held while the sheet's @imports are in flight
         n += 1;
     }
     LINKED.with(|l| l.borrow_mut().retain(|e| e.0.strong_count() > 0));
@@ -2444,7 +2444,7 @@ pub fn seed_parser_links(external: &[String]) -> Vec<String> {
                 let u = link_target(el).map_or(url, |t| t.0);
                 LINKED.with(|l| l.borrow_mut().push((std::rc::Rc::downgrade(&arena), el, u, t)));
             }
-            crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+            link_load_or_hold(el, ok); // AETHERLOADWAITSSTYLESHEETS (SR1250): load / error queued as before, or the load held while the sheet's @imports are in flight
             queued = true;
         }
         if queued {
@@ -2578,6 +2578,7 @@ fn import_settled(id: u64, text: Option<String>) -> usize {
         e.3 = Some(text);
         Some(ok)
     });
+    link_imports_release(); // AETHERLOADWAITSSTYLESHEETS (SR1250): an import's answer (arrived or failed) may release a link held for its imports
     if arrived != Some(true) {
         return 0;
     }
@@ -2655,4 +2656,83 @@ fn sheets_tree_order<'a>(d: &html_core::Document, root: html_core::NodeId, sheet
     out.extend(sheets[styles.len()..].iter().cloned());
     out.extend(li.map(|l| l.1));
     std::borrow::Cow::Owned(out)
+}
+
+// ---- AETHERLOADWAITSSTYLESHEETS (LEDGER SR1250): the window load's stylesheet arm and a link's load held for its @imports (named tail block) ----
+
+thread_local! {
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): the links whose sheet arrived but whose @imports are in flight (document, link, url):
+    /// their `load` waits for [`link_imports_release`] (HTML §4.2.4: a sheet is loaded when it and its imports are).
+    static LINK_HELD: std::cell::RefCell<Vec<(LinkDoc, usize, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): `el` is still a stylesheet link of `url` (connected, not disabled: [`link_target`]) whose
+/// `media` matches the page now (absent, empty or `all` always does): only such a link delays the window's load.
+fn link_blocks(el: usize, url: &str) -> bool {
+    link_target(el).is_some_and(|t| t.0 == url && !t.1) && crate::js::dom::attr_value(el, "media").map(|m| m.trim().to_string()).is_none_or(|m| m.is_empty() || m.eq_ignore_ascii_case("all") || crate::js::window::media_matches(&m))
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): js/loader.rs `load_blocked`'s stylesheet fact over the existing lists of the page's document:
+/// the shell's parser links not yet seeded (their load / error is queued by the seed, so the window's load follows them), a
+/// blocking link's request in flight (LINK_PENDING, not a preload), a blocking link held for its imports, or an import in flight.
+pub fn stylesheets_block_load() -> bool {
+    if SHELL_LINKS.with(|s| !s.borrow().is_empty()) {
+        return true;
+    }
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return false };
+    LINK_PENDING.with(|p| p.borrow().iter().filter(|e| same_doc(&e.1, &arena) && !e.4).map(|e| (e.2, e.3.clone())).collect::<Vec<_>>()).into_iter().any(|(el, u)| link_blocks(el, &u))
+        || LINK_HELD.with(|h| h.borrow().iter().filter(|e| same_doc(&e.0, &arena)).map(|e| (e.1, e.2.clone())).collect::<Vec<_>>()).into_iter().any(|(el, u)| link_blocks(el, &u))
+        || IMPORTED.with(|m| m.borrow().iter().any(|e| same_doc(&e.1, &arena) && e.3.is_none()))
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): SR1238's settle and SR1241's seed queue `el`'s load / error here: an arrived blocking sheet
+/// with imports in flight is held in LINK_HELD instead; a failed sheet fires `error` at once (a failed import never fails a link).
+fn link_load_or_hold(el: usize, ok: bool) {
+    let arena = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone());
+    if let (true, Some(arena), Some((url, false))) = (ok, arena.as_ref(), link_target(el)) {
+        if link_blocks(el, &url) && link_imports_pending(arena, el) {
+            LINK_HELD.with(|h| h.borrow_mut().push((std::rc::Rc::downgrade(arena), el, url)));
+            return;
+        }
+    }
+    crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): whether an import of `el`'s applied sheet, or of a sheet it loaded, is in flight: SR1244's
+/// `import_walk` over the link's text against its url asks every import not asked yet (a nested one once its parent arrived).
+fn link_imports_pending(arena: &crate::dom::Arena, el: usize) -> bool {
+    let Some((url, text)) = LINKED.with(|l| l.borrow().iter().find(|e| same_doc(&e.0, arena) && e.1 == el).map(|e| (e.2.clone(), e.3.clone()))) else { return false };
+    let mut s = css_core::stylesheet::parse_stylesheet(&text);
+    if !has_import(&s) {
+        return false;
+    }
+    let mut map = Imported::new();
+    import_walk(arena, Some(&url), &mut s, &mut vec![url.clone()], &mut map);
+    let flying = |u: &str| IMPORTED.with(|m| m.borrow().iter().any(|e| same_doc(&e.1, arena) && e.2 == u && e.3.is_none()));
+    let pending = |s: &css_core::stylesheet::Stylesheet| s.rules.iter().any(|r| matches!(r, css_core::stylesheet::CssRule::Import(i) if flying(&i.url)));
+    pending(&s) || map.iter().any(|e| pending(&e.1))
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): from `import_settled`: each held link of the page's document whose imports have all settled
+/// queues its `load`; one that is no longer a stylesheet link of its url (removed, re-hrefed, disabled) is dropped with no event,
+/// as SR1238's settle drops it; entries of a document that is gone are dropped, of another live document kept.
+fn link_imports_release() {
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return };
+    let held = LINK_HELD.with(|h| std::mem::take(&mut *h.borrow_mut()));
+    let (mut keep, mut fired) = (Vec::new(), false);
+    for (w, el, url) in held {
+        if w.strong_count() == 0 || (same_doc(&w, &arena) && link_target(el) != Some((url.clone(), false))) {
+            continue;
+        }
+        if !same_doc(&w, &arena) || link_imports_pending(&arena, el) {
+            keep.push((w, el, url));
+            continue;
+        }
+        crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), "load".into(), false)));
+        fired = true;
+    }
+    LINK_HELD.with(|h| h.borrow_mut().extend(keep));
+    if fired {
+        crate::js::touch();
+    }
 }
