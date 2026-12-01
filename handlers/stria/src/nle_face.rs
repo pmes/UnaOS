@@ -6236,6 +6236,7 @@ impl Face {
         }
         let line = if self.sources.clear_proxy(c.src) { "off (the preview reads the original)" } else { "no proxy attached" };
         self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.job_say(true); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the face note; the refusals above returned (file tail)
     }
     /// `proxy all`: every source whose reel has a path, in source order, through [`Face::proxy_next`].
     fn proxy_all(&mut self) {
@@ -6304,12 +6305,14 @@ impl Face {
         if attached.is_empty() && refused.is_empty() {
             return;
         }
+        let ok = refused.is_empty(); // STRIAFACENOTEPROXYWORDS (SR10045): any refused reel keeps the line on last_error
         let mut line = format!("proxy: attached {}", if attached.is_empty() { "none".to_string() } else { attached.join(", ") });
         for r in refused {
             line.push_str("; ");
             line.push_str(&r);
         }
         self.last_error = Some(line);
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): an all-attached line is the face note (file tail)
     }
 }
 
@@ -6455,8 +6458,10 @@ impl Face {
         }
         self.proxy_queue.retain(|(s, _)| *s != src);
         let tail = self.purge_files(src); // STRIAPROXYMORE (SR979): the one file removal (file tail)
-        let line = self.last_error.take().unwrap_or_else(|| "proxy:".to_string());
+        let (line, ok) = self.proxy_line_take(); // STRIAFACENOTEPROXYWORDS (SR10045): proxy_off's line from last_error or the note (file tail)
+        let line = line.unwrap_or_else(|| "proxy:".to_string()); // STRIAFACENOTEPROXYWORDS (SR10045)
         self.last_error = Some(format!("{line}; {tail}"));
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge is the face note (file tail)
     }
     /// The reels whose source has an attached proxy, in source order (the witness's `"proxy"` field).
     pub fn proxy_reels(&self) -> Vec<String> {
@@ -6506,16 +6511,19 @@ impl Face {
             return;
         }
         let mut parts = Vec::new();
+        let mut ok = true; // STRIAFACENOTEPROXYWORDS (SR10045): no busy part yet
         for (src, reel) in sources {
             if running == Some(src) {
                 let (d, t) = progress.unwrap_or((0, 0));
                 parts.push(format!("{reel}: busy ({d}/{t}): Esc cancels the build"));
+                ok = false; // STRIAFACENOTEPROXYWORDS (SR10045): a busy part keeps the line on last_error
                 continue;
             }
             let off = if self.sources.clear_proxy(src) { "off, " } else { "" };
             parts.push(format!("{reel}: {off}{}", self.purge_files(src)));
         }
         self.last_error = Some(format!("proxy: purge all: {}", parts.join("; ")));
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge all is the face note (file tail)
     }
 }
 
@@ -20156,7 +20164,7 @@ impl Face {
             self.track_gain_note(l);
         }
     }
-    /// `proxy_next`'s head: a standing `last_error` (`false`: it stays there), else a `proxy: ` note taken (`true`), else
+    /// `proxy_next`'s head (and `proxy_purge`'s, SR10045): a standing `last_error` (`false`: it stays there), else a `proxy: ` note taken (`true`), else
     /// none (`false`: the watch path keeps today's road).
     fn proxy_line_take(&mut self) -> (Option<String>, bool) {
         if let Some(l) = self.last_error.take() {
@@ -20168,3 +20176,10 @@ impl Face {
         (None, false)
     }
 }
+
+// ---- STRIAFACENOTEPROXYWORDS (LEDGER SR10045): the proxy words' lines on the face note (named tail block) ----
+// SR10033 owed NLE-FACE-NOTE-PROXYWORDS: `proxy off`, `proxy purge`, `proxy purge all` and the open-time auto-attach wrote
+// their lines in `last_error`. A line written on the word's completion path now moves, text unchanged, through SR10033's
+// `job_say` (`proxy_purge` takes `proxy_off`'s line as its head through `proxy_line_take`): `no proxy attached`, `no proxy
+// files` and `no source path` move as completed outcomes. Every early-return refusal (no clip, the source's own busy job,
+// no reels, the usage) and every composed line with a busy part or a refused reel stays on `last_error`. No new fn.

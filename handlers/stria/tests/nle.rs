@@ -8593,10 +8593,10 @@ fn striaproxyoff_off_detaches() {
     assert!(face.verb("proxy") && face.wait_proxy());
     assert!(face.has_proxy(a));
     assert!(face.verb("proxy off"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: off (the preview reads the original)"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: off (the preview reads the original)")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && stria::nle_face::proxy_paths(&pa).0.is_file(), "detached; the file stays");
     assert!(face.verb("proxy off"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: no proxy attached"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: no proxy attached")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert_eq!(face.state.timeline, tl, "view-only");
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -8663,7 +8663,7 @@ fn striaproxyoff_fresh_proxy_attaches_at_open() {
     let (t2, s2) = synth_fixture();
     let mut fresh = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths.clone());
     assert!(fresh.has_proxy(a));
-    assert_eq!(fresh.last_error.take().as_deref(), Some("proxy: attached A"));
+    assert_eq!(fresh.note.take().as_deref(), Some("proxy: attached A")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     let (xa, stamp, _) = stria::nle_face::proxy_paths(&pa);
     let before = std::fs::read(&xa).unwrap();
     std::fs::write(&stamp, "0 0\n").unwrap();
@@ -9056,7 +9056,7 @@ fn striaproxybuttons_words_alias_the_arguments() {
     assert!(face.verb("proxy") && face.wait_proxy());
     assert_eq!(face.proxy_reels(), vec!["A".to_string()]);
     assert!(face.verb("proxy-off"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: off (the preview reads the original)"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: off (the preview reads the original)")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && face.proxy_reels().is_empty());
     assert!(face.verb("proxy-all"));
     assert_eq!(face.note.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: building (new) -> {}", xa.display(), xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
@@ -9078,11 +9078,11 @@ fn striaproxybuttons_purge_removes_files() {
     assert!(face.verb("proxy") && face.wait_proxy());
     assert!(face.has_proxy(a) && xa.is_file() && stamp.is_file());
     assert!(face.verb("proxy purge"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: off (the preview reads the original); removed {}, {}", xa.display(), stamp.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: off (the preview reads the original); removed {}, {}", xa.display(), stamp.display()))); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && !xa.exists() && !stamp.exists() && !work.exists());
     assert!(pa.is_file(), "the source stays");
     assert!(face.verb("proxy purge"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: no proxy attached; no proxy files"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: no proxy attached; no proxy files")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert_eq!(face.state.timeline, tl, "view-only");
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -9109,7 +9109,7 @@ fn striaproxybuttons_purge_refusals() {
     assert_eq!(bare.last_error.take().as_deref(), Some("proxy: no clip selected"));
     bare.state.select(0, 0).unwrap();
     assert!(bare.verb("proxy purge"));
-    assert_eq!(bare.last_error.take().as_deref(), Some("proxy: A: no proxy attached; no source path"));
+    assert_eq!(bare.note.take().as_deref(), Some("proxy: A: no proxy attached; no source path")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxybuttons purge refusals: {line}");
 }
@@ -11294,12 +11294,12 @@ fn striaproxymore_purge_all_removes_every_reel() {
     assert!(face.has_proxy(a) && face.has_proxy(b) && xa.is_file() && xb.is_file());
     let _ = face.last_error.take();
     assert!(face.verb("proxy purge all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: purge all: A: off, removed {}, {}; B: off, removed {}, {}", xa.display(), sa.display(), xb.display(), sb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: purge all: A: off, removed {}, {}; B: off, removed {}, {}", xa.display(), sa.display(), xb.display(), sb.display()))); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && !face.has_proxy(b));
     assert!(!xa.exists() && !sa.exists() && !wa.exists() && !xb.exists() && !sb.exists() && !wb.exists());
     assert!(pa.is_file() && pb.is_file(), "the sources stay");
     assert!(face.verb("proxy purge all"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: purge all: A: no proxy files; B: no proxy files"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: purge all: A: no proxy files; B: no proxy files")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(face.proxy_reels().is_empty());
     assert_eq!(face.state.timeline, tl, "view-only");
     assert!(!face.dirty());
@@ -11333,7 +11333,7 @@ fn striaproxymore_purge_all_skips_the_running_job() {
     let mut bare = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false);
     for word in ["proxy purge all", "proxy purge-all"] {
         assert!(bare.verb(word));
-        assert_eq!(bare.last_error.take().as_deref(), Some("proxy: purge all: A: no source path; B: no source path"), "{word}");
+        assert_eq!(bare.note.take().as_deref(), Some("proxy: purge all: A: no source path; B: no source path"), "{word}"); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     }
     assert!(!bare.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -28873,4 +28873,44 @@ fn striafacenotejobs_job_lines_on_note() {
     assert!(p.last_error.is_none() && p.note.take().is_some_and(|l| l.starts_with("proxy: A: 50 frames -> ")));
     let _ = std::fs::remove_dir_all(&dir);
     println!("striafacenotejobs: loudness / normalize / proxy successes on the note; cancel and refusals on last_error");
+}
+
+// ---- STRIAFACENOTEPROXYWORDS (LEDGER SR10045): the proxy words' lines on the face note (named tail block) ----
+/// `proxy off`, `proxy purge`, `proxy purge all` and the open-time auto-attach put their completion lines on the face note
+/// with `last_error` cleared (text unchanged); a refusal and a line with a busy part stay on `last_error`, the note untouched.
+#[test]
+fn striafacenoteproxywords_lines_on_note() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("facenoteproxywords");
+    let a = tl.sources[0].id;
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy() && face.has_proxy(a));
+    let _ = face.note.take();
+    let paths = vec![("A".into(), pa.clone()), ("B".into(), pb.clone())];
+    let (t2, s2) = synth_fixture();
+    let mut fresh = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths);
+    assert_eq!((fresh.last_error.take(), fresh.note.take().as_deref()), (None, Some("proxy: attached A")), "an open-time attach is the note");
+    assert!(face.verb("proxy off"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("proxy: A: off (the preview reads the original)")));
+    assert!(face.verb("proxy off"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("proxy: A: no proxy attached")), "a completed outcome");
+    assert!(face.verb("proxy purge"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("proxy: A: no proxy attached; ")));
+    face.hold_proxy_at(Some(3));
+    assert!(face.verb("proxy") && face.proxying());
+    let _ = face.note.take();
+    assert!(face.verb("proxy purge all"));
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("proxy: purge all: A: busy ("), "{line}");
+    assert_eq!(face.note, None, "a busy part keeps the line on last_error");
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    let _ = face.last_error.take();
+    let (t3, s3) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(t3), s3, (320, 160), PixelOrder::Rgba, false);
+    for word in ["proxy off", "proxy purge"] {
+        assert!(bare.verb(word));
+        assert_eq!((bare.last_error.take().as_deref(), bare.note.take()), (Some("proxy: no clip selected"), None), "{word}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striafacenoteproxywords: off / purge / purge all / auto-attach completions on the note; refusals and busy on last_error");
 }
