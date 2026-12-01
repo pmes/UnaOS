@@ -188,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "gaps" | "gap-list" | "gap-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAGAPINFOTRACK (SR9619): `gap-info:A1`; STRIAGAPLISTALL (SR9536): `gap-list:all`; STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["gap-info", e @ ("longest" | "shortest" | "total"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("gap-info {e} {arg}") }, // STRIAGAPINFOTOTAL (SR9685): `gap-info:total:all`; STRIAGAPINFOEXTREMETRACK (SR9667): `gap-info:longest:V2`, `gap-info:shortest:all`
         [w @ ("track-end" | "track-start" | "track-marks"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIATRACKSPANMARKS (SR9745): `track-marks:V1`; STRIATRACKSTARTSEEK (SR9734): `track-start:V1`; STRIATRACKENDSEEK (SR9710): `track-end:V1`
+        ["track-marks", "here", arg] => SMessage::Input { target: SURFACE.into(), text: format!("track-marks here {arg}") }, // STRIATRACKMARKSHERETRACK (SR9793): `track-marks:here:A1`, the clip under the playhead on the named track
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -1471,7 +1472,7 @@ mod striatrackspanmarks_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "track-marks");
-        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel|video|audio|all|here>")]);
+        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>")]);
         assert_eq!((face.marks(), face.state.undo_depth()), ((None, None), 0));
         println!("striatrackspanmarks: button {hit:?}");
     }
@@ -1554,5 +1555,26 @@ mod striatrackmarkshere_tests {
         assert_eq!(face.message_text().as_deref(), Some("track-marks here: marks 00:00:00:10 .. 00:00:00:20, 00:00:00:10"));
         assert_eq!((face.marks(), face.state.undo_depth()), ((Some(10), Some(20)), 1));
         println!("striatrackmarkshere: {:?}", face.message_text());
+    }
+}
+
+// ---- STRIATRACKMARKSHERETRACK (LEDGER SR9793): the track-marks:here:<label> token on its own arm (named tail block) ----
+#[cfg(test)]
+mod striatrackmarksheretrack_tests {
+    use super::*;
+
+    /// `track-marks:here:A1` rides the three-part arm to `track-marks here A1`: on the synth fixture with nothing selected
+    /// and the playhead at 12, the marks become 10..20 (A1's clip under the playhead) in one undo step, the message wording
+    /// `here A1`.
+    #[test]
+    fn striatrackmarksheretrack_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(12);
+        let errors = drive(&mut face, "track-marks:here:A1");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("track-marks here A1: marks 00:00:00:10 .. 00:00:00:20, 00:00:00:10"));
+        assert_eq!((face.marks(), face.state.undo_depth(), face.state.selection), ((Some(10), Some(20)), 1, None));
+        println!("striatrackmarksheretrack: {:?}", face.message_text());
     }
 }

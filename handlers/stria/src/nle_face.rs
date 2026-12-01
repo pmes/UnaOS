@@ -3826,7 +3826,7 @@ impl Face {
 // `Timeline::track_end`, through THE marks road `EditorState::set_marks` (ONE commit, one undo step, dirty). The label
 // by the chain's one reader `gap_info_track`; the note by the chain's writers `gaps_note_label` / `gaps_at` /
 // `gaps_len`: `track-marks V1: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10`. The playhead does not move. Refused in
-// `last_error`: `track-marks: usage: track-marks <track|sel|video|audio|all|here>`, `track-marks: no such track V9`, `track-marks: V1 has no
+// `last_error`: `track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>`, `track-marks: no such track V9`, `track-marks: V1 has no
 // clip` (marks unchanged), `track-marks: marks already span V1` (the road would commit nothing: no undo step), and the
 // road's own `track-marks: <EditError>` (not reachable on a valid timeline: a clip's `at >= 0` and its length is
 // positive, so the start is below the end). Fold note: fold2-rmbp-stria's SR9353 `mark-track` marks the SELECTION's
@@ -3837,7 +3837,7 @@ impl Face {
     /// STRIATRACKSPANMARKS: `track-marks <label>` (`arg`, trimmed): the export marks to that track's span in one commit, or the refusal.
     fn track_marks_word(&mut self, arg: &str) -> bool {
         if arg.is_empty() {
-            self.last_error = Some(String::from("track-marks: usage: track-marks <track|sel|video|audio|all|here>"));
+            self.last_error = Some(String::from("track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>"));
             return true;
         }
         let (label, a, b) = match self.track_marks_span(arg) { Ok(s) => s, Err(e) => { self.last_error = Some(format!("track-marks: {e}")); return true; } }; // STRIATRACKMARKSKIND (SR9771): the label and span for a label, sel or a kind (file tail)
@@ -3867,7 +3867,7 @@ impl Face {
 // writes only `V<n>` / `A<n>`. The note and the parent's refusals word the track's real label (`track-marks A1: marks ..`,
 // `track-marks: marks already span A1`); a selected clip's track always has a clip (`EditorState::select` refuses a
 // missing clip), so `has no clip` cannot follow `sel`. Nothing selected: `track-marks: sel needs a selected clip`, marks
-// unchanged, nothing committed. The usage line is `track-marks: usage: track-marks <track|sel|video|audio|all|here>`. One commit through the
+// unchanged, nothing committed. The usage line is `track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>`. One commit through the
 // one marks road `set_marks`, as the parent. Fold notes: the sibling STRIATRACKENDSEL (SR9742) builds the same reading as
 // `track_end_track` on its own branch; the fold keeps ONE such reader and swaps this fn's body for it. fold2-rmbp-stria's
 // SR9353 `mark-track` already marks the selection's track span but falls back to the highest video track when nothing is
@@ -3910,7 +3910,7 @@ impl Face {
 // the label form reads every clip. The note words the kind in place of a label (`track-marks video: marks <tc> .. <tc>,
 // <length>`), as does the already-equal refusal (`track-marks: marks already span video`). Refused in `last_error`, marks
 // unchanged, nothing committed: `track-marks: no video track` (or audio) and `track-marks: no clip on a video track` (or
-// audio). The usage line is `track-marks: usage: track-marks <track|sel|video|audio|all|here>`. stria-view's parent arm carries
+// audio). The usage line is `track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>`. stria-view's parent arm carries
 // `track-marks:video`. No VERBS word, button, key or token arm.
 // Owed: NLE-TRACK-MARKS-KIND-KEY, NLE-TRACK-MARKS-KIND-KERNEL.
 
@@ -3918,7 +3918,8 @@ impl Face {
     /// STRIATRACKMARKSKIND: the note's label and the span `track-marks` works on, for a kind (`video` / `audio`: every
     /// track of that kind holding a clip), `sel` or a track label; `Err` carries the refusal text after `track-marks: `.
     fn track_marks_span(&self, arg: &str) -> Result<(String, i64, i64), String> {
-        if arg == "here" { return self.track_marks_here(); } // STRIATRACKMARKSHERE (SR9787): the clip under the playhead on the selected track (file tail)
+        if arg == "here" { return self.track_marks_here("sel"); } // STRIATRACKMARKSHERE (SR9787): the clip under the playhead on the selected track (file tail)
+        if let Some(w) = arg.strip_prefix("here ").map(str::trim) { return if w.contains(char::is_whitespace) { Err(String::from("usage: track-marks here [<track>]")) } else { self.track_marks_here(w) }; } // STRIATRACKMARKSHERETRACK (SR9793): `here <label>`, the clip under the playhead on the named track (file tail)
         let tl = &self.state.timeline;
         let kind = match arg {
             "video" => Some(Some(Kind::Video)),
@@ -3955,7 +3956,7 @@ impl Face {
 // too), as the kind form. The note words `all` in place of a label (`track-marks all: marks <tc> .. <tc>, <length>`), as
 // does the already-equal refusal (`track-marks: marks already span all`). Refused in `last_error`, marks unchanged,
 // nothing committed: `track-marks: no clip on any track` (no track holds a clip, or the timeline has no tracks). The
-// usage line is `track-marks: usage: track-marks <track|sel|video|audio|all|here>`. stria-view's parent arm carries
+// usage line is `track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>`. stria-view's parent arm carries
 // `track-marks:all`. No VERBS word, button, key or token arm. Fold note: fold2-rmbp-stria's SR9352 `marks-all` sets the
 // marks to `0 .. Timeline::end`; this word's out mark is the same tick, but its in mark is the first clip's start, so
 // the two differ whenever every track opens on a gap (V1 and A1 both 10..35: `marks-all` 0..35, `track-marks all`
@@ -3974,7 +3975,7 @@ impl Face {
 // (`track-marks here: marks <tc> .. <tc>, <length>`, `track-marks: marks already span here`). Refused in `last_error`,
 // marks unchanged, nothing committed: `track-marks: sel needs a selected clip` (the chain's own text) and
 // `track-marks: no clip on A1 at the playhead` (the playhead in a gap or past the track's end). The usage line is
-// `track-marks: usage: track-marks <track|sel|video|audio|all|here>`. stria-view's parent arm carries `track-marks:here`.
+// `track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>`. stria-view's parent arm carries `track-marks:here`.
 // No VERBS word, button, key or token arm. Fold note: fold2-rmbp-stria's SR9272 `mark-clip` marks the clip the PICTURE
 // shows (`schedule::top_at` on the top video track), never an audio or a lower video track; this word reads the selected
 // track, so the two agree only when that is the top video track: the two words sit side by side.
@@ -3983,10 +3984,27 @@ impl Face {
 impl Face {
     /// STRIATRACKMARKSHERE: the label `here` and the span of the clip under the playhead on the primary selection's
     /// track (`Timeline::clip_at`); `Err` carries the refusal text after `track-marks: `.
-    fn track_marks_here(&self) -> Result<(String, i64, i64), String> {
-        let t = self.track_marks_track("sel")?;
+    fn track_marks_here(&self, w: &str) -> Result<(String, i64, i64), String> { // STRIATRACKMARKSHERETRACK (SR9793): the track word, `sel` for bare `here` (file tail)
+        let t = self.track_marks_track(w)?;
         let tl = &self.state.timeline;
         let c = tl.clip_at(t, self.state.playhead).and_then(|i| tl.tracks.get(t)?.clips.get(i)).ok_or_else(|| format!("no clip on {} at the playhead", gaps_note_label(tl, t)))?;
-        Ok((String::from("here"), c.at, c.end()))
+        Ok((if w == "sel" { String::from("here") } else { format!("here {w}") }, c.at, c.end())) // STRIATRACKMARKSHERETRACK (SR9793): the note words `here <label>` (file tail)
     }
 }
+
+// ---- STRIATRACKMARKSHERETRACK (LEDGER SR9793): track-marks here <label>, the clip under the playhead on a named track (named tail block) ----
+// NLE-TRACK-MARKS-HERE-TRACK. `track-marks here A1` sets the in / out marks to the span of the clip under the playhead on
+// the NAMED track, so the editor marks a lower layer's clip without selecting on it first; nothing need be selected. The
+// face's dispatch hands `track_marks_word` its argument as ONE trimmed string; the parent's span reader
+// `track_marks_span` takes bare `here` on SR9787's line (now passing `sel`) and `here <word>` on one new line below it,
+// both into the ONE tail fn `track_marks_here`, which reads the track through the chain's own `track_marks_track` (`sel`,
+// else the label reader `gap_info_track`), so every refusal for a bad label is the chain's own text
+// (`track-marks: no such track V9`). The note and the already-equal refusal word `here <label>`
+// (`track-marks here A1: marks <tc> .. <tc>, <length>`, `track-marks: marks already span here A1`); bare `here` keeps
+// `here`, byte-identical; `here sel` is bare `here` (the label `here`). `here video` (or `audio`, `all`, `here`) is no
+// track label: `track-marks: no such track video`. A second word after the label is refused
+// `track-marks: usage: track-marks here [<track>]`; the playhead in a gap or past the track's end keeps the parent's
+// `track-marks: no clip on A1 at the playhead`. Every refusal leaves the marks unchanged and commits nothing; a mark is
+// ONE commit through `set_marks` (one undo step, dirty), the playhead and the selection unmoved. The usage line is
+// `track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>`. stria-view carries `track-marks:here:A1`
+// on one new three-part arm (the parent's arm takes two parts only). No VERBS word, button or key.

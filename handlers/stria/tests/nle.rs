@@ -5192,8 +5192,8 @@ fn striatrackspanmarks_refused() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
     for (word, want) in [
-        ("track-marks", "track-marks: usage: track-marks <track|sel|video|audio|all|here>"),
-        ("track-marks ", "track-marks: usage: track-marks <track|sel|video|audio|all|here>"),
+        ("track-marks", "track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>"),
+        ("track-marks ", "track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>"),
         ("track-marks V9", "track-marks: no such track V9"),
         ("track-marks V1", "track-marks: V1 has no clip"),
     ] {
@@ -5477,4 +5477,59 @@ fn striatrackmarkshere_refused() {
     }
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striatrackmarkshere: no selection, gap on A1, HERE");
+}
+
+// ---- STRIATRACKMARKSHERETRACK (LEDGER SR9793): track-marks here <label>, the clip under the playhead on a named track (named tail block) ----
+
+/// Synth fixture (fps 25, V1 and A1 each 0..10, 10..20, 25..35), nothing selected, the playhead at 12: `track-marks here A1`
+/// sets the marks 10..20 (A1's clip under the playhead) in one undo step, dirty, the note wording `here A1`, the playhead
+/// and the (empty) selection unmoved; `here V1` (V1's clip there is also 10..20) is refused as already spanning `here V1`;
+/// from tick 30 `here A1` (spaces around) sets 25..35, a second undo step; with A1's first clip selected `here sel` is
+/// bare `here` (already spanning `here`); `undo` puts 10..20 back.
+#[test]
+fn striatrackmarksheretrack_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("track-marks here A1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks here A1: marks 00:00:00:10 .. 00:00:00:20, 00:00:00:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty(), face.state.playhead), ((Some(10), Some(20)), 1, true, 12));
+    assert_eq!(face.state.selection, None);
+    assert!(face.verb("track-marks here V1"));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span here V1"), (Some(10), Some(20)), 1));
+    face.state.seek(30);
+    assert!(face.verb("track-marks  here  A1 "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks here A1: marks 00:00:01:00 .. 00:00:01:10, 00:00:00:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.state.playhead), ((Some(25), Some(35)), 2, 30));
+    assert!(face.state.select(1, 0).is_ok());
+    assert!(face.verb("track-marks here sel"));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span here"), (Some(25), Some(35)), 2));
+    assert!(face.verb("undo"));
+    assert_eq!(face.marks(), (Some(10), Some(20)));
+    println!("striatrackmarksheretrack: A1 clip under the playhead 10..20, already here V1, 25..35, here sel, undone");
+}
+
+/// The refusals, in `last_error`, each leaving the marks, the undo depth and the playhead (nothing selected, the playhead
+/// in the 20..25 gap): no clip on A1 there (the parent's text), a label naming no track (the chain's label reader), a
+/// second word (the form's usage), a kind word (no track label), and `here sel` with nothing selected (the chain's text).
+#[test]
+fn striatrackmarksheretrack_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    for (word, want) in [
+        ("track-marks here A1", "track-marks: no clip on A1 at the playhead"),
+        ("track-marks here V9", "track-marks: no such track V9"),
+        ("track-marks here V1 extra", "track-marks: usage: track-marks here [<track>]"),
+        ("track-marks here video", "track-marks: no such track video"),
+        ("track-marks here sel", "track-marks: sel needs a selected clip"),
+    ] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{word}");
+        assert_eq!((face.marks(), face.state.playhead), ((None, None), 22), "{word}");
+    }
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striatrackmarksheretrack: gap on A1, no such track, usage, video, sel");
 }
