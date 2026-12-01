@@ -1079,13 +1079,13 @@ impl AetherEngine {
         // scrolls by keyboard when no field holds the keys.
         if let Some(node) = self.editing_node() {
             let multiline = Self::is_textarea(&node);
-            let mut value = forms::control_value(&node);
+            let mut value = forms::control_value(&node); self.typing_sync_in(&node, &value); let edit_was = self.edit; // AETHERINPUTTYPINGFACTS (SR1279): the realm's selection (the owner) into the engine caret; the caret a canceled beforeinput restores
             let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down | forms::edit::Key::Home | forms::edit::Key::End)))) = (multiline, forms::edit::parse_key(&key)) { if let Some((to, up, goal)) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).filter(|_| !m.ctrl || matches!(k, forms::edit::Key::Up | forms::edit::Key::Down)).and_then(|(l, adv)| render::textarea_caret_key(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), self.edit.upstream, self.edit.goal_x.map(f32::from_bits), k)) { self.edit.caret = to; self.edit.upstream = up; self.edit.goal_x = goal.map(f32::to_bits); if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends; AETHERTEXTAREAWRAPAFFINITY (SR1213): Home / End by visual row too (Ctrl+Home / End stay the value's), with the caret's affinity and goal x
             match self.edit.key(&mut value, &key, multiline) {
                 forms::edit::Outcome::Edited => {
                     if value != before {
-                        js::set_control_value(&node, value);
-                        self.after_edit(&node, true);
+                        let Some(it) = self.typing_before(&node, Self::typing_key_type(&key), None, edit_was) else { return }; js::set_control_value(&node, value); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the mutation; canceled drops the edit
+                        self.after_typing(&node, it, None); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
                     } else {
                         self.after_edit(&node, false);
                     }
@@ -1137,7 +1137,7 @@ impl AetherEngine {
             self.damage_node(&old);
         }
         if let Some(n) = &node {
-            self.edit = forms::edit::EditState::at(0);
+            self.edit = forms::edit::EditState::at(0); self.typing_sync_in(n, &forms::control_value(n)); // AETHERINPUTTYPINGFACTS (SR1279): focus restores the control's own selection (0 when never set)
             self.caret_epoch = std::time::Instant::now();
             self.caret_on = true;
             self.damage_node(n);
@@ -1201,7 +1201,7 @@ impl AetherEngine {
     /// After a key or text changed the focused field (`changed`: its value): the caret restarts its
     /// blink visible, the page hears `input`, and the field repaints.
     fn after_edit(&mut self, node: &crate::dom::NodeRef, changed: bool) {
-        self.caret_epoch = std::time::Instant::now();
+        self.caret_epoch = std::time::Instant::now(); self.typing_sync_out(node); // AETHERINPUTTYPINGFACTS (SR1279): every edit, move and click placement ends here: the engine caret back into the realm's selection
         self.caret_on = true;
         if changed {
             if let Some(js_engine) = &mut self.js_engine {
@@ -1220,7 +1220,7 @@ impl AetherEngine {
         if self.pdf.is_some() { return self.pdf_insert(text); } let Some(node) = self.editing_node() else { return };
         let multiline = Self::is_textarea(&node);
         let mut ins = forms::edit::sanitize_insert(text, multiline);
-        let mut value = forms::control_value(&node);
+        let mut value = forms::control_value(&node); self.typing_sync_in(&node, &value); // AETHERINPUTTYPINGFACTS (SR1279): the realm's selection (the owner) into the engine caret
         self.edit.clamp(&value);
         let max = node
             .as_element()
@@ -1244,9 +1244,9 @@ impl AetherEngine {
         if ins.is_empty() && !self.edit.has_selection() {
             return;
         }
-        self.edit.insert(&mut value, &ins);
+        if self.typing_before(&node, "insertText", Some(&ins), self.edit).is_none() { return; } self.edit.insert(&mut value, &ins); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the insertion; canceled drops it
         js::set_control_value(&node, value);
-        self.after_edit(&node, true);
+        self.after_typing(&node, "insertText", Some(&ins)); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
     }
 
     /// Pastes `text` (the shell's `BrowserPaste`, from the platform clipboard) into the focused text
@@ -2039,7 +2039,7 @@ impl AetherEngine {
     /// The paint-side view of the focused text control: caret, selection anchor and blink phase.
     fn focus_paint(&self) -> Option<render::FocusPaint> {
         let node = self.editing_node()?;
-        let mut e = self.edit;
+        let mut e = self.typing_paint_view(&node); // AETHERINPUTTYPINGFACTS (SR1279): a script selection move (select(), setSelectionRange) paints on the next frame
         e.clamp(&forms::control_value(&node));
         Some(render::FocusPaint { node, caret: e.caret, upstream: e.upstream, anchor: e.anchor, caret_visible: self.caret_on })
     }
@@ -3038,3 +3038,109 @@ impl AetherEngine {
     }
 }
 
+
+// ---- AETHERINPUTTYPINGFACTS (LEDGER SR1279): one selection per text control (the realm's store owns it, the engine caret is its working view), beforeinput / input as InputEvents, the number field's arrow-key step (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERINPUTTYPINGFACTS (SR1279): the engine caret of text control `node` holding `value` as its selection's owner (the
+    /// realm's store: typing, setSelectionRange, select(), a script `value`) says; the engine's own (its affinity and goal x
+    /// kept) while the two agree. Without a script engine the engine caret stands alone.
+    fn typing_view(&self, node: &crate::dom::NodeRef, value: &str) -> forms::edit::EditState {
+        let mut e = self.edit;
+        e.clamp(value);
+        if self.js_engine.is_none() || !forms::is_text_editable(node) {
+            return e;
+        }
+        let (anchor, caret) = js::controls::typing_selection(node.id().0, value);
+        if (e.anchor, e.caret) != (anchor, caret) {
+            e = forms::edit::EditState::at(caret);
+            e.anchor = anchor;
+        }
+        e
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the realm's selection of `node` into the engine caret (each edit-road entry).
+    fn typing_sync_in(&mut self, node: &crate::dom::NodeRef, value: &str) {
+        self.edit = self.typing_view(node, value);
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the caret the focus paint draws: the owner's, so a script selection paints next frame.
+    fn typing_paint_view(&self, node: &crate::dom::NodeRef) -> forms::edit::EditState {
+        self.typing_view(node, &forms::control_value(node))
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the engine caret back into the realm's selection of `node` (where every edit ends).
+    fn typing_sync_out(&mut self, node: &crate::dom::NodeRef) {
+        if self.js_engine.is_some() && forms::is_text_editable(node) {
+            let value = forms::control_value(node);
+            let mut e = self.edit;
+            e.clamp(&value);
+            js::controls::set_typing_selection(node.id().0, &value, e.anchor, e.caret);
+        }
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the Input Events `inputType` of an edit key (`forms::edit` edits only these keys).
+    fn typing_key_type(key: &str) -> &'static str {
+        let (m, k) = forms::edit::parse_key(key);
+        let word = m.ctrl || m.alt;
+        match k {
+            Some(forms::edit::Key::Backspace) if word => "deleteWordBackward",
+            Some(forms::edit::Key::Backspace) => "deleteContentBackward",
+            Some(forms::edit::Key::Delete) if word => "deleteWordForward",
+            Some(forms::edit::Key::Delete) => "deleteContentForward",
+            _ => "insertLineBreak",
+        }
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the cancelable `beforeinput` ahead of an edit of `node` (its value and selection still
+    /// the old ones). Canceled: the engine caret goes back to `was` and the edit is dropped (None).
+    fn typing_before(&mut self, node: &crate::dom::NodeRef, it: &'static str, data: Option<&str>, was: forms::edit::EditState) -> Option<&'static str> {
+        let Some(js_engine) = &mut self.js_engine else { return Some(it) };
+        let ok = js::controls::typing_input_event(&mut js_engine.vm, node.id().0, "beforeinput", it, data);
+        if js::take_mutated() {
+            self.relayout();
+        }
+        if ok {
+            return Some(it);
+        }
+        self.edit = was;
+        self.after_edit(node, false);
+        None
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): after a user edit of `node`: its selection is the caret's, its value is the user's,
+    /// the page hears the InputEvent `input`, and the caret takes what the listeners left (a masked field's rewrite and
+    /// setSelectionRange; a script `value` puts it at the end).
+    fn after_typing(&mut self, node: &crate::dom::NodeRef, it: &str, data: Option<&str>) {
+        self.typing_sync_out(node);
+        if let Some(js_engine) = &mut self.js_engine {
+            js::controls::typing_user_edited(node.id().0);
+            js::controls::typing_input_event(&mut js_engine.vm, node.id().0, "input", it, data);
+            if js::take_mutated() {
+                self.relayout();
+            }
+        }
+        self.typing_sync_in(node, &forms::control_value(node));
+        self.after_edit(node, false);
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): ArrowUp / ArrowDown in number field `node`: one stepUp / stepDown (the IDL methods'
+    /// road) as the user's write (a commit fires `change`, SR1261) and one plain `input`. False without a script engine.
+    pub(crate) fn number_step(&mut self, node: &crate::dom::NodeRef, up: bool) -> bool {
+        let Some(js_engine) = &mut self.js_engine else { return false };
+        if !js::controls::user_step(&mut js_engine.vm, node.id().0, up) {
+            return true;
+        }
+        js::set_control_value(node, forms::control_value(node));
+        js::controls::typing_user_edited(node.id().0);
+        if let Some(js_engine) = &mut self.js_engine {
+            js_engine.fire(node, "input", true);
+        }
+        if js::take_mutated() {
+            self.relayout();
+        }
+        self.typing_sync_in(node, &forms::control_value(node));
+        self.after_edit(node, false);
+        true
+    }
+}
