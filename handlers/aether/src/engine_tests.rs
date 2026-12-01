@@ -33367,13 +33367,12 @@ hello!</pre>
         assert_eq!(audit_layout_framed(r#"#h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="h"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 20)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,30,100,20");
     }
 
-    /// KNOWN DEFECT: A `position: sticky; top: 0` table header cell, after `scrollTo(0, 100)`, reads top 0. Chromium 158:
-    /// `0,0,100,30`. Today: `0,-50,100,30`. Cause: a sticky table header cell scrolls away with its row; the sticky hold does not
-    /// reach a cell laid by the table pass (unaos/libs/web/layout_core/src/table.rs) — not traced further. Owed
-    /// AETHER-STICKY-TABLE-CELL.
+    /// A `position: sticky; top: 0` table header cell, after `scrollTo(0, 100)`, reads top 0. Chromium 158: `0,0,100,30`.
+    /// AETHERTABLECELLFACTS (SR1294) flipped it: the cell's sticky containing block is the table (scroll.rs `sticky_cb_box`), not
+    /// its own `tr` (was AETHER-STICKY-TABLE-CELL).
     #[test]
-    fn audit_layout_sticky_thead_th_known_defect() {
-        assert_eq!(audit_layout_framed(r#"table { border-collapse: separate; border-spacing: 0 } th, td { padding: 0; height: 30px; width: 100px } th { position: sticky; top: 0 }"#, r#"<div style="height:50px"></div><table><thead><tr><th id="h">h</th></tr></thead><tbody><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr></tbody></table>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,-50,100,30", "today (Chromium 158: 0,0,100,30)");
+    fn audit_layout_sticky_thead_th() {
+        assert_eq!(audit_layout_framed(r#"table { border-collapse: separate; border-spacing: 0 } th, td { padding: 0; height: 30px; width: 100px } th { position: sticky; top: 0 }"#, r#"<div style="height:50px"></div><table><thead><tr><th id="h">h</th></tr></thead><tbody><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr></tbody></table>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,100,30");
     }
 
     /// A sticky `top: 0` header inside an `overflow: hidden` wrapper does not stick to the viewport after `scrollTo(0, 100)` (its
@@ -34049,13 +34048,12 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"table { width: 300px; border-spacing: 0 } td { padding: 0 }"#, r#"<table><tr><td id="a"><div style="width:50px;height:10px"></div></td><td id="b"><div style="width:150px;height:10px"></div></td></tr></table>"#, "a b"), "0,0,75,10 75,0,225,10");
     }
 
-    /// KNOWN DEFECT: A 400px table with a 25% cell, a 100px cell and an auto cell. Chromium 158: `0,0,100,10 100,0,100,10
-    /// 200,0,200,10`. Today: `0,0,200,10 200,0,200,10 400,0,0,10`. Cause: the auto layout splits the room in proportion to each
-    /// column's pass-one max-content width (unaos/libs/web/layout_core/src/table.rs:226-240); a cell's specified px or % width is
-    /// no column constraint. Owed AETHER-TABLE-SPECIFIED-COLUMN-WIDTHS.
+    /// A 400px table with a 25% cell, a 100px cell and an auto cell. Chromium 158: `0,0,100,10 100,0,100,10 200,0,200,10`.
+    /// AETHERTABLECELLFACTS (SR1294) flipped it: declared px / % widths constrain their columns (table.rs `declared_columns`,
+    /// `auto_widths`; was AETHER-TABLE-SPECIFIED-COLUMN-WIDTHS).
     #[test]
-    fn audit_layout_table_pct_and_px_columns_known_defect() {
-        assert_eq!(audit_layout_rects(r#"table { width: 400px; border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><tr><td id="a" style="width:25%"></td><td id="b" style="width:100px"></td><td id="c"></td></tr></table>"#, "a b c"), "0,0,200,10 200,0,200,10 400,0,0,10", "today (Chromium 158: 0,0,100,10 100,0,100,10 200,0,200,10)");
+    fn audit_layout_table_pct_and_px_columns() {
+        assert_eq!(audit_layout_rects(r#"table { width: 400px; border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><tr><td id="a" style="width:25%"></td><td id="b" style="width:100px"></td><td id="c"></td></tr></table>"#, "a b c"), "0,0,100,10 100,0,100,10 200,0,200,10");
     }
 
     /// `table-layout: fixed`: the first row's 100px cell sets the column; the second row's 250px is ignored. Chromium 158:
@@ -34065,13 +34063,12 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"table { table-layout: fixed; width: 300px; border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><tr><td id="a" style="width:100px"></td><td id="b"></td></tr><tr><td style="width:250px"></td><td></td></tr></table>"#, "a b"), "0,0,100,10 100,0,200,10");
     }
 
-    /// KNOWN DEFECT: A `width: 100%` table in 100px holding a 200px box grows to 200+. Chromium 158: `0,0,200,10`. Today:
-    /// `0,0,100,10`. Cause: the min-content floor (`target.max(total_min + gaps)`,
-    /// unaos/libs/web/layout_core/src/table.rs:233-235) does not see the cell's 200px block: the host's `min_content` answers
-    /// less for it; not traced further. Owed AETHER-TABLE-MIN-CONTENT-BLOCK.
+    /// A `width: 100%` table in 100px holding a 200px box grows to 200. Chromium 158: `0,0,200,10`. AETHERTABLECELLFACTS (SR1294)
+    /// flipped it: the min-content target was already 200, but a table with an author width never took it (table.rs, the
+    /// table box's `if !fixed`); now it does (was AETHER-TABLE-MIN-CONTENT-BLOCK).
     #[test]
-    fn audit_layout_table_100pct_narrow_overflows_known_defect() {
-        assert_eq!(audit_layout_rects(r#"#w { width: 100px } table { width: 100%; border-spacing: 0 } td { padding: 0 }"#, r#"<div id="w"><table id="t"><tr><td><div style="width:200px;height:10px"></div></td></tr></table></div>"#, "t"), "0,0,100,10", "today (Chromium 158: 0,0,200,10)");
+    fn audit_layout_table_100pct_narrow_overflows() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 100px } table { width: 100%; border-spacing: 0 } td { padding: 0 }"#, r#"<div id="w"><table id="t"><tr><td><div style="width:200px;height:10px"></div></td></tr></table></div>"#, "t"), "0,0,200,10");
     }
 
     /// `border-spacing: 10px` around 50px cells: the second cell at x 70. Chromium 158: `10,10,50,20 70,10,50,20 0,0,130,40`.
@@ -34102,30 +34099,27 @@ hello!</pre>
         assert_eq!(audit_layout_rects(r#"#t { display: table; height: 100px; width: 200px } #c { display: table-cell; vertical-align: middle } #x { height: 20px }"#, r#"<div id="t"><div id="c"><div id="x"></div></div></div>"#, "c x"), "0,0,200,20 0,0,200,20", "today (Chromium 158: 0,0,200,100 0,40,200,20)");
     }
 
-    /// KNOWN DEFECT: A 20px box in a `vertical-align: middle` 100px cell sits at y 40. Chromium 158: `0,40,50,20`. Today:
-    /// `0,0,50,20`. Cause: nothing maps a cell's `vertical-align` (the UA's `middle` or an author's) to the cell's content
-    /// placement in the table pass (unaos/libs/web/layout_core/src/table.rs `layout_table` sizes cells only); the content stays
-    /// at the cell's top. Owed AETHER-TABLE-CELL-VERTICAL-ALIGN.
+    /// A 20px box in a `vertical-align: middle` 100px cell sits at y 40. Chromium 158: `0,40,50,20`. AETHERTABLECELLFACTS
+    /// (SR1294) flipped it: table.rs `valign_cells` places the content (was AETHER-TABLE-CELL-VERTICAL-ALIGN).
     #[test]
-    fn audit_layout_td_vertical_align_middle_known_defect() {
-        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px; vertical-align: middle } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,50,20", "today (Chromium 158: 0,40,50,20)");
+    fn audit_layout_td_vertical_align_middle() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px; vertical-align: middle } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,40,50,20");
     }
 
-    /// KNOWN DEFECT: A table cell centres its content by default (`vertical-align: middle` from the UA sheet). Chromium 158:
-    /// `0,40,50,20`. Today: `0,0,50,20`. Cause: nothing maps a cell's `vertical-align` (the UA's `middle` or an author's) to the
-    /// cell's content placement in the table pass (unaos/libs/web/layout_core/src/table.rs `layout_table` sizes cells only); the
-    /// content stays at the cell's top. Owed AETHER-TABLE-CELL-VERTICAL-ALIGN.
+    /// A table cell centres its content by default (`vertical-align: middle` from the UA sheet). Chromium 158: `0,40,50,20`.
+    /// AETHERTABLECELLFACTS (SR1294) flipped it: `middle` is the cell default of table.rs `valign_cells` (was
+    /// AETHER-TABLE-CELL-VERTICAL-ALIGN).
     #[test]
-    fn audit_layout_td_vertical_align_default_middle_known_defect() {
-        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,50,20", "today (Chromium 158: 0,40,50,20)");
+    fn audit_layout_td_vertical_align_default_middle() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,40,50,20");
     }
 
-    /// KNOWN DEFECT: `<col style="width:120px">` sets the first column (an auto table). Chromium 158: `0,0,120,10 120,0,60,10`.
-    /// Today: `0,0,0,10 0,0,0,10`. Cause: the grid builder reads only the `td` / `th` children of rows
-    /// (unaos/libs/web/layout_core/src/table.rs:154); `<col>` widths are never read. Owed AETHER-TABLE-COLGROUP.
+    /// `<col style="width:120px">` sets the first column (an auto table). Chromium 158: `0,0,120,10 120,0,60,10`.
+    /// AETHERTABLECELLFACTS (SR1294) flipped it: table.rs `col_decls` reads `<col>` / `<colgroup>` widths (was
+    /// AETHER-TABLE-COLGROUP).
     #[test]
-    fn audit_layout_table_colgroup_widths_known_defect() {
-        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><colgroup><col style="width:120px"><col style="width:60px"></colgroup><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,0,10 0,0,0,10", "today (Chromium 158: 0,0,120,10 120,0,60,10)");
+    fn audit_layout_table_colgroup_widths() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><colgroup><col style="width:120px"><col style="width:60px"></colgroup><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,120,10 120,0,60,10");
     }
 
     /// A 300px table in a 200px `overflow-x: auto` wrapper keeps its width; the wrapper stays 200 wide. Chromium 158: `200,300`.
@@ -34134,13 +34128,12 @@ hello!</pre>
         assert_eq!(audit_layout_probe(r#"#w { width: 200px; overflow-x: auto } table { border-spacing: 0 } td { padding: 0 }"#, r#"<div id="w"><table id="t"><tr><td><div style="width:300px;height:10px"></div></td></tr></table></div>"#, r#"Math.round(document.getElementById('w').getBoundingClientRect().width) + ',' + Math.round(document.getElementById('t').getBoundingClientRect().width)"#), "200,300");
     }
 
-    /// KNOWN DEFECT: A row is as tall as its tallest cell (60), the next row starts at 60. Chromium 158: `0,0,50,60 0,60,50,10`.
-    /// Today: `0,0,50,20 0,60,50,10`. Cause: cells get `align_self: STRETCH` (unaos/libs/web/layout_core/src/table.rs:357), but
-    /// flex stretch skips a definite cross size, so a `height: 20px` cell stays 20 in its 60px row. Owed
-    /// AETHER-TABLE-CELL-ROW-HEIGHT.
+    /// A row is as tall as its tallest cell (60), the next row starts at 60. Chromium 158: `0,0,50,60 0,60,50,10`.
+    /// AETHERTABLECELLFACTS (SR1294) flipped it: a cell's height is a row minimum (table.rs `cell_height_floor`), so the row's
+    /// stretch reaches it (was AETHER-TABLE-CELL-ROW-HEIGHT).
     #[test]
-    fn audit_layout_table_row_height_tallest_known_defect() {
-        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; width: 50px }"#, r#"<table><tr><td id="a" style="height:20px"></td><td style="height:60px"></td></tr><tr><td id="b" style="height:10px"></td><td></td></tr></table>"#, "a b"), "0,0,50,20 0,60,50,10", "today (Chromium 158: 0,0,50,60 0,60,50,10)");
+    fn audit_layout_table_row_height_tallest() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; width: 50px }"#, r#"<table><tr><td id="a" style="height:20px"></td><td style="height:60px"></td></tr><tr><td id="b" style="height:10px"></td><td></td></tr></table>"#, "a b"), "0,0,50,60 0,60,50,10");
     }
 
     // -- MULTI-COLUMN AND WRITING --
@@ -34239,6 +34232,220 @@ hello!</pre>
     #[test]
     fn audit_layout_rtl_float_inline_start() {
         assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #f { float: inline-start; width: 50px; height: 10px }"#, r#"<div id="d"><div id="f"></div></div>"#, "f"), "350,0,50,10");
+    }
+
+    // ---- AETHERTABLECELLFACTS (LEDGER SR1294): table cell vertical-align, row height, declared column widths and sticky cells (named tail block) ----
+    // Every `Chromium 158` value below was MEASURED in the container's headless Chromium 158.0.8127.36 on the same page string
+    // (`audit_css_engine`'s page, 400x200, deviceScaleFactor 1, `setContent`), one worker, every non-loopback host refused and
+    // the request log asserted empty.
+
+    /// AETHERTABLECELLFACTS (SR1294): `getBoundingClientRect` of `#id` as "x,y,w,h" after `setup` and the shell's frames.
+    fn table_cell_facts_held(css: &str, body: &str, setup: &str, id: &str) -> String {
+        audit_layout_framed(css, body, setup, &format!("(function () {{ var b = document.getElementById('{id}').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) {{ return Math.round(v) + 0; }}).join(','); }})()"))
+    }
+
+    /// A td centres a 20px block in its 60px cell by default (UA `middle`). Chromium 158: `0,20,100,20`.
+    #[test]
+    fn table_cell_facts_td_default_middle() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 60px; width: 100px } #x { height: 20px }", r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,20,100,20");
+    }
+
+    /// `vertical-align: top` keeps the block at the cell's top. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn table_cell_facts_td_top() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 60px; width: 100px; vertical-align: top } #x { height: 20px }", r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,100,20");
+    }
+
+    /// `vertical-align: bottom` puts the block at the cell's bottom. Chromium 158: `0,40,100,20`.
+    #[test]
+    fn table_cell_facts_td_bottom() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 60px; width: 100px; vertical-align: bottom } #x { height: 20px }", r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,40,100,20");
+    }
+
+    /// A th centres too. Chromium 158: `0,20,100,20`.
+    #[test]
+    fn table_cell_facts_th_middle() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } th { padding: 0; height: 60px; width: 100px } #x { height: 20px }", r#"<table><tr><th><div id="x"></div></th></tr></table>"#, "x"), "0,20,100,20");
+    }
+
+    /// A rowspan=2 cell over two 40px rows is 80 tall and centres its 20px block at 30. Chromium 158: `0,0,50,80 0,30,50,20`.
+    #[test]
+    fn table_cell_facts_rowspan_centred() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; width: 50px } #x { height: 20px }", r#"<table><tr><td rowspan="2" id="s"><div id="x"></div></td><td style="height:40px"></td></tr><tr><td style="height:40px"></td></tr></table>"#, "s x"), "0,0,50,80 0,30,50,20");
+    }
+
+    /// A short cell in a row an 80px neighbour sets is stretched to 80 and centres its block. Chromium 158: `0,0,50,80 0,30,50,20`.
+    #[test]
+    fn table_cell_facts_short_cell_centred_by_row() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; width: 50px } #x { height: 20px }", r#"<table><tr><td id="a"><div id="x"></div></td><td><div style="height:80px"></div></td></tr></table>"#, "a x"), "0,0,50,80 0,30,50,20");
+    }
+
+    /// `<tr valign="top">` reaches its cells. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn table_cell_facts_tr_valign_top() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 60px; width: 100px } #x { height: 20px }", r#"<table><tr valign="top"><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,100,20");
+    }
+
+    /// `tbody { vertical-align: bottom }` reaches its cells (html.css `td, tr { vertical-align: inherit }`). Chromium 158:
+    /// `0,40,100,20`.
+    #[test]
+    fn table_cell_facts_tbody_vertical_align_bottom() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } tbody { vertical-align: bottom } td { padding: 0; height: 60px; width: 100px } #x { height: 20px }", r#"<table><tbody><tr><td><div id="x"></div></td></tr></tbody></table>"#, "x"), "0,40,100,20");
+    }
+
+    /// Placement padding never reaches the CSSOM or the box: after a middle layout the cell's computed padding-top is still 1px,
+    /// its border box is 62 tall at y 0 (clientHeight 62), the block sits at 21 and a point in the cell's top padding hits the
+    /// cell. Chromium 158: `1px,0,62,62,21,true`.
+    #[test]
+    fn table_cell_facts_valign_padding_does_not_leak() {
+        assert_eq!(audit_layout_probe("table { border-spacing: 0 } td { height: 60px; width: 100px } #x { height: 20px }", r#"<table><tr><td id="c"><div id="x"></div></td></tr></table>"#, "(function () { var c = document.getElementById('c'); var b = c.getBoundingClientRect(); return getComputedStyle(c).paddingTop + ',' + Math.round(b.top) + ',' + Math.round(b.height) + ',' + c.clientHeight + ',' + Math.round(document.getElementById('x').getBoundingClientRect().top) + ',' + (document.elementFromPoint(50, 5) === c); })()"), "1px,0,62,62,21,true");
+    }
+
+    /// Computed `vertical-align` of a td and a th is `middle`; a declared `top` round-trips. Chromium 158: `middle,middle,top`.
+    #[test]
+    fn table_cell_facts_computed_vertical_align() {
+        assert_eq!(audit_layout_probe("td.t { vertical-align: top }", r#"<table><tr><td id="a">x</td><th id="b">y</th><td id="c" class="t">z</td></tr></table>"#, "['a', 'b', 'c'].map(function (i) { return getComputedStyle(document.getElementById(i)).verticalAlign; }).join(',')"), "middle,middle,top");
+    }
+
+    /// A `height: 20px` cell in a 60px row is 60 tall. Chromium 158: `0,0,50,60`.
+    #[test]
+    fn table_cell_facts_height_is_row_minimum() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; width: 50px }", r#"<table><tr><td id="a" style="height:20px;background:rgb(255,0,0)"></td><td style="height:60px"></td></tr></table>"#, "a"), "0,0,50,60");
+    }
+
+    /// ... and its background fills the row: red at (25, 50) and (25, 10), white in the empty neighbour at (75, 50). Chromium 158:
+    /// `255,0,0 255,0,0 255,255,255`.
+    #[test]
+    fn table_cell_facts_height_row_background_fills() {
+        let e = audit_css_engine("table { border-spacing: 0 } td { padding: 0; width: 50px }", r#"<table><tr><td id="a" style="height:20px;background:rgb(255,0,0)"></td><td style="height:60px"></td></tr></table>"#);
+        assert_eq!((imgalt_px(&e, 25, 50), imgalt_px(&e, 25, 10), imgalt_px(&e, 75, 50)), ((255, 0, 0), (255, 0, 0), (255, 255, 255)));
+    }
+
+    /// A cell's `height` is content-box: 30 + 2 x 5 padding = 40. Chromium 158: `0,0,60,40`.
+    #[test]
+    fn table_cell_facts_height_content_box() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 5px; height: 30px; width: 50px }", r#"<table><tr><td id="a"></td></tr></table>"#, "a"), "0,0,60,40");
+    }
+
+    /// `<col width="120">` / `<col width="60">` (the attribute). Chromium 158: `0,0,120,10 120,0,60,10`.
+    #[test]
+    fn table_cell_facts_col_width_attribute() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 10px }", r#"<table><col width="120"><col width="60"><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,120,10 120,0,60,10");
+    }
+
+    /// `<col span="2" style="width:50px">` sets two columns. Chromium 158: `0,0,50,10 50,0,50,10 100,0,0,10`.
+    #[test]
+    fn table_cell_facts_col_span_two() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 10px }", r#"<table><col span="2" style="width:50px"><tr><td id="a"></td><td id="b"></td><td id="c"></td></tr></table>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,0,10");
+    }
+
+    /// `<colgroup span="2" style="width:70px">` with no cols sets two columns. Chromium 158: `0,0,70,10 70,0,70,10 140,0,0,10`.
+    #[test]
+    fn table_cell_facts_colgroup_span() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 10px }", r#"<table><colgroup span="2" style="width:70px"></colgroup><tr><td id="a"></td><td id="b"></td><td id="c"></td></tr></table>"#, "a b c"), "0,0,70,10 70,0,70,10 140,0,0,10");
+    }
+
+    /// A `<col>` with no width takes its colgroup's. Chromium 158: `0,0,80,10 80,0,30,10`.
+    #[test]
+    fn table_cell_facts_colgroup_width_fallback() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; height: 10px }", r#"<table><colgroup style="width:80px"><col><col style="width:30px"></colgroup><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,80,10 80,0,30,10");
+    }
+
+    /// 25% / 75% in a 400px table. Chromium 158: `0,0,100,10 100,0,300,10`.
+    #[test]
+    fn table_cell_facts_all_percent() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0; width: 400px } td { padding: 0; height: 10px }", r#"<table><tr><td id="a" style="width:25%"></td><td id="b" style="width:75%"></td></tr></table>"#, "a b"), "0,0,100,10 100,0,300,10");
+    }
+
+    /// 25% / 25% in a 400px table: the excess goes to the percent columns. Chromium 158: `0,0,200,10 200,0,200,10`.
+    #[test]
+    fn table_cell_facts_percent_under_full() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0; width: 400px } td { padding: 0; height: 10px }", r#"<table><tr><td id="a" style="width:25%"></td><td id="b" style="width:25%"></td></tr></table>"#, "a b"), "0,0,200,10 200,0,200,10");
+    }
+
+    /// A 50px cell holding 100px of content grows to it. Chromium 158: `0,0,100,10 100,0,20,10`.
+    #[test]
+    fn table_cell_facts_fixed_below_min_content_grows() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0 }", r#"<table><tr><td id="a" style="width:50px"><div style="width:100px;height:10px"></div></td><td id="b"><div style="width:20px;height:10px"></div></td></tr></table>"#, "a b"), "0,0,100,10 100,0,20,10");
+    }
+
+    /// A 100px cell in a 50px table is no minimum: both are 50. Chromium 158: `0,0,50,10 0,0,50,10`.
+    #[test]
+    fn table_cell_facts_cell_width_is_no_minimum() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0; width: 50px } td { padding: 0; height: 10px }", r#"<table id="t"><tr><td id="a" style="width:100px"></td></tr></table>"#, "t a"), "0,0,50,10 0,0,50,10");
+    }
+
+    /// 100px + auto 50 + auto 150 in 400: the fixed column keeps 100, the autos share the excess by max-content. Chromium 158:
+    /// `0,0,100,10 100,0,75,10 175,0,225,10`.
+    #[test]
+    fn table_cell_facts_fixed_and_auto_excess() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0; width: 400px } td { padding: 0; height: 10px }", r#"<table><tr><td id="a" style="width:100px"></td><td id="b"><div style="width:50px;height:10px"></div></td><td id="c"><div style="width:150px;height:10px"></div></td></tr></table>"#, "a b c"), "0,0,100,10 100,0,75,10 175,0,225,10");
+    }
+
+    /// 50% + auto 40 + auto 120 in 400. Chromium 158: `0,0,200,10 200,0,50,10 250,0,150,10`.
+    #[test]
+    fn table_cell_facts_percent_and_auto() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0; width: 400px } td { padding: 0; height: 10px }", r#"<table><tr><td id="a" style="width:50%"></td><td id="b"><div style="width:40px;height:10px"></div></td><td id="c"><div style="width:120px;height:10px"></div></td></tr></table>"#, "a b c"), "0,0,200,10 200,0,50,10 250,0,150,10");
+    }
+
+    /// A column declared 100px in one row and 50% in the next is a percent column. Chromium 158: `0,0,200,10 200,0,200,10`.
+    #[test]
+    fn table_cell_facts_percent_wins_over_px() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0; width: 400px } td { padding: 0; height: 10px }", r#"<table><tr><td id="a" style="width:100px"></td><td id="b"></td></tr><tr><td style="width:50%"></td><td></td></tr></table>"#, "a b"), "0,0,200,10 200,0,200,10");
+    }
+
+    /// An auto table shrink-wraps its columns' max-content (50 + 150). Chromium 158: `0,0,200,10`.
+    #[test]
+    fn table_cell_facts_auto_table_shrink_wraps() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0 }", r#"<table id="t"><tr><td><div style="width:50px;height:10px"></div></td><td><div style="width:150px;height:10px"></div></td></tr></table>"#, "t"), "0,0,200,10");
+    }
+
+    /// `table-layout: fixed`: a `<col>` width beats the first row's cell width; the next cell's 100px holds; the rest takes the
+    /// remainder. Chromium 158: `0,0,50,10 50,0,100,10 150,0,150,10`.
+    #[test]
+    fn table_cell_facts_fixed_layout_col_widths() {
+        assert_eq!(audit_layout_rects("table { table-layout: fixed; width: 300px; border-spacing: 0 } td { padding: 0; height: 10px }", r#"<table><col style="width:50px"><tr><td id="a" style="width:200px"></td><td id="b" style="width:100px"></td><td id="c"></td></tr></table>"#, "a b c"), "0,0,50,10 50,0,100,10 150,0,150,10");
+    }
+
+    /// A sticky th in a 100px `overflow: auto` wrapper scrolled by 50 holds at top 0. Chromium 158: `0,0,100,30`.
+    #[test]
+    fn table_cell_facts_sticky_th_wrapper_50() {
+        assert_eq!(table_cell_facts_held("#w { height: 100px; overflow: auto } table { border-spacing: 0 } th, td { padding: 0; height: 30px; width: 100px } th { position: sticky; top: 0 }", r#"<div id="w"><table><thead><tr><th id="h">h</th></tr></thead><tbody><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr></tbody></table></div>"#, "document.getElementById('w').scrollTop = 50", "h"), "0,0,100,30");
+    }
+
+    /// ... and scrolled by 300. Chromium 158: `0,0,100,30`.
+    #[test]
+    fn table_cell_facts_sticky_th_wrapper_300() {
+        assert_eq!(table_cell_facts_held("#w { height: 100px; overflow: auto } table { border-spacing: 0 } th, td { padding: 0; height: 30px; width: 100px } th { position: sticky; top: 0 }", r#"<div id="w"><table><thead><tr><th id="h">h</th></tr></thead><tbody><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr></tbody></table></div>"#, "document.getElementById('w').scrollTop = 300", "h"), "0,0,100,30");
+    }
+
+    /// Against the viewport a sticky th is carried off with the table's end: a 21-row table from y 50 ends at 680; after
+    /// `scrollTo(0, 800)` the th sits at 650 - 800 = -150. Chromium 158: `0,-150,100,30`.
+    #[test]
+    fn table_cell_facts_sticky_th_stops_at_table_end() {
+        assert_eq!(table_cell_facts_held("table { border-spacing: 0 } th, td { padding: 0; height: 30px; width: 100px } th { position: sticky; top: 0 }", r#"<div style="height:50px"></div><table><thead><tr><th id="h">h</th></tr></thead><tbody><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr></tbody></table><div style="height:1000px"></div>"#, "window.scrollTo(0, 800)", "h"), "0,-150,100,30");
+    }
+
+    /// A sticky first column (`left: 0`) in a 150px `overflow: auto` wrapper scrolled left by 120 holds at x 0. Chromium 158:
+    /// `0,0,100,20`.
+    #[test]
+    fn table_cell_facts_sticky_first_column() {
+        assert_eq!(table_cell_facts_held("#w { width: 150px; overflow: auto } table { border-spacing: 0 } td { padding: 0 } td div { width: 100px; height: 20px } .f { position: sticky; left: 0 }", r#"<div id="w"><table><tr><td class="f" id="f"><div></div></td><td><div></div></td><td><div></div></td></tr></table></div>"#, "document.getElementById('w').scrollLeft = 120", "f"), "0,0,100,20");
+    }
+
+    /// A sticky div INSIDE a cell keeps its own parent (the 100px cell from y 50) as its bound: after `scrollTo(0, 140)` it is
+    /// carried off at 130 - 140 = -10. Chromium 158: `0,-10,100,20`.
+    #[test]
+    fn table_cell_facts_sticky_div_in_cell_bounded_by_cell() {
+        assert_eq!(table_cell_facts_held("table { border-spacing: 0 } td { padding: 0; width: 100px } #s { position: sticky; top: 0; height: 20px }", r#"<div style="height:50px"></div><table><tr><td style="height:100px;vertical-align:top"><div id="s"></div></td></tr><tr><td style="height:1000px"></td></tr></table>"#, "window.scrollTo(0, 140)", "s"), "0,-10,100,20");
+    }
+
+    /// KNOWN DEFECT: `vertical-align: baseline` cells align their first baselines across the row (CSS 2.2 §17.5.3): a 32px
+    /// "A" and a 12px "b". Chromium 158: `0,0,21,36 100,18,7,14`. Today: `0,0,21,36 100,3,7,14`. Cause: table.rs `valign_cells` places
+    /// `baseline` as top: the row pass has no cross-cell first baseline. Owed AETHER-TABLE-CELL-BASELINE.
+    #[test]
+    fn table_cell_facts_baseline_known_defect() {
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; vertical-align: baseline; width: 100px }", r#"<table><tr><td><span id="a" style="font-size:32px">A</span></td><td><span id="b" style="font-size:12px">b</span></td></tr></table>"#, "a b"), "0,0,21,36 100,3,7,14", "today (Chromium 158: 0,0,21,36 100,18,7,14)");
     }
 }
 
