@@ -3994,10 +3994,10 @@ fn frame_walk(
             if let Some((rgb, a)) = backdrop {
                 if walk_mode() != 1 {
                     let alpha = (a * 255.0).round().clamp(0.0, 255.0) as u8;
-                    for &(dx, dy, dw, dh) in damage_rects {
-                        for y in dy..(dy + dh).min(height) {
+                    for (i, &(dx, dy, dw, dh)) in damage_rects.iter().enumerate() { // AETHERTEXTCHANGEFOCUSSYNC (SR1261): each pixel blends ONCE per frame — overlapping damage rects double-tinted the overlap
+                        for y in dy..(dy + dh).min(height) { let covered: Vec<(u32, u32)> = damage_rects[..i].iter().filter(|r| y >= r.1 && y < r.1 + r.3).map(|r| (r.0, r.0 + r.2)).collect(); // the row spans earlier rects already blended (none for the first rect: no allocation)
                             for x in dx..(dx + dw).min(width) {
-                                blend_px(surface, width, x, y, *rgb, alpha);
+                                if !covered.iter().any(|&(a, b)| x >= a && x < b) { blend_px(surface, width, x, y, *rgb, alpha); }
                             }
                         }
                     }

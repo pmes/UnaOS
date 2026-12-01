@@ -22625,19 +22625,18 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 5), want);
     }
 
-    /// (13) KNOWN DEFECT: typing into a text input fires `input` per character; committing (focus moves away) fires one
-    /// `change`. Chromium: `input:a,input:ab,change:ab`. Today: `input:a,input:ab`: a text control never fires `change`.
-    /// Cause: the only `change` dispatch is checkbox / radio activation (handlers/aether/src/js/events.rs:929); neither
-    /// `after_edit` (lib.rs:1203) nor the blur in `set_focus` (lib.rs:1132) commits one. Owed AETHER-TEXT-CHANGE-ON-COMMIT.
+    /// (13) typing into a text input fires `input` per character; committing (focus moves away) fires one `change`.
+    /// Chromium: `input:a,input:ab,change:ab`. Was SR1256's known defect (no text control ever committed `change`); built by
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the commit in the one focus update steps (js/html.rs `focus_update`).
     #[test]
-    fn audit_js_input_change_typing_order_known_defect() {
+    fn audit_js_input_change_typing_order() {
         let mut e = audit_js_page("", "<input id=\"i\"><button id=\"o\">o</button>", "var i = document.getElementById('i'); i.addEventListener('input', function () { L('input:' + i.value); }); i.addEventListener('change', function () { L('change:' + i.value); })");
         click_id(&mut e, "i");
         e.handle_event(crate::api::events::Event::Text("a".into()));
         e.handle_event(crate::api::events::Event::Text("b".into()));
         click_id(&mut e, "o");
-        assert_eq!(live_loop_frames(&mut e, "input:a,input:ab", 20), "input:a,input:ab");
-        assert_eq!(live_loop_frames(&mut e, "never", 10), "input:a,input:ab", "no change ever follows");
+        assert_eq!(live_loop_frames(&mut e, "input:a,input:ab,change:ab", 20), "input:a,input:ab,change:ab");
+        assert_eq!(live_loop_frames(&mut e, "never", 10), "input:a,input:ab,change:ab", "one change only");
     }
 
     /// (14) a checkbox click fires click, input, change in that order and checks it.
@@ -22747,17 +22746,15 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 5), want);
     }
 
-    /// (18) KNOWN DEFECT: Tab follows positive tabindex order: from a script-focused tabindex=1 the next stop is
-    /// tabindex=2, before tabindex 0. Chromium: `b`. Today: `c` (even after frames): Tab starts from `engine.focused_node`
-    /// (`focus::position`, handlers/aether/src/a11y/focus.rs:219), which a script `focus()` never sets (only `set_focus`
-    /// lib.rs:1145 and `focus::focus` focus.rs:242 write it), so Tab begins at the document and lands on the first stop.
-    /// Owed AETHER-SCRIPT-FOCUS-ENGINE-SYNC.
+    /// (18) Tab follows positive tabindex order: from a script-focused tabindex=1 the next stop is tabindex=2, before
+    /// tabindex 0. Chromium: `b`. Was SR1256's known defect (`c`: a script `focus()` never reached `engine.focused_node`, so
+    /// Tab began at the document); built by AETHERTEXTCHANGEFOCUSSYNC (SR1261): the engine adopts the script's focus.
     #[test]
-    fn audit_js_tabindex_order_known_defect() {
+    fn audit_js_tabindex_order() {
         let mut e = audit_js_page("", "<input id=\"a\"><input id=\"b\" tabindex=\"2\"><input id=\"c\" tabindex=\"1\">", "document.getElementById('c').focus()");
         live_loop_frames(&mut e, "never", 2);
         key(&mut e, "Tab");
-        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "c");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "b");
     }
 
     /// (19) template content cloning, DocumentFragment emptying on insert, insertAdjacentHTML, the outerHTML setter.
@@ -23164,6 +23161,231 @@ hello!</pre>
         let mut e = audit_js_page("", "", "");
         let got = audit_js_probe(&mut e, "[JSON.stringify({ d: new Date(0) }), JSON.parse('{\"a\":1,\"b\":2}', function (k, v) { return typeof v === 'number' ? v * 10 : v; }).b, new Date(Date.UTC(2020, 1, 29)).toISOString(), JSON.stringify({ u: undefined, n: null, f: function () {} }), JSON.stringify([NaN])].join('|')");
         assert_eq!(got, "{\"d\":\"1970-01-01T00:00:00.000Z\"}|20|2020-02-29T00:00:00.000Z|{\"n\":null}|[null]");
+    }
+    // ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): a text control commits `change` on blur / Enter; script focus() reaches the engine (named tail block) ----
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): `audit_js_page` with listeners on each `#id` of `ids` logging `<type>` for every type
+    /// of `types` (a single id) or `<type>:<id>` (several ids).
+    fn tcc_page(head: &str, body: &str, ids: &[&str], types: &[&str], more: &str) -> crate::AetherEngine {
+        let one = ids.len() == 1;
+        let ids_js = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(",");
+        let types_js = types.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
+        let setup = format!("[{ids_js}].forEach(function (id) {{ var el = document.getElementById(id); [{types_js}].forEach(function (t) {{ el.addEventListener(t, function () {{ L({}); }}); }}); }}); {more}", if one { "t" } else { "t + ':' + id" });
+        audit_js_page(head, body, &setup)
+    }
+
+    fn tcc_type(e: &mut crate::AetherEngine, text: &str) {
+        e.handle_event(crate::api::events::Event::Text(text.into()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the engine's focused node and `document.activeElement` (as their ids; "" for none /
+    /// the body), after one frame.
+    fn tcc_agree(e: &mut crate::AetherEngine) -> (String, String) {
+        live_loop_frames(e, "never", 1);
+        let engine = e.focused_node.as_ref().and_then(|n| n.as_element().and_then(|el| el.attributes.borrow().get("id").map(str::to_string))).unwrap_or_default();
+        (engine, audit_js_probe(e, "document.activeElement === document.body ? '' : document.activeElement.id"))
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): type "ab", then blur by a click elsewhere, by Tab and by script `blur()`: one
+    /// `change` after the last `input` and before blur / focusout (Chromium's order), on every road.
+    #[test]
+    fn text_change_commit_type_then_blur() {
+        let types = ["input", "change", "blur", "focusout"];
+        let body = "<input id=\"i\"><button id=\"o\">o</button>";
+        let mut e = tcc_page("", body, &["i"], &types, "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        click_id(&mut e, "o");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout", "click elsewhere");
+        assert_eq!(tcc_agree(&mut e), ("o".to_string(), "o".to_string()));
+        let mut e = tcc_page("", body, &["i"], &types, "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        key(&mut e, "Tab");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout", "Tab");
+        let mut e = tcc_page("", body, &["i"], &types, "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        js_page_eval(&mut e, "document.getElementById('i').blur(); ''");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout", "script blur()");
+        assert_eq!(tcc_agree(&mut e), (String::new(), String::new()), "the engine follows the script's blur");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261), the seat's condition (3): a click on a non-focusable area blurs the field:
+    /// `change` then `blur`, and `document.activeElement` is the body.
+    #[test]
+    fn text_change_commit_click_nothing_blurs() {
+        let mut e = tcc_page("", "<input id=\"i\"><p id=\"p\" style=\"height:40px\">text</p>", &["i"], &["change", "blur"], "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        click_id(&mut e, "p");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "change,blur");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.tagName"), "BODY");
+        assert_eq!(tcc_agree(&mut e), (String::new(), String::new()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): Enter in a single-line input commits `change` BEFORE the implicit submission.
+    #[test]
+    fn text_change_commit_enter_before_submit() {
+        let body = "<form id=\"f\"><input id=\"i\"><button id=\"s\">s</button></form>";
+        let mut e = tcc_page("", body, &["i"], &["change"], "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('submit'); })");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        key(&mut e, "Return");
+        let log = live_loop_frames(&mut e, "never", 5);
+        assert!(log.starts_with("change,submit"), "{log}");
+        assert_eq!(log.matches("change").count(), 1, "{log}");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): focus then blur with no edit, an edit back to the value at focus, and a script
+    /// `value =` (alone, or after typing) fire no `change` (browsers compare the user's value with the value at focus, and a
+    /// script set resets that baseline).
+    #[test]
+    fn text_change_commit_no_change_cases() {
+        let body = "<input id=\"i\" value=\"x\"><button id=\"o\">o</button>";
+        let run = |steps: &dyn Fn(&mut crate::AetherEngine)| {
+            let mut e = tcc_page("", body, &["i"], &["input", "change", "blur"], "");
+            click_id(&mut e, "i");
+            steps(&mut e);
+            click_id(&mut e, "o");
+            live_loop_frames(&mut e, "never", 5)
+        };
+        assert_eq!(run(&|_| {}), "blur", "no edit");
+        assert_eq!(run(&|e| { tcc_type(e, "y"); key(e, "BackSpace"); }), "input,input,blur", "an edit back to the value at focus");
+        assert_eq!(run(&|e| { js_page_eval(e, "document.getElementById('i').value = 'zz'; ''"); }), "blur", "a script value set");
+        assert_eq!(run(&|e| { tcc_type(e, "y"); js_page_eval(e, "document.getElementById('i').value = 'q'; ''"); }), "input,blur", "typing then a script value set");
+        assert_eq!(run(&|e| { tcc_type(e, "y"); }), "input,change,blur", "armed: a real edit commits");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a textarea commits the same way.
+    #[test]
+    fn text_change_commit_textarea() {
+        let mut e = tcc_page("", "<textarea id=\"t\"></textarea><button id=\"o\">o</button>", &["t"], &["input", "change", "blur", "focusout"], "");
+        click_id(&mut e, "t");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        click_id(&mut e, "o");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value"), "ab");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): after a script `focus()`, typed keys edit THAT field and fire `input` (armed: before,
+    /// the engine's focused node stayed empty and the text was dropped).
+    #[test]
+    fn script_focus_sync_typing_edits_field() {
+        let mut e = audit_js_page("", "<input id=\"i\"><input id=\"j\">", "var j = document.getElementById('j'); j.addEventListener('input', function () { L('input:' + j.value); }); j.focus()");
+        tcc_type(&mut e, "k");
+        assert_eq!(live_loop_frames(&mut e, "input:k", 5), "input:k");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + '|' + document.getElementById('j').value"), "|k");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): Tab continues from a script-focused element (armed: before, Tab began at the document).
+    #[test]
+    fn script_focus_sync_tab_continues() {
+        let mut e = audit_js_page("", "<input id=\"a\"><input id=\"b\"><input id=\"c\">", "document.getElementById('b').focus()");
+        key(&mut e, "Tab");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "c");
+        assert_eq!(tcc_agree(&mut e), ("c".to_string(), "c".to_string()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a user click sets `document.activeElement` and fires focus / focusin (the click road
+    /// never did before).
+    #[test]
+    fn script_focus_sync_click_sets_active_element() {
+        let mut e = tcc_page("", "<input id=\"i\">", &["i"], &["focus", "focusin"], "");
+        click_id(&mut e, "i");
+        assert_eq!(live_loop_frames(&mut e, "never", 2), "focus,focusin");
+        assert_eq!(tcc_agree(&mut e), ("i".to_string(), "i".to_string()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): activeElement, `:focus-within` (matched and painted) and the engine's focused node agree
+    /// after a click focus and after a script focus.
+    #[test]
+    fn script_focus_sync_active_element_focus_within_agree() {
+        let head = "<style>#f:focus-within { color: rgb(2, 2, 2); }</style>";
+        let mut e = audit_js_page(head, "<form id=\"f\"><input id=\"i\"></form><input id=\"o\">", "");
+        let painted = |e: &crate::AetherEngine| {
+            let t = e.layout_tree.as_ref().expect("a layout");
+            t.paint_map[&tid_of(t, "f")].color
+        };
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ':' + document.getElementById('f').matches(':focus-within')"), "i:true");
+        assert_eq!(painted(&e), Some((2, 2, 2)), "the click focus restyles :focus-within");
+        js_page_eval(&mut e, "document.getElementById('o').focus(); ''");
+        assert_eq!(tcc_agree(&mut e), ("o".to_string(), "o".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').matches(':focus-within')"), "false");
+        assert_ne!(painted(&e), Some((2, 2, 2)), "the script focus restyles :focus-within");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script `focus()` fires focus / focusin ONCE (the engine's adoption fires none), and
+    /// a Tab move afterwards fires each event once.
+    #[test]
+    fn script_focus_sync_no_duplicate_events() {
+        let types = ["focus", "focusin", "blur", "focusout"];
+        let mut e = tcc_page("", "<input id=\"i\"><input id=\"j\">", &["i", "j"], &types, "document.getElementById('i').focus()");
+        live_loop_frames(&mut e, "never", 3);
+        tcc_type(&mut e, "x");
+        assert_eq!(live_loop_frames(&mut e, "never", 2), "focus:i,focusin:i");
+        key(&mut e, "Tab");
+        assert_eq!(live_loop_frames(&mut e, "never", 3), "focus:i,focusin:i,blur:i,focusout:i,focus:j,focusin:j");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the `autofocus` field holds the focus at load: typing lands there and fires `input`.
+    #[test]
+    fn script_focus_sync_autofocus_typing() {
+        let mut e = audit_js_page("", "<input id=\"a\"><input id=\"f\" autofocus>", "var f = document.getElementById('f'); f.addEventListener('input', function () { L('input:' + f.value); })");
+        tcc_type(&mut e, "z");
+        assert_eq!(live_loop_frames(&mut e, "input:z", 5), "input:z");
+        assert_eq!(tcc_agree(&mut e), ("f".to_string(), "f".to_string()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261), the seat's condition (2): a blur listener that focuses another element, and a change
+    /// listener that removes its own field, fire nothing twice and leave the engine and `document.activeElement` agreeing.
+    #[test]
+    fn script_focus_sync_reentrant_listeners() {
+        let types = ["change", "focus", "focusin", "blur", "focusout"];
+        let more = "document.getElementById('a').addEventListener('blur', function () { document.getElementById('c').focus(); })";
+        let mut e = tcc_page("", "<input id=\"a\"><input id=\"b\"><input id=\"c\">", &["a", "b", "c"], &types, more);
+        click_id(&mut e, "a");
+        tcc_type(&mut e, "x");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "never", 3), "focus:a,focusin:a,change:a,blur:a,focus:c,focusin:c,focusout:a");
+        assert_eq!(tcc_agree(&mut e), ("c".to_string(), "c".to_string()));
+        tcc_type(&mut e, "y");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('b').value + '|' + document.getElementById('c').value"), "|y");
+        let more = "document.getElementById('d').addEventListener('change', function () { document.getElementById('d').remove(); })";
+        let mut e = tcc_page("", "<input id=\"d\"><button id=\"o\">o</button>", &["d"], &["change", "blur"], more);
+        click_id(&mut e, "d");
+        tcc_type(&mut e, "x");
+        click_id(&mut e, "o");
+        let log = live_loop_frames(&mut e, "never", 3);
+        assert_eq!(log.matches("change").count(), 1, "{log}");
+        assert!(log.matches("blur").count() <= 1, "{log}");
+        let (engine, page) = tcc_agree(&mut e);
+        assert_eq!(engine, page);
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a modal dialog's `::backdrop` blends each pixel ONCE per frame: a frame whose damage
+    /// holds two overlapping rects (the focus road's box rect plus the relayout's whole viewport, here forced) paints the
+    /// single-tint colour over white everywhere, the same frame a one-rect repaint paints (armed: the overlap was tinted twice,
+    /// 205 instead of 229).
+    #[test]
+    fn script_focus_sync_backdrop_single_tint() {
+        let mut e = top_layer_doc_engine(true);
+        let (w, h) = (e.width, e.height);
+        e.damage_rects.push((0, 0, w, h));
+        e.damage_rects.push((100, 100, 200, 100));
+        e.damage_rects.push((0, 0, w, h));
+        e.render_frame();
+        let two = e.surface().to_vec();
+        assert_eq!(imgalt_px(&e, 5, 5), (229, 229, 229), "outside the overlap");
+        assert_eq!(imgalt_px(&e, 130, 180), (229, 229, 229), "inside the overlap, outside the dialog and the red #b");
+        assert_eq!(imgalt_px(&e, 200, 150), (0, 0, 255), "the dialog's box");
+        top_layer_doc_repaint(&mut e);
+        assert_eq!(thread_state_diff(&e, &two), 0, "a one-rect repaint paints the same frame");
     }
 }
 
