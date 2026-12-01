@@ -28816,3 +28816,52 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIASEQFACEDIALOG (LEDGER SR9961): the Seq File button opens the entry line on a seq import (named tail block) ----
+// `seq-edit` opens SR9097's entry line holding `seq <first free SEQn> <the document's folder>/`; Return fires SR9122's
+// unchanged `seq` word in ONE commit. Written, not run here.
+
+/// A document beside the three-file pattern: the press opens `seq SEQ1 <folder>/` with nothing committed; the file pattern
+/// typed and Return lays reel SEQ1 (3 ticks) in one undo step, the entry line closed.
+#[test]
+fn striaseqfacedialog_folder_then_return_imports() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialog-folder");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let path = std::path::Path::new(&folder).join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.last_error, None);
+    let opened = format!("seq SEQ1 {folder}");
+    assert!(opened.ends_with('/'), "{opened}");
+    assert_eq!(face.entry(), Some(opened.as_str()));
+    assert_eq!(face.state.undo_depth(), 0, "the press commits nothing");
+    face.on(&SMessage::BrowserText("frame_%04d.png".into()));
+    face.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SEQ1").expect("the new reel");
+    assert_eq!(s.duration, 3, "3 files, one per tick");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    assert!(face.dirty());
+    println!("striaseqfacedialog: \"{opened}\" + frame_%04d.png -> reel SEQ1 3 ticks, one commit");
+}
+
+/// A reel SEQ1 already held: the press opens `seq SEQ2 ` (no document, no folder); Escape closes it with no commit.
+#[test]
+fn striaseqfacedialog_taken_reel_and_escape() {
+    use bandy::SMessage;
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    tl.add_source("SEQ1", 10);
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some("seq SEQ2 "));
+    face.on(&SMessage::BrowserKey("Escape".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(!face.dirty());
+    println!("striaseqfacedialog: SEQ1 taken -> \"seq SEQ2 \"; Escape -> closed, no commit");
+}
