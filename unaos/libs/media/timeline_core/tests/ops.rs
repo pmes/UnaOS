@@ -9209,3 +9209,35 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIASPEEDRIPPLELINKED (LEDGER SR9975): rspeed carries the link mates (named tail block) ----
+
+/// STRIASPEEDRIPPLELINKED: on `striacliplink_linked` (V1 A 0..10 @0 + B @10, A1 A 0..10 @0 + B @10, the first clips
+/// group 1) `rspeed 0.5` re-rates and ripples BOTH tracks in ONE undo step; on the unlinked base A1 stays; a mate already
+/// at 2x would change length by another amount and refuses the whole word (`SpeedLink`), nothing committed.
+#[test]
+fn striaspeedripplelinked_rspeed_carries_the_mate() {
+    let ln = striacliplink_linked();
+    let (a, b) = (ln.tracks[0].clips[0].src, ln.tracks[0].clips[1].src);
+    let mut st = EditorState::new(ln.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("rspeed 0.5"), Some(Ok(())));
+    let want = vec![Clip { group: 1, ..Clip::new(a, 0, 10, 0).at_rate(0x8000) }, Clip::new(b, 20, 30, 20)];
+    assert_eq!(st.timeline.tracks[0].clips, want, "V1 re-rated and rippled");
+    assert_eq!(st.timeline.tracks[1].clips, want, "A1, the link mate, re-rated and rippled the same");
+    assert_eq!(st.undo_depth(), 1, "one undo step");
+    assert!(st.undo());
+    assert_eq!(st.timeline, ln, "undo restores both tracks");
+    let base = striacliplink_base();
+    let mut st = EditorState::new(base.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("rspeed 0.5"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1], base.tracks[1], "no link mate: A1 stays");
+    let mut odd = ln.clone();
+    odd.tracks[1].clips[0] = odd.tracks[1].clips[0].at_rate(0x2_0000);
+    let mut st = EditorState::new(odd.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("rspeed 0.5"), Some(Err(EditError::SpeedLink)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&odd, 0), "a refusal commits nothing");
+    assert_eq!(EditError::SpeedLink.to_string(), "a link mate would change length by another amount at that speed");
+    println!("striaspeedripplelinked: rspeed 0.5 moves V1 and A1 B to 20; a 2x mate -> {}", EditError::SpeedLink);
+}

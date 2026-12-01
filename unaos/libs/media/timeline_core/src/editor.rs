@@ -3338,6 +3338,7 @@ impl EditorState {
     pub fn ripple_speed(&mut self, rate_q16: u32) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.ripple_set_rate(track, idx, rate_q16)?;
+        let tl = speed_linked(&self.timeline, tl, track, idx, rate_q16)?; // STRIASPEEDRIPPLELINKED (SR9975): every link mate re-rates and ripples too (file tail)
         self.commit(tl)?;
         Ok(())
     }
@@ -13484,4 +13485,25 @@ impl EditorState {
             _ => None,
         }
     }
+}
+// ---- STRIASPEEDRIPPLELINKED (LEDGER SR9975): rspeed carries the link mates (named tail block) ----
+// `EditorState::ripple_speed` re-rated and rippled the selected clip's track alone, so a linked picture and its sound
+// parted by the length change. `speed_linked` runs THE mate road `Timeline::linked` (STRIALINKTRIM SR910, the road
+// `ripple_trim` takes): every other member of the clip's group takes the same `Timeline::ripple_set_rate`, its own track
+// rippling, chained on the edited timeline; one refusal refuses the whole word, success is ONE commit. A mate whose length
+// change at the new speed differs from the primary's (another rate or another source span) would part from it: refused
+// `EditError::SpeedLink` by name. Group 0 is the primary alone: the timeline comes back unchanged.
+
+/// STRIASPEEDRIPPLELINKED: `tl` (the timeline after clip `idx` of `track` in `before` was re-rated to `rate_q16` by
+/// `ripple_set_rate`) with every link mate of that clip re-rated and rippled the same.
+fn speed_linked(before: &Timeline, tl: Timeline, track: usize, idx: usize, rate_q16: u32) -> Result<Timeline, EditError> {
+    let was = before.tracks.get(track).and_then(|t| t.clips.get(idx)).ok_or(EditError::NoClip)?.len();
+    let now = tl.tracks.get(track).and_then(|t| t.clips.get(idx)).ok_or(EditError::NoClip)?.len();
+    let d = now - was;
+    tl.linked(track, idx, |t, k, i, m| {
+        if m.at_rate(rate_q16).len() - m.len() != d {
+            return Err(EditError::SpeedLink);
+        }
+        t.ripple_set_rate(k, i, rate_q16)
+    })
 }
