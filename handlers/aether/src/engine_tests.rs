@@ -21020,14 +21020,16 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
     }
 
-    /// AETHERPARSERLINKLIVE (SR1241): KNOWN DEFECT (AETHER-SHEET-TREE-ORDER owed): a `<style>` after a conflicting `<link>` wins
-    /// in a browser (`#t` blue); every `<style>` still precedes every link sheet here, so the link wins (green). Pins today's result.
+    /// AETHERPARSERLINKLIVE (SR1241): a `<style>` after a conflicting `<link>` wins (`#t` blue), as in a browser (AETHERSHEETTREEORDER
+    /// SR1247 flipped the known defect: every `<style>` used to precede every link sheet); getComputedStyle agrees.
     #[test]
-    fn parser_link_live_link_then_style_known_defect() {
+    fn parser_link_live_link_then_style() {
         let (port, _) = script_inserted_stylesheet_server();
         let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style>#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
         live_loop_frames(&mut e, "-", 3);
-        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "browser: rgb(0, 0, 255)");
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255), "the later style wins");
+        assert_eq!(sto_cs(&mut e, "t"), "rgb(0, 0, 255)");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
     }
 
     // ---- AETHERTRANSITIONDISPLAYNONERUN (LEDGER SR1245): no transition on a hidden or just-shown element, and `transitionrun` (named tail block) ----
@@ -21329,6 +21331,114 @@ hello!</pre>
         let (port, _) = script_inserted_stylesheet_server();
         let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/font.css); body { font-family: KatImp }</style>", &[]);
         assert!(stylesheet_import_wait(&mut e, 500, |_| crate::fonts::webfont::faces_json().contains("KatImp")), "the imported face registers");
+    }
+
+    // ---- AETHERSHEETTREEORDER (LEDGER SR1247): one author-sheet list in document tree order (named tail block) ----
+
+    /// AETHERSHEETTREEORDER (SR1247): `#id`'s getComputedStyle backgroundColor.
+    fn sto_cs(e: &mut crate::AetherEngine, id: &str) -> String {
+        js_page_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).backgroundColor"))
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): `#t` and `#u`'s painted pixels.
+    fn sto_px(e: &crate::AetherEngine) -> ((u8, u8, u8), (u8, u8, u8)) {
+        (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45))
+    }
+
+    const STO_BLUE: (u8, u8, u8) = (0, 0, 255);
+
+    /// AETHERSHEETTREEORDER (SR1247): style (`#t` red) / link (green) / style (`#u` blue): the link beats the first style, the second
+    /// style beats the link (armed: every style sheet preceded the link, `#u` green).
+    #[test]
+    fn sheet_tree_order_style_link_style() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/green.css\"><style>#u { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
+        assert_eq!((sto_cs(&mut e, "t"), sto_cs(&mut e, "u")), ("rgb(0, 128, 0)".to_string(), "rgb(0, 0, 255)".to_string()), "getComputedStyle reads the same order");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): a script-inserted link between two styles takes its tree place (armed: `#u` green).
+    #[test]
+    fn sheet_tree_order_script_link_between_styles() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><style id=\"s2\">#u { background-color: rgb(0, 0, 255) }</style>", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.insertBefore(mk('/green.css', 'a'), document.getElementById('s2'))"));
+        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
+        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): a DOM move that swaps a style and a link re-cascades in the new order, both ways (armed: the
+    /// link won throughout).
+    #[test]
+    fn sheet_tree_order_dom_move_recascades() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link id=\"k\" rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), STO_BLUE);
+        sis_eval(&mut e, "document.head.insertBefore(document.getElementById('s'), document.getElementById('k'))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (PLL_GREEN, "rgb(0, 128, 0)".to_string()), "the style moved before the link");
+        sis_eval(&mut e, "document.head.appendChild(document.getElementById('s'))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (STO_BLUE, "rgb(0, 0, 255)".to_string()), "moved back after it");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): the stale window: a style's text rewritten (same length, then another length) and read by
+    /// getComputedStyle in the same task (the collector re-records), then frames: paint and getComputedStyle keep tree order, with no
+    /// fallback to the appended order.
+    #[test]
+    fn sheet_tree_order_style_rewrite_same_task() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        for (text, want, px) in [("#t { background-color: rgb(0, 0, 254) }", "rgb(0, 0, 254)", (0, 0, 254)), ("#t { background-color: rgb(10, 20, 200) } #x { color: red }", "rgb(10, 20, 200)", (10, 20, 200))] {
+            let same = js_page_eval(&mut e, &format!("document.getElementById('s').textContent = '{text}'; getComputedStyle(document.getElementById('t')).backgroundColor"));
+            assert_eq!(same, want, "getComputedStyle in the same task");
+            live_loop_frames(&mut e, "-", 3);
+            assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (px, want.to_string()), "after the frame");
+        }
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): `sheet.disabled` on a style between two links (SR1243's overlay drops it inside the collector):
+    /// the recorded ids are the final list's, so the links keep their order; re-enabled, the style is back in its place.
+    #[test]
+    fn sheet_tree_order_disabled_style_between_links() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) } #u { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/blue.css\">", &[("/green.css", Some(SIS_GREEN)), ("/blue.css", Some(PLL_BLUE_U))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "the style beats the first link, the second link beats the style");
+        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = true");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE), "disabled: the links keep their order");
+        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
+        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = false");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "re-enabled in its place");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): the composed list every reader shares: a positional sheet (no element) stays right after the
+    /// last style-element sheet; a page whose styles all precede its links composes as before ([styles, positional, links]).
+    #[test]
+    fn sheet_tree_order_composed_list() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let (a, b, x) = ("#t { background-color: rgb(255, 0, 0) }", "#u { background-color: rgb(0, 0, 255) }", "#v { color: rgb(1, 2, 3) }");
+        let mut e = script_inserted_stylesheet_engine(port, &format!("<style>{a}</style><style id=\"s2\">{b}</style>"), &[x.to_string()]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; window.k = mk('/green.css', 'a'); document.head.insertBefore(k, document.getElementById('s2'))"));
+        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, SIS_GREEN, b, x]);
+        sis_eval(&mut e, "document.head.appendChild(k)");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, b, x, SIS_GREEN]);
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
     }
 }
 
