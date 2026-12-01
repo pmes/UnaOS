@@ -6,7 +6,7 @@ each Rust test body is transpiled to JS over hand ports of the same helpers (`se
 `live_loop_engine` / `audit_js_page` / `audit_api_net` 400x300, device pixel ratio 1, system fonts Liberation Sans / Serif,
 DejaVu Sans Mono, Inter), so Chromium loads the same page and evaluates the same probe. Page script runs through CDP
 `Runtime.evaluate` with `userGesture: false` (no transient activation the engine's evaluation lacks); only real
-mouse / keyboard input activates. `audit_api_` was measured on trunk 99cd1f1e0's tests (folded after this arc's cut).
+mouse / keyboard input activates. `audit_api_` was measured on trunk f7806587a's tests (folded after this arc's cut); the five `audit_js_` defects SR1263 (a941abe53) flipped to pins were re-measured on the merged tree.
 
 **No network.** Chromium ran with `--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"`
 (+ `--disable-background-networking --disable-component-update --no-pings`); text / css / forms / js also routed every
@@ -529,10 +529,10 @@ arcs in flight): `audit_text_tab_size_two_known_defect` (SR1281: 17.797, not 26.
 | audit_js_bounding_rect_offset_parent | rect:40:60:50,op:p:10:20 | rect:40:60:50,op:p:10:20 | as the audit (pin passes) | AGREE |
 | audit_js_scroll_into_view_center | siv:1400 | siv:1400 | as the audit (pin passes) | AGREE |
 | audit_js_window_scroll_to_sync | st:200 | st:200 | as the audit (pin passes) | AGREE |
-| audit_js_element_scroll_to_known_defect | `el:50` | el:50 | el:0 | AGREE |
+| audit_js_element_scroll_to | `el:50` | el:50 | el:0 | AGREE (flipped to a passing pin by SR1263 after this measurement; the pin re-measured in Chromium 158 on the merged tree: passes) |
 | audit_js_form_data_entries | fd:a=1&h=2&c=on&s=y | fd:a=1&h=2&c=on&s=y | as the audit (pin passes) | AGREE |
 | audit_js_form_request_submit | submit:null:true | submit:null:true | as the audit (pin passes) | AGREE |
-| audit_js_constraint_validation_known_defect | `inv,cv:false:true:true,pm:true,ok:true:true:true` | inv,cv:false:true:true,pm:true,ok:true:true:true | inv,cv:false:true:false,pm:true,ok:true:true:false | AGREE |
+| audit_js_constraint_validation | `inv,cv:false:true:true,pm:true,ok:true:true:true` | inv,cv:false:true:true,pm:true,ok:true:true:true | inv,cv:false:true:false,pm:true,ok:true:true:false | AGREE (flipped to a passing pin by SR1263 after this measurement; the pin re-measured in Chromium 158 on the merged tree: passes) |
 | audit_js_input_change_typing_order | `input:a,input:ab,change:ab`. Was SR1256's known defect (no text control ever committed `change`); built by AETHERTEXTCHANGEFOCUSSYNC (SR126 | input:a,input:ab,change:ab ; input:a,input:ab,change:ab | as the audit (pin passes) | AGREE |
 | audit_js_checkbox_click_event_order | click,input,change,cb:true | click,input,change,cb:true | as the audit (pin passes) | AGREE |
 | audit_js_radio_group_exclusive | false:true | false:true | as the audit (pin passes) | AGREE |
@@ -563,7 +563,7 @@ arcs in flight): `audit_text_tab_size_two_known_defect` (SR1281: 17.797, not 26.
 | audit_js_intl_date_time_format | 1/2/2020\|January 2, 2020 | 1/2/2020\|January 2, 2020 | as the audit (pin passes) | AGREE |
 | audit_js_date_iso_parse | 1577934245000:2 | 1577934245000:2 | as the audit (pin passes) | AGREE |
 | audit_js_performance_timing | true\|true\|1\|1\|measure\|function | true\|true\|1\|1\|measure\|function | as the audit (pin passes) | AGREE |
-| audit_js_match_media_change_known_defect | `mm:false,change:true` | mm:false,change:true | mm:false,throw:TypeError: Illegal invocation | AGREE |
+| audit_js_match_media_change | `mm:false,change:true` | mm:false,change:true | mm:false,throw:TypeError: Illegal invocation | AGREE (flipped to a passing pin by SR1263 after this measurement; the pin re-measured in Chromium 158 on the merged tree: passes) |
 | audit_js_post_message_srcdoc_iframe | bc:function,msg:hi:true:https://example.com | bc:function,msg:hi:true:https://example.com | as the audit (pin passes) | AGREE |
 | audit_js_blob_object_url_img_known_defect | `url:blob:,load:3` | url:blob:,load:3 | url:blob:,error | AGREE |
 | audit_js_file_reader_read_as_text | fr:5:233,bt:5 | fr:5:233,bt:5 | as the audit (pin passes) | AGREE |
@@ -574,7 +574,7 @@ arcs in flight): `audit_text_tab_size_two_known_defect` (SR1281: 17.797, not 26.
 | audit_js_dynamic_import_meta_url | imp:42:true | imp:42:true | as the audit (pin passes) | AGREE |
 | audit_js_inline_onclick_javascript_href | b:click,js | b:click,js | as the audit (pin passes) | AGREE |
 | audit_js_window_onerror_unhandledrejection | err:true,unh:r | err:true,unh:r | as the audit (pin passes) | AGREE |
-| audit_js_cookie_navigator_basics_known_defect | `true\|true\|true\|true\|true` | true\|true\|true\|true\|true | true\|false\|true\|true\|true | AGREE |
+| audit_js_cookie_navigator_basics | `true\|true\|true\|true\|true` | true\|true\|true\|true\|true | true\|false\|true\|true\|true | AGREE (flipped to a passing pin by SR1263 after this measurement; the pin re-measured in Chromium 158 on the merged tree: passes) |
 | audit_js_element_animate_finished | t:true,fin:finished:true | t:true,fin:finished:true | as the audit (pin passes) | AGREE |
 | audit_js_ready_state_dcl_load_order | rs:loading,defer:interactive,dcl:interactive,load:complete | rs:loading,defer:interactive,dcl:interactive,load:complete | as the audit (pin passes) | AGREE |
 | audit_js_selection_range_selectionchange | sel:ell:1,sc | sel:ell:1,sc | as the audit (pin passes) | AGREE |
@@ -589,7 +589,7 @@ arcs in flight): `audit_text_tab_size_two_known_defect` (SR1281: 17.797, not 26.
 | audit_js_layout_read_after_style_write | ow:123,cs:123px,cls:200:200 | ow:123,cs:123px,cls:200:200 | as the audit (pin passes) | AGREE |
 | audit_js_query_selector_all_iteration | qsa:3\|arr:a:b:c\|forof:3\|static:3\|live:2\|spread:2 | qsa:3\|arr:a:b:c\|forof:3\|static:3\|live:2\|spread:2 | as the audit (pin passes) | AGREE |
 | audit_js_dom_convenience_methods | U:S:STRONG:EM:SPAN:I\|true:true | U:S:STRONG:EM:SPAN:I\|true:true | as the audit (pin passes) | AGREE |
-| audit_js_hidden_inner_text_known_defect | `0\|tH\|t` | 0\|tH\|t | 0\|tH\|tH | AGREE |
+| audit_js_hidden_inner_text | `0\|tH\|t` | 0\|tH\|t | 0\|tH\|tH | AGREE (flipped to a passing pin by SR1263 after this measurement; the pin re-measured in Chromium 158 on the merged tree: passes) |
 | audit_js_modern_syntax | \|d\|2\|s\|true\|3\|true\|a+b+c\|5\|18446744073709551616\|3\|1\|..x | \|d\|2\|s\|true\|3\|true\|a+b+c\|5\|18446744073709551616\|3\|1\|..x | as the audit (pin passes) | AGREE |
 | audit_js_for_await_async_generator | fa:3 | fa:3 | as the audit (pin passes) | AGREE |
 | audit_js_promise_combinators_abort_timeout | as:fulfilled\|rejected,any:2,race:1,to:TimeoutError | as:fulfilled\|rejected,any:2,race:1,to:TimeoutError | as the audit (pin passes) | AGREE |
