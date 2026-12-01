@@ -20965,6 +20965,7 @@ mod striasourcescrubsnapclick_tests {
     #[test]
     fn striasourcescrubsnapclick_click_is_no_undo_step() {
         let (mut f, y) = marked();
+        f.clean = f.state.timeline.clone(); // the fixture's src-in / src-out keep the reel's marks in the document (SR9180): start clean
         assert!(f.on(&SMessage::BrowserClick(60.0, y, 0)));
         assert_eq!(at(&f), Some(10));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
