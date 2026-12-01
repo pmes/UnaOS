@@ -768,3 +768,15 @@ fn striaclirangetc_marks_prints_json() {
     assert_eq!(err.lines().next(), Some("nle: mark: unknown verb; did you mean marks?"), "{err}");
     println!("striaclirangetc: marks marked / unmarked / past printed");
 }
+
+// ---- STRIATCNTSCNEWCLI (LEDGER SR10106): the `--fps` doc names NTSC media (named tail block) ----
+/// STRIATCNTSCNEWCLI: main.rs's module doc (`//!` lines) says a 29.97 / 59.94 media file in the `<edl>` place takes its
+/// NTSC base over `--fps` (SR9992's `Sources::from_media`). A doc pin only; the behavioural test is owed
+/// (NLE-TC-NTSC-NEW-CLI-TEST).
+#[test]
+fn striatcntscnewcli_fps_doc_names_ntsc() {
+    let src = include_str!("../src/main.rs");
+    let doc: String = src.lines().filter(|l| l.starts_with("//!")).collect::<Vec<_>>().join("\n");
+    assert!(doc.contains("unless its video runs at 29.97 / 59.94"), "the --fps doc names the NTSC override");
+    println!("striatcntscnewcli: the --fps doc names 29.97 / 59.94 media");
+}
