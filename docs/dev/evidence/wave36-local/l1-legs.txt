@@ -1,0 +1,62 @@
+L1-LEGS (QUEUE line naming SR9964) — the 11 cfg legs red at 34e79c7e5, one cargo check each, on
+seat-l1-stria 4916a0aac (after merge 01fe5276d of exec-l2-checkreds, the six missing-cfg commits)
+=====================================================================================================
+
+What ran (2026-12-01, local seat, branch exec-l1-legs cut at 4916a0aac; the kernel source is
+4916a0aac's; the two commits on top touch unaos/arroyo:159 and libs/gneiss_pal/tests only):
+
+  For each leg, from unaos/crates/kernel, one at a time, CARGO_TARGET_DIR=<worktree>/target-l1legs:
+    cargo check --release --target <leg target> -Z build-std=core,compiler_builtins,alloc \
+      -Z build-std-features=compiler-builtins-mem -Z json-target-spec --features <leg row>
+  The leg rows were produced by running KERNEL_CFG_MATRIX, kernel_feature_table, x86_cfg_universe
+  and build_cfg_legs out of a copy of unaos/arroyo (98 rows, the same 98 legs as the whole check);
+  each of the 11 rows is byte-equal to the "configuration:" line the 34e79c7e5 check printed for it.
+  target/user_blob.bin (include_bytes! by the EL0 legs) was built first with build_user_blob's
+  steps (51 bytes, head4 280080d2); the first arm-tegra-supstate-el0-desk attempt, before that,
+  stopped on the missing file (rc=101, harness, not the merge) and was re-run.
+
+No whole ./arroyo check (two hours; another job runs one). No QEMU, no metal.
+
+1. The 11 legs red at 34e79c7e5 — 11 run, 11 rc=0, 0 errors
+
+  leg                             rc at 34e79c7e5   rc now   first error now
+  arm-desk-noel0                  1                 0        none
+  arm-tegra-supstate-el0-desk     1                 0        none
+  arm-virt-apps-min               1                 0        none
+  arm-virt-apps-nosd              1                 0        none
+  x86-all-nowitness               1                 0        none
+  x86-mix-2                       1                 0        none
+  x86-mix-3                       1                 0        none
+  x86-mix-4                       1                 0        none
+  x86-mix-6                       1                 0        none
+  x86-mix-8                       1                 0        none
+  x86-mix-9                       1                 0        none
+
+2. Ten control legs green at 34e79c7e5 — 10 run, 10 rc=0
+
+  leg                             arch     why this one
+  x86-all                         x86_64   the x86 board union: quarry, wc, witness ON, wifi10 ON
+  x86-mix-0                       x86_64   lumen ON with quarry, wc, witness
+  x86-mix-5                       x86_64   witness OFF with wc, wifi10, quarry, the EL0 knob
+  x86-ioapic                      x86_64   the narrow row: lumen, quarry, wc, witness, wifi10 all OFF
+  x86-zenbook-image               x86_64   an image row: lumen, quarry, wc, witness
+  arm-pi-nowitness                aarch64  Pi board, witness OFF, no EL0
+  arm-tegra-bsprun-el0-nowitness  aarch64  tegra EL0 ON, witness OFF
+  arm-tegra-image                 aarch64  tegra image: lumen, quarry, EL0, witness
+  arm-virt-el0                    aarch64  virt EL0, lumen and quarry OFF
+  arm-tegra-supstate-el0          aarch64  the sibling of the former-red supstate-el0-desk row
+
+  Every log ends in "Finished" and rc=0; awk for lines starting "error" counts 0 in all 21.
+
+3. The knob→leg coverage block alone (check_kernel_cfg's block, lines from "local _kl_declared"
+   to "knob→leg coverage OK", run out of a copy of unaos/arroyo against this tree), block rc=1:
+
+  matrix=88
+  ❌ knob→leg coverage: nvidia-kepler-cecopy autolock_fixture lidsleep — aarch64-qualified
+     feature(s) named by NO leg. [...]
+
+  The whole check runs this block only after every cfg leg is green, so at 34e79c7e5 it never
+  ran; with these 11 legs rc=0 alone, it is the block a whole check reaches next. Not fixed here
+  (another job owns it).
+
+Not run: the other 77 cfg legs, the host gates, ledger-check, the tegra and strict checks.

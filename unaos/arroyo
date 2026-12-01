@@ -156,7 +156,7 @@ if [ -n "${UNAOS_FBW:-}" ] && [ -n "${UNAOS_FBH:-}" ]; then
         *[!0-9]*) echo "✖ UNAOS_FBW='${UNAOS_FBW}' UNAOS_FBH='${UNAOS_FBH}': the panel knobs are decimal pixels"; exit 1 ;;
     esac
     case "${1:-}" in
-        arm|test-arm|test-aarch64|test-pi|kernel8*|esp-arm|esp-jetson*) ;;
+        arm|aarch64|test-arm|test-aarch64|test-pi|kernel8*|esp-arm|esp-jetson*) ;;
         *)
             _panel_need=$(( (UNAOS_FBW * UNAOS_FBH * 4 + 1048575) / 1048576 )); _panel_mb=16
             while [ "$_panel_mb" -lt "$_panel_need" ]; do _panel_mb=$((_panel_mb * 2)); done
