@@ -28820,8 +28820,9 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
 // `seq-edit` opens SR9097's entry line holding `seq <first free SEQn> <the document's folder>/`; Return fires SR9122's
 // unchanged `seq` word in ONE commit. Written, not run here.
 
-/// A document beside the three-file pattern: the press opens `seq SEQ1 <folder>/` with nothing committed; the file pattern
-/// typed and Return lays reel SEQ1 (3 ticks) in one undo step, the entry line closed.
+/// A document beside the three-file pattern: the press opens `seq SEQ1 <folder>/frame_%04d.png` (the folder's one run
+/// offered, STRIASEQFACEDIALOGSCAN SR10014) with nothing committed; Return imports the offer: reel SEQ1 (3 ticks) in one
+/// undo step, the entry line closed.
 #[test]
 fn striaseqfacedialog_folder_then_return_imports() {
     use bandy::SMessage;
@@ -28834,11 +28835,10 @@ fn striaseqfacedialog_folder_then_return_imports() {
     let mut face = face.with_doc(Some(path.as_path()));
     assert!(face.verb("seq-edit"));
     assert_eq!(face.last_error, None);
-    let opened = format!("seq SEQ1 {folder}");
-    assert!(opened.ends_with('/'), "{opened}");
+    let opened = format!("seq SEQ1 {folder}frame_%04d.png"); // STRIASEQFACEDIALOGSCAN (SR10014): the folder's run offered
+    assert!(opened.ends_with("/frame_%04d.png"), "{opened}"); // STRIASEQFACEDIALOGSCAN (SR10014): the offer after the folder
     assert_eq!(face.entry(), Some(opened.as_str()));
     assert_eq!(face.state.undo_depth(), 0, "the press commits nothing");
-    face.on(&SMessage::BrowserText("frame_%04d.png".into()));
     face.on(&SMessage::BrowserKey("Return".into()));
     assert_eq!(face.entry(), None);
     assert_eq!(face.last_error, None);
@@ -28846,7 +28846,7 @@ fn striaseqfacedialog_folder_then_return_imports() {
     assert_eq!(s.duration, 3, "3 files, one per tick");
     assert_eq!(face.state.undo_depth(), 1, "one commit");
     assert!(face.dirty());
-    println!("striaseqfacedialog: \"{opened}\" + frame_%04d.png -> reel SEQ1 3 ticks, one commit");
+    println!("striaseqfacedialog: \"{opened}\" + Return -> reel SEQ1 3 ticks, one commit");
 }
 
 /// A reel SEQ1 already held: the press opens `seq SEQ2 ` (no document, no folder); Escape closes it with no commit.
@@ -28864,4 +28864,59 @@ fn striaseqfacedialog_taken_reel_and_escape() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     assert!(!face.dirty());
     println!("striaseqfacedialog: SEQ1 taken -> \"seq SEQ2 \"; Escape -> closed, no commit");
+}
+// ---- STRIASEQFACEDIALOGSCAN (LEDGER SR10014): the Seq File press offers the folder's numbered runs (named tail block) ----
+// With a document folder the press offers the folder's first numbered run as the pattern (timeline_core `seq::dir_runs`,
+// byte order of stem then suffix), a press again the next, wrapping; no run keeps SR9961's line. Written, not run here.
+
+/// The three-frame run plus two files `take_1.png` / `take_2.png` beside it: the press offers `frame_%04d.png`, a press
+/// again `take_%d.png`, a third wraps; nothing is committed by any press; Return imports the offered frame run.
+#[test]
+fn striaseqfacedialogscan_offer_cycles_then_imports() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialogscan-cycle");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let dir = std::path::Path::new(&folder);
+    std::fs::write(dir.join("take_1.png"), b"").unwrap();
+    std::fs::write(dir.join("take_2.png"), b"").unwrap();
+    let path = dir.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    let frames = format!("seq SEQ1 {folder}frame_%04d.png");
+    let takes = format!("seq SEQ1 {folder}take_%d.png");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(frames.as_str()), "the first run in byte order");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(takes.as_str()), "a press again offers the next run");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(frames.as_str()), "and wraps");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), 0, "no press commits");
+    assert!(!face.dirty());
+    face.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SEQ1").expect("the new reel");
+    assert_eq!(s.duration, 3, "3 files, one per tick");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    println!("striaseqfacedialogscan: frame_%04d.png -> take_%d.png -> frame_%04d.png; Return -> reel SEQ1 3 ticks, one commit");
+}
+
+/// A document folder holding no numbered run (only the document): the press opens SR9961's `seq SEQ1 <folder>/`.
+#[test]
+fn striaseqfacedialogscan_no_run_keeps_folder() {
+    let d = common::fresh_dir("striaseqfacedialogscan", "norun");
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    let opened = format!("seq SEQ1 {}/", d.display());
+    assert_eq!(face.entry(), Some(opened.as_str()));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaseqfacedialogscan: no run -> \"{opened}\"");
 }

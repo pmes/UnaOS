@@ -20123,7 +20123,7 @@ impl Face {
 // Return fires SR9122's unchanged `seq` word (its ONE commit, its refusals by name); Escape closes. A view word: the press
 // commits nothing and leaves the document clean. A new word and button rather than the Seq button itself: the stria-view
 // pins hold one button per VERBS word, and bare `seq` keeps printing its usage. No lock: face-thread fields.
-// Owed: NLE-SEQ-FACE-DIALOG-SCAN (offer the folder's numbered runs; needs a stem-ful shape rule beside `seq::dir_shape`),
+// Owed: NLE-SEQ-FACE-DIALOG-SCAN (BUILT by STRIASEQFACEDIALOGSCAN SR10014: the press offers the folder's numbered runs),
 // NLE-SEQ-FACE-DIALOG-DOCREL (with no document the typed pattern is read against the working directory).
 
 /// STRIASEQFACEDIALOG (SR9961): the first of `SEQ1`, `SEQ2`, ... that no source of `tl` holds as its reel.
@@ -20139,10 +20139,11 @@ impl Face {
         }
         let reel = seq_free_reel(&self.state.timeline);
         let folder = self.doc_path().and_then(std::path::Path::parent).filter(|p| !p.as_os_str().is_empty()).map(std::path::Path::to_path_buf);
+        let offer = folder.as_deref().and_then(|d| self.seq_scan_offer(d, &reel)); // STRIASEQFACEDIALOGSCAN (SR10014): the folder's run to offer, read before the line is replaced (file tail)
         self.entry_open(&format!("enter seq {reel}"));
         self.entry_ed.caret = None;
         if let Some(d) = folder {
-            self.entry_insert(&format!("{}/", d.display()));
+            self.entry_insert(&format!("{}/{}", d.display(), offer.as_deref().unwrap_or(""))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
         }
         self.last_error = None;
         Some(true)
@@ -20168,5 +20169,62 @@ mod striaseqfacedialog_tests {
         assert_eq!(f.entry(), Some("seq SEQ1 "));
         assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
         assert!(!f.dirty());
+    }
+}
+
+// ---- STRIASEQFACEDIALOGSCAN (LEDGER SR10014): the Seq File press offers the folder's numbered runs (named tail block) ----
+// SR9961's row owed offering the folder's numbered runs (NLE-SEQ-FACE-DIALOG-SCAN, BUILT here). With a document folder the
+// press opens the entry line holding `seq <reel> <folder>/<stem>%0<w>d<suffix>` (`%d` at width 0) for the folder's first
+// run (timeline_core `seq::dir_runs`: byte order of the stem, then the suffix; the largest run is not first), so Return
+// imports it as is through SR9122's unchanged `seq`. A press again while the line holds run i's offer offers run i + 1,
+// wrapping. No run, or no document: the line is SR9961's, byte for byte. A view word still: nothing is committed.
+// While a run is offered nothing on the face says how many runs there are or that a press again shows the next: the open
+// entry line wins the message row, so the cycle is not discoverable from the glass (owed NLE-SEQ-FACE-DIALOG-SCAN-COUNT).
+// The folder reader `dir_names` repeats add_sequence's three steps (owed NLE-SEQ-DIR-NAMES-LIFT). No lock: face-thread fields.
+
+/// STRIASEQFACEDIALOGSCAN (SR10014): the entry names directly in `dir`, in the order `read_dir` gives them. It repeats
+/// `nle::Sources::add_sequence`'s three steps (`read_dir`, `flatten`, `into_string`): an unreadable folder gives an empty
+/// list, an entry that cannot be read is skipped, and a name that is not UTF-8 is skipped.
+fn dir_names(dir: &std::path::Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
+}
+
+/// STRIASEQFACEDIALOGSCAN (SR10014): a run's pattern as the `seq` word reads it: `<stem>%0<width>d<suffix>`, `%d` at width 0.
+fn seq_run_pattern(stem: &str, width: usize, suffix: &str) -> String {
+    if width == 0 {
+        format!("{stem}%d{suffix}")
+    } else {
+        format!("{stem}%0{width}d{suffix}")
+    }
+}
+
+impl Face {
+    /// STRIASEQFACEDIALOGSCAN (SR10014): the pattern the Seq File press offers for `dir`: the run after the one the open
+    /// entry line holds as `seq <reel> <dir>/<pattern>` (wrapping), else the first run; `None` when `dir` holds no run.
+    fn seq_scan_offer(&self, dir: &std::path::Path, reel: &str) -> Option<String> {
+        let names = dir_names(dir);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let pats: Vec<String> = timeline_core::seq::dir_runs(&refs).iter().map(|r| seq_run_pattern(&r.0, r.1, &r.2)).collect();
+        if pats.is_empty() {
+            return None;
+        }
+        let base = format!("seq {reel} {}/", dir.display());
+        let shown = self.entry.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q == p));
+        let i = shown.map_or(0, |k| (k + 1) % pats.len());
+        Some(pats[i].clone())
+    }
+}
+
+#[cfg(test)]
+mod striaseqfacedialogscan_tests {
+    use super::*;
+
+    /// A run's pattern is spelt as the `seq` word reads it: `%0<w>d` padded, `%d` at width 0, the stem may be empty.
+    #[test]
+    fn striaseqfacedialogscan_pattern_spelling() {
+        assert_eq!(seq_run_pattern("frame_", 4, ".png"), "frame_%04d.png");
+        assert_eq!(seq_run_pattern("shot", 0, ".jpg"), "shot%d.jpg");
+        assert_eq!(seq_run_pattern("", 4, ".PNG"), "%04d.PNG");
     }
 }
