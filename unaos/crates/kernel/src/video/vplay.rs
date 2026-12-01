@@ -1989,7 +1989,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// `u` / `z` undo, `Z` redo, `[` / `]` the in point -1 / +1, `{` / `}` the out point -1 / +1, `i` / `o` the in / out point
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
-/// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt); STRIACLIPOFFKERNEL (SR9245): `E` switches the shown clip off (`clip-off`).
+/// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt); STRIACLIPOFFKERNEL (SR9245): Ctrl+e (byte 0x05; `E` until keeper fold SR10233) switches the shown clip off (`clip-off`).
 const EDIT_KEYS: [(u8, &str); 75] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys) // STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words // STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P` // STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail) // STRIARAZORKERNEL (SR9244): `#` split-all, `` ` `` split-marks (`~` stays out: dimidle / lidsleep push it as a synthetic wake key)
     (b's', "split"),
     (b'x', "delete"),
@@ -2008,9 +2008,9 @@ const EDIT_KEYS: [(u8, &str); 75] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), (b'N', "label"), (b'E', "clip-off"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail) // STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail) // STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N) // STRIACLIPOFFKERNEL (SR9245): `E` (the host's key) switches the shown clip off (timeline_core `clip-off`)
+    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), (b'N', "label"), (0x05, "clip-off"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail) // STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail) // STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N) // STRIACLIPOFFKERNEL (SR9245): switches the shown clip off (timeline_core `clip-off`); keeper fold SR10233: on byte 0x05, Ctrl+e as the keyboard's ASCII path spells it (the host's Ctrl+e since SR10230; unverified on metal that the Player's door receives the control byte), and `E` unbound (the host's `E` is export-skip, a face export-queue word the Player has no queue for)
     (b'\\', "zoom-fit"), (b'|', "zoom-sel"), // STRIAZOOMFITMORE (SR965): the host's `\` / `|` fit the timeline / the selection (file tail)
-    (b'(', "nudge-"), (b')', "nudge+"), // STRIANUDGENEXT (LEDGER SR986): `(` / `)` (Shift+9 / Shift+0) nudge the shown clip one frame (STRIANUDGE SR855's words, `EditorState::move_set`, one undo step); `<` / `>` are the host face's slide keys
+    (b'b', "nudge-"), (b'B', "nudge+"), // keeper fold SR10233: `(` / `)` are roll- / roll+ below, as on the host (they were bound twice and the roll row never fired); nudge moves to b / B, free on both faces (the host nudges with Left / Right, which the Player keeps for its step seek). STRIANUDGENEXT (LEDGER SR986): nudge the shown clip one frame (STRIANUDGE SR855's words, `EditorState::move_set`, one undo step); `<` / `>` are the host face's slide keys
     (b',', "slip-"), (b'.', "slip+"), // STRIAKSLIP (LEDGER SR9002): `,` / `.` slip the shown clip one frame back / on (timeline_core's step words, the host KEYS' bytes)
     (b'm', "mark"), (b'M', "unmark"), // STRIAKMARKERS (SR9001): a marker at / off the playhead (file tail)
     (b'r', "roll-tool"), (b'(', "roll-"), (b')', "roll+"), // STRIAKROLL (LEDGER SR9003): r the roll tool on / off, ( / ) roll the shown clip's out cut one frame (the host KEYS words; file tail)
@@ -2034,7 +2034,7 @@ const EDIT_KEYS: [(u8, &str); 75] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'a', "reverse"), // STRIAKREVERSE (SR9095): the selected clip played backwards / forwards (timeline_core's `reverse`, the host's `a`)
     (b'K', "point prev"), // STRIAKPOINTNAV (SR9165): K / L seek the playhead to the shown clip's previous / next point (the host's K / L; file tail)
     (b'L', "point next"),
-    (b'A', "target"), // STRIAKTARGET (LEDGER SR9182): the host KEYS' `A`, the bare `target` step (file tail)
+    (b'~', "target"), // keeper fold SR10233: the host's `A` is ripple-all (SR9034 kept it; seat ruling SR10223 moved target to Alt+Shift+A), and the Player's byte table holds neither ripple-all (a host face tool) nor an Alt chord, so `A` is unbound here and target takes `~`, free on both faces. STRIAKTARGET (LEDGER SR9182): the bare `target` step (file tail)
     (b'$', "pan-"), (b'%', "pan+"), (b'^', "pan-key"), (b'&', "pan-unkey"), // STRIAKPANKEYS (LEDGER SR9189): the host KEYS' characters for the pan words, on the heard audio clip (file tail)
     (b'F', "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): Shift+f toggles the shown clip's track lock (file tail)
     (b'#', "split-all"), (b'`', "split-marks"), // STRIARAZORKERNEL (SR9244): cut every track at the playhead / at the export marks (timeline_core `EditorState::verb`, the host's KEYS # / `)
@@ -3660,7 +3660,7 @@ fn edit_jump(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64) -
 // SR852 `place_at_playhead` / SR905 `place_marked`, `Timeline::place`, the one `commit`: one undo step), the save through
 // `edl::write`. W / D read the export marks the EDL carries (`* UNA MARK`). The restart: for a laying word
 // (timeline_core `editor::lays`, the list held once) the seek door goes to the editor's playhead, the laid clip's end, as
-// the host's does; every other key keeps the pre-verb playhead. The all-tracks words take no byte (`target`: `A`, STRIAKTARGET SR9182). Wire:
+// the host's does; every other key keeps the pre-verb playhead. The all-tracks words take no byte (`target`: `~`, STRIAKTARGET SR9182, moved from `A` by keeper fold SR10233). Wire:
 // `[nle] edit insert at=<tick> clips=<n> undo=<n> saved=<bytes>`, `[nle] edit overwrite-marked at=<tick> refused (no in /
 // out marks set)`. Host check: timeline_core editor.rs `striakinsert_tests`; the Player side is unexercised (owed
 // NLE-INSERT-KERNEL-WITNESS).
@@ -5138,8 +5138,8 @@ fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64)
     }
 }
 // ---- STRIAKTARGET (LEDGER SR9182): the Player's target key (named tail block) ----
-// `A` in [`EDIT_KEYS`] names timeline_core's bare `target` word, the host KEYS' `A` too (one character, one word on both
-// faces): `EditorState::verb` -> `target_verb` steps the insert target off -> V1 -> ... -> the last track -> off, session
+// `~` in [`EDIT_KEYS`] (was `A`, the host's byte until seat ruling SR10223 gave the host's `A` back to ripple-all and target
+// to Alt+Shift+A, which a byte cannot spell; keeper fold SR10233) names timeline_core's bare `target` word: `EditorState::verb` -> `target_verb` steps the insert target off -> V1 -> ... -> the last track -> off, session
 // state on the Player's editor state (kept across job restarts by `edit_seed`), so SR9062's `w` / `d` / `W` / `D` lay on it
 // through the editor's `aim`. [`edit_key`] hands it to [`edit_target_key`] before the reselect: the band's note is timeline_core
 // `editor::edit_note` (`target: <V1|A1|off>`, the host row's text) through `band_note_set`, `BAND_DIRTY` repaints a paused
@@ -5147,7 +5147,7 @@ fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64)
 // Wire: `[nle] note target: <label|off>`; a refusal `[nle] edit target at=<tick> refused (<why>)`. Owed:
 // NLE-KERNEL-TARGET-WITNESS, NLE-INSERT-TARGET-PAINT, NLE-KERNEL-TARGET-NAMED.
 
-/// The Player's `A` key: the bare `target` step on the editor state at `path`, its note on the band. `None` always (no save,
+/// The Player's `~` key (keeper fold SR10233; was `A`): the bare `target` step on the editor state at `path`, its note on the band. `None` always (no save,
 /// no restart: the seek door is not taken).
 fn edit_target_key(path: &str) -> Option<u64> { // fold3-vplay: named apart from STRIAKTRACKGAIN's edit_target (two fns of one name in one module)
     let mut g = EDIT.lock();
