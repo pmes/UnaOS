@@ -28862,3 +28862,42 @@ fn striatcentryfade_refusals_named_and_ticks_unchanged() {
     assert_eq!(face.state.undo_depth(), 1);
     println!("striatcentryfade: `;` on 25 fps and a signed length refused by name; 5 == 00:00:00:05");
 }
+
+// ---- STRIATCENTRYNUDGE (LEDGER SR9902): `nudge <tc>` through `tc_amount_verb`, and `nudge`'s usage row (named tail block) ----
+
+/// On the 1/25 fixture with V1's third clip selected (at 25): `nudge 00:00:00:02` is a twin editor's `nudge 2` and
+/// `nudge -00:00:00:01` its `nudge -1` (the same timelines, one undo step each, the message line `nudge_line`); `nudge 3`
+/// keeps the integer road. `nudge 00:00:00;01` is refused by `tc_entry`'s text with `nudge`'s usage tail; `nudge 0`,
+/// `nudge x` and `nudge 00:00:00:00` (which set nothing before SR9902) read `nudge: usage: nudge <delta>`; none commits.
+#[test]
+fn striatcentrynudge_nudge_takes_timecode() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select_at(0, 30).unwrap();
+    let mut twin = EditorState::new(tl);
+    twin.select_at(0, 30).unwrap();
+    assert!(face.verb("nudge 00:00:00:02"));
+    assert_eq!(twin.verb("nudge 2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert_eq!(face.last_error.take(), face.nudge_line());
+    assert!(face.verb("nudge -00:00:00:01"));
+    assert_eq!(twin.verb("nudge -1"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert_eq!(face.last_error.take(), face.nudge_line());
+    assert_eq!(face.state.undo_depth(), 2);
+    assert!(face.verb("nudge 3"));
+    assert_eq!(twin.verb("nudge 3"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline, "the integer road unchanged");
+    face.last_error = None;
+    let (mid, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb("nudge 00:00:00;01"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with("nudge: 00:00:00;01: `;` is drop-frame timecode"), "{e}");
+    assert!(e.ends_with("; usage: nudge <delta>"), "{e}");
+    for v in ["nudge 0", "nudge x", "nudge 00:00:00:00"] {
+        assert!(face.verb(v), "{v}");
+        assert_eq!(face.last_error.take().as_deref(), Some("nudge: usage: nudge <delta>"), "{v}");
+    }
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&mid, depth), "a refusal commits nothing");
+    println!("striatcentrynudge: nudge 00:00:00:02 / -00:00:00:01 / 3 as the integer words; refusals read nudge's usage");
+}

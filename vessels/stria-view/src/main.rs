@@ -2548,10 +2548,10 @@ mod striasourceinfokey_tests {
 // ---- STRIANUDGEMORE (LEDGER SR944): the witness's nudge words (named tail block) ----
 /// `nudge:<d>` -> the face word `nudge <d>` (timeline_core's `editor::nudge_words` takes the count: signed, nonzero); a bare
 /// `nudge…` word that is a KEYS action (`nudge-`, `nudge+`, `nudge-10`, `nudge+10`) -> itself; each as the surface's
-/// `Input`. Any other token is `None` (so `nudge:0`, `nudge:x`, `nudge+7` stay bad tokens).
+/// `Input`; `nudge:<tc>` (a text with `:` / `;`, STRIATCENTRYNUDGE SR9902) -> `nudge <tc>`. Any other token is `None` (so `nudge:0`, `nudge:x`, `nudge+7` stay bad tokens).
 fn nudge_token(tok: &str) -> Option<Vec<SMessage>> {
     let text = match tok.strip_prefix("nudge:") {
-        Some(d) => timeline_core::editor::nudge_words(&format!("nudge {d}")).map(|d| format!("nudge {d}"))?,
+        Some(d) => timeline_core::editor::nudge_words(&format!("nudge {d}")).map(|d| format!("nudge {d}")).or_else(|| d.contains([':', ';']).then(|| format!("nudge {d}")))?, // STRIATCENTRYNUDGE (SR9902): `nudge:<tc>` -> the face word `nudge <tc>` (file tail)
         None if tok.starts_with("nudge") && nle_face::KEYS.iter().any(|&(_, a)| a == tok) => tok.to_string(),
         None => return None,
     };
@@ -8569,5 +8569,35 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIATCENTRYNUDGE (LEDGER SR9902): `--do nudge:<tc>` through the face's timecode amount (named tail block) ----
+#[cfg(test)]
+mod striatcentrynudge_tests {
+    use super::*;
+
+    /// STRIATCENTRYNUDGE M3: `nudge:00:00:00:02` moves the selected clip two frames (at 27), `nudge:-00:00:00:02` back (at 25),
+    /// one commit each with the message line's `at`; `nudge:00:00:00;01` is refused by `tc_entry`'s text with the usage tail,
+    /// `nudge:00:00:00:00` reads the usage; neither commits. `nudge:0` / `nudge:x` stay bad tokens.
+    #[test]
+    fn striatcentrynudge_do_nudge_timecode() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:30:0").is_empty());
+        assert_eq!(face.state.selection, Some((0, 2)));
+        assert_eq!(drive(&mut face, "nudge:00:00:00:02"), vec!["nudge: at 27 (00:00:01:02)".to_string()]);
+        assert_eq!(drive(&mut face, "nudge:-00:00:00:02"), vec!["nudge: at 25 (00:00:01:00)".to_string()]);
+        assert_eq!(face.state.undo_depth(), 2);
+        let e = drive(&mut face, "nudge:00:00:00;01");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].starts_with("nudge: 00:00:00;01: `;` is drop-frame timecode"), "{e:?}");
+        assert!(e[0].ends_with("; usage: nudge <delta>"), "{e:?}");
+        assert_eq!(drive(&mut face, "nudge:00:00:00:00"), vec!["nudge: usage: nudge <delta>".to_string()]);
+        assert_eq!((face.state.undo_depth(), face.state.selected().map(|c| c.at)), (2, Some(25)));
+        for t in ["nudge:0", "nudge:x"] {
+            assert_eq!(drive(&mut face, t), vec![format!("bad token {t}")]);
+        }
+        println!("stria-view striatcentrynudge witness: nudge:00:00:00:02 -> at 27, nudge:-00:00:00:02 -> at 25, two commits");
     }
 }
