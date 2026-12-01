@@ -1134,3 +1134,22 @@ fn nle5dclitablepass1_h264_with_is_the_pass1_chain() {
         assert_eq!(boxed, old_fnv, "scenecut {scenecut:?} aq {aq:?}: the boxed table is the same chain");
     }
 }
+
+// ---- NLE5-RAW-SIZE-SCALE-ONE (LEDGER SR10165): fit_into hands Adopt to timeline_core's one geometry (named tail block) ----
+// `nle_export::fit_into` places a second-size frame by `SizePolicy::Adopt` through `Canvas::blit_policy`; this ties that
+// placement to `Timeline::reel_fit`'s mix answer for an Adopt reel. Written, not run. Hand-worked: yuv_core `fit(8, 4, 4, 4)`:
+// 4*4 = 16 <= 4*8 = 32, so 4x2, x 0, y (4 - 2) / 2 = 1; the whole 8x4 source sampled. The byte pin is
+// `nlerawexport_second_size_letterboxed` above.
+#[test]
+fn nlerawsizeone_adopt_places_as_reel_fit_mix() {
+    use timeline_core::SizePolicy;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let tl = tl.set_size_policy(a, SizePolicy::Adopt).unwrap();
+    assert_eq!(tl.reel_fit(a, true), SizePolicy::Adopt, "alone: the frame keeps its own size");
+    assert_eq!(tl.reel_fit(a, false), SizePolicy::Letterbox, "in a one-size box: Letterbox");
+    let adopt = SizePolicy::Adopt.place(8, 4, 4, 4);
+    assert_eq!(adopt, tl.reel_fit(a, false).place(8, 4, 4, 4), "fit_into's Adopt places as reel_fit's mix answer");
+    assert_eq!((adopt.dst.w, adopt.dst.h, adopt.dst.x, adopt.dst.y), (4, 2, 0, 1), "hand-worked: 4x2 at y 1");
+    assert_eq!((adopt.src.w, adopt.src.h, adopt.src.x, adopt.src.y), (8, 4, 0, 0), "the whole source");
+}

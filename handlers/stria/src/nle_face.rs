@@ -15901,7 +15901,7 @@ impl Face {
         if !name.is_empty() {
             return name.to_string();
         }
-        self.state.snapshot_names().last().map(|n| n.to_string()).unwrap_or_default()
+        self.state.snapshot_newest().map(|n| n.to_string()).unwrap_or_default() // STRIASNAPSHOTNEWESTONE (SR10166): the one newest rule (SR10143's snapshot_newest)
     }
 }
 // ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
@@ -17661,10 +17661,9 @@ fn move_note(word: &str, tl: &Timeline, set: &[(usize, usize)]) -> String {
 }
 
 /// STRIAMOVEHOPNOTE: track `t`'s label in the `clips-to` grammar, always numbered (`V1`, `A2`); `None` for no such track.
-/// The fold swap: a `Timeline::track_label` beside `Timeline::track_number` replaces this (owed NLE-TRACK-LABEL-CORE).
+/// STRIATRACKLABELONE (SR10172): a delegate of SR9248's `Timeline::track_label`, the one label rule (NLE-TRACK-LABEL-CORE).
 fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
-    let k = if tl.tracks.get(t)?.kind == Kind::Video { "V" } else { "A" };
-    Some(format!("{k}{}", tl.track_number(t)?))
+    tl.tracks.get(t).map(|_| tl.track_label(t))
 }
 // ---- STRIAPLAYAROUNDFRAC (LEDGER SR9426): play-around in tenths of a second (named tail block) ----
 // `play-around 0.5` / `play-around 1.5 0`: the parent `around_len` reads `<digits>` or `<digits>.<one digit>` as tenths
