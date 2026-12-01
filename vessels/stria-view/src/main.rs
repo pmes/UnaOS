@@ -1092,7 +1092,7 @@ mod striaselectionreelstrack_tests {
         let errors = drive(&mut f, "selection-reels:tracks");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state, before, "a view word: no edit, no step");
-        assert_eq!(drive(&mut f, "selection-reels:bogus"), vec![String::from("selection-reels: 'bogus' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")]);
+        assert_eq!(drive(&mut f, "selection-reels:bogus"), vec![String::from("selection-reels: 'bogus' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> alone")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }
@@ -1115,7 +1115,7 @@ mod striaselectionreelstime_tests {
             assert!(errors.is_empty(), "{tok}: {errors:?}");
             assert_eq!(f.state, before, "{tok}: a view word: no edit, no step");
         }
-        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus"), vec![String::from("selection-reels: 'by-time bogus' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")]);
+        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus"), vec![String::from("selection-reels: 'by-time bogus' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> alone")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }
@@ -1139,7 +1139,7 @@ mod striaselectionreelscount_tests {
             assert!(errors.is_empty(), "{tok}: {errors:?}");
             assert_eq!(f.state, before, "{tok}: a view word: no edit, no step");
         }
-        assert_eq!(drive(&mut f, "selection-reels:by-time:by-count"), vec![String::from("selection-reels: 'by-time by-count' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")]);
+        assert_eq!(drive(&mut f, "selection-reels:by-time:by-count"), vec![String::from("selection-reels: 'by-time by-count' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> alone")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }
@@ -1192,7 +1192,7 @@ mod striaselectionreelsfindtoken_tests {
         assert_eq!(f.note.as_deref(), Some("selection-reels tracks find a: A1 1 clip 00:00:00:10"), "four parts");
         assert_eq!(drive(&mut f, "selection-reels:tracks:find:"), vec![String::from("selection-reels: find needs a text")]);
         assert_eq!(f.note, None, "a refusal: no note");
-        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus:x"), vec![String::from("selection-reels: 'by-time bogus x' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")]);
+        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus:x"), vec![String::from("selection-reels: 'by-time bogus x' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> alone")]);
         assert_eq!(f.note, None, "a refusal: no note");
         assert_eq!(f.state, before, "a view word: no edit, no step");
         let c = f.state.timeline.add_source("CAM A", 50);
@@ -1249,5 +1249,27 @@ mod striaselectionreelsdrop_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("selection-reels drop b: 1 of 2 clips kept"));
         assert_eq!((f.state.set.clone(), &f.state.timeline, f.state.undo_depth()), (vec![(0, 0)], &before.timeline, before.undo_depth()), "a view act: the set narrowed, no edit, no step");
+    }
+}
+
+// ---- STRIASELECTIONREELSADD (LEDGER SR9759): the `selection-reels:add:<text>` token (named tail block) ----
+#[cfg(test)]
+mod striaselectionreelsadd_tests {
+    use super::*;
+
+    /// `--do selection-reels:add:b` rides the existing three-part arm and adds every B clip with no undo step;
+    /// `selection-reels:add` rides the two-part arm and names the empty-text refusal, the selection kept.
+    #[test]
+    fn striaselectionreelsadd_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        let before = f.state.clone();
+        assert_eq!(drive(&mut f, "selection-reels:add"), vec![String::from("selection-reels: add needs a text")]);
+        assert_eq!(f.state, before, "a refusal: no edit, no step, the selection kept");
+        let errors = drive(&mut f, "selection-reels:add:b");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("selection-reels add b: 2 clips added, 3 selected"));
+        assert_eq!((f.state.set.clone(), &f.state.timeline, f.state.undo_depth()), (vec![(0, 0), (0, 1), (1, 1)], &before.timeline, before.undo_depth()), "a view act: the set grown, no edit, no step");
     }
 }
