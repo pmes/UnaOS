@@ -3874,8 +3874,8 @@ fn source_list_reads_end(tl: &Timeline, id: timeline_core::SourceId, dur: i64, s
 // ---- STRIASOURCELISTTAIL (LEDGER SR9789): `source-list ... tail <n>`, the last n sources of the listing (named tail block) ----
 // `tail <n>` is a COUNT, not a filter: it keeps the last n sources of exactly what the note would list, after the walk,
 // the `short` / `head` narrowing, the order and `reverse`. `head` is NOT its twin: `head` (SR9774) is a flag of the
-// `short` filter (the sources some clip reads from the very start) and takes no number; the first-n form is owed as
-// NLE-SOURCE-LIST-FIRST. `tail` and the word after it are lifted from the RAW argument before `find` (after `find` they are
+// `short` filter (the sources some clip reads from the very start) and takes no number; the first-n form is built by SR9794
+// as `first <n>` (STRIASOURCELISTFIRST tail block). `tail` and the word after it are lifted from the RAW argument before `find` (after `find` they are
 // its text) by ONE cut (`source_list_tail_cut`), on the word's one new line, so the parent's readers see the rest
 // unchanged; a second `tail` stays in the rest and the parser refuses it by the usage text. The word after `tail` must be
 // a whole number above 0: a bare `tail`, a non-number, `0` or a negative refuses by ONE text (`source_list_tail_refusal`,
@@ -3887,15 +3887,15 @@ fn source_list_reads_end(tl: &Timeline, id: timeline_core::SourceId, dur: i64, s
 // source-list word, so nothing is owed there.
 
 /// STRIASOURCELISTTAIL: the usage the refusals name for the count form.
-const SOURCE_LIST_TAIL_USAGE: &str = "tail <n>";
+const SOURCE_LIST_TAIL_USAGE: &str = "first <n>, tail <n>"; // STRIASOURCELISTFIRST (SR9794): both forms
 
 /// STRIASOURCELISTTAIL: the raw `source-list` argument with its first `tail <n>` (before `find`) lifted out: `Ok((rest,
 /// None))` when no word before `find` is `tail` (the rest is the argument unchanged), `Ok((rest, Some(n)))` for a whole
-/// n above 0, `Err(word)` (the word after `tail`, empty when none) otherwise.
-fn source_list_tail_cut(arg: &str) -> Result<(String, Option<usize>), String> {
+/// n above 0, `Err(word)` (the word after `tail`, empty when none) otherwise. STRIASOURCELISTFIRST (SR9794): `first` too; the bool says first.
+fn source_list_tail_cut(arg: &str) -> Result<(String, Option<(bool, usize)>), String> {
     let (before, find) = source_list_find_cut(arg);
     let words: Vec<&str> = before.split_whitespace().collect();
-    let Some(i) = words.iter().position(|w| *w == "tail") else { return Ok((arg.to_string(), None)) };
+    let Some(i) = words.iter().position(|w| *w == "tail" || *w == "first") else { return Ok((arg.to_string(), None)) };
     let w = words.get(i + 1).copied().unwrap_or("");
     let n = w.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| w.to_string())?;
     let kept = words.iter().enumerate().filter(|(j, _)| *j != i && *j != i + 1).map(|(_, w)| *w).collect::<Vec<_>>().join(" ");
@@ -3903,19 +3903,19 @@ fn source_list_tail_cut(arg: &str) -> Result<(String, Option<usize>), String> {
         Some(t) => format!("{kept} find {t}").trim().to_string(),
         None => kept,
     };
-    Ok((rest, Some(n)))
+    Ok((rest, Some((words[i] == "first", n))))
 }
 
-/// STRIASOURCELISTTAIL: the one refusal of the count form: `source-list tail: '<word>' is not a count above 0; usage tail <n>`.
+/// STRIASOURCELISTTAIL: the one refusal of the count forms: `source-list first or tail: '<word>' is not a count above 0; usage first <n>, tail <n>`.
 fn source_list_tail_refusal(w: &str) -> String {
-    format!("source-list tail: '{w}' is not a count above 0; usage {SOURCE_LIST_TAIL_USAGE}")
+    format!("source-list first or tail: '{w}' is not a count above 0; usage {SOURCE_LIST_TAIL_USAGE}")
 }
 
 /// STRIASOURCELISTTAIL: the walk's sorted (and reversed) list kept to its last `n` when `tail` is `Some(n)`; n above the
-/// length keeps all; `None` returns the list unchanged.
-fn source_list_tail_kept(mut v: Vec<(String, usize, i64)>, tail: Option<usize>) -> Vec<(String, usize, i64)> {
-    if let Some(n) = tail {
-        v = v.split_off(v.len().saturating_sub(n));
+/// length keeps all; `None` returns the list unchanged. STRIASOURCELISTFIRST (SR9794): `Some((true, n))` keeps the first n.
+fn source_list_tail_kept(mut v: Vec<(String, usize, i64)>, tail: Option<(bool, usize)>) -> Vec<(String, usize, i64)> {
+    if let Some((first, n)) = tail {
+        if first { v.truncate(n) } else { v = v.split_off(v.len().saturating_sub(n)) }
     }
     v
 }
@@ -3923,13 +3923,25 @@ fn source_list_tail_kept(mut v: Vec<(String, usize, i64)>, tail: Option<usize>) 
 /// STRIASOURCELISTTAIL: a whole `source-list` note with ` tail <n>` after ` head` (after ` short` / ` len` / ` time` /
 /// ` reverse` / the order when those are absent) when `tail`. It relies on the prefix invariant `source_list_head_short`
 /// keeps: every note begins with `source_list_head_by(filter, 0, order)`, then ` reverse`, ` time`, ` len`, ` short`,
-/// ` head`; a note that does not begin with that prefix passes through unchanged (never a panic).
+/// ` head`; a note that does not begin with that prefix passes through unchanged (never a panic). STRIASOURCELISTFIRST: ` first <n>` likewise.
 #[allow(clippy::too_many_arguments)] // STRIASOURCELISTTAIL (SR9789): `tail` is the ninth
-fn source_list_head_tail(note: String, filter: Option<bool>, order: SourceOrder, rev: bool, time: bool, slen: bool, short: bool, head: bool, tail: Option<usize>) -> String {
-    let Some(n) = tail else { return note };
+fn source_list_head_tail(note: String, filter: Option<bool>, order: SourceOrder, rev: bool, time: bool, slen: bool, short: bool, head: bool, tail: Option<(bool, usize)>) -> String {
+    let Some((first, n)) = tail else { return note };
     let p = format!("{}{}{}{}{}{}", source_list_head_by(filter, 0, order), if rev { " reverse" } else { "" }, if time { " time" } else { "" }, if slen { " len" } else { "" }, if short { " short" } else { "" }, if head { " head" } else { "" });
     match note.strip_prefix(p.as_str()) {
-        Some(rest) => format!("{p} tail {n}{rest}"),
+        Some(rest) => format!("{p} {} {n}{rest}", if first { "first" } else { "tail" }),
         None => note,
     }
 }
+
+// ---- STRIASOURCELISTFIRST (LEDGER SR9794): `source-list ... first <n>`, the first n sources of the listing (named tail block) ----
+// `first <n>` keeps the FIRST n of exactly what the note would list, where SR9789's `tail <n>` keeps the last n. The word
+// cannot be `head`: on this cut `head` (SR9774) is a flag of the `short` filter and takes no number. No second cut, keep
+// or refusal fn: the count carries a way (`Option<(bool, usize)>`, true = first) through SR9789's ONE cut
+// (`source_list_tail_cut`, which lifts whichever of `first <n>` / `tail <n>` comes first before `find`), its ONE keep fn
+// (`source_list_tail_kept`, the slice chosen on one line) and its ONE head wrapper (`source_list_head_tail`, which names
+// ` first <n>` where ` tail <n>` stands). The ONE refusal reads `source-list first or tail: '<w>' is not a count above 0;
+// usage first <n>, tail <n>` and the usage const words both forms. Both given (`first 2 tail 1`): the second count word
+// stays in the rest and the parser refuses it by the usage text, which names both forms. The cut runs before the fixed
+// `take(6)` cap: `first 7` on eight sources shows six then ` ..; 7 sources` (the kept list). A view word: no undo step,
+// not dirty. The kernel Player has no source-list word: nothing owed there.
