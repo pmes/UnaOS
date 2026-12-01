@@ -390,6 +390,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+z", "undo-all"), ("Ctrl+Alt+Shift+Z", "redo-all"), ("Ctrl+Alt+x", "undo-saved"), // STRIAUNDOKEYS (SR9369): the GTK chords send the parent chain's whole-stack and back-to-the-save VERBS words
+    ("Alt+Shift+U", "revert info"), // STRIAREVERTINFOKEY (SR9773): Alt+Shift+U (GTK chord) notes how the file on disk differs, changing nothing
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -499,7 +500,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "revert info" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAREVERTINFOKEY (SR9773): the argued view word rides the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2608,6 +2609,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("undo-all", "undo every step"), ("redo-all", "redo every step"), ("undo-saved", "undo back to the last save"), // STRIAUNDOKEYS (SR9369)
+    ("revert info", "say how the file on disk differs (changes nothing)"), // STRIAREVERTINFOKEY (SR9773)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3817,3 +3819,11 @@ fn revert_info_clips_in_all(disk: &[Clip], open: &[Clip], first: &str) -> String
     let all = revert_info_clips_fields_union(disk, open);
     if all == first { String::new() } else { format!("; in all: {all}") }
 }
+
+// ---- STRIAREVERTINFOKEY (LEDGER SR9773): Alt+Shift+U fires revert info (named tail block) ----
+// NLE-REVERT-INFO-KEY. The GTK chord `Alt+Shift+U` (U for unsaved; GTK sends it as BrowserKey only, never as text) is a
+// KEYS row onto `revert info`, the VERBS word `revert` with the argument `info`. `Face::key` admits that one argued word
+// on its VERBS road by an exact compare, so the chord goes through `Face::verb` -> `revert_word` -> `revert_info_word`
+// (STRIAREVERTINFO's one word fn) and leaves the same note or refusal the typed word does, changing nothing (no undo
+// step, not dirty). Its HELP phrase says so. No new fn here: the arc is the KEYS row, the HELP row and the `||` term.
+// Owed: NLE-REVERT-KEY (a chord for plain `revert`), NLE-REVERT-INFO-KEY-MAC (the AppKit surface sends no Option chord).

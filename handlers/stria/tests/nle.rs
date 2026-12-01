@@ -5174,3 +5174,44 @@ fn striarevertinfoclipsfieldall_union_in_order() {
     assert!(union.ends_with(", no unsaved edits would be dropped; clips changed on V1 (3 of 3, first at 00:00:00:00: gain; in all: source, trimmed, moved, gain, fades, opacity)"), "{union}");
     println!("striarevertinfoclipsfieldall: {union}");
 }
+
+// ---- STRIAREVERTINFOKEY (LEDGER SR9773): Alt+Shift+U fires revert info (named tail block) ----
+
+/// The chord is a KEYS row onto `revert info`, which is not a VERBS word (no button); the help row that names the chord
+/// carries the word's own phrase, not the bare word, and the phrase says the word changes nothing.
+#[test]
+fn striarevertinfokey_chord_is_a_key_onto_revert_info() {
+    use stria::nle_face::{HELP, KEYS, VERBS, help_phrase, help_rows};
+    assert!(KEYS.contains(&("Alt+Shift+U", "revert info")));
+    assert!(!VERBS.contains(&"revert info"), "an argued form of the VERBS word revert, no button");
+    assert!(HELP.iter().any(|(a, _)| *a == "revert info"), "no phrase for revert info");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == "Alt+Shift+U")).expect("a help row");
+    assert_eq!(row.1, help_phrase("revert info"));
+    assert_ne!(row.1, "revert info", "a phrase, not the word");
+    assert!(row.1.contains("changes nothing"), "{}", row.1);
+    println!("striarevertinfokey: Alt+Shift+U -> revert info, help {:?}", row);
+}
+
+/// On a dirty face (one split since the save) the chord leaves the typed word's note and changes nothing; the same name
+/// as text is not taken; on a face with no path the chord leaves the word's refusal and changes nothing.
+#[test]
+fn striarevertinfokey_chord_notes_and_changes_nothing() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let dir = nlehostsave_dir("revertinfokey");
+    let a = dir.join("a.edl");
+    let mut face = striasaveas_face(&a, true);
+    let (edited, depth, playhead) = (face.state.timeline.clone(), face.state.undo_depth(), face.state.playhead);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+U".into())));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("revert info: a.edl on disk holds 6 clips on 2 tracks, ends at 00:00:01:10, 1 unsaved edit would be dropped; V1 -1 clip"));
+    assert_eq!((face.state.timeline == edited, face.state.undo_depth(), face.state.playhead, face.dirty()), (true, depth, playhead, true), "a view word");
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+U".into())), "a long name is key-only");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let (tl0, src) = synth_fixture();
+    let mut pathless = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(pathless.on(&bandy::SMessage::BrowserKey("Alt+Shift+U".into())));
+    assert_eq!(pathless.last_error.take().as_deref(), Some("revert info: no document path"));
+    assert_eq!((pathless.state.timeline == tl0, pathless.state.undo_depth(), pathless.dirty()), (true, 0, false));
+    println!("striarevertinfokey: the chord noted 1 unsaved edit and refused a pathless face, nothing moved");
+}
