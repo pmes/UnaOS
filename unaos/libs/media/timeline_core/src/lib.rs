@@ -7931,7 +7931,7 @@ impl Timeline {
         let mut tl = self.clone();
         for &(a, b) in spans.iter().rev() {
             let picks: Vec<(usize, usize)> = tl.tracks.iter().enumerate().flat_map(|(t, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= b).map(move |(i, _)| (t, i))).collect();
-            tl = tl.move_riding(&picks, a - b)?;
+            tl = tl.move_riding(&picks, a - b)?.ride_markers(a, b)?; // STRIAGAPSYNCMARKERS (SR9812): the markers ride the same span (file tail)
         }
         self.pairs_kept(&tl)?;
         Ok(tl)
@@ -8077,5 +8077,60 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIAGAPSYNCMARKERS (LEDGER SR9812): the markers ride the closed common spans (named tail block) ----
+// NLE-GAP-CLOSE-SYNC-MARKERS. When `close_common_gaps` closes a span [a, b) on every track, the markers ride it on the
+// same working value (so the close's ONE commit carries them: one undo restores clips and markers together). THE tick map
+// `ride_tick`: a tick at or after `b` moves earlier by `b - a`, a tick inside (a, b) lands on `a`, a tick at or before `a`
+// stays. A marker maps its start and its end (`at + len`) through it, so a range marker whose end is inside the span ends
+// at `a`, and a range marker wholly inside the span lands on `a` with length 0: a point marker from then on. The map is
+// monotone, so tick order holds; two markers landing on one tick refuse the WHOLE close by `validate_markers`
+// (`EditError::Marker`), never a silent drop or merge. [`Timeline::common_gaps_markers`] replays the same map before the
+// close for the face: how many markers it moves (moved = the tick or the length changed), or the first two that would
+// share a tick. Fold note: sibling SR9808's `ripple_markers(at, by)` (an insert) may share this one tick map at the fold.
+
+/// STRIAGAPSYNCMARKERS: tick `t` after the span [a, b) closes.
+fn ride_tick(t: i64, a: i64, b: i64) -> i64 {
+    if t >= b {
+        t - (b - a)
+    } else if t > a {
+        a
+    } else {
+        t
+    }
+}
+
+/// STRIAGAPSYNCMARKERS: every marker of `ms` after the span [a, b) closes (start and end through [`ride_tick`]).
+fn ride_marks(ms: &[Marker], a: i64, b: i64) -> Vec<Marker> {
+    ms.iter()
+        .map(|m| {
+            let at = ride_tick(m.at, a, b);
+            Marker { at, len: ride_tick(m.at + m.len, a, b) - at, ..m.clone() }
+        })
+        .collect()
+}
+
+impl Timeline {
+    /// STRIAGAPSYNCMARKERS: this timeline with its markers ridden over the closed span [a, b); two markers on one tick
+    /// `Marker`.
+    fn ride_markers(mut self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        self.markers = ride_marks(&self.markers, a, b);
+        self.validate_markers()?;
+        Ok(self)
+    }
+
+    /// STRIAGAPSYNCMARKERS: what [`Timeline::close_common_gaps`] does to the markers, read before the close: `Ok(k)` the
+    /// count of markers whose tick or length changes, or `Err((first, second, tick))` the first two markers (as they stand
+    /// now) that would share `tick`, which refuses the close.
+    pub fn common_gaps_markers(&self) -> Result<usize, (Marker, Marker, i64)> {
+        let mut ms = self.markers.clone();
+        for &(a, b) in self.common_gaps().iter().rev() {
+            ms = ride_marks(&ms, a, b);
+            if let Some(i) = ms.windows(2).position(|w| w[0].at == w[1].at) {
+                return Err((self.markers[i].clone(), self.markers[i + 1].clone(), ms[i].at));
+            }
+        }
+        Ok(self.markers.iter().zip(&ms).filter(|(m, n)| (m.at, m.len) != (n.at, n.len)).count())
     }
 }

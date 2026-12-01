@@ -16295,16 +16295,16 @@ impl Face {
         if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
             return None;
         }
-        let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); // STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
+        let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); let mk = if v == "gap-close-sync" { self.state.timeline.common_gaps_markers() } else { Ok(0) }; // STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail); STRIAGAPSYNCMARKERS (SR9812): the markers the close moves, or the two that would share a tick (file tail)
         match self.state.verb(v).unwrap_or(Err(EditError::Gap)) {
             Ok(()) => {
                 let span = if v == "gap-close" { before } else { self.state.gap_here() };
                 let fps = self.state.timeline.fps();
                 let at = |t: i64| gaps_at(fps, t); // STRIAGAPSNOTELEN (SR9454): the point-in-time rule, one fn (file tail)
                 self.last_error = None;
-                self.note = if v == "gap-close-sync" { Some(format!("{v}: {sn} span{} closed, {st} ticks", if sn == 1 { "" } else { "s" })) } else if v == "gap-close-tracks" { Some(format!("{v}: {gn} gap{} closed on {gm} track{}", if gn == 1 { "" } else { "s" }, if gm == 1 { "" } else { "s" })) } else if v == "gap-close-all" { Some(format!("{v}: {n} gap{} closed", if n == 1 { "" } else { "s" })) } else { span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b))) }; // STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks closed (file tail); STRIAGAPCLOSEALL (SR9329): the count closed (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks closed (file tail)
+                self.note = if v == "gap-close-sync" { Some(format!("{v}: {sn} span{} closed, {st} ticks{}", if sn == 1 { "" } else { "s" }, sync_markers_note(&mk))) } else if v == "gap-close-tracks" { Some(format!("{v}: {gn} gap{} closed on {gm} track{}", if gn == 1 { "" } else { "s" }, if gm == 1 { "" } else { "s" })) } else if v == "gap-close-all" { Some(format!("{v}: {n} gap{} closed", if n == 1 { "" } else { "s" })) } else { span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b))) }; // STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks closed (file tail); STRIAGAPCLOSEALL (SR9329): the count closed (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks closed (file tail); STRIAGAPSYNCMARKERS (SR9812): `, <k> markers moved` when k > 0 (file tail)
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.last_error = Some(self.gap_sync_error(v, &e, &mk)), // STRIAGAPSYNCMARKERS (SR9812): the two markers that would share a tick, else `<word>: <EditError>` (file tail)
         }
         Some(true)
     }
@@ -20110,5 +20110,34 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIAGAPSYNCMARKERS (LEDGER SR9812): gap-close-sync words the markers it moves (named tail block) ----
+// `gap_word` reads timeline_core's `Timeline::common_gaps_markers` before the close (beside the spans and ticks): the note
+// gains `, 1 marker moved` / `, <k> markers moved` only when k > 0 (moved = the tick or the length changed), so with no
+// marker the note is byte-identical; a close refused because two markers would share a tick reads
+// `gap-close-sync: markers <first> and <second> would share <tc>`, each marker by its name (an unnamed one by its own
+// timecode through THE tc rule `marker_tc`); every other refusal keeps `<word>: <EditError>`.
+
+/// STRIAGAPSYNCMARKERS: the note's tail for the markers a `gap-close-sync` moved (`""` for none).
+fn sync_markers_note(mk: &Result<usize, (timeline_core::Marker, timeline_core::Marker, i64)>) -> String {
+    match mk {
+        Ok(0) | Err(_) => String::new(),
+        Ok(1) => ", 1 marker moved".to_string(),
+        Ok(k) => format!(", {k} markers moved"),
+    }
+}
+
+impl Face {
+    /// STRIAGAPSYNCMARKERS: a gap word's refusal text: the two markers that would share a tick for `gap-close-sync`'s
+    /// `Marker`, else `<word>: <EditError>`.
+    fn gap_sync_error(&self, v: &str, e: &EditError, mk: &Result<usize, (timeline_core::Marker, timeline_core::Marker, i64)>) -> String {
+        match (v, e, mk) {
+            ("gap-close-sync", EditError::Marker, Err((p, q, t))) => {
+                let name = |m: &timeline_core::Marker| if m.name.is_empty() { self.marker_tc(m.at) } else { m.name.clone() };
+                format!("{v}: markers {} and {} would share {}", name(p), name(q), self.marker_tc(*t))
+            }
+            _ => format!("{v}: {e}"),
+        }
     }
 }

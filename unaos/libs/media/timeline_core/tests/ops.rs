@@ -9209,3 +9209,86 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAGAPSYNCMARKERS (LEDGER SR9812): the markers ride gap-close-sync's closed spans (named tail block) ----
+
+/// SR9375's fixture with A1 [0,8) [13,25) [25,35): the one common span is 10..13.
+fn striagapsyncmarkers_tl(marks: &[(i64, &str, i64)]) -> Timeline {
+    let (tl, a, b, c) = striagapwords_tl();
+    let mut tl = tl;
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 8, 0), Clip::new(b, 20, 32, 13), Clip::new(c, 0, 10, 25)];
+    tl.markers = marks.iter().map(|&(at, name, len)| timeline_core::Marker { at, name: name.into(), colour: 0, len }).collect();
+    tl.validate().unwrap();
+    tl
+}
+
+fn striagapsyncmarkers_ticks(tl: &Timeline) -> Vec<(i64, i64)> {
+    tl.markers.iter().map(|m| (m.at, m.len)).collect()
+}
+
+/// Common span 10..13 (3 ticks): A@5 before stays; B@8 len 4 ends inside, so it ends at 10 (len 2); C@11 inside lands on
+/// 10; D@20 len 10 rides to 17, len kept. The clips are the marker-free close's; names and colours kept; 3 moved (B's
+/// length changed, its tick did not: moved = tick or length); the original is untouched.
+#[test]
+fn striagapsyncmarkers_markers_ride() {
+    let tl = striagapsyncmarkers_tl(&[(5, "A", 0), (8, "B", 4), (11, "C", 0), (20, "D", 10)]);
+    assert_eq!(tl.common_gaps(), vec![(10, 13)]);
+    assert_eq!(tl.common_gaps_markers(), Ok(3));
+    let closed = tl.close_common_gaps().unwrap();
+    assert_eq!(striagapsyncmarkers_ticks(&closed), vec![(5, 0), (8, 2), (10, 0), (17, 10)]);
+    assert_eq!(closed.markers.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["A", "B", "C", "D"]);
+    let bare = striagapsyncmarkers_tl(&[]).close_common_gaps().unwrap();
+    assert_eq!(closed.tracks, bare.tracks, "the clips move exactly as without markers");
+    assert_eq!(striagapsyncmarkers_ticks(&tl), vec![(5, 0), (8, 4), (11, 0), (20, 10)], "pure");
+    println!("striagapsyncmarkers: 10..13 closed, markers 5 8+4 11 20+10 -> 5 8+2 10 17+10, 3 moved");
+}
+
+/// A range marker wholly inside the closed span lands on its start with length 0: a point marker from then on.
+#[test]
+fn striagapsyncmarkers_range_inside_is_point() {
+    let tl = striagapsyncmarkers_tl(&[(11, "R", 1)]);
+    assert_eq!(tl.common_gaps_markers(), Ok(1));
+    let closed = tl.close_common_gaps().unwrap();
+    assert_eq!(striagapsyncmarkers_ticks(&closed), vec![(10, 0)]);
+    println!("striagapsyncmarkers: range 11+1 inside 10..13 -> point 10");
+}
+
+/// Two markers that would share a tick (both inside; or one on the span's start and one on its end) refuse the WHOLE close
+/// as `Marker`; `common_gaps_markers` names the two as they stand and the tick.
+#[test]
+fn striagapsyncmarkers_clash_refused() {
+    for q in [12, 13] {
+        let tl = striagapsyncmarkers_tl(&[(10, "P", 0), (q, "Q", 0)]);
+        assert_eq!(tl.close_common_gaps(), Err(EditError::Marker), "Q@{q}");
+        let (p, qm, t) = tl.common_gaps_markers().unwrap_err();
+        assert_eq!((p.name.as_str(), p.at, qm.name.as_str(), qm.at, t), ("P", 10, "Q", q, 10));
+    }
+    println!("striagapsyncmarkers: P@10 with Q@12 / Q@13 -> refused as Marker at 10");
+}
+
+/// No marker: the close is SR9375's, nothing moved.
+#[test]
+fn striagapsyncmarkers_no_marker_identical() {
+    let tl = striagapsyncmarkers_tl(&[]);
+    assert_eq!(tl.common_gaps_markers(), Ok(0));
+    let closed = tl.close_common_gaps().unwrap();
+    assert!(closed.markers.is_empty());
+    assert_eq!(closed.tracks[1].clips[1].at, 10);
+    assert_eq!(closed.tracks[0].clips[1].at, 12);
+}
+
+/// `gap-close-sync` through `EditorState::verb`: ONE undo step carries clips and markers; one `undo` restores both.
+#[test]
+fn striagapsyncmarkers_one_undo() {
+    use timeline_core::editor::EditorState;
+    let tl = striagapsyncmarkers_tl(&[(20, "D", 0)]);
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("gap-close-sync"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), striagapsyncmarkers_ticks(&st.timeline)), (1, vec![(17, 0)]));
+    assert!(st.undo());
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    let clash = striagapsyncmarkers_tl(&[(10, "P", 0), (12, "Q", 0)]);
+    let mut st = EditorState::new(clash.clone());
+    assert_eq!(st.verb("gap-close-sync"), Some(Err(EditError::Marker)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal commits nothing");
+}

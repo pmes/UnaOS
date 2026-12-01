@@ -28816,3 +28816,50 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAGAPSYNCMARKERS (LEDGER SR9812): gap-close-sync's note counts the markers it moves (named tail block) ----
+
+/// The synth fixture (V1 and A1 each empty 20..25, fps 25) with `marks` set.
+fn striagapsyncmarkers_face(marks: &[(i64, &str)]) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.markers = marks.iter().map(|&(at, name)| timeline_core::Marker { at, name: name.into(), colour: 0, len: 0 }).collect();
+    Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// One marker past the span: `gap-close-sync: 1 span closed, 5 ticks, 1 marker moved` (22 lands on 20); two (22, 30):
+/// `, 2 markers moved` (20, 25); one `undo` puts clips and markers back together.
+#[test]
+fn striagapsyncmarkers_face_note() {
+    let mut face = striagapsyncmarkers_face(&[(22, "M1")]);
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks, 1 marker moved"));
+    assert_eq!(face.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), vec![20]);
+    let mut face = striagapsyncmarkers_face(&[(22, "M1"), (30, "M2")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.note.as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks, 2 markers moved"));
+    assert_eq!(face.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), vec![20, 25]);
+    assert!(face.verb("undo"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&before, 0));
+    let mut face = striagapsyncmarkers_face(&[(5, "M1")]);
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.note.as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks"), "a marker before the span: none moved");
+    println!("striagapsyncmarkers: face note 1 marker moved / 2 markers moved; undo restores; none moved byte-identical");
+}
+
+/// A@20 (the span's start) and B@25 (its end) would share 20: refused by name, nothing commits, no note; an unnamed marker
+/// reads by its own timecode.
+#[test]
+fn striagapsyncmarkers_face_clash() {
+    let mut face = striagapsyncmarkers_face(&[(20, "A"), (25, "B")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-close-sync: markers A and B would share 00:00:00:20"));
+    assert_eq!((face.note.as_deref(), &face.state.timeline, face.state.undo_depth()), (None, &before, 0));
+    let mut face = striagapsyncmarkers_face(&[(20, "A"), (25, "")]);
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-close-sync: markers A and 00:00:01:00 would share 00:00:00:20"));
+    println!("striagapsyncmarkers: A@20 B@25 -> refused, an unnamed marker by its timecode");
+}
