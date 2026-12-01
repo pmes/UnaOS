@@ -9341,3 +9341,28 @@ fn striaundohistmovetrack_clips_words_name_their_row() {
     assert_eq!(w, "drag move -1000 to V12 (2 clips)");
     assert_eq!(w.len(), WORD_MAX, "32 bytes read whole; a longer word is clipped to its first 32");
 }
+
+// ---- STRIATCENTRYFADE (LEDGER SR9904): the core fade length reads through `edl::tc_entry` (named tail block) ----
+
+/// Through `EditorState::verb` (the road the kernel Player takes): on a 30000/1001 base `fade-in 00:00:01:00` is 30 ticks
+/// (the old `ticks_of` read it at the fallback 25); a 1/25 base reads 25 as before; a bad timecode stays `EditError::Fade`.
+#[test]
+fn striatcentryfade_core_fade_reads_the_base() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 60, 0)];
+    let mut plain = EditorState::new(tl.clone());
+    plain.select(0, 0).unwrap();
+    assert_eq!(plain.verb("fade-in 00:00:01:00"), Some(Ok(())));
+    assert_eq!(plain.timeline.tracks[0].clips[0].fade_in, 25, "an integer-fps base: unchanged");
+    tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fade-in 00:00:01:00"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips[0].fade_in, 30);
+    assert_eq!(st.verb("fade-both 00:00:00;12"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].fade_in, st.timeline.tracks[0].clips[0].fade_out), (12, 12), "the drop-frame separator");
+    assert_eq!(st.verb("fade-out 00:00:00;30"), Some(Err(EditError::Fade)), "a frame past the nominal rate: the core keeps Fade");
+    assert_eq!(st.undo_depth(), 2);
+}

@@ -505,10 +505,7 @@ mod tests {
 /// NLE3d (SR302): the witness's `transition` value: the selected transition and its thumbnail's size, or `null`.
 fn transition_json(face: &Face) -> String {
     let (Some((t, i)), Some(x)) = (face.state.transition, face.state.selected_transition()) else { return "null".into() };
-    let kind = match x.kind {
-        timeline_core::TransitionKind::Dissolve => "D".to_string(),
-        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-    };
+    let kind = edl::kind_code(x.kind); // STRIATRANSKINDWORDSWAP (SR9883): the one kind code (file tail)
     let still = face.transition_still().map(|s| format!("\"{}x{}\"", s.width, s.height)).unwrap_or_else(|| "null".into());
     format!(
         "{{\"track\":{t},\"idx\":{i},\"at\":{},\"dur\":{},\"kind\":\"{kind}\",\"ease\":\"{}\",\"from_black\":{},\"still\":{still}}}",
@@ -2548,10 +2545,10 @@ mod striasourceinfokey_tests {
 // ---- STRIANUDGEMORE (LEDGER SR944): the witness's nudge words (named tail block) ----
 /// `nudge:<d>` -> the face word `nudge <d>` (timeline_core's `editor::nudge_words` takes the count: signed, nonzero); a bare
 /// `nudge…` word that is a KEYS action (`nudge-`, `nudge+`, `nudge-10`, `nudge+10`) -> itself; each as the surface's
-/// `Input`. Any other token is `None` (so `nudge:0`, `nudge:x`, `nudge+7` stay bad tokens).
+/// `Input`; `nudge:<tc>` (a text with `:` / `;`, STRIATCENTRYNUDGE SR9902) -> `nudge <tc>`. Any other token is `None` (so `nudge:0`, `nudge:x`, `nudge+7` stay bad tokens).
 fn nudge_token(tok: &str) -> Option<Vec<SMessage>> {
     let text = match tok.strip_prefix("nudge:") {
-        Some(d) => timeline_core::editor::nudge_words(&format!("nudge {d}")).map(|d| format!("nudge {d}"))?,
+        Some(d) => timeline_core::editor::nudge_words(&format!("nudge {d}")).map(|d| format!("nudge {d}")).or_else(|| d.contains([':', ';']).then(|| format!("nudge {d}")))?, // STRIATCENTRYNUDGE (SR9902): `nudge:<tc>` -> the face word `nudge <tc>` (file tail)
         None if tok.starts_with("nudge") && nle_face::KEYS.iter().any(|&(_, a)| a == tok) => tok.to_string(),
         None => return None,
     };
@@ -5893,15 +5890,12 @@ mod striagotoedit_tests {
 // ---- STRIAWITNESSKIND (LEDGER SR9315): the witness's one kind word and a fit's ask (named tail block) ----
 // The joins field (SR9304) spells a transition's kind through ONE fn, the EDL word D / Wnnn, and carries `"want"` (the
 // length a trim's fit is below) under the EDL writer's own predicate (edl.rs `want_line`: `want != dur`), so the key is
-// present exactly when the EDL carries `* UNA WANT`. Owed: NLE-WITNESS-KIND-WORD-SELECTED (the NLE3d `transition_json`
-// still spells its own word), NLE-WITNESS-TRANSITION-WANT (the selected field does not print `want`).
+// present exactly when the EDL carries `* UNA WANT`. NLE-WITNESS-KIND-WORD-SELECTED BUILT by SR9883 (`transition_json`
+// reads `edl::kind_code`); owed NLE-WITNESS-TRANSITION-WANT (the selected field does not print `want`).
 
-/// The EDL kind word of a transition: `D` for a dissolve, `Wnnn` for a wipe (its SMPTE code).
+/// The EDL kind word of a transition: `D` for a dissolve, `Wnnn` for a wipe (its SMPTE code), through `edl::kind_code`.
 fn transition_kind_word(k: timeline_core::TransitionKind) -> String {
-    match k {
-        timeline_core::TransitionKind::Dissolve => "D".to_string(),
-        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-    }
+    edl::kind_code(k) // STRIATRANSKINDWORDSWAP (SR9883): the one kind code (file tail)
 }
 
 /// A join's `"want"` field: the asked length while a trim's fit holds `dur` below it; empty otherwise.
@@ -8569,5 +8563,65 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIATCENTRYNUDGE (LEDGER SR9902): `--do nudge:<tc>` through the face's timecode amount (named tail block) ----
+#[cfg(test)]
+mod striatcentrynudge_tests {
+    use super::*;
+
+    /// STRIATCENTRYNUDGE M3: `nudge:00:00:00:02` moves the selected clip two frames (at 27), `nudge:-00:00:00:02` back (at 25),
+    /// one commit each with the message line's `at`; `nudge:00:00:00;01` is refused by `tc_entry`'s text with the usage tail,
+    /// `nudge:00:00:00:00` reads the usage; neither commits. `nudge:0` / `nudge:x` stay bad tokens.
+    #[test]
+    fn striatcentrynudge_do_nudge_timecode() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:30:0").is_empty());
+        assert_eq!(face.state.selection, Some((0, 2)));
+        assert_eq!(drive(&mut face, "nudge:00:00:00:02"), vec!["nudge: at 27 (00:00:01:02)".to_string()]);
+        assert_eq!(drive(&mut face, "nudge:-00:00:00:02"), vec!["nudge: at 25 (00:00:01:00)".to_string()]);
+        assert_eq!(face.state.undo_depth(), 2);
+        let e = drive(&mut face, "nudge:00:00:00;01");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].starts_with("nudge: 00:00:00;01: `;` is drop-frame timecode"), "{e:?}");
+        assert!(e[0].ends_with("; usage: nudge <delta>"), "{e:?}");
+        assert_eq!(drive(&mut face, "nudge:00:00:00:00"), vec!["nudge: usage: nudge <delta>".to_string()]);
+        assert_eq!((face.state.undo_depth(), face.state.selected().map(|c| c.at)), (2, Some(25)));
+        for t in ["nudge:0", "nudge:x"] {
+            assert_eq!(drive(&mut face, t), vec![format!("bad token {t}")]);
+        }
+        println!("stria-view striatcentrynudge witness: nudge:00:00:00:02 -> at 27, nudge:-00:00:00:02 -> at 25, two commits");
+    }
+}
+
+// ---- STRIATRANSKINDWORDSWAP (LEDGER SR9883): the witness's kind words read edl::kind_code (named tail block) ----
+#[cfg(test)]
+mod striatranskindwordswap_tests {
+    use super::*;
+    use timeline_core::{TransitionKind, WipeDir};
+
+    /// Every kind `kind <code>` takes spells the same in the joins field's word as in `edl::kind_code`, and the selected
+    /// transition's `"kind"` is that code.
+    #[test]
+    fn striatranskindwordswap_witness_words() {
+        let codes = edl::kind_codes();
+        for c in &codes {
+            let k = match c.strip_prefix(edl::WIPE_PREFIX) {
+                Some(n) => TransitionKind::Wipe(WipeDir::from_code(n.parse().unwrap()).expect("a wipe code")),
+                None => TransitionKind::Dissolve,
+            };
+            assert_eq!(transition_kind_word(k), edl::kind_code(k));
+            assert_eq!(&edl::kind_code(k), c);
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition(0, 10, TransitionKind::Wipe(WipeDir::LeftToRight), 4).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "transition:0:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        let json = transition_json(&face);
+        assert!(json.contains(r#""kind":"W001""#), "{json}");
+        println!("striatranskindwordswap: {} codes, selected {json}", codes.len());
     }
 }

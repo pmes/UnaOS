@@ -25182,8 +25182,8 @@ fn striamarkermovetc_face_timecode_moves_with_note() {
     println!("striamarkermovetc: marker-move 00:00:00:20 M1 12 -> 20, undo back");
 }
 
-/// A bad timecode is refused naming both forms; a timecode under a non-integral time base is refused by name and the
-/// tick form still moves; nothing is committed by a refusal.
+/// A bad timecode is refused by `edl::tc_entry`'s own text (STRIATCENTRYMARKER SR9915); on a 1001/30000 base the timecode is
+/// read (drop-frame) and moves, one undo step; nothing is committed by a refusal.
 #[test]
 fn striamarkermovetc_face_refusals_name_both_forms() {
     let mut f = striamarkerjumpkeys_face();
@@ -25191,17 +25191,17 @@ fn striamarkermovetc_face_refusals_name_both_forms() {
     f.state.seek(12);
     let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
     assert!(f.verb("marker-move 00:00:00:25"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00:00:00:25' is not a tick or a timecode HH:MM:SS:FF"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00:00:00:25 is not HH:MM:SS:FF or a frame count"));
     assert!(f.verb("marker-move 00;00;00;20"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00;00;00;20' is not a tick or a timecode HH:MM:SS:FF"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00;00;00;20: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline"));
     assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
     f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
     assert!(f.verb("marker-move 00:00:00:20"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00:00:00:20' is a timecode and the time base is not an integer fps (use a tick)"));
-    assert_eq!(f.state.undo_depth(), depth);
+    assert_eq!((f.state.playhead, f.last_error.take()), (20, None));
+    assert_eq!(f.state.undo_depth(), depth + 1);
     assert!(f.verb("marker-move 20"));
-    assert_eq!(f.state.playhead, 20, "the tick form is kept");
-    println!("striamarkermovetc: bad timecode / drop frame / no integer fps refused by name");
+    assert_eq!(f.state.playhead, 20, "the playhead stays at 20");
+    println!("striamarkermovetc: bad timecode / `;` on 25 fps refused by tc_entry's text; 1001/30000 timecode moves");
 }
 // ---- STRIABUTTKEY (LEDGER SR9409): the GTK chord sends butt (named tail block) ----
 
@@ -28936,4 +28936,256 @@ fn striaundohistrippledrag_face_trim_drags_name_their_step() {
         assert_eq!(face.last_error.take(), Some(format!("history: 1 {want}")));
         println!("striaundohistrippledrag: {want}");
     }
+}
+
+// ---- STRIATCENTRYFADE (LEDGER SR9904): fade lengths through the typed timecode reader (named tail block) ----
+
+/// On a 30000/1001 base a fade timecode reads through `tc_entry` at the real rate: `00:00:01;00` is 30 ticks (the old
+/// road read 25 and refused the `;`), one commit per word.
+#[test]
+fn striatcentryfade_ntsc_fade_reads_drop_frame() {
+    let (mut tl, src) = stria::nle_face::synth_fixture();
+    let a = tl.source_by_reel("A").unwrap().id;
+    tl.tracks[1].clips = vec![timeline_core::Clip::new(a, 0, 50, 0)];
+    let mut face = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    face.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    face.state.select(1, 0).unwrap();
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("fade-in 00:00:01;00"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 30, fade-out 0"));
+    assert!(face.verb("fade-out 00:00:00:12"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 30, fade-out 12"));
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.fade_in, c.fade_out), (30, 12));
+    assert_eq!(face.state.undo_depth(), 2, "one commit per word");
+    assert!(face.state.undo() && face.state.undo());
+    assert_eq!(face.state.timeline, tl0, "one undo per word");
+    println!("striatcentryfade: 30000/1001 fade-in 00:00:01;00 -> 30, fade-out 00:00:00:12 -> 12");
+}
+
+/// A bad fade timecode is refused by `tc_entry`'s own text (a `;` off a drop-frame base, a sign on a length), nothing
+/// commits; on a 25 fps base the tick and timecode forms give the same clip and the same message.
+#[test]
+fn striatcentryfade_refusals_named_and_ticks_unchanged() {
+    let mut face = striaclipgainface_face();
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("fade-in 00:00:00;05"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in: 00:00:00;05: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline"));
+    assert!(face.verb("fade-both +00:00:00:02"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-both: +00:00:00:02 is not HH:MM:SS:FF or a frame count"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "a refusal commits nothing");
+    assert!(face.verb("fade-in 5"));
+    let ticks = (face.last_error.take(), face.state.selected().unwrap());
+    assert_eq!(ticks.0.as_deref(), Some("fade-in 5, fade-out 0"));
+    assert!(face.state.undo());
+    assert!(face.verb("fade-in 00:00:00:05"));
+    assert_eq!((face.last_error.take(), face.state.selected().unwrap()), ticks, "the timecode form equals the tick form");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striatcentryfade: `;` on 25 fps and a signed length refused by name; 5 == 00:00:00:05");
+}
+
+// ---- STRIATCENTRYNUDGE (LEDGER SR9902): `nudge <tc>` through `tc_amount_verb`, and `nudge`'s usage row (named tail block) ----
+
+/// On the 1/25 fixture with V1's third clip selected (at 25): `nudge 00:00:00:02` is a twin editor's `nudge 2` and
+/// `nudge -00:00:00:01` its `nudge -1` (the same timelines, one undo step each, the message line `nudge_line`); `nudge 3`
+/// keeps the integer road. `nudge 00:00:00;01` is refused by `tc_entry`'s text with `nudge`'s usage tail; `nudge 0`,
+/// `nudge x` and `nudge 00:00:00:00` (which set nothing before SR9902) read `nudge: usage: nudge <delta>`; none commits.
+#[test]
+fn striatcentrynudge_nudge_takes_timecode() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select_at(0, 30).unwrap();
+    let mut twin = EditorState::new(tl);
+    twin.select_at(0, 30).unwrap();
+    assert!(face.verb("nudge 00:00:00:02"));
+    assert_eq!(twin.verb("nudge 2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert_eq!(face.last_error.take(), face.nudge_line());
+    assert!(face.verb("nudge -00:00:00:01"));
+    assert_eq!(twin.verb("nudge -1"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert_eq!(face.last_error.take(), face.nudge_line());
+    assert_eq!(face.state.undo_depth(), 2);
+    assert!(face.verb("nudge 3"));
+    assert_eq!(twin.verb("nudge 3"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline, "the integer road unchanged");
+    face.last_error = None;
+    let (mid, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb("nudge 00:00:00;01"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with("nudge: 00:00:00;01: `;` is drop-frame timecode"), "{e}");
+    assert!(e.ends_with("; usage: nudge <delta>"), "{e}");
+    for v in ["nudge 0", "nudge x", "nudge 00:00:00:00"] {
+        assert!(face.verb(v), "{v}");
+        assert_eq!(face.last_error.take().as_deref(), Some("nudge: usage: nudge <delta>"), "{v}");
+    }
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&mid, depth), "a refusal commits nothing");
+    println!("striatcentrynudge: nudge 00:00:00:02 / -00:00:00:01 / 3 as the integer words; refusals read nudge's usage");
+}
+// ---- STRIATRANSKINDWORDSWAP (LEDGER SR9883): the face's kind label reads edl::kind_code (named tail block) ----
+#[test]
+fn striatranskindwordswap_face_labels() {
+    use timeline_core::{TransitionKind, WipeDir};
+    let (tl, src) = synth_fixture();
+    let wipe = TransitionKind::Wipe(WipeDir::LeftToRight);
+    let tl = tl.add_transition(0, 10, wipe, 4).unwrap();
+    let code = timeline_core::edl::kind_code(wipe);
+    assert_eq!(code, "W001");
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("transitions"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transitions: 1 (1 W001)")));
+    face.state.select_transition(0, 0).unwrap();
+    assert!(face.verb("transition-info"));
+    let note = face.note.clone().unwrap_or_default();
+    assert!(note.starts_with(&format!("transition-info: {code} on V1")), "{note}");
+    println!("striatranskindwordswap: transitions and transition-info name {code}");
+}
+
+// ---- STRIAMARKSELNOTETC (LEDGER SR9817): the face's private tc copies are THE tc rule (named tail block) ----
+
+/// The note of each word whose private tc fn became a delegate of `timeline_core::editor::jump_tc` (`mark-selection`
+/// `span_tc`, `clip-center` `center_tc`, `selection` `selection_tc`, `clip-info` `clip_info_time`, `track-info`
+/// `track_info_time`, `transition-info` `transition_info_tc`, `playhead-info` `playhead_info_time`, `view-info`
+/// `view_info_time`, `clipboard-info` `clipboard_len`) carries `jump_tc`'s text, on a 25 fps base (timecodes) and on a
+/// 1001/30000 base (bare ticks).
+#[test]
+fn striamarkselnotetc_notes_are_the_core_tc_rule() {
+    use timeline_core::editor::jump_tc;
+    for ntsc in [false, true] {
+        let (mut tl, _) = synth_fixture();
+        if ntsc {
+            tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+        }
+        let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+        let tc = |t: i64| jump_tc(&tl, t);
+        let note = |face: &mut Face, w: &str| -> String {
+            assert!(face.verb(w), "{w} taken");
+            assert_eq!(face.last_error.take(), None, "{w}: no refusal");
+            face.note.take().unwrap_or_else(|| panic!("{w}: a note"))
+        };
+        let (_, src) = synth_fixture();
+        let mut face = nlefaceexport_face(tl.clone(), src);
+        face.state.select_many(&[(0, 0), (1, 2)], false);
+        let (a, b) = { assert!(face.verb("mark-selection")); face.last_error.take(); face.state.timeline.marks };
+        assert_eq!(face.note.take(), Some(format!("mark-selection: {} .. {}", tc(a.unwrap()), tc(b.unwrap()))), "span_tc");
+        face.state.select(0, 0).unwrap();
+        assert_eq!(note(&mut face, "selection"), format!("selection: 1 clip on V1, {} .. {}", tc(0), tc(10)), "selection_tc");
+        face.state.select(0, 1).unwrap();
+        let s = note(&mut face, "clip-info");
+        assert!(s.starts_with(&format!("clip-info: B on V1 at {}, ", tc(10))) && s.ends_with(&format!("source {} .. {}", tc(0), tc(10))), "clip_info_time: {s}");
+        face.state.select(0, 0).unwrap();
+        let s = note(&mut face, "track-info");
+        assert!(s.contains(&format!(", {} .. {}", tc(0), tc(35))), "track_info_time: {s}");
+        face.state.seek(13);
+        let s = note(&mut face, "playhead-info");
+        assert!(s.starts_with(&format!("playhead-info: {}, ", tc(13))), "playhead_info_time: {s}");
+        let s = note(&mut face, "view-info");
+        assert!(s.starts_with(&format!("view-info: {} .. ", tc(0))), "view_info_time (a fresh face's view starts at tick 0): {s}");
+        face.state.select(0, 0).unwrap();
+        assert!(face.verb("copy"));
+        assert_eq!(note(&mut face, "clipboard-info"), format!("clipboard-info: 1 clip from V1, {}", tc(10)), "clipboard_len");
+        face.state.select_transition(0, 0).unwrap();
+        let x = face.state.selected_transition().expect("the transition");
+        let s = note(&mut face, "transition-info");
+        assert!(s.contains(&format!(" at {}, {}, ", tc(x.at), tc(x.dur))), "transition_info_tc: {s}");
+        face.state.select(0, 2).unwrap();
+        face.state.seek(28);
+        let s = note(&mut face, "clip-center");
+        assert_eq!(s, format!("clip-center: {}", jump_tc(&face.state.timeline, face.state.timeline.tracks[0].clips[2].at)), "center_tc");
+    }
+    println!("striamarkselnotetc: nine notes carry editor::jump_tc, 25 fps and 1001/30000");
+}
+// ---- STRIASELECTIONNOTELABEL (LEDGER SR9843): the swapped label fns ride THE track_label (named tail block) ----
+// `selection_label` (the `selection` and `selection-list` notes) and `playhead_info_track` (the `playhead-info` note) are
+// one-line delegates of `Timeline::track_label`, and `selection_tc` of `timeline_core::editor::jump_tc`: each note's
+// label and time equal those fns' text. The multi-clip `selection` form keeps its track COUNT (`on <k> tracks`).
+#[test]
+fn striaselectionnotelabel_notes_ride_the_one_label_and_tc() {
+    use timeline_core::editor::jump_tc;
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(1, 2).unwrap();
+    let tl = face.state.timeline.clone();
+    let c = tl.tracks[1].clips[2];
+    let reel = tl.source(c.src).map_or("?", |s| s.reel.as_str()).to_string();
+    assert!(face.verb("selection"));
+    assert_eq!(face.note, Some(format!("selection: 1 clip on {}, {} .. {}", tl.track_label(1), jump_tc(&tl, c.at), jump_tc(&tl, c.end()))), "selection_label / selection_tc");
+    assert!(face.verb("selection-list"));
+    assert!(face.note.as_deref().is_some_and(|n| n.contains(&format!("{reel} on {} at {}", tl.track_label(1), jump_tc(&tl, c.at)))), "selection-list rides selection_label: {:?}", face.note);
+    face.state.seek(0);
+    assert!(face.verb("playhead-info"));
+    assert_eq!(face.note.as_deref(), Some(format!("playhead-info: {}, 2 clips: A on {}, A on {}", jump_tc(&tl, 0), tl.track_label(0), tl.track_label(1)).as_str()), "playhead_info_track");
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false), "view words only");
+    println!("striaselectionnotelabel: {} / {} by track_label", tl.track_label(0), tl.track_label(1));
+}
+
+// ---- STRIATCENTRYMARKER (LEDGER SR9915): marker-move <tc> / <±tc> through `goto_target` on the face (named tail block) ----
+
+/// With M1 at the playhead 12: `marker-move +00:00:00:08` moves it (and the playhead) to 20 and `marker-move -00:00:00:05`
+/// back to 15, each ONE undo step with the note; one undo puts it back at 20.
+#[test]
+fn striatcentrymarker_signed_timecode_moves_marker() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    f.state.seek(12);
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-move +00:00:00:08"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (20, depth + 1));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-move: M1 at 00:00:00:20"));
+    assert!(f.verb("marker-move -00:00:00:05"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (15, depth + 2));
+    assert_eq!(f.state.timeline.marker_at(15).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-move: M1 at 00:00:00:15"));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"), "one undo step");
+    println!("striatcentrymarker: marker-move +00:00:00:08 12 -> 20, -00:00:00:05 20 -> 15, undo back to 20");
+}
+
+/// A relative move below 0 is refused `lands before the start`; a bad timecode and a signed `;` on 25 fps are refused by
+/// the reader's own text; none commits; on a 1001/30000 base `marker-move 00:00:00;20` reads the drop-frame label.
+#[test]
+fn striatcentrymarker_refusals_are_the_readers() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    f.state.seek(12);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.verb("marker-move -00:00:01:00"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: -00:00:01:00 lands before the start"));
+    assert!(f.verb("marker-move +00:00:00:30"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00:00:00:30 is not HH:MM:SS:FF or a frame count"));
+    assert!(f.verb("marker-move +00:00:00;01"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00:00:00;01: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline"));
+    assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
+    f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    assert!(f.verb("marker-move 00:00:00;20"));
+    assert_eq!((f.state.playhead, f.state.undo_depth(), f.last_error.take()), (20, depth + 1, None));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+    println!("striatcentrymarker: before start / bad tc / `;` on 25 fps refused; 00:00:00;20 on 29.97 moves to 20");
+}
+
+// ---- STRIATRANSSTEPNOTEFOLD (LEDGER SR9901): the step note and the length note share one length phrase (named tail block) ----
+
+/// With a 5-tick dissolve at 10 on V1: `transition-next` notes `transition: D 00:00:00:05 (5 ticks) on V1`, `]` (the input
+/// road) lengthens it to 6 and notes `transition: 00:00:00:06 (6 ticks)`, and the next step note carries that same phrase.
+#[test]
+fn striatransstepnotefold_step_and_length_share_one_phrase() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("transition-next"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("transition: D 00:00:00:05 (5 ticks) on V1"));
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "]".into() }));
+    assert_eq!(face.last_error.take(), None);
+    let len_note = face.note.clone().unwrap();
+    assert_eq!(len_note, "transition: 00:00:00:06 (6 ticks)");
+    assert!(face.verb("transition-next"));
+    assert_eq!(face.last_error.take(), None);
+    let step_note = face.note.clone().unwrap();
+    assert_eq!(step_note, "transition: D 00:00:00:06 (6 ticks) on V1");
+    let phrase = len_note.strip_prefix("transition: ").unwrap();
+    assert!(step_note.ends_with(&format!("{phrase} on V1")), "one length phrase");
+    println!("striatransstepnotefold: step {step_note:?}, length {len_note:?}");
 }
