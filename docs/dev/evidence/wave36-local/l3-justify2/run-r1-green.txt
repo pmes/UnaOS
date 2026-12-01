@@ -1,0 +1,46 @@
+== run r1-green ==
+-- banner (test-r1-green.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- sidecar serial-r1-green.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=647.6
+cap=600
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=2d60b2de-dc13c87
+label=test
+completion=complete
+complete_line=6033
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=819567
+log_sha256=3d873d8d3aaa4c04d066633be625a987af4f40e9b8570a0e7814ac1cac473cea
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+5778: [cursor11] compose-through scope=desk passes=254 bracketed=125 px_deferred=6588 px_installed=2592 px_redrawn=88 flicker_frames=0 px_absorbed=252 absorb_refused=0 overlay_withheld=87 -> THROUGH
+5779: [wedge9] sprite-claim scope=desk refused=8100 masked=16 retried=1 owed=0 serviced=77 -> DEFERRED
+5780: [ptrpaint] sprite-nowait scope=desk nowait_ok=43 nowait_owed=1 owed_cashed=6 owed_cashed_us_max=21147354 bounded_entries=1 owing=0 -> CASHED
+5781: [cursorghost] orphan scope=desk declined=107 restored_px=2292 restored_on_refuse=0 damaged=107 -> RESTORED
+5782: [wedge11] overlay-claim scope=desk refused=0 masked=0 waited=0 abandoned=0 owed=0 closed=0 -> QUIET
+5783: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+5784: [mirror] tste: 149 line(s) dropped, 0 truncated since boot (sink contended or full)
+5785: :: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 ::
+5786: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5787: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5788: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5789: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+5790: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 6033 --
+6033: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       1 hit(s), first @ line 5783
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ ::
+       1 hit(s), first @ line 5785
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+       0 hits
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

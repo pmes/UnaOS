@@ -1,0 +1,30 @@
+l3-justify2 — SR9682b AETHERJUSTIFYDECO (answers l3-justifymeasure/measure.md, MEASURE: FAIL on 2d60b2de2)
+branch exec-l3-justify2, base 2d60b2de2, code commit 581396c82; local seat; 2026-11-30 / 2026-12-01
+
+Every run: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6 ./arroyo test <wall>
+(600 for r1 and r2, 900 from r3 on: two 600/900 s attempts truncated under load ~15). arroyo rc=1 on every run: the
+aether lane's other REQUIREs and default-forbid hits are red on trunk outside this line (the parent's finding).
+Each run-<tag>.txt holds: the `⚡ kernel features:` banner from that run's test log, the sidecar, the serial window
+(every `:: AETHER: justify` line with 5 lines either side, by awk index), the completion line, the mbench replay rows of
+x86-aether.spec for the justify lines, and the AETHER-X86.ELF literal count. mutation-<tag>.diff is the mutation
+applied for that run (each reverted with git apply -R before the next).
+
+run   capture                    mutation                                         lines shown red
+r1    complete (line 6033)       none (code of 581396c82)                          both PASS
+r2    complete (line 6044)       paint.rs span = natural width (fix reverted)      paint: ul-hole,find-hole
+r3    complete (line 6347)       layout_core justify_line always returns           layout: no-stretch,ragged; paint: runs,ragged-ink,find-hole
+r4    complete (line 6597)       paint.rs skips text fragment index 1              paint: runs,find-hole
+r5    complete (line 6218)       justify_line all free on the first gap,           layout: off-rule,last-line (paint PASS: it reads
+                                 justify_last keeps justify on the last line        continuity and the right edge, not distribution)
+r6    complete (line 6085)       per = free/(n+1); find query "zzzz qq"            layout: ragged,off-rule; paint: no-find
+r7    complete (line 6014)       JUSTIFY_P = "jx"                                  layout: no-ifc; paint: no-ifc
+r8    complete (line 6015)       #j width 400px (one line)                         layout: lines,no-stretch,ragged,last-line; paint: runs,ragged-ink
+r9    complete (line 6075)       none, code tree clean at 581396c82 (docs dirty)   both PASS (final green)
+
+Not counted (no verdict): r3a truncated at serial line 1705 (600 s wall, early-boot `[serial] dropped ... staging ring
+full` x463); r6a truncated at line 731 (guest stalled in the lock-registry tests); r6b truncated: KERNEL PANIC
+`stack overflow: ap2 on cpu 2` at crates/kernel/src/arch/x86_64/stackguard.rs:523, restart via acpi-reset, second boot
+cut by the wall (the kernel links no layout_core; the mutation was ring-3 and layout_core only).
+Notes: in r3 `runs` fires because the unjustified line is one fragment (want=1), not from an ink change; r4 drives
+`runs` through the ink (5 of 6). In r8 the layout clause reads no line-1 fragments when lines != 2 (want=0).
+mbench and awk number lines differently when a capture holds bare CR bytes (r5: awk NR 5952, mbench @5958 for the same line).

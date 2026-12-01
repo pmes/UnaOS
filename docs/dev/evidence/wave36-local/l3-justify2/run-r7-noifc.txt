@@ -1,0 +1,49 @@
+== run r7-noifc ==
+-- banner (test-r7-noifc.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- sidecar serial-r7-noifc.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=581396c8-d6f6791
+label=test
+completion=complete
+complete_line=6014
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=974446
+log_sha256=c1c4ba31755eff98c37c6a7fdb0a77164ae80cb733a1b8899adb414c16a24f76
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+5763: [kfont] resident path=/system/fonts/DejaVuSans-Bold.ttf kib=692 -> served-from-memory
+5764: [mirror] tste: 142 line(s) dropped, 0 truncated since boot (sink contended or full)
+5765: [xhci] loan masked claim -> Busy who=block why=holder-preemptible waited_us=127 (PREEMPTOFFXHCILOAN Z62, first refusal, once)
+5766: :: AETHER: theme mode=light accent=crispy bus=0 ::
+5767: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1760 faces=3 ::
+5768: :: AETHER: justify -> FAIL reason=no-ifc ::
+5769: :: AETHER: justify-paint -> FAIL reason=no-ifc ::
+5770: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5771: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5772: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5773: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+5774: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 6014 --
+6014: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+  ❌ FORBID hit @ line 5768: :: AETHER: justify -> FAIL reason=no-ifc ::
+  ❌ FORBID hit @ line 5769: :: AETHER: justify-paint -> FAIL reason=no-ifc ::
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-justify2/serial-r7-noifc.log ════════════
+  ❌ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       0 hits — MISSING (pinned at x86-aether.spec:47)
+  ❌ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ ::
+       0 hits — MISSING (pinned at x86-aether.spec:49)
+  ❌ FORBID     :: AETHER: justify -> FAIL
+       1 hit(s), first @ line 5768: :: AETHER: justify -> FAIL reason=no-ifc ::
+  ❌ FORBID     :: AETHER: justify-paint -> FAIL
+       1 hit(s), first @ line 5769: :: AETHER: justify-paint -> FAIL reason=no-ifc ::
+  ─────
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

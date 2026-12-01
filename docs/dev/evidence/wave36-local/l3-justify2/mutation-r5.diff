@@ -1,0 +1,24 @@
+diff --git a/unaos/libs/web/layout_core/src/inline.rs b/unaos/libs/web/layout_core/src/inline.rs
+index aac69d887..b0d57fcbe 100644
+--- a/unaos/libs/web/layout_core/src/inline.rs
++++ b/unaos/libs/web/layout_core/src/inline.rs
+@@ -1207,8 +1207,8 @@ mod caps_all_tests {
+         match &mut split[i] {
+             Piece::Open { x, .. } | Piece::Close { x, .. } | Piece::Text { x, .. } | Piece::Atomic { x, .. } => *x += acc,
+         }
+-        if gap {
+-            acc += per;
++        if gap && acc == 0.0 { // MUTATION R5
++            acc += free;
+         }
+     }
+     *pcs = split;
+@@ -1219,7 +1219,7 @@ mod caps_all_tests {
+ /// (3) places it at the left, justify rtl (4) at the right; every other code is unchanged.
+ fn justify_last(align: u8) -> u8 {
+     match align {
+-        3 => 0,
++        3 => 3, // MUTATION R5
+         4 => 2,
+         a => a,
+     }

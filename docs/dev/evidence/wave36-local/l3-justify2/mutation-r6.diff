@@ -1,0 +1,26 @@
+diff --git a/unaos/crates/user-aether/src/main.rs b/unaos/crates/user-aether/src/main.rs
+index fbd21aa49..5a2a2d58b 100644
+--- a/unaos/crates/user-aether/src/main.rs
++++ b/unaos/crates/user-aether/src/main.rs
+@@ -1303,7 +1303,7 @@ fn justify_paint(tree: &style::Tree, fonts: &txt::Fonts, w: i32, h: i32, want: u
+     let boxes = layout_core::hit::text_boxes(tree);
+     let flat = ui::Flat::build(tree, &boxes);
+     let mut marks = NodeMap::new();
+-    let hit = flat.find("bbbb cc").into_iter().find(|&(a, _)| flat.box_at(a).and_then(|i| boxes.get(i)).is_some_and(|b| b.ifc == fid));
++    let hit = flat.find("zzzz qq").into_iter().find(|&(a, _)| flat.box_at(a).and_then(|i| boxes.get(i)).is_some_and(|b| b.ifc == fid)); // MUTATION R6
+     if let Some((a, b)) = hit {
+         flat.marks(&boxes, a, b, paint::MarkKind::Find, &mut marks);
+     }
+diff --git a/unaos/libs/web/layout_core/src/inline.rs b/unaos/libs/web/layout_core/src/inline.rs
+index aac69d887..2775dac73 100644
+--- a/unaos/libs/web/layout_core/src/inline.rs
++++ b/unaos/libs/web/layout_core/src/inline.rs
+@@ -1200,7 +1200,7 @@ mod caps_all_tests {
+         *pcs = split;
+         return (free, content_w);
+     }
+-    let per = free / n as f32;
++    let per = free / (n + 1) as f32; // MUTATION R6
+     let mut acc = 0.0f32;
+     for i in 0..split.len() {
+         let gap = is_gap(i, &split[i]);

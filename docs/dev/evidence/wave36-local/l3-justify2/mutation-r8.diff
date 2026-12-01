@@ -1,0 +1,13 @@
+diff --git a/unaos/crates/user-aether/src/main.rs b/unaos/crates/user-aether/src/main.rs
+index fbd21aa49..20c859676 100644
+--- a/unaos/crates/user-aether/src/main.rs
++++ b/unaos/crates/user-aether/src/main.rs
+@@ -1166,7 +1166,7 @@ fn image_inputs(page: &Page) {
+ /// box=<px> gaps=<n> gap=<px> spread=<px> last_gaps=<n> last_max=<px> each=<px>,<px>,.. ::` (px to 0.01; `each` is
+ /// line 1's gaps in order; every failing clause is named).
+ fn justify_witness(fonts: &mut txt::Fonts) {
+-    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"u\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\"><u>aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</u></p><p id=\"f\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p>";
++    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:400px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"u\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\"><u>aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</u></p><p id=\"f\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p>"; // MUTATION R8
+     const W: i32 = 240;
+     const H: i32 = 160;
+     let page = Page::open(HTML, String::from("justify-witness"), W, H);
