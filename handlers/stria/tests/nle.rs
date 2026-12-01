@@ -4647,3 +4647,55 @@ fn striamarkerjoinall_face_joins_every_run() {
     assert_eq!(f.state.timeline, tl0);
     println!("striamarkerjoinall: refusal by name, split 8 and 11 then all -> B 5..15 back, 3 into 1; two runs 5 into 2, undo");
 }
+
+// ---- STRIAMARKERJOINKEYS (LEDGER SR9754): Alt+Shift+braceleft / braceright fire marker-join-here / marker-join-here all (named tail block) ----
+
+/// GTK's `Alt+Shift+braceleft` (a named key, never text) fires the VERBS word `marker-join-here`, `Alt+Shift+braceright`
+/// fires `marker-join-here all` through the key reader's one narrow term; each goes through `Face::verb`, so the parent's
+/// note or refusal shows; while the help shows a chord only dismisses it; both rows carry a help phrase.
+#[test]
+fn striamarkerjoinkeys_chords_fire_both_joins() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 10).unwrap().colour_marker(5, 3).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let orig = f.state.timeline.markers.clone();
+    let depth = f.state.undo_depth();
+    assert!(!f.on(&bandy::SMessage::BrowserText("Alt+Shift+braceright".into())), "a chord is a key name, not text");
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+braceright".into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-join-here all: no range markers butt"));
+    assert_eq!(f.state.undo_depth(), depth, "a refusal commits nothing");
+    f.state.seek(8);
+    assert!(f.verb("marker-split-here"));
+    f.state.seek(11);
+    assert!(f.verb("marker-split-here"));
+    assert_eq!(f.state.timeline.markers.len(), 3);
+    f.state.seek(6);
+    let depth = f.state.undo_depth();
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+braceleft".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert!(f.note.take().is_some_and(|n| n.starts_with("marker-join-here: ")));
+    assert_eq!(f.state.timeline.markers.len(), 2);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+braceright".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-join-here all: 2 markers into 1 marker"));
+    assert_eq!(f.state.timeline.markers, orig, "split twice, then the two chords: the original marker back");
+    assert_eq!(f.state.undo_depth(), depth + 2);
+    assert_eq!(f.state.playhead, 6, "the playhead does not move");
+    let tl1 = f.state.timeline.clone();
+    assert!(f.verb("help"));
+    assert!(f.help_shown());
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+braceright".into())));
+    assert!(!f.help_shown(), "the chord only dismisses the help");
+    assert_eq!(f.state.timeline, tl1);
+    assert!(!VERBS.contains(&"marker-join-here all"), "a key's action, no button");
+    let rows = help_rows();
+    for (k, w) in [("Alt+Shift+braceleft", "marker-join-here"), ("Alt+Shift+braceright", "marker-join-here all")] {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        let p = help_phrase(w);
+        assert!(!p.is_empty() && p != w, "{w}: a phrase, not the word");
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, p);
+    }
+    println!("striamarkerjoinkeys: braceright refused by name; split 8 and 11, braceleft at 6 joins 3 into 2, braceright 2 into 1, help dismiss");
+}

@@ -396,6 +396,8 @@ pub const KEYS: &[(&str, &str)] = &[
     (";", "marker-"),
     ("'", "marker+"),
     ("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last"), // STRIAMARKEREDGEKEYS (SR9377): GTK's Ctrl+Alt+Home / Ctrl+Alt+End seek the first / last marker through the VERBS words (SR9354)
+    ("Alt+Shift+braceleft", "marker-join-here"), // STRIAMARKERJOINKEYS (SR9754): GTK's Alt+Shift+{ joins the playhead's range marker to the next (US layout)
+    ("Alt+Shift+braceright", "marker-join-here all"), // STRIAMARKERJOINKEYS (SR9754): GTK's Alt+Shift+} joins every run of butting range markers (US layout)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -505,7 +507,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || timeline_core::editor::marker_join_all_word(act) { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAMARKERJOINKEYS (SR9754): `marker-join-here all`, an action with an argument, takes the same road (Face::verb's note)
             return self.verb(act);
         }
         let r = match act {
@@ -2618,6 +2620,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("cut-", "go to the previous clip edge"),
     ("cut+", "go to the next clip edge"),
     ("marker-first", "go to the first marker"), ("marker-last", "go to the last marker"), // STRIAMARKEREDGEKEYS (SR9377)
+    ("marker-join-here", "join the playhead's range marker to the next"), // STRIAMARKERJOINKEYS (SR9754)
+    ("marker-join-here all", "join every run of butting range markers"), // STRIAMARKERJOINKEYS (SR9754)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
