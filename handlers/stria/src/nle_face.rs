@@ -16650,10 +16650,10 @@ impl Face {
 }
 
 /// STRIAMARKSELECTIONNOTE: tick `t` as the message row words it: `HH:MM:SS:FF` when the time base is an integer fps, the
-/// bare tick otherwise. The same rule as `timeline_core::editor::jump_tc` (SR9303, a sibling branch): the fold replaces
-/// this body with `timeline_core::editor::jump_tc(tl, t)` once that lands.
+/// bare tick otherwise. The body IS `timeline_core::editor::jump_tc` (STRIAMARKSELNOTETC SR9817), THE one rule:
+/// this fn stays a one-line delegate so `mark_span_note` reads as before.
 fn span_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAGOTOSAVED (LEDGER SR9344): the playhead to where the timeline differs from the saved one (named tail block) ----
 // `goto-saved` (a VERBS word, the transport's `Go Saved` button) reads the face's saved timeline (the one `dirty` compares
@@ -16741,7 +16741,7 @@ impl Face {
 /// STRIACLIPCENTERMORE: tick `t` as the message row words it: `HH:MM:SS:FF`, or the tick when the time base is not an
 /// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule (owed NLE-CLIP-CENTER-TC).
 fn center_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAUNDOSAVED (LEDGER SR9347): undo-saved walks the undo stack back to the saved timeline (named tail block) ----
 // NLE-UNDO-TO-SAVED. The saved timeline is the face's (`clean`, the one `dirty` compares against). A clean document is
@@ -17502,7 +17502,7 @@ fn selection_label(tl: &Timeline, track: usize) -> String {
 /// STRIASELECTIONNOTE: tick `t` as the message row words it: `HH:MM:SS:FF` when the time base is an integer fps, the bare
 /// tick otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a sibling branch).
 fn selection_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAMARKERSELECTION (LEDGER SR9418): the marker-selection word's note and refusals (named tail block) ----
 // `marker-selection` (the Mark Selected button) is timeline_core's `EditorState::verb` word (ONE commit); the face words
@@ -17646,10 +17646,7 @@ fn clip_info_note(tl: &Timeline, head: &str, t: usize, c: Clip) -> String {
 /// STRIACLIPINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
 /// `timeline_core::editor::jump_tc`.
 fn clip_info_time(tl: &Timeline, t: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(t, fps),
-        None => format!("{t}"),
-    }
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIACLIPINFO: a length in ticks: timecode at 1/fps, else `1 tick` / `<n> ticks`.
@@ -17758,10 +17755,7 @@ fn track_info_label(tl: &Timeline, t: usize) -> String {
 /// STRIATRACKINFO: a tick as the face shows it: `HH:MM:SS:FF` when the time base is `1/fps`, else the bare tick.
 /// Fold swap: `timeline_core::editor::jump_tc`.
 fn track_info_time(tl: &Timeline, t: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(t, fps),
-        None => t.to_string(),
-    }
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIATRACKINFO: a counted noun, pluralised (`1 clip`, `3 clips`).
@@ -17951,7 +17945,7 @@ fn transition_info_line(st: &EditorState) -> String {
 /// STRIATRANSITIONINFO: tick `t` as the message row words it: `HH:MM:SS:FF`, or the tick when the time base is not an
 /// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule.
 fn transition_info_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIATRANSITIONINFO: track `t`'s label `V<n>` / `A<n>` (its number within its kind). The fold swaps this for
@@ -18044,7 +18038,7 @@ pub fn playhead_info_line(tl: &Timeline, ph: i64) -> String {
 /// STRIAPLAYHEADINFO: tick `t` as the line writes it: `HH:MM:SS:FF`, or the tick when the time base is not an integer
 /// fps. Fold swap: `timeline_core::editor::jump_tc` (the same rule).
 fn playhead_info_time(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIAPLAYHEADINFO: track `track` as `V<n>` / `A<n>` through `Timeline::track_number` (`-` when out of range). Fold
@@ -18211,10 +18205,7 @@ impl Face {
 /// STRIAVIEWINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
 /// `timeline_core::editor::jump_tc`.
 fn view_info_time(tl: &Timeline, t: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(t, fps),
-        None => format!("{t}"),
-    }
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 #[cfg(test)]
@@ -19769,7 +19760,7 @@ fn clipboard_track(tl: &Timeline, track: usize, kind: Kind) -> String {
 /// fps, the bare tick count otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a
 /// sibling branch) once it lands.
 fn clipboard_len(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAVIEWTRANSITION (LEDGER SR9507): view-selection shows a selected transition (named tail block) ----
 // NLE-VIEW-SELECTION-TRANSITION. The parent's span-and-row choice, lifted into one fn so `view-selection` keeps one road:
@@ -20112,3 +20103,9 @@ impl Face {
         Some(true)
     }
 }
+// ---- STRIAMARKSELNOTETC (LEDGER SR9817): the face's private tc copies call THE tc rule (named tail block) ----
+// NLE-MARK-SELECTION-NOTE-TC. Every private fn here whose body was the `timeline_core::editor::jump_tc` rule (timecode on
+// an integer fps, else the bare tick) is a one-line delegate of it: `span_tc`, `center_tc`, `selection_tc`,
+// `clip_info_time`, `track_info_time`, `transition_info_tc`, `playhead_info_time`, `view_info_time`, `clipboard_len`.
+// Left alone (a different rule): `info_time` (`<t> ticks`), `tick_words` (`(tick <t>)`), `clip_info_len` / `gaps_len` /
+// `sources_len_words` (`tick(s)`), `mark_text` (`unset`, takes fps), `gaps_at` (takes fps), `doc_info_tc` (fps else 25).

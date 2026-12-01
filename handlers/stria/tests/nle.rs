@@ -28816,3 +28816,58 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAMARKSELNOTETC (LEDGER SR9817): the face's private tc copies are THE tc rule (named tail block) ----
+
+/// The note of each word whose private tc fn became a delegate of `timeline_core::editor::jump_tc` (`mark-selection`
+/// `span_tc`, `clip-center` `center_tc`, `selection` `selection_tc`, `clip-info` `clip_info_time`, `track-info`
+/// `track_info_time`, `transition-info` `transition_info_tc`, `playhead-info` `playhead_info_time`, `view-info`
+/// `view_info_time`, `clipboard-info` `clipboard_len`) carries `jump_tc`'s text, on a 25 fps base (timecodes) and on a
+/// 1001/30000 base (bare ticks).
+#[test]
+fn striamarkselnotetc_notes_are_the_core_tc_rule() {
+    use timeline_core::editor::jump_tc;
+    for ntsc in [false, true] {
+        let (mut tl, _) = synth_fixture();
+        if ntsc {
+            tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+        }
+        let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+        let tc = |t: i64| jump_tc(&tl, t);
+        let note = |face: &mut Face, w: &str| -> String {
+            assert!(face.verb(w), "{w} taken");
+            assert_eq!(face.last_error.take(), None, "{w}: no refusal");
+            face.note.take().unwrap_or_else(|| panic!("{w}: a note"))
+        };
+        let (_, src) = synth_fixture();
+        let mut face = nlefaceexport_face(tl.clone(), src);
+        face.state.select_many(&[(0, 0), (1, 2)], false);
+        let (a, b) = { assert!(face.verb("mark-selection")); face.last_error.take(); face.state.timeline.marks };
+        assert_eq!(face.note.take(), Some(format!("mark-selection: {} .. {}", tc(a.unwrap()), tc(b.unwrap()))), "span_tc");
+        face.state.select(0, 0).unwrap();
+        assert_eq!(note(&mut face, "selection"), format!("selection: 1 clip on V1, {} .. {}", tc(0), tc(10)), "selection_tc");
+        face.state.select(0, 1).unwrap();
+        let s = note(&mut face, "clip-info");
+        assert!(s.starts_with(&format!("clip-info: B on V1 at {}, ", tc(10))) && s.ends_with(&format!("source {} .. {}", tc(0), tc(10))), "clip_info_time: {s}");
+        face.state.select(0, 0).unwrap();
+        let s = note(&mut face, "track-info");
+        assert!(s.contains(&format!(", {} .. {}", tc(0), tc(35))), "track_info_time: {s}");
+        face.state.seek(13);
+        let s = note(&mut face, "playhead-info");
+        assert!(s.starts_with(&format!("playhead-info: {}, ", tc(13))), "playhead_info_time: {s}");
+        let s = note(&mut face, "view-info");
+        assert!(s.starts_with(&format!("view-info: {} .. ", tc(0))), "view_info_time (a fresh face's view starts at tick 0): {s}");
+        face.state.select(0, 0).unwrap();
+        assert!(face.verb("copy"));
+        assert_eq!(note(&mut face, "clipboard-info"), format!("clipboard-info: 1 clip from V1, {}", tc(10)), "clipboard_len");
+        face.state.select_transition(0, 0).unwrap();
+        let x = face.state.selected_transition().expect("the transition");
+        let s = note(&mut face, "transition-info");
+        assert!(s.contains(&format!(" at {}, {}, ", tc(x.at), tc(x.dur))), "transition_info_tc: {s}");
+        face.state.select(0, 2).unwrap();
+        face.state.seek(28);
+        let s = note(&mut face, "clip-center");
+        assert_eq!(s, format!("clip-center: {}", jump_tc(&face.state.timeline, face.state.timeline.tracks[0].clips[2].at)), "center_tc");
+    }
+    println!("striamarkselnotetc: nine notes carry editor::jump_tc, 25 fps and 1001/30000");
+}
