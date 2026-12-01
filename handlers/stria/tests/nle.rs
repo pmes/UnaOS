@@ -29470,12 +29470,12 @@ fn striafacenoteundo_landing_on_note() {
 fn striafacenotehistory_line_on_note() {
     let (mut face, _split, _top) = striaundojump_face();
     assert!(face.verb("history"));
-    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("history: 3 slip+ | 2 delete | 1 split")));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("history: 3 slip +1 | 2 delete | 1 split"))); // STRIAUNDOHISTFACESTEPS (SR9911): the row's text move, `slip+` to `slip +1`
     assert!(face.verb("undo 2"));
     face.note = None;
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
-    assert_eq!(face.note.as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip+"));
+    assert_eq!(face.note.as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip +1")); // STRIAUNDOHISTFACESTEPS (SR9911): the row's text move, `slip+` to `slip +1`
     assert_eq!(face.message_text(), face.note.clone(), "the row shows the note with nothing taken");
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history x".into() }));
     assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("history: \"x\" is not a count 1..=256"), None));
