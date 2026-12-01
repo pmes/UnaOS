@@ -28816,3 +28816,38 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIABANDCURSORROLL (LEDGER SR9980): the band cursor names the roll tool's drag (named tail block) ----
+
+/// Rule: synth_fixture at 320 x 160 (V1 clips x 0..80, 80..160 butted), clip 0 selected: its out handle reads `ew-resize`;
+/// turning the roll tool on fires `col-resize` with no pointer move; a press there begins the roll drag and a move fires
+/// nothing (the live roll keeps `col-resize`); Escape edits nothing; the tool off reads `ew-resize` again. No undo step.
+#[test]
+fn striabandcursorroll_band_cursor_names_the_roll() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let tl = face.state.timeline.clone();
+    face.on(&SMessage::BrowserMouseMove(78.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the out handle, tool off: the trim");
+    assert!(face.verb("roll-tool"));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("col-resize"), "the tool on: the same spot names the roll");
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: 78.0, y: 90.0, mods: 0, surface: 0 }));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.idx, d.roll)), Some((timeline_core::view::DragKind::TrimOut, 0, true)));
+    face.on(&SMessage::BrowserMouseMove(86.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()), None, "the live roll drag keeps `col-resize`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert_eq!(face.state.timeline, tl, "the cancelled roll edits nothing");
+    face.on(&SMessage::BrowserMouseMove(78.0, 90.0, 0));
+    let _ = face.cursor_changed();
+    assert!(face.verb("roll-tool"));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the tool off: the trim again");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striabandcursorroll: out handle ew-resize -> roll-tool -> col-resize, live roll keeps it, tool off ew-resize");
+}
