@@ -1675,28 +1675,22 @@ impl Flags {
     }
 }
 
-fn pattern_matches(vm: &mut Vm, pattern: &str, value: &str) -> bool {
-    let re = match super::idl::get(vm, vm.realm().global, "RegExp") {
-        Ok(r) => r,
-        Err(_) => return true,
-    };
-    if vm.construct(&re, &[s(pattern), s("v")], None).is_err() {
+/// AETHERAUDITJSSMALLFIXES (SR1263): `pattern` (HTML §4.10.5.3.6) over js_core's RegExp engine itself, with no VM: what
+/// `new RegExp(p, "v")` and `test` run inside (`Compiled::new`, `matcher::search` at the RegExp step limit), so the
+/// selector matcher reads the same answer checkValidity does. An invalid pattern, or a run past the limit (RegExp's
+/// RangeError), imposes no constraint, as before.
+fn pattern_matches(pattern: &str, value: &str) -> bool {
+    use js_core::regexp::{matcher, parser::Flags as ReFlags, Compiled};
+    let v = ReFlags { v: true, ..ReFlags::default() };
+    let units = |t: &str| t.encode_utf16().collect::<Vec<u16>>();
+    if Compiled::new(&units(pattern), v).is_err() {
         return true;
     }
-    let src = format!("^(?:{pattern})$");
-    let Ok(rx) = vm.construct(&re, &[s(&src), s("v")], None) else {
-        // An invalid pattern imposes no constraint.
-        return true;
-    };
-    let Value::Object(rxo) = rx else { return true };
-    let Ok(test) = super::idl::get(vm, rxo, "test") else { return true };
-    match vm.call(&test, &rx, &[s(value)]) {
-        Ok(v) => vm.to_boolean(&v),
-        Err(_) => true,
-    }
+    let Ok(re) = Compiled::new(&units(&format!("^(?:{pattern})$")), v) else { return true };
+    !matches!(matcher::search(&re.prog, &units(value), 0, false, js_core::builtins::regexp::STEP_LIMIT), matcher::MatchResult::NoMatch)
 }
 
-fn flags(vm: &mut Vm, el: usize) -> Flags {
+fn flags(_vm: &mut Vm, el: usize) -> Flags { flags_of(el) } fn flags_of(el: usize) -> Flags { // AETHERAUDITJSSMALLFIXES (SR1263): the ONE validity computation, VM-free so the selector matcher reads it
     if let Some(b) = super::internals::face_flags(el) {
         // ElementInternals.setValidity's flags, in internals::FLAG_NAMES order.
         let bit = |i: u16| b & (1 << i) != 0;
@@ -1738,7 +1732,7 @@ fn flags(vm: &mut Vm, el: usize) -> Flags {
                 }
                 if matches!(ty, "text" | "search" | "url" | "tel" | "email" | "password") {
                     if let Some(p) = attr_value(el, "pattern") {
-                        f.pattern_mismatch = if multiple { v.split(',').any(|x| !pattern_matches(vm, &p, x)) } else { !pattern_matches(vm, &p, &v) };
+                        f.pattern_mismatch = if multiple { v.split(',').any(|x| !pattern_matches(&p, x)) } else { !pattern_matches(&p, &v) };
                     }
                 }
                 if numeric_type(ty) {
@@ -2667,3 +2661,27 @@ fn set_files(vm: &mut Vm, el: usize, files: Vec<Value>) {
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the file roots and the control maps follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); }
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): the validity pseudo-classes read the ONE validity computation (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): what `:valid` / `:invalid` (HTML §4.16.3) and `:in-range` / `:out-of-range` see for `el`:
+/// None when it matches none of them (barred from constraint validation, not a control); else (valid, Some(in range)
+/// for an input of a numeric type with a `min` or `max`). A form or fieldset is invalid while any control it holds is.
+pub(crate) fn selector_validity(el: usize) -> Option<(bool, Option<bool>)> {
+    let ok = |e: usize| barred(e) || flags_of(e).valid();
+    match local(el).as_str() {
+        "form" => return Some((with_doc(|d| form_elements_in(d, el)).into_iter().all(ok), None)),
+        "fieldset" => return Some((with_doc(|d| fieldset_elements_in(d, el)).into_iter().all(ok), None)),
+        _ if barred(el) => return None,
+        _ => {}
+    }
+    let f = flags_of(el);
+    let ranged = local(el) == "input" && numeric_type(input_type(el)) && (has(el, "min") || has(el, "max"));
+    Some((f.valid(), ranged.then_some(!(f.range_underflow || f.range_overflow))))
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `:placeholder-shown` over the control's value as the user or a script left it (the
+/// dirty value road), not the `value` attribute.
+pub(crate) fn placeholder_shown(el: usize) -> bool {
+    matches!(local(el).as_str(), "input" | "textarea") && has(el, "placeholder") && value_of(el).is_empty()
+}
