@@ -10354,6 +10354,7 @@ mod striabinlostrangepaintwit_tests {
         let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
         let _ = face.last_error.take();
         let rest = striabinlostrangepaintwit_bin_px(&mut face);
+        let _ = face.last_error.take(); // fold3 r7: `Face::frames` paints the preview too, and a lost reel's preview leaves `preview: schedule: source 0 has no stream to seek` on the row; taken as after `route`
         let w = face.bin().expect("a bin").canvas.0;
         assert_eq!(timeline_core::view::bin_point(0).1, 9.0);
         assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
@@ -10362,8 +10363,8 @@ mod striabinlostrangepaintwit_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(striabinlostrangepaintwit_bin_px(&mut face) == rest, "no range bar on a lost row");
         let errors = drive_on(&mut face, "binrelease:316:9", Some((1, 0)), &mut presses);
-        assert!(errors.is_empty(), "{errors:?}");
-        assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("SHOT: lost: ")), "{:?}", face.last_error);
+        assert_eq!(errors.len(), 1, "{errors:?}"); // fold3 r7: `drive_on` moves `last_error` into the errors it returns (`if let Some(e) = face.last_error.take() { errors.push(e); }`); the form of striabinlostrangewit
+        assert!(errors[0].starts_with("SHOT: lost: "), "{errors:?}");
         assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
         assert!(striabinlostrangepaintwit_bin_px(&mut face) == rest, "the bin at rest after the refusal");
         let _ = std::fs::remove_dir_all(&dir);
