@@ -243,9 +243,10 @@ mod tests {
     fn test_ledger_records_unimplemented_apis() {
         crate::ledger::reset();
         let html = r#"<html><head><style>
-            div { filter: blur(2px); grid-template-columns: 1fr 1fr; display: grid; }
+            div { filter: blur(2px); grid-template-columns: 1fr 1fr; display: grid; shape-outside: circle(); }
+            p { display: ruby; }
         </style></head><body>
-            <div id="t">x</div>
+            <div id="t">x</div><p>r</p>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
         engine.load_html("fixture://ledger", html, true);
@@ -253,11 +254,12 @@ mod tests {
         let snap = crate::ledger::snapshot();
         use crate::ledger::ApiCategory;
         // AETHERSTYLE3 (SR103, 8b695a6f) implemented `filter` (layout_core css.rs, the "filter" arm): a
-        // handled property is NOT a gap. Grid layout is still unimplemented: `grid-template-columns` falls to
-        // the unhandled-property arm and `display: grid` to apply_display's unhandled-value arm.
+        // handled property is NOT a gap; nor is grid since AETHERLAYOUTGRID (SR1264). `shape-outside` falls to
+        // the unhandled-property arm and `display: ruby` to apply_display's unhandled-value arm.
         assert!(!snap.contains(ApiCategory::Css, "property:filter"), "a handled CSS property must not be recorded");
-        assert!(snap.contains(ApiCategory::Css, "property:grid-template-columns"), "unhandled CSS property must be recorded");
-        assert!(snap.contains(ApiCategory::Css, "display:grid"), "unhandled display value must be recorded");
+        assert!(!snap.contains(ApiCategory::Css, "property:grid-template-columns") && !snap.contains(ApiCategory::Css, "display:grid"), "grid is handled (SR1264)");
+        assert!(snap.contains(ApiCategory::Css, "property:shape-outside"), "unhandled CSS property must be recorded");
+        assert!(snap.contains(ApiCategory::Css, "display:ruby"), "unhandled display value must be recorded");
         // AETHERAPIS (SR145): no self-reporting observer shim remains (MutationObserver SR82, PerformanceObserver
         // SR135, IntersectionObserver / ResizeObserver SR145 all deliver), so the CSS rows alone carry the
         // "an unhandled thing records itself" contract here.
@@ -8892,8 +8894,8 @@ b</div>
     // ---- AETHERCSSSUPPORTSVALUE (LEDGER SR1048): @supports checks the whole declaration, the value through layout_core's parse road (named tail block) ----
 
     /// AETHERCSSSUPPORTSVALUE (SR1048): a grid-or-fallback page: `@supports (display: grid)` makes `.x` red,
-    /// `@supports not (display: grid)` makes it green; Aether cannot lay grid out, so the fallback applies (before SR1048
-    /// the name-only check answered true and `.x` painted red). `@supports (display: flex)` makes `.y` red (armed: a
+    /// `@supports not (display: grid)` makes it green; Aether lays grid out since AETHERLAYOUTGRID (SR1264), so the grid
+    /// branch applies as in Chromium (SR1048 to SR1264 the fallback applied while grid was dropped). `@supports (display: flex)` makes `.y` red (armed: a
     /// supported condition still applies its block).
     #[test]
     fn supports_value_engine_grid_fallback() {
@@ -8911,9 +8913,9 @@ b</div>
         e.render_frame();
         assert_eq!(font_shorthand_cs(&mut e, "y", "color"), "rgb(255, 0, 0)", "armed: @supports (display: flex) applies");
         assert!(css_wide_color_ink(&mut e, "y", css_wide_red) > 3, "armed: #y paints red");
-        assert_eq!(font_shorthand_cs(&mut e, "x", "color"), "rgb(0, 128, 0)", "the not (display: grid) fallback wins");
-        assert!(css_wide_color_ink(&mut e, "x", css_wide_green) > 3, "#x paints green");
-        assert_eq!(css_wide_color_ink(&mut e, "x", css_wide_red), 0, "#x paints no red");
+        assert_eq!(font_shorthand_cs(&mut e, "x", "color"), "rgb(255, 0, 0)", "the (display: grid) branch wins (SR1264)");
+        assert!(css_wide_color_ink(&mut e, "x", css_wide_red) > 3, "#x paints red");
+        assert_eq!(css_wide_color_ink(&mut e, "x", css_wide_green), 0, "#x paints no green");
     }
 
     // ---- AETHERLINEHEIGHTCALCNEGATIVECLAMP (LEDGER SR1054): a negative calc() line-height is a zero line box (named tail block) ----
@@ -16579,13 +16581,13 @@ hello!</pre>
     }
 
     /// AETHERCSSOMCSSSUPPORTS (SR1170): `CSS.supports(property, value)` answers what `@supports (property: value)` answers.
-    /// `display: grid` is false and does not throw (armed: before SR1170 a TypeError): the one oracle drops it (SR1048
-    /// `supports_value_dropped_false`; Chromium true, Aether lays out no grid).
+    /// `display: grid` answers true (Chromium true; AETHERLAYOUTGRID SR1264 lays it out) and does not throw (armed: before SR1170
+    /// a TypeError).
     #[test]
     fn css_supports_two_arg() {
         let mut e = css_supports_engine();
         for (p, v, want) in [
-            ("display", "grid", "false"),
+            ("display", "grid", "true"),
             ("display", "flex", "true"),
             ("display", "bogus", "false"),
             ("text-align-last", "justify", "true"),
@@ -22410,57 +22412,58 @@ hello!</pre>
         assert_eq!((c.0.round(), c.1.round()), (0.0, 30.0), "browser: c wraps to (0, 30)");
     }
 
-    /// SR1255 (3a) KNOWN DEFECT: `repeat(3, 1fr); gap: 10px` in 320px. Browser: three 100-wide columns at x 0 / 110 / 220.
-    /// Today: each item at x 0, 320 wide (stacked). Cause: `display: grid` is
-    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
-    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    /// SR1255 (3a): `repeat(3, 1fr); gap: 10px` in 320px. Browser: three 100-wide columns at x 0 / 110 / 220.
+    /// Was: `display: grid` was
+    /// dropped by `apply_display`'s `other =>` arm, so the box stayed a block and its items stacked full width; AETHERLAYOUTGRID
+    /// (SR1264) lays it out through taffy's grid.
     #[test]
-    fn audit_css_grid_repeat_fr_gap_known_defect() {
+    fn audit_css_grid_repeat_fr_gap() {
         let mut e = audit_css_engine(
             "#g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 320px } #g div { height: 20px }",
             r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#,
         );
         let r: Vec<(f64, f64)> = ["a", "b", "c"].iter().map(|i| { let r = imgalt_rect(&mut e, i); (r.0.round(), r.2.round()) }).collect();
-        assert_eq!(r, vec![(0.0, 320.0), (0.0, 320.0), (0.0, 320.0)], "today: stacked full width (browser: (0,100) (110,100) (220,100))");
+        assert_eq!(r, vec![(0.0, 100.0), (110.0, 100.0), (220.0, 100.0)], "browser: (0,100) (110,100) (220,100)");
     }
 
-    /// SR1255 (3b) KNOWN DEFECT: a `grid-column: span 2` item. Browser: 210 wide. Today: 320 (the whole box). Cause: `display: grid` is
-    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
-    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    /// SR1255 (3b): a `grid-column: span 2` item. Browser: 210 wide. Was: `display: grid` was
+    /// dropped by `apply_display`'s `other =>` arm, so the box stayed a block and its items stacked full width; AETHERLAYOUTGRID
+    /// (SR1264) lays it out through taffy's grid.
     #[test]
-    fn audit_css_grid_span_two_known_defect() {
+    fn audit_css_grid_span_two() {
         let mut e = audit_css_engine(
             "#g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 320px } #g div { height: 20px } #a { grid-column: span 2 }",
             r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#,
         );
-        assert_eq!(imgalt_rect(&mut e, "a").2.round(), 320.0, "today: full width (browser: 210)");
+        assert_eq!(imgalt_rect(&mut e, "a").2.round(), 210.0, "browser: 210");
     }
 
-    /// SR1255 (3c) KNOWN DEFECT: `grid-template-areas: "h h" "s m"`. Browser: `#m` at (100, 20), 200 wide. Today: (0, 0), 300
-    /// wide (the first child of a block). Cause: `display: grid` is
-    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
-    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    /// SR1255 (3c): `grid-template-areas: "h h" "s m"`. Browser: `#m` at (100, 20), 200 wide. Was: `display: grid` was
+    /// dropped by `apply_display`'s `other =>` arm, so the box stayed a block and its items stacked full width; AETHERLAYOUTGRID
+    /// (SR1264) lays it out through taffy's grid.
     #[test]
-    fn audit_css_grid_template_areas_known_defect() {
+    fn audit_css_grid_template_areas() {
         let mut e = audit_css_engine(
             r#"#a { display: grid; width: 300px; grid-template-columns: 100px 1fr; grid-template-rows: 20px 20px; grid-template-areas: "h h" "s m" } #h { grid-area: h } #s { grid-area: s } #m { grid-area: m }"#,
             r#"<div id="a"><div id="m"></div><div id="s"></div><div id="h"></div></div>"#,
         );
         let m = imgalt_rect(&mut e, "m");
-        assert_eq!((m.0.round(), m.1.round(), m.2.round()), (0.0, 0.0, 300.0), "today: (0, 0, 300) (browser: (100, 20, 200))");
+        assert_eq!((m.0.round(), m.1.round(), m.2.round()), (100.0, 20.0, 200.0), "browser: (100, 20, 200)");
     }
 
-    /// SR1255 (4) KNOWN DEFECT: `repeat(auto-fill, minmax(100px, 1fr))` in 350px. Browser: columns 116.67 wide, item 4 on row 2
-    /// at x 0. Today: item 1 is 350 wide. Cause: `display: grid` is
-    /// dropped: `apply_display`'s `other =>` arm only ledgers it (unaos/libs/web/layout_core/src/css.rs:3093; the SR1048 pin
-    /// `supports_value_dropped_false` names it), so the box stays a block and its items stack full width. Owed AETHER-LAYOUT-GRID.
+    /// SR1255 (4): `repeat(auto-fill, minmax(100px, 1fr))` in 350px. Browser: columns 116.67 wide, item 4 on row 2
+    /// at x 0. Was: `display: grid` was
+    /// dropped by `apply_display`'s `other =>` arm, so the box stayed a block and its items stacked full width; AETHERLAYOUTGRID
+    /// (SR1264) lays it out through taffy's grid.
     #[test]
-    fn audit_css_grid_auto_fill_minmax_known_defect() {
+    fn audit_css_grid_auto_fill_minmax() {
         let mut e = audit_css_engine(
             "#g { display: grid; width: 350px; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)) } #g div { height: 20px }",
             r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#,
         );
-        assert_eq!(imgalt_rect(&mut e, "a").2.round(), 350.0, "today: full width (browser: 116.67)");
+        assert_eq!(imgalt_rect(&mut e, "a").2.round(), 117.0, "browser: 116.67");
+        let d = imgalt_rect(&mut e, "d");
+        assert_eq!((d.0.round(), d.1.round()), (0.0, 20.0), "browser: item 4 wraps to row 2 at x 0");
     }
 
     /// SR1255 (5a): `var(--x, fallback)` with `--x` unset takes the fallback.
@@ -22794,12 +22797,12 @@ hello!</pre>
         audit_css_cs(&mut e, "t", "color")
     }
 
-    /// SR1255 (17a) KNOWN DEFECT: `@supports (display: grid)`. Browser: holds. Today: does not. Cause: `@supports` answers from `declaration_supported`
-    /// (handlers/aether/src/css/mod.rs:1477 `property_supported` + the SR1048 value check), which reports `display: grid` false
-    /// because the engine drops it (unaos/libs/web/layout_core/src/css.rs:3093). Honest today; it flips with AETHER-LAYOUT-GRID.
+    /// SR1255 (17a): `@supports (display: grid)`. Browser: holds. Was: `@supports` answers from `declaration_supported`
+    /// (handlers/aether/src/css/mod.rs `property_supported` + the SR1048 value check), which reported `display: grid` false
+    /// while the engine dropped it; AETHERLAYOUTGRID (SR1264) parses it, so the condition holds.
     #[test]
-    fn audit_css_supports_decl_known_defect() {
-        assert_eq!(audit_css_supports("(display: grid)"), "rgb(255, 0, 0)", "today: false (browser: true)");
+    fn audit_css_supports_decl() {
+        assert_eq!(audit_css_supports("(display: grid)"), "rgb(0, 128, 0)", "browser: true");
     }
 
     /// SR1255 (17b): `@supports selector(:has(a))` holds.
@@ -22808,12 +22811,12 @@ hello!</pre>
         assert_eq!(audit_css_supports("selector(:has(a))"), "rgb(0, 128, 0)");
     }
 
-    /// SR1255 (17c) KNOWN DEFECT: `@supports not (display: grid)`. Browser: does not hold. Today: holds. Cause: `@supports` answers from `declaration_supported`
-    /// (handlers/aether/src/css/mod.rs:1477 `property_supported` + the SR1048 value check), which reports `display: grid` false
-    /// because the engine drops it (unaos/libs/web/layout_core/src/css.rs:3093). Honest today; it flips with AETHER-LAYOUT-GRID.
+    /// SR1255 (17c): `@supports not (display: grid)`. Browser: does not hold. Was: `@supports` answers from `declaration_supported`
+    /// (handlers/aether/src/css/mod.rs `property_supported` + the SR1048 value check), which reported `display: grid` false
+    /// while the engine dropped it; AETHERLAYOUTGRID (SR1264) parses it, so the condition holds.
     #[test]
-    fn audit_css_supports_not_known_defect() {
-        assert_eq!(audit_css_supports("not (display: grid)"), "rgb(0, 128, 0)", "today: true (browser: false)");
+    fn audit_css_supports_not() {
+        assert_eq!(audit_css_supports("not (display: grid)"), "rgb(255, 0, 0)", "browser: false");
     }
 
     /// SR1255 (18a): `@layer base, theme;` orders the layers by the statement: theme wins though base comes later.
@@ -23532,6 +23535,145 @@ hello!</pre>
         );
         let b = imgalt_rect(&mut e, "b");
         assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
+    }
+
+    // ---- AETHERLAYOUTGRID (LEDGER SR1264): CSS Grid through taffy's grid algorithm (named tail block) ----
+
+    /// AETHERLAYOUTGRID (SR1264): the (x, y, w, h) of each id, rounded, on an `audit_css_engine` page.
+    fn layout_grid_rects(css: &str, body: &str, ids: &[&str]) -> Vec<(f64, f64, f64, f64)> {
+        let mut e = audit_css_engine(css, body);
+        ids.iter().map(|i| { let r = imgalt_rect(&mut e, i); (r.0.round(), r.1.round(), r.2.round(), r.3.round()) }).collect()
+    }
+
+    const LAYOUT_GRID_ABCD: &str = r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#;
+
+    /// AETHERLAYOUTGRID (SR1264): `repeat(4, 1fr)` with a 20px gap in 380px: four 80-wide tracks at x 0 / 100 / 200 / 300.
+    #[test]
+    fn layout_grid_repeat_fr_gap_exact_x() {
+        let r = layout_grid_rects("#g { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; width: 380px } #g div { height: 20px }", LAYOUT_GRID_ABCD, &["a", "b", "c", "d"]);
+        assert_eq!(r.iter().map(|r| (r.0, r.2)).collect::<Vec<_>>(), vec![(0.0, 80.0), (100.0, 80.0), (200.0, 80.0), (300.0, 80.0)]);
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): `200px 1fr` in the 400px body: 200 + 200; the third item starts row 2.
+    #[test]
+    fn layout_grid_fixed_then_fr() {
+        let r = layout_grid_rects("#g { display: grid; grid-template-columns: 200px 1fr } #g div { height: 20px }", LAYOUT_GRID_ABCD, &["a", "b", "c"]);
+        assert_eq!(r, vec![(0.0, 0.0, 200.0, 20.0), (200.0, 0.0, 200.0, 20.0), (0.0, 20.0, 200.0, 20.0)]);
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): line placement on three 100px tracks: `2 / 4`, `1 / -1`, `-2` (the last track), `span 2`.
+    #[test]
+    fn layout_grid_line_placement_and_negative_lines() {
+        let r = layout_grid_rects(
+            "#g { display: grid; grid-template-columns: repeat(3, 100px) } #g div { height: 20px } #a { grid-column: 2 / 4; grid-row: 1 } #b { grid-column: 1 / -1; grid-row: 2 } #c { grid-column-start: -2; grid-row: 3 } #d { grid-column: span 2; grid-row: 4 }",
+            LAYOUT_GRID_ABCD, &["a", "b", "c", "d"],
+        );
+        assert_eq!(r.iter().map(|r| (r.0, r.1, r.2)).collect::<Vec<_>>(), vec![(100.0, 0.0, 200.0), (0.0, 20.0, 300.0), (200.0, 40.0, 100.0), (0.0, 60.0, 200.0)]);
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): a header / sidebar / main page by `grid-template-areas`, items in reverse source order.
+    #[test]
+    fn layout_grid_template_areas_page() {
+        let r = layout_grid_rects(
+            r#"#g { display: grid; grid-template-columns: 100px 1fr; grid-template-rows: 30px 50px; grid-template-areas: "head head" "side main" } #m { grid-area: main } #s { grid-area: side } #h { grid-area: head }"#,
+            r#"<div id="g"><div id="m"></div><div id="s"></div><div id="h"></div></div>"#, &["h", "s", "m"],
+        );
+        assert_eq!(r, vec![(0.0, 0.0, 400.0, 30.0), (0.0, 30.0, 100.0, 50.0), (100.0, 30.0, 300.0, 50.0)]);
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): `repeat(auto-fill, minmax(100px, 1fr))`: 3 columns in 350px (item 4 on row 2), 4 in 450px.
+    #[test]
+    fn layout_grid_auto_fill_count_follows_width() {
+        let css = |w: u32| format!("#g {{ display: grid; width: {w}px; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)) }} #g div {{ height: 20px }}");
+        let narrow = layout_grid_rects(&css(350), LAYOUT_GRID_ABCD, &["a", "d"]);
+        assert_eq!((narrow[0].2, narrow[1].0, narrow[1].1), (117.0, 0.0, 20.0), "350px: 116.67-wide tracks, d wraps");
+        let wide = layout_grid_rects(&css(450), LAYOUT_GRID_ABCD, &["a", "d"]);
+        assert_eq!((wide[0].2, wide[1].0, wide[1].1), (113.0, 338.0, 0.0), "450px: four 112.5-wide tracks, d on row 1");
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): `auto-fit` collapses the empty repeated tracks (two items share 400px); `auto-fill` keeps them.
+    #[test]
+    fn layout_grid_auto_fit_collapses_empty_tracks() {
+        let body = r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#;
+        let fit = layout_grid_rects("#g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)) } #g div { height: 20px }", body, &["a", "b"]);
+        assert_eq!((fit[0].2, fit[1].0), (200.0, 200.0));
+        let fill = layout_grid_rects("#g { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)) } #g div { height: 20px }", body, &["a", "b"]);
+        assert_eq!((fill[0].2, fill[1].0), (100.0, 100.0));
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): implicit rows take `grid-auto-rows`; `grid-auto-flow: column` fills the rows first.
+    #[test]
+    fn layout_grid_auto_rows_and_column_flow() {
+        let rows = layout_grid_rects("#g { display: grid; grid-template-columns: 100px 100px; grid-auto-rows: 30px }", LAYOUT_GRID_ABCD, &["c"]);
+        assert_eq!(rows[0], (0.0, 30.0, 100.0, 30.0));
+        let col = layout_grid_rects("#g { display: grid; grid-template-rows: 20px 20px; grid-auto-flow: column; grid-auto-columns: 50px }", LAYOUT_GRID_ABCD, &["b", "c"]);
+        assert_eq!(col, vec![(0.0, 20.0, 50.0, 20.0), (50.0, 0.0, 50.0, 20.0)]);
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): `place-items: center` centres a 50x20 item in its 200x100 cell.
+    #[test]
+    fn layout_grid_place_items_center() {
+        let r = layout_grid_rects("#g { display: grid; grid-template-columns: 200px; grid-template-rows: 100px; place-items: center } #a { width: 50px; height: 20px }", LAYOUT_GRID_ABCD, &["a"]);
+        assert_eq!(r[0], (75.0, 40.0, 50.0, 20.0));
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): a `min-width: 0` item holding a long unbreakable word keeps its 1fr track (100 of 200).
+    #[test]
+    fn layout_grid_min_width_zero_long_text() {
+        let r = layout_grid_rects(
+            "#g { display: grid; grid-template-columns: 1fr 1fr; width: 200px } #a { min-width: 0; overflow: hidden }",
+            r#"<div id="g"><div id="a">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</div><div id="b">b</div></div>"#, &["a", "b"],
+        );
+        assert_eq!((r[0].2, r[1].0), (100.0, 100.0));
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): a grid inside a grid's second track lays its own two tracks inside it.
+    #[test]
+    fn layout_grid_nested() {
+        let r = layout_grid_rects(
+            "#g { display: grid; grid-template-columns: 100px 200px } #n { display: grid; grid-template-columns: 1fr 1fr } #n div { height: 20px }",
+            r#"<div id="g"><div id="a"></div><div id="n"><div id="x"></div><div id="y"></div></div></div>"#, &["x", "y"],
+        );
+        assert_eq!(r.iter().map(|r| (r.0, r.2)).collect::<Vec<_>>(), vec![(100.0, 100.0), (200.0, 100.0)]);
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): a grid as a `flex: 1` flex item (300 of 400 after a 100px sibling), and a flex row as a grid item.
+    #[test]
+    fn layout_grid_in_flex_and_flex_in_grid() {
+        let r = layout_grid_rects(
+            "#f { display: flex } #w { width: 100px; flex: none } #n { flex: 1; display: grid; grid-template-columns: 1fr 1fr } #n div { height: 20px }",
+            r#"<div id="f"><div id="w"></div><div id="n"><div id="x"></div><div id="y"></div></div></div>"#, &["x", "y"],
+        );
+        assert_eq!(r.iter().map(|r| (r.0, r.2)).collect::<Vec<_>>(), vec![(100.0, 150.0), (250.0, 150.0)]);
+        let r = layout_grid_rects(
+            "#g { display: grid; grid-template-columns: 100px 1fr } #r { display: flex } #r span { display: block; width: 50px; height: 10px }",
+            r#"<div id="g"><div id="a"></div><div id="r"><span id="p"></span><span id="q"></span></div></div>"#, &["p", "q"],
+        );
+        assert_eq!(r.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), vec![(100.0, 0.0), (150.0, 0.0)]);
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): getComputedStyle `display` reads `grid` / `inline-grid`; @supports answers grid track values.
+    #[test]
+    fn layout_grid_computed_display_and_supports_values() {
+        let mut e = audit_css_engine("#g { display: grid } #i { display: inline-grid }", r#"<div id="g"></div><span id="i"></span>"#);
+        assert_eq!((audit_css_cs(&mut e, "g", "display"), audit_css_cs(&mut e, "i", "display")), ("grid".to_string(), "inline-grid".to_string()));
+        assert_eq!(audit_css_supports("(grid-template-columns: repeat(auto-fill, minmax(10px, 1fr)))"), "rgb(0, 128, 0)");
+        assert_eq!(audit_css_supports("(grid-area: 1 / 2 / span 2 / -1)"), "rgb(0, 128, 0)");
+        assert_eq!(audit_css_supports("(grid-template-columns: bogus)"), "rgb(255, 0, 0)", "armed: a refused track list is false");
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): the `grid-template: <rows> / <columns>` shorthand: item 4 in row 2, column 2.
+    #[test]
+    fn layout_grid_template_shorthand() {
+        let r = layout_grid_rects("#g { display: grid; grid-template: 20px 30px / 100px 1fr }", LAYOUT_GRID_ABCD, &["d"]);
+        assert_eq!(r[0], (100.0, 20.0, 300.0, 30.0));
+    }
+
+    /// AETHERLAYOUTGRID (SR1264): grid properties on a box that is not a grid move nothing: its children stack full width.
+    #[test]
+    fn layout_grid_properties_without_grid_unmoved() {
+        let r = layout_grid_rects("#g { grid-template-columns: 100px 100px; grid-auto-flow: column } #g div { height: 20px; grid-column: 2 }", LAYOUT_GRID_ABCD, &["a", "b"]);
+        assert_eq!(r, vec![(0.0, 0.0, 400.0, 20.0), (0.0, 20.0, 400.0, 20.0)]);
     }
 }
 

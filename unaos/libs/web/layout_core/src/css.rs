@@ -102,7 +102,7 @@ pub struct SpecifiedStyle<H: Host> {
     /// between, and the base value of an implicit keyframe.
     pub transition: crate::anim::TransitionLists,
     pub animation: crate::anim::AnimationLists,
-    pub animatable: Vec<(String, String)>, pub inherit_box: u32, // fold seam SR1007: AETHERCSSWIDENONINHERITEDINHERIT's explicit-inherit bits (tail block)
+    pub animatable: Vec<(String, String)>, pub inherit_box: u32, pub grid: Option<alloc::boxed::Box<GridSpec>>, // AETHERLAYOUTGRID (SR1264): the grid properties (tail block). fold seam SR1007: AETHERCSSWIDENONINHERITEDINHERIT's explicit-inherit bits (tail block)
 }
 
 /// The generated-content properties of one element or pseudo-element, as specified: `content`
@@ -295,7 +295,7 @@ pub fn parse_quotes(value: &str) -> Option<Quotes> {
 impl<H: Host> SpecifiedStyle<H> {
     /// Folds the specified layout declarations into a taffy style.
     pub fn fold_into(&self, node_style: &mut Style) {
-        if let Some(d) = self.display { node_style.display = d; }
+        if let Some(d) = self.display { node_style.display = d; } self.fold_grid(node_style);
         if let Some(fd) = self.flex_direction { node_style.flex_direction = fd; }
         if self.flex_container == Some(true) {
             // CSS initial values for a flex container, replacing the
@@ -502,6 +502,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 style.generated.quotes = Some(q);
             }
         }
+        "grid-template-columns" | "grid-template-rows" | "grid-auto-columns" | "grid-auto-rows" | "grid-auto-flow" | "grid-template-areas" | "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end" | "grid-row" | "grid-column" | "grid-area" | "grid-template" | "grid" => apply_grid::<H>(prop, value, style, cx), // AETHERLAYOUTGRID (SR1264)
         "flex-direction" => match value {
             "row" => style.flex_direction = Some(FlexDirection::Row),
             "column" => style.flex_direction = Some(FlexDirection::Column),
@@ -2607,7 +2608,7 @@ pub fn merge_specified<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyl
           inset_top, inset_left, inset_right, inset_bottom, justify, align_items, align_content, align_self, justify_items, justify_self,
           max_width, max_height, min_width, min_height, box_sizing,
           flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio); // SR1181: row_gap_normal
-    merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src);
+    merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src); merge_grid(dst, src);
     dst.transition.merge(&src.transition);
     dst.animation.merge(&src.animation);
     for (p, v) in &src.animatable {
@@ -3089,6 +3090,7 @@ fn apply_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
             style.flex_container = Some(false);
             style.flex_direction = Some(FlexDirection::Row);
         }
+        "grid" | "inline-grid" => apply_display_grid(style), // AETHERLAYOUTGRID (SR1264)
         "inherit" | "initial" | "unset" | "revert" => {}
         other => H::record_css(&format!("display:{}", other)),
     }
@@ -4005,7 +4007,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "writing-mode", "text-combine-upright", "text-orientation",
     "column-count", "column-width", "column-fill", "column-rule-width", "column-rule-style", "column-rule-color", "column-span", "box-decoration-break",
     "filter", "backdrop-filter", "break-before", "break-after", "break-inside",
-    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
+    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", "grid-template-columns", "grid-template-rows", "grid-auto-columns", "grid-auto-rows", "grid-auto-flow", "grid-template-areas", "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end", // SR1068 SR1088; SR1264 the grid longhands
     "background-color", "background-image", "background-size", "background-position", "background-repeat", "box-shadow",
     "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
     "word-spacing", "letter-spacing", "text-shadow", "visibility", "opacity",
@@ -4029,7 +4031,7 @@ pub const ALL_SKIPPED: &[&str] = &[
     // css-cascade-4 §3.1: `all` leaves `direction` and `unicode-bidi` (its arm is SR1008's; the SR1021 fold added the name); `all` is this arm.
     "direction", "unicode-bidi", "all",
     // SHORTHANDS: reset through their longhands, which are listed (the `border-width` shorthand under initial / unset would write 3px into every side of `paint.border` and re-create the sides `border-*-style: none` cleared).
-    "list-style", "text-wrap", "flex-flow", "gap", "flex", "overflow", "scroll-padding", "scroll-margin", "padding", "margin", "inset", "container", "columns", "column-rule", "background", "font-synthesis", "font-variant", "font", "border", "border-top", "border-right", "border-bottom", "border-left", "border-style", "border-color", "border-width", "border-radius", "text-decoration", "mask", "outline",
+    "list-style", "text-wrap", "flex-flow", "gap", "flex", "overflow", "scroll-padding", "scroll-margin", "padding", "margin", "inset", "container", "columns", "column-rule", "background", "font-synthesis", "font-variant", "font", "border", "border-top", "border-right", "border-bottom", "border-left", "border-style", "border-color", "border-width", "border-radius", "text-decoration", "mask", "outline", "grid-row", "grid-column", "grid-area", "grid-template", "grid",
     // LOGICAL names: `apply_logical` / the scroll-margin arms re-apply them as the physical longhands listed.
     "overflow-inline", "overflow-block", "scroll-margin-block", "scroll-margin-inline", "scroll-margin-block-start", "scroll-margin-block-end", "scroll-margin-inline-start", "scroll-margin-inline-end",
     // ALIAS spellings of a listed name (the same field, the same value grammar).
@@ -5398,4 +5400,263 @@ fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str,
 /// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
 fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
     if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
+}
+
+// ---- AETHERLAYOUTGRID (LEDGER SR1264): CSS Grid parsed into taffy's own grid styles (named tail block) ----
+
+use taffy::style::{GridAutoFlow, GridPlacement, GridTemplateArea, GridTemplateAreas, GridTemplateComponent, GridTemplateRepetition, MaxTrackSizingFunction, MinTrackSizingFunction, RepetitionCount, TrackSizingFunction};
+
+/// AETHERLAYOUTGRID (SR1264): the grid properties an element's rules specified (css-grid-2 §7, §8), each `Some` once written;
+/// [`SpecifiedStyle::fold_grid`] folds them into the box's taffy style, [`merge_grid`] overlays them rule by rule. `areas`
+/// `Some(None)` is `none`; `lines` is [row-start, row-end, column-start, column-end].
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct GridSpec {
+    pub template_columns: Option<Vec<GridTemplateComponent<String>>>,
+    pub template_rows: Option<Vec<GridTemplateComponent<String>>>,
+    pub auto_columns: Option<Vec<TrackSizingFunction>>,
+    pub auto_rows: Option<Vec<TrackSizingFunction>>,
+    pub auto_flow: Option<GridAutoFlow>,
+    pub areas: Option<Option<GridTemplateAreas<String>>>,
+    pub lines: [Option<GridPlacement<String>>; 4],
+}
+
+/// AETHERLAYOUTGRID (SR1264): `display: grid | inline-grid` (css-grid-2 §5.1) is taffy's grid container on the flex road's item
+/// fact (`flex_container`): its children are blockified items, never an inline formatting context or a margin-collapse run.
+fn apply_display_grid<H: Host>(style: &mut SpecifiedStyle<H>) {
+    (style.display, style.flex_container, style.paint.flex_container) = (Some(Display::Grid), Some(true), Some(true));
+}
+
+/// AETHERLAYOUTGRID (SR1264): one grid declaration. `initial` / `unset` (non-inherited) write the initial value; `inherit` and
+/// `revert` leave the cascade as it is (owed AETHER-LAYOUT-GRID-INHERIT); a value the grammar refuses is dropped and recorded.
+fn apply_grid<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>, cx: &ParseCx) {
+    let kw = value.trim().to_ascii_lowercase();
+    let v = match kw.as_str() {
+        "inherit" | "revert" | "revert-layer" => return,
+        "initial" | "unset" => match prop { "grid-auto-flow" => "row", "grid-auto-columns" | "grid-auto-rows" => "auto", p if p.starts_with("grid-template") || p == "grid" => "none", _ => "auto" },
+        _ => value,
+    };
+    let mut g = style.grid.as_deref().cloned().unwrap_or_default();
+    if grid_set(prop, v, &mut g, cx) { style.grid = Some(alloc::boxed::Box::new(g)) } else { H::record_css(&format!("grid-value:{}:{}", prop, clip(value))) }
+}
+
+/// AETHERLAYOUTGRID (SR1264): parse `v` for `prop` into `g`; false (nothing written) when the grammar refuses it. The shorthands:
+/// grid-row / grid-column (`a / b`), grid-area (1-4 lines), grid-template and grid (`none` or `<rows> / <columns>`; the area-string
+/// and `auto-flow` forms are owed AETHER-LAYOUT-GRID-SHORTHAND-AREAS).
+fn grid_set(prop: &str, v: &str, g: &mut GridSpec, cx: &ParseCx) -> bool {
+    const LONG: [&str; 4] = ["grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end"];
+    match prop {
+        "grid-template-columns" => grid_tracks(v, cx).map(|t| g.template_columns = Some(t)).is_some(),
+        "grid-template-rows" => grid_tracks(v, cx).map(|t| g.template_rows = Some(t)).is_some(),
+        "grid-auto-columns" | "grid-auto-rows" => {
+            let Some(t) = split_top_level(v).iter().map(|s| grid_track(s, cx)).collect::<Option<Vec<_>>>().filter(|t| !t.is_empty()) else { return false };
+            *(if prop == "grid-auto-rows" { &mut g.auto_rows } else { &mut g.auto_columns }) = Some(t);
+            true
+        }
+        "grid-auto-flow" => grid_flow(v).map(|f| g.auto_flow = Some(f)).is_some(),
+        "grid-template-areas" => grid_areas(v).map(|a| g.areas = Some(a)).is_some(),
+        _ if LONG.contains(&prop) => grid_line(v).map(|l| g.lines[LONG.iter().position(|p| *p == prop).unwrap_or(0)] = Some(l)).is_some(),
+        "grid-row" | "grid-column" => {
+            let ((a, b), base) = (split_top_level_slash(v), if prop == "grid-row" { 0 } else { 2 });
+            let s = grid_line(a);
+            let e = match b { Some(b) => grid_line(b), None => s.clone().map(grid_ident_or_auto) };
+            let (Some(s), Some(e)) = (s, e) else { return false };
+            (g.lines[base], g.lines[base + 1]) = (Some(s), Some(e));
+            true
+        }
+        "grid-area" => {
+            let Some(p) = v.split('/').map(grid_line).collect::<Option<Vec<_>>>().filter(|p| p.len() <= 4) else { return false };
+            let at = |i: usize, from: &GridPlacement<String>| p.get(i).cloned().unwrap_or_else(|| grid_ident_or_auto(from.clone()));
+            let (rs, cs) = (p[0].clone(), at(1, &p[0]));
+            g.lines = [Some(rs.clone()), Some(at(2, &rs)), Some(cs.clone()), Some(at(3, &cs))];
+            true
+        }
+        "grid-template" | "grid" => {
+            let (rows, cols) = if v.trim().eq_ignore_ascii_case("none") { (Vec::new(), Vec::new()) } else {
+                let (r, c) = split_top_level_slash(v);
+                let Some(c) = c.filter(|c| !r.contains(['"', '\'']) && !(r.to_ascii_lowercase() + *c).contains("auto-flow")) else { return false };
+                let (Some(r), Some(c)) = (grid_tracks(r, cx), grid_tracks(c, cx)) else { return false };
+                (r, c)
+            };
+            (g.template_rows, g.template_columns, g.areas) = (Some(rows), Some(cols), Some(None));
+            if prop == "grid" {
+                let auto = TrackSizingFunction { min: MinTrackSizingFunction::auto(), max: MaxTrackSizingFunction::auto() };
+                (g.auto_rows, g.auto_columns, g.auto_flow) = (Some(vec![auto]), Some(vec![auto]), Some(GridAutoFlow::Row));
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a single-value `grid-row` / `grid-column` / `grid-area` copies a `<custom-ident>` start to the
+/// omitted end, anything else leaves it `auto` (css-grid-2 §8.4).
+fn grid_ident_or_auto(p: GridPlacement<String>) -> GridPlacement<String> {
+    if let GridPlacement::NamedLine(n, 0) = p { GridPlacement::NamedLine(n, 0) } else { GridPlacement::Auto }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a `<grid-line>` (css-grid-2 §8.3): `auto`, a non-zero integer (negative counts from the end), `span N`,
+/// a `<custom-ident>` (an area's implied `-start` / `-end` line), `N <custom-ident>`, `span <custom-ident>`.
+fn grid_line(s: &str) -> Option<GridPlacement<String>> {
+    let w: Vec<&str> = s.split_whitespace().collect();
+    let int = |t: &str| t.parse::<i16>().ok().filter(|n| *n != 0);
+    let ident = |t: &str| (!t.eq_ignore_ascii_case("span") && !t.eq_ignore_ascii_case("auto") && t.parse::<f32>().is_err()
+        && t.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '-')).then(|| String::from(t));
+    match w.as_slice() {
+        [a] if a.eq_ignore_ascii_case("auto") => Some(GridPlacement::Auto),
+        [a] => int(*a).map(line::<GridPlacement<String>>).or_else(|| ident(*a).map(|n| GridPlacement::NamedLine(n, 0))),
+        [k, n] | [n, k] if k.eq_ignore_ascii_case("span") => match n.parse::<u16>().ok().filter(|n| *n > 0) {
+            Some(n) => Some(GridPlacement::Span(n)),
+            None => ident(*n).map(|n| GridPlacement::NamedSpan(n, 1)),
+        },
+        [a, b] => match (int(*a), int(*b)) {
+            (Some(i), None) => ident(*b).map(|n| GridPlacement::NamedLine(n, i)),
+            (None, Some(i)) => ident(*a).map(|n| GridPlacement::NamedLine(n, i)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): `grid-auto-flow: [row | column] || dense`.
+fn grid_flow(v: &str) -> Option<GridAutoFlow> {
+    let mut w: Vec<String> = v.split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
+    w.sort();
+    match w.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["row"] => Some(GridAutoFlow::Row),
+        ["column"] => Some(GridAutoFlow::Column),
+        ["dense"] | ["dense", "row"] => Some(GridAutoFlow::RowDense),
+        ["column", "dense"] => Some(GridAutoFlow::ColumnDense),
+        _ => None,
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a track list (css-grid-2 §7.2): `none`, or track sizes and `repeat(N | auto-fill | auto-fit, ...)`
+/// (one auto repeater at most); `[line names]` are parsed and skipped (owed AETHER-LAYOUT-GRID-LINE-NAMES).
+fn grid_tracks(v: &str, cx: &ParseCx) -> Option<Vec<GridTemplateComponent<String>>> {
+    if v.trim().eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for t in grid_tokens(v) {
+        let l = t.to_ascii_lowercase();
+        let Some(inner) = l.strip_prefix("repeat(").and_then(|r| r.strip_suffix(')')) else {
+            out.push(GridTemplateComponent::Single(grid_track(&l, cx)?));
+            continue;
+        };
+        let (n, list) = inner.split_once(',')?;
+        let count = match n.trim() { "auto-fill" => RepetitionCount::AutoFill, "auto-fit" => RepetitionCount::AutoFit, k => RepetitionCount::Count(k.parse::<u16>().ok().filter(|k| *k > 0)?) };
+        let tracks = grid_tokens(list).iter().map(|s| grid_track(s, cx)).collect::<Option<Vec<_>>>().filter(|t| !t.is_empty())?;
+        out.push(GridTemplateComponent::Repeat(GridTemplateRepetition { count, tracks, line_names: Vec::new() }));
+    }
+    (!out.is_empty() && out.iter().filter(|c| c.is_auto_repetition()).count() <= 1).then_some(out)
+}
+
+/// AETHERLAYOUTGRID (SR1264): [`split_top_level`] with the `[line names]` groups left out.
+fn grid_tokens(v: &str) -> Vec<&str> {
+    let (mut out, mut in_names) = (Vec::new(), false);
+    for t in split_top_level(v) {
+        if in_names || t.starts_with('[') { in_names = !t.ends_with(']') } else { out.push(t) }
+    }
+    out
+}
+
+/// AETHERLAYOUTGRID (SR1264): one `<track-size>`: a length / %, `<n>fr`, `auto`, `min-content`, `max-content`, `minmax(min, max)`,
+/// `fit-content(<length-percentage>)`.
+fn grid_track(s: &str, cx: &ParseCx) -> Option<TrackSizingFunction> {
+    let l = s.trim().to_ascii_lowercase();
+    if let Some((a, b)) = l.strip_prefix("minmax(").and_then(|r| r.strip_suffix(')')).and_then(|r| r.split_once(',')) {
+        return Some(TrackSizingFunction { min: grid_min(a.trim(), cx)?, max: grid_max(b.trim(), cx)? });
+    }
+    if let Some(x) = l.strip_prefix("fit-content(").and_then(|r| r.strip_suffix(')')).map(str::trim) {
+        let max = match x.strip_suffix('%') {
+            Some(p) => MaxTrackSizingFunction::fit_content_percent(p.trim().parse::<f32>().ok()? / 100.0),
+            None => MaxTrackSizingFunction::fit_content_px(parse_px(x, cx)?),
+        };
+        return Some(TrackSizingFunction { min: MinTrackSizingFunction::auto(), max });
+    }
+    let max = grid_max(&l, cx)?;
+    Some(TrackSizingFunction { min: if max.is_fr() { MinTrackSizingFunction::auto() } else { grid_min(&l, cx)? }, max })
+}
+
+/// AETHERLAYOUTGRID (SR1264): a track's minimum sizing function (no `fr`).
+fn grid_min(s: &str, cx: &ParseCx) -> Option<MinTrackSizingFunction> {
+    match s {
+        "auto" => Some(MinTrackSizingFunction::auto()),
+        "min-content" => Some(MinTrackSizingFunction::min_content()),
+        "max-content" => Some(MinTrackSizingFunction::max_content()),
+        _ => parse_length_percentage_str(s, cx).map(MinTrackSizingFunction::from),
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): a track's maximum sizing function (`<n>fr` too).
+fn grid_max(s: &str, cx: &ParseCx) -> Option<MaxTrackSizingFunction> {
+    match s.strip_suffix("fr").and_then(|n| n.trim().parse::<f32>().ok()).filter(|n| *n >= 0.0) {
+        Some(n) => Some(MaxTrackSizingFunction::fr(n)),
+        None => grid_min(s, cx).map(MaxTrackSizingFunction::from),
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): `grid-template-areas` (css-grid-2 §7.3): `none`, or one quoted string per row, the same cell count in
+/// each, `.` runs as null cells, every name one rectangle; areas carry 1-based lines.
+fn grid_areas(v: &str) -> Option<Option<GridTemplateAreas<String>>> {
+    let mut rest = v.trim();
+    if rest.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    let mut rows: Vec<Vec<&str>> = Vec::new();
+    while let Some(q) = rest.chars().next() {
+        let end = if q == '"' || q == '\'' { rest[1..].find(q)? + 1 } else { return None };
+        rows.push(rest[1..end].split_whitespace().collect());
+        rest = rest[end + 1..].trim_start();
+    }
+    let (nr, nc) = (rows.len(), rows.first()?.len());
+    if nc == 0 || rows.iter().any(|r| r.len() != nc) {
+        return None;
+    }
+    let mut areas: Vec<GridTemplateArea<String>> = Vec::new();
+    for (r, c) in (0..nr).flat_map(|r| (0..nc).map(move |c| (r, c))) {
+        let name = rows[r][c];
+        if name.chars().all(|ch| ch == '.') || areas.iter().any(|a| a.name == name) {
+            continue;
+        }
+        let w = (c..nc).take_while(|&k| rows[r][k] == name).count();
+        let h = (r..nr).take_while(|&k| rows[k][c] == name).count();
+        if (0..nr).any(|rr| (0..nc).any(|cc| (rows[rr][cc] == name) != ((r..r + h).contains(&rr) && (c..c + w).contains(&cc)))) {
+            return None;
+        }
+        areas.push(GridTemplateArea { name: String::from(name), row_start: r as u16 + 1, row_end: (r + h) as u16 + 1, column_start: c as u16 + 1, column_end: (c + w) as u16 + 1 });
+    }
+    Some(Some(GridTemplateAreas { areas, row_count: nr as u16, column_count: nc as u16 }))
+}
+
+impl<H: Host> SpecifiedStyle<H> {
+    /// AETHERLAYOUTGRID (SR1264): the specified grid fields into the box's taffy style; an element with no grid declaration writes nothing.
+    pub fn fold_grid(&self, st: &mut Style) {
+        let Some(g) = self.grid.as_deref() else { return };
+        if let Some(v) = &g.template_columns { st.grid_template_columns = v.clone(); }
+        if let Some(v) = &g.template_rows { st.grid_template_rows = v.clone(); }
+        if let Some(v) = &g.auto_columns { st.grid_auto_columns = v.clone(); }
+        if let Some(v) = &g.auto_rows { st.grid_auto_rows = v.clone(); }
+        if let Some(v) = g.auto_flow { st.grid_auto_flow = v; }
+        if let Some(v) = &g.areas { st.grid_template_areas = v.clone(); }
+        let [rs, re, cs, ce] = &g.lines;
+        for (dst, src) in [(&mut st.grid_row.start, rs), (&mut st.grid_row.end, re), (&mut st.grid_column.start, cs), (&mut st.grid_column.end, ce)] {
+            if let Some(p) = src { *dst = p.clone(); }
+        }
+    }
+}
+
+/// AETHERLAYOUTGRID (SR1264): [`merge_specified`]'s grid overlay: each field `src` specified replaces `dst`'s.
+fn merge_grid<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyle<H>) {
+    let Some(s) = src.grid.as_deref() else { return };
+    let d = dst.grid.get_or_insert_with(Default::default);
+    if s.template_columns.is_some() { d.template_columns = s.template_columns.clone(); }
+    if s.template_rows.is_some() { d.template_rows = s.template_rows.clone(); }
+    if s.auto_columns.is_some() { d.auto_columns = s.auto_columns.clone(); }
+    if s.auto_rows.is_some() { d.auto_rows = s.auto_rows.clone(); }
+    if s.auto_flow.is_some() { d.auto_flow = s.auto_flow; }
+    if s.areas.is_some() { d.areas = s.areas.clone(); }
+    for i in 0..4 {
+        if s.lines[i].is_some() { d.lines[i] = s.lines[i].clone(); }
+    }
 }

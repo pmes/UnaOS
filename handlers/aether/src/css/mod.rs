@@ -1393,7 +1393,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             let st = tid.and_then(|t| tree.taffy.style(t).ok()).cloned();
             let display = match (&st, &spec) {
                 (None, _) => "none",
-                (Some(s), _) if s.display == Display::None => "none",
+                (Some(s), _) if s.display == Display::None => "none", (Some(s), _) if s.display == Display::Grid => if paint.display_kind == Some(2) { "inline-grid" } else { "grid" }, // AETHERLAYOUTGRID (SR1264)
                 _ if paint.flex_container == Some(true) || spec.as_ref().is_some_and(|sp| sp.flex_container == Some(true)) => "flex",
                 _ if crate::layout::is_inline(tag) => "inline",
                 _ => "block",
@@ -1915,7 +1915,7 @@ impl layout_core::css::ProbeSink for SupportsProbe {
 
 /// AETHERCSSSUPPORTSVALUE (SR1048): css-conditional-3 §6.1 `@supports (name: value)` — the name is one this engine
 /// parses ([`property_supported`], SR1039) AND the value parses (`layout_core::css::declaration_parses` under the
-/// engine's own hooks): `(display: grid)` is false, so a page's `not (display: grid)` fallback applies.
+/// engine's own hooks): `(display: ruby)` is false, so a page's `not (display: ruby)` fallback applies (grid answers true, SR1264).
 fn declaration_supported(name: &str, value: &[css_core::CV]) -> bool {
     let name = name.to_ascii_lowercase();
     name.starts_with("--") || property_supported(&name)
@@ -1935,17 +1935,17 @@ mod supports_value_tests {
     fn supports_value_parsed_true() {
         for (n, v) in [
             ("display", "flex"), ("color", "red"), ("width", "10px"), ("color", "inherit"), ("display", "inherit"),
-            ("text-decoration-color", "red"), ("clear", "left"), ("color", "var(--x)"), ("-moz-box-sizing", "border-box"),
+            ("text-decoration-color", "red"), ("clear", "left"), ("color", "var(--x)"), ("-moz-box-sizing", "border-box"), ("display", "grid"), ("display", "inline-grid"), ("DISPLAY", "grid"), // SR1264: grid lays out
         ] {
             assert!(sup(n, v), "@supports ({n}: {v}) answers true");
         }
     }
 
-    /// AETHERCSSSUPPORTSVALUE (SR1048): a value Aether drops answers false (`display: grid`: Chromium true, Aether
-    /// cannot lay it out), as does a bad colour and an unknown name.
+    /// AETHERCSSSUPPORTSVALUE (SR1048): a value Aether drops answers false (`display: ruby`: Aether lays out no ruby;
+    /// `display: grid` answers true since AETHERLAYOUTGRID SR1264), as does a bad colour and an unknown name.
     #[test]
     fn supports_value_dropped_false() {
-        for (n, v) in [("display", "grid"), ("color", "bogus"), ("bogus", "1"), ("DISPLAY", "grid")] {
+        for (n, v) in [("display", "ruby"), ("color", "bogus"), ("bogus", "1"), ("DISPLAY", "ruby")] {
             assert!(!sup(n, v), "@supports ({n}: {v}) answers false");
         }
     }
@@ -1957,15 +1957,15 @@ mod supports_value_tests {
     }
 
     /// AETHERCSSSUPPORTSVALUE (SR1048): the probe never writes the page's ledger; armed: the engine's own
-    /// `apply_declaration` records `display:grid`.
+    /// `apply_declaration` records `display:ruby` (grid lays out since SR1264).
     #[test]
     fn supports_value_probe_leaves_ledger() {
         crate::ledger::reset();
-        assert!(!sup("display", "grid"));
-        assert!(!crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:grid"), "the probe recorded nothing");
+        assert!(!sup("display", "ruby"));
+        assert!(!crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:ruby"), "the probe recorded nothing");
         let mut s = SpecifiedStyle::default();
-        apply_declaration("display", "grid", &mut s);
-        assert!(crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:grid"), "armed: the engine records it");
+        apply_declaration("display", "ruby", &mut s);
+        assert!(crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:ruby"), "armed: the engine records it");
         crate::ledger::reset();
     }
 }
