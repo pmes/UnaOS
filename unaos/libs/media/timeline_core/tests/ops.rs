@@ -5823,7 +5823,7 @@ fn striareverseorder_mirrors_run_keeps_span_and_gaps() {
 }
 
 /// Butted A|B with a dissolve on their cut: reversed, the dissolve sits on the mirrored cut B|A (28, fields kept) and
-/// rides back; a mirrored cut whose new outgoing source has no handle, or a transition on the run's head, is `Swap`.
+/// rides back; a mirrored cut whose new outgoing source has no handle is `Swap`; a from-black on the run's head stays on it.
 #[test]
 fn striareverseorder_inner_transition_mirrors_or_refuses() {
     let (tl, a, b) = base();
@@ -5840,7 +5840,7 @@ fn striareverseorder_inner_transition_mirrors_or_refuses() {
     let h = h.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
     assert_eq!(h.reverse_run(0, 0, 3), Err(EditError::Swap), "B[50,60) has no handle as the mirrored outgoing");
     let head = g.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(head.reverse_run(0, 0, 3), Err(EditError::Swap), "a transition on the run's head");
+    assert_eq!(head.reverse_run(0, 0, 3).unwrap().tracks[0].transitions, vec![head.tracks[0].transitions[0], timeline_core::Transition { at: 28, ..x0 }], "a from-black on the run's head stays on it (STRIACLIPREVERSEEDGE SR9844)");
     println!("striareverseorder: dissolve 10 -> 28 on the mirrored cut");
 }
 
@@ -9208,4 +9208,69 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!(st.verb("select-audio"), Some(Err(EditError::NoClip)), "A1 is empty");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+// ---- STRIACLIPREVERSEEDGE (LEDGER SR9844): edge and black records through the run mirror (named tail block) ----
+
+/// A from-black on the run's head and a to-black on its tail stay on their ticks over the new clips, and reversing again
+/// is the original; a dissolve on the cut before a run of two stays on that cut, and refuses `Swap` when it is longer
+/// than the new incoming clip.
+#[test]
+fn striaclipreverseedge_edge_transitions_stay_on_the_edges() {
+    use timeline_core::{Transition, TransitionKind};
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let g = g.add_transition_from_black(0, 0, TransitionKind::Dissolve, 5).unwrap().add_transition_to_black(0, 38, TransitionKind::Dissolve, 3).unwrap();
+    let r = g.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 18), Clip::new(a, 0, 10, 28)]);
+    assert_eq!(r.tracks[0].transitions, g.tracks[0].transitions, "the head's from-black at 0 and the tail's to-black at 38 stay");
+    assert_eq!(r.reverse_run(0, 0, 3).unwrap(), g, "and reverse back");
+    let mut p = tl.clone();
+    p.tracks[0].clips = g.tracks[0].clips.clone();
+    let p5 = p.add_transition(0, 10, TransitionKind::Dissolve, 5).unwrap();
+    let x = p5.tracks[0].transitions[0];
+    let r = p5.reverse_run(0, 1, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 45, 10), Clip::new(b, 20, 30, 28)]);
+    assert_eq!(r.tracks[0].transitions, vec![Transition { at: 10, ..x }], "the edge cut keeps its dissolve over the new incoming");
+    let p6 = p.add_transition(0, 10, TransitionKind::Dissolve, 6).unwrap();
+    assert_eq!(p6.reverse_run(0, 1, 3), Err(EditError::Swap), "the new incoming A[40,45) is 5 ticks long");
+    println!("striaclipreverseedge: edge records stay at 0 / 38 and at 10");
+}
+
+/// An inner from-black travels with its gap: mirrored it ends its clip, so it turns to-black on the mirrored tick and
+/// turns back; a to-black whose black would cover the next clip's start refuses `Swap`.
+#[test]
+fn striaclipreverseedge_inner_black_flips() {
+    use timeline_core::{Transition, TransitionKind};
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 14), Clip::new(a, 40, 45, 24)];
+    let g4 = g.add_transition_from_black(0, 14, TransitionKind::Dissolve, 4).unwrap();
+    let x = g4.tracks[0].transitions[0];
+    let r = g4.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].clips, vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 5), Clip::new(a, 0, 10, 19)]);
+    assert_eq!(r.tracks[0].transitions, vec![Transition { at: 15, from_black: false, to_black: true, ..x }], "from-black at 14 is to-black at 15");
+    assert_eq!(r.reverse_run(0, 0, 3).unwrap(), g4, "and flips back");
+    let g5 = g.add_transition_from_black(0, 14, TransitionKind::Dissolve, 5).unwrap();
+    assert_eq!(g5.reverse_run(0, 0, 3), Err(EditError::Swap), "the black 15..20 covers A's start at 19");
+    println!("striaclipreverseedge: from-black 14 -> to-black 15");
+}
+
+/// On an audio run an explicit crossfade on the edge cut stays on its tick; a DERIVED crossfade there (a video dissolve
+/// pairing the same cut) still refuses `Swap` (owed NLE-CLIP-REVERSE-AUDIOPAIR).
+#[test]
+fn striaclipreverseedge_audio_edge_explicit_rides_derived_refuses() {
+    use timeline_core::{Curve, TransitionKind};
+    let (tl, a, b) = base();
+    let mut h = tl.clone();
+    h.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    h.validate().unwrap();
+    let g = h.add_audio_xfade(1, 10, 3, Curve::Linear).unwrap();
+    let r = g.reverse_run(1, 1, 3).unwrap();
+    assert_eq!(r.tracks[1].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 45, 10), Clip::new(b, 20, 30, 15)]);
+    assert_eq!(r.audio_xfades, g.audio_xfades, "the explicit crossfade stays at 10");
+    let d = h.add_transition(0, 10, TransitionKind::Dissolve, 3).unwrap();
+    assert!(d.crossfade_at(1, 1).is_some(), "V1's dissolve pairs A1's cut at 10");
+    assert_eq!(d.reverse_run(1, 1, 3), Err(EditError::Swap), "a derived crossfade on the edge head");
+    println!("striaclipreverseedge: explicit xfade kept at 10, derived refused");
 }

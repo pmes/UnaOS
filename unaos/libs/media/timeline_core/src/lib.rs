@@ -6617,10 +6617,11 @@ impl Timeline {
 // a BARE copy (no transitions, no explicit audio crossfades), then `retarget_transitions` for every record OUTSIDE the
 // run (the source-edge matcher cannot find an inner cut: its two clips trade sides), and the records strictly INSIDE the
 // run mirror by tick (`S + E - at`, fields kept). A butted pair mirrors to a butted pair, so `validate` (the mirrored
-// cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. Refused by name
-// (`reverse_pinned`, `Swap`): a transition or fade on the run edges, an inner black transition, an inner DERIVED audio
-// crossfade (owed NLE-CLIP-REVERSE-EDGE / NLE-CLIP-REVERSE-AUDIOPAIR). A derived audio crossfade on another track paired
-// to a mirrored inner video transition is not followed (as `swap_runs`): owed NLE-CLIP-REVERSE-AUDIOPAIR.
+// cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. STRIACLIPREVERSEEDGE
+// (SR9844): records ON the run edges stay on their tick and an inner black one flips (see that block). Refused by name
+// (`reverse_pinned`, `Swap`): an audio DERIVED fade on an edge head, any fade to silence in the run, an inner DERIVED
+// audio crossfade (owed NLE-CLIP-REVERSE-AUDIOPAIR). A derived audio fade on another track paired to a mirrored or kept
+// video record is not followed (as `swap_runs`): owed NLE-CLIP-REVERSE-AUDIOPAIR.
 impl Timeline {
     /// STRIAREVERSEORDER: clips `lo..hi` of `track` reverse their order inside the span they fill (see the block).
     pub fn reverse_run(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -6630,7 +6631,7 @@ impl Timeline {
             return Err(EditError::Swap);
         }
         let (s, e) = (t.clips[lo].at, t.clips[hi - 1].end());
-        let inner = |at: i64| s < at && at < e;
+        let inner = |at: i64| s <= at && at <= e; // STRIACLIPREVERSEEDGE (SR9844): the closed span, so the edge records leave `before` too (file tail)
         let mut before = self.clone();
         before.tracks[track].transitions.retain(|x| !inner(x.at));
         before.audio_xfades.retain(|x| !(x.track == track && inner(x.at)));
@@ -6645,25 +6646,25 @@ impl Timeline {
             tl = tl.place(track, Clip { at: s + e - c.end(), ..*c }, Mode::Overwrite)?;
         }
         tl.retarget_transitions(&before)?;
-        tl.tracks[track].transitions.extend(t.transitions.iter().filter(|x| inner(x.at)).map(|x| Transition { at: s + e - x.at, ..*x }));
+        tl.tracks[track].transitions.extend(t.transitions.iter().filter(|x| inner(x.at)).map(|x| x.reversed_in(s, e))); // STRIACLIPREVERSEEDGE (SR9844): an edge record kept, an inner black one flipped (file tail)
         tl.tracks[track].transitions.sort_by_key(|x| x.at);
-        tl.audio_xfades.extend(self.audio_xfades.iter().filter(|x| x.track == track && inner(x.at)).map(|x| AudioXfade { at: s + e - x.at, ..*x }));
+        tl.audio_xfades.extend(self.audio_xfades.iter().filter(|x| x.track == track && inner(x.at)).map(|x| AudioXfade { at: reverse_tick(s, e, x.at), ..*x })); // STRIACLIPREVERSEEDGE (SR9844): an explicit edge xfade kept on its tick (file tail)
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
         tl.validate().map_err(|_| EditError::Swap)?;
         Ok(tl)
     }
 
-    /// STRIAREVERSEORDER: true when run `lo..hi` of `track` cannot mirror: video, a transition AT the run's start or end
-    /// or a from / to black one inside it; audio, a fade on the edge heads `lo` / `hi`, any fade to silence in the run,
-    /// or a DERIVED crossfade on an inner head (its video partner does not move; an explicit one mirrors).
+    /// STRIAREVERSEORDER: true when run `lo..hi` of `track` cannot mirror: video, never (STRIACLIPREVERSEEDGE SR9844: an
+    /// edge record stays on its tick, an inner black one flips, `validate` the gate); audio, a DERIVED fade on the edge
+    /// heads `lo` / `hi`, any fade to silence in the run, or a DERIVED crossfade on an inner head (its video partner does
+    /// not move; an explicit one mirrors, an explicit edge one stays).
     fn reverse_pinned(&self, track: usize, lo: usize, hi: usize) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
-        let (Some(first), Some(last)) = (t.clips.get(lo), t.clips.get(hi - 1)) else { return false };
-        let (s, e) = (first.at, last.end());
+        let (Some(_), Some(_)) = (t.clips.get(lo), t.clips.get(hi - 1)) else { return false };
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| x.at == s || x.at == e || (s < x.at && x.at < e && (x.from_black || x.to_black))),
+            Kind::Video => false, // STRIACLIPREVERSEEDGE (SR9844): no video record pins the run (file tail)
             Kind::Audio => {
-                [lo, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some())
+                [lo, hi].iter().any(|&ci| self.reverse_derived(track, ci)) // STRIACLIPREVERSEEDGE (SR9844): an explicit edge xfade no longer pins (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
                     || (lo + 1..hi).any(|ci| {
                         self.crossfade_at(track, ci).is_some() && !self.audio_xfades.iter().any(|x| x.track == track && x.at == t.clips[ci].at)
@@ -8077,5 +8078,44 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIACLIPREVERSEEDGE (LEDGER SR9844): edge and black records through the run mirror (named tail block) ----
+// NLE-CLIP-REVERSE-EDGE. `Timeline::reverse_run` mirrors clips `lo..hi` inside the span `s..e`; the edit points AT `s`
+// and `e` do not move (the span is kept: the old last clip now starts at `s`, the old first clip now ends at `e`), so a
+// record ON an edge (a transition, a from-black at `s`, a to-black at `e`, an explicit audio xfade) stays on its tick
+// over the new clip. A record strictly inside mirrors by tick (`s + e - at`); an inner black one travels with its gap,
+// which the mirror puts on the clip's other side, so a from-black turns to-black and a to-black from-black (kind, dur,
+// ease, want ride; a wipe keeps its direction). `validate` stays the one gate (the new incoming's length, the new
+// outgoing's handle, nothing starting inside a to-black), any refusal `EditError::Swap`. NOT built: the other reading,
+// where an edge record travels with its clip (a from-black head becoming a to-black tail). Still refused by name
+// (`reverse_pinned`): an audio DERIVED fade on an edge head (`reverse_derived`), a fade to silence, an inner derived
+// crossfade (owed NLE-CLIP-REVERSE-AUDIOPAIR). Not followed, a silent loss (owed NLE-CLIP-REVERSE-AUDIOPAIR): on a V1
+// run A,B with a from-black on A at `s` over an A1 clip of A's reel at `s`, the A1 fade from silence vanishes after
+// `reverse-order` on V1 (the from-black now heads B, and `black_pair` pairs by the reel).
+
+/// STRIACLIPREVERSEEDGE: where a record at tick `at` lands under the mirror of span `s..e`: strictly inside, `s + e - at`;
+/// on an edge (or outside), `at`.
+fn reverse_tick(s: i64, e: i64, at: i64) -> i64 {
+    if s < at && at < e { s + e - at } else { at }
+}
+
+impl Transition {
+    /// STRIACLIPREVERSEEDGE: this record under the mirror of span `s..e`: an edge one kept, an inner one mirrored by
+    /// tick with `from_black` / `to_black` swapped (a plain one has neither, so only its tick moves).
+    fn reversed_in(self, s: i64, e: i64) -> Transition {
+        if s < self.at && self.at < e {
+            Transition { at: s + e - self.at, from_black: self.to_black, to_black: self.from_black, ..self }
+        } else {
+            self
+        }
+    }
+}
+
+impl Timeline {
+    /// STRIACLIPREVERSEEDGE: true when the head of clip `ci` of `track` carries a DERIVED fade (a crossfade paired to a
+    /// video transition, a fade from silence under a from-black), not an explicit [`AudioXfade`] on its tick.
+    fn reverse_derived(&self, track: usize, ci: usize) -> bool {
+        self.crossfade_at(track, ci).is_some_and(|x| !self.audio_xfades.iter().any(|a| a.track == track && a.at == x.at))
     }
 }
