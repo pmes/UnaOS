@@ -150,7 +150,7 @@ pub(crate) fn sync(tree: &mut LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedS
                         }
                     }
                 }
-                let anims = st.animation.resolve();
+                let anims = if st.display == Some(taffy::Display::None) { Vec::new() } else { st.animation.resolve() }; // AETHERCSSANIMATIONRESTART (SR1221): its own display: none ends its animations
                 KEYFRAMES.with(|k| {
                     let k = k.borrow();
                     t.set_animations(id, &anims, &|n| k.get(n).cloned(), now);

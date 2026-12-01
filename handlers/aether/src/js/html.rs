@@ -1677,20 +1677,20 @@ fn template_content(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn img_complete(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    Ok(Value::Bool(!img_selected_url(el).is_some_and(|u| crate::images::pending(&u)))) // AETHERIMGCOMPLETEPENDING (SR1220): HTML: false only while the selected source's fetch is in flight
+    Ok(Value::Bool(!img_selected_url(el).is_some_and(|u| crate::images::pending(&u) || img_lazy_unrequested(el, &u)))) // AETHERIMGNATURALSRCSET (SR1222): or a loading=lazy source not yet asked; AETHERIMGCOMPLETEPENDING (SR1220): HTML: false only while the selected source's fetch is in flight
 }
 
 fn img_natural(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let which = callee_str(vm, ctx);
-    let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
+    let src = img_selected_url(el); // AETHERIMGNATURALSRCSET (SR1222): the selected source's image (srcset / sizes / picture), raw size: density correction owed
     let dims = src.and_then(|u| crate::images::get(&u)).map(|i| (i.width(), i.height()));
     Ok(num(dims.map(|(w, h)| if which == "w" { w } else { h }).unwrap_or(0) as f64))
 }
 
 fn img_current_src(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
+    let src = img_selected_url(el); // AETHERIMGNATURALSRCSET (SR1222): HTML currentSrc: the selected source's absolute url, "" when none
     Ok(s(&src.unwrap_or_default()))
 }
 
@@ -2315,3 +2315,13 @@ Object.defineProperty(HTMLImageElement.prototype, 'decode', { writable: true, co
     });
 } });
 "#;
+
+// ---- AETHERIMGNATURALSRCSET (LEDGER SR1222): an unasked loading=lazy img is not complete (named tail block) ----
+
+/// AETHERIMGNATURALSRCSET (SR1222): HTML §4.8.4.3: a `loading=lazy` img whose selected http(s) source the lazy pass has
+/// not yet asked (not stored, not in flight) has a current request that is not completely available: the lazy pass's own
+/// ask rule (`AetherEngine::lazy_images_pass`). A lazy img whose fetch FAILED also reads here (no settled-failed record:
+/// owed AETHER-IMG-LAZY-BROKEN, as layout reads it Pending).
+fn img_lazy_unrequested(el: usize, abs: &str) -> bool {
+    (abs.starts_with("http://") || abs.starts_with("https://")) && !crate::images::has(abs) && dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
+}
