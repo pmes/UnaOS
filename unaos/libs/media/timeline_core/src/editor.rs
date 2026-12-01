@@ -5223,8 +5223,8 @@ mod striakshuttle_tests {
 
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the playhead to the selected clip's previous / next placement point (named tail block) ----
 // `pip prev` / `pip next` seek the playhead ([`EditorState::seek`]) to the nearest point the selected clip SHOWS
-// ([`crate::Clip::point_ticks`]) strictly before / after it. View-only: no commit, no undo step, the document unchanged.
-// Refused: no clip selected `EditError::NoClip`; no shown point that way (unkeyed, audio, past the last) `EditError::XKey`.
+// ([`crate::Clip::point_ticks`]) strictly before / after it, through THE shared [`crate::key_nav`] (SR10152). View-only: no commit, no undo step, the document unchanged.
+// Refused: no clip selected `EditError::NoClip`; no shown point that way (unkeyed, audio, past the last) `EditError::NoPoint` (SR10152, as `point prev|next`; was `XKey`).
 impl EditorState {
     /// The nav words of [`EditorState::verb`]; `None` when `v` is neither.
     fn xkey_nav_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -5235,13 +5235,13 @@ impl EditorState {
         };
         let Some(c) = self.selected() else { return Some(Err(EditError::NoClip)) };
         let ph = self.playhead;
-        let to = if next { c.point_ticks().filter(|&t| t > ph).min() } else { c.point_ticks().filter(|&t| t < ph).max() };
+        let to = crate::key_nav(c.point_ticks(), ph, next); // NLE-PIP-NAV-ONE (SR10152): THE shared nearest-point search (SR9131), as point prev|next
         Some(match to {
             Some(t) => {
                 self.seek(t);
                 Ok(())
             }
-            None => Err(EditError::XKey),
+            None => Err(EditError::NoPoint), // NLE-PIP-NAV-ONE (SR10152): no point that way, as point prev|next (was XKey)
         })
     }
 }
@@ -15660,7 +15660,7 @@ impl EditorState {
 // value: the reading rounds the value to a percent, and SR9158's percent maps back by its own rounding (16 reads R 13,
 // `pan R 13` sets 17). Forms that already carry their amount (`roll 5`, `gain -3`, `fade-in 12`, `pan 0.5`) are unchanged.
 impl EditorState {
-    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain (bare, or a channel step: `track-gain step -1.0 dB A1`) / opacity / grade / crop step word, with its amount; `None` for any other word.
+    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain (bare, or a channel step or unity: `track-gain step -1.0 dB A1`, `track-gain 0.0 A1`) / opacity / grade / crop step word, with its amount; `None` for any other word.
     fn sibling_word(&self, v: &str) -> Option<String> {
         if v.starts_with("roll") && !v.contains(' ') {
             let d = roll_words(&slipslide_word(&format!("slip{}", &v["roll".len()..]))?.replacen("slip", "roll", 1))?; // fold3 r5 (SR9899): the step rule read on the `slip` form, as the host face's rewrite does (`slipslide_word` takes only slip / slide)
@@ -15685,8 +15685,8 @@ impl EditorState {
             "bright-" | "bright+" | "contrast-" | "contrast+" | "sat-" | "sat+" => Some(format!("{} step {}{GRADE_STEP}", &v[..v.len() - 1], &v[v.len() - 1..])), // STRIAUNDOHISTFACESTEPS (SR9911)
             "crop" => Some(String::from("crop 0 0 0 0")), // STRIAUNDOHISTFACESTEPS (SR9911): bare `crop` clears
             _ if v.len() == 7 && v.starts_with("crop-") && b"ltrb".contains(&v.as_bytes()[5]) && b"+-".contains(&v.as_bytes()[6]) => Some(format!("crop {} step {}{CROP_STEP}", &v[5..6], &v[6..7])), // STRIAUNDOHISTFACESTEPS (SR9911)
-            _ if v.starts_with("track-gain- ") || v.starts_with("track-gain+ ") => self.timeline.track_named(v[11..].trim()).and_then(|t| { // STRIAUNDOHISTTRACKGAINCH (SR10099): the channel step reads the selection step's name word for word, then its track's label
-                self.sibling_word(&v[..11]).map(|w| {
+            _ if v.starts_with("track-gain- ") || v.starts_with("track-gain+ ") || v.starts_with("track-gain ") => self.timeline.track_named(v[11..].trim()).and_then(|t| { // STRIAUNDOHISTTRACKGAINCH (SR10099): the channel step reads the selection step's name word for word, then its track's label; STRIAUNDOHISTTRACKGAINUNITY (SR10157): the unity form `track-gain <ch>` too (`track-gain 0.0 A1`)
+                self.sibling_word(v[..11].trim_end()).map(|w| {
                     format!("{w} {}", self.timeline.track_label(t))
                 })
             }),

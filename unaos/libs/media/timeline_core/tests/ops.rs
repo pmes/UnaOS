@@ -3778,19 +3778,19 @@ mod striaxformkeysnav {
         assert_eq!(st.verb("pip next"), Some(Err(EditError::NoClip)));
         st.select(0, 1).unwrap();
         st.seek(10);
-        assert_eq!(st.verb("pip prev"), Some(Err(EditError::XKey)), "no point before");
+        assert_eq!(st.verb("pip prev"), Some(Err(EditError::NoPoint)), "no point before"); // SR10152: was XKey
         assert_eq!(st.playhead, 10);
         assert_eq!(st.verb("pip next"), Some(Ok(())));
         assert_eq!(st.playhead, 12);
         assert_eq!(st.verb("pip next"), Some(Ok(())));
         assert_eq!(st.playhead, 17);
-        assert_eq!(st.verb("pip next"), Some(Err(EditError::XKey)), "the point past the span is not a stop");
+        assert_eq!(st.verb("pip next"), Some(Err(EditError::NoPoint)), "the point past the span is not a stop"); // SR10152: was XKey
         assert_eq!(st.playhead, 17);
         assert_eq!(st.verb("pip prev"), Some(Ok(())));
         assert_eq!(st.playhead, 12);
         assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "view-only: no commit");
         st.select(0, 0).unwrap();
-        assert_eq!(st.verb("pip prev"), Some(Err(EditError::XKey)), "an unkeyed clip has no stops");
+        assert_eq!(st.verb("pip prev"), Some(Err(EditError::NoPoint)), "an unkeyed clip has no stops"); // SR10152: was XKey
     }
 
     #[test]
@@ -14222,4 +14222,66 @@ fn striaclipsyncedgesamereel_foreign_black_still_pins() {
     assert!(g.fade_to_silence(1, 1).is_some(), "A1's fade pairs with V2");
     assert_eq!(g.swap_runs_sync(0, 0, 1, 2), Err(EditError::Swap), "V2 does not move: its black still pins");
     println!("striaclipsyncedgesamereel: a foreign black still pins");
+}
+
+// ---- STRIAPIPNAVONE (LEDGER SR10152): pip prev / next refuse NoPoint through THE shared key_nav (named tail block) ----
+/// SR10094's clip (V1 at 10 from source 5 to 40, ticks 10..45) with placement points at source 2 / 8 / 20 / 48: `key_at`
+/// puts them at 7 / 13 / 25 / 53 (hand-worked, 1x), only 13 and 25 shown. Past the last / before the first, `pip next` /
+/// `pip prev` refuse `NoPoint` exactly as `point next` / `point prev` do; `pip key` off the clip keeps `XKey`. Written, not run.
+#[test]
+fn striapipnavone_pip_refuses_no_point_like_point() {
+    use timeline_core::{XKeys, Xform};
+    let (mut tl, a, _) = base();
+    let keys = [(2, Xform::PIP), (8, Xform::NONE), (20, Xform::PIP), (48, Xform::NONE)].iter().fold(XKeys::NONE, |k, &(t, xf)| k.with(t, xf).unwrap());
+    tl.tracks[0].clips = vec![Clip { xkeys: keys, ..Clip::new(a, 5, 40, 10) }];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("pip next"), Some(Err(EditError::NoClip)), "no clip selected");
+    st.select(0, 0).unwrap();
+    st.seek(25);
+    assert_eq!(st.verb("pip next"), Some(Err(EditError::NoPoint)), "53 is past the clip");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "the same ticks, the same refusal");
+    assert_eq!(st.playhead, 25);
+    assert_eq!(st.verb("pip prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("pip prev"), Some(Err(EditError::NoPoint)), "7 is before the clip");
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "the same ticks, the same refusal");
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("pip next"), Some(Ok(())));
+    assert_eq!(st.playhead, 25);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+    st.seek(50);
+    assert_eq!(st.verb("pip key"), Some(Err(EditError::XKey)), "a write word off the clip keeps XKey");
+    println!("striapipnavone: pip prev / next refuse NoPoint at 13 / 25 like point prev / next (hand-worked)");
+}
+// ---- STRIAUNDOHISTTRACKGAINUNITY (LEDGER SR10157): the unity channel form names its amount and its track (named tail block) ----
+
+/// `track-gain <ch>` reads the bare word's name (`track-gain 0.0`), then the channel's track label, through SR10099's one
+/// guard arm; a channel naming no track, a lowercase channel, a number or a valued form stays the bare word. Written, not
+/// run; the history line hand-worked.
+#[test]
+fn striaundohisttrackgainunity_unity_names_track() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    let names = [
+        ("track-gain A1", "track-gain 0.0 A1"),
+        ("track-gain A", "track-gain 0.0 A1"),
+        ("track-gain V", "track-gain 0.0 V1"),
+        ("track-gain A2", "track-gain A2"),
+        ("track-gain a1", "track-gain a1"),
+        ("track-gain -3", "track-gain -3"),
+        ("track-gain A1 -3", "track-gain A1 -3"),
+        ("track-gain", "track-gain 0.0"),
+        ("track-gain- A1", "track-gain step -1.0 dB A1"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("track-gain 0.0 A9".len() <= WORD_MAX, "the name reads whole");
+    assert_eq!(st.verb("track-gain- A1"), Some(Ok(())));
+    assert_eq!(st.verb("track-gain A1"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (0, 0, 2));
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1");
 }
