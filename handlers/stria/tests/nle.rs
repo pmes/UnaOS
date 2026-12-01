@@ -4827,3 +4827,54 @@ fn striakeyboundcount_notes_the_totals_of_the_key_table() {
     assert_eq!(f.state.timeline, tl0, "key-bound count pushed no undo step");
     println!("striakeyboundcount: 50 keys, 39 actions, 7 not shown; marker 5/5/0; '-' 16/14/2; delete 3/1/1");
 }
+
+// ---- STRIAKEYBOUNDUNBOUND (LEDGER SR9705): key-bound unbound lists the words no key reaches (named tail block) ----
+
+/// `key-bound unbound` lists the VERBS words no key in the table reaches (21: the parent's one walk replayed over KEYS
+/// and VERBS), a word bound when an action equals it or starts with it and a space; `key-bound unbound find <text>`
+/// narrows the words to those holding the text, with true notes for none held and all bound; refusals name every form;
+/// the parent's notes unchanged; a view word.
+#[test]
+fn striakeyboundunbound_lists_the_words_no_key_reaches() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound unbound find", "key-bound: name the text to find (key-bound unbound find <text>)"),
+        ("key-bound UNBOUND find   ", "key-bound: name the text to find (key-bound unbound find <text>)"),
+        ("key-bound unbound all", "key-bound: unbound takes nothing or find <text> ('all')"),
+        ("key-bound unbound count", "key-bound: unbound takes nothing or find <text> ('count')"),
+        ("key-bound count unbound", "key-bound: count takes nothing or find <text> ('unbound')"),
+        ("key-bound unbounded", "key-bound: 'unbounded' is not a modifier set"),
+        ("key-bound count find", "key-bound: name the text to find (key-bound count find <text>)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let all = "key-bound unbound: 21 words with no key: prev, next, split, {, }, lift, size, export, in, out, kind, ease, unmark, title, marker colour, marker range, key-for, words, key-of, key-free, key-bound";
+    for (w, want) in [
+        ("key-bound unbound", all),
+        ("key-bound  UNBOUND  ", all),
+        ("key-bound unbound find mark", "key-bound unbound find mark: 3 words with no key: unmark, marker colour, marker range"),
+        ("key-bound unbound  find   key", "key-bound unbound find key: 4 words with no key: key-for, key-of, key-free, key-bound"),
+        ("key-bound unbound find -", "key-bound unbound find -: 4 words with no key: key-for, key-of, key-free, key-bound"),
+        ("key-bound unbound find MARKER C", "key-bound unbound find MARKER C: 1 word with no key: marker colour"),
+        ("key-bound unbound find play", "key-bound unbound find play: every word holding 'play' has a key"),
+        ("key-bound unbound find zzz", "key-bound unbound find zzz: no word holds 'zzz'"),
+        ("key-bound find unbound", "key-bound find unbound: none"),
+        ("key-bound count", "key-bound count: 50 keys bound to 39 actions, 7 not shown"),
+        ("key-bound count find marker", "key-bound count find marker: 5 keys bound to 5 actions, 0 not shown"),
+        ("key-bound sets", "key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound unbound pushed no undo step");
+    println!("striakeyboundunbound: 21 words with no key; mark 3; key 4; MARKER C 1; play all bound; zzz none held");
+}

@@ -1232,3 +1232,25 @@ mod striakeyboundcount_tests {
         println!("striakeyboundcount witness: key-bound:count -> 50 keys, 39 actions, 7 not shown");
     }
 }
+
+// ---- STRIAKEYBOUNDUNBOUND (LEDGER SR9705): `key-bound:unbound` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundunbound_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDUNBOUND M3: `--do key-bound:unbound` and `--do key-bound:unbound find mark` reach the face whole
+    /// through the existing two-part arm and list the VERBS words no key reaches; not dirty.
+    #[test]
+    fn striakeyboundunbound_witness_unbound() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:unbound");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.take().as_deref(), Some("key-bound unbound: 21 words with no key: prev, next, split, {, }, lift, size, export, in, out, kind, ease, unmark, title, marker colour, marker range, key-for, words, key-of, key-free, key-bound"));
+        drive(&mut face, "key-bound:unbound find mark");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound unbound find mark: 3 words with no key: unmark, marker colour, marker range"));
+        assert!(!face.dirty());
+        println!("striakeyboundunbound witness: key-bound:unbound -> 21 words with no key");
+    }
+}
