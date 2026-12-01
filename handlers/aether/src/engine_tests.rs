@@ -30255,6 +30255,297 @@ hello!</pre>
             assert_eq!(imgalt_px(&e, x, y), want, "({x}, {y})");
         }
     }
+
+    // ---- AETHERSVGINLINEPAINT (LEDGER SR1287): inline <svg> sized on the replaced road and painted through decode_svg (named tail block) ----
+    // Every expected value is Chromium 158's (Playwright, `setContent` at 400x200, deviceScaleFactor 1, no network: the page
+    // `audit_css_engine` builds), sampled well inside shapes.
+
+    /// SR1287: `audit_css_engine` ticked and painted.
+    fn svgi_engine(css: &str, body: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine(css, body);
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1287: `id`'s rect rounded to 0.1 px.
+    fn svgi_rect(e: &mut crate::AetherEngine, id: &str) -> (f64, f64, f64, f64) {
+        let (x, y, w, h) = imgalt_rect(e, id);
+        let r = |v: f64| (v * 10.0).round() / 10.0;
+        (r(x), r(y), r(w), r(h))
+    }
+
+    const SVGI_R: (u8, u8, u8) = (255, 0, 0);
+    const SVGI_B: (u8, u8, u8) = (0, 0, 255);
+    const SVGI_G: (u8, u8, u8) = (0, 128, 0);
+
+    /// SR1287: no attributes: 300x150. Chromium 158: [0,0,300,150].
+    #[test]
+    fn svg_inline_default_size() {
+        let mut e = svgi_engine("", r#"<svg id="s"></svg>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 300.0, 150.0));
+    }
+
+    /// SR1287: width / height attributes; width only with a viewBox takes its ratio; width only alone is 150 tall.
+    /// Chromium 158: 24x32; 60x20; 60x150.
+    #[test]
+    fn svg_inline_attribute_sizes() {
+        let mut e = svgi_engine("", r#"<svg id="a" width="24" height="32" style="display:block"></svg><svg id="b" width="60" viewBox="0 0 30 10" style="display:block"></svg><svg id="c" width="60" style="display:block"></svg>"#);
+        assert_eq!((svgi_rect(&mut e, "a").2, svgi_rect(&mut e, "a").3), (24.0, 32.0));
+        assert_eq!((svgi_rect(&mut e, "b").2, svgi_rect(&mut e, "b").3), (60.0, 20.0));
+        assert_eq!((svgi_rect(&mut e, "c").2, svgi_rect(&mut e, "c").3), (60.0, 150.0));
+    }
+
+    /// SR1287: a viewBox-only svg with CSS width 200 takes the viewBox ratio. Chromium 158: [0,0,200,100].
+    #[test]
+    fn svg_inline_viewbox_css_width_ratio() {
+        let mut e = svgi_engine("", r#"<svg id="s" viewBox="0 0 100 50" style="width:200px"></svg>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 200.0, 100.0));
+    }
+
+    /// SR1287: `width="1em" height="1em"` under font-size 20px. Chromium 158: 20x20.
+    #[test]
+    fn svg_inline_em_size() {
+        let mut e = svgi_engine("", r#"<div style="font-size:20px"><svg id="s" width="1em" height="1em" viewBox="0 0 24 24"></svg></div>"#);
+        let r = svgi_rect(&mut e, "s");
+        assert_eq!((r.2, r.3), (20.0, 20.0));
+    }
+
+    /// SR1287: the responsive idiom `width:100%; height:auto` scales by the viewBox ratio. Chromium 158: [0,0,300,300].
+    #[test]
+    fn svg_inline_responsive_width_height_auto() {
+        let mut e = svgi_engine("", r#"<div style="width:300px"><svg id="s" viewBox="0 0 24 24" width="24" height="24" style="width:100%;height:auto"></svg></div>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 300.0, 300.0));
+    }
+
+    /// SR1287: inline, baseline-aligned like an img in a 40px line. Chromium 158: [17.796875,15,20,10].
+    #[test]
+    fn svg_inline_baseline_place() {
+        let mut e = svgi_engine("", r#"<div style="line-height:40px">ab<svg id="s" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
+        let r = svgi_rect(&mut e, "s");
+        assert!((r.0 - 17.8).abs() <= 1.0 && (r.1 - 15.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+    }
+
+    /// SR1287: rect / circle / path / polygon fills, and the gaps between them. Chromium 158: (20,20) red, (70,20) blue,
+    /// (120,20) green, (185,10) orange, (160,35) white, (45,20) white, (70,38) white.
+    #[test]
+    fn svg_inline_shape_fills() {
+        let e = svgi_engine("", r#"<svg width="200" height="100" style="display:block"><rect width="40" height="40" fill="rgb(255,0,0)"/><circle cx="70" cy="20" r="15" fill="rgb(0,0,255)"/><path d="M100 0 H140 V40 H100 Z" fill="rgb(0,128,0)"/><polygon points="150,0 190,0 190,40" fill="rgb(255,165,0)"/></svg>"#);
+        let got: Vec<_> = [(20, 20), (70, 20), (120, 20), (185, 10), (160, 35), (45, 20), (70, 38)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_B, SVGI_G, (255, 165, 0), FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: a 10px stroke on a line at y 50. Chromium 158: y 46 / 50 / 53 red, y 40 / 60 white.
+    #[test]
+    fn svg_inline_stroke() {
+        let e = svgi_engine("", r#"<svg width="200" height="100" style="display:block"><line x1="0" y1="50" x2="200" y2="50" stroke="rgb(255,0,0)" stroke-width="10"/></svg>"#);
+        let got: Vec<_> = [46, 50, 53, 40, 60].iter().map(|&y| imgalt_px(&e, 100, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_R, SVGI_R, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: nested `<g transform>` (translate 50,20 then scale 2): the 10px rect covers 50..70 x 20..40. Chromium 158:
+    /// (60,30) (51,21) (68,38) red; (45,30) (75,30) (60,45) white.
+    #[test]
+    fn svg_inline_nested_group_transform() {
+        let e = svgi_engine("", r#"<svg width="200" height="100" style="display:block"><g transform="translate(50,20)"><g transform="scale(2)"><rect width="10" height="10" fill="rgb(255,0,0)"/></g></g></svg>"#);
+        let got: Vec<_> = [(60, 30), (51, 21), (68, 38), (45, 30), (75, 30), (60, 45)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_R, SVGI_R, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: a red-to-blue linearGradient across 200px, within 8 per channel. Chromium 158: (1,10) 253,0,2; (100,10)
+    /// 127,0,128; (198,10) 2,0,253.
+    #[test]
+    fn svg_inline_linear_gradient() {
+        let e = svgi_engine("", r#"<svg width="200" height="20" style="display:block"><defs><linearGradient id="g"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient></defs><rect width="200" height="20" fill="url(#g)"/></svg>"#);
+        for (x, want) in [(1usize, (253i32, 0i32, 2i32)), (100, (127, 0, 128)), (198, (2, 0, 253))] {
+            let (r, g, b) = imgalt_px(&e, x, 10);
+            assert!((r as i32 - want.0).abs() <= 8 && (g as i32 - want.1).abs() <= 8 && (b as i32 - want.2).abs() <= 8, "x {x}: {:?}", (r, g, b));
+        }
+    }
+
+    /// SR1287: a clipPath circle (r 20 at 50,50) over a red square. Chromium 158: (50,50) red; (5,5) (50,25) (50,75) white.
+    #[test]
+    fn svg_inline_clip_path() {
+        let e = svgi_engine("", r#"<svg width="100" height="100" style="display:block"><defs><clipPath id="c"><circle cx="50" cy="50" r="20"/></clipPath></defs><rect width="100" height="100" fill="rgb(255,0,0)" clip-path="url(#c)"/></svg>"#);
+        let got: Vec<_> = [(50, 50), (5, 5), (50, 25), (50, 75)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: `fill="currentColor"` takes the computed `color`: blue, then red after a class change repaints. Chromium 158:
+    /// (20,20) 0,0,255, then 255,0,0.
+    #[test]
+    fn svg_inline_current_color_class_change() {
+        let mut e = svgi_engine(".r { color: rgb(255, 0, 0) !important }", r#"<div id="d" style="color:rgb(0,0,255)"><svg width="40" height="40" style="display:block"><rect width="40" height="40" fill="currentColor"/></svg></div>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_B);
+        js_page_eval(&mut e, "document.getElementById('d').className = 'r'; ''");
+        e.tick();
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_R);
+    }
+
+    /// SR1287: a page rule `.icon path { fill }` beats the path's fill attribute. Chromium 158: (20,20) 0,128,0.
+    #[test]
+    fn svg_inline_page_css_rule() {
+        let e = svgi_engine(".icon path { fill: rgb(0, 128, 0) }", r#"<svg class="icon" width="40" height="40" style="display:block"><path d="M0 0H40V40H0Z" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_G);
+    }
+
+    /// SR1287: `fill` inherited from an HTML ancestor's style attribute (no sheet sets one). Chromium 158: (20,20) 0,128,0.
+    #[test]
+    fn svg_inline_fill_inherited_from_ancestor() {
+        let e = svgi_engine("", r#"<div style="fill:rgb(0,128,0)"><svg width="40" height="40" style="display:block"><rect width="40" height="40"/></svg></div>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_G);
+    }
+
+    /// SR1287: the sprite idiom: `<use href="#i">` of a `<symbol>` in a hidden svg. Chromium 158: (20,20) (39,39) red, (45,20) white.
+    #[test]
+    fn svg_inline_sprite_use_cross_svg() {
+        let e = svgi_engine("", r##"<svg style="display:none"><symbol id="i" viewBox="0 0 10 10"><rect width="10" height="10" fill="rgb(255,0,0)"/></symbol></svg><svg width="40" height="40" style="display:block"><use href="#i"/></svg>"##);
+        let got: Vec<_> = [(20, 20), (39, 39), (45, 20)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_R, FIT_W]);
+    }
+
+    /// SR1287: an svg inside a button and as a flex item: sized and painted. Chromium 158: button svg [0,0,20,20], (10,10)
+    /// blue, (25,10) white; flex svg [0,0,20,20], (10,10) (19,19) red.
+    #[test]
+    fn svg_inline_in_button_and_flex() {
+        let mut e = svgi_engine("", r#"<button style="padding:0;border:0;background:none;display:block"><svg id="s" width="20" height="20" style="display:block"><rect width="20" height="20" fill="rgb(0,0,255)"/></svg></button>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 20.0, 20.0));
+        assert_eq!((imgalt_px(&e, 10, 10), imgalt_px(&e, 25, 10)), (SVGI_B, FIT_W));
+        let mut e = svgi_engine("", r#"<div style="display:flex"><svg id="s" width="20" height="20" viewBox="0 0 24 24"><rect width="24" height="24" fill="rgb(255,0,0)"/></svg><span>x</span></div>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 20.0, 20.0));
+        assert_eq!((imgalt_px(&e, 10, 10), imgalt_px(&e, 19, 19)), (SVGI_R, SVGI_R));
+    }
+
+    /// SR1287: a viewBox scales its content into the box (10x10 user space in 40x40). Chromium 158: (10,20) white, (30,20) red.
+    #[test]
+    fn svg_inline_viewbox_scales() {
+        let e = svgi_engine("", r#"<svg width="40" height="40" viewBox="0 0 10 10" style="display:block"><rect x="5" width="5" height="10" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!((imgalt_px(&e, 10, 20), imgalt_px(&e, 30, 20)), (FIT_W, SVGI_R));
+    }
+
+    /// SR1287: a `display:none` svg paints nothing and is never rasterized. Chromium 158: (20,20) white.
+    #[test]
+    fn svg_inline_display_none_costs_nothing() {
+        crate::images::svg_inline_rasters(true);
+        let e = svgi_engine("", r#"<svg style="display:none" width="40" height="40"><rect width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), FIT_W);
+        assert_eq!(crate::images::svg_inline_rasters(false), 0);
+    }
+
+    /// SR1287: `setAttribute('fill')` on a shape inside the svg repaints it. Chromium 158: (20,20) 0,0,255 after.
+    #[test]
+    fn svg_inline_set_attribute_repaints() {
+        let mut e = svgi_engine("", r#"<svg width="40" height="40" style="display:block"><rect id="r" width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_R);
+        js_page_eval(&mut e, "document.getElementById('r').setAttribute('fill', 'rgb(0,0,255)'); ''");
+        e.tick();
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_B);
+    }
+
+    /// SR1287: the same icon over 60 whole-viewport repaints is serialized ONCE and rasterized ONCE (the paint memo and the
+    /// store's raster cache). Chromium 158: (20,20) 255,0,0.
+    #[test]
+    fn svg_inline_sixty_frames_one_raster() {
+        crate::images::svg_inline_rasters(true);
+        crate::render::svg_inline_serializations(true);
+        let mut e = svgi_engine("", r#"<svg width="40" height="40" style="display:block"><rect width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        for _ in 0..60 {
+            e.damage_rects.push((0, 0, e.width, e.height));
+            e.needs_repaint = true;
+            e.render_frame();
+        }
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_R);
+        assert_eq!((crate::render::svg_inline_serializations(false), crate::images::svg_inline_rasters(false)), (1, 1));
+    }
+
+    /// SR1287: a 400x200 svg rasterizes 1:1 at the box: a 1px red column at x 200 stays 1px. Chromium 158: (199,100) white,
+    /// (200,100) red, (201,100) white.
+    #[test]
+    fn svg_inline_large_sharp_one_px() {
+        let e = svgi_engine("", r#"<svg width="400" height="200" viewBox="0 0 400 200" style="display:block"><rect x="200" y="0" width="1" height="200" fill="rgb(255,0,0)"/></svg>"#);
+        let got: Vec<_> = [199, 200, 201].iter().map(|&x| imgalt_px(&e, x, 100)).collect();
+        assert_eq!(got, vec![FIT_W, SVGI_R, FIT_W]);
+    }
+
+    /// SR1287: zoom 200 on an 800x400 device keeps the 400x200 CSS surface: the icon's CSS pixels are unchanged and nothing
+    /// re-serializes or re-rasterizes (the presenter upsamples the whole page; owed AETHER-SVG-INLINE-DEVICE-RASTER). Chromium 158
+    /// at deviceScaleFactor 1: (20,20) red, (45,20) white.
+    #[test]
+    fn svg_inline_zoom_keeps_css_raster() {
+        let mut e = svgi_engine("", r#"<svg width="40" height="40" style="display:block"><rect width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        crate::images::svg_inline_rasters(true);
+        e.set_device_size(800, 400);
+        e.set_zoom_pct(200);
+        e.render_frame();
+        assert_eq!((e.width, e.height), (400, 200));
+        assert_eq!((imgalt_px(&e, 20, 20), imgalt_px(&e, 45, 20)), (SVGI_R, FIT_W));
+        assert_eq!(crate::images::svg_inline_rasters(false), 0);
+    }
+
+    /// SR1287: svg `<text>` paints with the host fonts (resvg's database from text_host's faces): blue ink inside the label's
+    /// box, none left of it. Chromium 158: (12,30) 122,122,255 (an anti-aliased stem edge), (5,30) white.
+    #[test]
+    fn svg_inline_text_paints() {
+        let e = svgi_engine("", r#"<svg width="200" height="60" style="display:block"><text x="10" y="40" font-size="30" fill="rgb(0,0,255)">HH</text></svg>"#);
+        if crate::fonts::db::db().faces.is_empty() {
+            return; // no host fonts: nothing to shape with
+        }
+        let blue = (10..70).flat_map(|x| (12..42).map(move |y| (x, y))).filter(|&(x, y)| { let (r, g, b) = imgalt_px(&e, x, y); b > 200 && r < 100 && g < 100 }).count();
+        assert!(blue > 40, "blue ink pixels: {blue}");
+        assert_eq!(imgalt_px(&e, 5, 30), FIT_W);
+    }
+
+    /// SR1287: `<img src=data:image/svg+xml>` keeps its own road (decode_svg at the image's size). Chromium 158: a 10x10 red img.
+    #[test]
+    fn svg_inline_img_data_svg_unmoved() {
+        let mut e = svgi_engine("", r#"<img id="i" style="display:block" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='rgb(255,0,0)'/></svg>">"#);
+        assert_eq!(svgi_rect(&mut e, "i"), (0.0, 0.0, 10.0, 10.0));
+        assert_eq!(imgalt_px(&e, 5, 5), SVGI_R);
+    }
+
+    /// SR1287: an inline svg is inline-level: computed `display: inline`; an icon in a line of text sits on it. Chromium 158:
+    /// `inline`; the 16px icon after "Save " at [40.921875,0,16,16].
+    #[test]
+    fn svg_inline_is_inline_level_in_text() {
+        let mut e = svgi_engine("", r#"<p style="margin:0">Save <svg id="s" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="rgb(255,0,0)"/></svg> now</p>"#);
+        assert_eq!(audit_css_cs(&mut e, "s", "display"), "inline");
+        let r = svgi_rect(&mut e, "s");
+        assert!((r.0 - 40.9).abs() <= 1.0 && r.1.abs() <= 1.0 && (r.2, r.3) == (16.0, 16.0), "{r:?}");
+        assert_eq!(imgalt_px(&e, (r.0 + 8.0) as usize, 8), SVGI_R);
+    }
+
+    /// SR1287: a default (inline) 24px icon in a default button sizes the button exactly as a 24px img does (the one replaced
+    /// road). Chromium 158: button [0,0,40,33] for both (the 3px under the icon is the line's strut descent, the img's too),
+    /// svg [8,3,24,24].
+    #[test]
+    fn svg_inline_icon_in_default_button() {
+        let mut e = svgi_engine("", r#"<button id="b"><svg id="s" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="rgb(255,0,0)"/></svg></button>"#);
+        let (b, s) = (svgi_rect(&mut e, "b"), svgi_rect(&mut e, "s"));
+        let mut i = svgi_engine("", r#"<button id="b"><img id="s" width="24" height="24" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'/>"></button>"#);
+        let (ib, is) = (svgi_rect(&mut i, "b"), svgi_rect(&mut i, "s"));
+        assert_eq!((b, s), (ib, is), "svg button / icon vs img button / icon");
+        assert!((b.2 - 40.0).abs() <= 1.0 && (s.0 - 8.0).abs() <= 1.0 && (s.2, s.3) == (24.0, 24.0), "button {b:?} svg {s:?}");
+        assert_eq!(imgalt_px(&e, (s.0 + 12.0) as usize, (s.1 + 12.0) as usize), SVGI_R);
+    }
+
+    /// SR1287: a 24x24 icon as a flex item beside a label. Chromium 158: [0,0,24,24], (12,12) red.
+    #[test]
+    fn svg_inline_flex_item_24() {
+        let mut e = svgi_engine("", r#"<div style="display:flex;align-items:center"><svg id="s" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="rgb(255,0,0)"/></svg><span>label</span></div>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 24.0, 24.0));
+        assert_eq!(imgalt_px(&e, 12, 12), SVGI_R);
+    }
+
+    /// SR1287: an author `display: block` takes the svg off the text line. Chromium 158: [0,18,20,10], (10,23) red.
+    #[test]
+    fn svg_inline_display_block_override() {
+        let mut e = svgi_engine("", r#"<div>ab<svg id="s" style="display:block" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
+        let r = svgi_rect(&mut e, "s");
+        assert!(r.0 == 0.0 && (r.1 - 18.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+        assert_eq!(imgalt_px(&e, 10, (r.1 + 5.0) as usize), SVGI_R);
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
