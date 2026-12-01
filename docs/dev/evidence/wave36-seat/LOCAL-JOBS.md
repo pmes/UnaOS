@@ -30,3 +30,16 @@ What the local seat does next, in order:
    - A `:` key is sent as `key:colon` (trunk SR1129: a key name carries no `:`).
 3. Owed, named, not built: STRIA-STACK-LAYER-GRADE (a stack layer does not record its track, so SR957's per-clip grade cannot be looked up).
 4. Then the remaining 23 unfolded `exec-rmbp-stria*` branches and SR9138 onward, cut from `seat-merge-stria` until it is on trunk.
+
+## Update 2026-12-01 00:15Z: full host suites on trunk af5b6df2b
+
+Read-only audit after ~60 folds verified with filtered runs: `cargo test -p layout_core` 438/0, `cargo test -p aether --lib` 1128/0 (1 ignored by source), aether integration suites (28 targets) 210/1, css_core 17/0, font_core 64/0. The one red was a stale pin from SR767 (2026-11-17): `handlers/aether/tests/testroot.rs` checked the old bare font-index filename; fixed by the seat (the index is named after the font directory list). No red from the 2026-11-30 folds.
+
+Page-visible defects found and fixed on trunk in this run (each with tests; the local seat's QEMU / metal captures should now show them working):
+- SR1215: requestAnimationFrame callbacks registered after load, IntersectionObserver and ResizeObserver never ran in the live frame loop (`AetherEngine::tick`).
+- SR1216: a load-time rAF loop stopped after 8 passes; stylesheet animations present at load, load-time `el.animate()` and the first transition after load never ran.
+- SR1217: `<img>` never fired `load` / `error`. SR1218: `document.fonts` did not exist.
+- SR1177 / SR1192 / SR1197 / SR1201 / SR1211: script page scroll was never applied; no `scroll` / `scrollend` / cancelable `wheel` events from user input.
+- SR1198 / SR1204 / SR1208 / SR1214: two engines on one thread shared (and wiped) cascade caches and script realm state.
+
+Kernel-side twins the local seat owes (user-aether is the no_std painter; none of the above touched it): the plaintext per-line direction bit (`InlineLayout::line_rtl`, SR1205), elliptical corner radii (`PaintStyle::radius_v`, SR1195 / SR1200), per-box text-decoration chains (SR1210 / SR1212) and the rtl field / textarea caret mapping (SR1202 / SR1206 / SR1209 / SR1213) are painted only by the host renderer.
