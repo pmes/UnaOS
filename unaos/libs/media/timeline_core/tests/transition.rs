@@ -1575,3 +1575,44 @@ fn striamovetrackshop_delta_frees_the_spot() {
     }
     println!("striamovetrackshop: V1 -> V2 +60 past the taken 0..50, one step; +10 Overlap, B alone Transition, -70 Negative");
 }
+
+// ---- STRIAMOVERESELECTONE (LEDGER SR9819): `move_set` rebuilds the set through the one `commit_moved` (named tail block) ----
+
+/// `nudge+` on V1's three clips and A1's two (`move_set` through `commit_moved`) keeps all five picks on their moved
+/// clips and the primary on its own clip, ONE undo step; the clips sit one tick later.
+#[test]
+fn striamovereselectone_nudge_keeps_every_pick() {
+    use timeline_core::editor::EditorState;
+    let all = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
+    let mut st = EditorState::new(striamovesetcarry_av());
+    st.select_many(&all, false);
+    let primary = st.selection;
+    assert!(primary.is_some());
+    assert_eq!(st.verb("nudge+"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![1, 21, 41]);
+    assert_eq!(st.timeline.tracks[1].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![61, 81]);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, all.to_vec(), primary));
+    println!("striamovereselectone: nudge+ keeps 5 picks and the primary, one step");
+}
+
+/// A locked track refuses all three roads through `commit_moved` by `Locked` (a behaviour change: `clips-up` and the
+/// cross-row set drag were a silent `Ok` no-op): `nudge+` with V1 locked, `clips-up` and `move_set_rows(0, 2, 0)` with
+/// V2 locked; each leaves the timeline, the undo depth, the primary and the set unchanged.
+#[test]
+fn striamovereselectone_locked_track_refuses_by_name() {
+    use timeline_core::editor::EditorState;
+    let three = [(0, 0), (0, 1), (0, 2)];
+    for lock in [0usize, 2] {
+        let mut tl = striamovetracks_av();
+        tl.tracks[lock].locked = true;
+        let mut st = EditorState::new(tl.clone());
+        st.select_many(&three, false);
+        let (sel, set) = (st.selection, st.set.clone());
+        let got = if lock == 0 { vec![st.verb("nudge+")] } else { vec![st.verb("clips-up"), Some(st.move_set_rows(0, 2, 0))] };
+        for r in got {
+            assert_eq!(r, Some(Err(EditError::Locked)), "lock {lock}");
+            assert_eq!((&st.timeline, st.undo_depth(), st.selection, st.set.clone()), (&tl, 0, sel, set.clone()), "lock {lock}");
+        }
+    }
+    println!("striamovereselectone: nudge+ (V1 locked), clips-up and move_set_rows (V2 locked) refused Locked, nothing changed");
+}

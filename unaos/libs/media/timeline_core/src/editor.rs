@@ -246,19 +246,7 @@ impl EditorState {
     pub fn move_set(&mut self, delta: i64) -> Result<(), EditError> {
         let primary = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.move_riding(&self.set, delta)?; // STRIAMOVESETCARRY (SR9301): every set rides the joins between its own clips
-        let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at + delta;
-        let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| (p.0, at(self, p))).collect();
-        let p_at = (primary.0, at(self, primary));
-        self.commit(tl)?;
-        self.set.clear();
-        for &(t, a) in &landed {
-            if let Some(i) = self.timeline.clip_at(t, a) {
-                self.set.push((t, i));
-            }
-        }
-        self.set.sort_unstable();
-        self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
-        self.settle();
+        self.commit_moved(primary, tl, |st, (t, i)| (t, st.timeline.tracks[t].clips[i].at + delta))?; // STRIAMOVERESELECTONE (SR9819): the one rebuild
         Ok(())
     }
 }
@@ -10269,17 +10257,17 @@ impl EditorState {
     pub fn move_tracks(&mut self, up: bool) -> Result<(), EditError> {
         let primary = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.move_tracks(&self.set, up)?;
-        self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.next_track(t, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at));
+        self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.next_track(t, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at))?;
         Ok(())
     }
     /// Commit `tl` (ONE undo step) and rebuild the set and the primary on their clips' landing spots: `to` maps a pick of
     /// the OLD timeline to (its landing track, its landing tick); a landing spot `clip_at` no longer finds drops the pick.
-    /// Called by `move_tracks` and STRIAMOVETRACKSDRAG's `move_set_rows` (`move_set` keeps its own copy: owed
-    /// NLE-MOVE-RESELECT-ONE).
-    fn commit_moved(&mut self, primary: (usize, usize), tl: Timeline, to: impl Fn(&EditorState, (usize, usize)) -> (usize, i64)) {
+    /// Called by `move_tracks` and STRIAMOVETRACKSDRAG's `move_set_rows` (and `move_set`: NLE-MOVE-RESELECT-ONE BUILT by SR9819;
+    /// `commit`'s refusal, e.g. `Locked`, is returned before the set changes).
+    fn commit_moved(&mut self, primary: (usize, usize), tl: Timeline, to: impl Fn(&EditorState, (usize, usize)) -> (usize, i64)) -> Result<(), EditError> {
         let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| to(self, p)).collect();
         let p_at = to(self, primary);
-        self.commit(tl);
+        self.commit(tl)?;
         self.set.clear();
         for &(t, a) in &landed {
             if let Some(i) = self.timeline.clip_at(t, a) {
@@ -10288,7 +10276,7 @@ impl EditorState {
         }
         self.set.sort_unstable();
         self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
-        self.settle();
+        self.settle(); Ok(())
     }
     /// STRIAMOVETRACKS: the `clips-up` / `clips-down` words of [`EditorState::verb`]; `None` for any other word.
     fn move_tracks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -10747,7 +10735,7 @@ impl EditorState {
         let (a, b) = (tl0.track_number(from).ok_or(EditError::NoTrack)?, tl0.track_number(to).ok_or(EditError::NoTrack)?);
         let (up, steps) = (b > a, a.abs_diff(b));
         let tl = self.timeline.move_rows(&self.set, steps, up, delta)?;
-        self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.nth_track(t, steps, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at + delta));
+        self.commit_moved(primary, tl, |st, (t, i)| (st.timeline.nth_track(t, steps, up).unwrap_or(t), st.timeline.tracks[t].clips[i].at + delta))?;
         Ok(())
     }
 }
