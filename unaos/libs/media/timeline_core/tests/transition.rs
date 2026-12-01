@@ -1788,3 +1788,55 @@ fn striatrackoplockpicks_track_remove_refusal_keeps_the_picks() {
     assert_eq!((st.selection, st.target, st.timeline.tracks.len()), (None, None, 2));
     println!("striatrackoplockpicks: a refused track- keeps the selection, the set and the target");
 }
+// ---- STRIALOCKGUARDREPLACE (LEDGER SR9855): a whole replace pairs each locked track by its channel (named tail block) ----
+
+/// V1 + A1 with A1 locked, a snapshot, then `track+ video` (A1 now at index 2): `snapshot-restore` of the two-track value
+/// passes in one undo step (refused `Locked` by the index walk), A1 locked at index 1 with its clips. A snapshot of V1 +
+/// A1 + A2 whose A2 holds A1's clips and whose A1 lost its first clip, restored over V1 + V2 + A1 with A1 locked, is
+/// refused `Locked` with nothing changed (the index walk read the snapshot's A2 and passed it).
+#[test]
+fn strialockguardreplace_snapshot_restore_pairs_by_channel() {
+    use timeline_core::editor::EditorState;
+    let a1 = striacommitresult_tl().tracks[1].clips.clone();
+    let mut st = EditorState::new(striacommitresult_tl());
+    for w in ["track-lock A", "snapshot s", "track+ video"] {
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+    }
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[2].locked), (3, true), "A1 at index 2");
+    let depth = st.undo_depth();
+    assert_eq!(st.verb("snapshot-restore s"), Some(Ok(())), "A1 unchanged in the snapshot");
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[1].locked, &st.timeline.tracks[1].clips), (2, true, &a1));
+    assert_eq!(st.undo_depth(), depth + 1, "one undo step");
+
+    let mut kept = striacommitresult_tl();
+    let twin = kept.tracks[1].clone();
+    kept.tracks.push(twin);
+    kept.tracks[1].clips.remove(0);
+    assert_eq!(&kept.tracks[2].clips, &a1, "the snapshot's A2 holds A1's clips");
+    let mut st = EditorState::new(kept);
+    assert_eq!(st.verb("snapshot s"), Some(Ok(())));
+    st.timeline = striacommitresult_tl();
+    for w in ["track+ video", "track-lock A"] {
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+    }
+    assert!(st.timeline.tracks[2].locked && st.timeline.tracks[2].clips == a1);
+    let before = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("snapshot-restore s"), Some(Err(EditError::Locked)), "A1's clips would be replaced");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), before, "refused: nothing changed");
+    println!("strialockguardreplace: snapshot-restore pairs locked A1 by channel (passes after track+, refuses a replaced A1)");
+}
+
+/// `restore` (the face's `recover` road) of the two-track value after `track+ video` with A1 locked: true, the value is
+/// the timeline, A1 still locked at index 1.
+#[test]
+fn strialockguardreplace_restore_pairs_by_channel() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(striacommitresult_tl());
+    assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+    let two = st.timeline.clone();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    let depth = st.undo_depth();
+    assert!(st.restore(two.clone()));
+    assert_eq!((&st.timeline, st.timeline.tracks[1].locked, st.undo_depth()), (&two, true, depth + 1));
+    println!("strialockguardreplace: restore after track+ video passes the unchanged locked A1");
+}

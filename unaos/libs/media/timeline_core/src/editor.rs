@@ -13479,7 +13479,7 @@ impl EditorState {
 impl EditorState {
     /// THE one edit path with the track map of the edit (`None`: the identity): the guard, the undo push, `settle`.
     #[must_use] fn commit_mapped(&mut self, tl: Timeline, map: Option<TrackMap>) -> Result<(), EditError> {
-        self.timeline.lock_guard_by(&tl, &|t| map.map_or(Some(t), |m| m.fwd(t)))?;
+        self.timeline.lock_guard_by(&tl, &|t| map.map_or_else(|| self.timeline.channel_to(&tl, t), |m| m.fwd(t)))?; // STRIALOCKGUARDREPLACE (SR9855): no map (a whole replace too) pairs each locked track by its channel, the identity when the kinds are unchanged (lib.rs tail)
         let old = core::mem::replace(&mut self.timeline, tl);
         self.undo.push(old);
         self.hist.pushed();

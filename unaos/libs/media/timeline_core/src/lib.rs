@@ -8150,3 +8150,92 @@ mod strialockguardindex_tests {
         assert_eq!(twins.lock_guard_by(&gone, &|t| TrackMap::Remove(1).fwd(t)), Err(EditError::Locked));
     }
 }
+// ---- STRIALOCKGUARDREPLACE (LEDGER SR9855): the lock guard pairs tracks by channel when the edit carries no track map (named tail block) ----
+// NLE-LOCK-GUARD-REPLACE. A whole-timeline replace (`snapshot-restore`, the host face's `recover`) commits a value whose
+// track list may differ from the current one, with no `TrackMap`: its tracks are not derived from the current ones by a
+// known op. The one identity the document gives a track is its channel, kind and ordinal among the tracks of its kind
+// (`V1`, `A2`; edl.rs `track_of`, `* UNA LOCK <ch>`), so a commit with no map pairs each locked track with the track of
+// the same channel in the value (`channel_to`); the content rule of `lock_guard_by` is unchanged. Before this the guard
+// paired by index: with A1 locked after `track+ video` (A1 at index 2), restoring a two-track snapshot was refused though
+// A1 was unchanged, and a snapshot whose A2 held A1's clips passed while A1's own clips were replaced. When the kind
+// sequence is unchanged (every commit but a whole replace) the channel pairing IS the identity, so every other verdict
+// stays. `lock_guard` (the identity) is unchanged. FOLD NOTE: SR9836's `recover_refusal` probe calls `lock_guard`; at
+// the fold it calls `lock_guard_replace`, one line, so the tracks it names are the commit's verdict (its text unchanged).
+impl Timeline {
+    /// STRIALOCKGUARDREPLACE: the index in `after` of the track with track `t`'s channel (its kind, and its number among
+    /// the tracks of that kind); `None` for no track `t`, or no such channel in `after`.
+    pub fn channel_to(&self, after: &Timeline, t: usize) -> Option<usize> {
+        let kind = self.tracks.get(t)?.kind;
+        let n = self.track_number(t)?;
+        (0..after.tracks.len()).filter(|&j| after.tracks[j].kind == kind).nth(n - 1)
+    }
+    /// STRIALOCKGUARDREPLACE: [`Timeline::lock_guard_by`] pairing each locked track by its channel (the guard of a
+    /// commit with no track map).
+    pub fn lock_guard_replace(&self, after: &Timeline) -> Result<(), EditError> {
+        self.lock_guard_by(after, &|t| self.channel_to(after, t))
+    }
+}
+
+#[cfg(test)]
+mod strialockguardreplace_tests {
+    use super::*;
+
+    /// V1 + A1 + A2: X = A[13,23)@0, B[0,10)@10 on V1 and A1, Z = B[5,15)@0 on A2.
+    fn three() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+        }
+        tl.tracks[2].clips = alloc::vec![Clip::new(b, 5, 15, 0)];
+        tl
+    }
+
+    /// M3: a track pairs with the track of its kind at its number, wherever its index; no such channel is `None`.
+    #[test]
+    fn strialockguardreplace_channel_pairs_by_kind_ordinal() {
+        let l = three();
+        let ins = l.insert_track(Kind::Video).unwrap();
+        assert_eq!((0..3).map(|t| l.channel_to(&ins, t)).collect::<Vec<_>>(), alloc::vec![Some(0), Some(2), Some(3)], "V1 V2 A1 A2");
+        assert_eq!(l.channel_to(&ins, 3), None, "no track 3 in self");
+        let short = l.remove_track(2).unwrap();
+        assert_eq!((l.channel_to(&short, 1), l.channel_to(&short, 2)), (Some(1), None), "V1 A1: no A2 in the value");
+    }
+
+    /// M3 (the seat's pin): a plain commit with an unchanged kind sequence pairs every track with itself, so each verdict
+    /// equals the index guard's, on the three-track fixture with A1 locked.
+    #[test]
+    fn strialockguardreplace_unchanged_kinds_pair_by_identity() {
+        let l = three().set_track_lock(1, true).unwrap();
+        let edits = [l.trim_in(0, 1, 2).unwrap(), l.trim_in(1, 1, 2).unwrap(), l.trim_in(2, 0, 7).unwrap()];
+        for after in &edits {
+            assert_eq!((0..3).map(|t| l.channel_to(after, t)).collect::<Vec<_>>(), (0..3).map(Some).collect::<Vec<_>>());
+            assert_eq!(l.lock_guard_replace(after), l.lock_guard(after));
+        }
+        assert_eq!(l.lock_guard_replace(&edits[1]), Err(EditError::Locked), "A1 trimmed");
+        assert_eq!((l.lock_guard_replace(&edits[0]), l.lock_guard_replace(&edits[2])), (Ok(()), Ok(())));
+    }
+
+    /// M3: the two faults. A1 locked, then a video track inserted (A1 at index 2): the value before the insert passes by
+    /// channel (refused by index); a value whose A2 holds A1's clips and whose A1 holds others is refused by channel
+    /// (passed by index); a locked A2 the value lacks is refused.
+    #[test]
+    fn strialockguardreplace_replace_kats() {
+        let two = three().remove_track(2).unwrap().set_track_lock(1, true).unwrap();
+        let cur = two.insert_track(Kind::Video).unwrap();
+        assert!(cur.tracks[2].locked && cur.tracks[2].clips == two.tracks[1].clips);
+        assert_eq!(cur.lock_guard(&two), Err(EditError::Locked), "by index: no track 2 in the value");
+        assert_eq!(cur.lock_guard_replace(&two), Ok(()), "by channel: A1 unchanged");
+        let mut swapped = three();
+        swapped.tracks.swap(1, 2);
+        assert_eq!(swapped.tracks[2].clips, cur.tracks[2].clips, "the value's A2 holds A1's clips");
+        assert_eq!(cur.lock_guard(&swapped), Ok(()), "by index: track 2 reads the value's A2");
+        assert_eq!(cur.lock_guard_replace(&swapped), Err(EditError::Locked), "by channel: A1's clips replaced");
+        let a2 = three().set_track_lock(2, true).unwrap();
+        assert_eq!(a2.lock_guard_replace(&three().remove_track(2).unwrap()), Err(EditError::Locked), "A2 gone");
+    }
+}
