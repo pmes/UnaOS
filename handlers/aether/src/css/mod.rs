@@ -653,7 +653,7 @@ pub fn author_declarations(
     vw: f32,
     vh: f32,
 ) -> std::collections::HashMap<html_core::NodeId, Vec<css_core::parser::Declaration>> {
-    let mut all: Vec<String> = sheets.to_vec();
+    let mut all: Vec<String> = sheets.to_vec(); all.extend(script_link_sheets(doc, root)); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the same composed list the cascade reads
     ADOPTED.with(|a| {
         if let Some((d, list)) = a.borrow().as_ref() {
             if d.id() == root {
@@ -692,7 +692,7 @@ pub fn apply_stylesheets_scoped(layout_tree: &mut LayoutTree, sheets: &[String],
 }
 
 fn apply_stylesheets_inner(layout_tree: &mut LayoutTree, sheets: &[String], hover: Option<&[html_core::NodeId]>) {
-    let effective = with_adopted(layout_tree, sheets);
+    let linked = with_script_links(layout_tree, sheets); let effective = with_adopted(layout_tree, &linked); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the document's script-link sheets (tree order) after the caller's, before the adopted
     let sheets: &[String] = &effective;
     let mut round = apply_stylesheets_with(layout_tree, sheets, None, hover);
     if let Some(sizes) = round.containers.take() {
@@ -2224,4 +2224,186 @@ pub(crate) fn in_display_none(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
 #[cfg(test)]
 pub(crate) fn top_layer_docs() -> usize {
     TOP_LAYER_PAINT.with(|t| t.borrow().len())
+}
+
+// ---- AETHERSCRIPTINSERTEDSTYLESHEET (LEDGER SR1238): script-inserted <link rel=stylesheet> fetched off-thread, settled in tick, composed in tree order (named tail block) ----
+
+type LinkDoc = std::rc::Weak<std::cell::RefCell<html_core::Document>>;
+
+thread_local! {
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the in-flight set (request id, document, link, url, preload). The Weak keeps the
+    /// arena's address from naming a later document: a late settle for a document that is gone is dropped.
+    static LINK_PENDING: std::cell::RefCell<Vec<(u64, LinkDoc, usize, String, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The applied script-link sheets (document, link, url, text).
+    static LINKED: std::cell::RefCell<Vec<(LinkDoc, usize, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The fetched `rel=preload as=style` texts (document, url, text), taken by that url's stylesheet request (no second fetch).
+    static LINK_PRELOADED: std::cell::RefCell<Vec<(LinkDoc, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): settled fetches (asking engine thread, request id, text; None = refused, failed or
+/// not text/css), pushed by the fetch thread, drained by the asking thread's [`take_script_links_settled`].
+static LINK_DONE: std::sync::Mutex<Vec<(std::thread::ThreadId, u64, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+static LINK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn same_doc(w: &LinkDoc, a: &crate::dom::Arena) -> bool {
+    std::ptr::eq(w.as_ptr(), std::rc::Rc::as_ptr(a))
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): HTML §4.6.7 `el`'s fetch target now: (absolute href, preload) for a main-document
+/// `<link>` whose rel holds `stylesheet` (not `alternate`, no non-CSS `type`, not `disabled`) or `preload` with `as=style`.
+fn link_target(el: usize) -> Option<(String, bool)> {
+    if !crate::js::dom::in_main_document(el) {
+        return None;
+    }
+    let (rel, href, ty, as_, disabled) = crate::js::dom::with_doc(|d| {
+        let e = d.element(html_core::NodeId(el)).filter(|e| e.is_html("link"))?;
+        Some((e.attr("rel").unwrap_or("").to_ascii_lowercase(), e.attr("href").map(str::to_string), e.attr("type").map(|t| t.trim().to_ascii_lowercase()), e.attr("as").map(|a| a.trim().to_ascii_lowercase()), e.attr("disabled").is_some()))
+    })?;
+    let has = |w: &str| rel.split_ascii_whitespace().any(|t| t == w);
+    let sheet = has("stylesheet") && !has("alternate") && ty.as_deref().is_none_or(|t| t.is_empty() || t == "text/css") && !disabled;
+    let preload = !sheet && has("preload") && as_.as_deref() == Some("style");
+    let href = href.filter(|h| !h.trim().is_empty())?;
+    (sheet || preload).then(|| crate::js::dom::resolve_url(crate::js::dom::node_document(el), &href)).flatten().map(|u| (u, preload))
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): js/dom.rs `insert`'s post-insertion hook: every `<link>` of the inserted subtree.
+pub fn script_link_inserted(n: usize) {
+    let links: Vec<usize> = crate::js::dom::with_doc(|d| std::iter::once(html_core::NodeId(n)).chain(d.descendants(html_core::NodeId(n))).filter(|i| d.element(*i).is_some_and(|e| e.is_html("link"))).map(|i| i.0).collect());
+    for l in links {
+        script_link_update(l);
+    }
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): js/dom.rs `attribute_changed`'s hook: a link's href / rel / as / type / disabled.
+pub fn script_link_mutation(el: usize, local: &str) {
+    if matches!(local, "href" | "rel" | "as" | "type" | "disabled") && crate::js::dom::with_doc(|d| d.element(html_core::NodeId(el)).is_some_and(|e| e.is_html("link"))) {
+        script_link_update(el);
+    }
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a link that is no longer a sheet drops its rules (a `disabled` one keeps them for
+/// re-enabling; composition skips it); a new target is asked once: a preloaded text settles it without a request, data: /
+/// blob: read locally, http(s) on the shared blocking client (jar + cache) on its own thread with a 30 s timeout.
+fn script_link_update(el: usize) {
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return };
+    let target = link_target(el);
+    if target.as_ref().is_none_or(|t| t.1) && crate::js::dom::attr_value(el, "disabled").is_none() {
+        LINKED.with(|l| l.borrow_mut().retain(|e| !(same_doc(&e.0, &arena) && e.1 == el)));
+    }
+    let Some((url, preload)) = target else { return };
+    if LINKED.with(|l| l.borrow().iter().any(|e| same_doc(&e.0, &arena) && e.1 == el && e.2 == url)) || LINK_PENDING.with(|p| p.borrow().iter().any(|e| same_doc(&e.1, &arena) && e.2 == el && e.3 == url && e.4 == preload)) {
+        return;
+    }
+    let (id, me) = (LINK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed), std::thread::current().id());
+    LINK_PENDING.with(|p| p.borrow_mut().push((id, std::rc::Rc::downgrade(&arena), el, url.clone(), preload)));
+    let done = move |t: Option<String>| LINK_DONE.lock().unwrap().push((me, id, t));
+    let preloaded = if preload { None } else { LINK_PRELOADED.with(|p| { let mut p = p.borrow_mut(); let i = p.iter().position(|e| same_doc(&e.0, &arena) && e.1 == url)?; Some(p.swap_remove(i).2) }) };
+    let Some(u) = crate::security::stylesheet_url(Some(el), &url) else { return done(None) };
+    if preloaded.is_some() {
+        return done(preloaded);
+    }
+    if u.starts_with("data:") || u.starts_with("blob:") {
+        return done(crate::js::host::fetch_script_text(&u).ok());
+    }
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return done(None);
+    }
+    std::thread::Builder::new()
+        .name("aether-link-css".into())
+        .spawn(move || {
+            use std::io::Read;
+            let text = (|| -> Option<String> {
+                let client = crate::net::blocking_client_builder().timeout(std::time::Duration::from_secs(30)).build().ok()?;
+                let mut resp = client.get(&u).send().ok()?;
+                let css = resp.headers().get("content-type").is_none_or(|t| t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/css"));
+                if !(200..300).contains(&resp.status().as_u16()) || !css {
+                    return None;
+                }
+                let mut body = Vec::new();
+                resp.read_to_end(&mut body).ok()?;
+                (body.len() <= 10 << 20).then(|| String::from_utf8(body).ok()).flatten()
+            })();
+            if text.is_none() {
+                crate::ledger::record_css(&format!("stylesheet-fetch-failed:{u}"));
+            }
+            done(text)
+        })
+        .ok();
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the tick drain. A request whose document is gone, or whose link no longer targets
+/// its url (removed, href / rel swapped), is dropped with no event; a sheet (SRI-checked) replaces its link's old one and
+/// fires `load`, a failure drops it and fires `error`; a preload's text waits for its link's `stylesheet`. Answers how many.
+pub fn take_script_links_settled() -> usize {
+    let me = std::thread::current().id();
+    let mine: Vec<(u64, Option<String>)> = {
+        let mut q = LINK_DONE.lock().unwrap();
+        if !q.iter().any(|e| e.0 == me) {
+            return 0;
+        }
+        let (m, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *q).into_iter().partition(|e| e.0 == me);
+        *q = rest;
+        m.into_iter().map(|(_, i, t)| (i, t)).collect()
+    };
+    let page = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone());
+    let mut n = 0;
+    for (id, text) in mine {
+        let Some((_, w, el, url, preload)) = LINK_PENDING.with(|p| { let mut p = p.borrow_mut(); let i = p.iter().position(|e| e.0 == id)?; Some(p.swap_remove(i)) }) else { continue };
+        let Some(arena) = page.as_ref().filter(|a| same_doc(&w, a)) else { continue };
+        if link_target(el) != Some((url.clone(), preload)) {
+            continue;
+        }
+        let eligible = crate::security::origin::Origin::of(&crate::js::page_url()).same_origin(&crate::security::origin::Origin::of(&url)) || crate::js::dom::attr_value(el, "crossorigin").is_some();
+        let text = text.filter(|t| crate::js::dom::attr_value(el, "integrity").is_none_or(|i| i.trim().is_empty()) || crate::security::stylesheet_integrity_ok(el, &url, t, eligible));
+        let ok = text.is_some();
+        match text {
+            Some(t) if preload => LINK_PRELOADED.with(|p| p.borrow_mut().push((w, url, t))),
+            Some(t) => LINKED.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| !(same_doc(&e.0, arena) && e.1 == el)); l.push((w, el, url, t)); }),
+            None if !preload => LINKED.with(|l| l.borrow_mut().retain(|e| !(same_doc(&e.0, arena) && e.1 == el))),
+            None => {}
+        }
+        crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+        n += 1;
+    }
+    LINKED.with(|l| l.borrow_mut().retain(|e| e.0.strong_count() > 0));
+    LINK_PRELOADED.with(|p| p.borrow_mut().retain(|e| e.0.strong_count() > 0));
+    if n > 0 {
+        crate::js::touch();
+    }
+    n
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `d`'s script-link sheets in the TREE ORDER of their links (a disconnected, disabled
+/// or no-longer-stylesheet link gives nothing; `media` wraps the text in `@media`); empty when no script link settled in `d`.
+fn script_link_sheets(d: &html_core::Document, root: html_core::NodeId) -> Vec<String> {
+    let mine: Vec<(usize, String)> = LINKED.with(|l| l.borrow().iter().filter(|e| e.0.upgrade().is_some_and(|a| std::ptr::eq(a.as_ptr() as *const html_core::Document, d))).map(|e| (e.1, e.3.clone())).collect());
+    if mine.is_empty() {
+        return Vec::new();
+    }
+    d.descendants(root)
+        .filter_map(|i| {
+            let (_, text) = mine.iter().find(|m| m.0 == i.0)?;
+            let e = d.element(i).filter(|e| e.attr("disabled").is_none() && e.attr("rel").is_some_and(|r| r.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet"))))?;
+            match e.attr("media").map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all")) {
+                Some(m) if m.contains(['{', '}', ';']) => None,
+                Some(m) => Some(format!("@media {m} {{\n{text}\n}}")),
+                None => Some(text.clone()),
+            }
+        })
+        .collect()
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `sheets` with the tree's document's script-link sheets after them (Borrowed, and
+/// no walk, for every document without one).
+fn with_script_links<'a>(tree: &LayoutTree, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
+    let extra = match tree.node_map.get(&tree.root_node) {
+        Some(root) if !LINKED.with(|l| l.borrow().is_empty()) => root.arena().try_borrow().map(|d| script_link_sheets(&d, root.id())).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if extra.is_empty() {
+        return std::borrow::Cow::Borrowed(sheets);
+    }
+    let mut v = sheets.to_vec();
+    v.extend(extra);
+    std::borrow::Cow::Owned(v)
 }
