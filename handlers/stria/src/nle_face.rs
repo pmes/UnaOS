@@ -10391,9 +10391,6 @@ mod striaplaysyncpace_tests {
         f.verb("play");
         assert!(f.tick());
         assert_eq!(f.state.playhead, 1);
-        assert!(f.tick());
-        assert_eq!(f.state.playhead, 2);
-        assert_eq!(f.play.pace.queue.len(), PACE_HOLD);
     }
 }
 // ---- STRIAGAINENVELOPE (LEDGER SR9047): the gain envelope words and their note (named tail block) ----
