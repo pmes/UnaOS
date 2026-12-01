@@ -34993,3 +34993,29 @@ fn striapointnavxkeys_face_alt_period() {
     assert_eq!(face.state.playhead, 14);
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
 }
+
+// ---- STRIASOURCEUSEDRATE (LEDGER SR10120): the `used` note on a rated and a reversed clip keeps src_in..src_out (named tail block) ----
+
+/// Hand-worked on synth_fixture: V1 A[13,23)@0 at 2x (end 5), V1 A[23,33)@25 reversed, A1's first clip A[20,23)@0 (end 3).
+/// `used` on the 2x clip lists A1's A[20,23) (source 13..23 overlaps; a src_in + len rule, 13..18, would say "only this
+/// clip"); `used` on the reversed clip lists A1's A[23,33) and not A[20,23), which only touches 23. No undo step, not dirty.
+#[test]
+fn striasourceusedrate_face_note_keeps_source_range() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[0] = tl.tracks[0].clips[0].at_rate(0x2_0000);
+    tl.tracks[0].clips[2] = Clip { reverse: true, ..tl.tracks[0].clips[2] };
+    tl.tracks[1].clips[0] = Clip { src_in: 20, ..tl.tracks[1].clips[0] };
+    tl.validate().unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("used"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used: 2 clips of A overlap 13..23")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("used"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used: 2 clips of A overlap 23..33")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2), (1, 2)]));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striasourceusedrate: used on 2x -> 13..23, on reversed -> 23..33");
+}
