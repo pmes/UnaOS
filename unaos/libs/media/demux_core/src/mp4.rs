@@ -1089,8 +1089,8 @@ fn btrt_box(data: &[u8], kids: &[BoxHeader]) -> Option<(u32, u32, u32)> {
 // u8 count, per chapter a u64 start in 100 ns units, a u8 title length, the title bytes (UTF-8, lossy). A short read keeps
 // the chapters read so far; a file cut short is walked as `Demuxer::open_partial` walks it.
 
-/// STRIACHAPTERSMKV (SR9096): the file's `chpl` chapters as (start ns, title), in file order; empty when it has none.
-pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): the triple of `facts::chapters_of`; chpl carries no end (None)
+/// STRIACHAPTERSMKV (SR9096): the file's `chpl` chapters as (start ns, title), in file order; empty when it has none. STRIACHAPTERSQTPROBE (SR10149): the chpl half of [`chapters`] (file tail).
+fn chpl_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTERSRANGE (SR9121): the triple of `facts::chapters_of`; chpl carries no end (None)
     let mut out = Vec::new();
     let top = boxes_partial(data);
     let Some(moov) = child(&top, b"moov") else { return out };
@@ -1108,4 +1108,52 @@ pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPTE
         out.push((start.saturating_mul(100).min(i64::MAX as u64) as i64, String::from_utf8_lossy(title).into_owned(), None)); // STRIACHAPTERSRANGE (SR9121): chpl has no end
     }
     out
+}
+
+// ---- STRIACHAPTERSQTPROBE (LEDGER SR10149): a QuickTime chapter track read back (named tail block) ----
+// NLE-CHAPTERS-QT-PROBE: a trak's `tref/chap` names the chapter track; that track's samples (read by the demuxer's own
+// `parse_moov` / `build_table`) are QuickTime text / tx3g samples: a u16 BE length, then the title bytes (UTF-8, lossy).
+// Each sample gives (start ns, title, Some(end ns)) from its pts and duration. `chpl` wins when the file has one, so every
+// file read before reads the same. Not read: chapter samples inside `moof`, UTF-16 titles, the `encd` atom.
+
+/// STRIACHAPTERSMKV (SR9096) / STRIACHAPTERSQTPROBE (SR10149): the file's chapters as (start ns, title, end ns): its
+/// `chpl`, else its QuickTime chapter track; empty when it has neither.
+pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
+    let nero = chpl_chapters(data);
+    if !nero.is_empty() {
+        return nero;
+    }
+    qt_chapters(data)
+}
+
+/// STRIACHAPTERSQTPROBE (SR10149): the chapter track a `tref/chap` names, one triple per sample, in file order. A sample
+/// cut short or outside the file keeps the chapters read so far; a moov `parse_moov` refuses gives none.
+fn qt_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
+    let mut out = Vec::new();
+    let top = boxes_partial(data);
+    let Some(moov) = child(&top, b"moov") else { return out };
+    let Ok(kids) = children(data, moov) else { return out };
+    let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(data, t)) else { return out };
+    let Ok(m) = parse_moov(data, moov) else { return out };
+    let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return out };
+    for s in &t.samples {
+        let from = s.offset as usize;
+        let Some(bytes) = data.get(from..from.saturating_add(s.size as usize)) else { break };
+        let mut r = Reader::new(bytes);
+        let Ok(len) = r.u16() else { break };
+        let Ok(title) = r.bytes(len as usize) else { break };
+        let start = t.track.timebase.to_ns(s.pts);
+        let end = t.track.timebase.to_ns(s.pts.saturating_add(s.duration.min(i64::MAX as u64) as i64));
+        out.push((start, String::from_utf8_lossy(title).into_owned(), Some(end)));
+    }
+    out
+}
+
+/// STRIACHAPTERSQTPROBE (SR10149): the first track id a trak's `tref/chap` names.
+fn chap_ref(data: &[u8], trak: &BoxHeader) -> Option<u32> {
+    let kids = children(data, trak).ok()?;
+    let tref = child(&kids, b"tref")?;
+    let refs = children(data, tref).ok()?;
+    let chap = child(&refs, b"chap")?;
+    body(data, chap).u32().ok()
 }
