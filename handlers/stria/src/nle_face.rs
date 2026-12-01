@@ -3296,10 +3296,10 @@ impl Face {
 impl Face {
     /// STRIASELECTIONREELS: the `selection-reels` word's note; `None` for any other word.
     fn selection_reels_word(&mut self, v: &str) -> Option<bool> {
-        let Some(arg) = selection_reels_arg(v) else {
+        let (v, find) = selection_reels_find(v); let Some(arg) = selection_reels_arg(v).map(|a| a.and_then(|f| find.clone().map(|_| f))) else { // STRIASELECTIONREELSFIND (SR9696): `find <text>` cut off the raw word first, the argument's refusal before find's (file tail)
             return None;
         };
-        let ((by_track, order), head) = match arg { Ok(f) => (f, selection_reels_head(f)), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail); STRIASELECTIONREELSTIME (SR9659): the pair and its head (file tail); STRIASELECTIONREELSCOUNT (SR9684): the pair's second part is the order (file tail)
+        let ((by_track, order), head) = match arg { Ok(f) => (f, selection_reels_head(f) + &selection_reels_find_head(&find)), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail); STRIASELECTIONREELSTIME (SR9659): the pair and its head (file tail); STRIASELECTIONREELSCOUNT (SR9684): the pair's second part is the order (file tail)
         let tl = &self.state.timeline;
         let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
         if clips.is_empty() {
@@ -3329,6 +3329,8 @@ impl Face {
         if let Some(b) = buckets.iter().find(|b| b.0.is_none()) {
             entries.push(word("?", b.1, b.2));
         }
+        if let Ok(Some(t)) = find { entries.retain(|e| selection_reels_found(&e.2, t)); } // STRIASELECTIONREELSFIND (SR9696): only the entries whose name holds the text, before the sort and cap (file tail)
+        if entries.is_empty() { self.note = Some(format!("{head}: none of the selection")); return Some(true); } // STRIASELECTIONREELSFIND (SR9696): find left no entry (a note, not a refusal)
         let entries = selection_reels_order(entries, order); // STRIASELECTIONREELSTIME (SR9659): longest first when by-time, then the text (file tail); STRIASELECTIONREELSCOUNT (SR9684): most clips first when by-count (file tail)
         let note = if entries.len() > 6 {
             format!("{head}: {}, and {} more", entries[..6].join(", "), entries.len() - 6)
@@ -3344,7 +3346,7 @@ impl Face {
 // NLE-SELECTION-REELS-TRACKS. `selection-reels tracks` groups the parent's note by TRACK instead of by reel: the same one
 // bucket pass keyed by the track index, entries `<V1> <n> clip(s) <total>` in track order through the chain's
 // `selection_label` / `selection_tc`, the same cap of six and `, and <k> more` tail, the prefix `selection-reels tracks:`.
-// Any other argument refuses `selection-reels: '<arg>' is not tracks, by-time or by-count` on the message row, the note left as it was; the
+// Any other argument refuses `selection-reels: '<arg>' is not tracks, by-time, by-count or find <text>` on the message row, the note left as it was; the
 // bare word is byte-identical. A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-TRACKS-KEY (no
 // button or key for the argument form).
 
@@ -3363,7 +3365,7 @@ fn selection_reels_arg(v: &str) -> Option<Result<(bool, SelectionReelsOrder), St
         ["tracks", "by-time"] | ["by-time", "tracks"] => Ok((true, SelectionReelsOrder::ByTime)), // STRIASELECTIONREELSTIME (SR9659): either order
         ["by-count"] => Ok((false, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684)
         ["tracks", "by-count"] | ["by-count", "tracks"] => Ok((true, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684): either order; beside by-time it falls to the refusal
-        _ => Err(format!("selection-reels: '{}' is not tracks, by-time or by-count", rest.join(" "))),
+        _ => Err(format!("selection-reels: '{}' is not tracks, by-time, by-count or find <text>", rest.join(" "))), // STRIASELECTIONREELSFIND (SR9696): the refusal names find
     })
 }
 
@@ -3422,4 +3424,50 @@ impl SelectionReelsOrder {
             Self::ByCount => count as i64,
         }
     }
+}
+
+// ---- STRIASELECTIONREELSFIND (LEDGER SR9696): the selection-reels find filter (named tail block) ----
+// NLE-SELECTION-REELS-FIND. `selection-reels find <text>` keeps only the entries whose reel name (with `tracks`, track
+// label) holds the text, case-insensitively, through the parent's one walk, entry list, sort and cap: the filter runs on
+// the entries before the sort. `find` takes the REST of the raw word as its text (inner spaces kept), cut off before the
+// parent's argument fn reads the words before it, so it comes last (`selection-reels tracks by-count find v`); the head
+// names it last, the text as typed. No entry left notes `selection-reels find <text>: none of the selection` (a note,
+// not a refusal); an empty text refuses `selection-reels: find needs a text`. A view word: no commit, no undo step, not
+// dirty. Owed NLE-SELECTION-REELS-FIND-KEY (no button or key), NLE-SELECTION-REELS-FIND-TOKEN (no stria-view arm past
+// three parts).
+
+/// STRIASELECTIONREELSFIND: when `v` is the `selection-reels` word and a later whitespace token is `find`, the raw word
+/// before that token and `Ok(Some(<the rest, trimmed>))` (`Err(<the refusal>)` when the rest is blank); otherwise
+/// `(v, Ok(None))`.
+fn selection_reels_find(v: &str) -> (&str, Result<Option<&str>, String>) {
+    let mut at = 0;
+    for (k, w) in v.split_whitespace().enumerate() {
+        let i = at + v[at..].find(w).unwrap_or(0);
+        if k == 0 && w != "selection-reels" {
+            break;
+        }
+        if k > 0 && w == "find" {
+            let text = v[i + w.len()..].trim();
+            return (&v[..i], if text.is_empty() { Err(String::from("selection-reels: find needs a text")) } else { Ok(Some(text)) });
+        }
+        at = i + w.len();
+    }
+    (v, Ok(None))
+}
+
+/// STRIASELECTIONREELSFIND: the head's suffix for the find text: ` find <text>`, or empty.
+fn selection_reels_find_head(find: &Result<Option<&str>, String>) -> String {
+    match find {
+        Ok(Some(t)) => format!(" find {t}"),
+        _ => String::new(),
+    }
+}
+
+/// STRIASELECTIONREELSFIND: whether the entry `text` (`<name> <n> clip(s) <total>`) has a name holding `find`,
+/// case-insensitively. The name is read back as the text less its last three space-separated tokens: the invariant is
+/// that `<n>`, `clip(s)` and `selection_tc`'s `<total>` (`HH:MM:SS:FF` or a bare tick) never hold a space, while a reel
+/// name may (`CAM A`). The fold swaps this read-back for the entry tuple carrying its name.
+fn selection_reels_found(text: &str, find: &str) -> bool {
+    let name = text.rsplitn(4, ' ').nth(3).unwrap_or(text);
+    name.to_lowercase().contains(&find.to_lowercase())
 }

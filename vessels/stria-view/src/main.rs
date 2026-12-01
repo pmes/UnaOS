@@ -1091,7 +1091,7 @@ mod striaselectionreelstrack_tests {
         let errors = drive(&mut f, "selection-reels:tracks");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state, before, "a view word: no edit, no step");
-        assert_eq!(drive(&mut f, "selection-reels:bogus"), vec![String::from("selection-reels: 'bogus' is not tracks, by-time or by-count")]);
+        assert_eq!(drive(&mut f, "selection-reels:bogus"), vec![String::from("selection-reels: 'bogus' is not tracks, by-time, by-count or find <text>")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }
@@ -1114,7 +1114,7 @@ mod striaselectionreelstime_tests {
             assert!(errors.is_empty(), "{tok}: {errors:?}");
             assert_eq!(f.state, before, "{tok}: a view word: no edit, no step");
         }
-        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus"), vec![String::from("selection-reels: 'by-time bogus' is not tracks, by-time or by-count")]);
+        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus"), vec![String::from("selection-reels: 'by-time bogus' is not tracks, by-time, by-count or find <text>")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }
@@ -1138,7 +1138,29 @@ mod striaselectionreelscount_tests {
             assert!(errors.is_empty(), "{tok}: {errors:?}");
             assert_eq!(f.state, before, "{tok}: a view word: no edit, no step");
         }
-        assert_eq!(drive(&mut f, "selection-reels:by-time:by-count"), vec![String::from("selection-reels: 'by-time by-count' is not tracks, by-time or by-count")]);
+        assert_eq!(drive(&mut f, "selection-reels:by-time:by-count"), vec![String::from("selection-reels: 'by-time by-count' is not tracks, by-time, by-count or find <text>")]);
+        assert_eq!(f.state, before, "a refusal: no edit, no step");
+    }
+}
+
+// ---- STRIASELECTIONREELSFIND (LEDGER SR9696): the `selection-reels:find:<text>` token (named tail block) ----
+#[cfg(test)]
+mod striaselectionreelsfind_tests {
+    use super::*;
+
+    /// `--do selection-reels:find:a` rides the existing three-part arm, names no error and changes nothing;
+    /// `selection-reels:find` rides the two-part arm and names the empty-text refusal.
+    #[test]
+    fn striaselectionreelsfind_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(1, 1).unwrap();
+        let before = f.state.clone();
+        let errors = drive(&mut f, "selection-reels:find:a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.state, before, "a view word: no edit, no step");
+        assert_eq!(drive(&mut f, "selection-reels:find"), vec![String::from("selection-reels: find needs a text")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }

@@ -3965,7 +3965,7 @@ fn striaselectionreelstrack_face_tracks() {
     face.state.select_add(0, 2).unwrap();
     face.state.select_add(1, 1).unwrap();
     assert!(face.verb("selection-reels reels"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'reels' is not tracks, by-time or by-count"), None), "any other argument refuses, the note left as it was");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'reels' is not tracks, by-time, by-count or find <text>"), None), "any other argument refuses, the note left as it was");
     let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
     assert!(face.verb("selection-reels tracks"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels tracks: V1 2 clips 00:00:00:20, A1 1 clip 00:00:00:10")), "by track, in track order");
@@ -4006,7 +4006,7 @@ fn striaselectionreelstime_face_by_time() {
     face.state.select_add(1, 0).unwrap();
     face.state.select_add(1, 1).unwrap();
     assert!(face.verb("selection-reels by-time bogus"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'by-time bogus' is not tracks, by-time or by-count"), None), "any other argument refuses, the note left as it was");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'by-time bogus' is not tracks, by-time, by-count or find <text>"), None), "any other argument refuses, the note left as it was");
     assert!(face.verb("selection-reels"));
     assert_eq!(face.note.as_deref(), Some("selection-reels: A 1 clip 00:00:00:10, B 2 clips 00:00:00:20"), "the bare word is byte-identical: bin order");
     let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
@@ -4059,7 +4059,7 @@ fn striaselectionreelscount_face_by_count() {
         let note = face.note.clone();
         assert!(face.verb(v));
         let arg = v.trim_start_matches("selection-reels ");
-        assert_eq!((face.last_error.take(), face.note.clone()), (Some(format!("selection-reels: '{arg}' is not tracks, by-time or by-count")), note), "{v}: one order at a time, the note left as it was");
+        assert_eq!((face.last_error.take(), face.note.clone()), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>")), note), "{v}: one order at a time, the note left as it was");
     }
     face.state.select(0, 1).unwrap();
     face.state.select_add(1, 0).unwrap();
@@ -4076,4 +4076,51 @@ fn striaselectionreelscount_face_by_count() {
     assert_eq!(face.note.as_deref(), Some("selection-reels by-count: A 1 clip 00:00:00:10, B 1 clip 00:00:00:10"), "a tie keeps bin order");
     assert_eq!(face.last_error.take(), None);
     println!("striaselectionreelscount: {:?}", face.note);
+}
+
+// ---- STRIASELECTIONREELSFIND (LEDGER SR9696): the `selection-reels find <text>` note (named tail block) ----
+#[test]
+fn striaselectionreelsfind_face_find() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("selection-reels find a"), "the find form is a face word");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels find a: nothing selected"), None), "nothing selected refuses, the head naming find");
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 2).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    for v in ["selection-reels find", "selection-reels find   ", "selection-reels tracks find"] {
+        assert!(face.verb(v));
+        assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: find needs a text"), None), "{v}: an empty text refuses, the note left as it was");
+    }
+    for (v, arg) in [("selection-reels bogus find a", "bogus"), ("selection-reels finder", "finder")] {
+        assert!(face.verb(v));
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>")), None), "{v}: the argument's refusal names find");
+    }
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.verb("selection-reels find b"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels find b: B 1 clip 00:00:00:10")), "only the reel holding the text");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "a view word: no edit, no step");
+    for v in ["selection-reels tracks by-count find v", "selection-reels by-count tracks find v"] {
+        assert!(face.verb(v));
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels tracks by-count find v: V1 2 clips 00:00:00:20")), "{v}: by track label, find named last");
+    }
+    assert!(face.verb("selection-reels tracks find A"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels tracks find A: A1 1 clip 00:00:00:10"), "case-insensitive on the track label");
+    assert!(face.verb("selection-reels find 2"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels find 2: none of the selection")), "the count is not the name: no entry left is a note, not a refusal");
+    assert!(face.verb("selection-reels"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels: A 2 clips 00:00:00:20, B 1 clip 00:00:00:10"), "the bare word is byte-identical");
+    assert!(face.verb("selection-reels tracks"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels tracks: V1 2 clips 00:00:00:20, A1 1 clip 00:00:00:10"), "by track is byte-identical");
+    let c = face.state.timeline.add_source("CAM A", 50);
+    face.state.timeline.tracks[0].clips.push(Clip::new(c, 0, 3, 40));
+    face.state.select_add(0, 3).unwrap();
+    assert!(face.verb("selection-reels find a"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels find a: A 2 clips 00:00:00:20, CAM A 1 clip 00:00:00:03"), "case-insensitive on the reel name");
+    assert!(face.verb("selection-reels find Cam a"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels find Cam a: CAM A 1 clip 00:00:00:03"), "the text keeps its inner space, the head as typed");
+    assert!(face.verb("selection-reels by-time find a"));
+    assert_eq!(face.note.as_deref(), Some("selection-reels by-time find a: A 2 clips 00:00:00:20, CAM A 1 clip 00:00:00:03"), "the filter runs before the sort");
+    assert_eq!(face.last_error.take(), None);
+    println!("striaselectionreelsfind: {:?}", face.note);
 }
