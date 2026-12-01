@@ -787,7 +787,7 @@ impl Timeline {
         }
         t.clips.push(clip);
         sort(t);
-        if mode == Mode::InsertAll { tl.ripple_others(track, clip.at, clip.len()); } tl.retarget_transitions(self)?; tl.validate()?;
+        if mode == Mode::InsertAll { tl.ripple_others(track, clip.at, clip.len())?; } tl.retarget_transitions(self)?; tl.validate()?; // STRIAINSERTALLRATEDROOM (SR9841): the walk refuses an off-grid cut (file tail)
         Ok(tl)
     }
 
@@ -3746,16 +3746,17 @@ mod striatrackgainkeysnext_tests {
 
 impl Timeline {
     /// Split at `at` and move every clip from `at` on later by `len`, on every track but `track`.
-    fn ripple_others(&mut self, track: usize, at: i64, len: i64) {
+    fn ripple_others(&mut self, track: usize, at: i64, len: i64) -> Result<(), EditError> { // STRIAINSERTALLRATEDROOM (SR9841): refused off a rated clip's frame grid (file tail)
         for (k, t) in self.tracks.iter_mut().enumerate() {
             if k == track {
                 continue;
             }
+            if !cut_clean(t, at) { return Err(EditError::Rate); } // STRIAINSERTALLRATEDROOM (SR9841): the Insert arm's own check, THE one cut_clean
             split_at(t, at);
             for c in t.clips.iter_mut().filter(|c| c.at >= at) {
                 c.at += len;
             }
-        }
+        } Ok(()) // STRIAINSERTALLRATEDROOM (SR9841)
     }
 }
 
@@ -8077,5 +8078,60 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIAINSERTALLRATEDROOM (LEDGER SR9841): an all-track insert refused off a rated clip's frame grid (named tail block) ----
+// `ripple_others` (SR985's walk) split the clip spanning `at` on every OTHER track with no `cut_clean`, so a rated clip there
+// could be cut off its frame grid: a 0.5x A[0,10)@0 cut at 3 gave a head A[0,1) ending at 2 (a one-tick hole before the room)
+// and a tail one tick long, every later frame of that track one tick late. The single-track Insert arm refuses that cut
+// `EditError::Rate` by name; the walk now makes THE same check (`cut_clean`) on its own line above its split and returns
+// the refusal, so `place` (on its clone) refuses the WHOLE insert before anything changes. A 1x / reversed-1x track always
+// cuts clean, so every unrated result is unchanged. The text `rate is not a positive speed` reads false for an off-grid cut
+// (owed NLE-RATE-OFFGRID-TEXT, SR9845's, for every `cut_clean` site); the face names the refusing track
+// (editor.rs `insert_all_refusal_note`).
+
+#[cfg(test)]
+mod striainsertallratedroom_tests {
+    extern crate std;
+    use super::*;
+
+    /// Fixture R: V1 = B[0,10)@20; A1 = A[0,10)@0 at `rate` (0.5x: 20 ticks, covering 0..20); A and B are 50 long.
+    fn fixture(rate: u32) -> (Timeline, SourceId, SourceId) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(b, 0, 10, 20)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(rate)];
+        (tl, a, b)
+    }
+
+    /// B[0,5) at 3 on V1 in InsertAll: A1's 0.5x clip would cut off its grid at 3, so the whole insert is `Rate`, the same
+    /// error the single-track Insert on A1 gives.
+    #[test]
+    fn striainsertallratedroom_place_refuses_off_grid() {
+        let (tl, _, b) = fixture(0x8000);
+        assert_eq!(tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll), Err(EditError::Rate));
+        assert_eq!(tl.place(1, Clip::new(b, 0, 5, 3), Mode::Insert), Err(EditError::Rate), "the Insert arm's own refusal");
+        std::println!("striainsertallratedroom: InsertAll at 3 over a 0.5x A1 clip -> {}", EditError::Rate);
+    }
+
+    /// At 4 the 0.5x clip cuts on its grid (head A[0,2) ends at 4, tail ends at 20): laid, A1 split and moved by 5.
+    #[test]
+    fn striainsertallratedroom_on_grid_lays() {
+        let (tl, a, b) = fixture(0x8000);
+        let got = tl.place(0, Clip::new(b, 0, 5, 4), Mode::InsertAll).unwrap();
+        assert_eq!(got.tracks[0].clips, alloc::vec![Clip::new(b, 0, 5, 4), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(got.tracks[1].clips, alloc::vec![Clip::new(a, 0, 2, 0).at_rate(0x8000), Clip::new(a, 2, 10, 9).at_rate(0x8000)]);
+    }
+
+    /// The unrated pin: A1 at 1x is split at 3 and moved by 5, exactly as before.
+    #[test]
+    fn striainsertallratedroom_unrated_pin() {
+        let (tl, a, b) = fixture(0x1_0000);
+        let got = tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll).unwrap();
+        assert_eq!(got.tracks[0].clips, alloc::vec![Clip::new(b, 0, 5, 3), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(got.tracks[1].clips, alloc::vec![Clip::new(a, 0, 3, 0), Clip::new(a, 3, 10, 8)]);
     }
 }

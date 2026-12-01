@@ -6344,7 +6344,7 @@ impl Face {
             Ok(()) => self.set_note(timeline_core::editor::edit_note(&self.state, v)), // STRIAKINSERTALL (SR9090): timeline_core's ONE laid line (the kernel Player paints it too); STRIAKBANDSAVE (SR9140): through edit_note, the one note fn
             Err(e) => {
                 self.set_note(None);
-                self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
+                self.last_error = Some(timeline_core::editor::insert_all_refusal_note(&self.state, v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAINSERTALLRATEDROOM (SR9841): an off-grid all-track insert names the refusing track (timeline_core editor.rs tail)
             }
         }
         Some(true)

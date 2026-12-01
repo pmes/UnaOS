@@ -13590,3 +13590,85 @@ mod striainsertallav_tests {
         assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 4, 5), Mode::InsertAll).unwrap());
     }
 }
+// ---- STRIAINSERTALLRATEDROOM (LEDGER SR9841): an all-track insert's off-grid refusal names the track (named tail block) ----
+// lib.rs `ripple_others` refuses `EditError::Rate` when an all-track insert would cut a rated clip off its frame grid on any
+// track (THE one `cut_clean`, the Insert arm's own check). The face's message names the refusing track(s):
+// `insert-all: A1: <why>` (several: `A1, V2: <why>`, in track order; SR985's `close-gaps all: A1: <why>` shape), read on the
+// unchanged timeline at the tick the refused place cut (`insert-all`: the playhead; `insert-marked-all`: the in mark; the
+// playhead is restored on its refusal). Every other refusal is exactly `refusal_note`. The kernel Player's band still calls
+// `refusal_note`, so it shows the same refusal without the track name. The `rate is not a positive speed` text is not
+// reworded here (owed NLE-RATE-OFFGRID-TEXT, SR9845's).
+
+/// The refusal note of `v`: `<v>: <tracks>: <e>` when `v` is `insert-all` / `insert-marked-all`, `e` is `Rate` and some track
+/// cannot cut cleanly at that word's tick; otherwise [`refusal_note`].
+pub fn insert_all_refusal_note(st: &EditorState, v: &str, e: &EditError) -> String {
+    let tick = match v.split_ascii_whitespace().next() {
+        Some("insert-all") => Some(st.playhead),
+        Some("insert-marked-all") => st.timeline.marks.0,
+        _ => None,
+    };
+    let names: Vec<String> = match tick {
+        Some(at) if *e == EditError::Rate => (0..st.timeline.tracks.len()).filter(|&k| !crate::cut_clean(&st.timeline.tracks[k], at)).filter_map(|k| st.timeline.track_name(k)).collect(),
+        _ => Vec::new(),
+    };
+    if names.is_empty() {
+        return refusal_note(v, e);
+    }
+    format!("{v}: {}: {e}", names.join(", "))
+}
+
+#[cfg(test)]
+mod striainsertallratedroom_tests {
+    extern crate std;
+    use super::*;
+    use crate::Kind;
+
+    /// Fixture R: V1 = B[0,10)@20; A1 = A[0,10)@0 at 0.5x (20 ticks, covering 0..20); A and B are 50 long.
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(b, 0, 10, 20)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(0x8000)];
+        tl
+    }
+
+    /// `insert-all B 0 5` at 3 is refused `Rate` whole: timeline, undo depth and playhead as before; the note names A1.
+    #[test]
+    fn striainsertallratedroom_insert_all_refused_whole() {
+        let tl0 = fixture();
+        let mut st = EditorState::new(tl0.clone());
+        st.seek(3);
+        assert_eq!(st.verb("insert-all B 0 5"), Some(Err(EditError::Rate)));
+        assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl0, 0, 3));
+        assert_eq!(insert_all_refusal_note(&st, "insert-all B 0 5", &EditError::Rate), "insert-all B 0 5: A1: rate is not a positive speed (a dwell or reverse)");
+        std::println!("striainsertallratedroom: {}", insert_all_refusal_note(&st, "insert-all B 0 5", &EditError::Rate));
+    }
+
+    /// `insert-marked-all` into the marks (3, 8) with V1's B selected: refused the same, the playhead put back, A1 named.
+    #[test]
+    fn striainsertallratedroom_insert_marked_all_refused_whole() {
+        let mut tl0 = fixture();
+        tl0.marks = (Some(3), Some(8));
+        let mut st = EditorState::new(tl0.clone());
+        st.select(0, 0).unwrap();
+        st.seek(0);
+        assert_eq!(st.verb("insert-marked-all"), Some(Err(EditError::Rate)));
+        assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl0, 0, 0));
+        assert_eq!(insert_all_refusal_note(&st, "insert-marked-all", &EditError::Rate), "insert-marked-all: A1: rate is not a positive speed (a dwell or reverse)");
+    }
+
+    /// Plain `insert`, a refusal that is not `Rate`, and a tick every track cuts cleanly: exactly `refusal_note`.
+    #[test]
+    fn striainsertallratedroom_other_notes_unchanged() {
+        let mut st = EditorState::new(fixture());
+        st.seek(3);
+        for (v, e) in [("insert B 0 5", EditError::Rate), ("insert-all", EditError::NoClip), ("overwrite", EditError::Rate)] {
+            assert_eq!(insert_all_refusal_note(&st, v, &e), refusal_note(v, &e), "{v}");
+        }
+        st.seek(4);
+        assert_eq!(insert_all_refusal_note(&st, "insert-all", &EditError::Rate), refusal_note("insert-all", &EditError::Rate), "on the grid");
+    }
+}
