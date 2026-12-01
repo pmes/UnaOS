@@ -41,3 +41,16 @@ FORBID :: AETHERAPP: .* -> (FAIL|SKIP) ::
 REQUIRE :: AETHER: wheel -> PASS panel=60 page=0 ink=
 REQUIRE :: AETHERPANEL: w1=.* -> PASS ::
 FORBID :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+
+# --- AETHERELFFIXEDSTICKY (LEDGER SR9728): AETHER.ELF places position: fixed and sticky boxes ----------------------
+# user-aether main.rs `fixed_selftest`, once per start after the page report: a const page painted at scroll 0 and 400 —
+# the fixed box at row 10 both times, the flow box moved by 400, the sticky box at its flow row then held at 0, and the
+# hit test inside the fixed and the sticky text at scroll 400. A FAIL is red through mbench's default `-> FAIL` forbid.
+REQUIRE :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+
+# --- KERNELRADIUSTWIN (LEDGER SR9679): the kernel painter's elliptical corner -------------------------------------
+# AETHER.ELF paints `border-radius: 40px / 10px` on a 120x80 box at start (user-aether main.rs `radius_witness`) through
+# layout_core::boxpaint, the host's painter. The three numbers are layout_core tests/radius_calc.rs
+# `kernel_radius_twin_witness_box`'s: a 40px circle gives row0_x=31 col0_y=31 covered=8340, the old square road 0 0 9600.
+REQUIRE :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+FORBID :: AETHER: radius -> FAIL

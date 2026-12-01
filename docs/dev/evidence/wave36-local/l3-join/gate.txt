@@ -1,0 +1,38 @@
+# l3-join (LEDGER SR9870) — exec-l3-join at 05ed2ac39 (seat-l1-stria ba253bbdb + exec-l3-scrolldamage ab4062aec
+# + exec-l3-radius c7f2c4f00). Start load 19.70 23.69 24.14.
+# Run: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300, rc=1 (foreign FAIL lines).
+# Banner: kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+# Sidecar (target/serial.log.run):
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=354.4
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-join/unaos/scripts/specs/x86-test.spec
+#   sha=05ed2ac3
+#   label=test
+#   completion=complete
+#   complete_line=6484
+#   log_bytes=704112
+#   log_sha256=110c677787b74ba568c69cf7469e481bb3de8956049d0243a290cf33d8c28ad9
+# serial.log 6950 lines. Hand score: python3 scripts/mbench.py --replay target/serial.log
+#   --spec scripts/specs/x86-aether.spec --platform x86 -> rc=1: 7/7 REQUIREs hit; every named FORBID 0 hits;
+#   102 hits on mbench's default FORBIDs (`-> FAIL`, `FAIL ::`), none of them a fixed / radius / wheel /
+#   AETHERPANEL / AETHERAPP line (the AETHER ones: clip refused set=-13, net dns code=-38, nav no-page, as on run 6
+#   of l3-panelscroll).
+# Lines (serial line number: text), read with awk index():
+1813: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+1829: :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+1964: :: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+1966: :: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+1968: :: AETHERPANEL: w1=Some("PASS panel=60 page=0 ink=190 ptop=150 leak=0") w2=Some("PASS panel=60 page=60 ink=130 ptop=90 leak=0") -> PASS ::
+1995: :: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=13340 lines=57 hover=1 nav=1 select=12 tab=1 url=1 back=1 find=3 -> PASS ::
+6163: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+6182: :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+# Order per ELF start: radius (before the page's lay) -> page report -> fixed (after the report) -> wheel lines.
+# Artifact target/AETHER-X86.ELF (LC_ALL=C grep -a -o -F): ":: AETHER: fixed -> " 1, ":: AETHER: radius -> " 2,
+#   ":: AETHER: wheel -> PASS panel=" 1.
+# Compile and host: cargo check kernel x86_64 (features above) rc=0; aarch64 (witness,tests-at-boot,census,wc,
+#   aether,quarry,sdwrite) rc=0; user-aether x86 ELF (arroyo's build line) rc=0; cargo test -p layout_core --release
+#   --test radius_calc 11 passed 0 failed; cargo test -p aether --release --lib -- border_radius radius shadow clip
+#   overflow gradient boxpaint kat border: 169 passed 0 failed 1018 filtered out.

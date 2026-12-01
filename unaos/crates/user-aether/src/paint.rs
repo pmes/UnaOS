@@ -152,6 +152,7 @@ struct Cx<'a> {
     inks: &'a NodeMap<Ink>,
     fonts: &'a Fonts,
     marks: &'a NodeMap<Vec<Mark>>,
+    scroll: f32, cull: bool, // AETHERELFFIXEDSTICKY (SR9728): the page scroll `placed` holds against; cull below the fold only with no fixed box
 }
 
 /// What a mark paints: the selection, a find match, the current find match.
@@ -175,7 +176,7 @@ pub struct Mark {
 /// `marks` the selection and find highlights by IFC root.
 pub fn paint(cv: &mut Canvas, tree: &Tree, scroll: f32, bg: u32, fonts: &Fonts, inks: &NodeMap<Ink>, marks: &NodeMap<Vec<Mark>>) {
     cv.fill(0, 0, cv.w, cv.h, bg);
-    let cx = Cx { tree, inks, fonts, marks };
+    let cx = Cx { tree, inks, fonts, marks, scroll, cull: tree.fixed_at.is_empty() };
     let root = tree.root_node;
     let (x, y) = tree.taffy.layout(root).map(|l| (l.location.x, l.location.y)).unwrap_or((0.0, 0.0));
     cv.clip = (0, 0, cv.w, cv.h); // AETHERELFPANELSCROLL (SR9729)
@@ -227,7 +228,7 @@ fn first_baseline(tree: &Tree, id: NodeId) -> Option<f32> {
 /// result composites source-over onto the snapshot — the host's `render::filter_group` shape. A filter the canvas
 /// cannot afford (the snapshot or the layer not allocatable) leaves the box unfiltered.
 fn paint_box(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
-    let tree = cx.tree;
+    let tree = cx.tree; let (x, y) = placed(tree, id, x, y, cx.scroll); // AETHERELFFIXEDSTICKY (SR9728)
     let filter = tree
         .paint_map
         .get(&id)
@@ -239,7 +240,7 @@ fn paint_box(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         return;
     };
     let (w, h) = (l.size.width, l.size.height);
-    if y > cv.h as f32 || tree.taffy.style(id).is_ok_and(|s| s.display == taffy::style::Display::None) {
+    if (cx.cull && y > cv.h as f32) || tree.taffy.style(id).is_ok_and(|s| s.display == taffy::style::Display::None) {
         return;
     }
     let mut snap: Vec<u32> = Vec::new();
@@ -329,7 +330,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         return;
     }
     let vh = cv.h as f32;
-    if y > vh {
+    if cx.cull && y > vh { // AETHERELFFIXEDSTICKY (SR9728)
         return;
     }
     let p = tree.paint_map.get(&id);
@@ -338,7 +339,9 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
     let node = tree.node_map.get(&id);
     let (w, h) = (l.size.width, l.size.height);
     if !hidden && y + h >= 0.0 {
-        if let Some(c) = p.and_then(|p| p.background).filter(|_| p.and_then(|p| p.bg_alpha).unwrap_or(1.0) >= 0.5).filter(|c| !(*c == layout_core::BUTTON_FACE && node.is_some_and(|n| layout_core::is_image_input(n)))) { // AETHERIMAGEINPUTELF (SR683): html.css gives an image input no background, so the UA face is not filled
+        let bgc = p.and_then(|p| p.background).filter(|_| p.and_then(|p| p.bg_alpha).unwrap_or(1.0) >= 0.5).filter(|c| !(*c == layout_core::BUTTON_FACE && node.is_some_and(|n| layout_core::is_image_input(n)))); // AETHERIMAGEINPUTELF (SR683): html.css gives an image input no background, so the UA face is not filled
+        if !rounded_deco(cv, p, bgc, x, y, w, h) { // KERNELRADIUSTWIN (SR9679): a rounded box is painted by layout_core's box painter (the host's); a square one keeps this rectangle road
+        if let Some(c) = bgc {
             cv.fill(fl(x), fl(y), fl(x + w) - fl(x), fl(y + h) - fl(y), rgb(c));
         }
         let sides = p.and_then(|p| p.border).unwrap_or([None; 4]);
@@ -356,6 +359,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         }
         if br > 0.0 && sides[1].is_some() {
             cv.fill(xi + wi - br as i32, yi, br as i32, hi, col(1));
+        }
         }
         // The list marker, outside the content box at the first line's baseline.
         let is_item = p.and_then(|p| p.list_item) == Some(true) || node.and_then(|n| n.tag()).as_deref() == Some("li");
@@ -736,4 +740,95 @@ fn clip_to(cv: &mut Canvas, tree: &Tree, id: NodeId, x: f32, y: f32) -> (f32, f3
         cv.clip = (cv.clip.0.max(x0), cv.clip.1.max(y0), cv.clip.2.min(x1), cv.clip.3.min(y1));
     }
     layout_core::scroll::content_shift(tree, id)
+}
+
+// ---- AETHERELFFIXEDSTICKY (LEDGER SR9728): position fixed and sticky boxes placed (named tail block) ----
+
+/// AETHERELFFIXEDSTICKY (SR9728): the canvas origin of box `id` whose parent-chain origin is (`x`, `y`) at page scroll
+/// `scroll`. `position: fixed` with a `LayoutTree::fixed_at` record: that viewport origin per pinned axis (the canvas is
+/// the viewport, so the box ignores the scroll; the record `layout_core::scroll::box_origin` re-bases on). `position:
+/// sticky`: plus its OWN hold, layout_core's one rule `scroll::sticky_hold` against its nearest scrollport (the ancestors'
+/// holds are already in (`x`, `y`) through the recursion). l3-join (SR9870): since SR9729 a panel scrolls on this ring
+/// (`wheel_panels` -> `scroll::scroll_by` -> `set_offset`), so that port is `scroll::sticky_scroller`'s panel when there
+/// is one, else the page; `sticky_hold` reads the panel's offset through `box_origin` / `content_shift`, the same shift
+/// `paint_box_plain` already added to (`x`, `y`) through `clip_to`. Every other box is where it was.
+fn placed(tree: &Tree, id: NodeId, x: f32, y: f32, scroll: f32) -> (f32, f32) {
+    match tree.paint_map.get(&id).and_then(|p| p.position_kind) {
+        Some(3) => tree.fixed_at.get(&id).map_or((x, y), |&(fx, fy)| (fx.unwrap_or(x), fy.unwrap_or(y))),
+        Some(4) => {
+            let (hx, hy) = layout_core::scroll::sticky_hold(tree, id, (0.0, scroll), tree.viewport);
+            (x + hx, y + hy)
+        }
+        _ => (x, y),
+    }
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): how far [`paint`] moves box `id` from its flow place (the place
+/// `layout_core::hit::text_boxes` records) at page scroll `scroll`, in document space: layout_core's painted origin
+/// (`box_origin_painted`: every sticky hold, the fixed re-base at the scroll) minus its origin at scroll 0. A hit or an
+/// outline over a text box subtracts / adds this for the box's IFC root so it lands where the box is painted.
+pub fn held_shift(tree: &Tree, id: NodeId, scroll: f32) -> (f32, f32) {
+    let (Some((px, py)), Some((fx, fy))) = (layout_core::scroll::box_origin_painted(tree, id, (0.0, scroll), tree.viewport), layout_core::scroll::box_origin(tree, id, (0.0, 0.0))) else {
+        return (0.0, 0.0);
+    };
+    (px - fx, py - fy)
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): the tree has a box [`placed`] can move (a recorded fixed box or a sticky one).
+pub fn has_holders(tree: &Tree) -> bool {
+    !tree.fixed_at.is_empty() || tree.paint_map.values().any(|p| p.position_kind == Some(4))
+}
+
+// ---- KERNELRADIUSTWIN (LEDGER SR9679): rounded boxes through layout_core's box painter (named tail block) ----
+
+/// The background and borders of a box with any nonzero corner radius, painted by `layout_core::boxpaint::paint` —
+/// the host renderer's painter, fed the SAME `PaintStyle` values the host passes (render/mod.rs's background and
+/// border calls): `(radius, radius_v)`, so circular and elliptical corners (SR1195) both reach this ring. The host's
+/// order: the background with no sides, then the sides with no background; the sides from `PaintStyle.border` (width
+/// above 0) and `border_style`, alpha 1 (this ring reads no colour alpha). `bg` is the caller's filtered background.
+/// The blend is the host's: alpha >= 0.999 writes the pixel, above 0 it blends at round(alpha * 255). Returns false
+/// (nothing painted) for a box with square corners, which keeps the rectangle road.
+fn rounded_deco(cv: &mut Canvas, p: Option<&layout_core::PaintStyle<crate::style::ImgHost>>, bg: Option<(u8, u8, u8)>, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let Some(p) = p else { return false };
+    let r = p.radius.unwrap_or([0.0; 4]);
+    if r.iter().chain(p.radius_v.iter().flatten()).all(|v| *v == 0.0) {
+        return false;
+    }
+    let (cw, ch) = (cv.w.max(0) as u32, cv.h.max(0) as u32);
+    let mut put = |px: u32, py: u32, c: (u8, u8, u8), a: f32| {
+        let (px, py) = (px as i32, py as i32);
+        if a >= 0.999 {
+            // l3-join (SR9870): the direct write honours SR9729's clip as `Canvas::blend` does, so a rounded box inside a
+            // scrolled panel stays inside the panel's padding box (the clip is always inside the canvas).
+            if px >= cv.clip.0 && py >= cv.clip.1 && px < cv.clip.2 && py < cv.clip.3 {
+                cv.px[(py * cv.w + px) as usize] = rgb(c);
+            }
+        } else if a > 0.0 {
+            cv.blend(px, py, rgb(c), layout_core::fmath::round(a * 255.0) as u8);
+        }
+    };
+    if bg.is_some() {
+        layout_core::boxpaint::paint(x, y, w, h, (r, p.radius_v), [None; 4], bg, cw, ch, &mut put);
+    }
+    if let Some(sides) = p.border {
+        let styles = p.border_style.unwrap_or([0; 4]);
+        let mut bs: [layout_core::boxpaint::Side; 4] = [None; 4];
+        for i in 0..4 {
+            bs[i] = sides[i].filter(|(sw, _)| *sw > 0.0).map(|(sw, c)| (sw, c, styles[i], 1.0));
+        }
+        layout_core::boxpaint::paint(x, y, w, h, (r, p.radius_v), bs, None, cw, ch, &mut put);
+    }
+    true
+}
+
+/// The gate's measurement (x86-aether.spec `:: AETHER: radius`): `tree` painted on a white `cv` from its top, then row
+/// 0's first non-white x, column 0's first non-white y (-1 when none) and the non-white count; with the first box's
+/// cascaded `(radius, radius_v)` that carries a vertical radius.
+pub fn radius_probe(cv: &mut Canvas, tree: &Tree, fonts: &Fonts, inks: &NodeMap<Ink>) -> (i64, i64, i64, Option<([f32; 4], [f32; 4])>) {
+    let white = rgb((255, 255, 255));
+    paint(cv, tree, 0.0, white, fonts, inks, &NodeMap::new());
+    let row0 = (0..cv.w).find(|&x| cv.px[x as usize] != white).map_or(-1, |x| x as i64);
+    let col0 = (0..cv.h).find(|&y| cv.px[(y * cv.w) as usize] != white).map_or(-1, |y| y as i64);
+    let radii = tree.paint_map.iter().find_map(|(_, p)| Some((p.radius?, p.radius_v?)));
+    (row0, col0, cv.count_not(white) as i64, radii)
 }
