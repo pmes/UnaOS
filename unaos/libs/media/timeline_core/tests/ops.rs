@@ -5662,8 +5662,8 @@ fn striaclipswapkeys_run_neighbour_cut_moves_to_the_new_cut() {
     println!("striaclipswapkeys: run next 20 -> 5, run prev 10 -> 15");
 }
 
-/// Refusals named `Swap`: the new outgoing has no handle (B ends at its source's end; a to-black on the outer tail is carried, SR9983),
-/// and a from-black on a non-butted neighbour head (a 1-tick gap: no carry path).
+/// Refusals named `Swap`: the new outgoing has no handle (B ends at its source's end; a to-black on the outer tail is carried, SR9983);
+/// a from-black on a non-butted neighbour head (a 1-tick gap) moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 #[test]
 fn striaclipswapkeys_refusals() {
     let (tl, a, b) = base();
@@ -5676,8 +5676,8 @@ fn striaclipswapkeys_refusals() {
     let mut q = tl.clone();
     q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 11)];
     let f = q.add_transition_from_black(0, 11, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "a from-black on a gapped neighbour head");
-    println!("striaclipswapkeys: handle, gapped from-black refused; to-black tail carried");
+    assert_eq!(f.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(11), "STRIACLIPSWAPEDGEGAP (SR10104): a from-black on a gapped neighbour head stays on the gap's end, now on A");
+    println!("striaclipswapkeys: handle refused; to-black tail and gapped from-black carried");
 }
 // ---- STRIASTATSMORE (LEDGER SR9252): THE JSON writer of the facts (named tail block) ----
 
@@ -9833,8 +9833,8 @@ fn striaclipswapedgeouter_to_black_tail_stays_on_the_span_tail() {
 }
 
 /// Refusals named `Swap`: the new head clip is shorter than the from-black, the new tail clip has no handle for the
-/// to-black, a PLAIN dissolve on the outer tail butted to a clip outside the runs, and a to-black on the earlier run's
-/// tail across a gap between the runs (owed NLE-CLIP-SWAP-EDGE-PLAIN / NLE-CLIP-SWAP-EDGE-GAP).
+/// to-black, a PLAIN dissolve on the outer tail butted to a clip outside the runs (owed NLE-CLIP-SWAP-EDGE-PLAIN); a
+/// to-black on the earlier run's tail across a gap between the runs is carried with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 #[test]
 fn striaclipswapedgeouter_refusals() {
     use timeline_core::TransitionKind::Dissolve;
@@ -9854,8 +9854,8 @@ fn striaclipswapedgeouter_refusals() {
     let mut q = tl.clone();
     q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 12)];
     let q = q.add_transition_to_black(0, 10, Dissolve, 2).unwrap();
-    assert_eq!(q.swap_clips(0, 0), Err(EditError::Swap), "a to-black across the gap between the runs");
-    println!("striaclipswapedgeouter: short head, no handle, plain outer, gapped to-black refused");
+    assert_eq!(q.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(10), "STRIACLIPSWAPEDGEGAP (SR10104): a to-black across the gap between the runs stays on the gap's start, now on B");
+    println!("striaclipswapedgeouter: short head, no handle, plain outer refused; gapped to-black carried");
 }
 
 /// A1 mirrors V1 (A[0,10)@0 | B[20,30)@10) under a from-black 5 on V1's head, so A1's A fades in from silence: the bare
@@ -13077,4 +13077,111 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert!(tl.freeze(5, 25).is_ok(), "the same freeze on a tape-pitch clip lays the hold");
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
+}
+// ---- STRIACLIPSWAPEDGEGAP (LEDGER SR10104): a black fade of the gap between the runs moves with its gap (named tail block) ----
+
+/// base() sources (A 100, B 60): V1 A[0,10)@0, B[20,25)@13 (gap 10..13) with an eased to-black 3 at 10. Hand-worked:
+/// the swap lays B@0..5, gap 5..8, A@8..18; the to-black lands on the gap's start 5, now on B (handle 35); back is the original.
+#[test]
+fn striaclipswapedgegap_to_black_moves_with_the_gap() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    let mut g = g.add_transition_to_black(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    g.tracks[0].transitions[0].ease = timeline_core::Ease::In;
+    g.validate().unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 5, ..x0 }], "the fade to black is on B now, at the gap's start");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgegap: to-black 3 (ease in) 10 -> 5 with its gap, on B");
+}
+
+/// The same clips with a from-black 4 at 13 (B len 5). Hand-worked: it lands on the gap's end 8, now on A (len 10); back
+/// is the original.
+#[test]
+fn striaclipswapedgegap_from_black_moves_with_the_gap() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    let g = g.add_transition_from_black(0, 13, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 8, ..x0 }], "the fade from black is on A now, at the gap's end");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgegap: from-black 4 13 -> 8 with its gap, on A");
+}
+
+/// A[0,10)@0 | gap 10..13 | B[20,25)@13, A[40,44)@18 with a to-black 1 at 10 and a from-black 2 at 13; the run of two
+/// passes A. Hand-worked: de 12, dl -13: B@0, A[40,44)@5, gap 9..12, A@12; both fades move with the gap: ticks 9 and 12.
+#[test]
+fn striaclipswapedgegap_both_fades_with_a_run() {
+    use timeline_core::TransitionKind::Dissolve;
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13), Clip::new(a, 40, 44, 18)];
+    let g = g.add_transition_to_black(0, 10, Dissolve, 1).unwrap();
+    let g = g.add_transition_from_black(0, 13, Dissolve, 2).unwrap();
+    let s = g.swap_runs(0, 0, 1, 3).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 40, 44, 5), Clip::new(a, 0, 10, 12)]);
+    assert_eq!(s.tracks[0].transitions.iter().map(|x| (x.at, x.to_black, x.from_black)).collect::<Vec<_>>(), vec![(9, true, false), (12, false, true)]);
+    assert_eq!(s.swap_runs(0, 0, 2, 3).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgegap: to-black 10 -> 9, from-black 13 -> 12 with the gap");
+}
+
+/// Refusals named `Swap`: the new outgoing before the gap has no handle (B ends at its source's end 60), and the new
+/// incoming after the gap is shorter than the from-black (B len 5 < 8).
+#[test]
+fn striaclipswapedgegap_refusals() {
+    use timeline_core::TransitionKind::Dissolve;
+    let (tl, a, b) = base();
+    let mut h = tl.clone();
+    h.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 50, 60, 13)];
+    let h = h.add_transition_to_black(0, 10, Dissolve, 3).unwrap();
+    assert_eq!(h.swap_clips(0, 0), Err(EditError::Swap), "B as the new outgoing at 10 has no handle past 60");
+    let mut f = tl.clone();
+    f.tracks[0].clips = vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)];
+    let f = f.add_transition_from_black(0, 8, Dissolve, 8).unwrap();
+    assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "B as the new incoming at 13 is 5 ticks, the from-black 8");
+    println!("striaclipswapedgegap: no handle, short incoming refused");
+}
+
+/// A1 mirrors V1 of the to-black case, so A1's A fades to silence at 10: the bare audio swap stays pinned; the sync swap
+/// carries the to-black to 5 on V1's B and A1's fade to silence follows onto A1's B (hand-worked).
+#[test]
+fn striaclipswapedgegap_sync_audio_fade_follows() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition_to_black(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert_eq!(g.fade_to_silence(1, 0), Some(Crossfade { at: 10, dur: 3, curve: Curve::Linear, partner: Partner::Silence }));
+    assert_eq!(g.swap_clips(1, 0), Err(EditError::Swap), "the bare audio swap: the fade to silence pins");
+    let s = g.swap_runs_sync(0, 0, 1, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)]);
+    assert_eq!(s.tracks[1].clips, s.tracks[0].clips, "A1 swapped with V1");
+    assert_eq!(s.tracks[0].transitions[0].at, 5);
+    assert_eq!(s.fade_to_silence(1, 0), Some(Crossfade { at: 5, dur: 3, curve: Curve::Linear, partner: Partner::Silence }), "the fade to silence is on A1's B now");
+    println!("striaclipswapedgegap: sync carries the gap's to-black and its audio fade onto B");
+}
+
+/// `swap-next` over the gap's to-black is ONE undo step; `undo` gives the original back.
+#[test]
+fn striaclipswapedgegap_word_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    let g = g.add_transition_to_black(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.timeline, g.swap_clips(0, 0).unwrap());
+    assert!(st.undo());
+    assert_eq!(st.timeline, g);
+    println!("striaclipswapedgegap: swap-next over a gap's to-black, one undo step");
 }
