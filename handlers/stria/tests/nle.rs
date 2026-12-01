@@ -4975,7 +4975,7 @@ fn striarevertinfoother_after_clips() {
 #[test]
 fn striarevertinfoother_kinds_sources() {
     let kinds = striarevertinfoother_note("revertinfootherkinds", |_| {}, |tl| tl.tracks[1].kind = Kind::Video);
-    assert!(kinds.ends_with(", no unsaved edits would be dropped; track kinds changed"), "{kinds}");
+    assert!(kinds.ends_with(", no unsaved edits would be dropped; 1 video track more, 1 audio track fewer on disk"), "{kinds}"); // STRIAREVERTINFOKINDSSWAP (SR9708): a kind swap words as the per-kind count change
     let dur = striarevertinfoother_note("revertinfootherdur", |_| {}, |tl| tl.sources[1].duration = 60);
     assert!(dur.ends_with(", no unsaved edits would be dropped; sources changed"), "{dur}");
     let policy = striarevertinfoother_note("revertinfootherpolicy", |_| {}, |tl| tl.sources[0].size_policy = timeline_core::SizePolicy::Fill);
@@ -5050,4 +5050,17 @@ fn striarevertinfowhich_audio_more() {
     });
     assert!(note.ends_with(", no unsaved edits would be dropped; 1 audio track more on disk, +1 clip"), "{note}");
     println!("striarevertinfowhich: {note}");
+}
+
+// ---- STRIAREVERTINFOKINDSSWAP (LEDGER SR9708): revert info words a kind swap at an equal track total (named tail block) ----
+
+/// V1 turned audio at an equal track total, A1 cut to one clip: the per-kind counts and the clip total, no per-index part.
+#[test]
+fn striarevertinfokindsswap_totals() {
+    let note = striarevertinfodiff_note("revertinfokindsswap", |tl| {
+        tl.tracks[0].kind = Kind::Audio;
+        tl.tracks[1].clips.truncate(1);
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track fewer, 1 audio track more on disk, -2 clips"), "{note}");
+    println!("striarevertinfokindsswap: {note}");
 }
