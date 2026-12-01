@@ -28960,3 +28960,65 @@ fn striatrackorderdragstale_help_escape_drops_the_hold() {
     assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
     println!("striatrackorderdragstale: A1's header held, help shown, Escape, released on A2 -> nothing moved, the click targets A2");
 }
+
+// ---- STRIATRACKORDERDRAGESCMORE (LEDGER SR10040): an Escape taken by the entry line, the crop drag or the placement drag drops a held header (named tail block) ----
+
+/// Headers on, `track+ audio`: A1's header pressed (held), `Ctrl+Return` opens the entry line, Escape closes it (taken by
+/// `entry_input`, `Face::key` never runs) and drops the hold too; the release over A2's header moves nothing and is the
+/// click it always was (the target goes to A2). Written, not run.
+#[test]
+fn striatrackorderdragescmore_entry_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert_eq!(face.entry(), Some(""), "the entry line is open");
+    assert!(face.on(&esc()), "Escape closes the entry line");
+    assert!(face.entry().is_none());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    println!("striatrackorderdragescmore: A1's header held, entry line opened, Escape, released on A2 -> nothing moved, the click targets A2");
+}
+
+/// Headers on, `track+ audio`, V1's first clip selected and painted: a press on the preview picture's left edge begins a
+/// crop drag; a press on A1's header (the crop drag still live) holds A1; Escape drops the crop drag (taken by
+/// `crop_drag_on`, `Face::key` never runs) and the hold too; the release over A2's header moves nothing. Written, not run.
+#[test]
+fn striatrackorderdragescmore_crop_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.state.select(0, 0).unwrap();
+    let _ = face.paint();
+    let s = face.still().expect("a preview still").clone();
+    let l = face.layout();
+    let q = SizePolicy::Letterbox.place(s.width as usize, s.height as usize, l.w as usize, l.preview_h as usize).dst;
+    let (qx, ym) = (q.x as f64, (q.y + q.h / 2) as f64);
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    assert!(face.on(&button(true, qx, ym)));
+    assert!(face.crop_dragging().is_some(), "a live crop drag");
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.on(&esc()), "Escape drops the crop drag");
+    assert!(face.crop_dragging().is_none());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    println!("striatrackorderdragescmore: a live crop drag, A1's header held, Escape, released on A2 -> nothing moved");
+}

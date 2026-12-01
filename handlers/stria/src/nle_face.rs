@@ -7823,6 +7823,7 @@ impl Face {
                 }
                 SMessage::BrowserKey(k) if k == "Escape" => {
                     self.crop_drag = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => None,
@@ -9889,6 +9890,7 @@ impl Face {
                 }
                 SMessage::BrowserKey(k) if k == "Escape" => {
                     self.xform_drag = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => None,
@@ -11685,6 +11687,7 @@ impl Face {
                 "BackSpace" => Some(self.entry_delete(true)), // STRIAENTRYMORE (SR9118): the char before the caret (file tail)
                 "Escape" => {
                     self.entry = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => Some(false),
@@ -20179,7 +20182,7 @@ impl Face {
 // returns; any other key that dismisses the help keeps the hold. Nothing is committed and no message is written. FOLD:
 // the parent's clear in `Face::press` (SR10005) is redundant after this block. Owed: NLE-TRACK-ORDER-DRAG-ESCMORE (an
 // Escape taken earlier, by `entry_input` closing the entry line or `crop_drag_on` / `xform_drag_on` dropping their drags,
-// keeps a held header).
+// keeps a held header): BUILT by SR10040's block below.
 
 impl Face {
     /// Every button press, on any Surface, drops a stale header hold (nothing committed, no message).
@@ -20195,3 +20198,12 @@ impl Face {
         }
     }
 }
+// ---- STRIATRACKORDERDRAGESCMORE (LEDGER SR10040): an Escape taken by the entry line, the crop drag or the placement drag drops a held header (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-ESCMORE: three roads take the raw key "Escape" before `Face::key` can see it: `entry_input`
+// closing the entry line, `crop_drag_on` dropping a live crop drag and `xform_drag_on` dropping a live placement drag.
+// Each of those Escape arms calls SR10005's one `drop_track_grab` on its own line, so the Escape the road takes drops a
+// held header too, the same shape as SR10022's help drop (which reads the bound "cancel" action; these three read the raw
+// key, as the roads themselves do). The drop sits in the arms, not at `on`'s top: dropping on every Escape there would
+// empty the hold before `key`'s cancel arm and cancel a running export on the same Escape. Return values unchanged,
+// nothing committed, no message. No new fn. Owed: NLE-TRACK-ORDER-DRAG-ESCMORE-XFORM-TEST (no test drives the
+// placement-drag Escape with a held header: it needs a PiP placement fixture).
