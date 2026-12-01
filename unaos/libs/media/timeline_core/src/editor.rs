@@ -2434,3 +2434,88 @@ mod striamarkerjoinall_tests {
         assert_eq!(s.marker_join_here(), Err(EditError::Marker), "the covering X has nothing at its end");
     }
 }
+
+// ---- STRIAMARKERJOININFO (LEDGER SR9761): marker-join-here all info names the runs the walk would join (named tail block) ----
+// `marker-join-here all info` changes nothing: the face runs THE walk `marker_join_all_walk` once and reads its result
+// by `marker_join_all_runs`, so the runs come from the walk's own output and no second butting rule exists. The walk
+// never moves a marker's tick and only lengthens a run's leftmost, so a leftmost is a marker of `after` longer than the
+// `before` marker on its tick; its absorbed count is the chain hopped over `before` from its old end to its new end
+// (an absorbed marker starts after its leftmost, so the walk had not visited it and its length is the original).
+// Counting removed markers inside the grown span would misattribute a marker absorbed by an overlapping run.
+
+/// STRIAMARKERJOININFO (SR9761): `marker-join-here all info` (whitespace-separated, trimmed).
+pub fn marker_join_all_info_word(v: &str) -> bool {
+    let mut w = v.split_ascii_whitespace();
+    matches!((w.next(), w.next(), w.next(), w.next()), (Some("marker-join-here"), Some("all"), Some("info"), None))
+}
+
+/// STRIAMARKERJOININFO (SR9761): the runs [`marker_join_all_walk`] joined, read from `before` (its input) and `after`
+/// (its working value), left to right: (the leftmost's name, the markers it absorbed, its start tick).
+pub fn marker_join_all_runs(before: &Timeline, after: &Timeline) -> Vec<(alloc::string::String, usize, i64)> {
+    let mut runs = Vec::new();
+    for m in &after.markers {
+        let Some(b) = before.marker_at(m.at) else { continue };
+        if m.len <= b.len {
+            continue;
+        }
+        let (end, mut t, mut n) = (m.at + m.len, b.at + b.len, 0usize);
+        while t < end {
+            match before.marker_at(t) {
+                Some(x) if x.len > 0 => {
+                    n += 1;
+                    t += x.len;
+                }
+                _ => break,
+            }
+        }
+        runs.push((m.name.clone(), n, m.at));
+    }
+    runs
+}
+
+#[cfg(test)]
+mod striamarkerjoininfo_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn run(name: &str, n: usize, at: i64) -> (alloc::string::String, usize, i64) {
+        (alloc::string::String::from(name), n, at)
+    }
+
+    /// STRIAMARKERJOININFO M3: the parent's fixture -> (A, 1, 0), (C, 2, 10); the runs sum to the walk's k and count
+    /// its r; reading them commits nothing.
+    #[test]
+    fn striamarkerjoininfo_runs_from_the_walk() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().range_marker(0, 2).unwrap().mark(2, "B").unwrap().range_marker(2, 2).unwrap().mark(6, "P").unwrap().mark(10, "C").unwrap().range_marker(10, 2).unwrap().mark(12, "D").unwrap().range_marker(12, 2).unwrap().mark(14, "E").unwrap().range_marker(14, 2).unwrap().mark(20, "F").unwrap().range_marker(20, 2).unwrap().mark(30, "G").unwrap().range_marker(30, 2).unwrap().mark(32, "Q").unwrap();
+        let s = EditorState::new(tl);
+        let depth = s.undo_depth();
+        let (w, k, r) = marker_join_all_walk(&s.timeline);
+        let runs = marker_join_all_runs(&s.timeline, &w);
+        assert_eq!(runs, alloc::vec![run("A", 1, 0), run("C", 2, 10)]);
+        assert_eq!(runs.iter().map(|x| x.1 + 1).sum::<usize>(), k);
+        assert_eq!(runs.len(), r);
+        assert_eq!(s.undo_depth(), depth);
+        let (w, k, r) = marker_join_all_walk(&w);
+        assert_eq!((marker_join_all_runs(&w, &w), k, r), (alloc::vec![], 0, 0), "nothing butts: no runs");
+    }
+
+    /// STRIAMARKERJOININFO M3: overlapping runs: L1 0..5 takes R 5..15 and S 15..20, L2 10..12 takes M 12..15 (M lies
+    /// inside L1's grown span) -> (L1, 2, 0), (L2, 1, 10), summing to the walk's k; the word is exact.
+    #[test]
+    fn striamarkerjoininfo_overlapping_runs() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "L1").unwrap().range_marker(0, 5).unwrap().mark(5, "R").unwrap().range_marker(5, 10).unwrap().mark(10, "L2").unwrap().range_marker(10, 2).unwrap().mark(12, "M").unwrap().range_marker(12, 3).unwrap().mark(15, "S").unwrap().range_marker(15, 5).unwrap();
+        let (w, k, r) = marker_join_all_walk(&tl);
+        let runs = marker_join_all_runs(&tl, &w);
+        assert_eq!(runs, alloc::vec![run("L1", 2, 0), run("L2", 1, 10)]);
+        assert_eq!(runs.iter().map(|x| x.1 + 1).sum::<usize>(), k);
+        assert_eq!(runs.len(), r);
+        assert!(marker_join_all_info_word(" marker-join-here  all info ") && !marker_join_all_info_word("marker-join-here all") && !marker_join_all_info_word("marker-join-here all info x") && !marker_join_all_info_word("marker-join-here info"));
+        assert!(!marker_join_all_word("marker-join-here all info"), "the parent's word stays exact");
+        let mut s = EditorState::new(tl);
+        assert_eq!(s.verb("marker-join-here all info"), None, "a face word, not an editor word");
+    }
+}

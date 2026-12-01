@@ -4699,3 +4699,39 @@ fn striamarkerjoinkeys_chords_fire_both_joins() {
     }
     println!("striamarkerjoinkeys: braceright refused by name; split 8 and 11, braceleft at 6 joins 3 into 2, braceright 2 into 1, help dismiss");
 }
+
+// ---- STRIAMARKERJOININFO (LEDGER SR9761): marker-join-here all info notes what the all word would do (named tail block) ----
+
+/// `marker-join-here all info` through `Face::verb` names each run the all word would join (leftmost, markers absorbed,
+/// start timecode) and changes nothing (timeline, undo depth, dirty, playhead); the all word then reports the same k
+/// and r; nothing butting gives the all word's own refusal text.
+#[test]
+fn striamarkerjoininfo_face_notes_what_all_does() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(f.verb("marker-join-here all info"));
+    let info_refusal = f.last_error.take();
+    assert!(f.verb("marker-join-here all"));
+    assert_eq!(info_refusal, f.last_error.take(), "one refusal text");
+    assert_eq!(info_refusal.as_deref(), Some("marker-join-here all: no range markers butt"));
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(0, "A").unwrap().range_marker(0, 2).unwrap().mark(2, "B").unwrap().range_marker(2, 2).unwrap().mark(6, "P").unwrap().mark(10, "C").unwrap().range_marker(10, 2).unwrap().mark(12, "D").unwrap().range_marker(12, 2).unwrap().mark(14, "E").unwrap().range_marker(14, 2).unwrap().mark(20, "F").unwrap().range_marker(20, 2).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(7);
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    let dirty = f.dirty();
+    assert!(f.verb("marker-join-here all info"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-join-here all info: 5 markers into 2 markers: A + 1 at 00:00:00:00; C + 2 at 00:00:00:10"));
+    assert_eq!(f.state.timeline, tl0, "info changes nothing");
+    assert_eq!(f.state.undo_depth(), depth, "no undo step");
+    assert_eq!(f.dirty(), dirty, "not dirty");
+    assert_eq!(f.state.playhead, 7, "the playhead does not move");
+    assert!(f.verb("marker-join-here all"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-join-here all: 5 markers into 2 markers"), "the all word reports the info's k and r");
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(!VERBS.contains(&"marker-join-here all info"), "no button");
+    println!("striamarkerjoininfo: refusal is the all word's; info notes A + 1 at 0 and C + 2 at 10, nothing changed; all then joins 5 into 2");
+}
