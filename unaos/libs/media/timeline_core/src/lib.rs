@@ -3569,6 +3569,7 @@ impl Timeline {
             }
         }
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        tl = tl.ripple_markers(edge, d); // STRIARIPPLEALLMARKERS (SR9823): the markers ride the signed shift; two on one tick refused by the validate below (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -8095,11 +8096,15 @@ impl Timeline {
 // NLE-RIPPLE-ALL-MARKERS (`ripple_all_in` / `ripple_all_out`).
 impl Timeline {
     /// STRIAFREEZEMARKERS (SR9808): the timeline with each marker at or after `at` moved by `by`, and each range marker
-    /// spanning `at` grown by `by` (`by >= 1`: `freeze` refuses a shorter hold).
+    /// spanning `at` grown by `by` (`by >= 1`; a `by < 0` maps the removed span [at + by, at) by STRIARIPPLEALLMARKERS, file tail).
     fn ripple_markers(&self, at: i64, by: i64) -> Timeline {
         let mut tl = self.clone();
         for m in tl.markers.iter_mut() {
-            if m.at >= at {
+            if by < 0 { // STRIARIPPLEALLMARKERS (SR9823): a left shift maps start and end through `left_tick` (file tail)
+                let e = left_tick(m.at + m.len, at, by);
+                m.at = left_tick(m.at, at, by);
+                m.len = e - m.at;
+            } else if m.at >= at {
                 m.at += by;
             } else if at < m.at + m.len {
                 m.len += by;
@@ -8179,5 +8184,124 @@ mod striafreezemarkers_tests {
         assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![2, 37]);
         assert!(st.undo());
         assert_eq!(st.timeline, tl, "one undo restores clips, marks and markers together");
+    }
+}
+
+// ---- STRIARIPPLEALLMARKERS (LEDGER SR9823): the markers ride the all-track ripple trims (named tail block) ----
+// NLE-RIPPLE-ALL-MARKERS. `ripple_all` (the one body of `ripple_all_in` / `ripple_all_out`, the `rtrim-all` words and the
+// ripple-all Shift-drag) moves every track's material at or after the twin's old end `edge` by the signed length change
+// `d`, so SR9808's `ripple_markers(edge, d)` now runs on the same working value (the trim's ONE commit: one undo step
+// restores clips and markers together). A lengthen (`d >= 1`) is SR9808's rule unchanged: a marker at or after `edge`
+// moves whole, a range spanning `edge` grows, a range ending at `edge` stays. A shorten (`d < 0`) removes the span
+// [edge + d, edge) and maps each marker's start and its end (`at + len`) through `left_tick`: a tick at or after `edge`
+// moves earlier by `-d`, a tick inside (edge + d, edge) lands on the span's start `edge + d`, a tick at or before
+// `edge + d` stays. The map is monotone, so a range keeps a length >= 0 and a range wholly inside the span becomes a point
+// at the span's start. Two markers landing on one tick refuse the WHOLE trim by `ripple_all`'s one final `validate`
+// (`validate_markers`, `EditError::Marker`), never a silent drop. This is the same map as sibling SR9812's `ride_tick`
+// (`left_tick(t, at, by) == ride_tick(t, at + by, at)`). Every freeze passes `by >= 1`, so freeze results do not change.
+// The ripple-all drag's preview (view.rs) calls the same op, so its markers ride in the preview too and a colliding drag
+// previews as a refusal like any other `Err`. The one-track `ripple_trim` (`rtrim`) leaves the markers: a marker is
+// timeline-wide, and one track moving does not move the whole picture at that tick (as plain `freeze` leaves them).
+// Fold note: sibling SR9822 (NLE-INSERT-ALL-MARKERS, cut from the same parent) may edit the same `ripple_markers`.
+// Owed: NLE-RIPPLE-ALL-MARKS (the export marks do not ride `ripple_all`).
+
+/// STRIARIPPLEALLMARKERS: tick `t` after a left shift by `by` (< 0) at `at`, which removes the span [at + by, at).
+fn left_tick(t: i64, at: i64, by: i64) -> i64 {
+    if t >= at {
+        t + by
+    } else if t > at + by {
+        at + by
+    } else {
+        t
+    }
+}
+
+#[cfg(test)]
+mod striarippleallmarkers_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len); clip 0 on each track is
+    /// the other's twin, so `ripple_all_*(0, 0, ..)` has edge 20.
+    fn fixture(ms: &[(i64, i64)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+        }
+        tl
+    }
+
+    fn spans(tl: &Timeline) -> Vec<(i64, i64)> {
+        tl.markers.iter().map(|m| (m.at, m.len)).collect()
+    }
+
+    #[test]
+    fn striarippleallmarkers_lengthen_moves_and_grows() {
+        let tl = fixture(&[(2, 0), (15, 10), (16, 4), (20, 0), (31, 0)]);
+        let r = tl.ripple_all_out(0, 0, 25).unwrap();
+        assert_eq!(
+            spans(&r),
+            alloc::vec![
+                (2, 0),  // before the edge: stays
+                (15, 15), // a range spanning the edge grows by 5
+                (16, 4), // a range ending at the edge stays
+                (25, 0), // a point at the edge moves
+                (36, 0), // a point after moves
+            ]
+        );
+        assert_eq!(r.tracks[1].clips[1].at, 35, "A1's later clip moves with the markers");
+        assert_eq!(r.validate(), Ok(()));
+        std::println!("striarippleallmarkers: rtrim-all out +5 at edge 20 moves markers >= 20, grows the range spanning 20");
+    }
+
+    #[test]
+    fn striarippleallmarkers_shorten_maps_into_the_span_start() {
+        let tl = fixture(&[(2, 0), (10, 8), (16, 0), (25, 3)]);
+        let want = alloc::vec![(2, 0), (10, 4), (14, 0), (19, 3)];
+        let out = tl.ripple_all_out(0, 0, 14).unwrap();
+        assert_eq!(spans(&out), want, "span [14, 20) removed: inside lands on 14, after moves -6, ends mapped too");
+        assert_eq!(out.validate(), Ok(()));
+        let inn = tl.ripple_all_in(0, 0, 6).unwrap();
+        assert_eq!(spans(&inn), want, "the in trim shortens by the same 6 at the same edge");
+        let inside = fixture(&[(15, 3)]).ripple_all_out(0, 0, 14).unwrap();
+        assert_eq!(spans(&inside), alloc::vec![(14, 0)], "a range wholly inside becomes a point at the span's start");
+        std::println!("striarippleallmarkers: rtrim-all out -6 maps 2,10+8,16,25+3 -> 2,10+4,14,19+3");
+    }
+
+    #[test]
+    fn striarippleallmarkers_collision_refuses_the_whole_trim() {
+        let tl = fixture(&[(14, 0), (16, 0)]);
+        assert_eq!(tl.ripple_all_out(0, 0, 14), Err(EditError::Marker), "16 would land on 14: the whole trim refuses");
+        assert_eq!(tl.ripple_all_in(0, 0, 6), Err(EditError::Marker));
+        let bare = fixture(&[]).ripple_all_out(0, 0, 14).unwrap();
+        assert!(bare.markers.is_empty(), "no markers: nothing rides");
+        assert_eq!(bare.tracks[0].clips[1].at, 24);
+        std::println!("striarippleallmarkers: markers 14 and 16, rtrim-all out -6 -> {}", EditError::Marker);
+    }
+
+    #[test]
+    fn striarippleallmarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0), (25, 0)]);
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the clips and the markers: one step");
+        assert_eq!(spans(&st.timeline), alloc::vec![(2, 0), (19, 0)]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips and markers together");
+        let clash = fixture(&[(14, 0), (16, 0)]);
+        let mut st = crate::editor::EditorState::new(clash.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Err(EditError::Marker)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal pushes nothing");
     }
 }

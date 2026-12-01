@@ -28840,3 +28840,43 @@ fn striafreezemarkers_face_markers_follow() {
     assert_eq!(ats(&face), vec![2, 20], "plain freeze leaves the markers");
     println!("striafreezemarkers: markers 2, 20; freeze-all 1 at 5 -> 2, 45; undo -> 2, 20; freeze 1 -> 2, 20");
 }
+
+// ---- STRIARIPPLEALLMARKERS (LEDGER SR9823): the markers ride the all-track ripple trims (named tail block) ----
+
+/// `striarippletrim_face(0)`'s timeline with point markers at `ats`, V1 clip 0 (ends at 10) selected.
+fn striarippleallmarkers_face(ats: &[i64]) -> (Face, Timeline) {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[2] = Clip::new(SourceId(0), 38, 48, 20);
+    for (i, &at) in ats.iter().enumerate() {
+        tl = tl.mark(at, &format!("M{}", i + 1)).unwrap();
+    }
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    (face, tl)
+}
+
+/// Rule: markers at 2, 8 and 20; `rtrim-all out -3` removes [7, 10): 2 stays, 8 lands on 7, 20 moves to 17; ONE undo
+/// step restores 2, 8, 20.
+#[test]
+fn striarippleallmarkers_face_markers_ride() {
+    let (mut face, tl) = striarippleallmarkers_face(&[2, 8, 20]);
+    let ats = |f: &Face| f.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<i64>>();
+    assert!(face.verb("rtrim-all out -3"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 7, 17]);
+    assert_eq!(face.state.undo_depth(), 1, "the clips and the markers: one step");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striarippleallmarkers: markers 2, 8, 20; rtrim-all out -3 -> 2, 7, 17; undo -> 2, 8, 20");
+}
+
+/// Rule: markers at 7 and 8; `rtrim-all out -3` would land both on 7, so the whole trim is refused by name on the
+/// message row; the timeline and undo depth do not move.
+#[test]
+fn striarippleallmarkers_face_collision_reads_on_the_message_row() {
+    let (mut face, tl) = striarippleallmarkers_face(&[7, 8]);
+    assert!(face.verb("rtrim-all out -3"));
+    assert_eq!(face.last_error.take(), Some(format!("rtrim-all out -3: {}", EditError::Marker)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striarippleallmarkers: markers 7, 8; rtrim-all out -3 -> {}", EditError::Marker);
+}
