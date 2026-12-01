@@ -15900,7 +15900,7 @@ impl Face {
         if !name.is_empty() {
             return name.to_string();
         }
-        self.state.snapshot_names().last().map(|n| n.to_string()).unwrap_or_default()
+        self.state.snapshot_newest().map(|n| n.to_string()).unwrap_or_default() // STRIASNAPSHOTNEWESTONE (SR10166): the one newest rule (SR10143's snapshot_newest)
     }
 }
 // ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
