@@ -3772,7 +3772,7 @@ impl Face {
 // the chain's ONE label reader `gap_info_track`. The note is `track-end V1: <tc>, <length> earlier|later` (the time by the
 // chain's `gaps_at`, the distance moved by `gaps_len`; fold swap: when STRIAPLAYHEADSNAP SR9500's
 // `timeline_core::editor::jump_tc` lands on this chain, the note's time and length take it). Refused in `last_error`:
-// `track-end: usage: track-end <track>` (no label), `track-end: no such track V9`, `track-end: V1 has no clip` (no seek),
+// `track-end: usage: track-end <track|sel>` (no label), `track-end: no such track V9`, `track-end: V1 has no clip` (no seek),
 // `track-end: already at the end of V1`. A view move: no commit, no undo step, not dirty, the selection untouched.
 // Owed: NLE-TRACK-END-SEEK-KEY, NLE-TRACK-END-SEEK-KERNEL.
 
@@ -3780,10 +3780,10 @@ impl Face {
     /// STRIATRACKENDSEEK: `track-end <label>` (`arg`, trimmed): the playhead to the end of that track, or the refusal.
     fn track_end_word(&mut self, arg: &str) -> bool {
         if arg.is_empty() {
-            self.last_error = Some(String::from("track-end: usage: track-end <track>"));
+            self.last_error = Some(String::from("track-end: usage: track-end <track|sel>"));
             return true;
         }
-        let t = match self.gap_info_track(Some(arg)) {
+        let t = match self.track_end_track(arg) {
             Ok(t) => t,
             Err(e) => {
                 self.last_error = Some(format!("track-end: {e}"));
@@ -3806,5 +3806,27 @@ impl Face {
         self.last_error = None;
         self.note = Some(note);
         true
+    }
+}
+
+// ---- STRIATRACKENDSEL (LEDGER SR9742): track-end sel, the selected clip's track (named tail block) ----
+// NLE-TRACK-END-SEL. `track-end sel` moves the playhead to the end of the track that holds the PRIMARY selection
+// (`EditorState.selection`'s track; the multiselect `set` is not read). The parent's `track_end_word` reads its track
+// through `track_end_track` (one in-place call swap): `sel` is answered here, every other argument goes to the chain's ONE
+// label reader `gap_info_track`. `sel` can never be a track label: `gaps_note_label` writes only `V<n>` / `A<n>`. The note
+// and the parent's refusals word the track's real label (`track-end V1: ..`, `track-end: already at the end of V1`).
+// Nothing selected: `track-end: sel needs a selected clip` (no seek). The usage line is `track-end: usage: track-end
+// <track|sel>`. Fold note: the sibling STRIATRACKSTARTSEEK (SR9734) formats the word into the usage line; the fold words it
+// `{w} <track|sel>` for `track-end` only (track-start has no sel form unless a later arc adds it). A view move: no commit,
+// no undo step, not dirty, the selection untouched. Owed: NLE-TRACK-END-SEL-KEY, NLE-TRACK-END-SEL-KERNEL.
+
+impl Face {
+    /// STRIATRACKENDSEL: the track `track-end` works on: the primary selection's track for `sel`, else the track whose
+    /// label is `arg` (`gap_info_track`); `Err` carries the refusal text after `track-end: `.
+    fn track_end_track(&self, arg: &str) -> Result<usize, String> {
+        if arg == "sel" {
+            return self.state.selection.map(|p| p.0).ok_or_else(|| String::from("sel needs a selected clip"));
+        }
+        self.gap_info_track(Some(arg))
     }
 }

@@ -1390,8 +1390,28 @@ mod striatrackendseek_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         face.state.seek(7);
         let errors = drive(&mut face, "track-end");
-        assert_eq!(errors, vec![String::from("track-end: usage: track-end <track>")]);
+        assert_eq!(errors, vec![String::from("track-end: usage: track-end <track|sel>")]);
         assert_eq!(face.state.playhead, 7);
         println!("striatrackendseek: button {hit:?}");
+    }
+}
+
+// ---- STRIATRACKENDSEL (LEDGER SR9742): the track-end:sel token (named tail block) ----
+#[cfg(test)]
+mod striatrackendsel_tests {
+    use super::*;
+
+    /// `track-end:sel` rides the parent's `track-end:<label>` arm to `track-end sel`: with V1's first clip selected on the
+    /// synth fixture (each track ending at 35), from tick 0 the playhead lands on 35 and the message words the real label.
+    #[test]
+    fn striatrackendsel_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.select(0, 0).expect("V1 has a first clip");
+        let errors = drive(&mut face, "track-end:sel");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("track-end V1: 00:00:01:10, 00:00:01:10 later"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (35, 0, true));
+        println!("striatrackendsel: {:?}", face.message_text());
     }
 }

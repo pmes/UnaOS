@@ -5077,8 +5077,8 @@ fn striatrackendseek_refused() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
     for (word, want) in [
-        ("track-end", "track-end: usage: track-end <track>"),
-        ("track-end ", "track-end: usage: track-end <track>"),
+        ("track-end", "track-end: usage: track-end <track|sel>"),
+        ("track-end ", "track-end: usage: track-end <track|sel>"),
         ("track-end V9", "track-end: no such track V9"),
         ("track-end V1", "track-end: V1 has no clip"),
     ] {
@@ -5088,4 +5088,45 @@ fn striatrackendseek_refused() {
     }
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striatrackendseek: usage, no such track, no clip");
+}
+
+// ---- STRIATRACKENDSEL (LEDGER SR9742): track-end sel, the selected clip's track (named tail block) ----
+
+/// With V1 cut to its first two clips (V1 ending at 20, A1 at 35; synth fixture, fps 25): A1's first clip selected, from 0
+/// `track-end sel` lands on 35 worded `A1`; V1's second clip selected, it lands on 20 (earlier) worded `V1`; a second press
+/// is the parent's `already at the end of V1`. The selection stays; no undo step, not dirty, the timeline unchanged.
+#[test]
+fn striatrackendsel_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 0).expect("A1 has a first clip");
+    assert!(face.verb("track-end sel"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("track-end A1: 00:00:01:10, 00:00:01:10 later"), 35));
+    face.state.select(0, 1).expect("V1 has a second clip");
+    assert!(face.verb("track-end sel"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("track-end V1: 00:00:00:20, 00:00:00:15 earlier"), 20));
+    assert!(face.verb("track-end sel"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.playhead), (Some("track-end: already at the end of V1"), 20));
+    assert_eq!(face.state.selection, Some((0, 1)));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.timeline == tl0), (0, false, true));
+    println!("striatrackendsel: A1 later, V1 earlier, already");
+}
+
+/// Nothing selected: `track-end sel` is refused in `last_error` and leaves the playhead; the bare word shows the usage
+/// line naming both forms.
+#[test]
+fn striatrackendsel_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    for (word, want) in [("track-end sel", "track-end: sel needs a selected clip"), ("track-end", "track-end: usage: track-end <track|sel>")] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{word}");
+        assert_eq!(face.state.playhead, 5, "{word}");
+    }
+    assert_eq!((face.state.selection, face.state.undo_depth(), face.dirty()), (None, 0, false));
+    println!("striatrackendsel: no selection, usage");
 }
