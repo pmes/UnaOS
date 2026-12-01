@@ -186,9 +186,9 @@ pub fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
     image::RgbaImage::from_raw(w, h, data)
 }
 
-/// The viewport width source selection is made against. Fixed, so the fetch side
-/// (`net::fetch_page`) and the paint side (layout, render) always pick the same candidate and the
-/// store key matches; it is the width Aether's pages are fetched for.
+/// The token callers pass for "the engine's selection viewport": `img_source_density` reads it as the cascade's
+/// viewport ([`selection_environment`], AETHERIMGDENSITYDPR SR1242); the fetch side (`net::fetch_page`, the engine's thread)
+/// and the paint side read the same environment, and a never-fetched pick keeps a stored sibling (`select_kept`).
 pub const SELECTION_VIEWPORT: (f32, f32) = (800.0, 600.0);
 
 /// One image candidate of a `srcset` (HTML §4.8.4.3.10): a url and its descriptor.
@@ -356,12 +356,12 @@ pub fn select_candidate(candidates: &[Candidate], source_size: f32, dpr: f32) ->
     select_candidate_density(candidates, source_size, dpr).map(|(u, _)| u) // AETHERIMGDENSITYCORRECTED (SR1229): the loop is select_candidate_density (file tail)
 }
 
-/// Picks the srcset candidate for the selection viewport at 1x, `sizes` absent (`100vw`):
-/// a width descriptor counts as `w / 800` x. The smallest candidate that covers the viewport
+/// Picks the srcset candidate for the engine's viewport and ratio, `sizes` absent (`100vw`):
+/// a width descriptor counts as `w / <viewport width>` x. The smallest candidate that covers the viewport
 /// wins, else the largest available. Deterministic — the fetch side and the paint side both call
 /// this, so the store key always matches.
 pub fn pick_srcset(srcset: &str) -> Option<String> {
-    select_candidate(&parse_srcset(srcset), source_size(None, SELECTION_VIEWPORT), 1.0)
+    let (vp, dpr) = selection_environment(); select_candidate(&parse_srcset(srcset), source_size(None, vp), dpr) // AETHERIMGDENSITYDPR (SR1242): the engine's viewport and device pixel ratio
 }
 
 /// The source set of one `<img>` or `<source>`: its `srcset` candidates, plus (for an `<img>`) its
@@ -379,14 +379,14 @@ fn source_set(srcset: Option<&str>, src: Option<&str>) -> Vec<Candidate> {
 }
 
 /// The effective source of an <img> from its own attributes: `srcset` (with `sizes`) and `src`,
-/// selected for [`SELECTION_VIEWPORT`] at 1x.
+/// selected for the engine's viewport and device pixel ratio ([`selection_environment`]).
 pub fn effective_img_src(attrs: &crate::dom::Attributes) -> Option<String> {
     let set = source_set(attrs.get("srcset"), attrs.get("src"));
     if set.is_empty() {
         return None;
     }
-    let size = source_size(attrs.get("sizes"), SELECTION_VIEWPORT);
-    select_candidate(&set, size, 1.0)
+    let size = source_size(attrs.get("sizes"), selection_environment().0); // AETHERIMGDENSITYDPR (SR1242): the engine's viewport
+    select_candidate(&set, size, selection_environment().1) // AETHERIMGDENSITYDPR (SR1242): the engine's device pixel ratio
 }
 
 /// Image MIME types `decode_raster` / `decode_svg` take, for a `<picture>`'s `<source type>`:
@@ -636,7 +636,7 @@ pub fn select_candidate_density(candidates: &[Candidate], source_size: f32, dpr:
 /// AETHERIMGDENSITYCORRECTED (SR1229): [`img_source`]'s ONE selection (the `<picture>` walk, then the img's own set), answering
 /// the selected url with its pixel density.
 pub fn img_source_density(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(String, f32)> {
-    let el = img.as_element()?;
+    let el = img.as_element()?; let (vp, dpr) = selection_vp(vp); // AETHERIMGDENSITYDPR (SR1242): the SELECTION_VIEWPORT token reads the engine's viewport; the engine's ratio
     if let Some(parent) = img.parent() {
         if parent.as_element().is_some_and(|p| p.name.local.as_ref() == "picture") {
             for child in parent.children() {
@@ -663,7 +663,7 @@ pub fn img_source_density(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(
                 if set.is_empty() {
                     continue;
                 }
-                return select_candidate_density(&set, source_size(a.get("sizes"), vp), 1.0);
+                return select_kept(&set, source_size(a.get("sizes"), vp), dpr); // AETHERIMGDENSITYDPR (SR1242): the engine's ratio; a never-fetched pick keeps a stored sibling
             }
         }
     }
@@ -672,7 +672,7 @@ pub fn img_source_density(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(
     if set.is_empty() {
         return None;
     }
-    select_candidate_density(&set, source_size(a.get("sizes"), vp), 1.0)
+    select_kept(&set, source_size(a.get("sizes"), vp), dpr) // AETHERIMGDENSITYDPR (SR1242): the engine's ratio; a never-fetched pick keeps a stored sibling
 }
 
 /// AETHERIMGDENSITYCORRECTED (SR1229): the density-corrected intrinsic size of an `<img>` (HTML §4.8.4.3.6): the selected
@@ -682,4 +682,37 @@ pub fn img_density_size(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(f3
     let (src, d) = img_source_density(img, vp)?;
     let d = if d.is_finite() && d > 0.0 { d } else { 1.0 };
     get(&src).map(|i| (i.width() as f32 / d, i.height() as f32 / d))
+}
+
+// ---- AETHERIMGDENSITYDPR (LEDGER SR1242): source selection reads the engine's viewport and device pixel ratio (named tail block) ----
+
+/// AETHERIMGDENSITYDPR (SR1242): THE one accessor of the selection environment: the viewport the cascade resolves `vw` / `vh`
+/// and `@media` against (`css::parse_cx`, recorded at every layout) and the ratio `devicePixelRatio` reports (the tab's zoom,
+/// `js::window::device_pixel_ratio`); a ratio that is not a positive finite number reads 1. No js::scope: both are the
+/// engine thread's cells.
+pub fn selection_environment() -> ((f32, f32), f32) {
+    let dpr = crate::js::window::device_pixel_ratio() as f32;
+    (crate::css::parse_cx().viewport, if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 })
+}
+
+/// AETHERIMGDENSITYDPR (SR1242): the [`SELECTION_VIEWPORT`] token reads as the engine's viewport (an explicit other viewport is
+/// kept), with the engine's ratio.
+fn selection_vp(vp: (f32, f32)) -> ((f32, f32), f32) {
+    let (env, dpr) = selection_environment();
+    (if vp == SELECTION_VIEWPORT { env } else { vp }, dpr)
+}
+
+/// AETHERIMGDENSITYDPR (SR1242): [`select_candidate_density`]'s pick, unless it is an http(s) url never fetched (not stored, not
+/// in flight, not settled failed) while a candidate of the SAME set is available (stored, or data:): then the pick among the
+/// available ones. HTML §4.8.4.3.7 keeps an img's current request until a new one is available; with re-selection on an
+/// environment change owed (AETHER-IMG-ENVIRONMENT-CHANGE), a zoom or resize after load keeps showing the stored bitmap.
+fn select_kept(set: &[Candidate], source_size: f32, dpr: f32) -> Option<(String, f32)> {
+    let pick = select_candidate_density(set, source_size, dpr)?;
+    let base = page_base();
+    let abs = resolve(&base, &pick.0);
+    if !(abs.starts_with("http://") || abs.starts_with("https://")) || has(&abs) || pending(&abs) || failed(&abs) {
+        return Some(pick);
+    }
+    let avail: Vec<Candidate> = set.iter().filter(|c| { let a = resolve(&base, &c.url); a.starts_with("data:") || has(&a) }).cloned().collect();
+    select_candidate_density(&avail, source_size, dpr).or(Some(pick))
 }
