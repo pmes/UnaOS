@@ -91,3 +91,4 @@ dotfile | .Trash | B288
 dotfile | .Trash/.index | B288 → TRASHTIME (B308): FAT fallback only; on UnaFS trash state is attributes on the object
 dotfile | .index | B288 → TRASHTIME (B308): FAT fallback only
 dotfile | .new | swap-temp suffix of the atomic write pattern (USERS.NEW shape; prefs.rs), not a dotfile
+dotfile | .prb | SR472 (SONDERECORD): the extension of a probe record (`/probe-<n>.prb` on the boot volume, PRB1; sonde.rs), a document the probe writes, not a preference and not a dotfile

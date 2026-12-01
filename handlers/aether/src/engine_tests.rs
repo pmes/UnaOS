@@ -39369,14 +39369,14 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:i1,keyup@doc:i2"##, 3), r##"keydown@doc:i1,keyup@doc:i2"##);
     }
 
-    /// (108) capture / target / bubble on a real click (at the target, capture listeners first). Chromium 158: `doc:1:c,a:1:c,c:2:c,c:2:b,a:3:b,doc:3:b`.
+    /// (108) capture / target / bubble on a real click (at the target, capture listeners first). Chromium 158: `D:1:c,a:1:c,c:2:c,c:2:b,a:3:b,D:3:b` (D = the document; the label is not spelled `doc` + colon, a registered attribute-key namespace GATE-ATTRKEYS reads).
     #[test]
     fn audit_input_dispatch_phases_real_click() {
-        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"['doc','a','c'].forEach(function (i) { [true, false].forEach(function (cap) { $(i).addEventListener('click', function (e) { L(i + ':' + e.eventPhase + ':' + (cap ? 'c' : 'b')); }, cap); }); })"##);
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"['doc','a','c'].forEach(function (i) { [true, false].forEach(function (cap) { $(i).addEventListener('click', function (e) { L((i === 'doc' ? 'D' : i) + ':' + e.eventPhase + ':' + (cap ? 'c' : 'b')); }, cap); }); })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 40.0);
-        assert_eq!(live_loop_frames(&mut e, r##"doc:1:c,a:1:c,c:2:c,c:2:b,a:3:b,doc:3:b"##, 3), r##"doc:1:c,a:1:c,c:2:c,c:2:b,a:3:b,doc:3:b"##);
+        assert_eq!(live_loop_frames(&mut e, r##"D:1:c,a:1:c,c:2:c,c:2:b,a:3:b,D:3:b"##, 3), r##"D:1:c,a:1:c,c:2:c,c:2:b,a:3:b,D:3:b"##);
     }
 
     /// (109) stopPropagation at #b: its later listener still runs, #a does not. Chromium 158: `c,b1,b2`.
