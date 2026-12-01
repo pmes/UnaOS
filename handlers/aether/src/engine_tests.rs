@@ -22543,14 +22543,12 @@ hello!</pre>
         e
     }
 
-    /// SR1255 (7a) KNOWN DEFECT: `object-fit: contain`, a red square in 200x100. Browser: the side bars empty (white at x 10).
-    /// Today: red (stretched to fill). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7a), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain`, a red square in 200x100: the side
+    /// bars are empty (white at x 10), as in the browser (the img painter fits through `paint_img_object_fit`).
     #[test]
-    fn audit_css_object_fit_contain_known_defect() {
+    fn audit_css_object_fit_contain() {
         let e = audit_css_fit_engine("object-fit:contain");
-        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (7b): `object-fit: cover` fills the box.
@@ -22560,15 +22558,13 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "browser: the image reaches the side");
     }
 
-    /// SR1255 (7c) KNOWN DEFECT: `object-fit: contain; object-position: left`. Browser: red at x 10, white at x 190. Today: red at
-    /// both (stretched). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7c), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain; object-position: left`: red at
+    /// x 10, white at x 190, as in the browser.
     #[test]
-    fn audit_css_object_position_known_defect() {
+    fn audit_css_object_position() {
         let e = audit_css_fit_engine("object-fit:contain;object-position:left");
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0));
-        assert_eq!(imgalt_px(&e, 190, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 190, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (8): `aspect-ratio: 16/9` with a width gives the height.
@@ -22963,19 +22959,17 @@ hello!</pre>
         assert!(r.2 > 200 && r.0 < 60, "right {r:?}");
     }
 
-    /// SR1255 (24b) KNOWN DEFECT: `linear-gradient(green, green) 0 0 / 50% 100% no-repeat, blue`. Browser: green on the left half,
-    /// blue on the right. Today: green on both. Cause: a gradient layer is painted over the whole box
-    /// (`effects::paint_gradient(g, box_sx, box_sy, bw, bh, ..)`, handlers/aether/src/render/mod.rs:2747) without its layer's
-    /// `background-size` / `-position` / `-repeat`, which only the url-image layer resolves (`resolve_bg_geometry`, :2754).
-    /// Owed AETHER-PAINT-GRADIENT-LAYER-GEOMETRY.
+    /// SR1255 (24b), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `linear-gradient(green, green) 0 0 / 50% 100%
+    /// no-repeat, blue`: green on the left half, blue on the right, as in the browser (the gradient layer goes through
+    /// `resolve_bg_geometry` in `paint_gradient_layer`).
     #[test]
-    fn audit_css_multiple_backgrounds_known_defect() {
+    fn audit_css_multiple_backgrounds() {
         let e = audit_css_engine(
             "#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 50% 100% no-repeat, rgb(0, 0, 255) }",
             r#"<div id="g"></div>"#,
         );
         assert_eq!(imgalt_px(&e, 50, 10), (0, 255, 0), "the top layer");
-        assert_eq!(imgalt_px(&e, 150, 10), (0, 255, 0), "today: the layer fills the box (browser: blue)");
+        assert_eq!(imgalt_px(&e, 150, 10), (0, 0, 255), "browser: blue");
     }
 
     /// SR1255 (24c): `background-size: cover` stretches a small image over the whole box.
@@ -23532,6 +23526,180 @@ hello!</pre>
         );
         let b = imgalt_rect(&mut e, "b");
         assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
+    }
+
+    // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit / object-position; gradient layer size / position / repeat (named tail block) ----
+
+    /// SR1265: a 200x100 svg, the left half red, the right half blue.
+    const FIT_WIDE_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='100' height='100' fill='red'/><rect x='100' width='100' height='100' fill='blue'/></svg>";
+    /// SR1265: a 40x40 green svg.
+    const FIT_SMALL_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='lime'/></svg>";
+    /// SR1265: a 400x400 red svg.
+    const FIT_BIG_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='400'><rect width='400' height='400' fill='red'/></svg>";
+    const FIT_W: (u8, u8, u8) = (255, 255, 255);
+    const FIT_R: (u8, u8, u8) = (255, 0, 0);
+    const FIT_G: (u8, u8, u8) = (0, 255, 0);
+    const FIT_B: (u8, u8, u8) = (0, 0, 255);
+
+    /// SR1265: an img `src` with inline `style` (display:block) at the page origin, ticked and painted.
+    fn img_fit_engine(style: &str, src: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine("", &format!(r#"<img id="i" style="display:block;{style}" src="{src}">"#));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1265: `contain` letterboxes a red square in 200x100: image pixels exactly x 50..150, the bars the backdrop.
+    #[test]
+    fn img_object_fit_contain_letterboxes() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let row: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(row, vec![FIT_W, FIT_R, FIT_R, FIT_W]);
+    }
+
+    /// SR1265: `cover` scales a 200x100 red|blue image into 100x100 keeping its aspect (200x100, centred): only the centre band
+    /// shows (x 0..50 red, 50..100 blue); nothing paints outside the box.
+    #[test]
+    fn img_object_fit_cover_crops_keeps_aspect() {
+        let e = img_fit_engine("width:100px;height:100px;object-fit:cover", FIT_WIDE_SVG);
+        let got: Vec<_> = [(0, 50), (49, 50), (50, 50), (99, 99), (100, 50), (50, 100)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_B, FIT_B, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `none` paints a 40x40 image at its natural size, centred in 200x100 (x 80..120, y 30..70).
+    #[test]
+    fn img_object_fit_none_natural_centred() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none", FIT_SMALL_SVG);
+        let got: Vec<_> = [(80, 30), (119, 69), (79, 50), (120, 50), (100, 29), (100, 70)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `scale-down`: a 400x400 image shrinks as `contain` (100x100 at x 50); a 40x40 one stays natural (as `none`).
+    #[test]
+    fn img_object_fit_scale_down_both() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_BIG_SVG);
+        let got: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W], "large: contain");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_SMALL_SVG);
+        let got: Vec<_> = [79, 80, 119, 120].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_G, FIT_G, FIT_W], "small: natural");
+    }
+
+    /// SR1265: `object-position` `0 0` / `100% 100%` (percentages of the free space) and `10px 20px` (lengths, which the media
+    /// parser ignores: the img road goes through `resolve_bg_geometry`).
+    #[test]
+    fn img_object_position_corners_and_lengths() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:0 0", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_R, FIT_W), "0 0");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:100% 100%", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R), "100% 100%");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none;object-position:10px 20px", FIT_SMALL_SVG);
+        let got: Vec<_> = [(10, 20), (49, 59), (9, 30), (50, 30), (30, 19), (30, 60)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W], "10px 20px");
+    }
+
+    /// SR1265: a fitted image sits in the CONTENT box: 180x80 content inside 10px padding, `contain` -> 80x80 at x 60..140,
+    /// y 10..90; the padding stays the backdrop.
+    #[test]
+    fn img_object_fit_content_box() {
+        let e = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let got: Vec<_> = [(60, 10), (139, 89), (59, 50), (140, 50), (100, 9), (100, 90)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: a `cover` img inside a rounded `overflow: hidden` box keeps the rounded clip (the corner stays the backdrop).
+    #[test]
+    fn img_object_fit_radius_clip() {
+        let mut e = audit_css_engine(
+            "",
+            &format!(r#"<div style="width:200px;height:100px;overflow:hidden;border-radius:50px"><img style="display:block;width:200px;height:100px;object-fit:cover" src="{AUDIT_CSS_RED_SVG}"></div>"#),
+        );
+        e.tick();
+        e.render_frame();
+        assert_eq!((imgalt_px(&e, 1, 1), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R));
+    }
+
+    /// SR1265: `fill` is today's blit, byte-identical to no `object-fit`, and still over the BORDER box (the padding is
+    /// painted: browsers paint `fill` in the content box; owed AETHER-IMG-FILL-CONTENT-BOX).
+    #[test]
+    fn img_object_fit_fill_identical() {
+        let a = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:fill", FIT_WIDE_SVG);
+        let b = img_fit_engine("width:180px;height:80px;padding:10px", FIT_WIDE_SVG);
+        assert!(a.surface()[..] == b.surface()[..], "fill == unset");
+        assert_eq!((imgalt_px(&a, 2, 2), imgalt_px(&a, 197, 97)), (FIT_R, FIT_B), "today: the padding is painted");
+    }
+
+    /// SR1265: `0 100% / 100% 2px no-repeat` is an underline: rows 18..20 of a 200x20 box red, row 17 the backdrop.
+    #[test]
+    fn gradient_layer_geom_underline() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) no-repeat 0 100% / 100% 2px }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(100, 17), (100, 18), (199, 19), (200, 19), (0, 0)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `background-size: 20px 20px` tiles a hard-stop gradient: period 20 on both axes, red 0..10 blue 10..20.
+    #[test]
+    fn gradient_layer_geom_stripes_tile() {
+        let e = audit_css_engine(
+            "#g { width: 200px; height: 40px; background-image: linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%); background-size: 20px 20px }",
+            r#"<div id="g"></div>"#,
+        );
+        for x in 0..200 {
+            let want = if x % 20 < 10 { FIT_R } else { FIT_B };
+            assert_eq!((imgalt_px(&e, x, 5), imgalt_px(&e, x, 25)), (want, want), "x {x}");
+        }
+    }
+
+    /// SR1265: a single-value `background-size: 50%` on a gradient (no natural ratio) is `50% 100%`: the left half, full height.
+    #[test]
+    fn gradient_layer_geom_single_value_size() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) no-repeat; background-size: 50% }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(50, 0), (99, 19), (100, 10), (150, 10)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: two sized gradient layers over a url layer stack in order (first on top).
+    #[test]
+    fn gradient_layer_geom_layers_stack() {
+        let blue = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='blue'/></svg>";
+        let mut e = audit_css_engine(
+            &format!(r#"#g {{ width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) 0 0 / 50px 100% no-repeat, linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 100px 100% no-repeat, url("{blue}") 0 0 / 150px 100% no-repeat }}"#),
+            r#"<div id="g"></div>"#,
+        );
+        e.tick();
+        e.render_frame();
+        let got: Vec<_> = [25, 75, 125, 175].iter().map(|&x| imgalt_px(&e, x, 10)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_G, FIT_B, FIT_W]);
+    }
+
+    /// SR1265: a gradient with every default is today's one call: the frame equals an explicit `0 0 / auto repeat`.
+    #[test]
+    fn gradient_layer_geom_default_identical() {
+        let g = "linear-gradient(to right, rgb(255, 0, 0), rgb(0, 0, 255))";
+        let a = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} }}"), r#"<div id="g"></div>"#);
+        let b = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} 0 0 / auto repeat }}"), r#"<div id="g"></div>"#);
+        assert!(a.surface()[..] == b.surface()[..]);
+    }
+
+    /// SR1265 (the seat's condition): a 4px dot-grid over an 800x600 box rasterises ONE tile per paint (the buffer road, not
+    /// 30000 per-tile calls) and keeps the period.
+    #[test]
+    fn gradient_layer_geom_small_tiles_one_raster() {
+        crate::render::gradient_layer_rasters(true);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html(
+            "file:///grid.html",
+            "<!doctype html><html><body style=\"margin:0\"><div style=\"width:800px;height:600px;background-image:linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%);background-size:4px 4px\"></div></body></html>",
+            true,
+        );
+        e.render_frame();
+        let calls = crate::render::gradient_layer_rasters(false);
+        assert!((1..=4).contains(&calls), "rasters per load+frame: {calls}");
+        for &(x, y) in &[(0, 0), (1, 300), (2, 7), (3, 599), (797, 1), (798, 598)] {
+            let want = if x % 4 < 2 { FIT_R } else { FIT_B };
+            assert_eq!(imgalt_px(&e, x, y), want, "({x}, {y})");
+        }
     }
 }
 
