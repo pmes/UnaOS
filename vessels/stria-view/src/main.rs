@@ -215,16 +215,17 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["track-gain", ch, db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {ch} {db}") }, // STRIATRACKGAINTHREE (SR9024): `track-gain:A2:-6` the named track
         [w @ ("track-gain-" | "track-gain+"), ch] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {ch}") }, // STRIATRACKGAINTHREE (SR9024): `track-gain-:A2` / `track-gain+:V1`
         ["env", db] => SMessage::Input { target: SURFACE.into(), text: format!("env {db}") }, // STRIAGAINENVELOPE (SR9047): `env:-6` a gain point at the playhead
-        ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", pat.join(":")) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
-        ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", pat.join(":")) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
+        ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", token_text(pat)) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
+        ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", token_text(pat)) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
         [w @ ("transition-all" | "transition-none"), args @ ..] => SMessage::Input { target: SURFACE.into(), text: std::iter::once(*w).chain(args.iter().copied()).collect::<Vec<&str>>().join(" ") }, // STRIATRANSITIONALL (SR9217): `transition-all:W001:6`, `transition-none`
-        [w @ ("bin-sort" | "bin-filter"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", rest.join(":")).trim_end().to_string() }, // STRIABINSORT (SR9214): `bin-sort:dur`, `bin-filter:shot` (bare: cycle / clear)
+        [w @ ("bin-sort" | "bin-filter"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", token_text(rest)).trim_end().to_string() }, // STRIABINSORT (SR9214): `bin-sort:dur`, `bin-filter:shot` (bare: cycle / clear)
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["duration", n, "ripple"] => SMessage::Input { target: SURFACE.into(), text: format!("duration {n} ripple") }, // STRIADURATIONFACE (SR9302): `duration:15:ripple`
         ["play-around", pre, post] if !pre.is_empty() && !post.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("play-around {pre} {post}") }, // STRIAPLAYAROUNDTOKEN (SR9427): `play-around:1:3` = `play-around:1 3`, joined by a space onto the one word
         [w @ "track-cut-marks", a, b] if !a.is_empty() && !b.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:1` / `track-cut-marks:1:split` (the face parses the pair; an empty part stays a bad token)
-        ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", arg.join(":")) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
+        ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", token_text(arg)) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
         ["clip-name", rest @ ..] if rest.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("clip-name {}", token_text(rest)) }, // STRIACLIPNAMEQUOTEFOLD (SR9888): `clip-name:a:b` names the clip `a:b` (file tail)
+        ["mark", rest @ ..] if rest.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("mark {}", token_text(rest)) }, // STRIAMARKERSTOKENQUOTE (SR9894): `mark:a:b` names / renames the marker `a:b` (file tail)
         ["marker-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("marker-every {h}:{m}:{sec}:{fr}") }, // STRIAMARKEREVERYTC (SR9489): `marker-every:00:00:02:12` (the `:` split gives four parts, joined back)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
@@ -2730,7 +2731,7 @@ mod striaslipviewmore_tests {
     }
 }
 // ---- STRIAMARKERSMORE (LEDGER SR966): the Unmark All button and the `mark:<name>` token (named tail block) ----
-// The button fires THE `unmark all` word; `mark:<name>` is the witness's spelling of `mark <name>` (a name holding `:` or
+// The button fires THE `unmark all` word; `mark:<name>` is the witness's spelling of `mark <name>` (`mark:a:b` names `a:b`, SR9894; a name holding
 // `,` cannot ride a token). Both land on SR835 / SR895's words through `Face::verb`.
 
 #[cfg(test)]
@@ -8576,7 +8577,7 @@ mod striaselectkind_tests {
 // NLE-CLIP-NAME-TOKEN-QUOTE. `token` splits a `--do` token on `:`, so a free-text tail (a clip name) arrives in parts;
 // this ONE fn joins the parts after the word back into the text as typed. `clip-name:<text>` with one part keeps its own
 // arm (an empty part clears, as before); two or more parts ride this fn. A `,` still ends the token (`drive` splits the
-// script on it): the markers token `mark:<name>` can call this fn too (NLE-MARKERS-TOKEN-QUOTE, owed).
+// script on it): the markers token `mark:<name>` calls this fn too (NLE-MARKERS-TOKEN-QUOTE, BUILT by SR9894).
 
 /// STRIACLIPNAMEQUOTEFOLD: the free text of a token's parts after its word, the `:` the split took put back.
 fn token_text(parts: &[&str]) -> String {
@@ -8610,5 +8611,43 @@ mod striaclipnamequotefold_tests {
         assert_eq!(back.tracks[0].clips[0].name, face.state.timeline.tracks[0].clips[0].name);
         assert_eq!(edl::write(&back, "X").unwrap(), text, "write(parse(write)) byte-identical");
         println!("striaclipnamequotefold: clip-name token kept the colon: {text:?}");
+    }
+}
+// ---- STRIAMARKERSTOKENQUOTE (LEDGER SR9894): `mark:<name>` keeps a `:` (named tail block) ----
+// NLE-MARKERS-TOKEN-QUOTE. `mark:<name>` with two or more `:` parts rides its own arm through SR9888's ONE `token_text`,
+// so `mark:a:b` names (or, on a taken tick, renames) the marker `a:b`; one part keeps SR966's arm. A `,` still ends the
+// token (NLE-MARKERS-TOKEN-COMMA, owed).
+
+#[cfg(test)]
+mod striamarkerstokenquote_tests {
+    use super::*;
+
+    /// `mark:a:b "c" \ d` lays the marker `a:b "c" \ d` at the playhead as one undo step; the EDL writes it as ONE quoted
+    /// `* UNA MARKER` line, parsing that text back gives the same markers and writes the same text again; `mark:e:f` on the
+    /// taken tick renames it to `e:f` as one more undo step.
+    #[test]
+    fn striamarkerstokenquote_mark_name_with_colon_round_trips() {
+        let want = r#"a:b "c" \ d"#;
+        let tok = format!("mark:{want}");
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut face, &tok).as_deref(), Some([SMessage::Input { text, .. }]) if *text == format!("mark {want}")));
+        assert!(matches!(token(&mut face, "mark:Intro").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark Intro"), "one part: its own arm, unchanged");
+        let depth = face.state.undo_depth();
+        let msgs = drive(&mut face, &tok);
+        assert!(msgs.len() == 1 && msgs[0].starts_with("marked "), "{msgs:?}");
+        assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+        assert_eq!(face.state.timeline.markers.len(), 1);
+        assert_eq!(face.state.timeline.markers[0].name.as_str(), want);
+        let text = edl::write(&face.state.timeline, "X").unwrap();
+        assert!(text.contains("* UNA MARKER 00:00:00:00 \"a:b \\\"c\\\" \\\\ d\"\n"), "{text}");
+        let back = edl::parse(&text, face.state.timeline.tb.den as u32).unwrap();
+        assert_eq!(back.markers, face.state.timeline.markers);
+        assert_eq!(edl::write(&back, "X").unwrap(), text, "write(parse(write)) byte-identical");
+        let msgs = drive(&mut face, "mark:e:f");
+        assert!(msgs.len() == 1 && msgs[0].starts_with("renamed "), "{msgs:?}");
+        assert_eq!(face.state.undo_depth(), depth + 2, "the rename is one more undo step");
+        assert_eq!(face.state.timeline.markers[0].name.as_str(), "e:f");
+        println!("striamarkerstokenquote: mark token kept the colon: {text:?}");
     }
 }
