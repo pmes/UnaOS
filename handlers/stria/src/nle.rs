@@ -2530,7 +2530,7 @@ fn seq_frame_hold(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: 
                 }
                 tries += 1;
             }
-            r => return r,
+            r => return r.map_err(|e| if tries < SEQ_HOLD_TRIES { q.upfail(e) } else { e }), // STRIASEQHOLESLIFT (SR9875)'s fold note with SR9858: an all-undecodable reel refused by `seq_hold_more` keeps the `; hold: no usable file` tail
         }
     }
 }
