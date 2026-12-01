@@ -397,6 +397,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("'", "marker+"),
     ("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last"), // STRIAMARKEREDGEKEYS (SR9377): GTK's Ctrl+Alt+Home / Ctrl+Alt+End seek the first / last marker through the VERBS words (SR9354)
     ("Ctrl+Alt+Shift+L", "marker-selection"), // STRIAMARKERSELKEY (SR9442): GTK's Ctrl+Alt+Shift+L sends the parent's VERBS word marker-selection (SR9418; Ctrl with a / c / v is quartzite's: never bound)
+    ("Alt+Shift+colon", "marker-span-prev"), // STRIAMARKERSPANSTEPKEYS (SR9716): GTK's Alt+Shift+; (the Shift form of the marker keys' Alt chord; a named key, never text) sends SR9692's VERBS word marker-span-prev
+    ("Alt+Shift+quotedbl", "marker-span-next"), // STRIAMARKERSPANSTEPKEYS (SR9716): GTK's Alt+Shift+' sends SR9692's VERBS word marker-span-next
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2620,6 +2622,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("cut+", "go to the next clip edge"),
     ("marker-first", "go to the first marker"), ("marker-last", "go to the last marker"), // STRIAMARKEREDGEKEYS (SR9377)
     ("marker-selection", "drop a marker at every selected clip start"), // STRIAMARKERSELKEY (SR9442)
+    ("marker-span-prev", "go to the start of the span before"), // STRIAMARKERSPANSTEPKEYS (SR9716)
+    ("marker-span-next", "go to the start of the span after"), // STRIAMARKERSPANSTEPKEYS (SR9716)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).

@@ -4724,3 +4724,53 @@ fn striamarkerspanstep_face_steps_and_marks() {
     assert_eq!(f.note.take().as_deref(), Some("marker-span-here: M2 .. M3 00:00:02:12, at 00:00:06:00"), "the here note as before");
     println!("striamarkerspanstep: next / prev seeked with the stepped span's own note, its marks set in one undo step, no span refused at the playhead");
 }
+
+// ---- STRIAMARKERSPANSTEPKEYS (LEDGER SR9716): GTK's Alt+Shift+; / Alt+Shift+' send marker-span-prev / -next (named tail block) ----
+
+/// GTK's `Alt+Shift+colon` / `Alt+Shift+quotedbl` (`BrowserKey`s, never text) send SR9692's `marker-span-prev` /
+/// `marker-span-next` through the VERBS road: a seek with the stepped span's own note, no undo step, no dirt; no span is
+/// refused naming the playhead; each chord's help row carries its word's phrase; while the help shows a chord only
+/// dismisses it.
+#[test]
+fn striamarkerspanstepkeys_chords_step_the_spans() {
+    let (prev, next) = ("Alt+Shift+colon", "Alt+Shift+quotedbl");
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.timeline.tracks[0].clips.push(Clip::new(SourceId(0), 0, 50, 350)); // the timeline now ends at 400
+    f.state.timeline = f.state.timeline.mark(25, "M1").unwrap().mark(150, "M2").unwrap().mark(212, "M3").unwrap().mark(375, "M4").unwrap();
+    let tl0 = f.state.timeline.clone();
+    f.state.seek(180);
+    assert!(!f.on(&bandy::SMessage::BrowserText(next.into())), "a chord is a key name, not text");
+    assert_eq!(f.state.playhead, 180);
+    assert!(f.verb("help") && f.help_shown());
+    assert!(f.on(&bandy::SMessage::BrowserKey(next.into())));
+    assert!(!f.help_shown(), "the chord only dismisses the help");
+    assert_eq!(f.state.playhead, 180, "a dismissing key is not applied");
+    assert!(f.on(&bandy::SMessage::BrowserKey(next.into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-next: M3 .. M4 00:00:06:13, at 00:00:08:12"));
+    assert_eq!(f.state.playhead, 212);
+    f.state.seek(180);
+    assert!(f.on(&bandy::SMessage::BrowserKey(prev.into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-span-prev: M1 .. M2 00:00:05:00, at 00:00:01:00"));
+    assert_eq!(f.state.playhead, 25);
+    f.state.seek(250);
+    assert!(f.on(&bandy::SMessage::BrowserKey(next.into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-span-next: no span after 00:00:10:00"));
+    assert_eq!((f.note.take(), f.state.playhead), (None, 250));
+    assert_eq!(f.state.timeline, tl0);
+    assert_eq!(f.state.undo_depth(), 0, "a seek key is not an undo step");
+    assert!(!f.dirty(), "a seek key does not dirty the document");
+    let rows = help_rows();
+    for (k, w) in [(prev, "marker-span-prev"), (next, "marker-span-next")] {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        assert!(VERBS.contains(&w), "{w} is a VERBS word");
+        let p = help_phrase(w);
+        assert!(!p.is_empty() && p != w, "{w}: a phrase, not the word");
+        assert!(HELP.iter().any(|(a, _)| *a == w));
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, p);
+    }
+    println!("striamarkerspanstepkeys: Alt+Shift+quotedbl 180 -> 212 (M3), Alt+Shift+colon 180 -> 25 (M1), at 250 refused; help rows={}", rows.len());
+}
