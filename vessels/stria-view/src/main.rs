@@ -5508,7 +5508,8 @@ fn clips_json(on: bool, face: &Face) -> String {
             format!("{{\"kind\":\"{kind}\",\"clips\":[{}]{}{flags}}}", clips.join(","), transitions_json(t)) // STRIAWITNESSJOINS (SR9304): the track's joins (file tail)
         })
         .collect();
-    format!(",\"timeline\":[{}]{}", tracks.join(","), xfades_marks_json(face)) // STRIAWITNESSJOINS (SR9304): the crossfades and marks (file tail)
+    let sources = timeline_sources_json(tl); // STRIAWITNESSTIMELINESOURCES (SR10023): the sources off their default (file tail)
+    format!(",\"timeline\":[{}]{}{sources}", tracks.join(","), xfades_marks_json(face)) // STRIAWITNESSJOINS (SR9304): the crossfades and marks (file tail); STRIAWITNESSTIMELINESOURCES (SR10023): then the sources (file tail)
 }
 
 #[cfg(test)]
@@ -8581,7 +8582,7 @@ mod striaselectkind_tests {
 // Keys reuse the witness's spellings (`color` as `color_json`, `label` as `label_json`, `reverse` as `reverse_json`); the
 // name goes through the one escape `json_str`. Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (the key sets print their points, not
 // XKeys `ease`, GainEnv `curve` or the OpacityKeys `leave`: BUILT by SR10004, three fns, file tail), NLE-WITNESS-TIMELINE-TRACKFLAGS (Track muted / solo / gain /
-// locked: BUILT by SR9998, track_flags_json, file tail), NLE-WITNESS-TIMELINE-SOURCES (Source title / size policy / marks), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
+// locked: BUILT by SR9998, track_flags_json, file tail), NLE-WITNESS-TIMELINE-SOURCES (Source title / size policy / marks: BUILT by SR10023, timeline_sources_json, file tail), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
 
 /// The sibling arcs' fields of clip `c` that are off their default, as `,"key":value` pairs in model order ("" for none).
 fn clip_siblings_json(c: &timeline_core::Clip) -> String {
@@ -8702,7 +8703,7 @@ mod striawitnesstimelinesiblings_tests {
 // added (SR837 muted / solo, SR864 gain_cdb, SR9200 locked). Each now prints inside the track object, after the joins, in
 // model order, ONLY off the default `Timeline::add_track` sets (false, false, 0, false); a default track's object is as
 // before. `"gain"` is the clip object's spelling and unit (centi-dB). Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (BUILT by SR10004, file tail),
-// NLE-WITNESS-TIMELINE-SOURCES, NLE-WITNESS-JSON-ESCAPE-VOCAB (carried from SR9995).
+// NLE-WITNESS-TIMELINE-SOURCES (BUILT by SR10023, timeline_sources_json, file tail), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried from SR9995).
 
 /// The flags of track `t` that are off their default, as `,"key":value` pairs in model order ("" for none).
 fn track_flags_json(t: &timeline_core::Track) -> String {
@@ -8891,5 +8892,112 @@ mod striawitnesstimelinekeysease_tests {
         assert!(errors.is_empty(), "{errors:?}");
         let j = clips_json(true, &f);
         assert!(!j.contains("gain_env_curve"), "{j}");
+    }
+}
+// ---- STRIAWITNESSTIMELINESOURCES (LEDGER SR10023): the Source fields on the witness timeline (named tail block) ----
+// SR9292's timeline object named a source only by the clips' `"reel"`, nothing of the Source fields the sibling arcs added
+// (SR394 size policy, SR828 title, SR9180 the reel's own marks). Each now prints ONLY off the default the model states
+// (`SizePolicy::default()`, `None`, `(None, None)`), in a top-level `"sources"` array after the timeline's marks: a source
+// is not one clip's, an unused reel has no clip, and the reel is already each clip's key. One object per source off its
+// default, in `Timeline::sources` order, `"reel"` first, then model order: `"size"` (`SizePolicy::name`, the EDL's
+// `* UNA SIZE` word), `"title"`, `"marks"` (the shape `xfades_marks_json` gives the timeline's marks: each side only when
+// set). Every word goes through the one escape `json_str`. No source off its default: no key, the line as before. Owed:
+// NLE-WITNESS-TIMELINE-SOURCES-MORE (title_style, seq_rate, seq_holes, seq_path, seq_size), NLE-WITNESS-JSON-ESCAPE-VOCAB.
+
+/// The fields of source `s` that are off the model's default, as `,"key":value` pairs in model order ("" for none).
+fn source_fields_json(s: &timeline_core::Source) -> String {
+    let mut o = String::new();
+    if s.size_policy != timeline_core::SizePolicy::default() {
+        o.push_str(&format!(",\"size\":\"{}\"", json_str(s.size_policy.name())));
+    }
+    if let Some(t) = s.title.as_deref() {
+        o.push_str(&format!(",\"title\":\"{}\"", json_str(t)));
+    }
+    if s.marks != (None, None) {
+        let sides: Vec<String> = [("in", s.marks.0), ("out", s.marks.1)].into_iter().filter_map(|(k, v)| v.map(|v| format!("\"{k}\":{v}"))).collect();
+        o.push_str(&format!(",\"marks\":{{{}}}", sides.join(",")));
+    }
+    o
+}
+
+/// The witness timeline's `,"sources":[...]`: each source off its default as `{"reel":..<fields>}` ("" when none is).
+fn timeline_sources_json(tl: &timeline_core::Timeline) -> String {
+    let rows: Vec<String> = tl
+        .sources
+        .iter()
+        .filter_map(|s| {
+            let fields = source_fields_json(s);
+            (!fields.is_empty()).then(|| format!("{{\"reel\":\"{}\"{fields}}}", json_str(&s.reel)))
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!(",\"sources\":[{}]", rows.join(","))
+}
+
+#[cfg(test)]
+mod striawitnesstimelinesources_tests {
+    use super::*;
+    use timeline_core::SizePolicy;
+
+    /// STRIAWITNESSTIMELINESOURCES M3: the fixture's sources carry the defaults, so both fns give "" and the timeline
+    /// object is SR9292's line as it was.
+    #[test]
+    fn striawitnesstimelinesources_default() {
+        let (tl, src) = nle_face::synth_fixture();
+        for s in &tl.sources {
+            assert_eq!(source_fields_json(s), "");
+        }
+        assert_eq!(timeline_sources_json(&tl), "");
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+        assert_eq!(clips_json(true, &f), format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#));
+    }
+
+    /// STRIAWITNESSTIMELINESOURCES M3: a size policy and a reel's own marks print in source order, a default source not
+    /// at all; one set mark prints its one side.
+    #[test]
+    fn striawitnesstimelinesources_each() {
+        let (tl, src) = nle_face::synth_fixture();
+        let a = tl.source_by_reel("A").expect("reel A").id;
+        let b = tl.source_by_reel("B").expect("reel B").id;
+        let tl = tl.set_size_policy(b, SizePolicy::Fill).expect("a policy");
+        let both = tl.set_source_marks(a, (Some(3), Some(9))).expect("both marks");
+        assert_eq!(timeline_sources_json(&both), r#","sources":[{"reel":"A","marks":{"in":3,"out":9}},{"reel":"B","size":"fill"}]"#);
+        let out = tl.set_source_marks(a, (None, Some(9))).expect("an out mark");
+        assert_eq!(timeline_sources_json(&out), r#","sources":[{"reel":"A","marks":{"out":9}},{"reel":"B","size":"fill"}]"#);
+        let f = Face::new(EditorState::new(both), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#"]}],"sources":[{"reel":"A","marks":{"in":3,"out":9}},{"reel":"B","size":"fill"}]"#), "{j}");
+    }
+
+    /// STRIAWITNESSTIMELINESOURCES M3: a title reel prints its text through the one escape.
+    #[test]
+    fn striawitnesstimelinesources_title() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "ruler:12,title:Say \"hi\"");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#","sources":[{"reel":"T1","title":"Say \"hi\""}]"#), "{j}");
+    }
+
+    /// STRIAWITNESSTIMELINESOURCES M3: `--do at:12:1,size` gives the selected clip's reel `"size":"fill"`; an undo takes
+    /// the array away.
+    #[test]
+    fn striawitnesstimelinesources_do_size() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "at:12:1,size");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = f.state.selected().expect("a selected clip");
+        let reel = f.state.timeline.source(c.src).expect("its source").reel.clone();
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(&format!(r#","sources":[{{"reel":"{reel}","size":"fill"}}]"#)), "{j}");
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(!j.contains("\"sources\""), "{j}");
     }
 }
