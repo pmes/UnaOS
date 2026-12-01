@@ -6111,7 +6111,7 @@ impl Timeline {
     }
 
     /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) pins runs `lo..mid` / `mid..hi`.
-    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983) or a black fade of the gap between the runs (SR10104) (inner cuts ride through
+    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983), a plain one on an outer edge (SR10162) or a black fade of the gap between the runs (SR10104) (inner cuts ride through
     /// `retarget_transitions`); on audio a fade on the edge heads `lo` / `mid` / `hi`, any fade to silence, or a DERIVED
     /// crossfade on an inner head (its video partner does not move; an explicit `audio_xfades` one rides).
     fn swap_pinned(&self, track: usize, lo: usize, mid: usize, hi: usize) -> bool {
@@ -6352,7 +6352,7 @@ impl Timeline {
 // `lift_many` + Overwrite `place`s run on a BARE copy (no transitions, no explicit audio crossfades), then
 // `retarget_transitions` moves every transition of the original to where its cut now is by source edges, so a cut INSIDE
 // a run rides with it; `place`'s `validate` and the final `validate` are the one gate. A transition or fade on a run's
-// edges is refused by name (`swap_pinned`, `EditError::Swap`) unless a carry below takes it (SR9246, SR9265, SR9983, SR10104). A derived audio
+// edges is refused by name (`swap_pinned`, `EditError::Swap`) unless a carry below takes it (SR9246, SR9265, SR9983, SR10104, SR10162). A derived audio
 // crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
 // NLE-CLIP-SWAP-AUDIOPAIR: the swap words refuse it, `EditError::SwapFade` (STRIACLIPSWAPAUDIOPAIR SR9873, file tail).
 impl Timeline {
@@ -6535,7 +6535,7 @@ impl Timeline {
 // swap (its two clips no longer butt), so it is taken out of the retarget's `before` and set on the NEW cut between the
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
-// A plain transition on the outer run edges stays refused (`swap_pinned`); a from / to-black there is carried by STRIACLIPSWAPEDGEOUTER (SR9983). The cut's derived audio crossfade on another track
+// A transition on the outer run edges, plain or from / to-black, is carried by STRIACLIPSWAPEDGEOUTER (SR9983; plain STRIACLIPSWAPEDGEPLAIN SR10162). The cut's derived audio crossfade on another track
 // is not followed (the swap words refuse it, STRIACLIPSWAPAUDIOPAIR SR9873); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
@@ -8179,17 +8179,18 @@ mod striagainenvrate_tests {
 // follow the old clip by its source edge, so the transition is taken out of the retarget's `before` (SR9246's
 // `swap_retarget` runs on that copy) and set back on its tick; the model's handle check (`validate_transitions`: the new
 // incoming's length, the new outgoing's handle) runs on the track, a refusal named `EditError::Swap`. A plain transition on
-// an outer edge stays refused (`swap_pinned`); a black one of the gap between the runs moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
+// an outer edge, butted to a clip outside the runs, is carried the same way (STRIACLIPSWAPEDGEPLAIN SR10162); a black one of the gap between the runs moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 impl Timeline {
     /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail,
-    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104).
+    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104). It takes PLAIN transitions too, despite its name: a plain one on clip `lo`'s head or clip `hi - 1`'s tail (STRIACLIPSWAPEDGEPLAIN SR10162; the rename is owed NLE-CLIP-SWAP-OUTER-NAME).
     fn swap_outer_black(&self, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
         let (Some(h), Some(e)) = (t.clips.get(lo), hi.checked_sub(1).and_then(|i| t.clips.get(i))) else { return false };
-        t.kind == Kind::Video && ((x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()) || self.swap_gap(track, mid).is_some_and(|(s, g)| gap_black(x, s, g)))
+        let plain = !x.from_black && !x.to_black && (x.at == h.at || x.at == e.end()); // STRIACLIPSWAPEDGEPLAIN (SR10162): a plain transition on an outer edge, butted to a clip outside the runs
+        t.kind == Kind::Video && (plain || (x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()) || self.swap_gap(track, mid).is_some_and(|(s, g)| gap_black(x, s, g)))
     }
 
-    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer black transitions on their ticks (see the block);
+    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer transitions on their ticks (see the block);
     /// a gap's black fade on the new gap's edge (STRIACLIPSWAPEDGEGAP SR10104).
     fn swap_retarget_outer(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
         let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, mid, hi, x)).copied().collect();
