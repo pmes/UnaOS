@@ -392,6 +392,10 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+Shift+J", "clip-pick reel-prev"), // STRIACLIPPICKREELKEYS (SR9727): GTK's Alt+Shift+J fires the nameless `clip-pick reel-prev` (a GTK menu mnemonic can claim a bare Alt chord first: read from code, not run)
     ("Alt+d", "clip-pick reel-first"), // STRIACLIPPICKREELENDSKEYS (SR9740): GTK's Alt+d fires the nameless `clip-pick reel-first` through the parent's clip_pick_key term (delivery through GTK read from code, not run; no Mac twin: owed NLE-CLIP-PICK-KEY-MAC)
     ("Alt+Shift+D", "clip-pick reel-last"), // STRIACLIPPICKREELENDSKEYS (SR9740): GTK's Alt+Shift+D fires the nameless `clip-pick reel-last` (delivery through GTK read from code, not run)
+    ("Alt+v", "clip-pick next"), // STRIACLIPPICKNEXTKEYS (SR9749): GTK's Alt+v fires `clip-pick next` through the parent's clip_pick_key term (delivery through GTK read from code, not run; no Mac twin: owed NLE-CLIP-PICK-KEY-MAC)
+    ("Alt+Shift+V", "clip-pick prev"), // STRIACLIPPICKNEXTKEYS (SR9749): GTK's Alt+Shift+V fires `clip-pick prev` (delivery through GTK read from code, not run)
+    ("Alt+Shift+less", "clip-pick first"), // STRIACLIPPICKNEXTKEYS (SR9749): GTK's Alt+Shift+less (Alt+< on a US layout) fires `clip-pick first`; where `<` is unshifted (e.g. German) GTK sends `Alt+less`: owed NLE-CLIP-PICK-STEP-KEY-LAYOUT
+    ("Alt+Shift+greater", "clip-pick last"), // STRIACLIPPICKNEXTKEYS (SR9749): GTK's Alt+Shift+greater (Alt+> on a US layout) fires `clip-pick last` (owed NLE-CLIP-PICK-STEP-KEY-LAYOUT)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2613,6 +2617,10 @@ pub const HELP: &[(&str, &str)] = &[
     ("clip-pick reel-prev", "pick the previous clip of the selected clip's reel"), // STRIACLIPPICKREELKEYS (SR9727): Alt+Shift+J
     ("clip-pick reel-first", "pick the first clip of the selected clip's reel"), // STRIACLIPPICKREELENDSKEYS (SR9740): Alt+d
     ("clip-pick reel-last", "pick the last clip of the selected clip's reel"), // STRIACLIPPICKREELENDSKEYS (SR9740): Alt+Shift+D
+    ("clip-pick next", "pick the next clip on the track"), // STRIACLIPPICKNEXTKEYS (SR9749): Alt+v
+    ("clip-pick prev", "pick the previous clip on the track"), // STRIACLIPPICKNEXTKEYS (SR9749): Alt+Shift+V
+    ("clip-pick first", "pick the first clip on the track"), // STRIACLIPPICKNEXTKEYS (SR9749): Alt+Shift+less
+    ("clip-pick last", "pick the last clip on the track"), // STRIACLIPPICKNEXTKEYS (SR9749): Alt+Shift+greater
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3601,3 +3609,14 @@ fn clip_pick_key(act: &str) -> bool {
 // Refusals land in `last_error` by the parent's texts; a view word, no commit, no undo step. Delivery through GTK is
 // read from code, not run. Owed NLE-CLIP-PICK-KEY-MAC, NLE-CLIP-PICK-KERNEL; NLE-CLIP-PICK-KEY-MORE narrowed to
 // `clip-pick <n>`, first, last, next, prev, here, up, down, reel-nth and the named reel forms.
+
+// ---- STRIACLIPPICKNEXTKEYS (LEDGER SR9749): Alt+v / Alt+Shift+V / Alt+< / Alt+> fire clip-pick next / prev / first / last (named tail block) ----
+// No new fn: four KEYS rows (GTK's BrowserKey spelling `Alt+v`, `Alt+Shift+V`, `Alt+Shift+less`, `Alt+Shift+greater`)
+// name the actions `clip-pick next`, `clip-pick prev`, `clip-pick first` and `clip-pick last`; the parent's ONE
+// `clip_pick_key` term on `Face::key`'s verb line sends them to `Face::verb`, whose one `clip_pick_word` hands the word
+// to `clip_pick_number` (SR9526 / SR9541): next / prev step from the primary selection on the listed track (nothing
+// selected: the first / the last), no wrap; first / last pick the track's ends. Refusals land in `last_error` by the
+// parent's texts; a view word, no commit, no undo step. Delivery through GTK is read from code, not run. The less /
+// greater pair is Alt+< / Alt+> on a US layout only: where `<` is an unshifted key (e.g. German) GTK sends `Alt+less`
+// and the chords differ (owed NLE-CLIP-PICK-STEP-KEY-LAYOUT). Owed NLE-CLIP-PICK-KEY-MAC, NLE-CLIP-PICK-KERNEL;
+// NLE-CLIP-PICK-KEY-MORE narrowed to `clip-pick <n>`, here, up, down, reel-nth and the named reel forms.

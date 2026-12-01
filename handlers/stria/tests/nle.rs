@@ -4629,3 +4629,51 @@ fn striaclippickreelendskeys_chords_pick_the_ends() {
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
     println!("striaclippickreelendskeys: {:?}", face.note);
 }
+
+// ---- STRIACLIPPICKNEXTKEYS (LEDGER SR9749): Alt+v / Alt+Shift+V / Alt+< / Alt+> fire clip-pick next / prev / first / last (named tail block) ----
+
+#[test]
+fn striaclippicknextkeys_rows() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    for (chord, act) in [("Alt+v", "clip-pick next"), ("Alt+Shift+V", "clip-pick prev"), ("Alt+Shift+less", "clip-pick first"), ("Alt+Shift+greater", "clip-pick last")] {
+        let at = KEYS.iter().position(|r| *r == (chord, act)).expect(chord);
+        assert!(at < help_at, "{chord} before ?");
+        assert_eq!(KEYS.iter().find(|(k, _)| *k == chord), Some(&(chord, act)), "{chord}: the first spelling");
+        assert!(!VERBS.contains(&act), "{act} is no VERBS word");
+        assert_ne!(help_phrase(act), act, "{act} has its own phrase");
+        let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase(act)).expect(act);
+        assert!(row.0.split(" / ").any(|k| k == chord), "{chord} not in {:?}", row.0);
+    }
+    println!("striaclippicknextkeys: Alt+v next, Alt+Shift+V prev, Alt+Shift+less first, Alt+Shift+greater last, all before ?");
+}
+
+#[test]
+fn striaclippicknextkeys_chords_step_and_end() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (depth, dirty, ph) = (face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+v".into())), "a chord name as text is not taken");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+v".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))), "nothing selected: Alt+v is the first clip");
+    face.state.selection = None;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+V".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 2))), "nothing selected: Alt+Shift+V is the last clip");
+    face.note = None;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+v".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some("clip-pick: no clip after 3 of 3 on V1"), Some((0, 2)), None), "no wrap, the selection kept");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+V".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 1))), "Alt+Shift+V: third to second");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: B on V1 at 00:00:00:10")), "{:?}", face.note);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+less".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))), "Alt+Shift+less: the first clip");
+    face.note = None;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+V".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some("clip-pick: no clip before 1 of 3 on V1"), Some((0, 0)), None), "no wrap, the selection kept");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+greater".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 2))), "Alt+Shift+greater: the last clip");
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+less".into())));
+    assert_eq!((face.help_shown(), face.state.selection), (false, Some((0, 2))), "while the help shows the chord only dismisses it");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
+    println!("striaclippicknextkeys: {:?}", face.note);
+}
