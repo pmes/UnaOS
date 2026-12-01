@@ -9322,7 +9322,7 @@ fn striaundojump_steps_and_returns() {
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.state.timeline, split);
     assert!(face.verb("history"));
-    assert_eq!(face.note.take().as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip+")); // STRIAFACENOTEHISTORY (SR10051): the note carries the redo entries
+    assert_eq!(face.note.take().as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip +1")); // STRIAFACENOTEHISTORY (SR10051): the note carries the redo entries; STRIAUNDOHISTFACESTEPS (SR9911): `slip+` to `slip +1` (its row names this test)
     assert!(face.verb("redo 2"));
     assert_eq!(face.note.take().as_deref(), Some("redo 2: forward to after \"slip +1\" (3 back, 0 forward)"));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
