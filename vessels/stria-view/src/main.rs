@@ -186,7 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "marker-every" | "marker-renumber"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAMARKERRENUMBERFROM (SR9517): `marker-renumber:<n>`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
-        [w @ ("marker-span-longest" | "marker-span-shortest" | "marker-span-here"), "marks"] => SMessage::Input { target: SURFACE.into(), text: format!("{w} marks") }, // STRIAMARKERSPANHERE (SR9645): `marker-span-here:marks`; STRIAMARKERSPANMARKS (SR9628): `marker-span-longest:marks` / `marker-span-shortest:marks` set the export marks to the span
+        [w @ ("marker-span-longest" | "marker-span-shortest" | "marker-span-here" | "marker-span-next" | "marker-span-prev"), "marks"] => SMessage::Input { target: SURFACE.into(), text: format!("{w} marks") }, // STRIAMARKERSPANSTEP (SR9692): `marker-span-next:marks` / `marker-span-prev:marks`; STRIAMARKERSPANHERE (SR9645): `marker-span-here:marks`; STRIAMARKERSPANMARKS (SR9628): `marker-span-longest:marks` / `marker-span-shortest:marks` set the export marks to the span
         [w @ "marker-renumber", n, rest @ ..] if !rest.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {n} {}", rest.join(" ")) }, // STRIAMARKERRENUMBERSTEP (SR9539): `marker-renumber:<n>:<step>`; a further part reaches the face's `too many numbers`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -533,6 +533,8 @@ fn transport() -> TetraNode {
         button("marker-span-longest", "Longest Span"), // STRIAMARKERSPANSEEK (SR9596): the playhead to the marker starting the longest marker-to-marker span (THE `marker-span-longest` verb)
         button("marker-span-shortest", "Shortest Span"), // STRIAMARKERSPANSEEK (SR9596): the playhead to the marker starting the shortest marker-to-marker span (THE `marker-span-shortest` verb)
         button("marker-span-here", "Span Here"), // STRIAMARKERSPANHERE (SR9645): the playhead to the marker starting the span around it (THE `marker-span-here` verb)
+        button("marker-span-next", "Next Span"), // STRIAMARKERSPANSTEP (SR9692): the playhead to the marker starting the span after the one it is in (THE `marker-span-next` verb)
+        button("marker-span-prev", "Prev Span"), // STRIAMARKERSPANSTEP (SR9692): the playhead to the marker starting the span before the one it is in (THE `marker-span-prev` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1236,5 +1238,40 @@ mod striamarkerspanhere_tests {
         assert_eq!(face.note.take().as_deref(), Some("marker-span-here marks: M2 .. M3 00:00:00:02, marks 00:00:01:05 .. 00:00:01:07"));
         assert_eq!((face.state.timeline.marks, face.state.playhead), ((Some(30), Some(32)), 30));
         println!("striamarkerspanhere witness: {}", markers_json(&face));
+    }
+}
+
+// ---- STRIAMARKERSPANSTEP (LEDGER SR9692): the Next Span / Prev Span buttons and the marker-span-next / -prev tokens (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerspanstep_tests {
+    use super::*;
+
+    /// STRIAMARKERSPANSTEP M3: the Next Span / Prev Span buttons sit before `?` and fire their words; the bare token seeks
+    /// the start of the span after the playhead's with that span's note, `marker-span-prev:marks` sets the export marks to
+    /// the span before; with no such span the refusal naming the playhead is the error line.
+    #[test]
+    fn striamarkerspanstep_buttons_and_tokens() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        for (w, l) in [("marker-span-next", "Next Span"), ("marker-span-prev", "Prev Span")] {
+            let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).expect("a span step button");
+            assert!(at < help, "{l} before help");
+            assert!(matches!(&row[at], TetraNode::Button { label, .. } if label == l));
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(5, "M1").unwrap().mark(10, "M2").unwrap().mark(20, "M3").unwrap().mark(30, "M4").unwrap();
+        face.state.seek(12);
+        assert_eq!(drive(&mut face, "marker-span-next"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-span-next: M3 .. M4 00:00:00:10, at 00:00:00:20"));
+        assert_eq!(face.state.playhead, 20);
+        face.state.seek(25);
+        assert_eq!(drive(&mut face, "marker-span-prev:marks"), Vec::<String>::new());
+        assert_eq!(face.note.take().as_deref(), Some("marker-span-prev marks: M2 .. M3 00:00:00:10, marks 00:00:00:10 .. 00:00:00:20"));
+        assert_eq!((face.state.timeline.marks, face.state.playhead), ((Some(10), Some(20)), 10));
+        face.state.seek(3);
+        assert_eq!(drive(&mut face, "marker-span-prev"), vec!["marker-span-prev: no span before 00:00:00:03".to_string()]);
+        println!("striamarkerspanstep witness: {}", markers_json(&face));
     }
 }

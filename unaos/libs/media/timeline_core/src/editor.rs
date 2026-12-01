@@ -2263,7 +2263,7 @@ mod striamarkerspans_tests {
 pub fn marker_span_seek_word(v: &str) -> Option<(SpanPick, bool)> {
     let (v, marks) = v.trim().strip_suffix(" marks").map_or((v.trim(), false), |w| (w.trim_end(), true)); match v { // STRIAMARKERSPANMARKS (SR9628): the `marks` form (file tail)
         "marker-span-longest" => Some((SpanPick::Longest, marks)),
-        "marker-span-shortest" => Some((SpanPick::Shortest, marks)), "marker-span-here" => Some((SpanPick::Here, marks)), // STRIAMARKERSPANHERE (SR9645): the here pick (file tail)
+        "marker-span-shortest" => Some((SpanPick::Shortest, marks)), "marker-span-here" => Some((SpanPick::Here, marks)), "marker-span-next" => Some((SpanPick::Next, marks)), "marker-span-prev" => Some((SpanPick::Prev, marks)), // STRIAMARKERSPANSTEP (SR9692): the next / prev picks (file tail); STRIAMARKERSPANHERE (SR9645): the here pick (file tail)
         _ => None,
     }
 }
@@ -2272,7 +2272,7 @@ impl EditorState {
     /// STRIAMARKERSPANSEEK (SR9596): the longest (`longest`) or shortest marker-to-marker span as its `(start, end)`
     /// markers, off SR9585's lifted pick `marker_span_pick`; `None` under two markers.
     pub fn marker_span_seek_target(&self, pick: impl Into<SpanPick>) -> Option<(&crate::Marker, &crate::Marker)> {
-        match Into::<SpanPick>::into(pick) { SpanPick::Here => self.marker_span_around(self.playhead), p => self.marker_span_pick().map(|s| if p == SpanPick::Longest { s[0] } else { s[1] }) } // STRIAMARKERSPANHERE (SR9645): the span around the playhead (file tail)
+        match Into::<SpanPick>::into(pick) { SpanPick::Here => self.marker_span_around(self.playhead), s @ (SpanPick::Next | SpanPick::Prev) => self.marker_span_step(self.playhead, s == SpanPick::Next), p => self.marker_span_pick().map(|s| if p == SpanPick::Longest { s[0] } else { s[1] }) } // STRIAMARKERSPANSTEP (SR9692): the span after / before the playhead's (file tail); STRIAMARKERSPANHERE (SR9645): the span around the playhead (file tail)
     }
     /// STRIAMARKERSPANSEEK (SR9596): the playhead to the starting marker of the longest (shortest) span through `seek`;
     /// false when there is no span or the starting marker lies past `timeline.end()` (the playhead stays). No commit.
@@ -2529,7 +2529,7 @@ mod striamarkerspanmarks_tests {
 pub enum SpanPick {
     Longest,
     Shortest,
-    Here,
+    Here, Next, Prev, // STRIAMARKERSPANSTEP (SR9692): the span after / before the playhead's (file tail)
 }
 
 impl From<bool> for SpanPick {
@@ -2544,7 +2544,7 @@ impl SpanPick {
         match self {
             SpanPick::Longest => "marker-span-longest",
             SpanPick::Shortest => "marker-span-shortest",
-            SpanPick::Here => "marker-span-here",
+            SpanPick::Here => "marker-span-here", SpanPick::Next => "marker-span-next", SpanPick::Prev => "marker-span-prev", // STRIAMARKERSPANSTEP (SR9692): the step words (file tail)
         }
     }
 }
@@ -2555,7 +2555,7 @@ impl EditorState {
     /// ascending).
     pub fn marker_span_around(&self, t: i64) -> Option<(&crate::Marker, &crate::Marker)> {
         let ms = &self.timeline.markers;
-        let i = ms.partition_point(|m| m.at <= t);
+        let i = self.marker_span_index(t); // STRIAMARKERSPANSTEP (SR9692): the one index, lifted (file tail)
         if i == 0 {
             return None;
         }
@@ -2565,7 +2565,7 @@ impl EditorState {
     /// playhead `<w>: no span at <tc>`.
     fn marker_span_none(&self, w: &str, pick: SpanPick) -> alloc::string::String {
         match pick {
-            SpanPick::Here => alloc::format!("{w}: no span at {}", jump_tc(&self.timeline, self.playhead)),
+            SpanPick::Here => alloc::format!("{w}: no span at {}", jump_tc(&self.timeline, self.playhead)), SpanPick::Next => alloc::format!("{w}: no span after {}", jump_tc(&self.timeline, self.playhead)), SpanPick::Prev => alloc::format!("{w}: no span before {}", jump_tc(&self.timeline, self.playhead)), // STRIAMARKERSPANSTEP (SR9692): the step refusals name the playhead (file tail)
             _ => alloc::format!("{w}: no span"),
         }
     }
@@ -2667,5 +2667,169 @@ mod striamarkerspanhere_tests {
         for v in ["marker-span-her", "marker-span-here x", "marker-span-heremarks", "span-here", "marker-span-here mark"] {
             assert_eq!(marker_span_seek_word(v), None, "{v}");
         }
+    }
+}
+
+// ---- STRIAMARKERSPANSTEP (LEDGER SR9692): marker-span-next / -prev, the span after / before the playhead's (named tail block) ----
+// `marker-span-next` / `marker-span-prev` are the fourth and fifth picks of SR9596's span words (parsed by
+// `marker_span_seek_word`, found by `marker_span_seek_target`, worded by `marker_span_seek_say` / SR9628's
+// `marker_span_marks_say`): the span AFTER / BEFORE the one the playhead is in, stepped from SR9645's index (lifted here as
+// `marker_span_index`, which `marker_span_around` now reads). Before the first marker `next` is the first span; at or after
+// the last marker `prev` is the last span. The bare word seeks the span's starting marker (no commit); the ` marks` form
+// sets the export marks to it through SR9628's `marker_span_marks` (THE marks road `set_marks`: one commit). No such span:
+// `<word>: no span after <tc>` / `<word>: no span before <tc>` (tc the playhead). How they differ from SR894's
+// `marker+` / `marker-`: `marker+` lands on the last marker though no span starts there (`marker-span-next` refuses), and
+// `marker-` from inside a span lands on that span's own start (`marker-span-prev` on the previous span's). The face words
+// the note BEFORE the verb acts (nle_face.rs `marker_span_seek_verb`): a stepping pick re-read after its seek would step
+// twice. Owed: NLE-MARKER-SPAN-STEP-KEYS.
+
+impl EditorState {
+    /// STRIAMARKERSPANSTEP (SR9692): how many markers lie at or before tick `t` (`Timeline.markers` is strictly
+    /// ascending): the span around `t` is `(i - 1, i)`, the next `(i, i + 1)`, the previous `(i - 2, i - 1)`.
+    pub fn marker_span_index(&self, t: i64) -> usize {
+        self.timeline.markers.partition_point(|m| m.at <= t)
+    }
+    /// STRIAMARKERSPANSTEP (SR9692): the span after (`next`) or before the one around tick `t`, as its `(start, end)`
+    /// markers; `None` when there is no such span.
+    pub fn marker_span_step(&self, t: i64, next: bool) -> Option<(&crate::Marker, &crate::Marker)> {
+        let (ms, i) = (&self.timeline.markers, self.marker_span_index(t));
+        if next {
+            Some((ms.get(i)?, ms.get(i + 1)?))
+        } else {
+            Some((ms.get(i.checked_sub(2)?)?, ms.get(i - 1)?))
+        }
+    }
+}
+
+#[cfg(test)]
+mod striamarkerspanstep_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// One video clip 0..400 at 25 fps, the first clip selected, markers M1 25, M2 150, M3 212 and M4 at `last`.
+    fn st(last: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 500);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 400, 0)];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        s.timeline = s.timeline.mark(25, "M1").unwrap().mark(150, "M2").unwrap().mark(212, "M3").unwrap().mark(last, "M4").unwrap();
+        s
+    }
+
+    /// STRIAMARKERSPANSTEP M3: `marker-span-next` seeks the start of the span after the playhead's (before the first
+    /// marker: the first span; on a marker: the span after the one it starts), worded before it acts; no undo step, the
+    /// timeline untouched; no span after refuses naming the playhead, where `marker+` still lands on the last marker.
+    #[test]
+    fn striamarkerspanstep_next() {
+        let mut s = st(375);
+        let tl0 = s.timeline.clone();
+        s.seek(0);
+        assert_eq!(s.marker_span_seek_say("marker-span-next"), Some(Ok("marker-span-next: M1 .. M2 00:00:05:00, at 00:00:01:00".into())));
+        assert_eq!(s.verb("marker-span-next"), Some(Ok(())));
+        assert_eq!((s.playhead, s.undo_depth()), (25, 0));
+        s.seek(180);
+        assert_eq!(s.marker_span_seek_say(" marker-span-next "), Some(Ok("marker-span-next: M3 .. M4 00:00:06:13, at 00:00:08:12".into())));
+        assert_eq!(s.verb(" marker-span-next "), Some(Ok(())));
+        assert_eq!((s.playhead, s.undo_depth()), (212, 0));
+        s.seek(150);
+        assert_eq!(s.verb("marker-span-next"), Some(Ok(())));
+        assert_eq!(s.playhead, 212, "on M2: the span after M2 .. M3");
+        s.seek(250);
+        assert_eq!(s.marker_span_seek_say("marker-span-next"), Some(Err("marker-span-next: no span after 00:00:10:00".into())));
+        assert_eq!(s.verb("marker-span-next"), Some(Ok(())));
+        assert_eq!((s.playhead, s.undo_depth()), (250, 0));
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.verb("marker+"), Some(Ok(())));
+        assert_eq!(s.playhead, 375, "marker+ lands on the last marker; no span starts there");
+    }
+
+    /// STRIAMARKERSPANSTEP M3: `marker-span-prev` seeks the start of the span before the playhead's (at or after the
+    /// last marker: the last span); in the first span or before it refuses naming the playhead; `marker-` from inside a
+    /// span lands on that span's own start instead.
+    #[test]
+    fn striamarkerspanstep_prev() {
+        let mut s = st(375);
+        s.seek(180);
+        assert_eq!(s.marker_span_seek_say("marker-span-prev"), Some(Ok("marker-span-prev: M1 .. M2 00:00:05:00, at 00:00:01:00".into())));
+        assert_eq!(s.verb("marker-span-prev"), Some(Ok(())));
+        assert_eq!((s.playhead, s.undo_depth()), (25, 0));
+        s.seek(375);
+        assert_eq!(s.marker_span_seek_say("marker-span-prev"), Some(Ok("marker-span-prev: M3 .. M4 00:00:06:13, at 00:00:08:12".into())));
+        assert_eq!(s.verb("marker-span-prev"), Some(Ok(())));
+        assert_eq!(s.playhead, 212);
+        s.seek(390);
+        assert_eq!(s.verb("marker-span-prev"), Some(Ok(())));
+        assert_eq!(s.playhead, 212, "after the last marker: the last span");
+        s.seek(100);
+        assert_eq!(s.marker_span_seek_say("marker-span-prev"), Some(Err("marker-span-prev: no span before 00:00:04:00".into())));
+        assert_eq!(s.verb("marker-span-prev"), Some(Ok(())));
+        assert_eq!((s.playhead, s.undo_depth()), (100, 0));
+        s.seek(10);
+        assert_eq!(s.marker_span_seek_say("marker-span-prev"), Some(Err("marker-span-prev: no span before 00:00:00:10".into())));
+        s.seek(180);
+        assert_eq!(s.verb("marker-"), Some(Ok(())));
+        assert_eq!(s.playhead, 150, "marker- lands on the playhead's own span start");
+        s.timeline.markers.clear();
+        assert_eq!(s.marker_span_seek_say("marker-span-next"), Some(Err("marker-span-next: no span after 00:00:06:00".into())));
+    }
+
+    /// STRIAMARKERSPANSTEP M3: both marks forms set the marks to the stepped span through the one commit and seek its
+    /// start; an ending marker past the end and no span refuse, nothing moving.
+    #[test]
+    fn striamarkerspanstep_marks() {
+        let mut s = st(450);
+        s.seek(30);
+        assert_eq!(
+            s.marker_span_seek_say("marker-span-next marks"),
+            Some(Ok("marker-span-next marks: M2 .. M3 00:00:02:12, marks 00:00:06:00 .. 00:00:08:12".into()))
+        );
+        assert_eq!(s.verb("marker-span-next marks"), Some(Ok(())));
+        assert_eq!((s.timeline.marks, s.playhead, s.undo_depth()), ((Some(150), Some(212)), 150, 1));
+        assert!(s.undo());
+        assert_eq!(s.timeline.marks, (None, None));
+        s.seek(180);
+        assert_eq!(s.marker_span_seek_say("marker-span-next marks"), Some(Err("marker-span-next marks: marker past the end at 00:00:18:00".into())));
+        assert_eq!(s.verb("marker-span-next marks"), Some(Ok(())));
+        assert_eq!((s.timeline.marks, s.playhead), ((None, None), 180));
+        s.seek(300);
+        assert_eq!(
+            s.marker_span_seek_say("marker-span-prev marks"),
+            Some(Ok("marker-span-prev marks: M2 .. M3 00:00:02:12, marks 00:00:06:00 .. 00:00:08:12".into()))
+        );
+        assert_eq!(s.verb("marker-span-prev marks"), Some(Ok(())));
+        assert_eq!((s.timeline.marks, s.playhead), ((Some(150), Some(212)), 150));
+        let d = s.undo_depth();
+        s.seek(30);
+        assert_eq!(s.marker_span_seek_say("marker-span-prev marks"), Some(Err("marker-span-prev marks: no span before 00:00:01:05".into())));
+        assert_eq!(s.verb("marker-span-prev marks"), Some(Ok(())));
+        assert_eq!((s.timeline.marks, s.playhead, s.undo_depth()), ((Some(150), Some(212)), 30, d));
+    }
+
+    /// STRIAMARKERSPANSTEP M3: the widened parser and the picks' words; near shapes are not it; every older word parses
+    /// as before.
+    #[test]
+    fn striamarkerspanstep_word() {
+        assert_eq!(marker_span_seek_word("marker-span-next"), Some((SpanPick::Next, false)));
+        assert_eq!(marker_span_seek_word(" marker-span-prev marks "), Some((SpanPick::Prev, true)));
+        assert_eq!((SpanPick::Next.word(), SpanPick::Prev.word()), ("marker-span-next", "marker-span-prev"));
+        assert_eq!(marker_span_seek_word("marker-span-here"), Some((SpanPick::Here, false)));
+        assert_eq!(marker_span_seek_word("marker-span-longest marks"), Some((SpanPick::Longest, true)));
+        for v in ["marker-span-nex", "marker-span-next x", "marker-span-nextmarks", "span-next", "marker-span-prev mark", "marker-span-previous"] {
+            assert_eq!(marker_span_seek_word(v), None, "{v}");
+        }
+    }
+
+    /// STRIAMARKERSPANSTEP M3: the lifted index; `marker_span_around` reads it unchanged; the step at the edges.
+    #[test]
+    fn striamarkerspanstep_index() {
+        let s = st(375);
+        let at = |p: Option<(&crate::Marker, &crate::Marker)>| p.map(|(a, b)| (a.at, b.at));
+        assert_eq!([s.marker_span_index(0), s.marker_span_index(25), s.marker_span_index(211), s.marker_span_index(375)], [0, 1, 2, 4]);
+        assert_eq!((at(s.marker_span_around(24)), at(s.marker_span_around(25)), at(s.marker_span_around(375))), (None, Some((25, 150)), None));
+        assert_eq!((at(s.marker_span_step(0, true)), at(s.marker_span_step(0, false))), (Some((25, 150)), None));
+        assert_eq!((at(s.marker_span_step(400, true)), at(s.marker_span_step(400, false))), (None, Some((212, 375))));
+        assert_eq!((at(s.marker_span_step(150, true)), at(s.marker_span_step(150, false))), (Some((212, 375)), Some((25, 150))));
     }
 }
