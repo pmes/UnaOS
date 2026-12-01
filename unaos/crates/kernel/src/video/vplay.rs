@@ -3158,7 +3158,7 @@ fn flag_target(tl: &timeline_core::Timeline, at: i64, verb: &str) -> Option<(usi
 // `v` / `V` / `:` / `"` in [`EDIT_KEYS`] name timeline_core's `gain-` / `gain+` (SR838) and `track-gain-` / `track-gain+`
 // (SR901), the host KEYS' bytes and words (SR926). Those words act on the SELECTED clip / its track, and the sound is
 // `schedule::audio_runs` over the AUDIO tracks only, so [`edit_key`] selects for them the clip at the playhead on the
-// highest-numbered AUDIO track holding one ([`edit_target`] -> [`top_clip`], [`shown_clip`]'s own rule with the kind as
+// highest-numbered AUDIO track holding one ([`edit_target`] -> `schedule::top`, [`shown_clip`]'s own rule with the kind as
 // a parameter); no audio clip there is the verb's own `NoClip` on `edit_key`'s refusal line. The edit is one
 // `EditorState::verb` (one commit, one undo step), saved by [`edit_save`]; the seek door restarts the job, whose
 // `snd::open` re-plans the runs with `heard_cdb` (clip + track) and ramps it. Wire (before the save line):
@@ -3168,15 +3168,12 @@ fn flag_target(tl: &timeline_core::Timeline, at: i64, verb: &str) -> Option<(usi
 /// STRIAKTRACKGAIN (SR9016): the editor words whose target is the top AUDIO clip at the playhead.
 const AUDIO_WORDS: [&str; 4] = ["gain-", "gain+", "track-gain-", "track-gain+"];
 
-/// The clip tick `at` holds on the highest-numbered `kind` track holding one: `(track, clip)` (mute / solo not read).
-fn top_clip(tl: &timeline_core::Timeline, kind: timeline_core::Kind, at: i64) -> Option<(usize, usize)> {
-    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == kind).find_map(|i| tl.clip_at(i, at).map(|c| (i, c)))
-}
-
-/// The clip [`edit_key`] selects for `verb` at `at`: the top audio clip for [`AUDIO_WORDS`], else [`shown_clip`].
+/// The clip [`edit_key`] selects for `verb` at `at`: the HEARD top audio clip for [`AUDIO_WORDS`] (keeper fold SR10233:
+/// `schedule::top`, the pan words' and the schedule's one winner rule, so a muted or unsoloed track and an off clip never
+/// take the key; the rule that stood here read no mute and was SR9016's own copy), else [`shown_clip`].
 fn edit_target(tl: &timeline_core::Timeline, verb: &str, at: i64) -> Option<(usize, usize)> {
     if AUDIO_WORDS.iter().any(|w| *w == verb) {
-        return top_clip(tl, timeline_core::Kind::Audio, at);
+        return timeline_core::schedule::top(tl, timeline_core::Kind::Audio, at);
     }
     shown_clip(tl, at)
 }
