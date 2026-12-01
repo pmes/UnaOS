@@ -2319,7 +2319,7 @@ fn fetch_css_text(u: String, done: impl FnOnce(Option<String>) + Send + 'static)
             use std::io::Read;
             let text = (|| -> Option<String> {
                 let client = crate::net::blocking_client_builder().timeout(std::time::Duration::from_secs(30)).build().ok()?;
-                let mut resp = client.get(&u).send().ok()?;
+                let mut resp = client.get(&u).send().ok()?; note_link_redirect(&u, &resp.url().to_string());
                 let css = resp.headers().get("content-type").is_none_or(|t| t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/css"));
                 if !(200..300).contains(&resp.status().as_u16()) || !css {
                     return None;
@@ -2363,7 +2363,7 @@ pub fn take_script_links_settled() -> usize {
         let ok = text.is_some();
         match text {
             Some(t) if preload => LINK_PRELOADED.with(|p| p.borrow_mut().push((w, url, t))),
-            Some(t) => LINKED.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| !(same_doc(&e.0, arena) && e.1 == el)); l.push((w, el, url, t)); }),
+            Some(t) => { let t = sheet_url_base(t, &url, true); LINKED.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| !(same_doc(&e.0, arena) && e.1 == el)); l.push((w, el, url, t)); }) } // AETHERSHEETURLBASE (SR1252): the sheet text's url()s absolute against the sheet, its images asked
             None if !preload => LINKED.with(|l| l.borrow_mut().retain(|e| !(same_doc(&e.0, arena) && e.1 == el))),
             None => {}
         }
@@ -2389,6 +2389,7 @@ fn script_link_sheets(d: &html_core::Document, root: html_core::NodeId) -> Vec<(
         .filter_map(|i| {
             let (_, text) = mine.iter().find(|m| m.0 == i.0)?;
             let e = d.element(i).filter(|e| e.attr("disabled").is_none() && e.attr("rel").is_some_and(|r| r.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet"))))?;
+            let over = link_om_text(d, i.0, text, e.attr("media")); let text = match &over { Some(None) => return None, Some(Some(t)) => t, None => text }; // AETHERLINKSHEET (SR1254): a link sheet script read and edited (or disabled) paints through the one CSSOM overlay
             match e.attr("media").map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all")) {
                 Some(m) if m.contains(['{', '}', ';']) => None,
                 Some(m) => Some((i.0, format!("@media {m} {{\n{text}\n}}"))),
@@ -2442,7 +2443,7 @@ pub fn seed_parser_links(external: &[String]) -> Vec<String> {
             let el = links[i];
             if let Some(t) = text {
                 let u = link_target(el).map_or(url, |t| t.0);
-                LINKED.with(|l| l.borrow_mut().push((std::rc::Rc::downgrade(&arena), el, u, t)));
+                let t = sheet_url_base(t, &u, false); LINKED.with(|l| l.borrow_mut().push((std::rc::Rc::downgrade(&arena), el, u, t))); // AETHERSHEETURLBASE (SR1252): absolute against the sheet; the shell already fetched its images
             }
             link_load_or_hold(el, ok); // AETHERLOADWAITSSTYLESHEETS (SR1250): load / error queued as before, or the load held while the sheet's @imports are in flight
             queued = true;
@@ -2575,7 +2576,7 @@ fn import_settled(id: u64, text: Option<String>) -> usize {
         m.retain(|e| e.1.strong_count() > 0);
         let e = m.iter_mut().find(|e| e.0 == id && e.3.is_none())?;
         let ok = text.is_some();
-        e.3 = Some(text);
+        e.3 = Some(text.map(|t| sheet_url_base(t, &e.2, true))); // AETHERSHEETURLBASE (SR1252): an imported sheet's url()s absolute against ITS url, its images asked
         Some(ok)
     });
     link_imports_release(); // AETHERLOADWAITSSTYLESHEETS (SR1250): an import's answer (arrived or failed) may release a link held for its imports
@@ -2735,4 +2736,104 @@ fn link_imports_release() {
     if fired {
         crate::js::touch();
     }
+}
+
+// ---- AETHERSHEETURLBASE (LEDGER SR1252): a link / imported sheet's url()s made absolute against THAT sheet's url once, at store time (named tail block) ----
+
+/// AETHERSHEETURLBASE (SR1252): css-values §4.3: `text` (a link or imported sheet fetched from `url`) with every relative url
+/// reference absolute against `url` (chrome/host.rs PAGESAVECSSURLS's one tokenizer walk; absolute, `data:` and `#…` refs, other
+/// strings and comments untouched), so every reader (cascade, painter, webfont, getComputedStyle) sees the sheet's base. With
+/// `fetch` (a sheet the shell never saw), each image ref the shell's own scanner would fetch is asked on the lazy image road.
+pub(crate) fn sheet_url_base(text: String, url: &str, fetch: bool) -> String {
+    let t = crate::chrome::host::css_urls_absolute(&text, url).unwrap_or(text);
+    if fetch {
+        let mut refs = Vec::new();
+        crate::net::collect_css_image_refs(url, &crate::images::page_base(), &t, &mut refs);
+        for (u, _) in refs {
+            if !crate::images::has(&u) && !crate::images::failed(&u) {
+                crate::images::request_lazy(&u);
+            }
+        }
+    }
+    t
+}
+
+// ---- AETHERLINKSHEET (LEDGER SR1254): a link's applied sheet for script (`link.sheet`), its origin-clean flag, its CSSOM overlay (named tail block) ----
+
+/// AETHERLINKSHEET (SR1254): the stylesheet request urls whose response ended on ANOTHER origin (a redirect), pushed by the
+/// fetch thread ([`fetch_css_text`]); deduplicated, at most [`LINK_CROSS_REDIRECTS_MAX`] (the oldest leaves first). Only a
+/// cross-origin redirect writes it.
+static LINK_CROSS_REDIRECTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const LINK_CROSS_REDIRECTS_MAX: usize = 64;
+
+thread_local! {
+    /// AETHERLINKSHEET (SR1254): the links whose sheet script read (document, link): the only links the composition overlays.
+    static LINK_READ: std::cell::RefCell<Vec<(LinkDoc, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERLINKSHEET (SR1254): the fetch thread's note of request `u`'s final url `fin`.
+fn note_link_redirect(u: &str, fin: &str) {
+    use crate::security::origin::Origin;
+    if u == fin || Origin::of(u).same_origin(&Origin::of(fin)) {
+        return;
+    }
+    let mut l = LINK_CROSS_REDIRECTS.lock().unwrap();
+    l.retain(|e| e != u);
+    if l.len() >= LINK_CROSS_REDIRECTS_MAX {
+        l.remove(0);
+    }
+    l.push(u.to_string());
+}
+
+/// AETHERLINKSHEET (SR1254): the page's applied LINKED entry for stylesheet link `el`: (url, text).
+fn link_applied(el: usize) -> Option<(String, String)> {
+    let arena = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone())?;
+    LINKED.with(|l| l.borrow().iter().find(|e| same_doc(&e.0, &arena) && e.1 == el).map(|e| (e.2.clone(), e.3.clone())))
+}
+
+/// AETHERLINKSHEET (SR1254): stylesheets.rs `__css_link`: (absolute href, applied text, origin-clean) for connected link `el` of
+/// the page whose rel holds `stylesheet` and whose sheet is applied, else None. CSSOM §6.1 origin-clean: data: / blob: are; else
+/// the page's origin equals the request's (an http link on an https page was upgraded: its https form) and the response did not
+/// end on another origin. A `crossorigin` attribute does not make it clean (no CORS check on the link road). Records the read.
+pub(crate) fn link_sheet_info(el: usize) -> Option<(String, String, bool)> {
+    use crate::security::origin::Origin;
+    let rel = crate::js::dom::attr_value(el, "rel")?;
+    if !crate::js::dom::in_main_document(el) || !rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet")) {
+        return None;
+    }
+    let (url, text) = link_applied(el)?;
+    let page = crate::js::page_url();
+    let req = match url.strip_prefix("http://") {
+        Some(rest) if page.starts_with("https://") => format!("https://{rest}"),
+        _ => url.clone(),
+    };
+    let clean = url.starts_with("data:") || url.starts_with("blob:") || (Origin::of(&page).same_origin(&Origin::of(&req)) && !LINK_CROSS_REDIRECTS.lock().unwrap().iter().any(|e| *e == req || *e == url));
+    if let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) {
+        LINK_READ.with(|r| {
+            let mut r = r.borrow_mut();
+            r.retain(|e| e.0.strong_count() > 0);
+            if !r.iter().any(|e| same_doc(&e.0, &arena) && e.1 == el) {
+                r.push((std::rc::Rc::downgrade(&arena), el));
+            }
+        });
+    }
+    Some((url, text, clean))
+}
+
+/// AETHERLINKSHEET (SR1254): js/cssom.rs `style_om_publish`'s source for a link owner: its applied text and its `media` trimmed
+/// (None when empty or `all`), as `style_source` reads a style element; None for any element with no applied link sheet.
+pub(crate) fn link_source(el: usize) -> Option<(String, Option<String>)> {
+    let (_, text) = link_applied(el)?;
+    let media = crate::js::dom::attr_value(el, "media").map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"));
+    Some((text, media))
+}
+
+/// AETHERLINKSHEET (SR1254): [`script_link_sheets`]' overlay of link `el` of `d`: None (script never read its sheet: no work),
+/// Some(None) (disabled or every rule deleted: paints nothing), Some(Some(rules)) (the overlaid text, or the applied one).
+fn link_om_text(d: &html_core::Document, el: usize, text: &str, media: Option<&str>) -> Option<Option<String>> {
+    let arena = LINK_READ.with(|r| r.borrow().iter().filter(|e| e.1 == el).find_map(|e| e.0.upgrade().filter(|a| std::ptr::eq(a.as_ptr() as *const html_core::Document, d))))?;
+    let media = media.map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"));
+    let node = crate::dom::NodeRef { doc: arena, id: html_core::NodeId(el) };
+    let mut om = crate::js::cssom::style_om_overlay(&node);
+    Some(om((el, text.to_string(), media)).map(|r| r.1))
 }
