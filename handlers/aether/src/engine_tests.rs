@@ -19466,6 +19466,94 @@ hello!</pre>
         let mut e = css_animation_restart_engine("#c { display: contents } #t { height: 10px; animation: k 30ms linear }", "<div id=\"c\"><div id=\"t\"></div></div>");
         assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
     }
+
+    // ---- AETHERTOPLAYERCSSOMPERDOCUMENT (LEDGER SR1233): the top-layer paint list per document, the cssom cascade per engine (named tail block) ----
+
+    /// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): an engine with `#b` and a `#d` holding a blue 80x40 box — `#d` a `<dialog>`
+    /// shown modal when `open`, else a `<div>` of the same shape (the same node ids), settled.
+    fn top_layer_doc_engine(open: bool) -> crate::AetherEngine {
+        let (tag, run) = if open { ("dialog", "document.getElementById('d').showModal();") } else { ("div", "0;") };
+        let body = format!(r#"<div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0)"></div><{tag} id="d" style="padding:0;border:0"><div style="width:80px;height:40px;background-color:rgb(0, 0, 255)"></div></{tag}><script>{run}</script>"#);
+        let mut e = damage_rects_engine(&body);
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): `e` repaints its whole viewport WITHOUT a re-cascade.
+    fn top_layer_doc_repaint(e: &mut crate::AetherEngine) {
+        let (w, h) = (e.width, e.height);
+        e.damage_rects.push((0, 0, w, h));
+        e.render_frame();
+    }
+
+    /// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): A shows a modal dialog; B loads and cascades a page with none; A repaints
+    /// without a cascade: A still paints its dialog and backdrop (armed: B's restyle emptied the one thread-wide list).
+    #[test]
+    fn top_layer_per_document_other_engine_load_keeps_dialog() {
+        let mut a = top_layer_doc_engine(true);
+        let want = a.surface().to_vec();
+        assert_eq!(imgalt_px(&a, 200, 150), (0, 0, 255), "A's modal dialog paints its blue box at the viewport centre");
+        assert_ne!(imgalt_px(&a, 5, 5), (255, 255, 255), "A's backdrop tints the page");
+        let _b = top_layer_doc_engine(false);
+        top_layer_doc_repaint(&mut a);
+        let list = crate::css::top_layer_paint(a.layout_tree.as_ref().expect("A's tree"));
+        assert!(list.len() == 1 && list[0].1.is_some(), "A's tree reads its own dialog with a backdrop (armed: empty)");
+        assert_eq!(thread_state_diff(&a, &want), 0, "A's repaint after B's load matches its own frame (armed: dialog and backdrop gone)");
+    }
+
+    /// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): B loads a page with no open dialog; A loads one whose modal dialog has
+    /// B's `#d` node id; B repaints without a cascade: B paints no top layer (armed: B hoisted its own `#d` box with A's
+    /// backdrop).
+    #[test]
+    fn top_layer_per_document_other_engine_paints_none() {
+        let mut b = top_layer_doc_engine(false);
+        let want = b.surface().to_vec();
+        let _a = top_layer_doc_engine(true);
+        top_layer_doc_repaint(&mut b);
+        assert!(crate::css::top_layer_paint(b.layout_tree.as_ref().expect("B's tree")).is_empty(), "B's tree reads no top layer (armed: A's dialog)");
+        assert_eq!(thread_state_diff(&b, &want), 0, "B's repaint after A's dialog matches its own frame (armed: A's backdrop over B)");
+    }
+
+    /// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): a dropped engine's document leaves the top-layer table at the next sweep.
+    #[test]
+    fn top_layer_per_document_dropped_engine_swept() {
+        let a = top_layer_doc_engine(true);
+        let mut b = top_layer_doc_engine(true);
+        let n = crate::css::top_layer_docs();
+        assert!(n >= 2, "both documents hold a list: {n}");
+        drop(a);
+        thread_state_restyled(&mut b);
+        assert_eq!(crate::css::top_layer_docs(), n - 1, "A's document's list was swept");
+        assert_eq!(crate::css::top_layer_paint(b.layout_tree.as_ref().expect("B's tree")).len(), 1, "B keeps its own dialog");
+    }
+
+    /// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): an engine whose `#t` cascades `color` and `letter-spacing` from its sheet.
+    fn cssom_cascaded_doc_engine(color: &str, spacing: &str) -> crate::AetherEngine {
+        let mut e = damage_rects_engine(&format!(r#"<style>#t {{ color: {color}; letter-spacing: {spacing} }}</style><p id="t">t</p>"#));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    const CSSOM_CASCADED_READ: &str = "(s => s.color + '|' + s.letterSpacing)(getComputedStyle(document.getElementById('t')))";
+
+    /// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): pin, measured held at the cut by SR1214's realm swap (js/cssom.rs CASCADED
+    /// and FLUSHED are Realm fields): B cascades and reads a same-id `#t` with other values; A's getComputedStyle (the
+    /// report path for `color`, the cascaded path for `letter-spacing`) is unchanged.
+    #[test]
+    fn cssom_cascaded_per_document_other_engine_cascade_keeps_values() {
+        let mut a = cssom_cascaded_doc_engine("rgb(0, 128, 0)", "3px");
+        let before = js_page_eval(&mut a, CSSOM_CASCADED_READ);
+        assert!(before.starts_with("rgb(0, 128, 0)|") && before.contains('3'), "A's own values: {before}");
+        let mut b = cssom_cascaded_doc_engine("rgb(255, 0, 0)", "7px");
+        let theirs = js_page_eval(&mut b, CSSOM_CASCADED_READ);
+        assert!(theirs.starts_with("rgb(255, 0, 0)|") && theirs.contains('7'), "B's own values: {theirs}");
+        b.tick();
+        b.render_frame();
+        assert_eq!(js_page_eval(&mut a, CSSOM_CASCADED_READ), before, "A's getComputedStyle after B's cascade");
+        assert_eq!(js_page_eval(&mut b, CSSOM_CASCADED_READ), theirs, "B's getComputedStyle after A's read");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

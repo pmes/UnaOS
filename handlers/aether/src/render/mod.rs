@@ -3965,7 +3965,7 @@ fn frame_walk(
     });
     // AETHERTOP (SR146): the top layer's boxes (one per element, its first box), in top-layer order, with each
     // element's `::backdrop` colour from the cascade (`css::top_layer_paint`).
-    let top: Vec<(NodeId, Option<((u8, u8, u8), f32)>)> = crate::css::top_layer_paint()
+    let top: Vec<(NodeId, Option<((u8, u8, u8), f32)>)> = crate::css::top_layer_paint(layout) // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): the painted tree's document's list
         .into_iter()
         .filter_map(|(dom, backdrop)| top_layer_box(layout, dom).map(|t| (t, backdrop)))
         .collect();
