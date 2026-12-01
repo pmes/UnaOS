@@ -3413,9 +3413,9 @@ impl Face {
 impl Face {
     /// STRIACLIPPICKREEL: the 1-based place on track `t` (of `n >= 1` clips) of the next clip of the reel named in `v`, and (STRIACLIPPICKREELCOUNT SR9643) its note tail `, <k> of <n> of <name>` (STRIACLIPPICKREELENDS SR9657: or the previous / first / last, by `pick`; STRIACLIPPICKREELNTH SR9669: or the k-th).
     fn clip_pick_reel(&self, v: &str, t: usize, n: usize, label: &str, pick: ReelPick) -> Result<(usize, String), String> {
-        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix(pick.word())).map_or("", |r| r.trim_ascii()); let (pick, name) = pick.read(name)?; // STRIACLIPPICKREELNTH (SR9669): reel-nth reads its number before the name (file tail)
+        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix(pick.word())).map_or("", |r| r.trim_ascii()); let (pick, name) = pick.read(name)?; let name = if name.is_empty() && matches!(pick, ReelPick::Nth(k) if k != 0) { self.reel_of_selection(t).ok_or_else(|| "clip-pick: reel-nth <k> needs a name or a selection of one reel".to_string())? } else { name }; // STRIACLIPPICKREELNTH (SR9669): reel-nth reads its number before the name (file tail); STRIACLIPPICKREELNTHSEL (SR9704): no name reads the selection's reel (file tail)
         if name.is_empty() {
-            return Err(format!("clip-pick: {} needs {}", pick.word(), if matches!(pick, ReelPick::Nth(_)) { "a number and a name" } else { "a name" })); // STRIACLIPPICKREELNTH (SR9669): reel-nth needs both (file tail)
+            return Err(format!("clip-pick: {} needs {}", pick.word(), if matches!(pick, ReelPick::Nth(_)) { "a number, then a name or a selection of one reel" } else { "a name" })); // STRIACLIPPICKREELNTH (SR9669): reel-nth needs both (file tail); STRIACLIPPICKREELNTHSEL (SR9704): the name or the selection (file tail)
         }
         let tl = &self.state.timeline;
         let clips = &tl.tracks[t].clips;
@@ -3500,7 +3500,7 @@ impl ReelPick {
             return Ok((self, rest));
         }
         let (ks, name) = rest.split_once(|c: char| c.is_ascii_whitespace()).map_or((rest, ""), |(k, r)| (k, r.trim_ascii()));
-        if ks.is_empty() || name.is_empty() {
+        if ks.is_empty() || (name.is_empty() && !ReelPick::numeric(ks)) { // STRIACLIPPICKREELNTHSEL (SR9704): a number with no name is read (file tail)
             return Ok((self, ""));
         }
         let (neg, ds) = ks.strip_prefix('-').map_or((false, ks), |d| (true, d));
@@ -3530,5 +3530,33 @@ impl ReelPick {
             -1 => "the last clip".to_string(),
             _ => format!("clip {} of {m}", j + 1),
         }
+    }
+}
+
+// ---- STRIACLIPPICKREELNTHSEL (LEDGER SR9704): `clip-pick reel-nth <k>` reads the selection's reel (named tail block) ----
+// With a number and no name, the parent's ONE reel fn `Face::clip_pick_reel` takes the name from `reel_of_selection`:
+// the reel (by THE reel reader `clip_info_reel`) of the selected clips on the pick's track, when they are all of one
+// reel; the parent's one nth walk, count tail and refusals then run unchanged. With nothing selected on that track, or
+// clips of two reels, it refuses `clip-pick: reel-nth <k> needs a name or a selection of one reel`, selection kept;
+// with no number, `clip-pick: reel-nth needs a number, then a name or a selection of one reel`. A view word, no commit.
+// The other reel forms could ride `reel_of_selection` later (owed NLE-CLIP-PICK-REEL-SEL); owed NLE-CLIP-PICK-KEY,
+// NLE-CLIP-PICK-KERNEL (the parent's).
+impl Face {
+    /// STRIACLIPPICKREELNTHSEL: the one reel of the selected clips on track `t` (a linked mate on another track is not
+    /// counted); `None` when none is selected there or they are of more than one reel.
+    fn reel_of_selection(&self, t: usize) -> Option<&str> {
+        let tl = &self.state.timeline;
+        let clips = &tl.tracks.get(t)?.clips;
+        let mut reels = self.state.set.iter().filter(|&&(st, c)| st == t && c < clips.len()).map(|&(_, c)| clip_info_reel(tl, clips[c]));
+        let first = reels.next()?;
+        reels.all(|r| r == first).then_some(first)
+    }
+}
+
+impl ReelPick {
+    /// STRIACLIPPICKREELNTHSEL: `ks` reads as a number (one optional ASCII `-`, then one or more ASCII digits).
+    fn numeric(ks: &str) -> bool {
+        let ds = ks.strip_prefix('-').unwrap_or(ks);
+        !ds.is_empty() && ds.bytes().all(|b| b.is_ascii_digit())
     }
 }

@@ -4410,8 +4410,8 @@ fn striaclippickreelnth_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     for (v, want) in [
-        ("clip-pick reel-nth", "clip-pick: reel-nth needs a number and a name"),
-        ("clip-pick reel-nth 2", "clip-pick: reel-nth needs a number and a name"),
+        ("clip-pick reel-nth", "clip-pick: reel-nth needs a number, then a name or a selection of one reel"),
+        ("clip-pick reel-nth 2", "clip-pick: reel-nth <k> needs a name or a selection of one reel"),
         ("clip-pick reel-nth x A", "clip-pick: 'x' is not a number from 1 or -1"),
         ("clip-pick reel-nth 0 A", "clip-pick: '0' is not a number from 1 or -1"),
         ("clip-pick reel-nth -0 A", "clip-pick: '-0' is not a number from 1 or -1"),
@@ -4438,4 +4438,49 @@ fn striaclippickreelnth_refusals() {
     assert!(face.verb("clip-pick reel-nth 1 A"));
     assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some("clip-pick: already on the first clip of A on V1"), Some((0, 0)), None));
     println!("striaclippickreelnth: refusals name the form, the count, the reel and the track");
+}
+
+// ---- STRIACLIPPICKREELNTHSEL (LEDGER SR9704): `clip-pick reel-nth <k>` reads the selection's reel (named tail block) ----
+
+#[test]
+fn striaclippickreelnthsel_reads_selection() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (depth, dirty, ph) = (face.state.undo_depth(), face.dirty(), face.state.playhead);
+    face.state.select(0, 2).unwrap();
+    assert!(face.verb("clip-pick reel-nth 1"));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))));
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: ") && n.ends_with(", 1 of 2 of A")), "{:?}", face.note);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 2).unwrap();
+    assert!(face.verb("clip-pick reel-nth 1"), "two selected clips of one reel read that reel");
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))));
+    assert!(face.note.as_deref().is_some_and(|n| n.ends_with(", 1 of 2 of A")), "{:?}", face.note);
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
+    println!("striaclippickreelnthsel: {:?}", face.note);
+}
+
+#[test]
+fn striaclippickreelnthsel_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let sel = "clip-pick: reel-nth <k> needs a name or a selection of one reel";
+    face.note = None;
+    assert!(face.verb("clip-pick reel-nth 2"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some(sel), None, None), "nothing selected");
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    assert!(face.verb("clip-pick reel-nth 1"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some(sel), Some((0, 1)), None), "clips of two reels");
+    face.state.select(0, 1).unwrap();
+    for (v, want) in [
+        ("clip-pick reel-nth 1", "clip-pick: already on the first clip of B on V1"),
+        ("clip-pick reel-nth 2", "clip-pick: only 1 clip of B on V1"),
+        ("clip-pick reel-nth 0", "clip-pick: '0' is not a number from 1 or -1"),
+        ("clip-pick reel-nth A", "clip-pick: reel-nth needs a number, then a name or a selection of one reel"),
+    ] {
+        assert!(face.verb(v), "{v}");
+        assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some(want), Some((0, 1)), None), "{v}");
+    }
+    println!("striaclippickreelnthsel: refusals name the number, the name or the selection of one reel");
 }
