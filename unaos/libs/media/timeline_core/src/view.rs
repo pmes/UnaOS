@@ -6483,6 +6483,9 @@ impl Drag {
     /// The drop: [`NO_ROW`] lays nothing; else the loaded source's marked range at the drop tick on that row
     /// (`EditorState::drop_source`, ONE commit), Overwrite, or Insert when begun with Shift.
     fn finish_source(&self, st: &mut EditorState) -> Result<(), EditError> {
+        if st.source.is_none() {
+            return Err(EditError::NoSource); // SR10224: the source was unloaded mid-drag (`update` then finds no row): the release says why nothing is laid, never a silent no-op
+        }
         if self.to_track == NO_ROW {
             return Ok(());
         }
