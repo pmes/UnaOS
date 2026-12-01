@@ -1,0 +1,139 @@
+L1-RECHECK (LEDGER SR9964) — one full `./arroyo check` on the seat line seat-l1-stria at 34e79c7e5
+=====================================================================================================
+
+What ran (2026-11-30 22:48 to 2026-12-01 00:50, local seat, branch exec-l1-recheck = 34e79c7e5,
+tree clean before and after; load average 10.6 at start, under the 24 ceiling):
+
+  cd unaos && ./arroyo check                       rc=1
+  bash unaos/scripts/ledger-check.sh               rc=1
+  python3 unaos/scripts/blueprint-check.py .       rc=0
+
+No QEMU run, no metal, no merge, no code edit. exec-l2-checkreds is NOT in this tree.
+Baseline = the first full check on an earlier tip of this line (scratch log l1-check.r0.log, the
+"r0" run: 19 of 98 cfg legs red, GATES 25 run 18 green).
+
+Final line of `./arroyo check`, verbatim:
+
+  ❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+
+The final line names only the FIRST red class arroyo tests in its return order; the cfg legs,
+the host suite, GATE-FAMILY, GATE-ROOTS and VERBALIAS are also red in this run (below).
+
+
+1. Kernel cfg legs — 98 run, 87 green, 11 red (baseline: 79 green, 19 red)
+---------------------------------------------------------------------------
+
+NEW red since the baseline: none. No leg that was green is red, and no red leg carries an
+error that was absent from its baseline log (error sets compared per leg; the still-red legs
+lost errors, none gained one).
+
+Red legs, grouped by first error (per-leg logs unaos/target/check-slots/.results/<leg>.log):
+
+  cause  legs                                  first error                                                        mark
+  -----  ------------------------------------  -----------------------------------------------------------------  ---------
+  K1     arm-desk-noel0                        E0432 unresolved import `crate::arch::aarch64::syscall`            STILL RED
+                                               tests.rs:4193:9 (also `syscall` in `arch` at prefs_client.rs:737,
+                                               video/quarry/openers.rs:192; `current_slot` in
+                                               `crate::arch::memory` at video/wm.rs:31081; 4 errors)
+  K2     arm-tegra-supstate-el0-desk           E0425 cannot find value `mtpphone_selftest`, tests.rs:176:433      STILL RED
+                                               (and `sinkall_selftest`, tests.rs:176:1633; 2 errors)
+  K3     arm-virt-apps-min, arm-virt-apps-nosd E0425 cannot find function `session_gen_reads` in                  STILL RED
+                                               `crate::fs::users`, tests.rs:7198:55 (1 error each)
+  K4     x86-all-nowitness, x86-mix-2          E0433 cannot find `wcg` in `super`, video/wcpar.rs:149:18          STILL RED
+                                               (x86-all-nowitness also `route_view` in `crate::smolnet` at
+                                               wifi/verb.rs:402; x86-mix-2 also K3's `session_gen_reads`.
+                                               x86-mix-2's baseline FIRST error was quarry::live (fixed, see F2);
+                                               its `wcg` error was already in its baseline log, so the leg's
+                                               cause moved to K4, it is not new)
+  K5     x86-mix-3                             E0425 cannot find value `sinkall_selftest`, tests.rs:176:1633      STILL RED
+  K6     x86-mix-4, x86-mix-6, x86-mix-8       `video::status` absent: x86-mix-4 E0433 cannot find `status` in    STILL RED
+                                               `video`, bt/avctp.rs:293:26; x86-mix-6 / -8 E0432 unresolved
+                                               import `crate::video::status`, tests.rs:5940:9 (7 errors each:
+                                               audio/mod.rs:719-722, audio/mixer.rs:937, tests.rs:6183; mix-4
+                                               also lidsleep, route_view, sinkall_selftest)
+  K7     x86-mix-9                             E0433 cannot find `lidsleep` in `video`, tests.rs:6351:19          STILL RED
+                                               (and `sinkall_selftest`; 2 errors)
+
+FIXED since the baseline (red then, green now):
+
+  F1  keyring absent from the crate root (fs/users.rs:3945, tests.rs:6922)   arm-pi, arm-tegra-render, arm-virt-el0,
+                                                                             arm-pi-sdw-ro, x86-mix-1   (SR9675)
+  F2  quarry::live absent (tests.rs:192, video/a11y.rs:199)                  x86-vsyncpace              (SR9676)
+  F3  vplay.rs `f64crate` and the other interleaved-fold errors              x86-zenbook-image, x86-mix-0 (SR9768)
+
+Other compile legs: x86_64 OK, aarch64 OK, bootloader OK (both UEFI targets + feature leg),
+EL0 user blob OK, userspace x86_64 OK (14 crates), userspace aarch64 OK (11 crates),
+builder (host) OK, user-linux-hello (host) OK.
+
+
+2. Host gates — 25 run, 23 green, 2 red (baseline: 18 green, 7 red)
+--------------------------------------------------------------------
+
+  gate        rc  finding (target/gates/<name>.log)                                        trunk 6dd74a67a        mark
+  ----------  --  -----------------------------------------------------------------------  ---------------------  ---------
+  status      1   rows=417 ... -> FAIL; docs/dev/evidence/rmbp-0915/flight39/f39-boot1.log,  red there (SR9804,     STILL RED
+                  f39-boot2.log, f39-boot3.log: capture log NOT PINNED (capture-pin.sh is   SR9821: the bench's
+                  the bench's to run)                                                         pin)
+  deps        1   deps-audit --check (policy any): 90 crates, 24 failing                     red there (SR9804)     STILL RED
+
+FIXED since the baseline: charter, arch, attrkeys, appearance, verbs (all rc=0 now; SR9821's
+fixes). Unchanged green: the other 18.
+
+
+3. Other red classes inside the same check run (not host gates; all STILL RED, same text as baseline)
+------------------------------------------------------------------------------------------------------
+
+  H1  GATE-HOSTTESTS: "a root-workspace host test suite FAILED" — `-p gneiss_pal --test audio_track`,
+      4 passed 1 failed. Baseline: flac_in_mp4_and_matroska_is_exact failed; this run:
+      mp3_in_mp4_with_the_lame_edit_equals_the_file_decode failed, each with the OTHER vector's sha256
+      (sfx.mp3 read 5f4d5855…, which is sfx.flac's listed sha). Read from the code, not fixed:
+      libs/gneiss_pal/tests/audio_track.rs `vector()` downloads to `p.with_extension("part")`, so sfx.mp3
+      and sfx.flac share ONE temp file `target/audiotrack-vectors/sfx.part`; the two tests run in
+      parallel, the later download overwrites the earlier, the first rename takes it, and the second
+      test's rename fails into `.ok()?` = None = its "offline" early return (a silent pass). This tree's
+      target/audiotrack-vectors/ now holds only sfx.mp3 with the flac bytes, so the mp3 test stays red
+      here until that cached file goes. Trunk: not measured here.
+  H2  GATE-FAMILY FAILED — families grew: +current (current pi_current), +ladder_arm (ladder_arm
+      orin_ladder_arm), +release (pi_release release), +sample (sample sample_x86); identical diff in
+      the baseline. Trunk: not measured here.
+  H3  GATE-ROOTS FAILED — binary targets no check leg names: crates/user-abiprobe crates/user-linux-rust.
+      Same in baseline. Trunk: not measured here.
+  H4  VERBALIAS ... violations=1 -> FAIL — unaos/arroyo:159, a $1-keyed `case` arm names 1 of the 2
+      spellings of the `arm` verb group, MISSING: aarch64. Same in baseline. Trunk: not measured here.
+
+
+4. bash unaos/scripts/ledger-check.sh — rc=1 (strict=off: HEAD is not contained in main)
+-----------------------------------------------------------------------------------------
+
+GATE-LEDGER RED: 1378 findings across 5 ledger files, 2341 rows (LEDGER.md 721, rmbp-ledger.md 582,
+RULINGS.md 19, zenbook-ledger.md 8, orin-ledger.md 3, rmbp-queue.md 3, pi-ledger.md 1, evidence
+logs 41), by class:
+
+  514  owner cell not in orin · pi · rmbp · shared-gate · zenbook
+  480  evidence cited outside git (unaos-bench/scratch)
+  168  status cell does not begin with open · fixed-unflown · flown · landed · dropped
+  122  names a sha that is not a commit in this repo
+   41  evidence excerpt carries no boot anchor
+   19  RULINGS status not in live · superseded · retracted
+   18  field count off (a literal pipe inside a cell): SR62, SR156, B391, B513, B518, B521, B526, B616,
+       B645, B704, B785, B794, B808, B829, B852, B854, B856, Z79
+    9  absence asserted with no enumeration
+    3  citation to a ledger id that exists nowhere (rmbp-queue: B643, A097 twice)
+    2  duplicate id (SR118, SR699)
+    2  evidence path missing from the tree (SR37, SR133)
+
+GATE-BRANCH RED: 2951 findings — 1530 registry lines with 4 fields, not 5 (docs/dev/exec-branches.txt),
+1420 executor refs UNREGISTERED (on no track, no registry line), 1 state `(PARKED` outside the enum.
+refs=2194 reached=569 unreached=1625 registered=297 owed=19 (19 refs registered LOST, listed as owed,
+not findings). FIRMWARE selftest PASS, census findings=0. No finding was fixed.
+
+
+5. python3 unaos/scripts/blueprint-check.py . — rc=0
+-----------------------------------------------------
+
+  BLUEPRINT: sheets=16 ids=306 anchors-checked findings=0 -> PASS
+
+
+Not run: any QEMU leg (`test`, `test-arm`, `kernel8-test`, `twoboot`), `foldleg`, any esp image,
+the tegra-polarity check (`UNAOS_TEGRA=1`), the strict check (`UNAOS_LEDGER_STRICT=1
+UNAOS_K8REACH_STRICT=1`), any trunk-side measurement for H1-H4, and the exec-l2-checkreds fixes.
