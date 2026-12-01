@@ -19606,9 +19606,9 @@ fn striaclipfind_face_note() {
     assert_eq!(face.last_error.take().as_deref(), Some("find-clip: no clip of zz"));
     assert_eq!((face.state.selection, face.state.playhead), (Some((1, 1)), 10), "no match: the selection as it was");
     assert!(typed(&mut face, "find-clip"));
-    assert_eq!(face.last_error.take().as_deref(), Some("find-clip: usage: find-clip <text>"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-clip: usage: find-clip <text> or @<marker text>")); // STRIACLIPFINDMARKER (SR9805): the one usage names both forms
     assert!(typed(&mut face, "find-clip @intro"));
-    assert_eq!(face.last_error.take().as_deref(), Some("find-clip: no named markers at this cut"));
+    assert_eq!(face.last_error.take().as_deref(), Some("find-clip: no marker")); // STRIACLIPFINDMARKER (SR9805): the synth fixture has no marker
     assert!(typed(&mut face, "find-clip A"));
     assert_eq!(face.note.as_deref(), Some("find-clip: 4 clips of A"));
     assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
@@ -28815,4 +28815,43 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): `find-clip @<marker text>` on the face, its note, repeat and refusals (named tail block) ----
+
+/// The synth fixture (V1 + A1: A@0, B@10, A@25, a gap 20..25) with markers 5 "Intro" and 22 "Gap": `find-clip @intro`
+/// selects the two clips under 5 and notes `find-clip: 2 clips of @intro`; find-next steps through the two matches and
+/// wraps; `@`, `@zz`, `@gap` are true refusals that leave the selection; the markerless fixture refuses `no marker`;
+/// nothing is dirtied and no undo step is pushed.
+#[test]
+fn striaclipfindmarker_face_note_and_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, synth_fixture};
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.mark(5, "Intro").unwrap().mark(22, "Gap").unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let d0 = face.state.undo_depth();
+    assert!(typed(&mut face, "find-clip @intro"));
+    assert_eq!((face.last_error.take(), face.message_text().as_deref()), (None, Some("find-clip: 2 clips of @intro")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 0)), vec![(0, 0), (1, 0)], 0));
+    assert!(typed(&mut face, "find-next"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("find-clip: 2 of 2 clips of @intro")));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((1, 0)), 0), "the repeat steps to A1's clip");
+    assert!(typed(&mut face, "find-next"));
+    assert_eq!(face.note.as_deref(), Some("find-clip: 1 of 2 clips of @intro"));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 0)), 0), "and wraps");
+    for (w, want) in [
+        ("find-clip @", "find-clip: usage: find-clip <text> or @<marker text>"),
+        ("find-clip @zz", "find-clip: no marker name holds 'zz'"),
+        ("find-clip @gap", "find-clip: no clip at a marker holding 'gap'"),
+    ] {
+        assert!(typed(&mut face, w));
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!((face.state.selection, face.state.playhead), (Some((0, 0)), 0), "{w}: the selection as it was");
+    }
+    assert_eq!((face.dirty(), face.state.undo_depth()), (false, d0), "view-only: not dirtied, no undo step");
+    let (tl1, src1) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(tl1), src1, (320, 160), PixelOrder::Rgba, false);
+    assert!(typed(&mut bare, "find-clip @intro"));
+    assert_eq!(bare.last_error.take().as_deref(), Some("find-clip: no marker"));
+    println!("striaclipfindmarker: find-clip @intro -> 2 clips, find-next 2 of 2 / 1 of 2; @ / @zz / @gap / no marker refused");
 }

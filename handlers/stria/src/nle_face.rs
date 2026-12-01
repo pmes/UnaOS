@@ -15009,9 +15009,9 @@ impl Face {
         }
         let text = rest.trim();
         if text.is_empty() {
-            self.last_error = Some("find-clip: usage: find-clip <text>".into());
-        } else if text.starts_with('@') {
-            self.last_error = Some("find-clip: no named markers at this cut".into());
+            self.last_error = Some(FIND_CLIP_USAGE.into()); // STRIACLIPFINDMARKER (SR9805): the one usage text names both forms (file tail)
+        } else if let Some(e) = text.strip_prefix('@').and_then(|m| self.find_marker_refusal(m)) { // STRIACLIPFINDMARKER (SR9805): `@<marker text>` refused by true texts, else the parent's find (file tail)
+            self.last_error = Some(e);
         } else {
             match self.state.find(text, false).1 {
                 0 => self.last_error = Some(format!("find-clip: no clip of {text}")),
@@ -20110,5 +20110,34 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): find-clip @<text> usage and refusals (named tail block) ----
+// NLE-CLIP-FIND-MARKER. `find-clip @<marker text>` rides the parent's road: timeline_core's `Timeline::find_reel` reads an
+// `@`-led text as the clips at every marker whose name holds the rest, so `EditorState::find`, the note
+// (`find-clip: 2 clips of @intro`) and find-next / find-prev are the parent's. This block holds the ONE usage text (the bare
+// word and a bare `@`) and the `@` form's refusals, each a true text: no marker at all, no name holding the text, no clip
+// at the markers that hold it. A refusal leaves the selection and the playhead; nothing is committed.
+
+/// STRIACLIPFINDMARKER: `find-clip`'s one usage text, both forms.
+const FIND_CLIP_USAGE: &str = "find-clip: usage: find-clip <text> or @<marker text>";
+
+impl Face {
+    /// STRIACLIPFINDMARKER: the refusal of `find-clip @<m>` (`m` the text after the `@`); `None` when at least one clip
+    /// sits at a marker whose name holds `m`.
+    fn find_marker_refusal(&self, m: &str) -> Option<String> {
+        let m = m.trim();
+        let tl = &self.state.timeline;
+        if m.is_empty() {
+            Some(FIND_CLIP_USAGE.into())
+        } else if tl.markers.is_empty() {
+            Some("find-clip: no marker".into())
+        } else if tl.find_markers(m).is_empty() {
+            Some(format!("find-clip: no marker name holds '{m}'"))
+        } else if tl.find_reel(&format!("@{m}")).is_empty() {
+            Some(format!("find-clip: no clip at a marker holding '{m}'"))
+        } else {
+            None
+        }
     }
 }

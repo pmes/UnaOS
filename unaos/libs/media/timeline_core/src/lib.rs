@@ -6143,7 +6143,7 @@ impl Timeline {
         let mut hits: Vec<(i64, usize, usize)> = Vec::new();
         for (t, tr) in self.tracks.iter().enumerate() {
             for (i, c) in tr.clips.iter().enumerate() {
-                if self.source(c.src).is_some_and(|s| s.reel.to_ascii_lowercase().contains(want.as_str())) {
+                if self.find_hit(c, want.as_str()) { // STRIACLIPFINDMARKER (SR9805): the reel test, or an `@<text>` the markers (file tail)
                     hits.push((c.at, t, i));
                 }
             }
@@ -8077,5 +8077,34 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): find-clip @<text>, the clips at the markers a text names (named tail block) ----
+// NLE-CLIP-FIND-MARKER. [`Timeline::find_reel`]'s ONE walk asks [`Timeline::find_hit`] per clip: a text led by `@` finds
+// the clips at every marker whose name holds the rest (ASCII case-insensitive, [`Timeline::find_markers`]); any other
+// text is the parent's reel test, byte for byte. So `find_reel` answers both ways, and a reel holding a literal `@` can no
+// longer be found by an `@`-led text (CMX reels are alphanumeric). A clip is AT a marker when it overlaps
+// `[at, at + max(len, 1))`: a point marker's tick, a range marker's range. Fold note: the marker-find family on other
+// branches (SR9557 ..) tests marker names by the same rule; one fn at the fold.
+impl Timeline {
+    /// STRIACLIPFINDMARKER: the indices of the markers whose name contains `text` (trimmed, ASCII case-insensitive), in
+    /// time order; empty for an empty `text`.
+    pub fn find_markers(&self, text: &str) -> Vec<usize> {
+        let want = text.trim().to_ascii_lowercase();
+        if want.is_empty() {
+            return Vec::new();
+        }
+        (0..self.markers.len()).filter(|&k| self.markers[k].name.to_ascii_lowercase().contains(want.as_str())).collect()
+    }
+    /// STRIACLIPFINDMARKER: true when clip `c` answers the lowercased find text `want`: led by `@`, the clip overlaps a
+    /// marker [`Timeline::find_markers`] finds for the rest; else its source's reel contains `want`.
+    fn find_hit(&self, c: &Clip, want: &str) -> bool {
+        match want.strip_prefix('@') {
+            Some(m) => self.find_markers(m).into_iter().any(|k| {
+                let mk = &self.markers[k];
+                c.at < mk.at + mk.len.max(1) && mk.at < c.end()
+            }),
+            None => self.source(c.src).is_some_and(|s| s.reel.to_ascii_lowercase().contains(want)),
+        }
     }
 }
