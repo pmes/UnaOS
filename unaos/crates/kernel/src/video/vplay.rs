@@ -924,8 +924,8 @@ fn origin(d: &Demuxer, i: usize) -> i64 {
 /// demux_core's pure keyframe read (`Demuxer::keyframe_before`).
 struct Reels {
     tb: timeline_core::Timebase,
-    reels: Vec<Reel>,
-    titles: Vec<(timeline_core::SourceId, String, (u8, i8, [u8; 3]))>, // STRIAKTITLE (LEDGER SR9009): the generated title sources (no file), drawn by `title_card` seqs: Vec<SeqReel>, // STRIAKSEQ (LEDGER SR9065): the image-sequence reels (file tail); STRIAKTITLESTYLE (LEDGER SR9100): each with its look from `view::title_look`
+    reels: Vec<Reel>, seqs: Vec<SeqReel>, // STRIAKSEQ (LEDGER SR9065): the image-sequence reels (file tail)
+    titles: Vec<(timeline_core::SourceId, String, (u8, i8, [u8; 3]))>, // STRIAKTITLE (LEDGER SR9009): the generated title sources (no file), drawn by `title_card`; STRIAKTITLESTYLE (LEDGER SR9100): each with its look from `view::title_look`
 }
 
 impl Reels {
@@ -1881,7 +1881,7 @@ mod snd {
                 }
                 return Some(false);
             }
-            if !self.seat(i, src, lo, true, 0) {
+            if !self.seat(i, src, lo, true, 0, self.q.get(ri).and_then(|r| r.get(li)).copied().unwrap_or(0x1_0000)) {
                 return Some(false);
             }
             let Some(a) = self.slots[i].aud.as_mut() else { return Some(false) };
@@ -1990,7 +1990,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt).
-const EDIT_KEYS: [(u8, &str); 202120192020192022202219202120201919] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys) // STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words // STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`
+const EDIT_KEYS: [(u8, &str); 61] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys) // STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words // STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2008,7 +2008,7 @@ const EDIT_KEYS: [(u8, &str); 202120192020192022202219202120201919] = [ // STRIA
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"),
+    (b'f', "size"), (b'!', "meters-reset"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail)
     (b'\\', "zoom-fit"), (b'|', "zoom-sel"), // STRIAZOOMFITMORE (SR965): the host's `\` / `|` fit the timeline / the selection (file tail)
     (b'(', "nudge-"), (b')', "nudge+"), // STRIANUDGENEXT (LEDGER SR986): `(` / `)` (Shift+9 / Shift+0) nudge the shown clip one frame (STRIANUDGE SR855's words, `EditorState::move_set`, one undo step); `<` / `>` are the host face's slide keys
     (b',', "slip-"), (b'.', "slip+"), // STRIAKSLIP (LEDGER SR9002): `,` / `.` slip the shown clip one frame back / on (timeline_core's step words, the host KEYS' bytes)
@@ -2030,7 +2030,7 @@ const EDIT_KEYS: [(u8, &str); 202120192020192022202219202120201919] = [ // STRIA
     (b'k', "stop"),
     (b'l', "shuttle+"),
     (b'8', "opacity-"), (b'9', "opacity+"), // STRIAKOPACITY (SR9013): the host's KEYS 8 / 9, the shown clip's opacity 10 % down / up (file tail)
-    (b'p', "pip key"), (b'P', "pip unkey"), // STRIAKXFORMKEYS (LEDGER SR9073): the placement point at the playhead set / removed on the shown clip (the host KEYS p / P) (b'!', "meters-reset"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail)
+    (b'p', "pip key"), (b'P', "pip unkey"), // STRIAKXFORMKEYS (LEDGER SR9073): the placement point at the playhead set / removed on the shown clip (the host KEYS p / P)
     (b'a', "reverse"), // STRIAKREVERSE (SR9095): the selected clip played backwards / forwards (timeline_core's `reverse`, the host's `a`)
 ];
 
@@ -2056,7 +2056,7 @@ pub fn edit_live(path: &str) -> bool {
 
 /// The editor verb a key byte names ([`EDIT_KEYS`]).
 pub fn edit_verb(b: u8) -> Option<&'static str> {
-    if let Some(v) = jump_key(b) { return Some(v); } EDIT_KEYS.iter().find(|k| k.0 == b).map(|k| k.1).or_else(|| help_verb(b)) // STRIAHELPTHREE (LEDGER SR9043): `?` admits the help, no EDIT_KEYS row (file tail).or_else(|| timeline_core::editor::jump_key(b)) // STRIAKMARKERJUMP (LEDGER SR9064): ; / ' the marker jumps (timeline_core JUMP_KEYS)
+    if let Some(v) = jump_key(b) { return Some(v); } EDIT_KEYS.iter().find(|k| k.0 == b).map(|k| k.1).or_else(|| help_verb(b)).or_else(|| timeline_core::editor::jump_key(b)) // STRIAHELPTHREE (LEDGER SR9043): `?` admits the help, no EDIT_KEYS row (file tail); STRIAKMARKERJUMP (LEDGER SR9064): ; / ' the marker jumps (timeline_core JUMP_KEYS)
 }
 
 /// The output tick shown at `ms` (the inverse of the job's `out_ms`).
@@ -2068,7 +2068,7 @@ fn tick_of(tb: timeline_core::Timebase, ms: u64) -> i64 {
 /// saved back when the timeline changed. `Some(ms)`: the playhead to restart the job at (the seek door); `None`: refused,
 /// unchanged, or no EDL open at `path`.
 pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
-    let verb = edit_verb(b)?; if verb == "roll-tool" { return edit_roll_tool(path); } // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail) HIST_ARMED.store(false, Ordering::Release); if help_key(verb) { return None; } // STRIAHELPTHREE (LEDGER SR9043): the help's toggle, and a key that only hides it (file tail) if verb.starts_with("shuttle") || verb == "stop" { return shuttle_key(path, verb, ms); } // STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail) band_note_clear(); // STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail)
+    let verb = edit_verb(b)?; if verb == "roll-tool" { return edit_roll_tool(path); } HIST_ARMED.store(false, Ordering::Release); if help_key(verb) { return None; } if verb.starts_with("shuttle") || verb == "stop" { return shuttle_key(path, verb, ms); } band_note_clear(); // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail); STRIAHELPTHREE (LEDGER SR9043): the help's toggle, and a key that only hides it (file tail); STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail); STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail)
     let (at, tl, clips, undo, back) = {
         let mut g = EDIT.lock();
         let e = g.as_mut().filter(|e| e.path == path)?;
@@ -2077,7 +2077,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         st.seek(tick_of(tb, ms));
         let at = st.playhead; if timeline_core::editor::seek_word(verb) { return edit_jump(st, verb, at); } // STRIAKMARKERJUMP (LEDGER SR9064): a jump key neither reselects nor saves (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End too, timeline_core `seek_word` (file tail)
         if let Some(r) = edit_fit(&mut e.view, st, path, verb, at) { edit_fit_mark(&mut e.fit, r.is_some(), verb, st.scale(), e.view); return r; } if verb == "snap" { return edit_snap(&mut e.snap_off, at); } if verb == "meters-reset" { return meter_reset(at); } if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if let Some(r) = edit_history(st, verb) { return r; } if !edit_undo_word(verb) { // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
-            let top = flag_targetedit_target(&st.timeline, verb, at, verb); // STRIAKMUTE (SR9017): mute / solo first undo the flag they set, else shown_clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the gain words take the top audio clip (file tail)
+            let top = match verb { "mute" | "solo" => flag_target(&st.timeline, at, verb), _ => edit_target(&st.timeline, verb, at) }; // STRIAKMUTE (SR9017): mute / solo first undo the flag they set, else shown_clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the gain words take the top audio clip (file tail)
             match top {
                 Some((t, i)) => {
                     let _ = st.select(t, i);
@@ -2140,7 +2140,7 @@ fn view_band(dst: &mut [u32], w: usize, vh: usize, pts_ms: Option<u64>) -> usize
     let drag = DRAG.try_lock().and_then(|g| g.as_ref().map(|d| d.1));
     let shown = drag.as_ref().and_then(|d| d.shown(&e.st));
     let st = shown.as_ref().unwrap_or(&e.st);
-    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st, &mut lab), l, view::Order::Rgba, drag.as_ref()), l), l, pts_ms.is_some(), e.st.timeline.fps()), l), l, view::Order::Rgba, e.snap_off)); // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail) drop(th); // STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail) // STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail) // STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail) // STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail) // STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail)
+    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st, &mut lab), l, view::Order::Rgba, drag.as_ref()), l, view::Order::Rgba, e.snap_off), l), l, pts_ms.is_some(), e.st.timeline.fps()), l)); drop(th); // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail) // STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail) // STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail) // STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail) // STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail) // STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail)
     let y0 = vh - band; band_note(&live, y0, l); // NLE6FACEDRAG (rmbp-ledger B975): the layout painted is the layout a press hits (file tail)
     dst[y0 * w..vh * w].copy_from_slice(&px);
     if !e.said {
@@ -2417,7 +2417,10 @@ fn drag_word(k: timeline_core::view::DragKind) -> &'static str {
         DragKind::TrimOut => "trim-out",
         DragKind::Move => "move",
         DragKind::Marquee => "marquee",
-        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::Pan => "pan", DragKind::PanPoint => "pan-point", // STRIAPANDRAGPT (SR9112): the pan point's word (never begun here: edit_press refuses it); STRIAPANNEXT (SR994): the pan grip's word (never begun here: edit_press refuses it) DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", // STRIAXFADETHREE (SR9023): the audio crossfade bracket's edges (the Player's press never begins them) DragKind::Source => "source", // STRIASOURCEDRAG (SR9081): never begun here (the Player loads no source); named for the exhaustive match DragKind::GainEnv => "gain-env", // STRIAGAINENVDRAG (SR9082) / STRIAKGAINENV (SR9111): begun by edit_begin (Drag::begin_grab)
+        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::Pan => "pan", DragKind::PanPoint => "pan-point", // STRIAPANDRAGPT (SR9112): the pan point's word (never begun here: edit_press refuses it); STRIAPANNEXT (SR994): the pan grip's word (never begun here: edit_press refuses it)
+        DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", // STRIAXFADETHREE (SR9023): the audio crossfade bracket's edges (the Player's press never begins them)
+        DragKind::Source => "source", // STRIASOURCEDRAG (SR9081): never begun here (the Player loads no source); named for the exhaustive match
+        DragKind::GainEnv => "gain-env", // STRIAGAINENVDRAG (SR9082) / STRIAKGAINENV (SR9111): begun by edit_begin (Drag::begin_grab)
     }
 }
 
@@ -2431,7 +2434,7 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     band_note_clear(); let d = { // STRIAKINSERTALL (SR9090): a band press ends the band's note (it marks BAND_DIRTY: the band repaints)
         let Some(mut g) = EDIT.try_lock() else { return false };
         let Some(e) = g.as_mut().filter(|e| e.path == path) else { return false }; if e.snap_off && timeline_core::view::snap_badge_hit(&l, x as f64, (y - y0) as f64) { let at = e.st.playhead; edit_snap(&mut e.snap_off, at); return true; } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no drag (file tail)
-        let d = match edit_begin(&mut e.st, l, x as f64, (y - y0) as f64crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off)).map(|d| d.rolled(&e.stROLL_TOOL.load(Ordering::Acquire))).filter(|d| !matches!(d.kind, timeline_core::view::DragKind::Pan | timeline_core::view::DragKind::PanPoint)) { Ok(d) => d, Err(picked) => return picked }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail) // STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL) // STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail) // STRIAKGAINENV (SR9111): timeline_core's ONE press order, then begin_with (file tail)
+        let d = match edit_begin(&mut e.st, l, x as f64, (y - y0) as f64, crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off)).map(|d| d.rolled(&e.st, ROLL_TOOL.load(Ordering::Acquire))) { Ok(d) if !matches!(d.kind, timeline_core::view::DragKind::Pan | timeline_core::view::DragKind::PanPoint) => d, Ok(_) => return false, Err(picked) => return picked }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail) // STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL) // STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail) // STRIAKGAINENV (SR9111): timeline_core's ONE press order, then begin_with (file tail)
         d
     };
     *DRAG.lock() = Some((y0, d)); BAND_DIRTY.store(true, Ordering::Release); SCRUB_SOUGHT.store(i64::MIN, Ordering::Release); // STRIAKSCRUB (SR9060): a press starts a fresh scrub (file tail); NLE6DRAGSNAP (rmbp-ledger B977): the selection shows (file tail)
@@ -3005,7 +3008,7 @@ fn edit_undo_word(v: &str) -> bool {
 /// The count jump (its landing or refusal line on the wire, then `Some(Ok(()))` so `edit_key`'s arms save or say
 /// `unchanged`), else timeline_core's ONE verb dispatch.
 fn edit_verb_or_jump(st: &mut timeline_core::editor::EditorState, verb: &str) -> Option<Result<(), timeline_core::EditError>> {
-    match st.jump(verb) {
+    match st.undo_jump_word(verb) {
         Some(line) => {
             serial_println!("[nle] {}", line);
             Some(Ok(()))
@@ -3514,7 +3517,7 @@ static KSCAN: crate::sync::Mutex<Option<KScan>> = crate::sync::Mutex::new(None);
 
 /// STRIAKWAVEFORM (SR9059): THE one place a Player table is built (empty, at `PEAKS_PER_SEC`).
 fn kpeaks_new() -> timeline_core::view::Peaks {
-    timeline_core::view::Peaks { per_sec: timeline_core::view::PEAKS_PER_SEC, buckets: Vec::new() }
+    timeline_core::view::Peaks { per_sec: timeline_core::view::PEAKS_PER_SEC, buckets: Vec::new(), chans: Vec::new(), lod: Vec::new() }
 }
 
 /// STRIAKWAVEFORM (SR9059): THE one place a Player table grows (the next step's buckets appended).
@@ -4715,10 +4718,9 @@ fn meter_reset(at: i64) -> Option<u64> {
 
 /// STRIAKGAINENV (SR9111): the press's begin on the Player's editor state: `Ok(drag)`; `Err(true)`: a transition picked (the
 /// press is taken, no drag); `Err(false)`: nothing under the press.
-fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Result<timeline_core::view::Drag, bool> {
+fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64, shift: bool, nosnap: bool) -> Result<timeline_core::view::Drag, bool> {
     use timeline_core::view::{Drag, Grab};
-    let nosnap = false;
-    match Drag::begin_grab(st, l, x, y, false, nosnap, false) {
+    match Drag::begin_grab(st, l, x, y, shift, nosnap, false) {
         Some(Grab::Drag(d)) => Ok(d),
         Some(Grab::Pick(r)) => {
             BAND_DIRTY.store(true, Ordering::Release);
@@ -4729,7 +4731,7 @@ fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::vie
             }
             Err(true)
         }
-        None => Drag::begin_with(st, l, x, y, false, nosnap, false).ok_or(false),
+        None => Drag::begin_with(st, l, x, y, shift, nosnap, false).ok_or(false),
     }
 }
 
