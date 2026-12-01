@@ -160,7 +160,7 @@ pub fn decode_svg(_bytes: &[u8]) -> Option<image::RgbaImage> {
 /// Rasterizes SVG bytes (see the `svg`-less twin above).
 #[cfg(feature = "svg")]
 pub fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(bytes, &svg_options(bytes)).ok()?; // AETHERSVGINLINEPAINT (SR1287): with the host fonts when the svg has <text>
     let size = tree.size();
     // Cap the raster so a viewBox-huge svg cannot allocate wildly; the
     // renderer scales at paint time anyway.
@@ -794,4 +794,83 @@ pub fn img_stored_fallback(img: &crate::dom::NodeRef) -> Option<(String, f32)> {
         let avail: Vec<Candidate> = set.into_iter().filter(|c| { let u = resolve(&base, &c.url); u.starts_with("data:") || has(&u) }).collect();
         select_candidate_density(&avail, source_size(sizes.as_deref(), vp), dpr)
     })
+}
+
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): an inline <svg>'s raster through decode_svg, cached in the page store; resvg's fonts (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): the store key prefix of an inline svg raster (never a url: `get` / `has` never meet it).
+const SVG_INLINE_KEY: &str = "aether-svg-inline:";
+/// SR1287: inline rasters kept per document; at the bound the inline entries are dropped (page images kept).
+const SVG_INLINE_MAX: usize = 256;
+
+/// AETHERSVGINLINEPAINT (SR1287): `markup` (a serialized inline svg whose root width / height are the box in px) rasterized by
+/// [`decode_svg`] at that size, cached in the page store under `aether-svg-inline:<hash>:<w>x<h>` (cleared per document by
+/// [`set_page`], bounded by [`SVG_INLINE_MAX`]). A markup resvg refuses (or the `svg` feature off) stores a 1x1 transparent
+/// image, so it is not retried per frame.
+pub fn svg_inline_raster(markup: &str, w: u32, h: u32) -> Rc<image::RgbaImage> {
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    markup.hash(&mut hs);
+    let key = format!("{SVG_INLINE_KEY}{:016x}:{w}x{h}", hs.finish());
+    if let Some(img) = STORE.with(|s| s.borrow().images.get(&key).cloned()) {
+        return img;
+    }
+    count_svg_inline_raster();
+    let img = Rc::new(decode_svg(markup.as_bytes()).unwrap_or_else(|| image::RgbaImage::new(1, 1)));
+    STORE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.images.keys().filter(|k| k.starts_with(SVG_INLINE_KEY)).count() >= SVG_INLINE_MAX {
+            s.images.retain(|k, _| !k.starts_with(SVG_INLINE_KEY));
+        }
+        s.images.insert(key, img.clone());
+    });
+    img
+}
+
+#[cfg(test)]
+thread_local! { static SVG_INLINE_RASTERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// SR1287 test hook: the inline svg rasterizations since the last reset.
+#[cfg(test)]
+pub(crate) fn svg_inline_rasters(reset: bool) -> usize {
+    SVG_INLINE_RASTERS.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_svg_inline_raster() { SVG_INLINE_RASTERS.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_svg_inline_raster() {}
+
+/// AETHERSVGINLINEPAINT (SR1287): usvg's options for `bytes`: the defaults, and for an svg holding `<text` the host's fonts
+/// ([`svg_fontdb`]) with the standard font (the `serif` generic's installed family) as the default family.
+#[cfg(feature = "svg")]
+fn svg_options(bytes: &[u8]) -> resvg::usvg::Options<'static> {
+    let mut o = resvg::usvg::Options::default();
+    if bytes.windows(5).any(|w| w == b"<text") {
+        let (db, serif) = svg_fontdb();
+        o.fontdb = db;
+        o.font_family = serif;
+    }
+    o
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): resvg's font database, loaded ONCE per process from the files text_host's database
+/// discovered (`fonts::db::db().faces`, fontconfig's directories: the faces the engine's own text uses), with the
+/// serif / sans-serif / monospace generics set to the families text_host resolves them to.
+#[cfg(feature = "svg")]
+fn svg_fontdb() -> (std::sync::Arc<resvg::usvg::fontdb::Database>, String) {
+    static DB: std::sync::OnceLock<(std::sync::Arc<resvg::usvg::fontdb::Database>, String)> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let host = crate::fonts::db::db();
+        let mut db = resvg::usvg::fontdb::Database::new();
+        let mut seen = std::collections::HashSet::new();
+        for f in host.faces.iter().filter(|f| seen.insert(f.path.clone())) {
+            let _ = db.load_font_file(&f.path);
+        }
+        let fam = |k: &'static str| host.resolve_family(crate::fonts::db::generic_family(k)).unwrap_or_else(|| k.to_string());
+        let serif = fam("serif");
+        db.set_serif_family(serif.clone());
+        db.set_sans_serif_family(fam("sans-serif"));
+        db.set_monospace_family(fam("monospace"));
+        (std::sync::Arc::new(db), serif)
+    })
+    .clone()
 }

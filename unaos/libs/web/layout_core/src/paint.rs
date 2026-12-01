@@ -280,7 +280,7 @@ pub struct PaintStyle<H: Host> {
     pub outline_color: Option<Option<(u8, u8, u8, u8)>>,
     /// AETHERCSSCARETCOLOR (SR1040): `caret-color` (css-ui-4 §4.1, inherited) as RGBA: `Some(Some(c))` a colour (alpha 0 =
     /// `transparent`: no caret), `Some(None)` `auto` / `currentcolor` (the control's ink), None unspecified (inherit).
-    pub caret_color: Option<Option<(u8, u8, u8, u8)>>,
+    pub caret_color: Option<Option<(u8, u8, u8, u8)>>, pub accent_color: Option<Option<(u8, u8, u8)>>, pub isolate: Option<bool>, // SR1268: accent-color (inherited; Some(None) auto), isolation (Some(true) isolate: a stacking context)
     /// `outline-offset` in px (§4.5; a negative offset draws the outline inside the border box).
     pub outline_offset: Option<f32>,
     /// AETHERCSSCURRENTCOLORREST (SR849): bits 0-3 = border side [top, right, bottom, left] colour is `currentColor`, [`CC_BG`] = background-color is; the RGB in `border` / `background` is then a carrier the paint reads replace.
@@ -399,7 +399,7 @@ impl<H: Host> Default for PaintStyle<H> {
             container_scroll: None,
             outline_style: None,
             outline_width: None,
-            outline_color: None, caret_color: None,
+            outline_color: None, caret_color: None, accent_color: None, isolate: None,
             outline_offset: None,
             currentcolor: 0,
             color_scheme: None, sys_color: None, sys_background: None, sys_border: None,
