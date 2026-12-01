@@ -16,8 +16,9 @@ no new editor behaviour to the kernel.
   userspace aarch64 (11) / builder legs OK, midden_core and the net / rast host suites OK. rc=1, from host gates
   only (below). No commit after 3c069c133 touches unaos/; `./arroyo gates` re-run at 8b56fd7a0: 25 run, 23 green.
 - Host tests: the round eleven suite set 3994 passed, 0 failed (each target WHOLE). The packages the seat line
-  brings: 2382 passed, 8 failed, all 8 font / fontconfig comparisons on this bench, in code byte-identical to the
-  seat line's (below). GATE-HOSTTESTS' 21 root crates: 1134 passed, 0 failed after one network test re-run alone.
+  brings: 2382 passed, 8 failed, in code byte-identical to the seat line's (below): 2 are literal font comparisons
+  and 6 are aether layout or paint asserts whose results depend on the fonts present (corrected by keeperfix SR10234,
+  which also ran them on the seat line: the same 8 names are red there). GATE-HOSTTESTS' 21 root crates: 1134 passed, 0 failed after one network test re-run alone.
 
 ## Commits (first parent, in order)
 
@@ -97,7 +98,7 @@ or superseded by the VPLAY repair (12f67a437, 6622c3d66).
 | demux_core build.rs facts.rs mp4.rs mkv.rs (auto) | yes | d (chapter code) | keeper's whole file (seat: STRIACHAPTERS* twins) |
 | demux_core wav.rs | yes, 2 regions | d | keeper's (seat: STRIAWAVVALIDBITSNEXT twin; keeper also has STRIAWAVPARTIAL) |
 | timeline_core src/{editor,edl,lib,schedule,seq,view,vmix}.rs, tests/{edl,mix,ops,schedule,seq,transition}.rs | yes | d | keeper's whole files |
-| nle_export.rs, nle_face.rs, tests/nle.rs, tests/nle_export.rs, tools/nle main.rs + cli.rs, stria-view main.rs | yes | d | keeper's file + trunk's delta carried by `git merge-file` (ours keeper, base 0df34e068, theirs trial 2ae8f683f = 0df34e068 + trunk + the trial's meeting repairs). 9 regions: |
+| nle_export.rs, nle_face.rs, tests/nle.rs, tests/nle_export.rs, tools/nle main.rs + cli.rs, stria-view main.rs | yes | d | keeper's file + trunk's delta carried by `git merge-file` (ours keeper, base 0df34e068, theirs trial 2ae8f683f = 0df34e068 + trunk + the trial's meeting repairs). 10 regions (1 + 1 + 1 + 6 + 1, listed below; the first cut said 9): |
 |  nle_export.rs tail | | | union (keeper's tail blocks, then trunk's) |
 |  nle_face.rs tail | | | keeper's blocks, then trunk's SR1076/1091/1093/1095/1097 blocks (trunk's copy of the base comment dropped: keeper's newer text of that comment kept) |
 |  tests/nle.rs tail | | | union |
@@ -110,7 +111,7 @@ or superseded by the VPLAY repair (12f67a437, 6622c3d66).
 | docs/dev/PREFS-SCHEMA.md | yes, 1 region | c (twin) | keeper's whole file (seat's says `Rows: 86` against 84 schema keys; keeper's `Rows: 84` matches) |
 | docs/dev/LEDGER.md | yes, 1 region | e | union by row: ours 867 + theirs' 30 rows not in ours (159 identical, 0 same-id-different-text); rows ours 1830 / theirs 1410 / merged 2118, none missing, none newly doubled |
 | docs/dev/QUEUE.md | yes, auto | e | every line of both parents present, no line more frequent than on a parent |
-| docs/dev/blueprint/handlers.md | yes, 1 region (L104) | e | lines 24, 90, 106, 112 seat's (seat-only change). L104: trunk's change is blueprint-dedup.py on the base line (byte-equal, measured); seat's other L104 text is Stria twins; seat-only key NLE-REVERSE-KERNEL = keeper's `NLE-REVERSEKERNEL` with its lost hyphen restored; then blueprint-dedup.py run on the composed line (8 drops, 2 groups refused and left, as the tool does). 120 lines, L104 parens +9, one `;;` (keeper's numbers) |
+| docs/dev/blueprint/handlers.md | yes, 1 region (L104) | e | lines 24, 90, 106, 112 seat's (seat-only change). L104: trunk's change is blueprint-dedup.py on the base line (byte-equal, measured); seat's other L104 text is Stria twins; seat-only key NLE-REVERSE-KERNEL = keeper's `NLE-REVERSEKERNEL` with its lost hyphen restored; then blueprint-dedup.py run on the composed line (8 drops, 2 groups refused and left, as the tool does). 119 lines (the first cut said 120), L104 parens +9, one `;;` (keeper's numbers) |
 | Cargo.lock | yes, auto | — | no line more frequent than on a parent |
 
 Doubled-definition scan (tools/dupcheck.py) over every merged .rs file: no fn, const/static or `("word", ...)` table row
@@ -146,9 +147,12 @@ text_host `db::tests::resolution_and_fallback_vs_fontconfig` (fc-match family or
 `aethersee_text_is_measured_with_the_face_it_is_painted_with`, `color_scheme_light_twins`,
 `color_scheme_meta_author_root_wins`, `color_scheme_normal_resets_under_dark`, `cssom_minmax_used_shrink_parent_kept`
 (76 px against the pinned 66), `submit_caption_paints`, `text_widths_vs_chromium_frozen` (widths against Chromium's
-fonts). handlers/aether, unaos/libs/web and libs/ are byte-identical to seat-l1-stria's on this branch
+fonts). Of the 8, 2 are literal font comparisons (text_host `resolution_and_fallback_vs_fontconfig`, aether
+`text_widths_vs_chromium_frozen`); the other 6 are aether layout or paint asserts whose results depend on the fonts
+present (the first cut called all 8 font or fontconfig comparisons). handlers/aether, unaos/libs/web and libs/ are byte-identical to seat-l1-stria's on this branch
 (`git diff seat-l1-stria HEAD` over them is empty), so these are not the union's; the wave36 L7 sweep on trunk
-records the same class (no Arial / Times / Liberation fonts here, text_host fontconfig). Not re-run on the seat line.
+records the same class (no Arial / Times / Liberation fonts here, text_host fontconfig). Not re-run on the seat line
+by this fold; keeperfix (SR10234, section below) ran them there: the same 8 names.
 
 ## Kernel: `cd unaos && CARGO_BUILD_JOBS=6 ./arroyo check`
 
@@ -165,7 +169,8 @@ At 3c069c133 in exec/keeper-check, 2026-12-01T16:14:20Z to 17:35:46Z, rc=1, ran 
     that target. Re-run alone, all 21 crates `--no-fail-fast`: 1133 passed, 1 failed:
     `flac_in_mp4_and_matroska_is_exact` (sfx.flac download, curl exit 22: a network fetch failure); that test
     re-run alone: ok. The ETXTBSY test passed in the re-run. Seat's last check had the same gate red from HTTP 429.
-  - GATE-FAMILY: `+current`, `+release` (the seat line's last check names the same rows).
+  - GATE-FAMILY: `+current`, `+release`, `+sample` (the first cut omitted `+sample`; the seat line's last check names
+    the same rows).
   - GATE-ROOTS: crates/user-linux-rust named by no leg (same as the seat line).
   - gates 22 of 25 at 3c069c133: status, deps (inherited: red on the seat line and on trunk) and blueprint (the
     union's: SR717's clause twice on L104; fixed in 8b56fd7a0; `./arroyo gates` at 8b56fd7a0: 23 of 25, blueprint

@@ -49,7 +49,8 @@ past the stall rule (SR825). Before the first frame the object is exactly `{"don
 ## 4. The `--do` script (`SCRIPT_WORDS`)
 Comma-separated tokens: the transport verbs (`stria::nle_face::VERBS`), and these, regenerated from stria-view's
 `SCRIPT_WORDS` (a word, or a prefix ending `:` / `=` that takes arguments; the table's third column is the set of argument
-counts each takes, `REST` a free rest whose `:` are kept, `NEST` a whole token). The keeper fold (SR10233) wrote every word the
+counts each takes, `REST` a free rest whose `:` are kept, `NEST` a whole token, `KEY` exactly one key name, the bare `:`
+included, so `key::` is taken and `key:a:b` refused, keeperfix SR10234). The keeper fold (SR10233) wrote every word the
 parser takes into the table, so `script_word`'s gate in `token` refuses nothing the parser reads:
 
 - `at:<tick>:<track>`: a click on that track at that tick
