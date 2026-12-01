@@ -10285,3 +10285,42 @@ mod striabinmonitorunusedlaywit_tests {
         println!("striabinmonitorunusedlaywit witness: seq:SHOT,delete,bin:0 -> SHOT 0..3 at 0 on V1, undo 1, playhead 3");
     }
 }
+
+// ---- STRIABINLOSTRANGEWIT (LEDGER SR10108): the bin drag tokens on a lost sequence row (named tail block) ----
+#[cfg(test)]
+mod striabinlostrangewit_tests {
+    use super::*;
+
+    /// A document whose sequence reel SHOT (3 ticks on V1) failed to open: `binpress:20:9,binmove:316:9,binrelease:316:9`
+    /// drags along row 0 (range 0..3 by hand: strip 20..316, `(296*3*2+296)/592` = 3) and the release is refused with the
+    /// click's one text `SHOT: lost: <why>` (SR10019's `bin_lost_row`): no edit, no undo step, not dirty; `bin:0` gives
+    /// the same text.
+    #[test]
+    fn striabinlostrangewit_drag_tokens_on_lost_row_refused() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinlostrangewit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SHOT", 3);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(s, 0, 3, 0)];
+        tl.sources[0].seq_path = Some(gone.clone());
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        let _ = face.last_error.take();
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binpress:20:9,binmove:316:9,binrelease:316:9", Some((1, 0)), &mut presses);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("SHOT: lost: "), "{errors:?}");
+        assert!(errors[0].contains("gone"), "names the pattern: {errors:?}");
+        assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&opened, 0, false), "no edit, no undo step, not dirty");
+        let click = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses);
+        assert_eq!(click, errors, "the drag and the click refuse with one text");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinlostrangewit witness: --split --bin --do binpress:20:9,binmove:316:9,binrelease:316:9 on a lost SEQPATH reel -> {}, no edit", errors[0]);
+    }
+}
