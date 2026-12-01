@@ -18366,6 +18366,127 @@ hello!</pre>
         e.js_engine.as_mut().unwrap().eval_string("var m = new Image(); m.onload = function () { L('ml'); }; m.onerror = function () { L('m'); }; m.src = '/missing.gif'; ''").unwrap();
         assert_eq!(live_loop_frames(&mut e, "lz,n,m", 500), "lz,n,m", "a 404 fires error");
     }
+
+    // ---- AETHERCSSANIMATIONRESTART (LEDGER SR1221): a finished CSS animation is not started again while its name stays declared (named tail block) ----
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): a live-loop page with `@keyframes k` and `j` and `css`, logging every animation event
+    /// as `<type minus "animation">:<name>` (each log write mutates the DOM, so every event restyles).
+    fn css_animation_restart_engine(css: &str, body: &str) -> crate::AetherEngine {
+        let head = format!(
+            "<style>@keyframes k {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }} @keyframes j {{ from {{ opacity: 1 }} to {{ opacity: 0.5 }} }} {css}</style><script>['animationstart', 'animationiteration', 'animationend', 'animationcancel'].forEach(function (t) {{ addEventListener(t, function (x) {{ L(t.slice(9) + ':' + x.animationName); }}); }});</script>"
+        );
+        live_loop_engine(&head, body, "var t = document.getElementById('t')")
+    }
+
+    /// How many times `item` is in the comma log.
+    fn css_animation_restart_count(log: &str, item: &str) -> usize {
+        log.split(',').filter(|x| *x == item).count()
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): armed: a 30 ms animation without `forwards` ran `start,end` again every few frames
+    /// after it ended (the timeline dropped the ended animation; the next restyle's `set_animations` found the name with no
+    /// entry and started a new one). Over 60 frames it runs exactly once.
+    #[test]
+    fn css_animation_restart_non_filling_runs_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended.
+    #[test]
+    fn css_animation_restart_iteration_count_two() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear 2 }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `forwards` runs once and stays listed as a finished animation (its end value held).
+    #[test]
+    fn css_animation_restart_forwards_held() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear forwards }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("var a = t.getAnimations(); L('n' + a.length + ':' + (a[0] && a[0].playState)); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "start:k,end:k,n1:finished");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): the class removed (a restyle in between) and added back changes the name list: one restart.
+    #[test]
+    fn css_animation_restart_class_readded_restarts_once() {
+        let mut e = css_animation_restart_engine(".a { height: 10px; animation: k 30ms linear }", "<div id=\"t\" class=\"a\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.className = ''; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.className = 'a'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `display: none` then shown again leaves and re-enters the render tree: one restart.
+    #[test]
+    fn css_animation_restart_display_none_restarts_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = 'none'; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `display: none` on a RUNNING animation cancels it once; shown again it starts once.
+    #[test]
+    fn css_animation_restart_display_none_cancels_running() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 10s linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "start:k", 60), "start:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = 'none'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "start:k,cancel:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 20), "start:k,cancel:k,start:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animationName = 'none'` then back changes the name list: one restart.
+    #[test]
+    fn css_animation_restart_name_none_restarts_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.animationName = 'none'; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.style.animationName = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): two non-filling animations on one element each run once (counts, not frame order).
+    #[test]
+    fn css_animation_restart_two_animations_each_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear, j 40ms linear }", "<div id=\"t\"></div>");
+        let log = live_loop_frames(&mut e, "-", 60);
+        for item in ["start:k", "end:k", "start:j", "end:j"] {
+            assert_eq!(css_animation_restart_count(&log, item), 1, "{item} once in {log}");
+        }
+        assert_eq!(log.split(',').count(), 4, "{log}");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): after the non-filling animation ends, `getAnimations()` lists nothing.
+    #[test]
+    fn css_animation_restart_get_animations_empty_after_end() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("L('n' + t.getAnimations().length + ':' + document.getAnimations().length); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "start:k,end:k,n0:0");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): bounded: 200 elements each run a one-shot animation once (one timeline entry per
+    /// element and name, never more), and removing them leaves the timeline empty.
+    #[test]
+    fn css_animation_restart_bounded_and_dropped_with_elements() {
+        let mut e = css_animation_restart_engine(".a { height: 1px; animation: k 30ms linear }", "<div id=\"t\"></div><div id=\"w\"></div>");
+        e.js_engine.as_mut().unwrap().eval_string("var w = document.getElementById('w'); for (var i = 0; i < 200; i++) { var d = document.createElement('div'); d.className = 'a'; w.appendChild(d); } ''").unwrap();
+        let log = live_loop_frames(&mut e, "-", 60);
+        assert_eq!(css_animation_restart_count(&log, "start:k"), 200, "each element starts once");
+        assert_eq!(css_animation_restart_count(&log, "end:k"), 200, "each element ends once");
+        assert_eq!(log.split(',').count(), 400);
+        assert!(crate::css::anim::with_timeline(|t| t.keys().len()) <= 200, "one entry per element at most");
+        e.js_engine.as_mut().unwrap().eval_string("w.remove(); ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "the removed elements' entries are gone");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

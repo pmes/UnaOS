@@ -1754,9 +1754,9 @@ impl<K: Clone + PartialEq> Timeline<K> {
                 }
             }
         }
-        // finished CSS animations that do not fill forwards are dropped (a script animation stays until it is
-        // cancelled or its element leaves: its object can play it again)
-        self.animations.retain(|a| a.script || !(a.ended && !(a.spec.fill == 1 || a.spec.fill == 3)));
+        // AETHERCSSANIMATIONRESTART (SR1221): finished CSS animations that do not fill forwards go idle, kept as the name's
+        // record so the next restyle does not start them again (css-animations-1 §3; dropped when the name or the element leaves)
+        self.animations.iter_mut().filter(|a| !a.script && a.ended && !(a.spec.fill == 1 || a.spec.fill == 3)).for_each(|a| a.idle = true);
         let mut done = Vec::new();
         for (i, t) in self.transitions.iter_mut().enumerate() {
             // AETHERSTYLE3C (SR122): a paused transition samples at its held time
