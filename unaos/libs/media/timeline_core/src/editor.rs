@@ -8005,7 +8005,7 @@ impl EditorState {
         }
         let tl = self.transition_all_fold(kind, dur).map_err(|(_, _, e)| e)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
             self.transition = None;
         }
         Ok(())
@@ -8026,7 +8026,7 @@ impl EditorState {
             }
         }
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
             self.transition = None;
         }
         Ok(())
@@ -8142,7 +8142,7 @@ impl EditorState {
     /// Cut every track at the export marks (`split-marks`) and select the clips between them.
     pub fn split_marks(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.split_marks()?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         let (lo, hi) = (self.timeline.marks.0.unwrap_or(0), self.timeline.marks.1.unwrap_or(i64::MAX));
         let mut picks: Vec<(usize, usize)> = Vec::new();
         for (k, tr) in self.timeline.tracks.iter().enumerate() {
@@ -8420,7 +8420,7 @@ impl EditorState {
         self.selection.ok_or(EditError::NoClip)?;
         let tl = self.name_set(name)?; // STRIACLIPNAMESET (SR9251): every clip of the set (file tail)
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         }
         Ok(())
     }
@@ -8610,7 +8610,7 @@ impl EditorState {
         let name = name.trim();
         let tl = self.snapshots.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).ok_or(EditError::Snapshot)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         }
         Ok(())
     }
@@ -8842,7 +8842,7 @@ impl EditorState {
         let (t, i) = self.selection.ok_or(EditError::NoClip)?;
         let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?;
         let tl = self.timeline.reverse_run(t, lo, hi + 1)?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         self.selection = Some((t, if (lo..=hi).contains(&i) { lo + hi - i } else { i }));
         Ok(())
     }
@@ -8900,7 +8900,7 @@ impl EditorState {
     fn marks_edit(&mut self, close: bool) -> Result<(), EditError> {
         let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
         let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b)? };
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         self.deselect();
         Ok(())
     }

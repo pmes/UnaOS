@@ -9273,3 +9273,89 @@ fn striacommitresult_fillgaps_locked_refuses() {
     assert_eq!(st.verb("fill-gaps"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
     assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
 }
+
+// STRIACOMMITRESULT round ten (LEDGER SR9837): the words where another statement follows the commit. A refused word returns
+// SR9200's refusal AND leaves the session state the statement after the commit would have changed (selection, set,
+// transition pick) as it was; the unlocked copy edits.
+
+/// `transition-all 4` with B and the second A selected and the transition at 10 picked adds a transition at 20 and drops
+/// the pick (unlocked: two transitions, one step, no pick); with V1 locked: the refusal, nothing moved, the pick kept.
+#[test]
+fn striacommitresult_transitionall_locked_keeps_the_pick() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 50, 20)];
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let pick = |st: &mut EditorState| {
+        st.select_transition(0, 0).unwrap();
+        st.select(0, 1).unwrap();
+        st.select_add(0, 2).unwrap();
+    };
+    let mut open = EditorState::new(tl.clone());
+    pick(&mut open);
+    assert_eq!(open.verb("transition-all 4"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].transitions.len(), open.undo_depth(), open.transition), (2, 1, None));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    pick(&mut st);
+    assert_eq!(st.verb("transition-all 4"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.transition, st.selection, st.set.clone()), (Some((0, 0)), Some((0, 2)), vec![(0, 1), (0, 2)]), "refused: the pick and the set kept");
+}
+
+/// `split-marks` with marks 5..20 cuts A at 5 and B at 20 and selects the clips between (unlocked: four clips, one step,
+/// the set the two middle pieces); with V1 locked: the refusal, nothing moved, A still the selection.
+#[test]
+fn striacommitresult_splitmarks_locked_keeps_the_selection() {
+    use timeline_core::editor::EditorState;
+    let tl = striacommitresult_gap().set_marks((Some(5), Some(20))).unwrap();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    assert_eq!(open.verb("split-marks"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips.len(), open.undo_depth(), open.set.clone()), (4, 1, vec![(0, 1), (0, 2)]));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("split-marks"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the selection kept");
+}
+
+/// `reverse-order` with A and B selected (B the primary) puts B first and the primary follows B to index 0 (unlocked: one
+/// step); with V1 locked: the refusal, nothing moved, the primary still at index 1.
+#[test]
+fn striacommitresult_reverseorder_locked_keeps_the_primary() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, b) = base();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    open.select_add(0, 1).unwrap();
+    assert_eq!(open.verb("reverse-order"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips[0].src, open.undo_depth(), open.selection), (b, 1, Some((0, 0))));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]), "refused: the primary kept");
+}
+
+/// `lift-marks` with marks 5..15 lifts the range and drops the selection (unlocked: one step, nothing selected); with V1
+/// locked: the refusal, nothing moved, A still selected.
+#[test]
+fn striacommitresult_liftmarks_locked_keeps_the_selection() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let tl = tl.set_marks((Some(5), Some(15))).unwrap();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    assert_eq!(open.verb("lift-marks"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.undo_depth(), open.selection), (1, None));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("lift-marks"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the selection kept");
+}
