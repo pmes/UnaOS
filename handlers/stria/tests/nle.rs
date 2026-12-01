@@ -28241,7 +28241,8 @@ fn striagapshortest_verb() {
 // ---- STRIAFILLGAPPARTIAL (LEDGER SR9498): the face's `fill-gap partial` / `fill-gap <other>` (named tail block) ----
 
 /// The face refuses `fill-gap bogus` by name with nothing changed; `fill-gap partial` on synth B (room enough) is the
-/// bare word's edit through THE verb dispatch, no error and no note (the single-clip words leave none).
+/// bare word's edit through THE verb dispatch, no error; SR10224: the word changed B's length, so it leaves SR9818's length
+/// note (SR9498's "no note" described the face before SR9818).
 #[test]
 fn striafillgappartial_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
@@ -28254,7 +28255,8 @@ fn striafillgappartial_face_word() {
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.clone(), 0));
     assert!(face.verb("fill-gap partial"));
     assert_eq!(face.last_error.take(), None);
-    assert_eq!(face.note, note0);
+    assert_eq!(note0, None);
+    assert_eq!(face.note.as_deref(), Some("duration: 15 (00:00:00:15)"), "the length note (SR9818)");
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0.trim_out(0, 1, 15).unwrap(), 1));
     println!("striafillgappartial: face fill-gap partial -> B end 25; bogus refused by name");
 }
