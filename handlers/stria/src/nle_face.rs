@@ -20,7 +20,7 @@
 //!   GTK; the surface's `BrowserClick` / `BrowserResize` and the buttons' verbs come in, `SurfaceBlit`s go out.
 //! * [`Drag`] + [`KEYS`] (NLE2B, LEDGER SR208): the gestures. A `BrowserButton` press on a drawn trim handle or a clip
 //!   body begins a drag, `BrowserMouseMove` updates it (a preview timeline is painted, nothing committed), the release
-//!   commits ONE `trim` / `move_selected`, Esc cancels; the wheel zooms about the pointer's tick; J/K/L shuttle on the
+//!   commits ONE `trim` / `move_selected`, Esc cancels; the wheel zooms about the pointer's tick (over the header column it scrolls the track rows); J/K/L shuttle on the
 //!   serve clock, I/O trim at the playhead, and the other keys map onto the transport verbs.
 //! * NLE2c (LEDGER SR217): the selection is a SET (`EditorState::set`, `selection` its primary): a shift-press adds, a
 //!   marquee from an empty track spot selects what it crosses ([`Layout::crossing`]), `BrowserSelectAll` takes all; delete
@@ -624,7 +624,7 @@ impl Face {
         }
         if changed { self.drag_live(); } changed // STRIADRAGLIVE (SR9491): a drag that changed on this move words what its release would do (file tail)
     }
-    /// The wheel: one zoom step per [`WHEEL_STEP`] (up zooms in), about the pointer.
+    /// The wheel: one zoom step per [`WHEEL_STEP`] (up zooms in), about the pointer; over the header column's rows it steps the first shown row.
     fn scroll(&mut self, dy: f64) -> bool {
         self.wheel += dy;
         let steps = (self.wheel / WHEEL_STEP).trunc();
@@ -632,6 +632,7 @@ impl Face {
             return false;
         }
         self.wheel -= steps * WHEEL_STEP;
+        if let Some(r) = self.rows_wheel(steps as i64) { return r; } // STRIATRACKHEIGHTWHEEL (SR9920): over the header column's rows the wheel steps the first shown row (file tail)
         let x = self.pointer.map(|p| p.0).unwrap_or(0.0);
         self.zoom_at(-(steps as i32), x)
     }
@@ -20110,5 +20111,89 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATRACKHEIGHTWHEEL (LEDGER SR9920): the wheel over the header column scrolls the track rows (named tail block) ----
+// The wheel message carries no modifier bits, so the form is by place: while the header column shows, the wheel over a
+// track header (timeline_core view's `Layout::header_at`, the one header hit) steps `Face.row0` one row per `WHEEL_STEP`
+// notch (down = later rows) through the parent's `view::row0_step` and its own `rows-up` / `rows-down` words. At either end
+// it is taken and swallowed silently (SR939's bin wheel precedent): no zoom, no message. Everywhere else the wheel zooms as
+// before. View state only: no `EditorState::verb`, no commit, not dirty.
+
+impl Face {
+    /// STRIATRACKHEIGHTWHEEL: `notches` wheel notches (positive = down) over the header column's rows step the first shown
+    /// row (true: it moved); `None` when the pointer is not over a track header, so the wheel zooms.
+    fn rows_wheel(&mut self, notches: i64) -> Option<bool> {
+        let (x, y) = self.pointer?;
+        self.layout().header_at(x, y)?;
+        let word = if notches > 0 { "rows-down" } else { "rows-up" };
+        let r0 = self.row0();
+        for _ in 0..notches.unsigned_abs() {
+            match view::row0_step(&self.layout(), word) {
+                Some(Ok(r)) => self.row0 = r,
+                _ => break,
+            }
+        }
+        Some(self.row0() != r0)
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightwheel_tests {
+    use super::*;
+
+    /// A 320x100 face at 64 px rows with the header column: one row shows, so the band scrolls.
+    fn scrolling_face() -> Face {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(f.verb("rows+"));
+        assert!(f.verb("headers"));
+        assert_eq!(f.layout().row0_max(), 1);
+        f
+    }
+
+    fn wheel(dy: f64) -> SMessage {
+        SMessage::BrowserScroll(0.0, dy, 0)
+    }
+
+    /// Over a header a notch down shows row 1 and a second is swallowed at the end (no zoom, no message); half a notch is
+    /// no step; a notch up shows row 0 again; the zoom never moves; no undo step, not dirty.
+    #[test]
+    fn striatrackheightwheel_header_wheel_steps_rows() {
+        let mut f = scrolling_face();
+        let z = f.state.scale();
+        let y = f.layout().tracks_y as f64 + 2.0;
+        f.on(&SMessage::BrowserMouseMove(4.0, y, 0));
+        assert!(f.on(&wheel(WHEEL_STEP)));
+        assert_eq!((f.row0(), f.state.scale()), (1, z));
+        assert!(!f.on(&wheel(WHEEL_STEP)), "the last row is in view: swallowed");
+        assert_eq!((f.row0(), f.state.scale(), f.last_error.clone()), (1, z, None));
+        assert!(!f.on(&wheel(-WHEEL_STEP / 2.0)), "half a notch is no step");
+        assert!(f.on(&wheel(-WHEEL_STEP / 2.0)));
+        assert_eq!((f.row0(), f.state.scale()), (0, z));
+        assert!(!f.on(&wheel(-WHEEL_STEP)), "the first row is at the top: swallowed");
+        assert_eq!((f.row0(), f.state.scale(), f.last_error.clone()), (0, z, None));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        println!("striatrackheightwheel: header wheel down -> row0 1, both ends swallowed, zoom {z:?} kept");
+    }
+
+    /// Right of the column, over the ruler's corner, and with the column off, the wheel zooms and the first row stays.
+    #[test]
+    fn striatrackheightwheel_elsewhere_still_zooms() {
+        let mut f = scrolling_face();
+        let l = f.layout();
+        for (x, y) in [(l.left as f64 + 40.0, l.tracks_y as f64 + 2.0), (4.0, l.ruler_y as f64 + 2.0)] {
+            let z = f.state.scale();
+            f.on(&SMessage::BrowserMouseMove(x, y, 0));
+            assert!(f.on(&wheel(-WHEEL_STEP)), "zoom in at ({x}, {y})");
+            assert_ne!(f.state.scale(), z);
+            assert_eq!(f.row0(), 0);
+        }
+        assert!(f.verb("headers"));
+        let z = f.state.scale();
+        f.on(&SMessage::BrowserMouseMove(4.0, l.tracks_y as f64 + 2.0, 0));
+        assert!(f.on(&wheel(WHEEL_STEP)), "no column: the wheel zooms out");
+        assert_ne!(f.state.scale(), z);
+        assert_eq!(f.row0(), 0);
     }
 }
