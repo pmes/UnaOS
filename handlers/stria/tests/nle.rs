@@ -28862,3 +28862,138 @@ fn striaopacityunkeynoterate_reversed() {
     assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (1, None, Some("opacity key cleared at 17")));
     println!("striaopacityunkeynoterate: reversed B, Shift-click on src 2 notes 17 (key_at)");
 }
+
+// ---- STRIAPANAUTOPTSHAREHOST (LEDGER SR10035): the host press on a pan point lying on the envelope line (named tail block) ----
+
+/// On A2's clip (1, 1) (B[0,10)@10) with a 0 dB envelope (source 3 and 7) and a centred pan point at source 5 (tick 15), a
+/// plain press through `Face::press` on the point's mark (within `ENV_GRAB` of the envelope line) begins `PanPoint`, not
+/// `GainEnv`: the release moves the pan in ONE undo step and adds no gain point; with no pan point the same press is the
+/// envelope's. Written, not run.
+#[test]
+fn striapanautoptsharehost_face_press_on_pan_point_on_the_envelope_line() {
+    use timeline_core::GainEnv;
+    use timeline_core::view::{ENV_GRAB, pan_curve_y};
+    let (tl, src) = synth_fixture();
+    let env = GainEnv::EMPTY.with(3, 0).unwrap().with(7, 0).unwrap();
+    let bare = tl.set_gain_env(1, 1, env).unwrap();
+    let keyed = bare.set_pan_key(1, 1, 5, 0).unwrap();
+    let mut face = Face::new(EditorState::new(keyed), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    let l = face.layout();
+    let (x, y) = (l.x_of(15) as f64, pan_curve_y(&l, 1, 0) as f64);
+    let (top, bottom) = gain_env_rows(&l, 1);
+    assert!((gain_y(0, top, bottom) as f64 - y).abs() <= ENV_GRAB, "the 0 dB line lies on the centred pan mark");
+    let d0 = face.state.undo_depth();
+    face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::PanPoint), "the pan point beats the envelope line");
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 7.0, 0));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y: y - 7.0, mods: 0, surface: 0 });
+    let c = face.state.timeline.tracks[1].clips[1];
+    assert_eq!((c.gain_env, face.state.undo_depth()), (env, d0 + 1), "no gain point added; one undo step");
+    let pts = c.pan_keys.points().to_vec();
+    assert_eq!((pts.len(), pts[0].0), (1, 5));
+    assert_ne!(pts[0].1, 0, "the pan moved");
+    let (_, src2) = synth_fixture();
+    let mut plain = Face::new(EditorState::new(bare), src2, (320, 160), PixelOrder::Rgba, false);
+    plain.state.select(1, 1).unwrap();
+    plain.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    assert_eq!(plain.dragging().map(|d| d.kind), Some(DragKind::GainEnv), "no pan point: the envelope takes the press");
+    println!("striapanautoptsharehost face: pan point on the line -> PanPoint; no point -> GainEnv");
+}
+
+// ---- STRIACLIPGAINDRAG (LEDGER SR9982): drag the selected audio clip's gain line (named tail block) ----
+use stria::nle_face::db_words as striaclipgaindrag_db_words;
+use timeline_core::view::gain_cdb_at as striaclipgaindrag_gain_cdb_at;
+
+/// A face on the synth fixture with A1's A[13,23)@0 selected at -6 dB (one undo step, the word's line taken).
+fn striaclipgaindrag_face() -> (Face, Timeline) {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gain -6"));
+    face.last_error = None;
+    face.note = None;
+    let tl6 = face.state.timeline.clone();
+    (face, tl6)
+}
+
+/// M3: a press on the -6 dB clip's painted gain line dragged 5 px up is ONE commit of the moved row's dB, the envelope
+/// still empty, the note `gain <dB>` and no error; nothing commits during the drag; undo restores -6 dB.
+#[test]
+fn striaclipgaindrag_face_drag_sets_gain_one_undo() {
+    let (mut face, tl6) = striaclipgaindrag_face();
+    assert_eq!((face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (-600, 1));
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    let (top, bottom) = gain_env_rows(&face.layout(), 1);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    assert_eq!(face.state.undo_depth(), 1, "nothing committed during the drag");
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.gain_cdb, c.gain_env.is_empty(), face.state.undo_depth()), (v, true, 2));
+    let want = format!("gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some(want.as_str())));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl6, "undo restores -6 dB");
+    println!("striaclipgaindrag face: -6 dB line up 5 px -> {want}, one undo");
+}
+
+/// M3: a click on the gain line (no travel) commits nothing and says no gain note.
+#[test]
+fn striaclipgaindrag_face_click_commits_nothing() {
+    let (mut face, tl6) = striaclipgaindrag_face();
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl6, 1));
+    assert!(face.note.as_deref().is_none_or(|n| !n.starts_with("gain")), "no gain note for a click");
+    println!("striaclipgaindrag face: a click on the line commits nothing");
+}
+
+// ---- STRIACLIPGAINDRAGWORD (LEDGER SR9994): a gain line drag's undo entry names its gain (named tail block) ----
+
+/// M3: the face's drag of the -6 dB clip's gain line 5 px up names its undo entry (the second) `drag gain <dB> dB`, the
+/// note's dB.
+#[test]
+fn striaclipgaindragword_face_history_names_gain() {
+    let (mut face, _) = striaclipgaindrag_face();
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    let (top, bottom) = gain_env_rows(&face.layout(), 1);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let want = format!("drag gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!(face.state.history(1), vec![(2, Some(want.as_str()))], "above the word's own entry");
+    println!("striaclipgaindragword face: history -> {want}");
+}
+
+// ---- STRIACLIPGAINDRAGENV (LEDGER SR10002): the flat gain line of an enveloped clip drags its gain (named tail block) ----
+
+/// M3: the -6 dB clip given one point (source tick 14, +18 dB: its curve held far above the flat line): a press on the
+/// flat line at tick 5 dragged 5 px up is ONE commit of the moved row's dB, the envelope byte-identical, the undo entry
+/// `drag gain <dB>` above the envelope's and the word's; undo restores the enveloped -6 dB clip.
+#[test]
+fn striaclipgaindragenv_face_flat_line_drags_gain() {
+    let (mut face, _) = striaclipgaindrag_face();
+    let env = timeline_core::GainEnv::EMPTY.with(14, 1800).unwrap();
+    face.state.set_selected_gain_env(env).unwrap();
+    let tl_env = face.state.timeline.clone();
+    let l = face.layout();
+    let (top, bottom) = gain_env_rows(&l, 1);
+    let (x, y) = (l.x_of(5) as f64 + 0.5, gain_y(-600, top, bottom) as f64 + 0.5);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.gain_cdb, c.gain_env, face.state.undo_depth()), (v, env, 3));
+    let want = format!("drag gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!(face.state.history(1), vec![(3, Some(want.as_str()))]);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl_env, "undo restores the enveloped -6 dB clip");
+    println!("striaclipgaindragenv face: enveloped -6 dB flat line up 5 px -> {want}, points kept");
+}

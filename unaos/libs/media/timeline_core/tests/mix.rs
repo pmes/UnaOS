@@ -1278,3 +1278,40 @@ fn striaratelandingzero_pan_press_no_travel() {
     assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (7, 40), (8, 70)]);
     assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
 }
+
+// ---- STRIAPANAUTOPTSHARE (LEDGER SR9973): a pan point beats the envelope line in the one press order (named tail block) ----
+
+/// On A2 keyed with a centred point at source 4 and a 0 dB gain envelope, a plain press on the point's mark (within
+/// `ENV_GRAB` of the envelope line) is not `begin_grab`'s: `begin_with` begins the pan point drag and its release is one
+/// undo step that adds no gain point; the same press with no pan point there is the envelope's; the two radii are one.
+/// Written, not run.
+#[test]
+fn striapanautoptshare_pan_point_beats_the_envelope_line() {
+    use timeline_core::GainEnv;
+    use timeline_core::view::{Drag, DragKind, ENV_GRAB, Grab, Layout, PAN_PT_HIT, gain_env_rows, gain_y, pan_curve_y};
+    assert_eq!(PAN_PT_HIT as f64, ENV_GRAB);
+    let env = GainEnv::EMPTY.with(2, 0).unwrap().with(6, 0).unwrap();
+    let mut st = EditorState::new(keyed().set_pan_key(1, 0, 4, 0).unwrap().set_gain_env(1, 0, env).unwrap());
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(9) as f64, pan_curve_y(&l, 1, 0) as f64);
+    let (top, bottom) = gain_env_rows(&l, 1);
+    let line = gain_y(st.timeline.tracks[1].clips[0].gain_cdb, top, bottom) as f64;
+    assert!((line - y).abs() <= ENV_GRAB, "the 0 dB line lies on the centred pan mark");
+    assert_eq!(Drag::begin_grab(&mut st, l, x, y, false, false, false), None, "the pan point is begin_with's");
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!((d.kind, d.track, d.idx), (DragKind::PanPoint, 1, 0));
+    d.update(&st, x, y - 7.0);
+    assert_eq!(d.finish(&mut st), Ok(()));
+    let c = st.timeline.tracks[1].clips[0];
+    assert_eq!((c.gain_env, st.undo_depth()), (env, d0 + 1), "no gain point added; one undo step");
+    assert_eq!(c.pan_keys.points().len(), 3);
+    let mut bare = EditorState::new(keyed().set_gain_env(1, 0, env).unwrap());
+    bare.select(1, 0).unwrap();
+    match Drag::begin_grab(&mut bare, l, x, y, false, false, false) {
+        Some(Grab::Drag(g)) => assert_eq!(g.kind, DragKind::GainEnv),
+        g => panic!("the envelope: {g:?}"),
+    }
+    println!("striapanautoptshare: pan point at the line -> PanPoint; no point -> GainEnv");
+}

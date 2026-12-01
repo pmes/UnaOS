@@ -579,6 +579,7 @@ impl Face {
     fn press(&mut self, x: f64, y: f64, mods: u8) -> bool {
         self.buttons = true;
         self.pointer = Some((x, y)); if self.snap_off && view::snap_badge_hit(&self.layout(), x, y) { self.drag = None; return self.verb("snap"); } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no scrub (timeline_core view.rs tail)
+        if let Some(r) = self.press_track_gain(x, y, mods) { return r; } // STRIATRACKGAINDRAGHOSTORDER (SR10043): the gain badge before the lane begins, as begin_grab's first line (file tail)
         if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } if let Some(r) = self.press_gain_env(x, y, mods) { return r; } if let Some(r) = self.press_opacity_key(x, y, mods) { return r; } // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail); STRIAGAINENVDRAG (SR9082): the selected audio clip's envelope point or line (file tail); STRIAOPACITYDRAGPT (SR9113): the selected video clip's opacity point or curve (file tail)
         if let Some(r) = self.press_grab(x, y, mods) { return r; } // STRIAKGAINENV (SR9111): timeline_core's ONE press order before begin_with: the transition edge, the widget pick, the envelope (file tail)
         let l = self.layout();
@@ -18900,6 +18901,8 @@ impl Face {
             (DragKind::Slip, Some(r)) => format!("slip: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::TransitionIn | DragKind::TransitionOut, _) => format!("transition: {} long", self.drag_note_len(st.selected_transition()?.dur, false)),
+            (DragKind::TrackGain, _) => d.track_gain_note(&st.timeline)?, // STRIATRACKGAINDRAG (SR9987): timeline_core's line, live and finished
+            (DragKind::GainEnv, _) if d.at.1 != d.origin.1 && st.selected().is_some_and(|c| c.gain_env.is_empty()) => audio_line("gain", &st.selected()?, &[]), // STRIACLIPGAINDRAG (SR9982): a gain line drag reads `gain <dB>` (timeline_core view.rs tail)
             _ => return None,
         })
     }
@@ -20110,5 +20113,98 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATRACKGAINDRAG (LEDGER SR9987): the track gain badge drag's note (named tail block) ----
+// timeline_core's `DragKind::TrackGain` (begun by `Drag::begin_track_gain` through `press_track_gain`, SR10043, committed by the generic
+// `Drag::finish`) words itself through `drag_note_text`'s one arm, `Drag::track_gain_note`: the live line
+// `track-gain: A1 -3.0 dB ..` while held, the same line as the note after the release. The face adds no fn.
+
+#[cfg(test)]
+mod striatrackgaindrag_tests {
+    use super::*;
+
+    /// M3: A1 at -6 dB; a press on its badge, 6 px up and the release set -3 dB in ONE undo step with the note
+    /// `track-gain: A1 -3.0 dB` (live with ` ..` before the release); a still click on the badge leaves the gain.
+    #[test]
+    fn striatrackgaindrag_face_drag_sets_gain_and_note() {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_track_gain(1, -600).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = (4.0, face.layout().row_y(1) as f64 + 4.0);
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
+        face.on(&SMessage::BrowserMouseMove(x, y - 6.0, 0));
+        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB .."));
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-600, 0), "nothing committed yet");
+        face.on(&SMessage::BrowserButton { down: false, x, y: y - 6.0, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1));
+        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB"));
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        face.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1), "a still click sets nothing");
+    }
+}
+// ---- STRIATRACKGAINDRAGHOSTORDER (LEDGER SR10043): the badge press first on the host (named tail block) ----
+// NLE-TRACK-GAIN-DRAG-HOSTORDER. With the header column off the gain badge sits on the lane, so before this a plain press
+// on it went to whichever earlier begin of `Face::press` lay under it: the selected audio clip's envelope line, the selected
+// video clip's opacity curve, a transition widget at the 24 px row (and a latched meter on a canvas under about 65 px wide),
+// while the kernel Player (`edit_begin` -> `Drag::begin_grab`) began the badge drag. `Face::press` now calls SR9987's ONE
+// `Drag::begin_track_gain` first, with `press_grab`'s modifier rule (Shift; Ctrl / Cmd the slip modifier), so the badge is
+// first on both faces; anywhere off a badge the press is the chain it always was.
+impl Face {
+    /// The press began a track gain badge drag (`Some(true)`); `None`: a modifier held, or off every badge.
+    fn press_track_gain(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        let (shift, slip) = (mods & bandy::MOD_SHIFT != 0, mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0);
+        let d = Drag::begin_track_gain(&self.state, self.layout(), x, y, shift, slip)?;
+        self.drag = Some(d);
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striatrackgaindraghostorder_tests {
+    use super::*;
+
+    /// A1 at -3 dB, its first clip selected with an envelope flat at +12 dB, and the point `(12, gain line)` on both the
+    /// badge and the envelope line.
+    fn badge_over_envelope() -> (Face, f64, f64) {
+        let (tl, src) = synth_fixture();
+        let env = timeline_core::GainEnv::EMPTY.with(13, 1200).unwrap().with(22, 1200).unwrap();
+        let tl = tl.set_gain_env(1, 0, env).unwrap().set_track_gain(1, -300).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.select(1, 0).unwrap();
+        let l = face.layout();
+        let (top, bottom) = view::gain_env_rows(&l, 1);
+        let (x, y) = (12.0, view::gain_y(1200, top, bottom) as f64);
+        let r = view::track_gain_badge_rect(&l, &face.state.timeline, 1).unwrap();
+        assert!(x >= r.0 as f64 && x < r.2 as f64 && y >= r.1 as f64 && y < r.3 as f64, "the point is on the badge");
+        let clip = face.state.timeline.tracks[1].clips[0];
+        assert!(view::env_grab(&l, 1, &clip, x, y).is_some(), "the point is on the envelope line");
+        (face, x, y)
+    }
+
+    /// M3: the plain press on the shared point begins the badge drag (it began the envelope drag before); 6 px up and the
+    /// release set 0 dB in ONE undo step with the envelope untouched; with the badge gone the same press is the envelope's.
+    #[test]
+    fn striatrackgaindraghostorder_badge_beats_the_envelope() {
+        let (mut face, x, y) = badge_over_envelope();
+        let env0 = face.state.timeline.tracks[1].clips[0].gain_env;
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
+        face.on(&SMessage::BrowserMouseMove(x, y - 6.0, 0));
+        face.on(&SMessage::BrowserButton { down: false, x, y: y - 6.0, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 1));
+        assert_eq!(face.state.timeline.tracks[1].clips[0].gain_env, env0, "the envelope untouched");
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv), "a 0 dB track paints no badge");
+    }
+
+    /// M3: a Shift press on the badge is not the badge's (`press_grab`'s modifier rule): it falls through the chain.
+    #[test]
+    fn striatrackgaindraghostorder_shift_falls_through() {
+        let (mut face, x, y) = badge_over_envelope();
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: bandy::MOD_SHIFT, surface: 0 });
+        assert_ne!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
     }
 }
