@@ -129,7 +129,7 @@ fn is_non_rendered(name: &str) -> bool {
         name,
         "head" | "script" | "style" | "title" | "meta" | "link" | "template"
             | "noscript" | "object" | "embed"
-            | "option" | "optgroup"
+            | "option" | "optgroup" | "source"
     )
 }
 
@@ -166,7 +166,7 @@ pub fn is_inline(name: &str) -> bool {
         name,
         "a" | "span" | "b" | "strong" | "i" | "em" | "u" | "s" | "code" | "small" | "big"
             | "sup" | "sub" | "label" | "abbr" | "cite" | "q" | "time" | "img" | "wbr" | "br"
-            | "video" | "audio"
+            | "video" | "audio" | "picture"
             | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt" | "acronym"
             | "bdi" | "bdo" | "data" | "output" | "nobr" | "font" | "ruby"
             | "td" | "th" | "button" | "input" | "select"
@@ -1918,10 +1918,9 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                 if tag == "img" || is_image_input(dom_node) { // AETHERIMAGEINPUTFETCH (SR461): an image input sizes as an img
                     // width/height attributes win; else intrinsic dimensions.
                     let intrinsic = H::img_intrinsic(dom_node);
-                    let w = attr_px("width").or(intrinsic.map(|(w, _)| w));
-                    let h = attr_px("height").or(intrinsic.map(|(_, h)| h));
+                    let (w, h) = img_aspect_wh(attr_px("width"), attr_px("height"), intrinsic); // AETHERIMGAUTOWIDTHASPECT (SR1234): one attribute given, the other follows the intrinsic ratio
                     if let Some(run) = img_alt_extent::<H>(tree, node_id, &size) { out.text.insert(node_id, run); } else if let (Some(w), Some(h)) = img_icon_box::<H>(tree, node_id, w, h) { // AETHERIMGALT (SR681): a failed img laid out as its inline alt text
-                        out.imgs.insert(node_id, (w, h));
+                        out.imgs.insert(node_id, (w, h)); img_aspect_media(out.media, node_id, intrinsic, (w, h)); // AETHERIMGAUTOWIDTHASPECT (SR1234): a loaded img rides the replaced-media road
                     }
                 }
             } else if dom_node.is_text() {
@@ -1982,12 +1981,12 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
     // A replaced media box with an auto width is its own (attribute / intrinsic) width — not
     // stretched across a column container the way an auto-width block is. Height follows when
     // both axes are auto; with only the width specified the measure keeps the aspect ratio.
-    for (&id, &(w, h, _)) in &media_info {
+    for (&id, &(w, h, ratio)) in &media_info {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
-            let wa = st.size.width == Dimension::auto();
+            let wa = replaced_auto_width::<H>(tree, id, &st); // AETHERIMGAUTOWIDTHASPECT (SR1234): the block builder's 100% placeholder is an auto width too
             let ha = st.size.height == Dimension::auto();
-            if wa {
+            if img_pin_style::<H>(tree, id, &mut st, (w, h, ratio)) { let _ = tree.taffy.set_style(id, st); } else if wa {
                 st.size.width = Dimension::length(w);
                 if ha {
                     st.size.height = Dimension::length(h);
@@ -4316,4 +4315,54 @@ pub fn default_vertical_align(tag: &str) -> Option<(u8, f32)> {
         "sub" => Some((1, 0.0)),
         _ => None,
     }
+}
+
+// ---- AETHERIMGAUTOWIDTHASPECT (LEDGER SR1234): a loaded img's auto width is its own and one specified side derives the other from the intrinsic ratio (named tail block) ----
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): a replaced box's width is auto when its style says `auto` or it is the block builder's
+/// `100%` placeholder with no author width (`PaintStyle::has_width`, blockwidth `abs_shrink`'s test): the ONE predicate the
+/// media pin and [`img_pin_style`] read, so a block-level replaced box takes its own width (CSS2 §10.3.4), never the container's.
+fn replaced_auto_width<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style) -> bool {
+    st.size.width == Dimension::auto() || (st.size.width == Dimension::percent(1.0) && tree.paint_map.get(&id).and_then(|p| p.has_width) != Some(true))
+}
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): an img's (width, height) from its attributes: exactly one given and a usable intrinsic size,
+/// the other follows the intrinsic ratio (HTML §15.4.3, CSS2 §10.6.2); otherwise each attribute or the intrinsic side, as before.
+fn img_aspect_wh(aw: Option<f32>, ah: Option<f32>, intrinsic: Option<(f32, f32)>) -> (Option<f32>, Option<f32>) {
+    match (aw, ah, intrinsic.filter(|&(iw, ih)| iw > 0.0 && ih > 0.0)) {
+        (Some(w), None, Some((iw, ih))) => (Some(w), Some(w * ih / iw)),
+        (None, Some(h), Some((iw, ih))) => (Some(h * iw / ih), Some(h)),
+        _ => (aw.or(intrinsic.map(|(w, _)| w)), ah.or(intrinsic.map(|(_, h)| h))),
+    }
+}
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): a loaded img (both intrinsic sides > 0) joins `media_info` as (w, h, intrinsic ratio), so
+/// the media measure arm sizes its free axis by the ratio; a broken or pending img keeps the img arm alone.
+fn img_aspect_media(media: &mut NodeMap<(f32, f32, f32)>, id: taffy::NodeId, intrinsic: Option<(f32, f32)>, (w, h): (f32, f32)) {
+    if let Some((iw, ih)) = intrinsic.filter(|&(iw, ih)| iw > 0.0 && ih > 0.0) {
+        media.insert(id, (w, h, iw / ih));
+    }
+}
+
+/// AETHERIMGAUTOWIDTHASPECT (SR1234): the media pin for an img (or an image input, SR461): the height is pinned only by a
+/// `height` attribute (a specified height), so a `max-width`-clamped width keeps the ratio; an auto width is pinned to `w` when
+/// the `width` attribute is given or the height is still auto, else (a specified height) it follows `Style::aspect_ratio` unless
+/// the author set one. false for every other media box (the media pin applies as before).
+fn img_pin_style<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Style, (w, h, ratio): (f32, f32, f32)) -> bool {
+    let Some(node) = tree.node_map.get(&id) else { return false };
+    if node.tag().as_deref() != Some("img") && !is_image_input(node) {
+        return false;
+    }
+    let attr = |n: &str| node.attr(n).and_then(|v| v.trim().parse::<f32>().ok()).is_some();
+    let wa = replaced_auto_width::<H>(tree, id, st);
+    if st.size.height == Dimension::auto() && attr("height") {
+        st.size.height = Dimension::length(h);
+    }
+    if wa && (attr("width") || st.size.height == Dimension::auto()) {
+        st.size.width = Dimension::length(w);
+    } else if wa && st.aspect_ratio.is_none() {
+        st.size.width = Dimension::auto();
+        st.aspect_ratio = Some(ratio);
+    }
+    true
 }

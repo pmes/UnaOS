@@ -190,6 +190,7 @@ impl AetherEngine {
     /// Every document the engine holds: the top-level document first, then each nested browsing
     /// context's active document (creation order) — all Document nodes of the page's one arena.
     pub fn documents(&self) -> Vec<crate::dom::NodeRef> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         let Some(doc) = self.document.clone() else { return Vec::new() };
         let mut out = vec![doc.clone()];
         for bc in frames::all() {
@@ -202,6 +203,7 @@ impl AetherEngine {
 
     /// The browsing-context tree as it stands (the top-level traversable first).
     pub fn frame_tree(&self) -> Vec<frames::BrowsingContext> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         frames::all()
     }
 
@@ -498,6 +500,7 @@ impl AetherEngine {
 
     /// The selected text, serialized per the HTML `innerText` algorithm (`Selection.toString()`).
     pub fn selected_text(&self) -> String {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         if let Some(p) = &self.pdf { return p.selected_text(); } // PDF4 (SR324)
         match (&self.layout_tree, &self.document) {
             (Some(l), Some(d)) => selection::selection_text(l, d),
@@ -508,6 +511,7 @@ impl AetherEngine {
     /// `BrowserCopy`: the selected text for the shell's clipboard, as `BrowserClipboardSet`; None when
     /// nothing is selected.
     pub fn copy_selection(&self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         let t = self.selected_text();
         (!t.is_empty()).then_some(bandy::SMessage::BrowserClipboardSet(t))
     }
@@ -543,6 +547,7 @@ impl AetherEngine {
 
     /// The page's media elements and what Aether knows of each.
     pub fn media_elements(&self) -> Vec<media::Element> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         media::snapshot()
     }
 
@@ -1255,6 +1260,7 @@ impl AetherEngine {
     /// AETHERAPIS (SR145): text a page wrote through `navigator.clipboard.writeText` since the last call, as the
     /// shell's clipboard signal (the same one AETHERSELECT uses for a selection copy); None when nothing was written.
     pub fn clipboard_written(&self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         crate::js::clipboard::take_written().map(bandy::SMessage::BrowserClipboardSet)
     }
 
@@ -1860,6 +1866,7 @@ impl AetherEngine {
     /// (url, title, mime). Removes that `PlayMedia` from the media outbox, so
     /// a shell uses either this or [`Self::take_media_requests`], not both.
     pub fn take_pending_media(&mut self) -> Option<(String, String, String)> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         media::take_play_request()
     }
 
@@ -1904,6 +1911,7 @@ impl AetherEngine {
         scripts_override: Option<(&[String], &[String])>,
         add_history: bool,
     ) {
+        let _vacant = self.js_engine.is_none().then(js::vacate); // AETHERJSREALMSTORESREST2 (SR1232): a first load's resets below run on an empty realm, not the resident engine's (a drop guard: every exit)
         self.pdf = None; // PDF4 (SR324): every document load drops the PDF (load_pdf sets it after this runs)
         // AETHERCHROME (SR84): the session history is the truth; `history`/`history_idx` mirror it. A
         // new navigation drops the forward entries and appends one of a new document; a traversal or
@@ -1944,8 +1952,10 @@ impl AetherEngine {
                 }
             }
         }
+        let media_carry = media::take_queued(); // AETHERJSREALMSTORESREST2 (SR1232): the old page's queued media messages (its MediaStops) leave its realm before it is parked
         let (document, mut js_engine) =
             js::loader::load(url, html, pre, (self.width as f32, self.height as f32), external_css.to_vec());
+        media::requeue(media_carry); // AETHERJSREALMSTORESREST2 (SR1232): ... and lead the new realm's outbox, where the per-thread outbox had them
         // AETHERSELECT: `getSelection()` answers with the live Selection (window.rs installs a stub).
         js::dom::selection::bind_get_selection(&mut js_engine.vm);
         self.title = "Aether Browser".to_string();

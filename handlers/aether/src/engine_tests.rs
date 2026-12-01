@@ -19349,27 +19349,26 @@ hello!</pre>
     }
 
     /// AETHERIMGDENSITYCORRECTED (SR1229): a `<picture>` `<source srcset="… 2x">` supplies the density as well as the url: the img
-    /// lays out 2 high and reads 3x2, not its own 8x8 `src` (armed: 4 high, 6x4). Its WIDTH is the container's 400 at any
-    /// density, as the `1x` control `q` shows: a picture holding a `<source>` makes its img block-level, which stretches
-    /// (AETHER-IMG-AUTOWIDTH-STRETCH owed).
+    /// lays out 2 high and reads 3x2, not its own 8x8 `src` (armed: 4 high, 6x4). Its WIDTH is its own at any density, as the
+    /// `1x` control `q` shows (AETHERIMGAUTOWIDTHASPECT SR1234: `picture` is inline and `source` renders nothing; before: 400).
     #[test]
     fn img_density_corrected_picture_source() {
         let (b, c) = (img_natural_png(6, 4), img_natural_png(8, 8));
         assert_eq!(
             img_density_probe(&format!("<picture><source srcset=\"{b} 2x\"><img id=\"p\" src=\"{c}\"></picture><picture><source srcset=\"{b} 1x\"><img id=\"q\" src=\"{c}\"></picture>"), &["p", "q"]),
-            "p:400x2:3x2;q:400x4:6x4"
+            "p:3x2:3x2;q:6x4:6x4"
         );
     }
 
     /// AETHERIMGDENSITYCORRECTED (SR1229): width AND height attributes keep the box byte-identical (12x8) while the natural size is
-    /// still corrected (3x2); a width attribute ALONE takes its height from the intrinsic height (layout_core tree.rs `img`
-    /// arm), which is now the corrected 2 (before: 4).
+    /// still corrected (3x2); a width attribute ALONE takes its height from the intrinsic ratio, 12 on the corrected 3x2 is 8
+    /// (AETHERIMGAUTOWIDTHASPECT SR1234; before: the intrinsic height 2).
     #[test]
     fn img_density_corrected_explicit_size() {
         let b = img_natural_png(6, 4);
         assert_eq!(
             img_density_probe(&format!("<img id=\"e\" width=\"12\" height=\"8\" srcset=\"{b} 2x\"><img id=\"o\" width=\"12\" srcset=\"{b} 2x\">"), &["e", "o"]),
-            "e:12x8:3x2;o:12x2:3x2"
+            "e:12x8:3x2;o:12x8:3x2"
         );
     }
 
@@ -19667,6 +19666,137 @@ hello!</pre>
         assert!(crate::render::paint_index_docs().is_empty(), "nothing parked");
     }
 
+    // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the frame tree, the selection, media and the small script stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): an engine on `body` at `url`, laid out, ticked and painted (its iframes'
+    /// documents painted into their child surfaces).
+    fn js_realm_rest2_engine(url: &str, body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html(url, &html, true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a 300x150 video at the page's top-left on `src`.
+    fn js_realm_rest2_video(src: &str) -> String {
+        format!(r#"<video style="display:block;width:300px;height:150px"><source src="{src}" type="video/webm"></video>"#)
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a click inside `js_realm_rest2_video`'s box (stages its PlayMedia).
+    fn js_realm_rest2_click_video(e: &mut crate::AetherEngine) {
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseUp(50.0, 50.0));
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a srcdoc iframe whose document's text is `marker`.
+    fn js_realm_rest2_iframe(marker: &str) -> String {
+        format!(r#"<iframe style="display:block;width:300px;height:60px;border:0" srcdoc='<!doctype html><html><body style="margin:0">{marker}</body></html>'></iframe>"#)
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): `e`'s first iframe element.
+    fn js_realm_rest2_first_iframe(e: &crate::AetherEngine) -> crate::dom::NodeRef {
+        let doc = e.document.clone().expect("a document");
+        doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("an iframe")
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): A holds one iframe; B is built with two and navigates its first: A's frame tree
+    /// and documents stay A's (armed: B's load reset the one tree, A read B's three contexts).
+    #[test]
+    fn js_realm_rest2_iframe_tree_armed() {
+        let mut a = js_realm_rest2_engine("file:///a/", &js_realm_rest2_iframe("AFRAME"));
+        assert_eq!(a.frame_tree().len(), 2, "A alone: the top and its iframe");
+        let mut b = js_realm_rest2_engine("file:///b/", &format!("{}{}", js_realm_rest2_iframe("BFRAME1"), js_realm_rest2_iframe("BFRAME2")));
+        js_page_eval(&mut b, "document.querySelector('iframe').srcdoc = '<p>BNAV</p>'; 'ok'");
+        b.tick();
+        a.tick();
+        b.tick();
+        assert_eq!(a.frame_tree().len(), 2, "A's tree after B's load and navigation (armed: 3)");
+        let docs = a.documents();
+        assert_eq!(docs.len(), 2, "A's documents");
+        assert!(docs[1].text_contents().contains("AFRAME"), "A's nested document is A's: {:?}", docs[1].text_contents());
+        assert_eq!(b.frame_tree().len(), 3, "B's own tree: the top and its two iframes");
+        assert!(b.documents().iter().any(|d| d.text_contents().contains("BFRAME2")), "B's documents are B's");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): A selects all; B is built and selects all: A's selected text and copy stay A's
+    /// (armed: B's first load reset the one selection, B's select replaced it).
+    #[test]
+    fn js_realm_rest2_selection_armed() {
+        let mut a = sel_engine(SEL_PAGE);
+        a.select_all();
+        let at = a.selected_text();
+        assert!(at.contains("alpha beta"), "A's selection: {at:?}");
+        let mut b = sel_engine(r#"<!DOCTYPE html><html><body style="margin:0;font:16px sans-serif"><p>zulu yankee</p></body></html>"#);
+        b.select_all();
+        let bt = b.selected_text();
+        assert!(bt.contains("zulu") && !bt.contains("alpha"), "B's selection is B's: {bt:?}");
+        assert_eq!(a.selected_text(), at, "A's selected text after B selected (armed: B's)");
+        assert!(matches!(a.copy_selection(), Some(bandy::SMessage::BrowserClipboardSet(t)) if t == at), "A copies A's selection");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): B clicks its video, then A clicks its own: each takes its own staged play
+    /// request, then none (armed: the one outbox queued B's request first and A took it).
+    #[test]
+    fn js_realm_rest2_media_not_taken() {
+        let mut a = js_realm_rest2_engine("file:///a/", &js_realm_rest2_video("/media/a.webm"));
+        let mut b = js_realm_rest2_engine("file:///b/", &js_realm_rest2_video("/media/b.webm"));
+        js_realm_rest2_click_video(&mut b);
+        js_realm_rest2_click_video(&mut a);
+        assert_eq!(a.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/a.webm"), "A takes A's request (armed: B's)");
+        assert_eq!(b.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/b.webm"), "B takes B's request");
+        assert!(a.take_pending_media().is_none() && b.take_pending_media().is_none(), "each take consumed its own");
+        assert_eq!(a.media_elements().len(), 1, "A lists its one video");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): the first-load hole — B's FIRST load (no js engine yet) runs load_impl's resets
+    /// before its engine exists: A's selection, staged media and painted child surface survive it (armed: the resets
+    /// hit the resident engine, A).
+    #[test]
+    fn js_realm_rest2_first_load_keeps_resident() {
+        let body = format!("{}<p id=t>alpha beta</p>{}", js_realm_rest2_video("/media/a.webm"), js_realm_rest2_iframe("AFRAME"));
+        let mut a = js_realm_rest2_engine("file:///a/", &body);
+        js_realm_rest2_click_video(&mut a);
+        a.select_all();
+        let at = a.selected_text();
+        assert!(at.contains("alpha beta"), "A's selection: {at:?}");
+        let iframe = js_realm_rest2_first_iframe(&a);
+        {
+            let _s = crate::js::scope(&a.js_engine);
+            assert!(crate::frames::child_surface(&iframe).is_some(), "A's iframe document was painted");
+        }
+        let b = js_realm_rest2_engine("file:///b/", "<p>zulu</p>");
+        assert_eq!(a.selected_text(), at, "A's selection survives B's first load (armed: empty)");
+        {
+            let _s = crate::js::scope(&a.js_engine);
+            assert!(crate::frames::child_surface(&iframe).is_some(), "A's child surface survives B's first load (armed: cleared)");
+        }
+        assert_eq!(a.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/a.webm"), "A's staged media survives B's first load");
+        drop(b);
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): one engine never swaps with the moved stores and the scoped readers in use.
+    #[test]
+    fn js_realm_rest2_single_engine_zero_swaps() {
+        let body = format!("{}<p>alpha beta</p>{}", js_realm_rest2_video("/media/a.webm"), js_realm_rest2_iframe("AFRAME"));
+        let mut e = js_realm_rest2_engine("file:///a/", &body);
+        let s0 = crate::js::page_swaps();
+        js_realm_rest2_click_video(&mut e);
+        e.select_all();
+        assert!(e.selected_text().contains("alpha beta"), "the selection");
+        assert!(e.copy_selection().is_some(), "a copy");
+        assert_eq!(e.frame_tree().len(), 2, "the tree");
+        assert_eq!(e.documents().len(), 2, "the documents");
+        assert!(e.clipboard_written().is_none(), "nothing written");
+        assert_eq!(e.media_elements().len(), 1, "the video");
+        assert!(e.take_pending_media().is_some(), "the staged request");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
     // ---- AETHERSTYLEELEMENTSCRIPTINSERTED (LEDGER SR1240): a style element a script inserts, rewrites, moves or removes reaches paint (named tail block) ----
 
     const SESI_BODY: &str = "<div id=\"t\" style=\"height:50px\"></div>";
@@ -19788,6 +19918,128 @@ hello!</pre>
         let mut e = live_loop_engine("", "<div id=\"t\" style=\"height:50px\"></div><svg width=\"1\" height=\"1\"><style>#t{background-color:rgb(255, 0, 0)}</style></svg>", "");
         assert_eq!(sesi(&mut e, "0"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "the SVG style paints and getComputedStyle agrees");
         assert_eq!(sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#x{color:red}'; document.head.appendChild(s)").0, SESI_RED, "a re-collect keeps the SVG style");
+    }
+
+    // ---- AETHERIMGAUTOWIDTHASPECT (LEDGER SR1234): a loaded img's auto width is its own and one specified side derives the other from the intrinsic ratio (named tail block) ----
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): `ids`' layout boxes (getBoundingClientRect, rounded to 0.01), `id:WxH` joined by `;`.
+    fn img_autowidth_box(body: &str, ids: &[&str]) -> String {
+        let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(", ");
+        let e = live_loop_engine(
+            "",
+            body,
+            &format!("function R(v) {{ return Math.round(v * 100) / 100; }} L([{list}].map(function (k) {{ var r = document.getElementById(k).getBoundingClientRect(); return k + ':' + R(r.width) + 'x' + R(r.height); }}).join(';'))"),
+        );
+        live_loop_log(&e)
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a `display:block` img with an auto width is as wide as its 6x4 image, not its 400px
+    /// container (CSS2 §10.3.4; armed: 400x4).
+    #[test]
+    fn img_autowidth_aspect_block_not_stretched() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"b\" style=\"display:block\" src=\"{b}\">"), &["b"]), "b:6x4:6x4");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a width attribute alone takes the height from the intrinsic ratio, 12 on 6x4 is 12x8
+    /// (HTML §15.4.3 / CSS2 §10.6.2; armed: 12x4).
+    #[test]
+    fn img_autowidth_aspect_width_attr_only() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"o\" width=\"12\" src=\"{b}\">"), &["o"]), "o:12x8:6x4");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): CSS `width:12px` alone is 12x8 (armed: 12x4); CSS `height:8px` alone is 12x8 (armed, by
+    /// reading: 6x8).
+    #[test]
+    fn img_autowidth_aspect_css_one_side() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"c\" style=\"width:12px\" src=\"{b}\"><img id=\"y\" style=\"height:8px\" src=\"{b}\">"), &["c", "y"]),
+            "c:12x8:6x4;y:12x8:6x4"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): `max-width:100%` on a 6x4 img in a 3px container keeps the ratio, inline and block:
+    /// 3x2 (armed: 3x4, the clamped width with the intrinsic height).
+    #[test]
+    fn img_autowidth_aspect_max_width_keeps_ratio() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<div style=\"width:3px\"><img id=\"i\" style=\"max-width:100%\" src=\"{b}\"></div><div style=\"width:3px\"><img id=\"k\" style=\"display:block;max-width:100%\" src=\"{b}\"></div>"), &["i", "k"]),
+            "i:3x2:6x4;k:3x2:6x4"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): CSS `width:100%` (height auto) on a 6x4 img in a 400px block is 400 wide with the ratio
+    /// height 266.67, 267 in the snapped layout box (armed: 400x4).
+    #[test]
+    fn img_autowidth_aspect_width_percent() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_autowidth_box(&format!("<div style=\"width:400px\"><img id=\"f\" style=\"width:100%\" src=\"{b}\"></div>"), &["f"]), "f:400x267");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): width AND height attributes are as given, 12x8, for the inline img beside a block sibling
+    /// and the block one (armed: 400x8 both).
+    #[test]
+    fn img_autowidth_aspect_both_attrs_as_given() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"e\" width=\"12\" height=\"8\" src=\"{b}\"><img id=\"g\" style=\"display:block\" width=\"12\" height=\"8\" src=\"{b}\">"), &["e", "g"]),
+            "e:12x8:6x4;g:12x8:6x4"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): KNOWN DEFECT, unchanged by SR1234 (owed AETHER-IMG-ATTR-HINT-HEIGHT-AUTO): `<img width=12
+    /// height=8>` with CSS `max-width:100%; height:auto` in a 3px container keeps the attribute height, 3x8 before and after
+    /// (browsers 3x2: the cascade does not record that `height:auto` was specified, so the attribute hint is not overridden).
+    #[test]
+    fn img_autowidth_aspect_attr_hint_height_auto_known_defect() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<div style=\"width:3px\"><img id=\"d\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["d"]), "d:3x8:6x4");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): an img with no decoded image (a broken data: PNG, no alt) sizes as before: the 16x16
+    /// icon (no intrinsic ratio, no media entry; before and after 16x16).
+    #[test]
+    fn img_autowidth_aspect_unloaded_unchanged() {
+        assert_eq!(img_autowidth_box("<img id=\"u\" width=\"12\" src=\"data:image/png;base64,AAAA\">", &["u"]), "u:16x16");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a block-level canvas / iframe with an auto width takes its own width, not the 400px
+    /// container's (the media pin now reads the block builder's 100% placeholder as auto): default canvas 300x150 (armed:
+    /// 400x200), `width=40` canvas 40x150 (armed: 400x1500), iframe 300x150.
+    #[test]
+    fn img_autowidth_aspect_media_block_own_width() {
+        assert_eq!(img_autowidth_box("<canvas id=\"cv\"></canvas><canvas id=\"cw\" width=\"40\"></canvas>", &["cv", "cw"]), "cv:300x150;cw:40x150");
+        assert_eq!(img_autowidth_box("<iframe id=\"fr\"></iframe>", &["fr"]), "fr:300x150");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): INLINE replaced media are byte-identical (their style width is `auto`, the media pin's
+    /// old test): an inline-block canvas and iframe 300x150, a video 300x150.
+    #[test]
+    fn img_autowidth_aspect_media_inline_unchanged() {
+        assert_eq!(img_autowidth_box("<canvas id=\"cv\" style=\"display:inline-block\"></canvas>", &["cv"]), "cv:300x150");
+        assert_eq!(img_autowidth_box("<iframe id=\"fr\" style=\"display:inline-block\"></iframe>", &["fr"]), "fr:300x150");
+        assert_eq!(img_autowidth_box("<video id=\"vd\"></video>", &["vd"]), "vd:300x150");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): an explicit author width still wins for every replaced element, `width:100%` included
+    /// (`has_width`): a block img in 400 is 400x267 (266.67 snapped), a canvas 400x200 (its 2:1 ratio).
+    #[test]
+    fn img_autowidth_aspect_author_width_wins() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_autowidth_box(&format!("<div style=\"width:400px\"><img id=\"m\" style=\"display:block;width:100%\" src=\"{b}\"><canvas id=\"cv\" style=\"width:100%\"></canvas></div>"), &["m", "cv"]),
+            "m:400x267;cv:400x200"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a `<video>` holding `<source>` children lays out the same size as a bare video and as
+    /// before, 300x150 (a video's children were never boxed, tree.rs `replaced_media`; `source` renders nothing now).
+    #[test]
+    fn img_autowidth_aspect_video_source_unchanged() {
+        assert_eq!(img_autowidth_box("<video id=\"v\"><source src=\"a.mp4\"><source src=\"b.webm\"></video><br><video id=\"w\"></video>", &["v", "w"]), "v:300x150;w:300x150");
     }
 
     // ---- AETHERDOCUMENTSTYLESHEETS (LEDGER SR1243): a style element's own CSSStyleSheet, its CSSOM edits in paint, document.styleSheets (named tail block) ----
