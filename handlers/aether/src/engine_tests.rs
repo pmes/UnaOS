@@ -20403,6 +20403,196 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "both:loadedloaded,third:loaded", 50), "both:loadedloaded,third:loaded");
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request per url");
     }
+
+    // ---- AETHERSCRIPTINSERTEDSTYLESHEET (LEDGER SR1238): a script-inserted <link rel=stylesheet> fetched, applied in tree order, load / error (named tail block) ----
+
+    const SIS_GREEN: &str = "#t { background-color: rgb(0, 128, 0) } #u { background-color: rgb(0, 128, 0) }";
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a 127.0.0.1 server, one thread per connection, hits counted by path: `/green.css`,
+    /// `/blue.css` (text/css), `/slow-red.css` (text/css after 300 ms), `/plain.css` (text/plain), anything else 404.
+    fn script_inserted_stylesheet_server() -> (u16, std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>) {
+        use std::io::{BufRead, Write};
+        let hits = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let h2 = hits.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let hits = h2.clone();
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                    *hits.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                    let (ctype, body) = match path.as_str() {
+                        "/green.css" => ("text/css", SIS_GREEN),
+                        "/blue.css" => ("text/css", "#t { background-color: rgb(0, 0, 255) }"),
+                        "/slow-red.css" => {
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                            ("text/css", "#t { background-color: rgb(255, 0, 0) }")
+                        }
+                        "/plain.css" => ("text/plain", "#t { background-color: rgb(255, 0, 0) }"),
+                        _ => {
+                            let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            return;
+                        }
+                    };
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        (port, hits)
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a page at the server's origin with the log, `#t` and `#u` (40px each, top-left).
+    fn script_inserted_stylesheet_engine(port: u16, head: &str, external: &[String]) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script>{head}</head><body style=\"margin:0\"><div id=\"t\" style=\"height:40px\"></div><div id=\"u\" style=\"height:40px\"></div></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, external, true);
+        e.render_frame();
+        e
+    }
+
+    fn sis_eval(e: &mut crate::AetherEngine, js: &str) -> String {
+        format!("{}", e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; ''")).unwrap())
+    }
+
+    fn sis_hits(h: &std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>, path: &str) -> usize {
+        h.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+
+    const SIS_LINK: &str = "window.mk = function (href, tag, rel) { var l = document.createElement('link'); l.rel = rel || 'stylesheet'; l.href = href; l.addEventListener('load', function () { L(tag); }); l.addEventListener('error', function () { L('e' + tag); }); return l; }";
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): an inserted link's sheet applies (getComputedStyle and the painted pixel) and its
+    /// `load` fires once, with one request (armed: never fetched, never applied, no event).
+    #[test]
+    fn script_inserted_stylesheet_applies_and_loads_once() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.appendChild(mk('/green.css', 'load'))"));
+        assert_eq!(live_loop_frames(&mut e, "load", 500), "load");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), "load", "load fires once");
+        assert_eq!(sis_eval(&mut e, "L(getComputedStyle(document.getElementById('t')).backgroundColor)"), "");
+        assert_eq!(live_loop_log(&e), "load,rgb(0, 128, 0)");
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 128, 0), "the painted cascade has the sheet");
+        assert_eq!(sis_hits(&hits, "/green.css"), 1);
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a 404 and a text/plain answer fire `error` and apply nothing.
+    #[test]
+    fn script_inserted_stylesheet_404_and_non_css_error() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.appendChild(mk('/missing.css', 'a'))"));
+        assert_eq!(live_loop_frames(&mut e, "ea", 500), "ea");
+        sis_eval(&mut e, "document.head.appendChild(mk('/plain.css', 'b'))");
+        assert_eq!(live_loop_frames(&mut e, "ea,eb", 500), "ea,eb");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255), "nothing applied");
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): cascade order is the links' TREE order, not arrival order: a fast blue sheet,
+    /// then a slow red one inserted BEFORE it (arriving last): blue wins.
+    #[test]
+    fn script_inserted_stylesheet_tree_order() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; var a = mk('/blue.css', 'a'); document.head.appendChild(a); document.head.insertBefore(mk('/slow-red.css', 'b'), a)"));
+        assert_eq!(live_loop_frames(&mut e, "a,b", 500), "a,b", "blue arrives first");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255), "the later link in tree order wins");
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): an href swap keeps the old rules until the new sheet arrives, then replaces them
+    /// (a rule only the old sheet had is gone).
+    #[test]
+    fn script_inserted_stylesheet_href_swap_replaces() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; window.l = mk('/green.css', 'g'); document.head.appendChild(l)"));
+        assert_eq!(live_loop_frames(&mut e, "g", 500), "g");
+        sis_eval(&mut e, "l.href = '/blue.css'; L(getComputedStyle(document.getElementById('t')).backgroundColor)");
+        assert_eq!(live_loop_log(&e), "g,rgb(0, 128, 0)", "the old rules stay until the new sheet arrives");
+        assert_eq!(live_loop_frames(&mut e, "g,rgb(0, 128, 0),g", 500), "g,rgb(0, 128, 0),g");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), ((0, 0, 255), (255, 255, 255)), "replaced; #u's rule is gone");
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `disabled` removes the rules, removing it restores them with no second request,
+    /// and removing the link removes them.
+    #[test]
+    fn script_inserted_stylesheet_disabled_and_remove() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; window.l = mk('/green.css', 'g'); document.head.appendChild(l)"));
+        assert_eq!(live_loop_frames(&mut e, "g", 500), "g");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 128, 0));
+        sis_eval(&mut e, "l.setAttribute('disabled', '')");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255), "disabled removes the rules");
+        sis_eval(&mut e, "l.removeAttribute('disabled')");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 128, 0), "re-enabled");
+        sis_eval(&mut e, "l.remove()");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255), "a removed link applies nothing");
+        assert_eq!(sis_hits(&hits, "/green.css"), 1, "no second request");
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `rel=preload as=style` fetches once, fires `load` and applies nothing; the inline
+    /// loadCSS pattern (`onload="this.onload=null;this.rel='stylesheet'"`) then styles the page from the preloaded text with
+    /// no second request, and fires the stylesheet's own `load`.
+    #[test]
+    fn script_inserted_stylesheet_loadcss_preload_pattern() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; var p = mk('/blue.css', 'p', 'preload'); p.setAttribute('as', 'style'); document.head.appendChild(p)"));
+        assert_eq!(live_loop_frames(&mut e, "p", 500), "p");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!((imgalt_px(&e, 5, 5), sis_hits(&hits, "/blue.css")), ((255, 255, 255), 1), "a preload alone applies nothing");
+        sis_eval(&mut e, "var q = document.createElement('link'); q.rel = 'preload'; q.setAttribute('as', 'style'); q.href = '/green.css'; q.setAttribute('onload', \"this.onload=null;this.rel='stylesheet';L('pre')\"); q.addEventListener('load', function () { L('l:' + q.rel); }); document.head.appendChild(q)");
+        let want = "p,pre,l:stylesheet,l:stylesheet";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), sis_hits(&hits, "/green.css")), ((0, 128, 0), 1), "styled from the preload, one request");
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a parser-time link stays the shell's: no request from the engine, and the page
+    /// paints exactly as the same page without the link element under the same prefetched sheet.
+    #[test]
+    fn script_inserted_stylesheet_parser_link_unchanged() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let ext = vec![SIS_GREEN.to_string()];
+        let mut a = script_inserted_stylesheet_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\">", &ext);
+        live_loop_frames(&mut a, "-", 30);
+        let painted = a.surface().to_vec();
+        assert_eq!(hits.lock().unwrap().values().sum::<usize>(), 0, "the engine asks nothing for a parser link");
+        assert_eq!(imgalt_px(&a, 5, 5), (0, 128, 0));
+        let mut b = script_inserted_stylesheet_engine(port, "", &ext);
+        live_loop_frames(&mut b, "-", 30);
+        assert!(painted == b.surface(), "identical surface");
+    }
+
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): data: and blob: hrefs resolve without the network.
+    #[test]
+    fn script_inserted_stylesheet_data_and_blob() {
+        let mut e = script_inserted_stylesheet_engine(1, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.appendChild(mk('data:text/css,%23t%7Bbackground-color%3Argb(0%2C128%2C0)%7D', 'd'))"));
+        assert_eq!(live_loop_frames(&mut e, "d", 500), "d");
+        sis_eval(&mut e, "document.head.appendChild(mk(URL.createObjectURL(new Blob(['#u { background-color: rgb(0, 0, 255) }'], { type: 'text/css' })), 'b'))");
+        assert_eq!(live_loop_frames(&mut e, "d,b", 500), "d,b");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), ((0, 128, 0), (0, 0, 255)));
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
