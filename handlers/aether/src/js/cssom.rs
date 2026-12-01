@@ -3873,15 +3873,15 @@ pub(crate) fn style_element_sheets(root: &crate::dom::NodeRef) -> Vec<String> {
             .map(|(i, _)| { let (t, m) = style_source(d, i); (i.0, t, m) }) // AETHERDOCUMENTSTYLESHEETS (SR1243): one source of (text, media) (tail block)
             .collect()
     });
-    styles
+    crate::css::note_style_order(root, styles // AETHERSHEETTREEORDER (SR1247): the FINAL list's element ids (after the overlay) recorded for the tree-order merge
         .into_iter()
         .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
         .filter_map(style_om_overlay(root)) // AETHERDOCUMENTSTYLESHEETS (SR1243): a CSSOM-mutated (or disabled) element sheet (tail block)
-        .map(|(_, text, media)| match media {
+        .map(|(el, text, media)| (el, match media {
             Some(m) => format!("@media {m} {{\n{text}\n}}"),
             None => text,
-        })
-        .collect()
+        }))
+        .collect::<Vec<(usize, String)>>())
 }
 
 fn is_style_el(d: &html_core::Document, id: NodeId) -> bool {
