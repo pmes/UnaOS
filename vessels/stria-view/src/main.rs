@@ -1417,3 +1417,24 @@ mod striatrackheightsel_tests {
         println!("striatrackheightsel: sel token up, then refused with no selection");
     }
 }
+
+// ---- STRIATRACKHEIGHTALL (LEDGER SR9720): the all track-height token rides the three-part arm (named tail block) ----
+#[cfg(test)]
+mod striatrackheightall_tests {
+    use super::*;
+
+    /// `--do track-height:all:+` steps every track through the existing three-part arm; a second `+` is refused by name.
+    #[test]
+    fn striatrackheightall_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "track-height:all:+");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(track_rows_json(&face), ",\"track_rows\":[[0,64],[1,64]]");
+        assert_eq!(face.note.as_deref(), Some("track-height: 2 timeline tracks up a rung"));
+        let errors = drive(&mut face, "track-height:all:+");
+        assert_eq!(errors, vec!["track-height: every timeline track is already at 64".to_string()]);
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        println!("striatrackheightall: all token up, then refused at 64");
+    }
+}
