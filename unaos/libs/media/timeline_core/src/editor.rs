@@ -13465,7 +13465,7 @@ impl EditorState {
 // move tags `TrackMap::Move(from, to, mask)`, the mask the slots of the moved kind (slot kinds never change under the
 // move, so it is read off the committed timeline); SR955's `map_step` then remaps the selection, set, transition and
 // target through `inv` on undo and `fwd` on redo. A move touching a slot at index 64 or above tags nothing (the mask is a
-// u64): undo there leaves the picks unmapped as before (owed NLE-TRACK-ORDER-DRAG-UNDOMAP64).
+// u64): no user road reaches it, every track road stops at nine per kind (slots 0..17; closed by reading, SR10097).
 
 /// STRIATRACKORDERDRAGUNDOMAP: where slot `t` lands when the track at `from` moves to `to` over the slots in `same`.
 fn move_slot(t: usize, from: usize, to: usize, same: u64) -> usize {
@@ -15652,7 +15652,7 @@ impl EditorState {
 // value: the reading rounds the value to a percent, and SR9158's percent maps back by its own rounding (16 reads R 13,
 // `pan R 13` sets 17). Forms that already carry their amount (`roll 5`, `gain -3`, `fade-in 12`, `pan 0.5`) are unchanged.
 impl EditorState {
-    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain / opacity / grade / crop step word, with its amount; `None` for any other word.
+    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain (bare, or a channel step: `track-gain step -1.0 dB A1`) / opacity / grade / crop step word, with its amount; `None` for any other word.
     fn sibling_word(&self, v: &str) -> Option<String> {
         if v.starts_with("roll") && !v.contains(' ') {
             let d = roll_words(&slipslide_word(&format!("slip{}", &v["roll".len()..]))?.replacen("slip", "roll", 1))?; // fold3 r5 (SR9899): the step rule read on the `slip` form, as the host face's rewrite does (`slipslide_word` takes only slip / slide)
@@ -15677,6 +15677,11 @@ impl EditorState {
             "bright-" | "bright+" | "contrast-" | "contrast+" | "sat-" | "sat+" => Some(format!("{} step {}{GRADE_STEP}", &v[..v.len() - 1], &v[v.len() - 1..])), // STRIAUNDOHISTFACESTEPS (SR9911)
             "crop" => Some(String::from("crop 0 0 0 0")), // STRIAUNDOHISTFACESTEPS (SR9911): bare `crop` clears
             _ if v.len() == 7 && v.starts_with("crop-") && b"ltrb".contains(&v.as_bytes()[5]) && b"+-".contains(&v.as_bytes()[6]) => Some(format!("crop {} step {}{CROP_STEP}", &v[5..6], &v[6..7])), // STRIAUNDOHISTFACESTEPS (SR9911)
+            _ if v.starts_with("track-gain- ") || v.starts_with("track-gain+ ") => self.timeline.track_named(v[11..].trim()).and_then(|t| { // STRIAUNDOHISTTRACKGAINCH (SR10099): the channel step reads the selection step's name word for word, then its track's label
+                self.sibling_word(&v[..11]).map(|w| {
+                    format!("{w} {}", self.timeline.track_label(t))
+                })
+            }),
             _ => None,
         }
     }

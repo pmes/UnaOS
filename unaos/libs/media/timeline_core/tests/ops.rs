@@ -13111,3 +13111,55 @@ fn striatrackdupmeters_track_step() {
     assert_eq!(st.track_step(m2.0, m2.1), None, "two steps since the mark: nothing named");
     println!("striatrackdupmeters: dup Insert(1) fwd, undo inv, redo fwd, delete none");
 }
+
+// ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): how many joins a range lift drops and trims (named tail block) ----
+
+/// striaextractxfadetrim_wide() (V1 = A1 = A[0,10)@0 B[20,30)@10, Dissolve V1 at 10 dur 4, explicit audio crossfade A1 at
+/// 10 dur 4). Hand-worked: over 12..15 both windows (10..14) reach across the in mark, so both are trimmed: (0, 2); over
+/// 10..15 both cuts sit ON the in mark, so both go: (2, 0); the undecorated timeline has none: (0, 0). The line names each.
+#[test]
+fn striaextractxfadenote_counts() {
+    let x = striaextractxfadetrim_wide();
+    let before = x.clone();
+    assert_eq!(x.range_decor_counts(12, 15), Ok((0, 2)));
+    assert_eq!(x.range_decor_counts(10, 15), Ok((2, 0)));
+    assert_eq!(x, before, "the count changes nothing");
+    let (plain, _) = striaextractkeys_decorated();
+    assert_eq!(plain.range_decor_counts(12, 15), Ok((0, 0)));
+    assert_eq!(Timeline::range_decor_line(0, 2).as_deref(), Some("2 joins trimmed to the in mark"));
+    assert_eq!(Timeline::range_decor_line(2, 0).as_deref(), Some("2 joins dropped"));
+    assert_eq!(Timeline::range_decor_line(1, 1).as_deref(), Some("1 join dropped, 1 join trimmed to the in mark"));
+    assert_eq!(Timeline::range_decor_line(0, 0), None);
+    println!("striaextractxfadenote: 12..15 -> {:?}, 10..15 -> {:?}", x.range_decor_counts(12, 15), x.range_decor_counts(10, 15));
+}
+// ---- STRIAUNDOHISTTRACKGAINCH (LEDGER SR10099): the channel track gain step names its step and its track (named tail block) ----
+
+/// `track-gain- <ch>` / `track-gain+ <ch>` read the selection step's name word for word, then the channel's track label
+/// (`track-gain+ A` names A1); a channel naming no track, an extra word or a lowercase channel stays the bare word; the
+/// valued form is unchanged. Written, not run; the history line hand-worked.
+#[test]
+fn striaundohisttrackgainch_channel_step_names_track() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    let names = [
+        ("track-gain- A1", "track-gain step -1.0 dB A1"),
+        ("track-gain+ A1", "track-gain step +1.0 dB A1"),
+        ("track-gain+ A", "track-gain step +1.0 dB A1"),
+        ("track-gain- V1", "track-gain step -1.0 dB V1"),
+        ("track-gain- A2", "track-gain- A2"),
+        ("track-gain- A1 1", "track-gain- A1 1"),
+        ("track-gain- a1", "track-gain- a1"),
+        ("track-gain A1 -3", "track-gain A1 -3"),
+        ("track-gain-", "track-gain step -1.0 dB"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("track-gain step +1.0 dB A9".len() <= WORD_MAX, "the longest name reads whole");
+    assert_eq!(st.verb("track-gain- A1"), Some(Ok(())));
+    assert_eq!(st.verb("track-gain+ V1"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (-100, 100, 2));
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain step +1.0 dB V1 | 1 track-gain step -1.0 dB A1");
+}

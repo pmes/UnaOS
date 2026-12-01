@@ -9460,6 +9460,54 @@ impl Timeline {
     }
 }
 
+// ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): how many joins a range lift drops and trims (named tail block) ----
+// NLE-EXTRACT-MARKS-XFADE-NOTE. `range_decor_counts(a, b)` runs the range lift's own two decor steps (`drop_inner_decor`,
+// then the parent's `fit_edge_decor`) on `self` and compares by (track, cut tick): a video transition or explicit audio
+// crossfade of `self` with no join at the same place in the result was dropped; one still there with another `dur` was
+// trimmed. No rule is copied: the count is what those fns do (a locked track's edge join included while
+// `fit_edge_decor` has no `!locked` filter, owed NLE-EXTRACT-MARKS-XFADE-LOCKS). A paired (derived) audio crossfade has no
+// record and is not counted. `extract_range` runs the same steps through `lift_range`, so the count is the extract's too.
+// `range_decor_line` is the ONE text both counts make (`None` when both are 0); the host face puts it on its note.
+impl Timeline {
+    /// STRIAEXTRACTXFADENOTE: how many joins a lift or extract of `a..b` drops and how many it trims; `self` unchanged.
+    pub fn range_decor_counts(&self, a: i64, b: i64) -> Result<(usize, usize), EditError> {
+        let fit = self.drop_inner_decor(a, b)?.fit_edge_decor(a, b)?;
+        let (mut dropped, mut trimmed) = (0, 0);
+        for (k, tr) in self.tracks.iter().enumerate() {
+            for x in &tr.transitions {
+                match fit.tracks[k].transitions.iter().find(|y| y.at == x.at) {
+                    None => dropped += 1,
+                    Some(y) if y.dur != x.dur => trimmed += 1,
+                    Some(_) => {}
+                }
+            }
+        }
+        for x in &self.audio_xfades {
+            match fit.audio_xfades.iter().find(|y| y.track == x.track && y.at == x.at) {
+                None => dropped += 1,
+                Some(y) if y.dur != x.dur => trimmed += 1,
+                Some(_) => {}
+            }
+        }
+        Ok((dropped, trimmed))
+    }
+
+    /// STRIAEXTRACTXFADENOTE: `<n> join(s) dropped, <m> join(s) trimmed to the in mark` (either part alone); `None` for 0, 0.
+    pub fn range_decor_line(dropped: usize, trimmed: usize) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if dropped > 0 {
+            parts.push(alloc::format!("{dropped} join{} dropped", if dropped == 1 { "" } else { "s" }));
+        }
+        if trimmed > 0 {
+            parts.push(alloc::format!("{trimmed} join{} trimmed to the in mark", if trimmed == 1 { "" } else { "s" }));
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(parts.join(", "))
+    }
+}
+
 // ---- STRIALINKAUTOINSERT (LEDGER SR9811): the pair one lay laid, linked (named tail block) ----
 // `EditorState::place_tracks_at_playhead` (SR976) is THE road that lays one source range on several tracks in one act
 // (`insert` / `overwrite` of a loaded source, the source drop, the bin's unused AV reel). `link_laid` gives the copy it

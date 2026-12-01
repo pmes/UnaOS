@@ -34967,3 +34967,98 @@ fn striarecentmediapath_open_recent_reads_the_document() {
     assert_eq!(face.watch_reels(), vec!["A".to_string()], "A watched at the document's file");
     println!("striarecentmediapath: open-recent 2 -> {}", face.note.as_deref().unwrap_or_default());
 }
+// ---- STRIASNAPSHOTEDLAUTOSAVE (LEDGER SR10090): the autosave carries the kept versions; recover installs them (named tail block) ----
+
+/// Keep v1, then AUTOSAVE_EDITS splits: the autosave holds the timeline then `* UNA SNAPSHOT "v1" ` lines; a fresh face on
+/// the plain document keeps none until `recover`, which applies the timeline as one undo step and lists v1 (no commit);
+/// `snapshot-restore v1` gives the fixture back. A malformed kept line still recovers the timeline and names the refusal
+/// against the autosave's path (line N = the text's lines + 1, hand-worked), keeping none. Written, not run.
+#[test]
+fn striasnapshotedlautosave_autosave_carries_and_recover_installs() {
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() });
+    let (mut face, doc, tl0) = striaautosave_face("snapshotedl");
+    assert!(typed(&mut face, "snapshot v1"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for t in 1..=AUTOSAVE_EDITS as i64 {
+        striaautosave_split(&mut face, t);
+    }
+    assert!(!face.autosave_tick());
+    let auto = autosave_path(&doc);
+    let text = std::fs::read_to_string(&auto).unwrap();
+    assert!(text.starts_with(&edl::write(&face.state.timeline, "cut").unwrap()), "the timeline first\n{text}");
+    assert!(text.contains("\n* UNA SNAPSHOT \"v1\" TITLE: snapshot\n"), "{text}");
+    let (_, src) = synth_fixture();
+    let mut g = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    assert_eq!(g.state.snapshot_names(), Vec::<&str>::new(), "the plain document keeps none");
+    g.last_error = None;
+    assert!(g.verb("recover"));
+    assert!(g.last_error.is_none(), "{:?}", g.last_error);
+    assert_eq!(g.state.timeline.tracks, face.state.timeline.tracks, "the autosave's clips");
+    assert_eq!(g.state.undo_depth(), 1, "one undo step; the versions commit nothing");
+    assert_eq!(g.state.snapshot_names(), vec!["v1"]);
+    assert!(typed(&mut g, "snapshot-restore v1"));
+    assert_eq!((g.state.timeline == tl0, g.state.undo_depth()), (true, 2));
+    std::fs::write(&auto, format!("{text}* UNA SNAPSHOT \"v2 broken\n")).unwrap();
+    let n = text.lines().count() + 1;
+    let (_, src2) = synth_fixture();
+    let mut h = Face::new(EditorState::new(tl0.clone()), src2, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    h.last_error = None;
+    assert!(h.verb("recover"));
+    assert_eq!(h.state.timeline.tracks, face.state.timeline.tracks, "the timeline is recovered all the same");
+    assert_eq!(h.state.undo_depth(), 1);
+    assert_eq!(h.last_error, Some(format!("snapshots: {}: line {n}: not an EDL line", auto.display())));
+    assert_eq!(h.state.snapshot_names(), Vec::<&str>::new(), "parse_kept reads all or nothing");
+    println!("striasnapshotedlautosave: keep v1, {AUTOSAVE_EDITS} splits -> autosave carries v1; recover lists v1; broken line -> named refusal");
+}
+
+// ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): the range words name the joins they dropped and trimmed (named tail block) ----
+
+/// The synth fixture (V1 = A1 = A[13,23)@0 B[0,10)@10 A[23,33)@25) with a Dissolve on V1 at 10 dur 4 (A's handle 23..27,
+/// B's head 0..4) and an explicit audio crossfade on A1 at 10 dur 4, marked `a..b`.
+fn striaextractxfadenote_face(a: i64, b: i64) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let tl = tl.add_audio_xfade(1, 10, 4, timeline_core::Curve::EqualPower).unwrap().set_marks((Some(a), Some(b))).unwrap();
+    Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// Hand-worked: marks 12..15 trim both joins to dur 2 (they reach across 12): `lift-marks` and `extract-marks` each note
+/// `<word>: 2 joins trimmed to the in mark`, no error, one undo step; marks 10..15 drop both (cut ON the in mark):
+/// `lift-marks: 2 joins dropped`.
+#[test]
+fn striaextractxfadenote_face_note() {
+    let mut face = striaextractxfadenote_face(12, 15);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("lift-marks: 2 joins trimmed to the in mark"));
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 2);
+    let mut face = striaextractxfadenote_face(12, 15);
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("extract-marks: 2 joins trimmed to the in mark"));
+    assert_eq!(face.state.undo_depth(), 1);
+    let mut face = striaextractxfadenote_face(10, 15);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("lift-marks: 2 joins dropped"));
+    assert!(face.state.timeline.tracks[0].transitions.is_empty());
+    println!("striaextractxfadenote: lift-marks 12..15 -> 2 joins trimmed, 10..15 -> 2 joins dropped");
+}
+// ---- STRIAUNDOHISTTRACKGAINCH (LEDGER SR10099): the channel track gain step names its track in the history (named tail block) ----
+
+/// With V1's clip selected the face's `track-gain- A1` arms its name through the one name store: the history line reads
+/// `track-gain step -1.0 dB A1`, not the bare word. Written, not run; hand-worked.
+#[test]
+fn striaundohisttrackgainch_face_history() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("track-gain- A1"));
+    assert_eq!(face.state.undo_depth(), 1, "one step");
+    assert!(face.verb("history"));
+    let line = face.note.take();
+    assert_eq!(line.as_deref(), Some("history: 1 track-gain step -1.0 dB A1"));
+    println!("striaundohisttrackgainch: {line:?}");
+}
