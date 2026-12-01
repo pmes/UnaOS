@@ -4586,7 +4586,7 @@ impl Clip {
     }
     /// The placement shown at timeline tick `t`: the points' ([`XKeys::at`]) when keyed, else the static `xform`.
     pub fn xform_at(&self, t: i64) -> Xform {
-        self.xkeys.at(self.src_tick(t)).unwrap_or(self.xform)
+        self.xkeys.at(self.key_tick(t)).unwrap_or(self.xform) // STRIAXKEYSRATE (SR10018): the clip's own clock, its rate and direction (tests/ops.rs tail)
     }
     /// True when the clip is placed anywhere: a static placement other than the whole frame, or any point.
     pub fn placed(&self) -> bool {
@@ -5027,14 +5027,14 @@ mod striagainenvelope_tests {
 }
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the timeline ticks a keyed clip shows its points at (named tail block) ----
 // A clip's placement points sit on SOURCE ticks ([`XKeys`]); [`Clip::point_tick`] maps one back to the timeline (the
-// inverse of [`Clip::src_tick`], rate 1) and [`Clip::point_ticks`] yields only the points the clip SHOWS (a trim can leave
+// inverse of [`Clip::key_tick`]: [`Clip::key_at`], rated and reversed since SR10018) and [`Clip::point_ticks`] yields only the points the clip SHOWS (a trim can leave
 // a point outside the span). Read by the editor's `pip prev` / `pip next` and the painter's key marks.
 impl Clip {
-    /// The timeline tick source tick `src_t` shows at on this clip (rate 1).
+    /// The timeline tick source tick `src_t` shows at on this clip (the first tick that shows it, [`Clip::key_at`]).
     pub fn point_tick(&self, src_t: i64) -> i64 {
-        self.at + (src_t - self.src_in)
+        self.key_at(src_t) // STRIAXKEYSRATE (SR10018): the one inverse, rated and reversed (tests/ops.rs tail)
     }
-    /// The timeline ticks of the points this clip shows, ascending.
+    /// The timeline ticks of the points this clip shows, in the points' order (descending on a reversed clip).
     pub fn point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
         self.xkeys.iter().map(move |p| self.point_tick(p.0)).filter(move |&t| self.covers(t))
     }

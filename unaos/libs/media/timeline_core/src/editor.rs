@@ -4511,7 +4511,7 @@ impl EditorState {
         if c.xform_at(self.playhead) == xf {
             return Some(Ok(()));
         }
-        Some(match c.xkeys.with(c.src_tick(self.playhead), xf) {
+        Some(match c.xkeys.with(c.key_tick(self.playhead), xf) { // STRIAXKEYSRATE (SR10018): the source tick the playhead shows (tests/ops.rs tail)
             Some(k) => self.set_xkeys(k),
             None => Err(EditError::XKey),
         })
@@ -4531,8 +4531,8 @@ impl EditorState {
             ["pip", "unkey", "all"] if !c.xkeys.is_empty() => Some(crate::XKeys::NONE),
             ["pip", "unkey", "all"] => None,
             _ if !c.covers(ph) => None,
-            ["pip", "key"] => c.xkeys.with(c.src_tick(ph), c.xform_at(ph)),
-            _ => c.xkeys.without(c.src_tick(ph)),
+            ["pip", "key"] => c.xkeys.with(c.key_tick(ph), c.xform_at(ph)), // STRIAXKEYSRATE (SR10018): the source tick shown (tests/ops.rs tail)
+            _ => c.xkeys.without(c.key_tick(ph)), // STRIAXKEYSRATE (SR10018): the source tick shown (tests/ops.rs tail)
         };
         Some(match keys {
             Some(k) => self.set_xkeys(k),

@@ -9271,3 +9271,93 @@ fn striaopacityratefold_one_x_unchanged() {
         assert_eq!((c.key_tick(t), c.key_at(c.src_in + (t - c.at))), (c.src_in + (t - c.at), t), "tick {t}");
     }
 }
+// ---- STRIAXKEYSRATE (LEDGER SR10018): the placement points' clock at the clip's rate and direction (named tail block) ----
+
+/// B = source 1's 0..20 at tick 10 with placement points (0, the whole frame) and (10, `Xform::PIP`), at `rate_q16`,
+/// reversed when `rev`, on V1 alone.
+fn striaxkeysrate_b(rate_q16: u32, rev: bool) -> Timeline {
+    use timeline_core::{XKeys, Xform};
+    let (mut tl, _, b) = base();
+    let mut c = Clip::new(b, 0, 20, 10).at_rate(rate_q16).reversed(rev);
+    c.xkeys = XKeys::NONE.with(0, Xform::NONE).unwrap().with(10, Xform::PIP).unwrap();
+    tl.tracks[0].clips = vec![c];
+    tl.validate().unwrap();
+    tl
+}
+
+/// 2x: tick 15 shows source 10, so the picture sits on the source-10 point; the source-10 mark paints at 15 (before:
+/// drawn halfway, x 362 y 362 scale 625, and the mark at 20, past the clip). Hand-worked; written, not run.
+#[test]
+fn striaxkeysrate_rated_shows_and_marks() {
+    use timeline_core::Xform;
+    let tl = striaxkeysrate_b(0x2_0000, false);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.at, c.end()), (10, 20), "2x: ten ticks");
+    assert_eq!(c.xform_at(15), Xform::PIP, "2x: tick 15 shows source 10");
+    assert_eq!(c.xform_at(12), Xform { x: 290, y: 290, s: 700 }, "2x: tick 12 shows source 4");
+    assert_eq!(c.xform_at(19), Xform::PIP, "2x: the last tick shows source 18, past the last point");
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![10, 15], "2x: both points marked");
+    assert_eq!(tl.xform_at(0, 15), Xform::PIP, "the one lookup the render and the Player read");
+    println!("striaxkeysrate: 2x placement on the frame shown (hand-worked)");
+}
+
+/// Reversed 1x: tick 10 shows source 19 (held at PIP) and tick 29 shows source 0 (the whole frame); the marks paint at
+/// 29 and 19, descending (before: the move ran against the footage, marks at 10 and 20). Hand-worked; written, not run.
+#[test]
+fn striaxkeysrate_reversed_shows_and_marks() {
+    use timeline_core::Xform;
+    let tl = striaxkeysrate_b(0x1_0000, true);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.at, c.end()), (10, 30));
+    assert_eq!((c.xform_at(10), c.xform_at(29)), (Xform::PIP, Xform::NONE), "reversed: the move follows the footage");
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![29, 19], "reversed: the points' order, descending ticks");
+    assert_eq!(c.xform_at(19), Xform::PIP, "reversed: tick 19 shows source 10");
+    println!("striaxkeysrate: reversed placement on the frame shown (hand-worked)");
+}
+
+/// The `pip` words set, remove and seek through the same pair: a point set at the playhead is stored on the source tick
+/// shown there and marks under the playhead. Hand-worked; written, not run.
+#[test]
+fn striaxkeysrate_words() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::Xform;
+    let mut st = EditorState::new(striaxkeysrate_b(0x2_0000, false));
+    st.select(0, 0).unwrap();
+    st.seek(13);
+    assert_eq!(st.verb("pip key"), Some(Ok(())));
+    let c = st.selected().unwrap();
+    assert_eq!(c.xkeys.get(6), Some(Xform { x: 435, y: 435, s: 550 }), "2x: playhead 13 shows source 6");
+    assert_eq!(c.key_at(6), 13, "2x: the mark under the playhead");
+    assert_eq!(st.verb("pip unkey"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| (c.xkeys.len(), c.xkeys.get(6))), Some((2, None)), "2x: unkey removes the shown point");
+    st.seek(10);
+    assert_eq!(st.verb("pip next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15, "2x: the source-10 point's tick");
+
+    let mut st = EditorState::new(striaxkeysrate_b(0x1_0000, true));
+    st.select(0, 0).unwrap();
+    st.seek(12);
+    assert_eq!(st.verb("pip key"), Some(Ok(())));
+    assert_eq!(st.selected().and_then(|c| c.xkeys.get(17)), Some(Xform::PIP), "reversed: playhead 12 shows source 17");
+    st.seek(29);
+    assert_eq!(st.verb("pip prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 19, "reversed: the source-10 point's tick");
+    println!("striaxkeysrate: pip key / unkey / next / prev on the shown source tick (hand-worked)");
+}
+
+/// At 1x forward the placement lookup and the point ticks are the old identity shift (V1's B[20,30)@10, SR9069's
+/// points 22, 27, 35; written, not run).
+#[test]
+fn striaxkeysrate_one_x_unchanged() {
+    use timeline_core::{XKeys, Xform};
+    let (tl, _, _) = base();
+    let k = XKeys::NONE.with(22, Xform::PIP).unwrap().with(27, Xform::NONE).unwrap().with(35, Xform::PIP).unwrap();
+    let c = tl.set_xkeys(0, 1, k).unwrap().tracks[0].clips[1];
+    for s in [22, 27, 35] {
+        assert_eq!(c.point_tick(s), c.at + (s - c.src_in), "source {s}");
+    }
+    for t in c.at..c.end() {
+        assert_eq!(c.xform_at(t), k.at(c.src_tick(t)).unwrap(), "tick {t}");
+    }
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![12, 17]);
+}
