@@ -35475,3 +35475,20 @@ fn striapipnavone_face_pip_prev_no_point() {
     assert_eq!((face.state.playhead, face.state.undo_depth()), (11, 3));
     println!("striapipnavone: face pip prev from 11 -> pip prev: no point that way (hand-worked)");
 }
+// ---- STRIAUNDOHISTTRACKGAINUNITY (LEDGER SR10157): the unity channel form names its amount and its track in the history (named tail block) ----
+
+/// With V1's clip selected the face's `track-gain- A1` then `track-gain A1` arm their names through the one name store:
+/// the history line reads `track-gain 0.0 A1` for the unity step, not the bare word. Written, not run; hand-worked.
+#[test]
+fn striaundohisttrackgainunity_face_history() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("track-gain- A1"));
+    assert!(face.verb("track-gain A1"));
+    assert_eq!(face.state.undo_depth(), 2, "two steps");
+    assert!(face.verb("history"));
+    let line = face.note.take();
+    assert_eq!(line.as_deref(), Some("history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1"));
+    println!("striaundohisttrackgainunity: {line:?}");
+}
