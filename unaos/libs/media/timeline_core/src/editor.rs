@@ -13124,7 +13124,8 @@ impl EditorState {
     /// earlier. Err: `already on an edge or a marker`, or `no clip edge or marker to snap to`.
     pub fn playhead_snap_target(&self) -> Result<i64, &'static str> {
         let (ph, end) = (self.playhead, self.timeline.end().max(0));
-        let t: Vec<i64> = self.jump_targets(Jump::Cut).into_iter().chain(self.jump_targets(Jump::Marker)).filter(|&x| x <= end).collect();
+        let edges = self.timeline.tracks.iter().flat_map(|tr| tr.clips.iter().flat_map(|c| [c.at, c.end()])); // SR10224: the word's own targets, clip edges and markers; `jump_targets(Jump::Cut)` also holds SR836's drag targets (tick 0, the export marks), which made an empty timeline read "already on an edge"
+        let t: Vec<i64> = edges.chain(self.jump_targets(Jump::Marker)).filter(|&x| x <= end).collect();
         if t.contains(&ph) {
             return Err("already on an edge or a marker");
         }
