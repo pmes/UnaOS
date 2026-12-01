@@ -28816,3 +28816,23 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIAGAPTRACKSLINK (LEDGER SR9813): gap-close-tracks names the linked clip it would part (named tail block) ----
+
+/// The synth fixture with clip 3 of V1 and of A1 linked (group 1) and A1's moved to 27: V1 closes 5, A1 closes 7, so
+/// `gap-close-tracks` is refused by name, A1 clip 3 named around the ONE Display text; no note, no undo step.
+#[test]
+fn striagaptrackslink_face() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[2].group = 1;
+    tl0.tracks[1].clips[2].group = 1;
+    tl0.tracks[1].clips[2].at = 27;
+    tl0.validate().unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.to_string() });
+    assert!(input(&mut face, "gap-close-tracks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-close-tracks: A1 clip 3: a linked clip would come apart: the tracks close by different amounts; use gap-close-sync"));
+    assert_eq!((face.note.as_deref(), face.state.undo_depth()), (None, 0));
+    assert_eq!(face.state.timeline, tl0, "untouched");
+    println!("striagaptrackslink: face gap-close-tracks refused, A1 clip 3 named");
+}

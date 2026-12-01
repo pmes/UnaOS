@@ -9209,3 +9209,80 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIAGAPTRACKSLINK (LEDGER SR9813): gap-close-tracks refuses to part a linked clip (named tail block) ----
+
+/// V1: X [0,40) group 0 and L at 60 group 1; A1: L' at 60 group 1. V1 closes 20, A1 closes 60.
+fn striagaptrackslink_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 40, 0), Clip { group: 1, ..Clip::new(a, 40, 80, 60) }];
+    tl.tracks[1].clips = vec![Clip { group: 1, ..Clip::new(a, 40, 80, 60) }];
+    tl.validate().unwrap();
+    tl
+}
+
+/// The linked pair would part by 40 ticks: the whole act is refused by name (`LinkSplit`), A1 clip 0 named first, the
+/// input untouched; two mates on ONE track with a gap between them refuse the same way.
+#[test]
+fn striagaptrackslink_refused() {
+    let tl = striagaptrackslink_tl();
+    let before = tl.clone();
+    assert_eq!(tl.close_gaps_tracks(), Err(EditError::LinkSplit));
+    assert_eq!(format!("{}", EditError::LinkSplit), "a linked clip would come apart: the tracks close by different amounts");
+    assert_eq!(tl.close_gaps_tracks_split(), Some((1, 0)));
+    assert_eq!(tl, before, "pure");
+    let mut one = striagaptrackslink_tl();
+    one.tracks[1].clips.clear();
+    one.tracks[0].clips[0].group = 1;
+    one.tracks[0].clips[0].at = 10;
+    one.validate().unwrap();
+    assert_eq!((one.close_gaps_tracks(), one.close_gaps_tracks_split()), (Err(EditError::LinkSplit), Some((0, 1))), "same-track mates closing by 10 and 20");
+    println!("striagaptrackslink: linked pair parted -> LinkSplit at A1 clip 0; same-track mates -> LinkSplit");
+}
+
+/// A linked pair whose tracks close by the same amount closes: both mates at 10, no split.
+#[test]
+fn striagaptrackslink_same_delta() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip { group: 1, ..Clip::new(a, 40, 80, 30) }];
+    }
+    tl.validate().unwrap();
+    assert_eq!(tl.close_gaps_tracks_split(), None);
+    let closed = tl.close_gaps_tracks().unwrap();
+    assert_eq!((closed.tracks[0].clips[1].at, closed.tracks[1].clips[1].at), (10, 10));
+    assert_eq!(tl.link_split(&closed), None);
+    println!("striagaptrackslink: equal closes keep the pair: both at 10");
+}
+
+/// SR9351's own fixture (group 0 everywhere) closes exactly as before: no split.
+#[test]
+fn striagaptrackslink_unlinked_unchanged() {
+    let (tl, a, b, c) = striagapwords_tl();
+    let mut tl = tl;
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    tl.validate().unwrap();
+    assert_eq!(tl.close_gaps_tracks_split(), None);
+    let closed = tl.close_gaps_tracks().unwrap();
+    for t in 0..2 {
+        assert_eq!(closed.tracks[t].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(c, 0, 10, 20)], "track {t}");
+    }
+    assert_eq!(tl.link_split(&closed), None);
+    println!("striagaptrackslink: unlinked close unchanged");
+}
+
+/// Through `EditorState::verb`: the refusal commits nothing.
+#[test]
+fn striagaptrackslink_verb() {
+    use timeline_core::editor::EditorState;
+    let tl = striagaptrackslink_tl();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("gap-close-tracks"), Some(Err(EditError::LinkSplit)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    println!("striagaptrackslink: gap-close-tracks refused, no undo step");
+}

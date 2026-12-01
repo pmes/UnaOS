@@ -484,6 +484,7 @@ pub enum EditError {
     NothingUnused,
     /// STRIAGAPCLOSETRACKS (SR9351): closing every track's gaps would move an audio fade apart from the video transition it pairs with (or pair a new one).
     Pairing,
+    LinkSplit, // STRIAGAPTRACKSLINK (SR9813): closing every track's gaps would move a linked clip by a different amount than its group's other members
     /// STRIACLIPFILLGAP (SR9361): no next clip on the selected clip's track, or it butts the selected clip (no gap to fill).
     NoGap,
     Attrs, // STRIAATTRSCLIP (SR9358): `attrs-copy` with nothing selected or an extra word; `attrs-paste` with an empty slot, nothing selected, an unknown family word, or `opacity` named with only audio targets
@@ -562,6 +563,7 @@ impl core::fmt::Display for EditError {
             EditError::NoLink => "nothing linked to the selection to add",
             EditError::NothingUnused => "every reel is used",
             EditError::Pairing => "a paired audio fade would come apart: the tracks close by different amounts",
+            EditError::LinkSplit => "a linked clip would come apart: the tracks close by different amounts", // STRIAGAPTRACKSLINK (SR9813)
             EditError::NoGap => "no gap beside the selected clip to fill",
             EditError::Attrs => "attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)", // STRIAATTRSCLIP (SR9358)
             EditError::CenterMarks => "clip-center-marks needs the in and out marks",
@@ -7751,7 +7753,7 @@ impl Timeline {
         if !closed {
             return Err(EditError::Gap);
         }
-        self.pairs_kept(&tl)?;
+        self.pairs_kept(&tl)?; if self.link_split(&tl).is_some() { return Err(EditError::LinkSplit); } // STRIAGAPTRACKSLINK (SR9813): a linked clip moving apart from its group refuses the whole act (file tail)
         Ok(tl)
     }
 
@@ -8077,5 +8079,40 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIAGAPTRACKSLINK (LEDGER SR9813): the first linked clip a per-track close would part (named tail block) ----
+// NLE-GAP-CLOSE-TRACKS-LINK. `close_gaps_tracks` closes each track on its own, so a linked group (SR863 `Clip::group`)
+// whose clips sit on tracks closing by different amounts would come apart. [`Timeline::link_split`] is the ONE walk: each
+// nonzero group's first-seen move (`after.at - self.at`, indices stable: a close only moves clips) against every later
+// member's; the first that differs is returned, and `close_gaps_tracks` refuses the whole act (`EditError::LinkSplit`).
+// Two mates on ONE track with a gap between them move by different amounts too, and refuse the same way. Group 0 never
+// trips, so an unlinked timeline closes exactly as before. [`Timeline::close_gaps_tracks_split`] names the clip for the
+// face: the existing guard-free fold `close_gaps_all_once` (no copy) read through the same walk.
+impl Timeline {
+    /// STRIAGAPTRACKSLINK: the first `(track, idx)` (track then clip order) of a linked clip whose move from `self` to
+    /// `after` differs from its group's first-seen move; `None` when every group moves as one (always for group 0).
+    pub fn link_split(&self, after: &Timeline) -> Option<(usize, usize)> {
+        let mut seen: Vec<(u32, i64)> = Vec::new();
+        for (ti, t) in self.tracks.iter().enumerate() {
+            for (ci, c) in t.clips.iter().enumerate() {
+                if c.group == 0 {
+                    continue;
+                }
+                let Some(d) = after.tracks.get(ti).and_then(|a| a.clips.get(ci)).map(|a| a.at - c.at) else { continue };
+                match seen.iter().find(|(g, _)| *g == c.group) {
+                    Some(&(_, first)) if first != d => return Some((ti, ci)),
+                    Some(_) => {}
+                    None => seen.push((c.group, d)),
+                }
+            }
+        }
+        None
+    }
+
+    /// STRIAGAPTRACKSLINK: the linked clip `close_gaps_tracks` would part (see [`Timeline::link_split`]); `None` when no
+    /// group would part or the guard-free fold itself refuses.
+    pub fn close_gaps_tracks_split(&self) -> Option<(usize, usize)> {
+        self.close_gaps_all_once().and_then(|after| self.link_split(&after))
     }
 }

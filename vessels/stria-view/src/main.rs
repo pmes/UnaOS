@@ -8571,3 +8571,23 @@ mod striaselectkind_tests {
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
 }
+// ---- STRIAGAPTRACKSLINK (LEDGER SR9813): the Close All Gaps button names the linked clip it would part (named tail block) ----
+#[cfg(test)]
+mod striagaptrackslink_tests {
+    use super::*;
+
+    /// The `Close All Gaps` button's word on the synth fixture with clip 3 of V1 and A1 linked and A1's at 27: the one
+    /// error names A1 clip 3 around the Display text, nothing committed.
+    #[test]
+    fn striagaptrackslink_button() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[0].clips[2].group = 1;
+        tl.tracks[1].clips[2].group = 1;
+        tl.tracks[1].clips[2].at = 27;
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gap-close-tracks");
+        assert_eq!(errors, vec!["gap-close-tracks: A1 clip 3: a linked clip would come apart: the tracks close by different amounts; use gap-close-sync".to_string()]);
+        assert_eq!(face.state.undo_depth(), 0);
+        println!("striagaptrackslink: Close All Gaps refused, A1 clip 3 named");
+    }
+}

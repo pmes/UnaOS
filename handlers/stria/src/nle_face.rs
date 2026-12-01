@@ -16304,7 +16304,7 @@ impl Face {
                 self.last_error = None;
                 self.note = if v == "gap-close-sync" { Some(format!("{v}: {sn} span{} closed, {st} ticks", if sn == 1 { "" } else { "s" })) } else if v == "gap-close-tracks" { Some(format!("{v}: {gn} gap{} closed on {gm} track{}", if gn == 1 { "" } else { "s" }, if gm == 1 { "" } else { "s" })) } else if v == "gap-close-all" { Some(format!("{v}: {n} gap{} closed", if n == 1 { "" } else { "s" })) } else { span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b))) }; // STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks closed (file tail); STRIAGAPCLOSEALL (SR9329): the count closed (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks closed (file tail)
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.last_error = Some(self.link_split_text(v, e).unwrap_or_else(|| format!("{v}: {e}"))), // STRIAGAPTRACKSLINK (SR9813): a LinkSplit refusal names the clip (file tail)
         }
         Some(true)
     }
@@ -20110,5 +20110,21 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIAGAPTRACKSLINK (LEDGER SR9813): a gap-close-tracks that would part a linked clip names it (named tail block) ----
+// The parent `gap_word`'s refusal line asks `link_split_text` first: on `EditError::LinkSplit` it names the first linked
+// clip the close would part, by track label and 1-based index, read through timeline_core's
+// `Timeline::close_gaps_tracks_split` on the untouched timeline, around the ONE Display text:
+// `<word>: <label> clip <n>: <EditError>; use gap-close-sync`. Any other refusal (or no clip found): `None`, so the
+// parent's `<word>: <EditError>` stands.
+impl Face {
+    /// STRIAGAPTRACKSLINK: the named refusal text for a `LinkSplit`; `None` for any other error.
+    fn link_split_text(&self, v: &str, e: EditError) -> Option<String> {
+        if e != EditError::LinkSplit {
+            return None;
+        }
+        let (t, i) = self.state.timeline.close_gaps_tracks_split()?;
+        Some(format!("{v}: {} clip {}: {e}; use gap-close-sync", self.state.timeline.track_label(t), i + 1))
     }
 }
