@@ -1047,7 +1047,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
     let tl = &st.timeline;
     let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
     let mt = crate::shell::vfs_mount_table();
-    speed_note(tlrated_unheld but a video hold); let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: Vec::new(), seqs: Vec::new() }; // STRIAKSPEED (SR9012): a rated clip plays (video through src_at, audio at the effective rate); the SR829 refusal is gone; STRIAKFREEZE (SR9008): but a video hold (timeline_core `rated_unheld`) // STRIAKTITLE (LEDGER SR9009): the titles beside the reels // STRIAKSEQ (LEDGER SR9065): none opened yet (file tail)
+    speed_note(tl); let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: Vec::new(), seqs: Vec::new() }; // STRIAKSPEED (SR9012): a rated clip plays (video through src_at, audio at the effective rate); the SR829 refusal is gone; STRIAKFREEZE (SR9008): but a video hold (timeline_core `rated_unheld`) // STRIAKTITLE (LEDGER SR9009): the titles beside the reels // STRIAKSEQ (LEDGER SR9065): none opened yet (file tail)
     for s in &tl.sources {
         if let Some(t) = &s.title { reels.titles.push((s.id, t.clone(), timeline_core::view::title_look(tl, s.id))); continue; } let Some(rp) = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| mt.stat(p).is_ok()) else { // STRIAKTITLE (LEDGER SR9009): a title is no file: drawn by `title_card` (file tail)
             if seq_open(&mut reels, dir, s)? { continue; } return Err(("reel-missing", Some(alloc::format!("no file for reel {} beside the EDL ({}/{}.MP4|.WEBM|.MKV|.WAV)", s.reel, dir, s.reel)))); // STRIAKSEQ (LEDGER SR9065): no movie file, a reel directory of numbered frames (file tail)
@@ -1099,7 +1099,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
                 Frame { pts_ms, w: fw as usize, h: fh as usize, px: alloc::vec![0; fw as usize * fh as usize].into(), ord: None }
             }
             Some(id) if seq_skip(&reels, id, pts_ms, seek_ms, &mut run) => Frame { pts_ms, w: fw as usize, h: fh as usize, px: alloc::vec![0; fw as usize * fh as usize].into(), ord: None }, Some(id) => { // STRIAKSEQSOUND (LEDGER SR9103): a sequence step before the seek is not read or decoded, it is never shown (file tail)
-                let live = run.as_ref().map(|x| x.src); let (w, h, px, ord) = match title_card(&reels, id, fw as usize, fh as usize, &mut run) { Some(c) => c, None => match edl_held(&held, live, s, id) { Some(f) => f, None => edl_keep(&mut held, &holds, s, id, edl_rated(&reels, tl, &mut run, s, id, rep)?) }; // STRIAKFREEZE (SR9008): a hold's repeat shows the held picture, no decode (file tail) // STRIAKSPEED (SR9012): held or decoded forward to the step's source tick through THE edl_frame (file tail) } // STRIAKTITLE (LEDGER SR9009): a title's frame is its card (file tail)
+                let live = run.as_ref().map(|x| x.src); let (w, h, px, ord) = match title_card(&reels, id, fw as usize, fh as usize, &mut run) { Some(c) => c, None => match edl_held(&held, live, s, id) { Some(f) => f, None => edl_keep(&mut held, &holds, s, id, edl_rated(&reels, tl, &mut run, s, id, rep)?) } }; // STRIAKFREEZE (SR9008): a hold's repeat shows the held picture, no decode (file tail) // STRIAKSPEED (SR9012): held or decoded forward to the step's source tick through THE edl_frame (file tail); STRIAKTITLE (LEDGER SR9009): a title's frame is its card (file tail)
                 coded(rep, s.out_t, ord, &px); let px = edl_grade(tl.grade_at(s.track, s.out_t, false), px); Frame { pts_ms, w, h, px, ord: ord.map(|n| (s.out_t, n)) } // STRIAGRADENEXT (SR992): the clip's grade after the coded witness (file tail)
             }
         };
@@ -1231,7 +1231,7 @@ fn edl_mix(
                 }
             }
             match title_card(reels, o, w, h, mix).map(Ok).unwrap_or_else(|| edl_frame(reels, tb, mix, o, m.src_t, m.seek.is_some(), rep, true)) { // STRIAKTITLE (LEDGER SR9009): a title as the outgoing is its card (file tail)
-                Ok((ow, oh, px, _)) if (ow, oh) == (w, h) => edl_graded(og, unpack(crop_rgb(px.rgb(), w, h, oc.0, oc.1).as_deref().unwrap_or(px.rgb())), // STRIAGRADENEXT (SR992): the outgoing frame graded, from-black stays black (file tail) // STRIAKCROP (SR9010): the outgoing through its clip's crop (file tail)
+                Ok((ow, oh, px, _)) if (ow, oh) == (w, h) => edl_graded(og, unpack(crop_rgb(px.rgb(), w, h, oc.0, oc.1).as_deref().unwrap_or(px.rgb()))), // STRIAGRADENEXT (SR992): the outgoing frame graded, from-black stays black (file tail) // STRIAKCROP (SR9010): the outgoing through its clip's crop (file tail)
                 Ok((ow, oh, px, _)) if ow * oh > 0 && px.rgb().len() == ow * oh => mix_fit(rep, o, &px, ow, oh, w, h, fit), // STRIAHANDLEFIT (SR9117): another size fitted, not refused (file tail)
                 Ok((ow, oh, _, _)) => {
                     *mix = None;
@@ -1275,7 +1275,7 @@ fn slot_room(w: usize, h: usize) -> Result<(), String> {
 fn edl_refuse(rep: &mut EdlReport, why: &str) {
     rep.mix_refused += 1; rep.layer_refused += rep.layer.is_some() as u64; // STRIAKOPACITY (SR9013): an opacity tick refused (file tail)
     if rep.mix_refused <= 4 {
-        let (what, tail) = refuse_words(rep.mix_what); if !layer_refused_line(rep, why) { serial_println!("[vplay] {}: second decoder slot refused ({}){}", what, why, tail); // STRIAOPACITYNEXT (SR993): `opacity` for an opacity tick, the transition line unchanged (file tail) } // STRIAKOPACITY (SR9013): an opacity tick's refusal names its layer (file tail)
+        let (what, tail) = refuse_words(rep.mix_what); if !layer_refused_line(rep, why) { serial_println!("[vplay] {}: second decoder slot refused ({}){}", what, why, tail); } // STRIAOPACITYNEXT (SR993): `opacity` for an opacity tick, the transition line unchanged (file tail); STRIAKOPACITY (SR9013): an opacity tick's refusal names its layer (file tail)
     }
 }
 
@@ -1492,8 +1492,8 @@ mod snd {
             return;
         }
         *SND.lock() = Some(Snd {
-            q: rated_q(&back: rev_layers(tl, &runs),
-            runs, tl), runs, // STRIAKSPEED (SR9012): every layer's speed through timeline_core's `AudioRun::layer_rate`
+            q: rated_q(&runs, tl), back: rev_layers(tl, &runs),
+            runs, // STRIAKSPEED (SR9012): every layer's speed through timeline_core's `AudioRun::layer_rate`
             tb: tl.tb,
             reels: rs,
             slots,
@@ -2087,7 +2087,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         }
         let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail)
         match edit_verb_or_jump(st, verb) {
-            Some(Ok(())) if st.timeline != before => { { edit_dur_note(st, verb, at); { edit_size_note(st, verb, at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } // STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail)
+            Some(Ok(())) if st.timeline != before => { edit_audio_note(st, verb, at); edit_size_note(st, verb, at); edit_track_note(st, verb, at, gone); edit_opacity_note(st, verb, at); edit_dur_note(st, verb, at) } // STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail)
             Some(Ok(())) => {
                 serial_println!("[nle] edit {} at={} unchanged", verb, at);
                 return None;
