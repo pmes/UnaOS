@@ -225,6 +225,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ "track-cut-marks", a, b] if !a.is_empty() && !b.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:1` / `track-cut-marks:1:split` (the face parses the pair; an empty part stays a bad token)
         ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", arg.join(":")) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
         ["marker-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("marker-every {h}:{m}:{sec}:{fr}") }, // STRIAMARKEREVERYTC (SR9489): `marker-every:00:00:02:12` (the `:` split gives four parts, joined back)
+        ["split-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("split-every {h}:{m}:{sec}:{fr}") }, // STRIASPLITEVERYTCWITNESS (SR9923): `split-every:00:00:00:04` (the `:` split gives four parts, joined back)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -8569,5 +8570,44 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIASPLITEVERYTCWITNESS (LEDGER SR9923): `--do split-every:HH:MM:SS:FF` (named tail block) ----
+#[cfg(test)]
+mod striaspliteverytcwitness_tests {
+    use super::*;
+
+    /// `--do at:12:0,split-every:00:00:00:04` (the token splits on `:`; the arm joins the four parts back) cuts the clicked
+    /// B[0,10)@10 into 4 + 4 + 2 exactly as `split-every:4` does, the three pieces selected, ONE undo step.
+    #[test]
+    fn striaspliteverytcwitness_do_split_every_timecode() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "at:12:0,split-every:00:00:00:04");
+        assert!(errors.is_empty(), "{errors:?}");
+        let ats: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        assert_eq!(ats, vec![(0, 10), (10, 4), (14, 4), (18, 2), (25, 10)]);
+        assert_eq!(face.state.set, vec![(0, 1), (0, 2), (0, 3)]);
+        assert_eq!(face.state.selection, Some((0, 1)));
+        assert_eq!(face.state.undo_depth(), depth + 1);
+        println!("striaspliteverytcwitness: track 0 {ats:?}, set {:?}", face.state.set);
+    }
+
+    /// `--do at:12:0,split-every:00:00:00:30` (frame 30 at 25 fps is no timecode) is refused by the word's own text;
+    /// the clips and the undo depth are unchanged.
+    #[test]
+    fn striaspliteverytcwitness_bad_timecode_refused() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:0").is_empty());
+        let before: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "split-every:00:00:00:30");
+        assert!(errors.iter().any(|e| e.contains("split-every:")), "{errors:?}");
+        let after: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        assert_eq!(after, before);
+        assert_eq!(face.state.undo_depth(), depth);
     }
 }
