@@ -1047,8 +1047,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
     let tl = &st.timeline;
     let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
     let mt = crate::shell::vfs_mount_table();
-    if let Some(c) = tl.rated_unheld() { return Err(("rate-unsupported", Some(alloc::format!("a clip at rate {:#x} (the Player's EDL mode plays every clip at 1x but a video hold)", c.rate_q16)))); } let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: Vec::new(), seqs: Vec::new() }; // NLE-SPEED-KERNEL (SR829): a rated clip is refused by name, never played at 1x; STRIAKFREEZE (SR9008): but a video hold (timeline_core `rated_unheld`); STRIAKTITLE (LEDGER SR9009): the titles beside the reels; STRIAKSEQ (LEDGER SR9065): none opened yet (file tail)
-    speed_note(tl); let mut reels = Reels { tb: tl.tb, reels: Vec::new() }; // STRIAKSPEED (SR9012): a rated clip plays (video through src_at, audio at the effective rate); the SR829 refusal is gone
+    speed_note(tl); let mut reels = Reels { tb: tl.tb, reels: Vec::new(), titles: Vec::new(), seqs: Vec::new() }; // STRIAKSPEED (SR9012): a rated clip plays (video through src_at, audio at the effective rate); the SR829 refusal is gone, and with it STRIAKFREEZE's (SR9008) narrowed `rated_unheld` refusal // STRIAKTITLE (LEDGER SR9009): the titles beside the reels // STRIAKSEQ (LEDGER SR9065): none opened yet (file tail)
     for s in &tl.sources {
         if let Some(t) = &s.title { reels.titles.push((s.id, t.clone(), timeline_core::view::title_look(tl, s.id))); continue; } let Some(rp) = [".MP4", ".WEBM", ".MKV", ".WAV"].iter().map(|x| alloc::format!("{}/{}{}", dir, s.reel, x)).find(|p| mt.stat(p).is_ok()) else { // STRIAKTITLE (LEDGER SR9009): a title is no file: drawn by `title_card` (file tail)
             if seq_open(&mut reels, dir, s)? { continue; } return Err(("reel-missing", Some(alloc::format!("no file for reel {} beside the EDL ({}/{}.MP4|.WEBM|.MKV|.WAV)", s.reel, dir, s.reel)))); // STRIAKSEQ (LEDGER SR9065): no movie file, a reel directory of numbered frames (file tail)
@@ -1062,10 +1061,8 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
         );
         reels.reels.push(Reel { id: s.id, d, v, a });
     }
-    if let Some(t) = tl.sources.iter().find(|s| s.title.is_some()) { return Err(("title-unsupported", Some(alloc::format!("title reel {} (the Player's EDL mode draws no title card)", t.reel)))); } if tl.tracks.iter().any(|t| t.clips.iter().any(|c| c.crop != timeline_core::Crop::NONE)) { return Err(("crop-unsupported", Some(String::from("the EDL crops a clip (* UNA CROP): the Player's frame road has no crop pass")))); } // NLE-CROP-KERNEL (SR867): a cropped clip refused by name, not shown uncropped (STRIACROP, LEDGER SR867)
     // NLE-GRADE-KERNEL BUILT by STRIAGRADENEXT (SR992): each step graded below, the outgoing side of a mix in edl_mix (edl_grade / edl_graded, file tail)
-    let steps = timeline_core::schedule::schedule(tl, 0..tl.end_playing(), &reels); job_sched(jid, &steps); let steps = steps.map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?; // NLE-TITLE-KERNEL (SR828): a titled source is refused by name, never scheduled onto a frame road with no title arm; STRIAKSTACKJOB (SR9207): the job keeps a typed verdict of its schedule, the band reads it (file tail); STRIACLIPOFFMORE (SR9219): the programme's end
-    let steps = timeline_core::schedule::schedule(tl, 0..tl.end(), &reels).map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?; // STRIAKTITLE (LEDGER SR9009): a titled source is scheduled (every frame its own key) and drawn by `title_card` (file tail)
+    let steps = timeline_core::schedule::schedule(tl, 0..tl.end_playing(), &reels); job_sched(jid, &steps); let steps = steps.map_err(|e| ("schedule-refused", Some(alloc::format!("schedule: {}", e))))?; // STRIAKTITLE (LEDGER SR9009): a titled source is scheduled (every frame its own key) and drawn by `title_card` (file tail) // STRIAKSTACKJOB (SR9207): the job keeps a typed verdict of its schedule, the band reads it (file tail) // STRIACLIPOFFMORE (SR9219): the programme's end
     rep.reels = reels.reels.len(); super::export::set_reels(jid, tl.reels_colour(|id| reels.get(id).and_then(|r| r.v.as_ref()).and_then(|v| v.1.colour))); super::export::set_extras(jid, demux_core::build::Mp4Extras { chapters: tl.chapter_starts(0..tl.end()), ..Default::default() }); // STRIAEXPORTCHAPTERSCLI (SR9136): the range's markers as the export file's chapters, handed whole (video/export.rs tail); EXPORTCOLOURPRIM (rmbp-ledger B979): the reels' one primaries / transfer pair, the export file's (video/export.rs)
     rep.clips = tl.tracks.iter().map(|t| t.clips.len()).sum();
     rep.steps = steps.len();
@@ -1076,7 +1073,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
     }
     // the facts: the first scheduled video reel sizes the picture (and the gaps); the EDL's rate is the clock's
     let first = steps.iter().filter(|s| s.kind == Kind::Video).filter_map(|s| s.src).find(|id| reels.titles.iter().all(|t| t.0 != *id)).and_then(|id| reels.get(id)).and_then(|r| r.v.as_ref()); // STRIAKTITLE (LEDGER SR9009): a title sizes no frame
-    let Some((fw, fh, codec)) = first.map(|v| (v.1.width, v.1.height, tok(&v.1.codec))).or_else(|| timeline_core::view::title_size(tl, &steps, |id| reels.get(id).and_then(|r| r.v.as_ref()).map(|v| (v.1.width, v.1.height)).filter(|&(w, h)| w > 0 && h > 0)).map(|(w, h)| (w, h, "title"))).or_else(|| seq_facts(&steps, &reels)) else { // STRIAKTITLE (LEDGER SR9009): a title-only EDL sizes by timeline_core's `view::title_size`; STRIAKSEQ (LEDGER SR9065): a sequence reel sizes the picture too (file tail)
+    let Some((fw, fh, codec)) = first.map(|v| (v.1.width, v.1.height, tok(&v.1.codec))).or_else(|| timeline_core::view::title_size(tl, &steps, |id| reels.get(id).and_then(|r| r.v.as_ref()).map(|v| (v.1.width, v.1.height)).filter(|&(w, h)| w > 0 && h > 0)).map(|(w, h)| (w, h, "title"))) .or_else(|| seq_facts(&steps, &reels)) else { // STRIAKTITLE (LEDGER SR9009): a title-only EDL sizes by timeline_core's `view::title_size` // STRIAKSEQ (LEDGER SR9065): a sequence reel sizes the picture too (file tail)
         return Err(("no-video", Some(String::from("the EDL cuts no video"))));
     };
     let out_ms = |t: i64| (tl.tb.to_ns(t).max(0) as u64) / 1_000_000;
@@ -1087,13 +1084,13 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
         None => return Err(("superseded", None)),
     }
     let mut run: Option<EdlRun> = None;
-    let mut stack: [Option<EdlRun>; timeline_core::schedule::STACK_UNDER] = Default::default(); let mut mix: Option<EdlRun> = None; let mut seen = timeline_core::Crop::NONE; let holds = timeline_core::held_ticks(&steps); let mut held: Option<EdlHeld> = None; // STRIAKCROP (SR9010): the crop last named on the wire. NLE6MIX (B899): a transition's outgoing run, the second decoder slot; . STRIAKFREEZE (SR9008): the steps whose picture the next repeats (file tail); STRIASTACKKERNEL (SR9092): the third and fourth decoder slots, one per stack layer.
+    let mut stack: [Option<EdlRun>; timeline_core::schedule::STACK_UNDER] = Default::default(); let mut mix: Option<EdlRun> = None; let holds = timeline_core::held_ticks(&steps); let mut held: Option<EdlHeld> = None; let mut seen = timeline_core::Crop::NONE; // STRIAKCROP (SR9010): the crop last named on the wire. STRIASTACKKERNEL (SR9092): the third and fourth decoder slots, one per stack layer. NLE6MIX (B899): a transition's outgoing run, the second decoder slot. STRIAKFREEZE (SR9008): the steps whose picture the next repeats (file tail)
     for s in steps.iter().filter(|s| s.kind == Kind::Video) {
         let pts_ms = out_ms(s.out_t);
         if rep.plan.len() < SHOWN_CAP {
             rep.plan.push((s.out_t, s.src.map(|id| (id.0, s.src_t)), s.seek.is_some()));
         }
-        timeline_core::vmix::hand_stack(s, &mut run, &mut mix, &mut stack, |x| x.src); rep.mix_what = mix_what(tl, s); rep.layer = timeline_core::schedule::step_opacity(tl, s); let refused = edl_take(s, &mut run, &mut mix, fw as usize, fh as usize).err(); // STRIAOPACITYNEXT (SR993): an opacity tick's refusal names opacity (file tail); STRIAKOPACITY (SR9013): the step's layer opacity names its mix on the wire (file tail); STRIASTACK (SR9066): a stack deeper than two layers refused by name.; STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run (timeline_core's one run handoff); STRIASTACK (SR9066). STRIAOPACITYNEXT (SR993): an opacity tick's refusal names opacity (file tail)
+        timeline_core::vmix::hand_stack(s, &mut run, &mut mix, &mut stack, |x| x.src); rep.mix_what = mix_what(tl, s); rep.layer = timeline_core::schedule::step_opacity(tl, s); let refused = edl_take(s, &mut run, &mut mix, fw as usize, fh as usize).err(); // STRIASTACKKERNEL (SR9092): a layer that changes slot keeps its run (timeline_core's one run handoff); STRIASTACK (SR9066). STRIAOPACITYNEXT (SR993): an opacity tick's refusal names opacity (file tail) // STRIAKOPACITY (SR9013): the step's layer opacity names its mix on the wire (file tail)
         let mut frame = match s.src {
             None => {
                 if s.vmix.is_none() {
@@ -1108,7 +1105,7 @@ fn edl_run(jid: u32, path: &str, seek_ms: u64, rep: &mut EdlReport) -> Result<()
         };
         crop_own(&reels, tl, s, &mut frame, &mut seen); match (s.vmix, refused) {
             (Some(_), Some(why)) => edl_refuse(rep, &why),
-            (Some(m), None) => edl_mix(&reels, tl.tb, s.out_t, m, tl.grade_at(s.track, s.out_t, true), edl_out_slow(tl, s, m), &mut frame, &mut mix, (s, &mut stack), rep, (tl, s), out_crop(tl, s, &m), m.src.map_or(timeline_core::SizePolicy::Letterbox, |o| tl.reel_fit(o, false)))?, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail); STRIAKXFORM (LEDGER SR9011): the step, for its placement; STRIASTACKKERNEL (SR9092): the stack under the mixed layer; STRIAHANDLEFIT (SR9117): the outgoing reel's fit, by the rule lifted from the host; STRIAKRATED (SR9179): whether the outgoing holds (a clip slower than 1x, file tail)
+            (Some(m), None) => edl_mix(&reels, tl.tb, s.out_t, m, tl.grade_at(s.track, s.out_t, true), edl_out_slow(tl, s, m), &mut frame, &mut mix, (s, &mut stack), rep, (tl, s), out_crop(tl, s, &m) , m.src.map_or(timeline_core::SizePolicy::Letterbox, |o| tl.reel_fit(o, false)))?, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail) // STRIAKXFORM (LEDGER SR9011): the step, for its placement // STRIASTACKKERNEL (SR9092): the stack under the mixed layer // STRIAHANDLEFIT (SR9117): the outgoing reel's fit, by the rule lifted from the host // STRIAKRATED (SR9179): whether the outgoing holds (a clip slower than 1x, file tail)
             (None, _) => {}
         }
         if pts_ms < seek_ms {
@@ -1157,7 +1154,7 @@ fn edl_frame(
     rep: &mut EdlReport,
     outgoing: bool,
 ) -> Result<(usize, usize, Px, Option<u32>), (&'static str, Option<String>)> {
-    if let Some(f) = seq_frame(reels, id, src_t, slot) { return f; } if let Some(p) = edl_back(reels, tb, slot, id, src_t, seek, rep)? { return Ok(p); } let r = reels.get(id).ok_or_else(|| ("reel-missing", Some(alloc::format!("no reel for source {}", id.0))))?; // STRIAKSEQ (LEDGER SR9065): a sequence step reads and decodes its one file (file tail); STRIAKREVERSE (SR9095): a run stepping backwards is served from its back cache (file tail)
+    if let Some(f) = seq_frame(reels, id, src_t, slot) { return f; } if let Some(p) = edl_back(reels, tb, slot, id, src_t, seek, rep)? { return Ok(p); } let r = reels.get(id).ok_or_else(|| ("reel-missing", Some(alloc::format!("no reel for source {}", id.0))))?; // STRIAKSEQ (LEDGER SR9065): a sequence step reads and decodes its one file (file tail) // STRIAKREVERSE (SR9095): a run stepping backwards is served from its back cache (file tail)
     let (ti, vt, o) = r.v.as_ref().ok_or_else(|| ("no-video", Some(alloc::format!("reel {} has no video stream", id.0))))?;
     if seek || slot.as_ref().map(|x| x.src) != Some(id) {
         let reads: Vec<demux_core::SampleRead> = r.d.samples_from(*ti, o + tb.to_ns(src_t)).collect();
@@ -1214,7 +1211,7 @@ fn edl_mix(
     reels: &Reels,
     tb: timeline_core::Timebase,
     out_t: i64,
-    m: timeline_core::schedule::VideoMix, og: timeline_core::Grade, slow: bool, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail); STRIAKRATED (SR9179): the outgoing is a clip slower than 1x (its picture holds)
+    m: timeline_core::schedule::VideoMix, og: timeline_core::Grade, slow: bool, // STRIAGRADENEXT (SR992): the outgoing clip's grade (file tail) // STRIAKRATED (SR9179): the outgoing is a clip slower than 1x (its picture holds)
     frame: &mut Frame,
     mix: &mut Option<EdlRun>,
     stack: (&timeline_core::schedule::Step, &mut [Option<EdlRun>; timeline_core::schedule::STACK_UNDER]), // STRIASTACKKERNEL (SR9092): the step and its stack slots
@@ -1233,8 +1230,8 @@ fn edl_mix(
                     return Ok(());
                 }
             }
-            match title_card(reels, o, w, h, mix).map(Ok).unwrap_or_else(|| edl_tick(reels, tb, mix, o, m.src_t, m.seek.is_some(), slow, true, rep)) { // STRIAKTITLE (LEDGER SR9009): a title as the outgoing is its card (file tail); STRIAKRATED (SR9179): the outgoing's handle at its rate, held or decoded forward through THE edl_frame (file tail)
-                Ok((ow, oh, px, _)) if (ow, oh) == (w, h) => edl_graded(og, unpack(crop_rgb(px.rgb(), w, h, oc.0, oc.1).as_deref().unwrap_or(px.rgb())), // STRIAGRADENEXT (SR992): the outgoing frame graded, from-black stays black (file tail); STRIAKCROP (SR9010): the outgoing through its clip's crop (file tail)
+            match title_card(reels, o, w, h, mix).map(Ok).unwrap_or_else(|| edl_tick(reels, tb, mix, o, m.src_t, m.seek.is_some(), slow, true, rep)) { // STRIAKTITLE (LEDGER SR9009): a title as the outgoing is its card (file tail) // STRIAKRATED (SR9179): the outgoing's handle at its rate, held or decoded forward through THE edl_frame (file tail)
+                Ok((ow, oh, px, _)) if (ow, oh) == (w, h) => edl_graded(og, unpack(crop_rgb(px.rgb(), w, h, oc.0, oc.1).as_deref().unwrap_or(px.rgb()))), // STRIAGRADENEXT (SR992): the outgoing frame graded, from-black stays black (file tail) // STRIAKCROP (SR9010): the outgoing through its clip's crop (file tail)
                 Ok((ow, oh, px, _)) if ow * oh > 0 && px.rgb().len() == ow * oh => mix_fit(rep, o, &px, ow, oh, w, h, fit), // STRIAHANDLEFIT (SR9117): another size fitted, not refused (file tail)
                 Ok((ow, oh, _, _)) => {
                     *mix = None;
@@ -1453,7 +1450,7 @@ mod snd {
     }
 
     fn slot(track: usize, under: bool, id: u32, rate: u32, ch: u8, ri: usize) -> Slot {
-        Slot { track, under, id, rate, ch, aud: None, ri, off: 0, set: false, play: false, pend: Vec::new(), span: false, cut: false, done: false, pan_w: [65536; 2], meter_gain: (0, 0, 0), rev: None, pan_to_w: [65536; 2], cnt: 0 }
+        Slot { track, under, id, rate, ch, aud: None, ri, off: 0, set: false, play: false, pend: Vec::new(), span: false, cut: false, done: false, pan_w: [65536; 2], pan_to_w: [65536; 2], cnt: 0, meter_gain: (0, 0, 0) , rev: None }
     }
 
     /// The EDL's sound (see the section head); a refusal leaves the pictures playing silent.
@@ -1695,7 +1692,7 @@ mod snd {
                 self.slots[i].meter_gain = (e0, e1, cnt); if !mixer::set_gain_ramp(id, from, e1 as u16, n48) { // STRIAKMETER (SR9058): the ramp the level meter applies (file tail)
                     self.refuse("ramp-queue");
                 }
-                play = match self.seat_rev(i, li, s0, cnt) { Some(p) => p, None => self.seat(i, l.src, l.src_t, l.seek.is_some(), s0, self.q.get(self.slots[i].ri).and_then(|r| r.get(li)).copied().unwrap_or(0x1_0000)) }; // STRIAKSPEED (SR9012): the layer's speed; STRIAKREVERSE (SR9095): a reversed layer read forward from its lowest tick (section tail)
+                play = match self.seat_rev(i, li, s0, cnt) { Some(p) => p, None => self.seat(i, l.src, l.src_t, l.seek.is_some(), s0, self.q.get(self.slots[i].ri).and_then(|r| r.get(li)).copied().unwrap_or(0x1_0000)) }; // STRIAKSPEED (SR9012): the layer's speed // STRIAKREVERSE (SR9095): a reversed layer read forward from its lowest tick (section tail)
             }
             let sl = &mut self.slots[i];
             sl.play = play;
@@ -1796,7 +1793,7 @@ mod snd {
             let got = a.dec.next_i32(&mut buf).unwrap_or(0);
             a.pos += got as u64;
         }
-        super::snd_pan_ramp(&mut buf, [sl.pan_w, sl.pan_to_w], sl.off, sl.cnt, ch); super::meter_feed(sl.track, sl.under, sl.span && !sl.cut, sl.id, sl.rate, sl.ch, sl.off, sl.meter_gain, &buf); sl.pend.reserve(buf.len() * 2); // STRIAKPAN (SR9015): the clip's pan per channel (file tail); STRIAKMETER (SR9058): the track's level from the frames already decoded (file tail); STRIAKMETERRESET (SR9101): a span's top and under summed (file tail); STRIAKPANPOINT (SR9134): ramped across the run (file tail)
+        super::snd_pan_ramp(&mut buf, [sl.pan_w, sl.pan_to_w], sl.off, sl.cnt, ch); super::meter_feed(sl.track, sl.under, sl.span && !sl.cut, sl.id, sl.rate, sl.ch, sl.off, sl.meter_gain, &buf); sl.pend.reserve(buf.len() * 2); // STRIAKPANPOINT (SR9134): ramped across the run (file tail); STRIAKPAN (SR9015): the clip's pan per channel (file tail) // STRIAKMETER (SR9058): the track's level from the frames already decoded (file tail); STRIAKMETERRESET (SR9101): a span's top and under summed (file tail)
         for v in &buf {
             sl.pend.extend_from_slice(&((*v >> 16) as i16).to_le_bytes());
         }
@@ -1849,6 +1846,10 @@ mod snd {
         sl.pend.reserve(out.len() * 2);
         for v in &out {
             sl.pend.extend_from_slice(&v.to_le_bytes());
+        }
+        true
+    }
+
     // ---- STRIAKREVERSE (LEDGER SR9095): a reversed layer's sound — read forward from its lowest tick, served reversed (named tail block) ----
     // `open` names every reversed layer once (timeline_core's `AudioRun::reversed_lo`, the host's `take_reversed` reads the
     // same); `setup` seats such a layer through `seat_rev`: THE `seat` at the run's LOWEST source tick (a reopen), the run's
@@ -1880,7 +1881,7 @@ mod snd {
                 }
                 return Some(false);
             }
-            if !self.seat(i, src, lo, true, 0) {
+            if !self.seat(i, src, lo, true, 0, self.q.get(ri).and_then(|r| r.get(li)).copied().unwrap_or(0x1_0000)) { // fold3-vplay: STRIAKSPEED's `q` (the layer's rate), as 6622c3d66
                 return Some(false);
             }
             let Some(a) = self.slots[i].aud.as_mut() else { return Some(false) };
@@ -1928,8 +1929,6 @@ mod snd {
     pub fn close(_: &mut super::EdlReport) {}
 }
 
-    }
-}
 // ── NLE6MIXFACE (rmbp-ledger B957): the face's transition preview — the first frame a Player seek shows ──────────────
 // handlers.md §5 NLE6's NLE6MIX-FACE. The on-UnaOS face is the Player's EDL mode; its scrubber / arrow seek is `vid::seek` ->
 // [`start_at`] -> [`edl_run`], which walks every step from 0 (each transition step mixed by [`edl_mix`] through timeline_core's
@@ -1991,7 +1990,7 @@ static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
 /// to the playhead (the host face's meanings; Space and the arrows stay the Player's transport); NLE6KEYSLABELS (B968):
 /// `+` / `=` zoom in, `-` zoom out, `0` the default zoom (the host's `KEYS` + / = / -); KERNELSIZEKEY (rmbp-ledger B994):
 /// `f` the selected clip's reel's size policy (its fit), cycled (`size`: letterbox -> fill -> stretch -> adopt); STRIACLIPOFFKERNEL (SR9245): `E` switches the shown clip off (`clip-off`).
-const EDIT_KEYS: [(u8, &str); 69] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys); STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words; STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P`; STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail); STRIARAZORKERNEL (SR9244): `#` split-all, `` ` `` split-marks (`~` stays out: dimidle / lidsleep push it as a synthetic wake key)
+const EDIT_KEYS: [(u8, &str); 75] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c` / `C` the crossfade words (the host's own keys) // STRIAKSHUTTLE (SR9061): + j / k / l, the host KEYS words // STRIAKXFORMKEYS (LEDGER SR9073): 18 -> 20, `p` / `P` // STRIAKSEQRATEFACE (LEDGER SR9151): `@` the sequence rate word (file tail) // STRIARAZORKERNEL (SR9244): `#` split-all, `` ` `` split-marks (`~` stays out: dimidle / lidsleep push it as a synthetic wake key)
     (b's', "split"),
     (b'x', "delete"),
     (0x7F, "delete"),
@@ -2009,7 +2008,7 @@ const EDIT_KEYS: [(u8, &str); 69] = [ // STRIAXFADETHREE (SR9023): 18 -> 20, `c`
     (b'=', "zoom+"),
     (b'-', "zoom-"),
     (b'0', "zoom0"),
-    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), (b'N', "label"), (b'E', "clip-off"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N); STRIACLIPOFFKERNEL (SR9245): `E` (the host's key) switches the shown clip off (timeline_core `clip-off`)
+    (b'f', "size"), (b'!', "meters-reset"), (b'@', "seqrate"), (b'N', "label"), (b'E', "clip-off"), // STRIAKMETERRESET (SR9101): `!` clears every clip latch and peak hold, the host KEYS' `!` too (file tail) // STRIAKSEQRATEFACE (LEDGER SR9151): `@` steps the selected clip's sequence reel rate, the host face's `@` / `seqrate` (file tail) // STRIACLIPLABELKERNEL (LEDGER SR9247): N the bare label (the host's KEYS N) // STRIACLIPOFFKERNEL (SR9245): `E` (the host's key) switches the shown clip off (timeline_core `clip-off`)
     (b'\\', "zoom-fit"), (b'|', "zoom-sel"), // STRIAZOOMFITMORE (SR965): the host's `\` / `|` fit the timeline / the selection (file tail)
     (b'(', "nudge-"), (b')', "nudge+"), // STRIANUDGENEXT (LEDGER SR986): `(` / `)` (Shift+9 / Shift+0) nudge the shown clip one frame (STRIANUDGE SR855's words, `EditorState::move_set`, one undo step); `<` / `>` are the host face's slide keys
     (b',', "slip-"), (b'.', "slip+"), // STRIAKSLIP (LEDGER SR9002): `,` / `.` slip the shown clip one frame back / on (timeline_core's step words, the host KEYS' bytes)
@@ -2064,7 +2063,7 @@ pub fn edit_live(path: &str) -> bool {
 
 /// The editor verb a key byte names ([`EDIT_KEYS`]).
 pub fn edit_verb(b: u8) -> Option<&'static str> {
-    if let Some(v) = jump_key(b) { return Some(v); } EDIT_KEYS.iter().find(|k| k.0 == b).map(|k| k.1).or_else(|| help_verb(b)).or_else(|| timeline_core::editor::jump_key(b)) // STRIAHELPTHREE (LEDGER SR9043): `?` admits the help, no EDIT_KEYS row (file tail); STRIAKMARKERJUMP (LEDGER SR9064): ; / ' the marker jumps (timeline_core JUMP_KEYS)
+    if let Some(v) = jump_key(b) { return Some(v); } EDIT_KEYS.iter().find(|k| k.0 == b).map(|k| k.1).or_else(|| help_verb(b)) .or_else(|| timeline_core::editor::jump_key(b)) // STRIAHELPTHREE (LEDGER SR9043): `?` admits the help, no EDIT_KEYS row (file tail) // STRIAKMARKERJUMP (LEDGER SR9064): ; / ' the marker jumps (timeline_core JUMP_KEYS)
 }
 
 /// The output tick shown at `ms` (the inverse of the job's `out_ms`).
@@ -2076,7 +2075,7 @@ fn tick_of(tb: timeline_core::Timebase, ms: u64) -> i64 {
 /// saved back when the timeline changed. `Some(ms)`: the playhead to restart the job at (the seek door); `None`: refused,
 /// unchanged, or no EDL open at `path`.
 pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
-    let verb = edit_verb(b)?; if verb == "roll-tool" { return edit_roll_tool(path); } HIST_ARMED.store(false, Ordering::Release); if help_key(verb) { return None; } if verb.starts_with("shuttle") || verb == "stop" { return shuttle_key(path, verb, ms); } band_note_clear(); if verb == "target" { return edit_target(path); } // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail); STRIAHELPTHREE (LEDGER SR9043): the help's toggle, and a key that only hides it (file tail); STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail); STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail); STRIAKTARGET (SR9182): `target` is session state: no reselect, no save, no restart (file tail)
+    let verb = edit_verb(b)?; if verb == "roll-tool" { return edit_roll_tool(path); } HIST_ARMED.store(false, Ordering::Release); if help_key(verb) { return None; } if verb.starts_with("shuttle") || verb == "stop" { return shuttle_key(path, verb, ms); } band_note_clear(); if verb == "target" { return edit_target_key(path); } // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail) // STRIAHELPTHREE (LEDGER SR9043): the help's toggle, and a key that only hides it (file tail) // STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail) // STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail); STRIAKTARGET (SR9182): `target` is session state: no reselect, no save, no restart (file tail)
     let (at, tl, clips, undo, back) = {
         let mut g = EDIT.lock();
         let e = g.as_mut().filter(|e| e.path == path)?;
@@ -2085,7 +2084,7 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
         st.seek(tick_of(tb, ms));
         let at = st.playhead; if timeline_core::editor::seek_word(verb) { return edit_jump(st, verb, at); } // STRIAKMARKERJUMP (LEDGER SR9064): a jump key neither reselects nor saves (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End too, timeline_core `seek_word` (file tail)
         if let Some(r) = edit_fit(&mut e.view, st, path, verb, at) { edit_fit_mark(&mut e.fit, r.is_some(), verb, st.scale(), e.view); return r; } if verb == "snap" { return edit_snap(&mut e.snap_off, at); } if verb == "meters-reset" { return meter_reset(at); } if verb.starts_with("zoom") { return edit_zoom(st, verb, at); } if let Some(r) = edit_history(st, verb) { return r; } if !edit_undo_word(verb) { // NLE6KEYSLABELS (rmbp-ledger B968): a zoom key neither reselects nor saves (section tail)
-            let top = edit_pan_target(&st.timeline, verb, at).unwrap_or_else(|| flag_targetedit_target(&st.timeline, verb, at, verb)).or_else(|| (verb == "clip-off").then(|| off_clip(&st.timeline, at)).flatten()); // STRIAKMUTE (SR9017): mute / solo first undo the flag they set, else shown_clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the gain words take the top audio clip (file tail); STRIAKPANKEYS (SR9189): a pan word takes the heard audio clip (file tail); STRIACLIPONKERNEL (SR9264): `clip-off` with no shown clip takes the off one (file tail)
+            let top = edit_pan_target(&st.timeline, verb, at).unwrap_or_else(|| match verb { "mute" | "solo" => flag_target(&st.timeline, at, verb), _ => edit_target(&st.timeline, verb, at) }).or_else(|| (verb == "clip-off").then(|| off_clip(&st.timeline, at)).flatten()); // STRIAKMUTE (SR9017): mute / solo first undo the flag they set, else shown_clip (file tail); KERNELPRESENTPOLICY (rmbp-ledger B997): the ONE shown-clip rule, the present's too (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the gain words take the top audio clip (file tail); STRIAKPANKEYS (SR9189): a pan word takes the heard audio clip (file tail) ; STRIACLIPONKERNEL (SR9264): `clip-off` with no shown clip takes the off one (file tail)
             match top {
                 Some((t, i)) => {
                     let _ = st.select(t, i);
@@ -2093,9 +2092,9 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
                 None => st.gap_select(verb, at), // STRIAKDUR (SR9089): deselect; dur- / dur+ take the fade to black over the playhead
             }
         }
-        if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); let gone = edit_track_gone(st, verb); // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail); STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
-        match edit_verb_or_jump(st, verb) {
-            Some(Ok(())) if edit_word(st, timeline != before => { { edit_dur_note{ { { (st, verb, at); { edit_size_note; edit_pan_note(st; edit_lock_note(st; edit_label_note(st, pathst, , at); edit_track_note(st; edit_audio_note(st } verb; edit_opacity_note(st, at, gone) } verb, at) } verb, at) } verb) } verb, at); } verb, at) }, // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): the label note (file tail)
+        if verb.starts_with("point ") { return edit_seekpt(st, verb, at); } let before = st.timeline.clone(); let gone = edit_track_gone(st, verb);  // STRIAKTRACKADD (SR9007): the removal's note, read before the verb (file tail) // STRIAKPOINTNAV (LEDGER SR9165): a point word seeks the job, saves nothing (file tail)
+        match edit_word(st, verb, path) { // STRIAKSEQRATEFACE (LEDGER SR9151): `seqrate` on the reel's recorded file count, every other word timeline_core's verb (file tail)
+            Some(Ok(())) if st.timeline != before => { edit_dur_note(st, verb, at); edit_size_note(st, verb, at); edit_track_note(st, verb, at, gone); edit_audio_note(st, verb, at); edit_opacity_note(st, verb, at); edit_pan_note(st, verb); edit_lock_note(st, verb, at); edit_label_note(st, verb, at) } // KERNELSIZEKEY (rmbp-ledger B994): the reel and its new size policy (file tail); STRIAKTRACKADD (SR9007): the track count and the removal's note (file tail); STRIAKTRACKGAIN (LEDGER SR9016): the clip / track gain line (file tail); STRIAKOPACITY (SR9013): the opacity key's new percent (file tail); STRIAKPANKEYS (SR9189): the pan reading (file tail); STRIATRACKLOCKKERNEL (SR9241): the locked tracks (file tail); STRIACLIPLABELKERNEL (LEDGER SR9247): the label note (file tail)
             Some(Ok(())) => { edit_pan_note(st, verb); // STRIAKPANKEYS (SR9189): an unchanged pan word still says the reading (file tail)
                 edit_unchanged(alloc::format!("edit {} at={} unchanged", verb, at)); // STRIAKBANDNOTES (SR9127): the line on the band's note too; STRIAKBANDDRAGREFUSAL (SR9171): serial only, the band clear as the host row is (file tail)
                 return None;
@@ -2121,7 +2120,7 @@ pub fn edit_timeline() -> Option<timeline_core::Timeline> {
 
 /// The Player closed: its editor state goes (a later open of the same EDL reads the saved file afresh).
 pub fn edit_close() {
-    *EDIT.lock() = None; BAND_DIRTY.store(false, Ordering::Release); ROLL_TOOL.store(false, Ordering::Release); HIST_ARMED.store(false, Ordering::Release); thumbs_close(); HELP_SHOWN.store(false, Ordering::Release); shuttle_close(); meter_clear(); band_note_clear(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail); STRIAKTHUMBS (LEDGER SR9019): the stills go too.; STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail).; STRIAKMETER (SR9058): holds and latches go with the editor state (file tail).; STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail)
+    *EDIT.lock() = None; BAND_DIRTY.store(false, Ordering::Release); HELP_SHOWN.store(false, Ordering::Release); HIST_ARMED.store(false, Ordering::Release); ROLL_TOOL.store(false, Ordering::Release); thumbs_close(); shuttle_close(); meter_clear(); band_note_clear(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. STRIAKTHUMBS (LEDGER SR9019): the stills go too. STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail). STRIAKMETER (SR9058): holds and latches go with the editor state (file tail). STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail); NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail)
 }
 
 /// The present's view band: with an editor state for the live job's EDL, timeline_core's track view (`Role::Tracks`, the
@@ -2148,7 +2147,7 @@ fn view_band(dst: &mut [u32], w: usize, vh: usize, pts_ms: Option<u64>) -> usize
     let drag = DRAG.try_lock().and_then(|g| g.as_ref().map(|d| d.1));
     let shown = drag.as_ref().and_then(|d| d.shown(&e.st));
     let st = shown.as_ref().unwrap_or(&e.st);
-    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view_stack(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st, &mut lab), l, st), l, view::Order::Rgba, drag.as_ref()), l), l, pts_ms.is_some(), e.st.timeline.fps()), l), l, view::Order::Rgba, e.snap_off)); drop(th); // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail); STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail); STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail); STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail); STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail); STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail); STRIAKSTACKPAINT (SR9143): the stack's layer badges, the host's painter (file tail)
+    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view_stack(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st), l, st, &mut lab), l, view::Order::Rgba, drag.as_ref()), l, view::Order::Rgba, e.snap_off), l), l, pts_ms.is_some(), e.st.timeline.fps()), l)); drop(th);   // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail) // STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail) // STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail) // STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail) // STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail) // STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail) // STRIAKSTACKPAINT (SR9143): the stack's layer badges, the host's painter (file tail)
     let y0 = vh - band; band_note(&live, y0, l); // NLE6FACEDRAG (rmbp-ledger B975): the layout painted is the layout a press hits (file tail)
     dst[y0 * w..vh * w].copy_from_slice(&px);
     if !e.said {
@@ -2209,6 +2208,7 @@ impl timeline_core::view::Text for ViewLabels { fn width(&self, s: &str) -> Opti
             p[bi] = o as u8;
         });
         self.0 += 1;
+    }
 }
 // ── KERNELSCALECONVERT (rmbp-ledger B971): the frame's planes, converted where they are used ─────────────────────────────
 // handlers.md §5 NLEPROBE-HDR's KERNEL-SCALE-CONVERT. A decoded VP8 / AV1 picture rides the queue as the decoder's own planes
@@ -2417,8 +2417,7 @@ fn edit_save(path: &str, tl: &timeline_core::Timeline) -> String {
 }
 
 fn drag_word(k: timeline_core::view::DragKind) -> &'static str {
-        DragKind::Scrub => "scrub", DragKind::TransitionIn => "transition-in", DragKind::TransitionOut => "transition-out", DragKind::Slip => "slip", DragKind::Slide => "slide", DragKind::Pan => "pan", DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", DragKind::Source => "source", DragKind::GainEnv => "gain-env", DragKind::PanPoint => "pan-point", DragKind::OpacityKey => "opacity-key", // STRIAPANNEXT (SR994): the pan grip's word (never begun here: edit_press refuses it); STRIAXFADETHREE (SR9023): the audio crossfade bracket's edges (the Player's press never begins them); STRIASOURCEDRAG (SR9081): never begun here (the Player loads no source); named for the exhaustive match; STRIAGAINENVDRAG (SR9082): the arm only; the Player never begins one (edit_press calls begin_with); STRIAGAINENVDRAG (SR9082) / STRIAKGAINENV (SR9111): begun by edit_begin (Drag::begin_grab); STRIAPANDRAGPT (SR9112): the pan point's word (never begun here: edit_press refuses it); STRIAOPACITYDRAGPT (SR9113): the arm only; the Player never begins one (edit_press calls begin_with); STRIAOPACITYDRAGPT (SR9113) / STRIAKOPACITYDRAG (SR9139): begun by edit_press (edit_begin_opacity)
-    k.drag_word() // STRIAKDRAGNOTES (SR9170): the kind's word lifted into timeline_core view.rs `DragKind::word` (file tail)
+    k.drag_word() // STRIAKDRAGNOTES (SR9170): the kind's word lifted into timeline_core view.rs `DragKind::drag_word` (file tail; the fold 469ede736 named it drag_word beside the undo word `DragKind::word`)
 }
 
 /// **A press at surface px `(x, y)`** on the Player's EDL at `path`: on the painted band a drag begins (`Drag::begin_with`,
@@ -2431,8 +2430,7 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     band_note_clear(); let d = { // STRIAKINSERTALL (SR9090): a band press ends the band's note (it marks BAND_DIRTY: the band repaints)
         let Some(mut g) = EDIT.try_lock() else { return false };
         let Some(e) = g.as_mut().filter(|e| e.path == path) else { return false }; if e.snap_off && timeline_core::view::snap_badge_hit(&l, x as f64, (y - y0) as f64) { let at = e.st.playhead; edit_snap(&mut e.snap_off, at); return true; } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no drag (file tail)
-        let Some(d) = edit_begin_opacity(&mut e.st, l, x as f64, (y - y0) as f64crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off)).map(|d| d.rolled(&e.stROLL_TOOL.load(Ordering::Acquire)))!matches!(, | timeline_core::view::DragKind::PanPoint) else { return false }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL); STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail); STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL); STRIAKOPACITYDRAG (SR9139): the selected video clip's opacity point before begin_with (file tail); STRIAKPANPOINT (SR9134): the Player's sound road pans (SR9015) and ramps keyed pan, so the pan drag is no longer refused (SR994's refusal removed)
-        let d = match edit_begin(&mut e.st, l, x as f64, (y - y0) as f64) { Ok(d) => d, Err(picked) => return picked }; // STRIAKGAINENV (SR9111): timeline_core's ONE press order, then begin_with (file tail)
+        let d = match edit_begin_opacity(&mut e.st, l, x as f64, (y - y0) as f64, crate::video::keymap::shift_held(), timeline_core::view::press_nosnap(super::keymap::option_held(), e.snap_off)).map(|d| d.rolled(&e.st, ROLL_TOOL.load(Ordering::Acquire))) { Ok(d) if d.kind != timeline_core::view::DragKind::PanPoint => d, Ok(_) => return false, Err(picked) => return picked }; // STRIAKROLL (LEDGER SR9003): the roll tool turns a trim-handle drag into a roll of its cut (file tail) // STRIAPANDRAGPT (SR9112): nor a pan point drag (NLE-PAN-AUTO-KERNEL); STRIAPANNEXT (SR994): no pan drag until the Player's sound road pans (NLE-PAN-DRAG-KERNEL) // STRIAKMULTISEL (LEDGER SR9020): Shift adds to the set (file tail) // STRIAKGAINENV (SR9111): timeline_core's ONE press order, then begin_with (file tail) // STRIAKOPACITYDRAG (SR9139): the selected video clip's opacity point before begin_with (file tail) // STRIAKPANPOINT (SR9134): the Player's sound road pans (SR9015) and ramps keyed pan, so the pan drag is no longer refused (SR994's refusal removed)
         d
     };
     *DRAG.lock() = Some((y0, d)); BAND_DIRTY.store(true, Ordering::Release); SCRUB_SOUGHT.store(i64::MIN, Ordering::Release); // STRIAKSCRUB (SR9060): a press starts a fresh scrub (file tail); NLE6DRAGSNAP (rmbp-ledger B977): the selection shows (file tail)
@@ -2455,7 +2453,7 @@ pub fn edit_drag_move(x: usize, y: usize) {
 pub fn edit_drag_end(path: &str) -> Option<u64> {
     use timeline_core::view::DragKind;
     let (_, d) = DRAG.lock().take()?; BAND_DIRTY.store(true, Ordering::Release); // NLE6DRAGSNAP (rmbp-ledger B977): the guide and preview go (file tail)
-    let word = drag_name(&d); let mut note = None; // STRIAKROLL (LEDGER SR9003): a rolled drag says roll (file tail); STRIAKOPACITYNOTE (SR9157): an opacity point drag's note, read before the commit (file tail)
+    let word = drag_name(&d); let mut note = None;  // STRIAKROLL (LEDGER SR9003): a rolled drag says roll (file tail) // STRIAKOPACITYNOTE (SR9157): an opacity point drag's note, read before the commit (file tail)
     let (from, to) = (d.origin_tick, d.origin_tick + d.delta);
     let (tl, clips, undo, back, snapped) = {
         let mut g = EDIT.lock();
@@ -2775,7 +2773,6 @@ static PRESENT_FIT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8:
 /// The clip tick `at` shows: `(track, clip)` on the highest-numbered video track holding one (what the schedule shows).
 fn shown_clip(tl: &timeline_core::Timeline, at: i64) -> Option<(usize, usize)> {
     timeline_core::schedule::top(tl, timeline_core::Kind::Video, at) // STRIAKMUTE (SR9017): the schedule's ONE winner rule (active_tracks: a muted / unsoloed track is never shown)
-    top_clip(tl, timeline_core::Kind::Video, at) // STRIAKTRACKGAIN (LEDGER SR9016): the rule, kind-parameterised (file tail)
 }
 
 /// The presented frame's reel and its size policy, from the live job's EDL editor state at the frame's tick (`pts_ms` is
@@ -4050,9 +4047,10 @@ struct KScanRun {
     want: u64,
     n: u64,
     buf: Vec<f32>,
-    p: timeline_core::view::Peaks,
     ms: u64,
     dirty: u64,
+}
+
 /// STRIAKWAVEFORM (SR9059): the job's scan state for the EDL at `path` and its counters for the wire. STRIAKWAVEPARTIAL
 /// (SR9102): the want count `stamp`, each painted source's last want (`seen`), the off-canvas sources refused by size
 /// (`deferred`: asked again once painted), the tables evicted.
@@ -4062,14 +4060,17 @@ struct KScan {
     scans: u64,
     refused: u64,
     ms_max: u64,
+    said: bool,
     stamp: u64,
     seen: alloc::collections::BTreeMap<timeline_core::SourceId, u64>,
     deferred: alloc::collections::BTreeSet<timeline_core::SourceId>,
     evicted: u64,
+}
+
 static KSCAN: crate::sync::Mutex<Option<KScan>> = crate::sync::Mutex::new(None);
 /// STRIAKWAVEFORM (SR9059): THE one place a Player table is built (empty, at `PEAKS_PER_SEC`).
 fn kpeaks_new() -> timeline_core::view::Peaks {
-    timeline_core::view::Peaks { per_sec: timeline_core::view::PEAKS_PER_SEC, buckets: Vec::new() }
+    timeline_core::view::Peaks { per_sec: timeline_core::view::PEAKS_PER_SEC, buckets: Vec::new(), chans: Vec::new(), lod: Vec::new() }
 }
 /// STRIAKWAVEFORM (SR9059): THE one place a Player table grows (the next step's buckets appended).
 fn kpeaks_extend(p: &mut timeline_core::view::Peaks, more: timeline_core::view::Peaks) {
@@ -4088,6 +4089,7 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
     let mut g = KSCAN.lock();
     if g.as_ref().is_none_or(|k| k.path != path) {
         *g = Some(KScan { path: String::from(path), run: None, scans: 0, refused: 0, ms_max: 0, said: false, stamp: 0, seen: alloc::collections::BTreeMap::new(), deferred: alloc::collections::BTreeSet::new(), evicted: 0 });
+    }
     let Some(k) = g.as_mut() else { return false };
     if let Some(r) = k.run.as_mut() {
         let t0 = now();
@@ -4121,6 +4123,7 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
         }
         if live && !done {
             return true;
+        }
         let Some(r) = k.run.take() else { return true };
         if over {
             k.refused += 1;
@@ -4128,10 +4131,6 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
             k.scans += 1;
         }
         k.ms_max = k.ms_max.max(r.ms);
-        if let Some(t) = THUMBS.lock().as_mut().filter(|t| t.path == path) {
-            t.peaks.insert(r.src, if over { None } else { Some(r.p) });
-        }
-        BAND_DIRTY.store(true, Ordering::Release);
         return true;
     }
     let mut tg = THUMBS.lock();
@@ -4141,6 +4140,7 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
     if let Some(l) = t.l {
         for s in peaks_seen(tl, &l) {
             k.seen.insert(s, stamp);
+        }
     }
     let bytes: u64 = t.peaks.values().flatten().map(kpeaks_bytes).sum();
     let visible = t.l.and_then(|l| peaks_seen(tl, &l).find(|s| !t.peaks.contains_key(s)));
@@ -4154,8 +4154,8 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
                 let held = t.peaks.values().filter(|p| p.is_some()).count();
                 serial_println!("[nle] peaks edl={} scans={} held={} refused={} evicted={} deferred={} bytes={} ms_max={}", path, k.scans, held, k.refused, k.evicted, k.deferred.len(), bytes, k.ms_max);
             }
+            return false;
         }
-        return false;
     };
     k.said = false;
     k.deferred.remove(&src);
@@ -4171,12 +4171,18 @@ fn peaks_step(jid: u32, path: &str, reels: &Reels, tl: &timeline_core::Timeline)
         }
         Ok(None) => {
             t.peaks.insert(src, None);
+        }
         Err(true) if !seen => {
             k.deferred.insert(src);
         }
         Err(_) => {
             k.refused += 1;
             t.peaks.insert(src, None);
+        }
+    }
+    true
+}
+
 /// STRIAKWAVEFORM (SR9059): source `src`'s scan opened within `room` bytes (STRIAKWAVEPARTIAL SR9102: the caller's grant,
 /// the free bytes plus, for a painted source, the evictable ones) (the block's rules). `Ok(None)`: no reel or no audio
 /// track; `Err(true)`: refused by size; `Err(false)`: audio_core does not play it or its door refused.
@@ -4187,34 +4193,20 @@ fn peaks_open(reels: &Reels, src: timeline_core::SourceId, room: u64) -> Result<
     let t = &r.d.tracks()[i];
     if !audio_core::container::plays(r.d.format(), &t.codec) {
         return Err(false);
+    }
     let cap = KPEAK_MAX.min(room);
     let stated = (t.duration_ns as u128 * timeline_core::view::PEAKS_PER_SEC as u128).div_ceil(1_000_000_000) as u64;
     if stated > cap {
         return Err(true);
+    }
     let dec = audio_core::Decoder::from_source(audio_core::container::open_demuxed(r.d.share()).map_err(|_| false)?);
     let info = dec.info();
     if info.rate == 0 {
         return Err(false);
-    Ok(Some(KScanRun { src, dec, rate: info.rate, ch: info.channels.max(1), cap, want: stated, n: 0, buf: Vec::new(), ms: 0, dirty: 0 }))
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
-    Ok(Some(KScanRun { src, dec, rate: info.rate, ch: info.channels.max(1), cap, buf: Vec::new(), p: kpeaks_new(), ms: 0 }))
+    Ok(Some(KScanRun { src, dec, rate: info.rate, ch: info.channels.max(1), cap, want: stated, n: 0, buf: Vec::new(), ms: 0, dirty: 0 }))
+}
+
 // ---- STRIAKSEQ (LEDGER SR9065): the image-sequence reel (named tail block) ----
 // A reel with no movie file beside the EDL is an image sequence when `<dir>/<REEL>/` holds frames named `<digits><ext>`
 // (timeline_core::seq's `dir_shape`, the six pixel_core formats of `seq::format`): one file a timeline tick (the EDL
@@ -4690,10 +4682,9 @@ fn meter_reset(at: i64) -> Option<u64> {
 
 /// STRIAKGAINENV (SR9111): the press's begin on the Player's editor state: `Ok(drag)`; `Err(true)`: a transition picked (the
 /// press is taken, no drag); `Err(false)`: nothing under the press.
-fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Result<timeline_core::view::Drag, bool> {
+fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64, shift: bool, nosnap: bool) -> Result<timeline_core::view::Drag, bool> {
     use timeline_core::view::{Drag, Grab};
-    let nosnap = false;
-    match Drag::begin_grab(st, l, x, y, false, nosnap, false) {
+    match Drag::begin_grab(st, l, x, y, shift, nosnap, false) {
         Some(Grab::Drag(d)) => Ok(d),
         Some(Grab::Pick(r)) => {
             BAND_DIRTY.store(true, Ordering::Release);
@@ -4704,7 +4695,7 @@ fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::vie
             }
             Err(true)
         }
-        None => Drag::begin_with(st, l, x, y, false, nosnap, false).ok_or(false),
+        None => Drag::begin_with(st, l, x, y, shift, nosnap, false).ok_or(false),
     }
 }
 // ---- STRIAKREVERSE (LEDGER SR9095): a reversed clip on the Player — the back cache in edl_frame, the reversed sound in snd (named tail block) ----
@@ -4923,9 +4914,9 @@ fn seq_rate_note(q: &SeqReel) -> String {
 
 /// STRIAKOPACITYDRAG (SR9139): the press's begin on the Player's editor state: the selected video clip's opacity point or
 /// curve, else `begin_with` (no modifiers).
-fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64) -> Option<timeline_core::view::Drag> {
+fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64, shift: bool, nosnap: bool) -> Result<timeline_core::view::Drag, bool> {
     use timeline_core::view::Drag;
-    Drag::begin_opacity_key(st, l, x, y).or_else(|| Drag::begin_with(st, l, x, y, false, false, false))
+    Drag::begin_opacity_key(st, l, x, y).map(Ok).unwrap_or_else(|| edit_begin(st, l, x, y, shift, nosnap)) // fold3-vplay: STRIAKGAINENV's press order (edit_begin) is the fallback, not a bare begin_with
 }
 // ---- STRIAKPANPOINT (LEDGER SR9134): a keyed pan ramped across each run on the Player's sound road (named tail block) ----
 // NLE-PAN-AUTO-KERNEL: `snd::setup` takes BOTH edges of the playing layer's pan (timeline_core `schedule::pan_edges_q16`,
@@ -5053,7 +5044,7 @@ fn seq_files_note(dir: &str, files: u64) {
 /// word `EditorState::verb`. `None`: refused with its own line printed (no sequence reel, a rate too fine), or no such word.
 fn edit_word(st: &mut timeline_core::editor::EditorState, verb: &str, path: &str) -> Option<Result<(), timeline_core::EditError>> {
     if verb != "seqrate" {
-        return st.verb(verb);
+        return edit_verb_or_jump(st, verb); // fold3-vplay: every other word through the jump-aware dispatch edit_key already used
     }
     let Some(c) = st.selected() else { return Some(Err(timeline_core::EditError::NoClip)) };
     let Some(s) = st.timeline.source(c.src) else { return Some(Err(timeline_core::EditError::NoSource)) };
@@ -5153,7 +5144,7 @@ fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64)
 // `A` in [`EDIT_KEYS`] names timeline_core's bare `target` word, the host KEYS' `A` too (one character, one word on both
 // faces): `EditorState::verb` -> `target_verb` steps the insert target off -> V1 -> ... -> the last track -> off, session
 // state on the Player's editor state (kept across job restarts by `edit_seed`), so SR9062's `w` / `d` / `W` / `D` lay on it
-// through the editor's `aim`. [`edit_key`] hands it to [`edit_target`] before the reselect: the band's note is timeline_core
+// through the editor's `aim`. [`edit_key`] hands it to [`edit_target_key`] before the reselect: the band's note is timeline_core
 // `editor::edit_note` (`target: <V1|A1|off>`, the host row's text) through `band_note_set`, `BAND_DIRTY` repaints a paused
 // band; the document is unchanged, so nothing is saved and the job is not restarted. Lock order `EDIT` then `BAND_NOTE`.
 // Wire: `[nle] note target: <label|off>`; a refusal `[nle] edit target at=<tick> refused (<why>)`. Owed:
@@ -5161,7 +5152,7 @@ fn edit_seekpt(st: &mut timeline_core::editor::EditorState, verb: &str, at: i64)
 
 /// The Player's `A` key: the bare `target` step on the editor state at `path`, its note on the band. `None` always (no save,
 /// no restart: the seek door is not taken).
-fn edit_target(path: &str) -> Option<u64> {
+fn edit_target_key(path: &str) -> Option<u64> { // fold3-vplay: named apart from STRIAKTRACKGAIN's edit_target (two fns of one name in one module)
     let mut g = EDIT.lock();
     let e = g.as_mut().filter(|e| e.path == path)?;
     let st = &mut e.st;
@@ -5176,8 +5167,14 @@ fn edit_target(path: &str) -> Option<u64> {
         None => {}
     }
     None
-    Some(m)
 }
+
+/// The outgoing of transition step `s` (its mix `m`) is a clip slower than 1x: timeline_core's `schedule::handle_owner` on the
+/// step's track at its tick (none for a transition from black).
+fn edl_out_slow(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step, m: timeline_core::schedule::VideoMix) -> bool {
+    s.track.zip(m.src).and_then(|(ti, o)| timeline_core::schedule::handle_owner(tl, ti, s.out_t, o)).is_some_and(|c| c.rate_q16 < 0x1_0000)
+}
+
 // ---- STRIAKSEQHOLDDECODE (LEDGER SR9188): the Player's walk-on past a bad file (named tail block) ----
 // Under hold a present file that will not read or decode is a hole too: [`seq_hold_frame`] tries the picked file through
 // [`seq_file_frame`] (the ONE stat, kept set, read and decode of a file number, moved here from `seq_frame`), records a
@@ -5199,8 +5196,10 @@ fn seq_hold_frame(q: &SeqReel, id: timeline_core::SourceId, n0: u64) -> Result<(
         let walk = matches!(&r, Err((code, why)) if *code != "seq-frame-missing" && seq_hold_bad(q, n, code, why.as_deref().unwrap_or("")));
         if !walk {
             return r;
+        }
         last = Some(r);
         tries += 1;
+    }
     last.unwrap_or_else(|| Err(("seq-frame-missing", Some(alloc::format!("reel {} frame {} missing ({})", id.0, n0, q.path(n0))))))
 }
 /// File number `n` of reel `q` (source `id`) as `edl_frame` returns it: a kept frame of an unchanged file without a read,
@@ -5210,8 +5209,10 @@ fn seq_file_frame(q: &SeqReel, id: timeline_core::SourceId, n: u64) -> Result<(u
     let (here, stamp) = seq_stamp(&p);
     if let Some(f) = seq_kept_get(&q.dir, n, stamp) {
         return Ok(f);
+    }
     if !here {
         return Err(("seq-frame-missing", Some(alloc::format!("reel {} frame {} missing ({})", id.0, n, p))));
+    }
     let bytes = read_all(&p).map_err(|e| ("read-refused", Some(alloc::format!("{}: {}", p, e))))?;
     let img = timeline_core::seq::decode(&bytes).map_err(|e| ("decode-refused", Some(alloc::format!("reel {} frame {} ({}): {:?}", id.0, n, p, e))))?;
     Ok(seq_kept_put(&q.dir, n, stamp, img.width, img.height, pack(&img.rgba)))
@@ -5221,20 +5222,20 @@ fn seq_file_frame(q: &SeqReel, id: timeline_core::SourceId, n: u64) -> Result<(u
 fn seq_hold_bad(q: &SeqReel, n: u64, code: &str, why: &str) -> bool {
     if !q.hold {
         return false;
+    }
     {
         let mut g = q.bad.lock();
         if g.contains(&n) {
             return false;
+        }
         if g.len() >= SEQ_BAD {
             g.remove(0);
+        }
         g.push(n);
+    }
     serial_println!("[nle] seq hold reel {} frame {} bad ({}: {})", q.id.0, n, code, why);
     true
-
-/// The outgoing of transition step `s` (its mix `m`) is a clip slower than 1x: timeline_core's `schedule::handle_owner` on the
-/// step's track at its tick (none for a transition from black).
-fn edl_out_slow(tl: &timeline_core::Timeline, s: &timeline_core::schedule::Step, m: timeline_core::schedule::VideoMix) -> bool {
-    s.track.zip(m.src).and_then(|(ti, o)| timeline_core::schedule::handle_owner(tl, ti, s.out_t, o)).is_some_and(|c| c.rate_q16 < 0x1_0000)
+}
 
 // ---- STRIAKPANKEYS (LEDGER SR9189): the Player's pan keys and the pan note (named tail block) ----
 // `$` / `%` / `^` / `&` in [`EDIT_KEYS`] name timeline_core's `pan-` / `pan+` (SR897) and `pan-key` / `pan-unkey` (SR9050),
@@ -5300,6 +5301,7 @@ fn edl_hand_on(s: &timeline_core::schedule::Step, run: &mut Option<EdlRun>, mix:
     timeline_core::vmix::hand_on(s, run, mix, &mut none, |x| x.src);
     let now = mix.as_ref().map(|x| x.src);
     now.is_some() && now != was
+}
 
 // ── STRIATRACKLOCKKERNEL (LEDGER SR9241): the lock key and its line (named tail block) ─────────────────────────────────
 // handlers.md NLE-TRACK-LOCK-KEY-KERNEL / -NOTE-KERNEL. `F` (Shift+f) in [`EDIT_KEYS`] names timeline_core's bare
@@ -5316,6 +5318,7 @@ fn edit_lock_note(st: &timeline_core::editor::EditorState, verb: &str, at: i64) 
         return;
     }
     serial_println!("[nle] edit {} at={}", st.timeline.locked_line(), at);
+}
 
 // ---- STRIACLIPLABELKERNEL (LEDGER SR9247): the label key's note (named tail block) ----
 // handlers.md NLE-CLIP-LABEL-KERNEL-KEY. `N` in [`EDIT_KEYS`] fires timeline_core's bare `label` (the host's KEYS `N`) on
