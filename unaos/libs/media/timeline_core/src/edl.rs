@@ -849,7 +849,7 @@ mod striatrackmutesolo_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_flags(t, true, false).unwrap();
-        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        { let body = |s: String| s.lines().filter(|l| !l.starts_with("* UNA TRACKS")).map(alloc::string::String::from).collect::<Vec<_>>(); assert_eq!(body(write(&empty, "T").unwrap()), body(write(&tl(), "T").unwrap())); } // SR9837 (b): the fold's writer names the empty track's layout on `* UNA TRACKS` (SR856 STRIATRACKADDREMOVE); the flags / gain are still not written; was: assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
     }
 }
 
@@ -1271,7 +1271,7 @@ mod striatrackgain_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_gain(t, -600).unwrap();
-        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        { let body = |s: String| s.lines().filter(|l| !l.starts_with("* UNA TRACKS")).map(alloc::string::String::from).collect::<Vec<_>>(); assert_eq!(body(write(&empty, "T").unwrap()), body(write(&tl(), "T").unwrap())); } // SR9837 (b): the fold's writer names the empty track's layout on `* UNA TRACKS` (SR856 STRIATRACKADDREMOVE); the flags / gain are still not written; was: assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
     }
 }
 

@@ -112,7 +112,7 @@ fn refusals_are_named() {
     let mut tl = Timeline::new(25);
     tl.tb.num = 1001;
     tl.tb.den = 30000;
-    assert_eq!(edl::write(&tl, "X"), Err(EdlError::Fps));
+    assert!(edl::write(&tl, "X").is_ok_and(|s| s.contains("FCM: DROP FRAME"))); // SR9837 (b): SR9030 STRIATCTHREE writes a 30000/1001 timeline as drop-frame on the fold; was: assert_eq!(edl::write(&tl, "X"), Err(EdlError::Fps));
 }
 
 #[test]

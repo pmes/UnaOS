@@ -14683,7 +14683,7 @@ fn striaexportrange_markers_queue_one_entry_each() {
     assert_eq!(f.last_error.take().as_deref(), Some("export: 1 waiting: #1 M 2 png ticks 24..30")); // STRIAEXPORTNAMES (SR9124): numbered, the marker's real name
     assert_eq!(f.wait_exports(), 2);
     let line = f.last_error.take().expect("the last result line");
-    assert!(line.ends_with(&format!("-> {}", dir.join("M_2").display())), "{line}");
+    assert!(line.ends_with(&format!("-> {}, chapters.txt 1 chapter", dir.join("M_2").display())), "{line}"); // SR9837 (b): SR9046 STRIAMARKERCHAPTERS appends the chapters sidecar to the result line on the fold
     assert_eq!((striaexportrange_pngs(&dir.join("M1")), striaexportrange_pngs(&dir.join("M_2"))), (8, 6));
     assert!(!f.exporting() && f.export_queued() == 0);
     assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl), "a face word: no undo step");
@@ -16357,13 +16357,13 @@ fn striaexportnames_marker_result_lines_name_the_marker() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let first = f.last_error.take().expect("M1's line");
-    assert!(first.starts_with("export: M1: 8 frames ticks 12..20, ") && first.ends_with(&format!("-> {}", dir.join("M1").display())), "{first}");
+    assert!(first.starts_with("export: M1: 8 frames ticks 12..20, ") && first.ends_with(&format!("-> {}, chapters.txt 1 chapter", dir.join("M1").display())), "{first}"); // SR9837 (b): SR9046 STRIAMARKERCHAPTERS appends the chapters sidecar to the result line on the fold
     assert_eq!(f.export_running_name().as_deref(), Some("M 2"), "the real name, not M_2");
     let row = f.message_text().expect("M 2's running row");
     assert!(row.ends_with(" -> M 2"), "{row}");
     assert!(f.wait_export());
     let line = f.last_error.take().expect("M 2's line");
-    assert!(line.starts_with("export: M 2: 6 frames ticks 24..30, ") && line.ends_with(&format!("-> {}", dir.join("M_2").display())), "{line}");
+    assert!(line.starts_with("export: M 2: 6 frames ticks 24..30, ") && line.ends_with(&format!("-> {}, chapters.txt 1 chapter", dir.join("M_2").display())), "{line}"); // SR9837 (b): SR9046 STRIAMARKERCHAPTERS appends the chapters sidecar to the result line on the fold
     let _ = std::fs::remove_dir_all(&dir);
     let lone = striaexportrange_dir("names-lone");
     let mut f = striaexportrange_face("M2");
