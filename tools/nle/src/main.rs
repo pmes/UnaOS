@@ -45,7 +45,7 @@
 //! `--png` (ADOPTPNG, LEDGER SR405) is `--video png`: the PNG sequence (`stria::nle_export::export_png`) read back per
 //! frame, `nle: frame <n> <w>x<h> <path>` on stderr per frame and `nle: export png frames=<n> sizes=<k>` last (a reel under
 //! Adopt keeps each frame's own size); the stdout JSON line is unchanged.
-//! `--video i420|y4m` (NLERAWEXPORT, LEDGER SR689) writes `video.i420` (raw planar 4:2:0) or `video.y4m` (YUV4MPEG2) + `video.json` over h264enc_core's ONE converter (`planar_export`, file tail): `nle: export <fmt> frames=<n> <w>x<h>` on stderr; a second size is refused (`frame does not match`).
+//! `--video i420|y4m` (NLERAWEXPORT, LEDGER SR689) writes `video.i420` (raw planar 4:2:0) or `video.y4m` (YUV4MPEG2) + `video.json` over h264enc_core's ONE converter (`planar_export`, file tail): `nle: export <fmt> frames=<n> <w>x<h>` on stderr; a later frame of another size (an Adopt reel) is letterboxed into the first size (NLE5-RAW-SIZE-SCALE, SR10139).
 
 use std::io::Write;
 
@@ -267,7 +267,7 @@ fn png_export(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir
 // ---- NLERAWEXPORT (LEDGER SR689): the raw planar arms of `export` (named tail block) ----
 /// NLERAWEXPORT (SR689): the `i420` / `y4m` arms of `export` — plumbing only: `stria::nle_export::I420Raw` / `Y4m` through
 /// `export_as`, then `nle: export <fmt> frames=<n> <w>x<h>` on stderr (the size the encoder latched); the report goes back to
-/// `export_verb`, which prints the one JSON line. A refusal (a second size: `frame does not match`) is printed, exit 1.
+/// `export_verb`, which prints the one JSON line. A refusal is printed, exit 1 (a second size is letterboxed into the first, SR10139, not refused).
 fn planar_export(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &str, video: &str, aud: AudioOut, container: Container) -> ExportReport {
     let (enc, size): (Box<dyn VideoEncoder>, _) = if video == "y4m" {
         let e = Y4m::new(tl.tb.den as u32, tl.tb.num as u32);
@@ -286,13 +286,13 @@ fn planar_export(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, 
 
 // ---- H264ENCTWOPASS (LEDGER SR698): the first pass of `export --two-pass` (named tail block) ----
 /// H264ENCTWOPASS (SR698): the first pass — plumbing only: the same timeline exported once more through `stria::nle_export::export_as`
-/// as a CBR H.264 stream at `kbps` into `<dir>/pass1/` (no audio), its per-picture records read through `H264Encoder::stats`, the
+/// as a CBR H.264 stream at `kbps` built by the one table (`h264_with`, NLE5DCLITABLEPASS1 SR10146) into `<dir>/pass1/` (no audio), its per-picture records read through `H264Encoder::stats`, the
 /// directory removed; `nle: two-pass pass1 pictures=<n> bytes=<b>` on stderr. A refusal is printed, exit 1.
 #[allow(clippy::too_many_arguments)]
 fn pass1_stats(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &str, qp: u8, gop: u32, kbps: u32, scenecut: Option<u8>, aq: Option<u8>, container: Container) -> Vec<stria::nle_export::PicStat> {
     let pass1 = std::path::Path::new(dir).join("pass1");
     std::fs::create_dir_all(&pass1).unwrap_or_else(|e| die(format!("{}: {e}", pass1.display())));
-    let enc = H264Encoder::new(qp, gop).with_scenecut(scenecut).with_aq(aq).with_bitrate(kbps, tl.tb.den as u32, tl.tb.num as u32);
+    let enc = stria::nle_export::h264_with(tl.tb, H264Opts { qp, gop: Some(gop), bitrate: Some(kbps), scenecut, aq, ..H264Opts::default() }); // NLE5DCLITABLEPASS1 (SR10146): the ONE table's h264 arm, concrete for the stats() handle
     let stats = enc.stats();
     export_as(tl, range, sources, &pass1, Box::new(enc), AudioOut::None, container).unwrap_or_else(|e| die(e.to_string()));
     std::fs::remove_dir_all(&pass1).unwrap_or_else(|e| die(format!("{}: {e}", pass1.display())));

@@ -2480,3 +2480,61 @@ mod striachaptersrange_kats {
         assert_eq!(crate::mp4::chapters(&mp4).len(), 2);
     }
 }
+
+// ---- STRIACHAPTERSQTPROBE (LEDGER SR10149): a QuickTime chapter track read back (named tail block) ----
+
+#[cfg(test)]
+mod striachaptersqtprobe_kats {
+    use super::*;
+    use alloc::string::String;
+    use alloc::vec;
+
+    /// A hand-built movie (no writer in the tree makes a chapter track): ftyp, mdat holding two QuickTime text samples,
+    /// moov with trak 1 (soun, no samples, `tref/chap` -> `chap_id`) and trak 2 (text, timescale 1000, durations 3000
+    /// and 5000, its one chunk at `chunk` or at the mdat). `udta` is appended to the moov as given.
+    fn qt_movie(chap_id: u32, chunk: Option<u32>, udta: &[u8]) -> Vec<u8> {
+        let ftyp = bx(b"ftyp", b"isom\0\0\x02\0isom");
+        let samples = cat(&[&[0, 5], b"Intro", &[0, 4], b"Main"]);
+        let mdat = bx(b"mdat", &samples);
+        let off = chunk.unwrap_or((ftyp.len() + 8) as u32);
+        let mvhd = fbx(b"mvhd", 0, 0, &cat(&[&[0u8; 8], &1000u32.to_be_bytes(), &8000u32.to_be_bytes(), &[0u8; 80]]));
+        let tkhd = |id: u32| fbx(b"tkhd", 0, 0, &cat(&[&[0u8; 8], &id.to_be_bytes(), &[0u8; 72]]));
+        let mdhd = fbx(b"mdhd", 0, 0, &cat(&[&[0u8; 8], &1000u32.to_be_bytes(), &8000u32.to_be_bytes(), &[0u8; 4]]));
+        let hdlr = |h: &[u8; 4]| fbx(b"hdlr", 0, 0, &cat(&[&[0u8; 4], h, &[0u8; 13]]));
+        let empty = bx(b"stbl", &fbx(b"stsz", 0, 0, &[0u8; 8]));
+        let stbl = bx(
+            b"stbl",
+            &cat(&[
+                &fbx(b"stts", 0, 0, &cat(&[&2u32.to_be_bytes(), &1u32.to_be_bytes(), &3000u32.to_be_bytes(), &1u32.to_be_bytes(), &5000u32.to_be_bytes()])),
+                &fbx(b"stsz", 0, 0, &cat(&[&0u32.to_be_bytes(), &2u32.to_be_bytes(), &7u32.to_be_bytes(), &6u32.to_be_bytes()])),
+                &fbx(b"stsc", 0, 0, &cat(&[&1u32.to_be_bytes(), &1u32.to_be_bytes(), &2u32.to_be_bytes(), &1u32.to_be_bytes()])),
+                &fbx(b"stco", 0, 0, &cat(&[&1u32.to_be_bytes(), &off.to_be_bytes()])),
+            ]),
+        );
+        let tref = bx(b"tref", &bx(b"chap", &chap_id.to_be_bytes()));
+        let trak1 = bx(b"trak", &cat(&[&tkhd(1), &tref, &bx(b"mdia", &cat(&[&mdhd, &hdlr(b"soun"), &bx(b"minf", &empty)]))]));
+        let trak2 = bx(b"trak", &cat(&[&tkhd(2), &bx(b"mdia", &cat(&[&mdhd, &hdlr(b"text"), &bx(b"minf", &stbl)]))]));
+        let moov = bx(b"moov", &cat(&[&mvhd, &trak1, &trak2, udta]));
+        cat(&[&ftyp, &mdat, &moov])
+    }
+
+    /// STRIACHAPTERSQTPROBE M3 (hand-worked): sample 1 pts 0 lasting 3000/1000 s, sample 2 pts 3000 lasting 5000:
+    /// (0, Intro, 3 s) and (3 s, Main, 8 s), through `mp4::chapters` and `facts::chapters_of` alike.
+    #[test]
+    fn striachaptersqtprobe_chap_track_read_back() {
+        let file = qt_movie(2, None, &[]);
+        let want = vec![(0i64, String::from("Intro"), Some(3_000_000_000i64)), (3_000_000_000, String::from("Main"), Some(8_000_000_000))];
+        assert_eq!(crate::mp4::chapters(&file), want);
+        assert_eq!(crate::facts::chapters_of(&file), want);
+    }
+
+    /// STRIACHAPTERSQTPROBE M3: a `chpl` wins over the chapter track (files read before read the same); a tref naming a
+    /// track the movie lacks, and a chunk past the file's end, give none.
+    #[test]
+    fn striachaptersqtprobe_chpl_first_and_misses() {
+        let nero = udta_chpl(&[(0, String::from("Nero"), None)]);
+        assert_eq!(crate::mp4::chapters(&qt_movie(2, None, &nero)), vec![(0i64, String::from("Nero"), None::<i64>)]);
+        assert!(crate::mp4::chapters(&qt_movie(9, None, &[])).is_empty(), "no track 9");
+        assert!(crate::mp4::chapters(&qt_movie(2, Some(1_000_000), &[])).is_empty(), "the chunk lies past the file");
+    }
+}
