@@ -32196,6 +32196,7 @@ fn striaseqsizeload_doc_size_mismatch_reads_lost() {
     assert_eq!(got, Some(false), "refused, the document still loads");
     assert_eq!(src.seq_lost_of("SEQ"), Some("4x4 frames, the reel is 8x8"), "the relink's own text");
     let mut face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    face.state.select(0, 0).unwrap(); // the reel line names the selected clip (`Face::reel_line_clip`), as striaseqrelinkundo_doc_face selects
     assert_eq!(face.last_error.take().as_deref(), Some("SEQ: 4x4 frames, the reel is 8x8"), "named on the message row");
     assert_eq!(face.reel_line(), None, "the reel reads lost");
     let big = striaimportimagesequence_dir("sizeload-big", 8, 8, &[(7, [10, 10, 10]), (8, [20, 20, 20]), (9, [30, 30, 30])]);
@@ -32211,7 +32212,8 @@ fn striaseqsizeload_matching_or_no_size_opens() {
     for (name, size) in [("match", Some((4, 4))), ("nosize", None)] {
         let (src, opened, path, got) = striaseqsizeload_open(name, &pat, size);
         assert_eq!((got, src.seq_lost()), (Some(true), None), "{name}: opened as before");
-        let face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+        let mut face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+        face.state.select(0, 0).unwrap(); // the reel line names the selected clip (`Face::reel_line_clip`), as striaseqrelinkundo_doc_face selects
         assert_eq!((face.last_error.as_deref(), face.reel_line().as_deref()), (None, Some("SEQ: seq 7..=9 4x4")), "{name}");
     }
     println!("striaseqsizeload: SEQPATH 4x4 and no size over 4x4 files both open");
