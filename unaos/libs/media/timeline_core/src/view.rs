@@ -6697,7 +6697,7 @@ pub fn env_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
 
 impl Drag {
     /// STRIAGAINENVDRAG (SR9082): a press on the selected audio clip's painted envelope: the envelope drag (no snap);
-    /// `None` anywhere else (see the block comment).
+    /// `None` anywhere else, or when a pan point of the clip lies under the press (SR10035: `begin_with`'s `PanPoint`).
     pub fn begin_gain_env(st: &EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
         let (row, idx) = st.selection?;
         let clip = st.selected()?;
@@ -6709,6 +6709,7 @@ impl Drag {
             return None;
         }
         env_grab(&l, row, &clip, x, y)?;
+        if pan_point_grip(st, &l, x, y, false, false).is_some() { return None; } // STRIAPANAUTOPTSHAREHOST (SR10035): a pan point under the press is begin_with's on both faces (file tail)
         Some(Drag {
             kind: DragKind::GainEnv,
             track: row,
@@ -7530,7 +7531,6 @@ impl Drag {
         if shift || slip {
             return None;
         }
-        if pan_point_grip(st, &l, x, y, shift, slip).is_some() { return None; } // STRIAPANAUTOPTSHARE (SR9973): a pan point under the press is begin_with's (file tail)
         Drag::begin_gain_env(st, l, x, y).map(Grab::Drag)
     }
 }

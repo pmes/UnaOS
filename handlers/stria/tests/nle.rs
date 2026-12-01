@@ -28816,3 +28816,41 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAPANAUTOPTSHAREHOST (LEDGER SR10035): the host press on a pan point lying on the envelope line (named tail block) ----
+
+/// On A2's clip (1, 1) (B[0,10)@10) with a 0 dB envelope (source 3 and 7) and a centred pan point at source 5 (tick 15), a
+/// plain press through `Face::press` on the point's mark (within `ENV_GRAB` of the envelope line) begins `PanPoint`, not
+/// `GainEnv`: the release moves the pan in ONE undo step and adds no gain point; with no pan point the same press is the
+/// envelope's. Written, not run.
+#[test]
+fn striapanautoptsharehost_face_press_on_pan_point_on_the_envelope_line() {
+    use timeline_core::GainEnv;
+    use timeline_core::view::{ENV_GRAB, pan_curve_y};
+    let (tl, src) = synth_fixture();
+    let env = GainEnv::EMPTY.with(3, 0).unwrap().with(7, 0).unwrap();
+    let bare = tl.set_gain_env(1, 1, env).unwrap();
+    let keyed = bare.set_pan_key(1, 1, 5, 0).unwrap();
+    let mut face = Face::new(EditorState::new(keyed), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    let l = face.layout();
+    let (x, y) = (l.x_of(15) as f64, pan_curve_y(&l, 1, 0) as f64);
+    let (top, bottom) = gain_env_rows(&l, 1);
+    assert!((gain_y(0, top, bottom) as f64 - y).abs() <= ENV_GRAB, "the 0 dB line lies on the centred pan mark");
+    let d0 = face.state.undo_depth();
+    face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::PanPoint), "the pan point beats the envelope line");
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 7.0, 0));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y: y - 7.0, mods: 0, surface: 0 });
+    let c = face.state.timeline.tracks[1].clips[1];
+    assert_eq!((c.gain_env, face.state.undo_depth()), (env, d0 + 1), "no gain point added; one undo step");
+    let pts = c.pan_keys.points().to_vec();
+    assert_eq!((pts.len(), pts[0].0), (1, 5));
+    assert_ne!(pts[0].1, 0, "the pan moved");
+    let (_, src2) = synth_fixture();
+    let mut plain = Face::new(EditorState::new(bare), src2, (320, 160), PixelOrder::Rgba, false);
+    plain.state.select(1, 1).unwrap();
+    plain.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    assert_eq!(plain.dragging().map(|d| d.kind), Some(DragKind::GainEnv), "no pan point: the envelope takes the press");
+    println!("striapanautoptsharehost face: pan point on the line -> PanPoint; no point -> GainEnv");
+}
