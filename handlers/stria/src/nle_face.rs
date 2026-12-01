@@ -4887,7 +4887,7 @@ fn striaexportaacbitrate_refusal(args: &mut Vec<&str>) -> Option<String> {
         Some(w) if (2..=3).contains(&args.len()) && crate::nle_export::audio_named(w).is_none() => w.strip_prefix("aac:")?,
         _ => return None,
     };
-    let e = format!("aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are {}", export_usage());
+    let e = format!("aac rate \"{k}\": {AAC_RATE_RULE}; the words are {}", export_usage()); // STRIAENTRYARGAACRATE (SR9907): the rule text the entry hint reads too (file tail)
     args.pop();
     Some(e)
 }
@@ -13381,7 +13381,7 @@ const ENTRY_ARGS: [(&str, &[ArgKind]); 7] = [("size", &[ArgKind::Reel, ArgKind::
 
 /// The values argument `k` (0: the first after the verb) of `verb` takes, in the model's order; empty when the table names none.
 fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
-    let Some(kind) = ENTRY_ARGS.iter().find(|(v, _)| *v == verb).and_then(|(_, a)| a.get(k).copied()) else { return Vec::new() };
+    let Some(kind) = arg_kind(verb, k) else { return Vec::new() }; // STRIAENTRYARGAACRATE (SR9907): the one row lookup (file tail)
     match kind {
         ArgKind::Reel => tl.sources.iter().map(|s| s.reel.clone()).collect(),
         ArgKind::Policy => timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect(),
@@ -13417,7 +13417,7 @@ impl Face {
             None => (e.chars().skip(s).take(at - s).collect::<String>(), 0),
         };
         let Some(&verb) = before.first() else { return Some(false) };
-        let m: Vec<String> = arg_values(&self.state.timeline, verb, before.len() - 1).into_iter().filter(|v| v.starts_with(prefix.as_str())).collect();
+        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
         if m.is_empty() {
             return Some(false);
         }
@@ -13809,7 +13809,7 @@ impl Face {
 // `EXPORT_ALL`, the lists `export_verb` / `audio_named` read; every position, since a directory may sit anywhere), `kind`
 // (`edl::kind_codes`, filtered through the EDL's one code parser), `mark` (`editor::MARK_WORDS`) and `rtrim`
 // (`editor::EDGE_WORDS`, also read by `tc_amount_verb`). No word list is copied: each parser reads the same consts.
-// Owed: NLE-ENTRY-ARG-AAC-RATE (`aac:KBPS` completes only as `aac`), NLE-ENTRY-ARG-TC-MSG (`tc_set`'s refusal spells the units).
+// Owed: NLE-ENTRY-ARG-AAC-RATE (`aac:KBPS` completes only as `aac`; BUILT by SR9907, `arg_matches` at the file tail), NLE-ENTRY-ARG-TC-MSG (`tc_set`'s refusal spells the units).
 
 // fold: `TcUnit::ALL` lives with TcUnit in timeline_core view.rs (the type moved there)
 
@@ -14633,7 +14633,7 @@ impl Face {
 // ---- STRIAENTRYHINT (LEDGER SR9193): the entry line's hint — a known verb's usage, or what Tab would cycle (named tail block) ----
 // While the entry line is open and holds a character, `Face::entry_hint` says what the word under the caret can be. In the
 // first word: a verb with an `ENTRY_USAGE` row shows its usage, else the count and first `ENTRY_HINT_SHOWN` VERBS matches
-// (`verb_matches`). Past it: the count and first matches of `arg_values` (SR9141 / SR9169's table) under the prefix
+// (`verb_matches`). Past it: the count and first matches of `arg_values` (SR9141 / SR9169's table; SR9907's `arg_matches` adds the aac:<k> rates and an unmatched aac:<k> names the rate rule) under the prefix
 // `entry_arg_complete` cycles (the `EntryEd.tab` prefix while cycling), else the first word's usage. The usage rows read what
 // each refusal reads: `GOTO_USAGE`, `export_usage`, and `tc_units` (which `tc_set`'s refusal reads too). It paints after the
 // typed text in the ruler ticks' dimmer ink (`view::TICK`), labels on only, through `paint_message`'s one fold; the entry
@@ -14694,8 +14694,8 @@ impl Face {
             let first = e.split_whitespace().next().unwrap_or("");
             return entry_usage(first).or_else(|| hint_list(&verb_matches(&prefix)));
         };
-        let m: Vec<String> = arg_values(&self.state.timeline, verb, before.len() - 1).into_iter().filter(|v| v.starts_with(prefix.as_str())).collect();
-        hint_list(&m).or_else(|| entry_usage(verb))
+        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
+        hint_list(&m).or_else(|| aac_rate_hint(verb, before.len() - 1, &prefix)).or_else(|| entry_usage(verb)) // STRIAENTRYARGAACRATE (SR9907): an unmatched aac:<k> names the rate rule (file tail)
     }
     /// STRIAENTRYHINT (SR9193): the hint after the painted entry `text` on the message row, in `view::TICK`, at the entry's
     /// own baseline and clip; nothing with labels off, the entry closed, or no hint.
@@ -20156,5 +20156,80 @@ impl Face {
         let span = self.striaaacratecapface_span(range);
         let Ok(Some((rate, ch))) = crate::nle::mix_format(&self.state.timeline, span, &self.sources) else { return Ok(()) };
         crate::nle_export::striaaacratecap_check(audio, rate, ch).map_err(|e| e.to_string())
+    }
+}
+
+// ---- STRIAENTRYARGAACRATE (LEDGER SR9907): Tab completes aac:<k> from the rates the model names (named tail block) ----
+// NLE-ENTRY-ARG-AAC-RATE: SR9169's Export row held the bare `aac` only, so `aac:` matched nothing and Tab never offered a
+// rate. `arg_matches` is now THE filtered list both `Face::entry_arg_complete` and `Face::entry_hint` read: SR9141's
+// `arg_values` under the prefix, then, at an Export position with a typed word starting `aac`, the `aac:<k>` rates the
+// model already names (`aac_rate_words`: the default, the built-in presets', the timeline's saved presets', each parsed
+// through the one audio table `nle_export::audio_named`); no rate ladder is invented. An `aac:<k>` that matches none of
+// them hints the rate rule (`aac_rate_hint`) from `AAC_RATE_RULE`, the one const SR887's refusal reads too. View-only:
+// no undo step, no dirty document, no paint change with the entry closed.
+
+/// STRIAENTRYARGAACRATE (SR9907): THE rule of an `aac:<k>` rate as the refusal and the entry hint spell it.
+pub const AAC_RATE_RULE: &str = "aac:KBPS takes a whole number of kb/s above 0";
+
+/// STRIAENTRYARGAACRATE (SR9907): what argument `k` (0: the first after the verb) of `verb` names in `ENTRY_ARGS`.
+fn arg_kind(verb: &str, k: usize) -> Option<ArgKind> {
+    ENTRY_ARGS.iter().find(|(v, _)| *v == verb).and_then(|(_, a)| a.get(k).copied())
+}
+
+/// STRIAENTRYARGAACRATE (SR9907): `aac:<k>` for the default rate, every built-in preset's AAC rate and every saved preset's
+/// AAC rate on `tl`, each read through `audio_named`; ascending k, one word per rate.
+fn aac_rate_words(tl: &Timeline) -> Vec<String> {
+    let named = timeline_core::export_presets::PRESETS.iter().map(|p| p.audio.to_string());
+    let saved = tl.export_presets.iter().map(|p| p.audio.clone());
+    let mut ks: Vec<u32> = core::iter::once(String::from("aac")).chain(named).chain(saved).filter_map(|w| match crate::nle_export::audio_named(&w) {
+        Some(crate::nle_export::AudioOut::Aac(k)) => Some(k),
+        _ => None,
+    }).collect();
+    ks.push(crate::nle_export::DEFAULT_AAC_KBPS);
+    ks.sort_unstable();
+    ks.dedup();
+    ks.into_iter().map(|k| format!("aac:{k}")).collect()
+}
+
+/// STRIAENTRYARGAACRATE (SR9907): the values argument `k` of `verb` takes that start with `prefix` ([`arg_values`]), then at
+/// an Export position with a prefix starting `aac` the matching [`aac_rate_words`]; every other prefix as before.
+fn arg_matches(tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
+    let mut m: Vec<String> = arg_values(tl, verb, k).into_iter().filter(|v| v.starts_with(prefix)).collect();
+    if arg_kind(verb, k) == Some(ArgKind::Word(WordList::Export)) && prefix.starts_with("aac") {
+        m.extend(aac_rate_words(tl).into_iter().filter(|v| v.starts_with(prefix)));
+    }
+    m
+}
+
+/// STRIAENTRYARGAACRATE (SR9907): at an Export position with a prefix starting `aac:` (reached only when no candidate
+/// matched), the rate rule and the bare word's rate: `aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)`.
+fn aac_rate_hint(verb: &str, k: usize, prefix: &str) -> Option<String> {
+    (arg_kind(verb, k) == Some(ArgKind::Word(WordList::Export)) && prefix.starts_with("aac:")).then(|| format!("{AAC_RATE_RULE} (aac alone: {})", crate::nle_export::DEFAULT_AAC_KBPS))
+}
+
+#[cfg(test)]
+mod striaentryargaacrate_tests {
+    use super::*;
+
+    /// A word starting `aac` also offers the rates the model names, ascending, each one the audio table takes; a saved
+    /// preset's rate joins in order; other prefixes are unchanged; an unmatched `aac:<k>` hints the rule the refusal reads.
+    #[test]
+    fn striaentryargaacrate_rates_and_rule() {
+        let (mut tl, _) = synth_fixture();
+        assert_eq!(arg_matches(&tl, "export", 0, "aac"), ["aac", "aac:64", "aac:128"]);
+        assert_eq!(arg_matches(&tl, "export", 0, "aac:"), ["aac:64", "aac:128"]);
+        assert_eq!(arg_matches(&tl, "export", 2, "aac:1"), ["aac:128"]);
+        assert!(arg_matches(&tl, "export", 0, "aac:9").is_empty());
+        assert_eq!(arg_matches(&tl, "export", 0, "w"), ["wav"]);
+        assert_eq!(arg_matches(&tl, "export", 0, ""), arg_values(&tl, "export", 0));
+        assert!(arg_matches(&tl, "tc", 0, "aac").is_empty());
+        assert!(aac_rate_words(&tl).iter().all(|w| matches!(crate::nle_export::audio_named(w), Some(crate::nle_export::AudioOut::Aac(_)))));
+        tl.export_presets.push(timeline_core::ExportPreset { name: "mine".into(), dir: "out".into(), fmt: "h264".into(), audio: "aac:96".into(), range: timeline_core::PresetRange::Whole });
+        assert_eq!(arg_matches(&tl, "export", 1, "aac:"), ["aac:64", "aac:96", "aac:128"]);
+        assert_eq!(aac_rate_hint("export", 0, "aac:9").as_deref(), Some("aac:KBPS takes a whole number of kb/s above 0 (aac alone: 128)"));
+        assert_eq!(aac_rate_hint("export", 0, "aac"), None);
+        assert_eq!(aac_rate_hint("tc", 0, "aac:9"), None);
+        let mut args = vec!["out", "aac:0"];
+        assert!(striaexportaacbitrate_refusal(&mut args).is_some_and(|e| e.starts_with("aac rate \"0\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")));
     }
 }
