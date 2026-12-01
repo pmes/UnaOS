@@ -398,9 +398,7 @@ impl layout_core::Host for AetherHost {
         crate::media::intrinsic_size(node)
     }
     fn img_intrinsic(node: &NodeRef) -> Option<(f32, f32)> {
-        crate::images::img_source(node, crate::images::SELECTION_VIEWPORT) // AETHERMEDIA SR107: <picture>
-            .and_then(|s| crate::images::get(&s))
-            .map(|i| (i.width() as f32, i.height() as f32))
+        crate::images::img_density_size(node, crate::images::SELECTION_VIEWPORT) // AETHERMEDIA SR107: <picture>; AETHERIMGDENSITYCORRECTED (SR1229): the selected source's decoded size / its pixel density
     }
     /// AETHERIMGALT (SR681): the page's eager images are fetched and decoded before `images::set_page`, so one absent
     /// from the store has failed (fetch / decode error, refused, over the fetch cap, no source); a `loading=lazy` one
