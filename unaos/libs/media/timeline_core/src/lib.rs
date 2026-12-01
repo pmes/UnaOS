@@ -2128,18 +2128,27 @@ mod striamarkers_tests {
 // B shrinks (or the reverse) and the track's length and every other clip stay. It is the two ripple trims composed, with
 // no arithmetic of its own: `ripple_trim_out(A, src_out + d)` grows A and carries B, the cut's transition and everything
 // later on the track by +d; `ripple_trim_in(B, src_in + d)` shrinks B at its kept (moved) start and carries everything
-// past B's end back by -d. Each op fits the cut's transition to its room (`fit_trimmed`, NLE3ETRIMGROW's `fit_want`), as
+// past B's end back by -d (1x; at any rate or reversed, A's head and B's tail through `cut_halves`, STRIAROLLRATE SR10131). Each op fits the cut's transition to its room (`fit_trimmed`, NLE3ETRIMGROW's `fit_want`), as
 // `slide` does on its two cuts, so a roll and its roll-back give the original Timeline. The plain trims cannot compose
 // it (an `Overlap` or a gap between them, and `retarget_transitions` refuses a cut whose source edges moved). Refused by
-// the two ops' names (`OutOfSource`, `Empty`, `Negative`, `Handle`), and `NoClip` when no clip is butted at A's end.
+// the two ops' names (`OutOfSource`, `Empty`, `Negative`, `Handle`), and `NoClip` when no clip is butted at A's end; `OffGrid` when a rated side cannot land exactly (STRIAROLLRATE SR10131).
 impl Timeline {
     /// STRIAROLLEDIT: roll the cut at the out edge of clip `idx` of `track` by `d` ticks: A's `src_out` and the butted
-    /// next clip's `at` and `src_in` all move by `d`; nothing else on the timeline moves.
+    /// next clip's `at` and `src_in` all move by `d` at 1x (STRIAROLLRATE SR10131: the cut moves `d` timeline ticks, each side's source edge through `cut_halves`); nothing else on the timeline moves.
     pub fn roll(&self, track: usize, idx: usize, d: i64) -> Result<Timeline, EditError> {
         let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
         let a = *t.clips.get(idx).ok_or(EditError::NoClip)?;
         let b = *t.clips.get(idx + 1).filter(|b| b.at == a.end()).ok_or(EditError::NoClip)?;
-        self.ripple_trim_out(track, idx, a.src_out.saturating_add(d))?.ripple_trim_in(track, idx + 1, b.src_in.saturating_add(d))
+        if d == 0 { // STRIAROLLRATE (SR10131): today's identity (a head re-cut at d 0 would round an inexactly laid rated A's src_out)
+            return self.ripple_trim(track, idx, a);
+        }
+        let cut = a.end().saturating_add(d); // STRIAROLLRATE (SR10131): the moved cut, in timeline ticks
+        let now_a = cut_halves(&a, cut).0; // STRIAROLLRATE (SR10131): A's head at the moved cut, any rate, either direction
+        let now_b = cut_halves(&b, cut).1; // STRIAROLLRATE (SR10131): B's tail from the moved cut (its `at` is the cut)
+        if (!now_a.is_empty() && now_a.end() != cut) || (!now_b.is_empty() && now_b.end() != b.end()) { // STRIAROLLRATE (SR10131): a rated side that cannot land exactly (slide's word); an empty side is `validate`'s `Empty`
+            return Err(EditError::OffGrid);
+        }
+        self.ripple_trim(track, idx, now_a)?.ripple_trim(track, idx + 1, now_b) // STRIAROLLRATE (SR10131): SR851's two ripple steps through the one body (1x: the same two clips as `src_out + d` / `src_in + d`)
     }
 }
 
