@@ -368,7 +368,7 @@ pub fn apply_rules(sheets: &[css_core::stylesheet::Stylesheet], base: &str) -> u
         }
     }
     let mut rules = Vec::new();
-    for s in sheets {
+    let script = SCRIPT_SHEETS.with(|s| s.borrow().clone()); for s in sheets.iter().chain(script.iter().map(|s| &**s)) { // AETHERFONTFACECONSTRUCTOR (SR1225): the faces `document.fonts.add` holds register after the document's, through this one fn
         walk(&s.rules, &mut rules);
     }
     for ff in rules {
@@ -598,4 +598,65 @@ pub fn faces_json() -> String {
 pub fn matched_json(stack: &[&'static Face]) -> String {
     let hit = |w: &WebFace| stack.iter().any(|s| s.family.eq_ignore_ascii_case(&w.family));
     FACES.with(|f| serde_json::json!(f.borrow().iter().enumerate().filter(|(_, w)| hit(w)).map(|(i, _)| i).collect::<Vec<_>>()).to_string())
+}
+
+// ---- AETHERFONTFACECONSTRUCTOR (LEDGER SR1225): the faces a script's `FontFaceSet.add` holds, registered through `apply_rules` (named tail block) ----
+
+thread_local! {
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): the loaded FontFaces `document.fonts` holds, each ONE composed `@font-face` rule, in
+    /// set order; [`apply_rules`] registers them after the document's (css-font-loading-3: CSS-connected faces first).
+    static SCRIPT_SHEETS: std::cell::RefCell<Vec<std::rc::Rc<css_core::stylesheet::Stylesheet>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): how many entries at the tail of `FACES` the script sheets registered.
+    static SCRIPT_N: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERFONTFACECONSTRUCTOR (SR1225): the script faces, every op through the ONE registration fn ([`apply_rules`] over no
+/// document sheet registers exactly the script sheets). "n": how many script faces are registered. "probe": would the one
+/// rule `css[0]` register (1) or not (0) — `FACES`, the script sheets and `SCRIPT_N` are restored whatever the answer, and a
+/// probe that registered nothing leaves `GENERATION` alone. "set": the script sheets become `css` (set order) and register
+/// now, after the document's faces (usable before the next cascade). "reset": a new document's prelude drops them.
+pub fn script_faces(op: &str, css: &[String]) -> usize {
+    let parse = |c: &String| std::rc::Rc::new(css_core::stylesheet::parse_stylesheet(c));
+    let base = crate::images::page_base();
+    match op {
+        "probe" => {
+            let Some(rule) = css.first() else { return 0 };
+            let saved_faces = FACES.with(|f| std::mem::take(&mut *f.borrow_mut()));
+            let saved_sheets = SCRIPT_SHEETS.with(|s| std::mem::replace(&mut *s.borrow_mut(), vec![parse(rule)]));
+            let n = apply_rules(&[], &base);
+            SCRIPT_SHEETS.with(|s| *s.borrow_mut() = saved_sheets);
+            FACES.with(|f| *f.borrow_mut() = saved_faces);
+            n
+        }
+        "set" => {
+            let doc: Vec<WebFace> = FACES.with(|f| {
+                let f = f.borrow();
+                f[..f.len().saturating_sub(SCRIPT_N.with(|n| n.get()))].to_vec()
+            });
+            SCRIPT_SHEETS.with(|s| *s.borrow_mut() = css.iter().map(parse).collect());
+            let n = apply_rules(&[], &base);
+            FACES.with(|f| {
+                let mut f = f.borrow_mut();
+                let script = std::mem::replace(&mut *f, doc);
+                f.extend(script);
+            });
+            SCRIPT_N.with(|c| c.set(n));
+            GENERATION.fetch_add(1, Ordering::Relaxed);
+            n
+        }
+        "reset" => {
+            SCRIPT_SHEETS.with(|s| s.borrow_mut().clear());
+            let n = SCRIPT_N.with(|c| c.replace(0));
+            if n > 0 {
+                FACES.with(|f| {
+                    let mut f = f.borrow_mut();
+                    let keep = f.len().saturating_sub(n);
+                    f.truncate(keep);
+                });
+                GENERATION.fetch_add(1, Ordering::Relaxed);
+            }
+            0
+        }
+        _ => SCRIPT_N.with(|c| c.get()),
+    }
 }

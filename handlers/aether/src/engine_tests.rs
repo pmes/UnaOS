@@ -18573,7 +18573,7 @@ hello!</pre>
     }
 
     /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): pin, script-turn events: at the 3rd timer a WAAPI `cancel()` fires `cancel`
-    /// synchronously inside the call (`wc`, unchanged) and a running transition's `cancel()` queues `transitioncancel`,
+    /// queued at its call time (`wc`; SR1224: no longer inside the call) and a running transition's `cancel()` queues `transitioncancel`,
     /// sent at THIS frame's send-events step (`tcx` after the timer, before the rAF callback; before SR1219: the next
     /// frame's script turn).
     #[test]
@@ -19013,6 +19013,245 @@ hello!</pre>
     fn dirname_submit_no_dirname_identical() {
         let mut e = dirname_submit_engine(" dir=rtl", "<input name=q value=hi><textarea name=t>x</textarea>");
         assert_eq!(dirname_submit_both(&mut e), ("q=hi&t=x".into(), "q=hi&t=x".into()));
+    }
+
+    // ---- AETHERWINDOWLOADWAITSIMAGES (LEDGER SR1223): the window's load waits for the document's eager images in flight (named tail block) ----
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page at SR1220's 127.0.0.1 server (`img_complete_pending_server`: `/cp-slow`
+    /// answers after 300 ms, `/cp-missing` is a 404) logging `rs:<readyState>` at each readystatechange, `dcl`, and `wl`
+    /// at the window's load with the `#p` img's `complete` and naturalWidth (when there is one) and the readiness; loaded
+    /// by `load_html_styled` (no prefetch: the parser's http imgs go through the off-thread road).
+    fn window_load_waits_page(port: u16, body: &str, frame: bool) -> crate::AetherEngine {
+        let html = format!(
+            "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }} document.addEventListener('readystatechange', function () {{ L('rs:' + document.readyState); }}); document.addEventListener('DOMContentLoaded', function () {{ L('dcl'); }}); addEventListener('load', function () {{ var p = document.getElementById('p'); L('wl' + (p ? ':' + p.complete + ':' + p.naturalWidth : '') + ':' + document.readyState); }});</script></head><body style=\"margin:0\">{body}</body></html>"
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, &[], true);
+        if frame {
+            e.render_frame();
+        }
+        e
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): an eager http img in flight holds the window's load: when the load returns the
+    /// page has seen `dcl` and reads `interactive`; the img's `load` comes first and the window's load handler reads it
+    /// complete with its natural width, readiness `complete` (armed: `wl:false:0:complete` before `il`).
+    #[test]
+    fn window_load_waits_images_eager_http() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl1.gif\" onload=\"L('il')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl", "armed: the window's load fired before the img settled");
+        assert_eq!(e.js_engine.as_mut().unwrap().eval_string("document.readyState").unwrap(), "interactive");
+        let want = "rs:interactive,dcl,il,rs:complete,wl:true:1:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "DOMContentLoaded < img load < window load");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), want, "one window load");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a broken eager img (404) settles with `error` and the window's load follows it.
+    #[test]
+    fn window_load_waits_images_broken_img() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-missing-wl2.gif\" onerror=\"L('ie')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        let want = "rs:interactive,dcl,ie,rs:complete,wl:true:0:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "an error settles the wait");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a `loading=lazy` img far below the fold never holds the load: it fired inside
+    /// the load itself.
+    #[test]
+    fn window_load_waits_images_lazy_below_fold() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"/cp-slow-wl3.gif\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page with no image fires its events in today's order, all inside the load.
+    #[test]
+    fn window_load_waits_images_no_image_order() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<p>x</p>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a driver that never ticks (`event_loop::settle` only, script_oracle's) still
+    /// gets the window's load at the settle's end with the eager img still in flight (`complete` false: today's reading kept).
+    #[test]
+    fn window_load_waits_images_settle_only_driver() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl5.gif\">", false);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:false:0:complete", "load is never lost");
+    }
+
+    // ---- AETHERWAAPICANCELEVENTORDER (LEDGER SR1224): the WAAPI `cancel` event is queued; one frame's events by scheduled time (named tail block) ----
+
+    const WAAPI_CANCEL_ANIM: &str = "document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 10000 })";
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): Web Animations 1 §4.4.14: a handler attached right AFTER `cancel()` still gets
+    /// the `cancel` event (currentTime null) at a later send-events step, once (armed: it was dispatched inside the call,
+    /// before the handler existed, and never reached it).
+    #[test]
+    fn waapi_cancel_event_handler_after_cancel_fires() {
+        let mut e = live_loop_engine("", "<div id=\"t\" style=\"height:10px\"></div>", &format!("var a = {WAAPI_CANCEL_ANIM}; a.cancel(); a.oncancel = function (x) {{ L('c:' + x.currentTime); }}"));
+        assert_eq!(live_loop_log(&e), "", "nothing inside the call");
+        assert_eq!(live_loop_frames(&mut e, "c:null", 20), "c:null");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "c:null", "once");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): nothing fires synchronously inside `cancel()`: the script reads `pre,post`,
+    /// the event follows at the frame (armed: `pre,c,post`).
+    #[test]
+    fn waapi_cancel_event_not_synchronous() {
+        let mut e = live_loop_engine("", "<div id=\"t\" style=\"height:10px\"></div>", &format!("var a = {WAAPI_CANCEL_ANIM}; a.oncancel = function () {{ L('c'); }}; L('pre'); a.cancel(); L('post')"));
+        assert_eq!(live_loop_log(&e), "pre,post", "no event inside the call");
+        assert_eq!(live_loop_frames(&mut e, "pre,post,c", 20), "pre,post,c");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): `cancel()` rejects the current `finished` with AbortError (pin) and makes a new
+    /// pending finished promise (§4.4.14; armed: the getter kept the rejected one).
+    #[test]
+    fn waapi_cancel_event_finished_rejects() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            &format!("var a = {WAAPI_CANCEL_ANIM}; var p = a.finished; p.catch(function (x) {{ L('rej:' + x.name); }}); a.cancel(); L('new:' + (a.finished !== p))"),
+        );
+        assert_eq!(live_loop_frames(&mut e, "new:true,rej:AbortError", 10), "new:true,rej:AbortError");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): two script animations finishing in ONE frame: `finish` goes out by end time,
+    /// B (20 ms) before A (40 ms) although A was created first (armed: `a,b`, the timeline's creation order).
+    #[test]
+    fn animation_event_order_waapi_finish_by_end_time() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"x\" style=\"height:10px\"></div><div id=\"y\" style=\"height:10px\"></div>",
+            "var kf = [{ opacity: 0 }, { opacity: 1 }]; var a = document.getElementById('x').animate(kf, { duration: 40 }); var b = document.getElementById('y').animate(kf, { duration: 20 }); \
+              a.onfinish = function () { L('a'); }; b.onfinish = function () { L('b'); }",
+        );
+        e.tick();
+        e.render_frame();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(live_loop_frames(&mut e, "b,a", 5), "b,a");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): two CSS animations ending in ONE frame: `animationend` goes out by scheduled
+    /// time (the timeline's `TimedEvent::at`), #y (20 ms) before #x (40 ms) although #x comes first (armed: `ae:x,ae:y`).
+    #[test]
+    fn animation_event_order_css_end_by_end_time() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } .go #x { animation: k 40ms linear } .go #y { animation: k 20ms linear }</style>",
+            "<div id=\"x\" style=\"height:10px\"></div><div id=\"y\" style=\"height:10px\"></div>",
+            "document.addEventListener('animationend', function (x) { L('ae:' + x.target.id); }); document.body.classList.add('go')",
+        );
+        for _ in 0..2 {
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(live_loop_frames(&mut e, "ae:y,ae:x", 5), "ae:y,ae:x");
+    }
+
+    // ---- AETHERFONTFACECONSTRUCTOR (LEDGER SR1225): `new FontFace`, `document.fonts.add` / `delete` / `clear` and the load events (named tail block) ----
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): SR1218's OpenType fixture as base64, or None where the font is not installed.
+    fn fontface_ctor_b64() -> Option<String> {
+        use base64::Engine as _;
+        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        Some(base64::engine::general_purpose::STANDARD.encode(&otf))
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): `FontFace` exists (armed: ReferenceError before), its descriptors default as
+    /// css-font-loading-3 §2 says, a given one is kept, and a new face is "unloaded" with a `loaded` promise.
+    #[test]
+    fn fontface_ctor_fields() {
+        let e = live_loop_engine("", "", "L(typeof FontFace); var f = new FontFace('KatX', 'url(x.woff)', { weight: '700', display: 'swap' }); L([f.family, f.style, f.weight, f.stretch, f.unicodeRange, f.display, f.status, f instanceof FontFace, typeof f.loaded.then].join('/'))");
+        assert_eq!(live_loop_log(&e), "function,KatX/normal/700/normal/U+0-10FFFF/swap/unloaded/true/function");
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): a data: source: `load()` turns the face "loading" at once and returns `loaded`,
+    /// which resolves with the face, "loaded" (the source registered through `apply_rules`'s road).
+    #[test]
+    fn fontface_ctor_load_data_url() {
+        let Some(b64) = fontface_ctor_b64() else { return };
+        let setup = "var f = new FontFace('KatX', 'url(data:font/otf;base64,B64)'); var p = f.load(); L(f.status); L(String(p === f.loaded)); p.then(function (x) { L('ok:' + (x === f) + ':' + f.status); })".replace("B64", &b64);
+        let mut e = live_loop_engine("", "", &setup);
+        let want = "loading,true,ok:true:loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): a source that is no font and an http font no @font-face prefetched (owed
+    /// AETHER-FONTFACE-NET-SOURCE) both reject with NetworkError and end "error".
+    #[test]
+    fn fontface_ctor_load_bad_url() {
+        let mut e = live_loop_engine("", "", "var a = new FontFace('KatBad', 'url(data:,garbage)'); var b = new FontFace('KatNet', 'url(https://fonts.example.invalid/x.woff)'); Promise.all([a, b].map(function (f) { return f.load().then(function () { return 'resolved'; }, function (x) { return x.name + '/' + f.status; }); })).then(function (r) { L(r.join('+')); })");
+        let want = "NetworkError/error+NetworkError/error";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): text that could close the composed rule is refused: a family carrying a quote and
+    /// a brace, a source carrying a brace, a source with a `;` outside its `url()`, a descriptor with a `;` — each "error",
+    /// `loaded` rejecting SyntaxError, never added to the registry; the family setter throws on the same text.
+    #[test]
+    fn fontface_ctor_hostile_text() {
+        let setup = r#"var fs = [new FontFace('x"}@font-face{font-family:Evil;src:local(DejaVu Sans)}', 'local(DejaVu Sans)'), new FontFace('KatH', 'url(data:,a)}@font-face{font-family:Evil;src:local(DejaVu Sans)}'), new FontFace('KatH3', 'local(DejaVu Sans);font-family:Evil'), new FontFace('KatH4', 'local(DejaVu Sans)', { weight: '400;font-family:Evil' })]; L(fs.map(function (f) { document.fonts.add(f); return f.status; }).join('/')); var ok = new FontFace('KatOk', 'local(DejaVu Sans)'); try { ok.family = 'a\\"b'; L('nothrow'); } catch (x) { L('setter:' + x.name + ':' + ok.family); } Promise.all(fs.map(function (f) { return f.loaded.then(function () { return 'resolved'; }, function (x) { return x.name; }); })).then(function (r) { L(r.join('/') + ':' + __fonts('face-n')); })"#;
+        let mut e = live_loop_engine("", "", setup);
+        let want = "error/error/error/error,setter:SyntaxError:KatOk,SyntaxError/SyntaxError/SyntaxError/SyntaxError:0";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): an ArrayBuffer source loads at construction (the bytes ride a data: URL into the
+    /// same decode road): a font is "loaded" at once, three bytes are "error".
+    #[test]
+    fn fontface_ctor_buffer_source() {
+        let Some(b64) = fontface_ctor_b64() else { return };
+        let setup = "var bin = atob('B64'); var u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) { u[i] = bin.charCodeAt(i); } L(new FontFace('KatBuf', u.buffer).status); L(new FontFace('KatBuf2', new Uint8Array([1, 2, 3])).status)".replace("B64", &b64);
+        let e = live_loop_engine("", "", &setup);
+        assert_eq!(live_loop_log(&e), "loaded,error");
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): a loaded face measures as the fallback until `document.fonts.add` (armed: no
+    /// `add`), then as itself at once; `has` / `size` / `check`, `add` answering the set and idempotent; `delete` answering
+    /// true then false and the fallback back; `clear` empties the set.
+    #[test]
+    fn fontface_ctor_add_measures() {
+        let Some(b64) = fontface_ctor_b64() else { return };
+        let setup = "window.m = function () { var c = document.createElement('canvas').getContext('2d'); c.font = '40px KatAdd, monospace'; return c.measureText('abcdefgh').width; }; var w0 = m(); var f = new FontFace('KatAdd', 'url(data:font/otf;base64,B64)'); f.load().then(function () { var fs = document.fonts, w1 = m(); fs.add(f); var w2 = m(); var r = [w1 === w0, w2 !== w0, fs.has(f), fs.size, fs.check('40px KatAdd'), fs.add(f) === fs, fs.size]; r.push(fs.delete(f), fs.has(f), m() === w0, fs.delete(f)); fs.add(f); fs.clear(); r.push(fs.size, m() === w0); L(r.join('/')); })".replace("B64", &b64);
+        let mut e = live_loop_engine("", "", &setup);
+        let want = "true/true/true/1/true/true/1/true/false/true/false/0/true";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): two held faces loading: one `loading`, then `loadingdone` with the loaded one
+    /// (a FontFaceSetLoadEvent, through the `onloadingdone` attribute) and `loadingerror` with the failed one.
+    #[test]
+    fn fontface_ctor_events() {
+        let Some(b64) = fontface_ctor_b64() else { return };
+        let setup = "var fs = document.fonts, ev = []; fs.addEventListener('loading', function (x) { ev.push('loading:' + x.fontfaces.length); }); fs.onloadingdone = function (x) { ev.push('done:' + x.fontfaces.length + ':' + (x instanceof FontFaceSetLoadEvent)); }; fs.addEventListener('loadingerror', function (x) { ev.push('error:' + x.fontfaces.length); L(ev.join('/')); }); var good = new FontFace('KatEv', 'url(data:font/otf;base64,B64)'), bad = new FontFace('KatEvBad', 'url(data:,nope)'); fs.add(good); fs.add(bad); good.load(); bad.load()".replace("B64", &b64);
+        let mut e = live_loop_engine("", "", &setup);
+        let want = "loading:1/done:1:true/error:1";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): the script faces are engine-thread state like the @font-face registry: a second
+    /// page on the same thread starts with its own document's faces only (`size` 1, its @font-face) and cannot use the
+    /// family the first page added (it measures as the fallback): the prelude's reset (armed: without it the face leaks).
+    #[test]
+    fn fontface_ctor_second_page_no_leak() {
+        let Some(b64) = fontface_ctor_b64() else { return };
+        let setup = "var bin = atob('B64'); var u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) { u[i] = bin.charCodeAt(i); } document.fonts.add(new FontFace('KatLeak', u.buffer)); L(document.fonts.size)".replace("B64", &b64);
+        let a = live_loop_engine("", "", &setup);
+        assert_eq!(live_loop_log(&a), "1");
+        let head = "<style>@font-face { font-family: KatDoc; src: url(data:font/otf;base64,B64) format('opentype'); }</style><script>window.mw = function (fam) { var c = document.createElement('canvas').getContext('2d'); c.font = '40px ' + fam + ', monospace'; return c.measureText('abcdefgh').width; }; document.fonts.ready.then(function (s) { L('size:' + s.size + ':' + Array.from(s).map(function (f) { return f.family; }).join('+') + ':' + (mw('KatLeak') === mw('NoSuchFamilyQq'))); });</script>".replace("B64", &b64);
+        let mut b = live_loop_engine(&head, "", "");
+        let want = "size:1:KatDoc:true";
+        assert_eq!(live_loop_frames(&mut b, want, 4), want);
+        drop(a);
     }
 
     // ---- AETHERIMGDENSITYCORRECTED (LEDGER SR1229): the selected candidate's density corrects the layout box and naturalWidth / naturalHeight (named tail block) ----
