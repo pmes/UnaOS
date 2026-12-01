@@ -18767,7 +18767,7 @@ hello!</pre>
             &format!("var W = {{ x: '{a}', y: '{b}', p: '{c}' }}; L(['x', 'y', 'p'].map(function (k) {{ var i = document.getElementById(k); return k + ':' + (i.currentSrc === W[k]) + ':' + i.naturalWidth + 'x' + i.naturalHeight + ':' + i.complete; }}).join(';')); \
               document.getElementById('x').decode().then(function () {{ L('dx'); }}, function () {{ L('dx-rej'); }}); document.getElementById('p').decode().then(function () {{ L('dp'); }}, function () {{ L('dp-rej'); }})"),
         );
-        let want = "x:true:3x2:true;y:true:3x2:true;p:true:8x8:true,dx,dp"; // AETHERIMGDENSITYCORRECTED (SR1229): y selects 1600w at sizes=100vw of 800 = density 2, its 6x4 reads 3x2 (HTML density-corrected)
+        let want = "x:true:3x2:true;y:false:3x2:true;p:true:8x8:true,dx,dp"; // AETHERIMGDENSITYCORRECTED (SR1229): density-corrected; AETHERIMGDENSITYDPR (SR1242): sizes=100vw of the REAL 400 px viewport makes 400w density 1, so y selects 400w (3x2), not 1600w
         assert_eq!(live_loop_frames(&mut e, want, 50), want, "the selected source's url and raw size; decode() resolves");
     }
 
@@ -19345,7 +19345,7 @@ hello!</pre>
     #[test]
     fn img_density_corrected_w_descriptor() {
         let b = img_natural_png(6, 4);
-        assert_eq!(img_density_probe(&format!("<img id=\"w\" srcset=\"{b} 1600w\" sizes=\"100vw\">"), &["w"]), "w:3x2:3x2");
+        assert_eq!(img_density_probe(&format!("<img id=\"w\" srcset=\"{b} 1600w\" sizes=\"100vw\">"), &["w"]), "w:2x1:2x1"); // AETHERIMGDENSITYDPR (SR1242): 1600w at 100vw of the REAL 400 px viewport is density 4 (was 2 against the fixed 800): 1.5x1 CSS px, the box on the pixel grid
     }
 
     /// AETHERIMGDENSITYCORRECTED (SR1229): a `<picture>` `<source srcset="… 2x">` supplies the density as well as the url: the img
@@ -20694,6 +20694,167 @@ hello!</pre>
         }
         live_loop_frames(&mut a, "-", 3);
         assert_eq!(anim_per_document_keys(&a), 1, "A runs its own one, none of the dropped B's");
+    }
+
+    // ---- AETHERIMGDENSITYDPR (LEDGER SR1242): source selection reads the engine's viewport and device pixel ratio (named tail block) ----
+
+    /// AETHERIMGDENSITYDPR (SR1242): `body` on a `dev` device surface at `zoom` % (both set before the load, as the shell's
+    /// tab does), read per id as `id:<the key of W whose url is currentSrc, else ->:WxH:NWxNH` joined by `;`.
+    fn img_density_dpr_probe(dev: (u32, u32), zoom: u32, w: &[(&str, &str)], body: &str, ids: &[&str]) -> String {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.set_device_size(dev.0, dev.1);
+        e.set_zoom_pct(zoom);
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        img_density_dpr_read(&mut e, w, ids)
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): the probe's read on a loaded engine.
+    fn img_density_dpr_read(e: &mut crate::AetherEngine, w: &[(&str, &str)], ids: &[&str]) -> String {
+        let map = w.iter().map(|(k, u)| format!("{k}: '{u}'")).collect::<Vec<_>>().join(", ");
+        let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(", ");
+        e.js_engine.as_mut().unwrap().eval_string(&format!("var W = {{ {map} }}; L([{list}].map(function (k) {{ var i = document.getElementById(k), r = i.getBoundingClientRect(), c = Object.keys(W).filter(function (n) {{ return W[n] === i.currentSrc; }}).join('') || '-'; return k + ':' + c + ':' + r.width + 'x' + r.height + ':' + i.naturalWidth + 'x' + i.naturalHeight; }}).join(';')); ''")).unwrap();
+        live_loop_log(e)
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): the w-descriptor fixtures: s 4x4, m 8x4, l 20x10, keyed s / m / l.
+    fn img_density_dpr_w_set() -> (String, String, String) {
+        (img_natural_png(4, 4), img_natural_png(8, 4), img_natural_png(20, 10))
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): zoom 200 (device 1600x1200, CSS 800x600, devicePixelRatio 2): `a 1x, b 2x` selects b and
+    /// lays its 6x4 out at the corrected 3x2 CSS px (armed: `x:a:5x5:5x5`, the 1x).
+    #[test]
+    fn img_density_dpr_zoom200_selects_2x() {
+        let (a, b) = (img_natural_png(5, 5), img_natural_png(6, 4));
+        assert_eq!(img_density_dpr_probe((1600, 1200), 200, &[("a", &a), ("b", &b)], &format!("<img id=\"x\" srcset=\"{a} 1x, {b} 2x\">"), &["x"]), "x:b:3x2:3x2");
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): zoom 200: `400w, 800w, 1600w` at sizes=100vw of 800 are densities 0.5 / 1 / 2, so the
+    /// ratio 2 takes 1600w, its 20x10 laid out 10x5 (armed: `w:m:8x4:8x4`, the 800w).
+    #[test]
+    fn img_density_dpr_zoom200_w_picks_larger() {
+        let (s, m, l) = img_density_dpr_w_set();
+        assert_eq!(
+            img_density_dpr_probe((1600, 1200), 200, &[("s", &s), ("m", &m), ("l", &l)], &format!("<img id=\"w\" srcset=\"{s} 400w, {m} 800w, {l} 1600w\" sizes=\"100vw\">"), &["w"]),
+            "w:l:10x5:10x5"
+        );
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): a 1600 px viewport at zoom 100: sizes=100vw takes 1600w (density 1), sizes=50vw (an 800
+    /// slot) takes 800w (armed: `f:m:8x4:8x4;g:s:4x4:4x4`, both sized against the fixed 800).
+    #[test]
+    fn img_density_dpr_viewport1600_sizes() {
+        let (s, m, l) = img_density_dpr_w_set();
+        assert_eq!(
+            img_density_dpr_probe((1600, 600), 100, &[("s", &s), ("m", &m), ("l", &l)], &format!("<img id=\"f\" srcset=\"{s} 400w, {m} 800w, {l} 1600w\" sizes=\"100vw\"><img id=\"g\" srcset=\"{s} 400w, {m} 800w, {l} 1600w\" sizes=\"50vw\">"), &["f", "g"]),
+            "f:l:20x10:20x10;g:m:8x4:8x4"
+        );
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): a `<source media="(min-width: 1000px)">` matches the real 1600 px viewport (l) and not an
+    /// 800 px one (the img's own s); the picture's img keeps its own width (SR1234) (armed: s both).
+    #[test]
+    fn img_density_dpr_picture_media_viewport() {
+        let (s, _, l) = img_density_dpr_w_set();
+        let body = format!("<picture><source media=\"(min-width: 1000px)\" srcset=\"{l}\"><img id=\"p\" src=\"{s}\"></picture>");
+        assert_eq!(img_density_dpr_probe((1600, 600), 100, &[("s", &s), ("l", &l)], &body, &["p"]), "p:l:20x10:20x10");
+        assert_eq!(img_density_dpr_probe((800, 600), 100, &[("s", &s), ("l", &l)], &body, &["p"]), "p:s:4x4:4x4");
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): ratio 1 and an 800x600 viewport read trunk's picks for every case above.
+    #[test]
+    fn img_density_dpr_zoom100_800_unchanged() {
+        let (a, b) = (img_natural_png(5, 5), img_natural_png(6, 4));
+        let (s, m, l) = img_density_dpr_w_set();
+        let set = format!("{s} 400w, {m} 800w, {l} 1600w");
+        assert_eq!(
+            img_density_dpr_probe(
+                (800, 600),
+                100,
+                &[("a", &a), ("b", &b), ("s", &s), ("m", &m), ("l", &l)],
+                &format!("<img id=\"x\" srcset=\"{a} 1x, {b} 2x\"><img id=\"w\" srcset=\"{set}\" sizes=\"100vw\"><img id=\"g\" srcset=\"{set}\" sizes=\"50vw\"><picture><source media=\"(min-width: 1000px)\" srcset=\"{l}\"><img id=\"p\" src=\"{s}\"></picture>"),
+                &["x", "w", "g", "p"]
+            ),
+            "x:a:5x5:5x5;w:m:8x4:8x4;g:s:4x4:4x4;p:s:4x4:4x4"
+        );
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): rule K at ratio 2: `a.png 1x, b.png 2x` selects the never-fetched b.png while nothing is
+    /// stored, and keeps the stored a.png (density 1) when it is (a zoom after load keeps showing the fetched bitmap).
+    #[test]
+    fn img_density_dpr_unfetched_keeps_stored() {
+        let doc = crate::dom::parse_html("<img srcset=\"a.png 1x, b.png 2x\">");
+        let img = doc.select("img").unwrap().next().unwrap();
+        crate::js::window::set_device_pixel_ratio(2.0);
+        crate::images::set_page("https://e.test/page", Vec::new());
+        assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("b.png".to_string(), 2.0)), "nothing stored: the 2x");
+        crate::images::set_page("https://e.test/page", vec![("https://e.test/a.png".to_string(), image::RgbaImage::new(5, 5))]);
+        assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("a.png".to_string(), 1.0)), "the stored 1x stays");
+        crate::js::window::set_device_pixel_ratio(1.0);
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): the one named change at ratio 1: an eager pick that was never fetched (its fetch failed)
+    /// while a sibling of its own set is stored shows the sibling at the sibling's density (trunk: the pick, broken).
+    #[test]
+    fn img_density_dpr_ratio1_failed_pick_shows_stored_sibling() {
+        let doc = crate::dom::parse_html("<img srcset=\"b.png 1x, a.png 2x\">");
+        let img = doc.select("img").unwrap().next().unwrap();
+        crate::images::set_page("https://e.test/page", Vec::new());
+        assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("b.png".to_string(), 1.0)), "nothing stored: the 1x pick");
+        crate::images::set_page("https://e.test/page", vec![("https://e.test/a.png".to_string(), image::RgbaImage::new(6, 4))]);
+        assert_eq!(crate::images::img_source_density(img.as_node(), crate::images::SELECTION_VIEWPORT), Some(("a.png".to_string(), 2.0)), "the stored 2x sibling");
+    }
+
+    /// AETHERIMGDENSITYDPR (SR1242): the shell's road (`net::fetch_page` on the engine's thread, then `load_page`) at zoom 200
+    /// set before the load: the fetch side reads the same ratio, so only /b.png (2x) is requested, and it is shown at 3x2
+    /// (armed: /a.png fetched and shown 5x5).
+    #[tokio::test]
+    async fn img_density_dpr_shell_road_fetches_2x_at_zoom200() {
+        use std::io::{BufRead, Write};
+        let png = |w: u32, h: u32| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        let (a, b) = (png(5, 5), png(6, 4));
+        let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"><img id=\"x\" srcset=\"/a.png 1x, /b.png 2x\"></body></html>";
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = rd.read_line(&mut first);
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                log.lock().unwrap().push(path.clone());
+                let (ty, body) = match path.as_str() {
+                    "/a.png" => ("image/png", a.clone()),
+                    "/b.png" => ("image/png", b.clone()),
+                    _ => ("text/html", html.as_bytes().to_vec()),
+                };
+                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = c.write_all(&body);
+            }
+        });
+        let mut e = crate::AetherEngine::new();
+        e.set_device_size(1600, 1200);
+        e.set_zoom_pct(200);
+        let page = crate::net::fetch_page(&format!("http://127.0.0.1:{port}/page")).await.expect("the local page opens");
+        let got = asked.lock().unwrap().clone();
+        assert!(got.iter().any(|p| p == "/b.png") && !got.iter().any(|p| p == "/a.png"), "the fetch side asks the 2x file only: {got:?}");
+        e.load_page(page, true);
+        e.render_frame();
+        let (ua, ub) = (format!("http://127.0.0.1:{port}/a.png"), format!("http://127.0.0.1:{port}/b.png"));
+        assert_eq!(img_density_dpr_read(&mut e, &[("a", &ua), ("b", &ub)], &["x"]), "x:b:3x2:3x2");
     }
 }
 
