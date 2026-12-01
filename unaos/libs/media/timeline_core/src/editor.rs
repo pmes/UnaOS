@@ -15879,16 +15879,31 @@ mod striamarkerrenumberrename_tests {
 // `undo` (it always pops one): the undone entry's map sits on top of the redo side, read through `inv`. Otherwise a
 // commit or a redo: the newest undo entry's map, read through `fwd` (a commit at UNDO_MAX keeps the depth, a redo raises
 // it; both push their map on the undo side). A plain edit's entry holds `None`.
+// STRIATRACKDUPMETERSDRAG (SR10181): several steps since the mark (`undo <n>`, `undo-all`, `redo-saved`) are read by
+// `track_steps`, the one direction rule; `track_step` is its one-step view. n undos are read when the depth fell by exactly
+// n (each undo pops one); n > 1 forward steps only when it rose by exactly n (n redos, or n commits below UNDO_MAX); a mix
+// of undo and commit, or several commits at UNDO_MAX, gives `None` (NLE-TRACK-DUP-METERS-MAX owed).
 impl EditorState {
+    /// STRIATRACKDUPMETERSDRAG: the track maps of the timeline changes since `mark` (`commits()`) and `depth`
+    /// (`undo_depth()`), both taken before them, in step order, and their direction (true = forward `fwd`, false = undo
+    /// `inv`); a plain edit's step is `None`. `None` when nothing changed or the steps are not all one direction.
+    pub fn track_steps(&self, mark: usize, depth: usize) -> Option<(&[Option<TrackMap>], bool)> {
+        let n = self.commits.wrapping_sub(mark);
+        let undone = depth.checked_sub(n) == Some(self.undo.len());
+        let side = if undone { &self.track_maps.1 } else { &self.track_maps.0 };
+        if n == 0 || n > side.len() || !(undone || n == 1 || self.undo.len().checked_sub(n) == Some(depth)) {
+            return None;
+        }
+        Some((&side[side.len() - n..], !undone))
+    }
     /// STRIATRACKDUPMETERS: `(map, forward)` of the ONE timeline change since `mark` (`commits()`) and `depth`
     /// (`undo_depth()`), both taken before it; `None` when no track moved or the count since `mark` is not one.
     pub fn track_step(&self, mark: usize, depth: usize) -> Option<(TrackMap, bool)> {
-        if self.commits.wrapping_sub(mark) != 1 {
-            return None;
+        let (s, fwd) = self.track_steps(mark, depth)?;
+        match s {
+            [Some(m)] => Some((*m, fwd)),
+            _ => None,
         }
-        let undone = self.undo.len() < depth;
-        let top = if undone { self.track_maps.1.last() } else { self.track_maps.0.last() };
-        top.copied().flatten().map(|m| (m, !undone))
     }
 }
 
