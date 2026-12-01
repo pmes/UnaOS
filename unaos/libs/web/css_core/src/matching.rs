@@ -99,6 +99,8 @@ fn is_html_ws(c: char) -> bool {
 /// HTML's states derived from attributes alone (HTML §4.16.3 "Pseudo-classes"): `:link` (`a` / `area`
 /// with `href`), `:checked`, `:disabled` / `:enabled`, `:required` / `:optional`, `:read-only` /
 /// `:read-write`, `:placeholder-shown`, `:default`, `:defined`. No interaction (`:hover` etc. false).
+/// AETHERAUDITJSSMALLFIXES (SR1263): `:valid` / `:invalid` / `:in-range` / `:out-of-range` need the control's validity, which is the
+/// host's: a host answers them through [`Element::state`]; this default answers false.
 pub fn html_state<E: Element>(e: &E, s: ElementState) -> bool {
     use ElementState as S;
     let html = e.namespace_url() == HTML_NS;

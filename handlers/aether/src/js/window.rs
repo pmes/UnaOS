@@ -679,7 +679,7 @@ fn match_media(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     need(vm, ctx, 1, "Window", "matchMedia")?;
     let q = string(vm, &arg(vm, ctx, 0))?;
     let p = iface("MediaQueryList").unwrap().proto;
-    Ok(Value::Object(host_obj(vm, p, T_MQL, vec![s(&q)])))
+    Ok(Value::Object(mql_new(vm, p, &q))) // AETHERAUDITJSSMALLFIXES (SR1263): a platform EventTarget in the page's other_targets
 }
 
 /// Evaluates a media query list against the page viewport (the environment the cascade uses).
@@ -691,8 +691,8 @@ pub fn media_matches(q: &str) -> bool {
 }
 
 fn mql_matches(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let Some(o) = this_tagged(vm, &ctx.this, T_MQL) else { return vm.throw_type("Illegal invocation") };
-    let q = match slot(vm, o, 0) {
+    let Some(o) = this_mql(vm, &ctx.this) else { return vm.throw_type("Illegal invocation") };
+    let q = match slot(vm, o, 1) {
         Value::String(q) => q.to_rust(),
         _ => String::new(),
     };
@@ -700,8 +700,8 @@ fn mql_matches(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn mql_media(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let Some(o) = this_tagged(vm, &ctx.this, T_MQL) else { return vm.throw_type("Illegal invocation") };
-    let q = match slot(vm, o, 0) {
+    let Some(o) = this_mql(vm, &ctx.this) else { return vm.throw_type("Illegal invocation") };
+    let q = match slot(vm, o, 1) {
         Value::String(q) => q.to_rust(),
         _ => String::new(),
     };
@@ -713,8 +713,8 @@ fn mql_media(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn mql_listener(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_tagged(vm, &ctx.this, T_MQL);
-    crate::ledger::record_js("MediaQueryList-change-never-fires");
+    let Some(o) = this_mql(vm, &ctx.this) else { return vm.throw_type("Illegal invocation") };
+    let (name, cb) = (callee_str(vm, ctx), arg(vm, ctx, 0)); let f = idl::get(vm, o, &name)?; vm.call(&f, &Value::Object(o), &[s("change"), cb])?; // AETHERAUDITJSSMALLFIXES (SR1263): the legacy pair is add/removeEventListener("change")
     Ok(Value::Undefined)
 }
 
@@ -1026,7 +1026,7 @@ fn history_scroll_restoration(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 // Navigator, Screen
 // =================================================================================================
 
-pub const USER_AGENT: &str = "UnaOS Aether/0.1.0";
+pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 UnaOS-Aether/0.1.0"; // AETHERAUDITJSSMALLFIXES (SR1263): Chrome's shape, the engine's token last; the ONE string script and every request header send (the Chrome major lives only here)
 
 fn navigator_get(vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
     let doc = dom::main_doc();
@@ -1040,13 +1040,13 @@ fn nav_str(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let which = callee_str(vm, ctx);
     Ok(s(match which.as_str() {
         "userAgent" => USER_AGENT,
-        "appVersion" => "0.1.0",
+        "appVersion" => &USER_AGENT[8..], // AETHERAUDITJSSMALLFIXES (SR1263): the UA after "Mozilla/", as Chrome
         "appName" => "Netscape",
         "appCodeName" => "Mozilla",
-        "platform" => "UnaOS",
+        "platform" => "Linux x86_64", // AETHERAUDITJSSMALLFIXES (SR1263): what the UA's platform token says
         "product" => "Gecko",
         "productSub" => "20030107",
-        "vendor" => "UnaOS",
+        "vendor" => "Google Inc.", // AETHERAUDITJSSMALLFIXES (SR1263): Chromium's, the vendor a Chrome token implies; `userAgentData` stays undefined (no UA-CH)
         "language" => "en-US",
         _ => "",
     }))
@@ -1548,8 +1548,8 @@ pub fn install(vm: &mut Vm) {
     register_iface("MediaQueryList", mql);
     attr(vm, mql.proto, "matches", mql_matches, None);
     attr(vm, mql.proto, "media", mql_media, None);
-    op(vm, mql.proto, "addListener", 1, mql_listener);
-    op(vm, mql.proto, "removeListener", 1, mql_listener);
+    idl::op_with(vm, mql.proto, "addListener", 1, mql_listener, s("addEventListener"));
+    idl::op_with(vm, mql.proto, "removeListener", 1, mql_listener, s("removeEventListener")); mql_install_events(vm, mql.proto); // AETHERAUDITJSSMALLFIXES (SR1263): onchange and MediaQueryListEvent
 
     // Location
     let loc = interface(vm, "Location", None, None);
@@ -2049,4 +2049,90 @@ const FONT_FACE_NET: &str = r#"
 /// non-script reader (`images::selection_environment`); the same cell, no second store.
 pub fn device_pixel_ratio() -> f64 {
     DPR.with(|d| d.get())
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): MediaQueryList is a platform EventTarget whose `change` fires on a flip (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): a MediaQueryList for `q`: the platform-EventTarget shape (slot 0 the target serial, as
+/// the Performance object and `new EventTarget()`), slot 1 the query, slot 2 its last result; rooted in the page's
+/// `other_targets`, which IS the live-list registry (per engine, cleared with the page state per document).
+fn mql_new(vm: &mut Vm, proto: Obj, q: &str) -> Obj {
+    let id = page(|p| {
+        p.target_serial += 1;
+        p.target_serial
+    });
+    let now = media_matches(q);
+    let o = host_obj(vm, proto, T_ETARGET, vec![num(id as f64), s(q), Value::Bool(now)]);
+    let r = root(vm, Value::Object(o));
+    page(|p| p.other_targets.insert(id, (o, r)));
+    o
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `this` as a MediaQueryList (a platform EventTarget whose prototype is MediaQueryList's).
+fn this_mql(vm: &Vm, this: &Value) -> Option<Obj> {
+    let o = this_tagged(vm, this, T_ETARGET)?;
+    (vm.heap.get(o).proto == iface("MediaQueryList").map(|i| i.proto)).then_some(o)
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `onchange` on MediaQueryList and the MediaQueryListEvent interface (`matches` / `media`
+/// read from the event's init; no constructor yet: AETHER-MQL-EVENT-CTOR).
+fn mql_install_events(vm: &mut Vm, mql_proto: Obj) {
+    super::events::install_handlers(vm, mql_proto, &["change"]);
+    let ev = interface(vm, "MediaQueryListEvent", iface("Event"), None);
+    register_iface("MediaQueryListEvent", ev);
+    for m in ["matches", "media"] {
+        attr_with(vm, ev.proto, m, mqle_member, None, s(m));
+    }
+}
+
+fn mqle_member(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let Some(e) = this_tagged(vm, &ctx.this, T_EVENT) else { return vm.throw_type("Illegal invocation") };
+    let name = callee_str(vm, ctx);
+    match slot(vm, e, 6) {
+        Value::Object(init) => idl::get(vm, init, &name),
+        _ => Ok(Value::Undefined),
+    }
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): CSSOM View "evaluate media queries and report changes", called from the engine's ONE
+/// environment-change place (the Resize arm: a window resize and a zoom both arrive there) after the page viewport took
+/// the new size: every live list whose result flipped queues ONE `change` task (run before the next frame's rAF); a list
+/// that did not flip gets nothing. Nothing runs per frame.
+pub fn media_environment_changed(vm: &mut Vm) {
+    let Some(proto) = iface("MediaQueryList").map(|i| i.proto) else { return };
+    let mut lists: Vec<(u32, Obj)> = page(|p| p.other_targets.iter().map(|(id, (o, _))| (*id, *o)).collect());
+    lists.sort_by_key(|l| l.0);
+    for (id, o) in lists {
+        if vm.heap.get(o).proto != Some(proto) {
+            continue;
+        }
+        let q = match slot(vm, o, 1) {
+            Value::String(q) => q.to_rust(),
+            _ => continue,
+        };
+        let now = media_matches(&q);
+        if matches!(slot(vm, o, 2), Value::Bool(was) if was == now) {
+            continue;
+        }
+        set_slot(vm, o, 2, Value::Bool(now));
+        let Ok(media) = idl::get(vm, o, "media") else { continue };
+        let init = vm.new_plain_object();
+        vm.heap.get_mut(init).props.insert(PropertyKey::from_str("matches"), Prop::data(Value::Bool(now), WEC));
+        vm.heap.get_mut(init).props.insert(PropertyKey::from_str("media"), Prop::data(media, WEC));
+        let fp = vm.intr().function_proto;
+        let f = vm.make_native_with("", 0, fire_mql_change, false, Some(fp), vec![num(id as f64), Value::Object(init)]);
+        let r = root(vm, Value::Object(f));
+        page(|p| p.tasks.push_back(super::Task::Callback(r)));
+    }
+}
+
+fn fire_mql_change(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let id = match vm.native_slot(ctx.callee, 0) {
+        Value::Number(n) => n as u32,
+        _ => return Ok(Value::Undefined),
+    };
+    let init = vm.native_slot(ctx.callee, 1).as_object();
+    let e = super::events::new_event(vm, "MediaQueryListEvent", "change", false, false, init);
+    super::events::dispatch(vm, e, TargetKey::Other(id));
+    Ok(Value::Undefined)
 }

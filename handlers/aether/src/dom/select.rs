@@ -283,6 +283,11 @@ impl Element for El<'_> {
             ElementState::PopoverOpen => is_page_doc(self.doc) && crate::js::toplayer::is_popover_showing(self.id.0),
             ElementState::Modal => is_page_doc(self.doc) && crate::js::toplayer::is_modal(self.id.0),
             ElementState::Fullscreen => is_page_doc(self.doc) && crate::js::fullscreen::element() == Some(self.id.0),
+            // AETHERAUDITJSSMALLFIXES (SR1263): the validity states and `:placeholder-shown` read the page's ONE validity computation
+            // and the live control value (js/controls.rs); another arena keeps css_core's attribute answer.
+            ElementState::Valid | ElementState::Invalid if is_page_doc(self.doc) => crate::js::controls::selector_validity(self.id.0).is_some_and(|v| v.0 == (s == ElementState::Valid)),
+            ElementState::InRange | ElementState::OutOfRange if is_page_doc(self.doc) => crate::js::controls::selector_validity(self.id.0).and_then(|v| v.1).is_some_and(|r| r == (s == ElementState::InRange)),
+            ElementState::PlaceholderShown if is_page_doc(self.doc) => crate::js::controls::placeholder_shown(self.id.0),
             _ => html_state(self, s),
         }
     }
@@ -510,4 +515,18 @@ fn rewrite_host(s: &str) -> Option<String> {
         i += 1;
     }
     changed.then_some(out)
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): the cascade's door to the `:host` rewrite (named tail block) ----
+
+impl Selectors {
+    /// AETHERSHADOWRENDER (SR1262): a shadow tree's sheet text with `:host` / `:host(<compound>)` rewritten exactly as
+    /// [`Selectors::compile`] rewrites a selector (this module is private to `dom`; the cascade reaches it through the
+    /// re-exported type). None when the text names no `:host`.
+    pub(crate) fn host_rewritten(sheet: &str) -> Option<String> {
+        rewrite_host(sheet)
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): [`HOST_MARK`], the attribute only the in-scope host reports.
+    pub(crate) const HOST_MARK: &'static str = HOST_MARK;
 }
