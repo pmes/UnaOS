@@ -3522,7 +3522,12 @@ impl Thumbs {
         let mut done = 0u32;
         self.pending = false; self.begin_paint(); // STRIATHUMBNAILSTHREE (SR9044): the wanted keys roll and the map trims back (file tail)
         loop {
-            let want = view::thumb_want(tl, &l, &|s, t| self.map.get(&(s, t)).map(|e| e.1.as_ref().map(|st| st.width as i64)));
+            let marked = std::cell::RefCell::new(std::mem::take(&mut self.wanted)); // STRIATHUMBSTRIPWANT (SR10173): SR9044's lost `want` marking, 0644ff7c6's shape (seat ruling 11): each key this paint asks about is marked wanted, then the same keyed test (file tail)
+            let want = view::thumb_want(tl, &l, &|s, t| {
+                marked.borrow_mut().insert((s, t));
+                self.map.get(&(s, t)).map(|e| e.1.as_ref().map(|st| st.width as i64))
+            });
+            self.wanted = marked.into_inner();
             let Some((src, tick)) = want else { break };
             if done >= THUMBS_PER_PAINT || (done > 0 && t0.elapsed() > Duration::from_millis(THUMB_BUDGET_MS)) {
                 self.pending = true;
@@ -9802,7 +9807,7 @@ impl Face {
 // tiles than the cap (SR949's filmstrip on a wide canvas or many rows) evicted tiles that same paint wanted, so every paint
 // re-decoded THUMBS_PER_PAINT of them, `pending` never cleared and `serve`'s clock decoded forever. RULE (the same map,
 // `thumb_for` and budget; seq untouched, so "a hit refreshes nothing" stays true):
-// * `fill` and `fill_strip` mark every visible key they test (`want`, in place of the bare `contains_key`) into `wanted`.
+// * `fill`'s one loop marks every key `view::thumb_want` tests into `wanted` (`want`'s semantics, SR10173; `fill_strip` is gone).
 // * `insert` evicts the oldest key that is NOT `spared` (wanted by this paint or kept from the last one); none such: no
 //   eviction, the map holds the visible set past the cap.
 // * `begin_paint` (the first line of `fill`) rolls the sets (`kept` = the last paint's `wanted`) and trims the map back to
@@ -23578,7 +23583,7 @@ impl Face {
 // decode ahead of the heads the view now shows. RULES:
 // * MARK: a served face's `fill` ends (both its exits) in `Thumbs::end_paint`: ONE `view::thumb_want` call whose `have` records
 //   every key it tests and answers each as asked, so the one want rule walks the whole visible set; the keys go into SR9044's
-//   `wanted` (the `want` marking SR9019's fold lost, restored on a served face only; an unserved face stays as it was).
+//   `wanted` (every face also marks in `fill`'s loop since SR10173; a served face marks through both, the same visible set).
 // * CANCEL: `bg_cancel` sets `Bg.gone` to the in-flight heads not in THIS paint's `wanted` (a key one paint off the view is
 //   skipped, and asked again if it comes back).
 // * SKIP: the worker reads `gone` before each head decode (`bg_skip`); a gone head is dropped with its sources clone before the
@@ -24268,5 +24273,50 @@ mod striaelidefold_tests {
         for w in [f32::MAX, st.width(s) / 2.0] {
             assert_eq!(elide_hint(&st, s, w), view::elide(s, w, |t| st.width(t)), "{w}");
         }
+    }
+}
+// ---- STRIATHUMBSTRIPWANT (LEDGER SR10173): every face's fill marks the keys its paint wants (named tail block) ----
+// SR9044's `want` marking was lost at SR9019's fold: `fill`'s `have` closure only read the map, and SR9935's `end_paint`
+// marks a served face only, so an unserved face's `wanted` stayed empty and `insert` evicted oldest-first, visible or not.
+// `fill`'s one loop now lends `wanted` to `view::thumb_want`'s `have` closure (a RefCell: the closure is `&dyn Fn`), the
+// shape of 0644ff7c6 (STRIAREPAIRFACE ruling 11, the seat line): every head / tile key the paint asks about is marked, then
+// the same keyed test. `end_paint` is unchanged: a served face marks through both, the same visible set.
+
+#[cfg(test)]
+mod striathumbstripwant_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    /// Hand-worked (written, not run): Layout 320x160, one video track (zoom 8, t0 0): clip A (src a, 0..10 at 0) body x
+    /// 1..79, clip B (src b, 0..10 at 10) body x 81..159; no media, so each head caches None with no decode.
+    #[test]
+    fn striathumbstripwant_unserved_paint_spares_a_wanted_head() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("a", 10);
+        let b = tl.add_source("b", 10);
+        let v = tl.add_track(Kind::Video);
+        tl.tracks[v].clips.push(Clip::new(a, 0, 10, 0));
+        tl.tracks[v].clips.push(Clip::new(b, 0, 10, 10));
+        let sources = Sources::new(&tl);
+        let st = EditorState::new(tl.clone());
+        let l = Layout::of(320, 160, &st);
+        let mut t = Thumbs::default();
+        t.insert((a, 0), None);
+        t.fill(&tl, &sources, l);
+        let both: std::collections::BTreeSet<(SourceId, i64)> = [(a, 0), (b, 0)].into_iter().collect();
+        assert_eq!(t.wanted, both, "paint 1 marked both heads it asked about");
+        t.map.remove(&(b, 0));
+        let junk = SourceId(9);
+        for i in 0..255 {
+            t.insert((junk, i), None);
+        }
+        assert_eq!(t.map.len(), THUMB_CACHE, "A is the oldest of 256");
+        t.fill(&tl, &sources, l);
+        assert_eq!(t.map.len(), THUMB_CACHE);
+        assert!(t.map.contains_key(&(a, 0)), "the head on screen in both paints was spared");
+        assert!(t.map.contains_key(&(b, 0)));
+        assert!(!t.map.contains_key(&(junk, 0)), "the oldest unwanted key went instead");
+        assert_eq!(t.decodes, 0, "no media: no decode");
+        println!("striathumbstripwant: map {} with A spared, (9,0) evicted", t.map.len());
     }
 }
