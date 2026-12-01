@@ -28816,3 +28816,69 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAAACRATECAP (LEDGER SR9867): the AAC-LC rate cap, refused by name (named tail block) ----
+
+#[test]
+fn striaaacratecap_cap_values() {
+    use stria::nle_export::{aac_ceiling, aac_max_bitrate};
+    // the three encoder constants nle_export mirrors (audio_core aac/enc.rs :126 / :129 / :130): a drift moves these
+    assert_eq!(aac_max_bitrate(48_000, 1), Some(281_156), "48 kHz mono");
+    assert_eq!(aac_max_bitrate(48_000, 2), Some(569_156), "48 kHz stereo");
+    assert_eq!(aac_max_bitrate(96_000, 2), Some(1_138_312), "96 kHz stereo");
+    assert_eq!(aac_max_bitrate(44_000, 2), None, "not an AAC rate");
+    assert_eq!(aac_max_bitrate(48_000, 6), None, "more than two channels");
+    assert_eq!(aac_ceiling(), (1138, 96_000));
+    println!("striaaacratecap: caps 281156 / 569156 / 1138312 b/s, ceiling 1138 kb/s at 96000 Hz");
+}
+
+#[test]
+fn striaaacratecap_face_ceiling_refused_by_name() {
+    let root = nlefaceexport_dir("aacratecap-ceiling");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for k in ["1139", "5000"] {
+        for v in [format!("export {} png aac:{k}", root.display()), format!("export {} aac:{k}", root.display())] {
+            assert!(face.verb(&v));
+            let e = face.last_error.take().expect("the refusal");
+            assert!(e.starts_with(&format!("export: aac rate \"{k}\": above the AAC-LC ceiling of 1138 kb/s (2 channels at 96000 Hz); the words are export ")), "{v}: {e}");
+            assert!(!face.exporting() && !root.exists(), "{v}: a refused rate makes nothing");
+        }
+    }
+    // at the ceiling the face starts the job; the mono 48 kHz mix's own cap (281 kb/s) ends it at its first audio step
+    assert!(face.verb(&format!("export {} png aac:1138", root.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    assert_eq!(line, "export: aac: aac:1138 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaaacratecap: aac:1139 / aac:5000 refused before any job; aac:1138 -> {line}");
+}
+
+#[test]
+fn striaaacratecap_export_above_mix_cap_ends_at_first_audio() {
+    let dir = nlefaceexport_dir("aacratecap-mix");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb(&format!("export {} png aac:282", dir.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecap: {line}");
+}
+
+#[test]
+fn striaaacratecap_export_at_cap_runs() {
+    let dir = nlefaceexport_dir("aacratecap-at-cap");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb(&format!("export {} png aac:281", dir.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" + aac:281") && !line.contains("AAC-LC cap"), "{line}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecap: {line}");
+}

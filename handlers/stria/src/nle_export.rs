@@ -241,6 +241,8 @@ pub enum ExportError {
     H264(h264enc_core::Error),
     /// NLE6EXPORTAAC (rmbp-ledger B960): the AAC encoder refused the stream (its rate or channel count).
     Aac(gneiss_pal::dsp::audio::Error),
+    /// STRIAAACRATECAP (LEDGER SR9867): `aac:<kbps>` above the mix's AAC-LC cap ([`aac_max_bitrate`] / 1000 kb/s for `channels` at `rate`).
+    AacCap { kbps: u32, cap_kbps: u32, rate: u32, channels: u16 },
 }
 
 impl std::fmt::Display for ExportError {
@@ -251,6 +253,7 @@ impl std::fmt::Display for ExportError {
             ExportError::Render(e) => write!(f, "render: {e}"),
             ExportError::H264(e) => write!(f, "{e}"),
             ExportError::Aac(e) => write!(f, "aac: {e:?}"),
+            ExportError::AacCap { kbps, cap_kbps, rate, channels } => write!(f, "aac: aac:{kbps} is above the AAC-LC cap of {cap_kbps} kb/s for {channels} channel{} at {rate} Hz (6144 bits a channel a frame)", if *channels == 1 { "" } else { "s" }), // STRIAAACRATECAP (SR9867)
         }
     }
 }
@@ -378,6 +381,7 @@ impl ExportSink {
 
     fn pcm_inner(&mut self, rate: u32, ch: u16, s: &[f32]) -> Result<(), ExportError> {
         self.afmt.get_or_insert((rate, ch));
+        striaaacratecap_check(self.audio, rate, ch)?; // STRIAAACRATECAP (SR9867): a rate above the mix's cap ends the export at its first audio step (file tail)
         let n = (s.len() / ch.max(1) as usize) as u64;
         self.report.pcm_frames += n;
         match self.audio {
@@ -1135,5 +1139,45 @@ impl VideoEncoder for HalfSize {
     }
     fn out_size(&self, w: u32, h: u32) -> (u32, u32) {
         half_size(w, h)
+    }
+}
+
+// ---- STRIAAACRATECAP (LEDGER SR9867): the AAC-LC rate cap, refused by name (named tail block) ----
+/// The largest frame one AAC-LC channel may spend (bits, the decoder's input buffer, §4.5.3). MIRRORS audio_core
+/// `aac/enc.rs` :126 `AU_MAX_BITS`; it and the two below are private there, so they are written ONCE here and the
+/// `striaaacratecap_cap_values` test in tests/nle.rs pins the caps they give (NLE-AAC-RATE-CAP-CORE owes the move).
+const AAC_AU_MAX_BITS: u64 = 6144;
+/// The frame's bits outside the channels' budget. MIRRORS audio_core `aac/enc.rs` :129 `FRAME_OVERHEAD` (3 + 4 + 1 + 3 + 7).
+const AAC_FRAME_OVERHEAD: u64 = 18;
+/// Room for the largest M/S mask. MIRRORS audio_core `aac/enc.rs` :130 `MS_MASK_MAX`.
+const AAC_MS_MASK_MAX: u64 = 128;
+
+/// The largest bitrate (bits per second) audio_core's AAC-LC encoder codes at `rate` with `channels` without clamping:
+/// the rate whose mean frame fits the encoder's largest frame, `(6144 * channels - 18 - 128) * rate / 1024`. Above it
+/// `Encoder::new` clamps its per-channel budget and the stream carries less than the track states. `None` for a rate that
+/// is not an AAC rate or channels outside 1..=2 (the encoder's own refusals). 48 kHz mono 281156, 48 kHz stereo
+/// 569156, 96 kHz stereo 1138312.
+pub fn aac_max_bitrate(rate: u32, channels: u16) -> Option<u32> {
+    use gneiss_pal::dsp::audio::aac::{RATES, enc::FRAME};
+    if !RATES.contains(&rate) || !(1..=2).contains(&channels) {
+        return None;
+    }
+    let frame = AAC_AU_MAX_BITS * channels as u64 - AAC_FRAME_OVERHEAD - AAC_MS_MASK_MAX;
+    Some((frame * rate as u64 / FRAME as u64) as u32)
+}
+
+/// The ceiling no mix can lift: [`aac_max_bitrate`] at the highest AAC rate in stereo, as `(kb/s, rate)` (1138, 96000).
+pub fn aac_ceiling() -> (u32, u32) {
+    let rate = gneiss_pal::dsp::audio::aac::RATES.iter().copied().max().unwrap_or(96_000);
+    (aac_max_bitrate(rate, 2).unwrap_or(0) / 1000, rate)
+}
+
+/// The sink's check at each audio step: `aac:<k>` above the mix's cap ([`aac_max_bitrate`]) is [`ExportError::AacCap`];
+/// every other audio word, and a mix the encoder refuses on its own (rate, channels), passes.
+fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), ExportError> {
+    let AudioOut::Aac(kbps) = audio else { return Ok(()) };
+    match aac_max_bitrate(rate, ch) {
+        Some(cap) if kbps as u64 * 1000 > cap as u64 => Err(ExportError::AacCap { kbps, cap_kbps: cap / 1000, rate, channels: ch }),
+        _ => Ok(()),
     }
 }

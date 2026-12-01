@@ -4880,6 +4880,7 @@ mod facegoldens_tests {
 /// (`aac rate "<k>": aac:KBPS takes a whole number of kb/s above 0; the words are <usage>`). Without it the two-word form
 /// `export <dir> aac:0` fell to the format slot (`unknown format aac:0`). Every other word: `None` (the grammar unchanged).
 fn striaexportaacbitrate_refusal(args: &mut Vec<&str>) -> Option<String> {
+    if let Some(e) = striaaacratecap_ceiling(args) { return Some(e); } // STRIAAACRATECAP (SR9867): a rate above the ceiling no mix lifts (file tail)
     let k = match args.last() {
         Some(w) if (2..=3).contains(&args.len()) && crate::nle_export::audio_named(w).is_none() => w.strip_prefix("aac:")?,
         _ => return None,
@@ -20111,4 +20112,24 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIAAACRATECAP (LEDGER SR9867): an AAC rate above the ceiling no mix lifts, refused before any job (named tail block) ----
+/// SR887's refusal fn's first call: of two or three words, a last `aac:<k>` the audio table takes whose rate is above
+/// [`crate::nle_export::aac_ceiling`] (the AAC-LC cap in stereo at the highest AAC rate, 1138 kb/s) is popped and named
+/// (`aac rate "<k>": above the AAC-LC ceiling of <c> kb/s (2 channels at <rate> Hz); the words are <usage>`) before any
+/// job (no dir, no thread). A rate under the ceiling but above the mix's own cap ends the job at its first audio step
+/// (`nle_export`'s `ExportError::AacCap`). Every other word: `None`.
+fn striaaacratecap_ceiling(args: &mut Vec<&str>) -> Option<String> {
+    let k = match args.last().and_then(|w| crate::nle_export::audio_named(w)) {
+        Some(AudioOut::Aac(k)) if (2..=3).contains(&args.len()) => k,
+        _ => return None,
+    };
+    let (c, rate) = crate::nle_export::aac_ceiling();
+    if k <= c {
+        return None;
+    }
+    let e = format!("aac rate \"{k}\": above the AAC-LC ceiling of {c} kb/s (2 channels at {rate} Hz); the words are {}", export_usage());
+    args.pop();
+    Some(e)
 }
