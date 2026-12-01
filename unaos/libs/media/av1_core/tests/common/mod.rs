@@ -2,7 +2,7 @@
 //! cache for the public vectors listed in tests/vectors.txt.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
@@ -75,31 +75,82 @@ pub fn vectors() -> Vec<Vector> {
 }
 
 /// Fetch (once, cached under the cargo target tmpdir) and verify a vector. `None` = offline.
+///
+/// REDFLAKE (LEDGER SR10229): the cache is shared by every test binary that `#[path]`-includes this file (av1_core's
+/// own, stria's media and nle, gneiss_pal's heif_avif), and cargo runs their tests in parallel threads. The bytes go to a
+/// unique `.part` name in the same directory, are hashed there, and only then renamed onto the final name (rename is
+/// atomic), so a reader never opens a file another test is still writing. A file already at the final name is trusted
+/// only when its sha256 matches; a partial or wrong-hash one from an earlier run is fetched again and replaced.
 pub fn fetch(name: &str) -> Option<Vec<u8>> {
     let v = vectors().into_iter().find(|v| v.name == name).unwrap_or_else(|| panic!("no vector {name}"));
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("av1_core_vectors");
-    std::fs::create_dir_all(&dir).ok()?;
     // keep the URL's extension (.avif, .ivf, .md5, ...)
     let ext = v.url.rsplit('/').next().and_then(|b| b.split_once('.')).map(|(_, e)| e.to_string()).unwrap_or_else(|| "bin".into());
     let path = dir.join(format!("{name}.{ext}"));
-    if !path.exists() {
-        let ok = std::process::Command::new("curl")
+    let url = v.url.clone();
+    let curl = move |tmp: &Path| {
+        std::process::Command::new("curl")
             .args(["-sSfL", "--max-time", "60", "-o"])
-            .arg(&path)
-            .arg(&v.url)
+            .arg(tmp)
+            .arg(&url)
             .status()
             .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            let _ = std::fs::remove_file(&path);
+            .unwrap_or(false)
+    };
+    match fetch_into(&path, &v.sha256, curl) {
+        Ok(data) => Some(data),
+        Err(FetchErr::Offline) => {
             eprintln!("SKIP {name}: could not fetch {} (offline?)", v.url);
-            return None;
+            None
         }
+        Err(FetchErr::Mismatch(got)) => panic!("sha256 mismatch for {name} ({}): got {got}, want {}", v.url, v.sha256),
     }
-    let data = std::fs::read(&path).ok()?;
+}
+
+/// Why [`fetch_into`] returned no bytes.
+#[derive(Debug, PartialEq)]
+pub enum FetchErr {
+    /// The download step failed (or the cache directory / temporary file could not be used).
+    Offline,
+    /// The download finished but its sha256 (the hex given) is not the pinned one; nothing was put in place.
+    Mismatch(String),
+}
+
+/// The write-then-rename core of [`fetch`]: `path`'s bytes when its sha256 is `want`, else `download(tmp)` into a unique
+/// temporary name beside `path`, the hash checked on that file, and the file renamed onto `path`. Only `path` is ever
+/// read as the cache; the temporary name is read only by the call that wrote it. Racing callers each download to their
+/// own temporary name and each rename a whole, correct file into place, so every one of them ends with the right bytes.
+pub fn fetch_into(path: &Path, want: &str, download: impl FnOnce(&Path) -> bool) -> Result<Vec<u8>, FetchErr> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if let Ok(data) = std::fs::read(path) {
+        if hex(&sha256(&data)) == want {
+            return Ok(data);
+        }
+        // partial or wrong-hash leftover: not trusted, replaced below
+    }
+    let dir = path.parent().ok_or(FetchErr::Offline)?;
+    std::fs::create_dir_all(dir).map_err(|_| FetchErr::Offline)?;
+    let base = path.file_name().ok_or(FetchErr::Offline)?.to_string_lossy();
+    // pid + a per-process sequence: unique across test binaries (processes) and across test threads of one binary
+    let tmp = dir.join(format!(".{base}.part.{}.{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_file(&tmp);
+    let ok = download(&tmp);
+    let data = if ok { std::fs::read(&tmp).ok() } else { None };
+    let Some(data) = data else {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(FetchErr::Offline);
+    };
     let got = hex(&sha256(&data));
-    assert_eq!(got, v.sha256, "sha256 mismatch for {name} ({})", v.url);
-    Some(data)
+    if got != want {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(FetchErr::Mismatch(got));
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(FetchErr::Offline);
+    }
+    Ok(data)
 }
 
 /// MD5 (RFC 1321) — the libaom test vectors publish one MD5 per decoded frame.
@@ -317,6 +368,77 @@ fn sha256_kat() {
     // FIPS 180-4 example "abc"
     assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     assert_eq!(hex(&sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+}
+
+/// REDFLAKE (LEDGER SR10229): [`fetch_into`] from a local source, no network. A truncated file left at the final name is
+/// replaced, not trusted; sixteen racing callers, each writing its copy slowly in chunks, all end with the source's
+/// bytes; a wrong-hash download is refused and nothing is put in place; a failed download is `Offline`; and no
+/// temporary file is left behind.
+#[test]
+fn fetch_into_write_then_rename() {
+    use std::io::Write;
+    use std::sync::{Arc, Barrier};
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("av1_core_fetch_into.{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut x = 0x2545f4914f6cdd1du64;
+    let src: Vec<u8> = (0..256 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect();
+    let source = dir.join("source.bin");
+    std::fs::write(&source, &src).unwrap();
+    let want = hex(&sha256(&src));
+    let path = dir.join("sample.avif");
+    // a partial file from an earlier run sits at the final name
+    std::fs::write(&path, &src[..src.len() / 2]).unwrap();
+    // the downloader: copy the local source in 16 chunks with a pause between, so writers overlap readers
+    let slow_copy = |source: PathBuf| {
+        move |tmp: &Path| {
+            let b = std::fs::read(&source).unwrap();
+            let mut f = std::fs::File::create(tmp).unwrap();
+            for c in b.chunks(b.len() / 16) {
+                f.write_all(c).unwrap();
+                f.flush().unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            true
+        }
+    };
+    let gate = Arc::new(Barrier::new(16));
+    let racers: Vec<_> = (0..16)
+        .map(|_| {
+            let (gate, path, want, dl) = (gate.clone(), path.clone(), want.clone(), slow_copy(source.clone()));
+            std::thread::spawn(move || {
+                gate.wait();
+                fetch_into(&path, &want, dl)
+            })
+        })
+        .collect();
+    for r in racers {
+        assert!(r.join().unwrap() == Ok(src.clone()), "a racing caller did not get the source's bytes");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), src, "the final name holds the source");
+    // a cached good file is returned without calling the downloader
+    assert_eq!(fetch_into(&path, &want, |_| panic!("downloaded although the cache was good")), Ok(src.clone()));
+    // a wrong-hash download is refused and never reaches the final name
+    let other = dir.join("other.avif");
+    let bad = fetch_into(&other, &want, |tmp| std::fs::write(tmp, b"not the sample").is_ok());
+    assert_eq!(bad, Err(FetchErr::Mismatch(hex(&sha256(b"not the sample")))));
+    assert!(!other.exists(), "a wrong-hash download was put in place");
+    // a failed download is Offline
+    assert_eq!(fetch_into(&other, &want, |_| false), Err(FetchErr::Offline));
+    let left: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .filter(|n| n.contains(".part."))
+        .collect();
+    assert!(left.is_empty(), "temporary files left behind: {left:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// HEIFONE-RETIRE (LEDGER SR318): the primary `av01` item of an AVIF file as demux_core's HEIF reader (THE item walk)
