@@ -19744,6 +19744,178 @@ hello!</pre>
         live_loop_frames(&mut e, "-", 3);
         assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), ((0, 128, 0), (0, 0, 255)));
     }
+
+    // ---- AETHERPARSERLINKLIVE (LEDGER SR1241): parser <link> sheets on the per-link road: mutation, load / error, parser preload (named tail block) ----
+
+    const PLL_BLUE_U: &str = "#u { background-color: rgb(0, 0, 255) }";
+    const PLL_GREEN: (u8, u8, u8) = (0, 128, 0);
+    const PLL_WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// AETHERPARSERLINKLIVE (SR1241): SR1238's page (log, `#t`, `#u`) with `head`, loaded through `load_page` with the Page the
+    /// shell hands over: `shell` = each parser link's path and its fetched text (None = failed), as `net::fetch_page` builds it.
+    fn parser_link_live_engine(port: u16, head: &str, shell: &[(&str, Option<&str>)]) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script>{head}</head><body style=\"margin:0\"><div id=\"t\" style=\"height:40px\"></div><div id=\"u\" style=\"height:40px\"></div></body></html>");
+        let page = crate::net::Page {
+            base_url: format!("http://127.0.0.1:{port}/page"),
+            html,
+            sheets: shell.iter().filter_map(|s| s.1.map(str::to_string)).collect(),
+            sheet_urls: shell.iter().map(|s| (format!("http://127.0.0.1:{port}{}", s.0), s.1.is_some())).collect(),
+            ..Default::default()
+        };
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_page(page, true);
+        e.render_frame();
+        e
+    }
+
+    fn pll_total(h: &std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>) -> usize {
+        h.lock().unwrap().values().sum()
+    }
+
+    const PLL_LINK: &str = "<link id=\"k\" rel=\"stylesheet\" href=\"/green.css\" onload=\"L('l')\" onerror=\"L('e')\">";
+
+    /// AETHERPARSERLINKLIVE (SR1241): `disabled` on a parser link removes its rules and removing it restores them, with no
+    /// request (armed: the prefetched text stayed applied).
+    #[test]
+    fn parser_link_live_disabled_toggles() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+        sis_eval(&mut e, "document.getElementById('k').setAttribute('disabled', '')");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "disabled removes the rules");
+        sis_eval(&mut e, "document.getElementById('k').removeAttribute('disabled')");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "re-enabled");
+        assert_eq!(pll_total(&hits), 0, "no request");
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): an href swap on a parser link keeps the old rules until the new sheet arrives, then only the
+    /// new sheet applies (armed: the new one landed on top of the frozen old text, whose `#u` rule stayed).
+    #[test]
+    fn parser_link_live_href_swap_replaces() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        sis_eval(&mut e, "document.getElementById('k').href = '/blue.css'; L(getComputedStyle(document.getElementById('t')).backgroundColor)");
+        assert_eq!(live_loop_log(&e), "l,rgb(0, 128, 0)", "the old rules stay until the new sheet arrives");
+        assert_eq!(live_loop_frames(&mut e, "l,rgb(0, 128, 0),l", 500), "l,rgb(0, 128, 0),l");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), ((0, 0, 255), PLL_WHITE), "replaced; #u's rule is gone");
+        assert_eq!((sis_hits(&hits, "/blue.css"), sis_hits(&hits, "/green.css")), (1, 0));
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): a removed parser link applies nothing (armed: its text stayed applied).
+    #[test]
+    fn parser_link_live_removed_applies_nothing() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        sis_eval(&mut e, "document.getElementById('k').remove()");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE);
+        assert_eq!(pll_total(&hits), 0);
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): a parser link's `media` set to print stops it applying on screen and `all` restores it
+    /// (armed: the shell's text ignored media).
+    #[test]
+    fn parser_link_live_media_mutation() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        sis_eval(&mut e, "document.getElementById('k').setAttribute('media', 'print')");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "media print does not apply on screen");
+        sis_eval(&mut e, "document.getElementById('k').setAttribute('media', 'all')");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+        assert_eq!(pll_total(&hits), 0);
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): an arrived parser link fires `load` and a failed one `error`, once each, through their inline
+    /// handler attributes, in document order (armed: no event fired for a parser link).
+    #[test]
+    fn parser_link_live_load_and_error_events() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = "<link rel=\"stylesheet\" href=\"/green.css\" onload=\"L('g')\" onerror=\"L('eg')\"><link rel=\"stylesheet\" href=\"/missing.css\" onload=\"L('m')\" onerror=\"L('em')\">";
+        let mut e = parser_link_live_engine(port, head, &[("/green.css", Some(SIS_GREEN)), ("/missing.css", None)]);
+        assert_eq!(live_loop_frames(&mut e, "g,em", 100), "g,em");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), "g,em", "once each");
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): the pairing is exact: a failed parser link between two that arrived fires `error`, and each
+    /// arrived text belongs to ITS link (removing the failed one changes nothing; removing the third drops only its `#u` rule).
+    #[test]
+    fn parser_link_live_failed_between_pairs_exactly() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = "<link id=\"a\" rel=\"stylesheet\" href=\"/green.css\" onload=\"L('a')\" onerror=\"L('ea')\"><link id=\"b\" rel=\"stylesheet\" href=\"/missing.css\" onload=\"L('b')\" onerror=\"L('eb')\"><link id=\"c\" rel=\"stylesheet\" href=\"/u-blue.css\" onload=\"L('c')\" onerror=\"L('ec')\">";
+        let mut e = parser_link_live_engine(port, head, &[("/green.css", Some(SIS_GREEN)), ("/missing.css", None), ("/u-blue.css", Some(PLL_BLUE_U))]);
+        assert_eq!(live_loop_frames(&mut e, "a,eb,c", 100), "a,eb,c");
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), (PLL_GREEN, (0, 0, 255)));
+        sis_eval(&mut e, "document.getElementById('b').remove()");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), (PLL_GREEN, (0, 0, 255)), "the failed link held no text");
+        sis_eval(&mut e, "document.getElementById('c').remove()");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), (PLL_GREEN, PLL_GREEN), "the third link held the #u text");
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): the async-CSS snippet in the ORIGINAL markup (`rel=preload as=style` with an inline onload
+    /// that switches rel) is fetched once, fires its handler and styles the page (armed: never fetched, unstyled).
+    #[test]
+    fn parser_link_live_preload_inline_onload() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = "<link rel=\"preload\" as=\"style\" href=\"/green.css\" onload=\"this.onload=null;this.rel='stylesheet';L('pre')\">";
+        let mut e = parser_link_live_engine(port, head, &[]);
+        assert_eq!(live_loop_frames(&mut e, "pre", 500), "pre");
+        for _ in 0..500 {
+            live_loop_frames(&mut e, "-", 1);
+            if imgalt_px(&e, 5, 5) == PLL_GREEN {
+                break;
+            }
+        }
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "styled from the preload");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!((live_loop_log(&e), sis_hits(&hits, "/green.css")), ("pre".to_string(), 1), "one request");
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): a parser link page with no mutation asks nothing beyond the shell's requests and paints the
+    /// surface today's positional road paints for the same page and text.
+    #[test]
+    fn parser_link_live_no_mutation_no_requests() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = "<link rel=\"stylesheet\" href=\"/green.css\">";
+        let mut a = parser_link_live_engine(port, head, &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut a, "-", 30);
+        assert_eq!(pll_total(&hits), 0, "the engine asks nothing");
+        assert_eq!(imgalt_px(&a, 5, 5), PLL_GREEN);
+        let mut b = script_inserted_stylesheet_engine(port, head, &[SIS_GREEN.to_string()]);
+        live_loop_frames(&mut b, "-", 30);
+        assert!(a.surface() == b.surface(), "identical surface");
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): a `<link>` after a conflicting `<style>` wins (as in a browser).
+    #[test]
+    fn parser_link_live_style_then_link_link_wins() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<style>#t { background-color: rgb(0, 0, 255) }</style><link rel=\"stylesheet\" href=\"/green.css\">", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+    }
+
+    /// AETHERPARSERLINKLIVE (SR1241): KNOWN DEFECT (AETHER-SHEET-TREE-ORDER owed): a `<style>` after a conflicting `<link>` wins
+    /// in a browser (`#t` blue); every `<style>` still precedes every link sheet here, so the link wins (green). Pins today's result.
+    #[test]
+    fn parser_link_live_link_then_style_known_defect() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style>#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "browser: rgb(0, 0, 255)");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
