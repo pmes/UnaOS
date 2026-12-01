@@ -1976,7 +1976,7 @@ fn nle5drangekeys_lower_i_o_still_trim_the_clip() {
     assert_eq!(want.verb("mark-out"), Some(Ok(())));
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select_at(0, 12).unwrap();
-    face.state.seek(16);
+    face.state.seek(13); // SR9837 (a): NLE5DRANGEKEYS bdaa5cb6e's text (13, the want's tick); STRIAUNDOSAVED 1a1e232ca's diff moved it to 16, unexplained
     assert!(nle5drangekeys_press(&mut face, "i"));
     face.state.seek(18);
     assert!(nle5drangekeys_press(&mut face, "o"));
