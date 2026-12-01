@@ -23376,11 +23376,14 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "es:error:0", 250), "es:error:0");
     }
 
-    /// (38) a Worker built from a Blob URL posts a message back.
+    /// (38) a Worker built from a Blob URL posts a message back. SR1270: the shell's frames run until the log is non-empty
+    /// or 20 s of wall clock pass (a fixed frame count timed out twice under parallel load); the assertion is unchanged.
     #[test]
     fn audit_js_worker_blob_url() {
         let mut e = audit_js_page("", "", "var w = new Worker(URL.createObjectURL(new Blob(['postMessage(6 * 7)'], { type: 'text/javascript' }))); w.onmessage = function (e) { L('w:' + e.data); }; w.onerror = function () { L('w:error'); }");
-        assert_eq!(live_loop_frames(&mut e, "w:42", 120), "w:42");
+        let start = std::time::Instant::now();
+        while live_loop_frames(&mut e, "w:42", 1).is_empty() && start.elapsed() < std::time::Duration::from_secs(20) {}
+        assert_eq!(live_loop_log(&e), "w:42");
     }
 
     /// (39) `navigator.serviceWorker` exists on a loopback (secure) origin and `register()` of a 404 script settles.
@@ -23681,12 +23684,13 @@ hello!</pre>
         js_page_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{prop}')"))
     }
 
-    /// SR1255 (1) KNOWN DEFECT: a sticky `top: 0` header inside a 100px `overflow: auto` scroller scrolled by 50 (flow y 30).
-    /// Browser: `getBoundingClientRect().top` 0 (held at the scroller's top). Today: 30, the unscrolled flow place. Cause: the
-    /// rect road `client_rect` (handlers/aether/src/js/cssom.rs:1058-1062, `scroller_shifted` + `sticky_held_at`) does not
-    /// move a box inside an inner scroller by that scroller's offset or hold (not traced further; the paint is wrong too:
-    /// `audit_css_sticky_in_scroller_paint_known_defect`; the hold for an inner scroller is `sticky_scroller` /
-    /// `sticky_hold`, unaos/libs/web/layout_core/src/scroll.rs:724 / :789). Owed AETHER-STICKY-INNER-SCROLLER.
+    /// SR1255 (1) KNOWN DEFECT: a sticky `top: 0` header inside a 100px `overflow: auto` scroller scrolled by 50 (flow y 30),
+    /// read in the SAME task as the `scrollTop` write. Browser: `getBoundingClientRect().top` 0. Today: 30, the unscrolled flow
+    /// place. Cause (SR1270 trace): the write only queues a request (`scroll_pos_set`, handlers/aether/src/js/cssom.rs:1436-1441
+    /// → `layout::request_element_scroll`, handlers/aether/src/layout/mod.rs:272) that `scroll_frame` (:278, run by `tick`) applies;
+    /// `render_frame` alone never does, and the rect road (`scroller_shifted` / `sticky_held_at` over `flushed_live_scroll`,
+    /// cssom.rs:3352 / :2886 / :3822) reads the landed offset, not the queued one. On the shell's frame (tick + render) the
+    /// hold is right: `sticky_inner_*`. Owed AETHER-ELEMENT-SCROLL-SYNC-GEOMETRY.
     #[test]
     fn audit_css_sticky_in_scroller_known_defect() {
         let mut e = audit_css_engine(
@@ -23698,19 +23702,19 @@ hello!</pre>
         assert_eq!(imgalt_rect(&mut e, "hd").1.round(), 30.0, "today: the unscrolled flow y (browser: 0)");
     }
 
-    /// SR1255 (1b) KNOWN DEFECT: the same scrolled scroller. Browser: the green header paints at the scroller's top (5, 5).
-    /// Today: white there (the header is not held at the top). Cause: as (1): the inner-scroller hold (`sticky_scroller` /
-    /// `sticky_hold`, unaos/libs/web/layout_core/src/scroll.rs:724 / :789) does not reach this box; not traced further.
-    /// Owed AETHER-STICKY-INNER-SCROLLER.
+    /// SR1255 (1b): the same scroller scrolled by 50 on the shell's frame (`tick` lands the script scroll, then the paint):
+    /// the green header paints at the scroller's top (5, 5). SR1270: flipped (the pin painted without a tick, so the scroll
+    /// never landed; the inner-scroller hold, unaos/libs/web/layout_core/src/scroll.rs `sticky_hold`, was right).
     #[test]
-    fn audit_css_sticky_in_scroller_paint_known_defect() {
+    fn audit_css_sticky_in_scroller_paint() {
         let mut e = audit_css_engine(
             "#sc { height: 100px; overflow: auto } #hd { position: sticky; top: 0; height: 20px; background: rgb(0, 255, 0) }",
             r#"<div id="sc"><div style="height:30px"></div><div id="hd"></div><div style="height:400px"></div></div>"#,
         );
         js_page_eval(&mut e, "document.getElementById('sc').scrollTop = 50; ''");
+        e.tick();
         e.render_frame();
-        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255), "today: not held at the top (browser: green)");
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 255, 0), "browser: green, held at the top");
     }
 
     /// SR1255 (2a): flex `gap: 10px 20px` puts 20px between items on a row.
@@ -24208,19 +24212,18 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "transform"), "translatex(50px)", "today: cascaded text (browser: matrix(1, 0, 0, 1, 50, 0))");
     }
 
-    /// SR1255 (20c) KNOWN DEFECT: `animation: k 30ms linear 150ms both` (opacity 0.2 -> 0.7), read one frame after it starts.
-    /// Browser: `0.2` during the delay (backwards fill). Today: `1`, the base value. Cause: not reached in one read: the
-    /// before-phase fill is coded (`fills`, unaos/libs/web/layout_core/src/anim.rs:1473-1474), so the delay-phase value does not
-    /// reach getComputedStyle's report on that frame. Owed AETHER-ANIM-FILL-BACKWARDS-DELAY.
+    /// SR1255 (20c): `animation: k 30ms linear 5s both` (opacity 0.2 -> 0.7), read one frame after it starts: `0.2` during the
+    /// delay (backwards fill). SR1270: flipped (getComputedStyle read no animated value for a property outside the layout
+    /// report; `css::anim::applied_value` now answers it; the delay is 5 s, not 150 ms, so a loaded run cannot pass it).
     #[test]
-    fn audit_css_keyframes_fill_both_known_defect() {
+    fn audit_css_keyframes_fill_both() {
         let mut e = live_loop_engine(
-            "<style>@keyframes k { from { opacity: 0.2 } to { opacity: 0.7 } } #t { height: 10px } #t.a { animation: k 30ms linear 150ms both }</style>",
+            "<style>@keyframes k { from { opacity: 0.2 } to { opacity: 0.7 } } #t { height: 10px } #t.a { animation: k 30ms linear 5s both }</style>",
             r#"<div id="t"></div>"#,
             "var t = document.getElementById('t'); t.addEventListener('animationend', function () { L('ae'); }); t.classList.add('a')",
         );
         live_loop_frames(&mut e, "-", 1);
-        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1", "today: no backwards fill (browser: 0.2)");
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "0.2", "browser: the first keyframe during the delay");
     }
 
     /// SR1255 (21) KNOWN DEFECT (geometry read only): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)` in
@@ -24391,18 +24394,16 @@ hello!</pre>
         assert_eq!(imgalt_rect(&mut e, "f2").2.round(), 200.0);
     }
 
-    /// SR1255 (28) KNOWN DEFECT: `columns: 2; column-gap: 0` around four 50px blocks. Browser: block 3 at (200, 0) (two balanced
-    /// columns). Today: (0, 100), one column. Cause: multicol fragments only an inline formatting context
-    /// (`multicol::is_multicol` / `balance_ifc` are entered from the inline pass, unaos/libs/web/layout_core/src/inline.rs:327);
-    /// block children are not fragmented. Owed AETHER-LAYOUT-MULTICOL-BLOCKS.
+    /// SR1255 (28): `columns: 2; column-gap: 0` around four 50px blocks: block 3 at (200, 0) (two balanced columns). SR1270:
+    /// flipped (the blocks were fragmented and painted in columns; the cssom box walk skipped `layout_core::col_shift`).
     #[test]
-    fn audit_css_multicol_known_defect() {
+    fn audit_css_multicol() {
         let mut e = audit_css_engine(
             "#m { width: 400px; columns: 2; column-gap: 0 } #m div { height: 50px }",
             r#"<div id="m"><div id="m1"></div><div id="m2"></div><div id="m3"></div><div id="m4"></div></div>"#,
         );
         let m3 = imgalt_rect(&mut e, "m3");
-        assert_eq!((m3.0.round(), m3.1.round()), (0.0, 100.0), "today: one column (browser: (200, 0))");
+        assert_eq!((m3.0.round(), m3.1.round()), (200.0, 0.0), "browser: (200, 0)");
     }
 
     /// SR1255 (29a): `clear: both` moves a block below a float.
@@ -24859,6 +24860,187 @@ hello!</pre>
         );
         let b = imgalt_rect(&mut e, "b");
         assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
+    }
+
+    // ---- AETHERSTICKYSCROLLERANIMFILL (LEDGER SR1270): sticky in an inner scroller on the shell's frame, the delay-phase fill read by getComputedStyle and paint, block multicol rects (named tail block) ----
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): `#sc` (a 100px `overflow: auto` scroller) scrolled to `y` by script, then the
+    /// shell's frame (`tick` lands the queued scroll, `render_frame` paints).
+    fn sticky_inner_scroll(e: &mut crate::AetherEngine, y: u32) {
+        js_page_eval(e, &format!("document.getElementById('sc').scrollTop = {y}; ''"));
+        e.tick();
+        e.render_frame();
+    }
+
+    const STICKY_INNER_CSS: &str = "#sc { height: 100px; overflow: auto } #hd { position: sticky; top: 0; height: 20px; background: rgb(0, 255, 0) }";
+    const STICKY_INNER_BODY: &str = r#"<div id="sc"><div style="height:30px"></div><div id="hd"></div><div style="height:400px"></div></div>"#;
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): scrolled 30, the header (flow y 30) is held at the scroller's top: rect top 0 and
+    /// green painted at (5, 5).
+    #[test]
+    fn sticky_inner_scrolled_30_held_top() {
+        let mut e = audit_css_engine(STICKY_INNER_CSS, STICKY_INNER_BODY);
+        sticky_inner_scroll(&mut e, 30);
+        assert_eq!(imgalt_rect(&mut e, "hd").1.round(), 0.0);
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 255, 0));
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): scrolled 300 (its containing block is the scroller: held through the whole
+    /// scroll): rect top 0 and green at (5, 5).
+    #[test]
+    fn sticky_inner_scrolled_300_held_top() {
+        let mut e = audit_css_engine(STICKY_INNER_CSS, STICKY_INNER_BODY);
+        sticky_inner_scroll(&mut e, 300);
+        assert_eq!(imgalt_rect(&mut e, "hd").1.round(), 0.0);
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 255, 0));
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): a header in a 150px section inside the scroller is held at 0 while the section
+    /// reaches past it (scroll 100) and released with the section's end (scroll 300: bottom at 150 - 300, top -170).
+    #[test]
+    fn sticky_inner_releases_at_container_end() {
+        let mut e = audit_css_engine(
+            "#sc { height: 100px; overflow: auto } #sec { height: 150px } #hd { position: sticky; top: 0; height: 20px; background: rgb(0, 255, 0) }",
+            r#"<div id="sc"><div id="sec"><div id="hd"></div></div><div style="height:400px"></div></div>"#,
+        );
+        sticky_inner_scroll(&mut e, 100);
+        assert_eq!(imgalt_rect(&mut e, "hd").1.round(), 0.0, "held inside its section");
+        sticky_inner_scroll(&mut e, 300);
+        assert_eq!(imgalt_rect(&mut e, "hd").1.round(), -170.0, "released with the section's end");
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): a `bottom: 0` footer at flow y 200 in the 100px scroller is held at the
+    /// scroller's bottom: rect top 80 and blue painted at (5, 90).
+    #[test]
+    fn sticky_inner_bottom_footer_held() {
+        let mut e = audit_css_engine(
+            "#sc { height: 100px; overflow: auto } #ft { position: sticky; bottom: 0; height: 20px; background: rgb(0, 0, 255) }",
+            r#"<div id="sc"><div style="height:200px"></div><div id="ft"></div><div style="height:200px"></div></div>"#,
+        );
+        sticky_inner_scroll(&mut e, 0);
+        assert_eq!(imgalt_rect(&mut e, "ft").1.round(), 80.0);
+        assert_eq!(imgalt_px(&e, 5, 90), (0, 0, 255));
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): a viewport sticky header (no scroller ancestor) is unmoved in an unscrolled page.
+    #[test]
+    fn sticky_inner_viewport_sticky_unmoved() {
+        let mut e = audit_css_engine(
+            "#hd { position: sticky; top: 0; height: 20px; background: rgb(0, 255, 0) }",
+            r#"<div style="height:30px"></div><div id="hd"></div><div style="height:1000px"></div>"#,
+        );
+        e.tick();
+        e.render_frame();
+        assert_eq!(imgalt_rect(&mut e, "hd").1.round(), 30.0);
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): `#t` gets `animation: <anim>` over `@keyframes k { from { opacity: 0.2 } to {
+    /// opacity: 0.7 } }` after load, logging `ae` on animationend; one shell frame runs.
+    fn anim_fill_delay_engine(anim: &str) -> crate::AetherEngine {
+        let mut e = live_loop_engine(
+            &format!("<style>@keyframes k {{ from {{ opacity: 0.2 }} to {{ opacity: 0.7 }} }} #t {{ height: 50px; width: 50px; background: rgb(0, 0, 0) }} #t.a {{ animation: {anim} }}</style>"),
+            r#"<div id="t"></div>"#,
+            "var t = document.getElementById('t'); t.addEventListener('animationend', function () { L('ae'); }); t.classList.add('a')",
+        );
+        live_loop_frames(&mut e, "-", 1);
+        e
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): fill both during a 5 s delay: getComputedStyle reads the first keyframe, frame
+    /// after frame.
+    #[test]
+    fn anim_fill_delay_both_computed() {
+        let mut e = anim_fill_delay_engine("k 30ms linear 5s both");
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "0.2");
+        live_loop_frames(&mut e, "-", 2);
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "0.2");
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): fill both during the delay PAINTS at the first keyframe: the black box at
+    /// opacity 0.2 over white is light (about 204), not black.
+    #[test]
+    fn anim_fill_delay_both_painted() {
+        let mut e = anim_fill_delay_engine("k 30ms linear 5s both");
+        live_loop_frames(&mut e, "-", 1);
+        let (r, g, b) = imgalt_px(&e, 10, 10);
+        assert!(r > 150 && g > 150 && b > 150, "opacity 0.2 over white, got ({r}, {g}, {b})");
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): fill none during the delay: the base value, computed and painted.
+    #[test]
+    fn anim_fill_delay_none_base() {
+        let mut e = anim_fill_delay_engine("k 30ms linear 5s");
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1");
+        assert_eq!(imgalt_px(&e, 10, 10), (0, 0, 0));
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): `animation-direction: reverse` with backwards fill: the delay holds the LAST
+    /// keyframe (the reversed iteration's start).
+    #[test]
+    fn anim_fill_delay_reverse_last_keyframe() {
+        let mut e = anim_fill_delay_engine("k 30ms linear 5s reverse backwards");
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "0.7");
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): after the end, fill forwards holds the last keyframe.
+    #[test]
+    fn anim_fill_delay_after_end_forwards_holds() {
+        let mut e = anim_fill_delay_engine("k 30ms linear forwards");
+        assert_eq!(live_loop_frames(&mut e, "ae", 250), "ae");
+        assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "0.7");
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): the rounded (x, y) of each `#b<i>` for i in 1..=n.
+    fn multicol_blocks_xy(e: &mut crate::AetherEngine, n: usize) -> Vec<(f64, f64)> {
+        (1..=n).map(|i| imgalt_rect(e, &format!("b{i}"))).map(|r| (r.0.round(), r.1.round())).collect()
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): six 50px blocks in `columns: 2; column-gap: 20px` balance three and three; column
+    /// two starts at (400 - 20) / 2 + 20 = 210.
+    #[test]
+    fn multicol_blocks_six_balanced() {
+        let mut e = audit_css_engine(
+            "#m { width: 400px; columns: 2; column-gap: 20px } #m div { height: 50px }",
+            r#"<div id="m"><div id="b1"></div><div id="b2"></div><div id="b3"></div><div id="b4"></div><div id="b5"></div><div id="b6"></div></div>"#,
+        );
+        let got = multicol_blocks_xy(&mut e, 6);
+        assert_eq!(got, vec![(0.0, 0.0), (0.0, 50.0), (0.0, 100.0), (210.0, 0.0), (210.0, 50.0), (210.0, 100.0)]);
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): blocks of 10..60px balance at the shortest height that fits two columns (110):
+    /// 10 + 20 + 30 + 40 in column one, 50 + 60 in column two.
+    #[test]
+    fn multicol_blocks_uneven_balance() {
+        let mut e = audit_css_engine(
+            "#m { width: 400px; columns: 2; column-gap: 0 }",
+            r#"<div id="m"><div id="b1" style="height:10px"></div><div id="b2" style="height:20px"></div><div id="b3" style="height:30px"></div><div id="b4" style="height:40px"></div><div id="b5" style="height:50px"></div><div id="b6" style="height:60px"></div></div>"#,
+        );
+        let got = multicol_blocks_xy(&mut e, 6);
+        assert_eq!(got[3], (0.0, 60.0), "block 4 ends column one");
+        assert_eq!(got[4], (200.0, 0.0), "block 5 starts column two");
+        assert_eq!(got[5], (200.0, 50.0));
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): one block child whose six lines (a 150px inline-block each, font-size 0) split
+    /// across the two columns, three lines each.
+    #[test]
+    fn multicol_blocks_lines_split() {
+        let mut e = audit_css_engine(
+            "#m { width: 400px; columns: 2; column-gap: 0 } #p { font-size: 0 } #p span { display: inline-block; width: 150px; height: 20px }",
+            r#"<div id="m"><div id="p"><span id="b1"></span><span id="b2"></span><span id="b3"></span><span id="b4"></span><span id="b5"></span><span id="b6"></span></div></div>"#,
+        );
+        let got = multicol_blocks_xy(&mut e, 6);
+        assert_eq!(got[2], (0.0, 40.0), "line 3 ends column one");
+        assert_eq!(got[3], (200.0, 0.0), "line 4 starts column two");
+    }
+
+    /// AETHERSTICKYSCROLLERANIMFILL (SR1270): `columns: 1` places the blocks exactly as no multicol does.
+    #[test]
+    fn multicol_blocks_columns_one_identical() {
+        let body = r#"<div id="m"><div id="b1"></div><div id="b2"></div><div id="b3"></div><div id="b4"></div></div>"#;
+        let mut one = audit_css_engine("#m { width: 400px; columns: 1 } #m div { height: 50px }", body);
+        let mut none = audit_css_engine("#m { width: 400px } #m div { height: 50px }", body);
+        assert_eq!(multicol_blocks_xy(&mut one, 4), multicol_blocks_xy(&mut none, 4));
     }
 }
 
