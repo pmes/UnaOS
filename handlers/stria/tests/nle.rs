@@ -28816,3 +28816,26 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIATCENTRYSRCRATE (LEDGER SR9991): slip / rtrim timecode amounts through the selected clip's rate (named tail block) ----
+
+/// On a 2x clip (B[0,10)@10 re-rated: length 5, ends at 15) a typed timecode after `slip` / `rtrim` moves the typed
+/// TIMELINE span: `slip 00:00:00:01` is the editor's `slip 2`, then `rtrim out -00:00:00:01` is `rtrim out -2` (hand-worked:
+/// 2 + floor(4 * 2) - 12); a plain integer still means source ticks (`slip 1` is `slip 1`). Written, not run.
+#[test]
+fn striatcentrysrcrate_tc_amounts_through_the_rate() {
+    let (mut face, mut twin, _) = nle3eslipface_pair();
+    face.state.timeline = face.state.timeline.set_rate(0, 1, 0x2_0000).unwrap();
+    twin.timeline = twin.timeline.set_rate(0, 1, 0x2_0000).unwrap();
+    assert!(face.verb("slip 00:00:00:01"));
+    assert_eq!(twin.verb("slip 2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.verb("rtrim out -00:00:00:01"));
+    assert_eq!(twin.verb("rtrim out -2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.verb("slip 1"));
+    assert_eq!(twin.verb("slip 1"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    println!("striatcentrysrcrate: slip / rtrim timecodes move the typed span on a 2x clip");
+}

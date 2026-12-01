@@ -13485,3 +13485,61 @@ impl EditorState {
         }
     }
 }
+// ---- STRIATCENTRYSRCRATE (LEDGER SR9991): a timeline-tick amount as the selected clip's source ticks (named tail block) ----
+// A typed timecode after `slip` / `rtrim in|out` (the stria face's `tc_amount_verb`) measures TIMELINE time while those
+// words take SOURCE ticks, so on a re-rated clip the edit moved another span than typed. `tc_src_delta` turns `dt` timeline
+// ticks into the selected clip's source ticks: a slip through `scale_q16` at the clip's rate (the magnitude scaled, the sign
+// kept, so `+tc` and `-tc` undo each other), an edge through the existing `edge_delta`, the one conversion the drag's
+// `trim_by_ticks` already uses (a reversed clip is then mapped by `ripple_trim`'s `timeline_edge`). Exactly `dt` at 1x and
+// with nothing selected (the word then refuses `NoClip` as before). A plain integer amount never comes here: still source
+// ticks. Owed: NLE-TC-SRCRATE-LINK (link mates take the same source delta, a mate at another rate moves another span).
+impl EditorState {
+    /// STRIATCENTRYSRCRATE: `dt` timeline ticks as the selected clip's source ticks: `None` the slip of its window,
+    /// `Some(edge)` that edge's move through `edge_delta`; `dt` itself with nothing selected.
+    pub fn tc_src_delta(&self, edge: Option<Edge>, dt: i64) -> i64 {
+        let Some(c) = self.selected() else { return dt };
+        match edge {
+            None => {
+                let s = crate::scale_q16(dt.saturating_abs(), crate::eff_rate(c.rate_q16));
+                if dt < 0 { -s } else { s }
+            }
+            Some(Edge::In) => edge_delta(&c, Edge::In, c.at + dt),
+            Some(Edge::Out) => edge_delta(&c, Edge::Out, c.end() + dt),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striatcentrysrcrate_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn one(rate_q16: u32) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 100);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 10, 30, 0).at_rate(rate_q16)];
+        let mut st = EditorState::new(tl);
+        st.select_at(0, 0).unwrap();
+        st
+    }
+
+    /// STRIATCENTRYSRCRATE M3 (hand-worked numbers; written, not run): 1x is the identity; 2x doubles a slip and moves an
+    /// edge through `edge_delta` (out -1: 10 + floor(9 * 2) - 30 = -2; in +1: 2); 0.5x halves a slip symmetrically
+    /// (±4 -> ±2, ±3 -> ±1); nothing selected keeps `dt`.
+    #[test]
+    fn striatcentrysrcrate_tc_src_delta_through_the_rate() {
+        let st = one(0x1_0000);
+        assert_eq!((st.tc_src_delta(None, 3), st.tc_src_delta(None, -3)), (3, -3));
+        assert_eq!((st.tc_src_delta(Some(Edge::In), 1), st.tc_src_delta(Some(Edge::Out), -1)), (1, -1));
+        let st = one(0x2_0000);
+        assert_eq!((st.tc_src_delta(None, 3), st.tc_src_delta(None, -3)), (6, -6));
+        assert_eq!((st.tc_src_delta(Some(Edge::In), 1), st.tc_src_delta(Some(Edge::Out), -1)), (2, -2));
+        let st = one(0x8000);
+        assert_eq!((st.tc_src_delta(None, 4), st.tc_src_delta(None, -4)), (2, -2));
+        assert_eq!((st.tc_src_delta(None, 3), st.tc_src_delta(None, -3)), (1, -1));
+        let mut st = one(0x2_0000);
+        st.deselect();
+        assert_eq!(st.tc_src_delta(None, 5), 5);
+    }
+}
