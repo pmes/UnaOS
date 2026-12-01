@@ -3866,13 +3866,7 @@ thread_local! {
 /// or `all` (as stylesheets.rs `sheetText` wraps a constructed sheet); AETHERDEBT SR93: a `<style>` CSP refuses
 /// (style-src-elem, nonce / hash) is left out, checked after the arena borrow ends.
 pub(crate) fn style_element_sheets(root: &crate::dom::NodeRef) -> Vec<String> {
-    let styles: Vec<(usize, String, Option<String>)> = root.with_doc(|d, r| {
-        d.descendants(r)
-            .filter_map(|i| d.element(i).filter(|e| e.local == "style").map(|e| (i, e)))
-            .filter(|(_, e)| e.attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
-            .map(|(i, _)| { let (t, m) = style_source(d, i); (i.0, t, m) }) // AETHERDOCUMENTSTYLESHEETS (SR1243): one source of (text, media) (tail block)
-            .collect()
-    });
+    let styles: Vec<(usize, String, Option<String>)> = root.with_doc(style_elements_under); // AETHERSHADOWRENDER (SR1262): the element walk, shared with the shadow collector (tail block)
     crate::css::note_style_order(root, styles // AETHERSHEETTREEORDER (SR1247): the FINAL list's element ids (after the overlay) recorded for the tree-order merge
         .into_iter()
         .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
@@ -4038,4 +4032,30 @@ pub(crate) fn style_om_overlay(root: &crate::dom::NodeRef) -> impl FnMut((usize,
 #[cfg(test)]
 pub(crate) fn style_om_rules() -> u64 {
     STYLE_OM_RULES.with(|c| c.get())
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): a shadow root's style elements (named tail block) ----
+
+/// AETHERSHADOWRENDER (SR1262): the `style` elements (type absent, empty or text/css) under `r` in tree order, each with its
+/// (text, media) — [`style_element_sheets`]' walk (moved here verbatim), which [`shadow_style_sheets`] shares.
+fn style_elements_under(d: &html_core::Document, r: NodeId) -> Vec<(usize, String, Option<String>)> {
+    d.descendants(r)
+        .filter_map(|i| d.element(i).filter(|e| e.local == "style").map(|e| (i, e)))
+        .filter(|(_, e)| e.attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
+        .map(|(i, _)| { let (t, m) = style_source(d, i); (i.0, t, m) }) // AETHERDOCUMENTSTYLESHEETS (SR1243): one source of (text, media) (tail block)
+        .collect()
+}
+
+/// AETHERSHADOWRENDER (SR1262): the sheets of shadow root `root`'s `style` elements in tree order (CSS Scoping §3: they apply
+/// to that shadow tree only), through the document collector's walk and CSP gate; the document's tree-order record is not
+/// touched and no CSSOM overlay applies (owed AETHER-SHADOW-STYLESHEETS).
+pub(crate) fn shadow_style_sheets(d: &html_core::Document, root: NodeId) -> Vec<String> {
+    style_elements_under(d, root)
+        .into_iter()
+        .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
+        .map(|(_, text, media)| match media {
+            Some(m) => format!("@media {m} {{\n{text}\n}}"),
+            None => text,
+        })
+        .collect()
 }
