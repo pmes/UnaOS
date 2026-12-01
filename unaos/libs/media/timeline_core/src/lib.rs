@@ -498,6 +498,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
+    HoldMix, // STRIAFREEZEMIX (SR9852): a freeze with the playhead inside a transition's mix (or under a transition to black), which a one-clip hold cannot show
 }
 
 impl core::fmt::Display for EditError {
@@ -572,6 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
+            EditError::HoldMix => "the picture at the playhead is a transition's mix, which a freeze cannot hold (freeze on the transition's cut or past its end)", // STRIAFREEZEMIX (SR9852)
         })
     }
 }
@@ -2726,6 +2728,7 @@ impl Timeline {
         if ticks < 1 {
             return Err(EditError::Empty);
         }
+        if self.freeze_mix(t).is_some() { return Err(EditError::HoldMix); } // STRIAFREEZEMIX (SR9852): inside a transition's mix, or under a transition to black, refused by name (file tail)
         let (track, ci) = crate::schedule::top(self, Kind::Video, t).ok_or(EditError::NoClip)?;
         let c = self.tracks[track].clips[ci];
         let f = c.src_at(t);
@@ -8077,5 +8080,105 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+
+// ---- STRIAFREEZEMIX (LEDGER SR9852): a freeze inside a transition's mix refused by name (named tail block) ----
+// A transition on cut `at` mixes ticks `at..at + dur` (the incoming over the outgoing's handle, the weight moving with the
+// tick). A hold is ONE clip's frame, and the model holds no constant-weight mix (NLE-FREEZE-MIX-HOLD owed), so
+// `Timeline::freeze` refuses by name (`EditError::HoldMix`) where the picture at the playhead is a mix that the hold would
+// replace: strictly inside a plain or from-black transition on the winning clip's head (there `place` used to refuse with
+// the false `Handle` text), and under a transition to black above the clip winner (the schedule's own `black_over`: there
+// `top` skipped the black and the hold took a lower track's picture, or said `NoClip`). On the cut tick itself the hold
+// becomes the transition's incoming and that tick's picture is kept, so it is not refused; neither is any tick past the mix.
+impl Timeline {
+    /// STRIAFREEZEMIX: the transition whose mix the picture shows at tick `t` and a hold could not keep: a transition to
+    /// black over the video winner (`schedule::black_over`), else a plain / from-black transition on the winning clip's
+    /// head with `at < t < at + dur`. `None`: a freeze at `t` holds what the preview shows (or refuses for another reason).
+    pub fn freeze_mix(&self, t: i64) -> Option<Transition> {
+        let win = crate::schedule::top(self, Kind::Video, t);
+        if let Some((_, x)) = crate::schedule::black_over(self, t, win.map(|(k, _)| k)) {
+            return Some(x);
+        }
+        let (k, ci) = win?;
+        let c = self.tracks[k].clips[ci];
+        self.tracks[k].transitions.iter().copied().find(|x| !x.to_black && x.at == c.at && x.at < t && t < x.at + x.dur)
+    }
+}
+
+#[cfg(test)]
+mod striafreezemix_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1: A[0,20)@0 | B[0,20)@20, a 6-tick dissolve on the cut at 20 (mix ticks 20..26).
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 20, 20)];
+        tl.add_transition(0, 20, TransitionKind::Dissolve, 6).unwrap()
+    }
+
+    #[test]
+    fn striafreezemix_inside_the_mix_refused() {
+        let tl = fixture();
+        for t in 21..=25 {
+            assert_eq!(tl.freeze(t, 50), Err(EditError::HoldMix), "tick {t} shows the mix");
+            assert_eq!(tl.freeze_mix(t), Some(tl.tracks[0].transitions[0]), "tick {t}");
+        }
+        assert_eq!(tl.freeze_all(23, 50), Err(EditError::HoldMix), "freeze-all rides freeze's refusal");
+        assert_eq!((tl.freeze_mix(20), tl.freeze_mix(26), tl.freeze_mix(10)), (None, None, None));
+        assert!(std::format!("{}", EditError::HoldMix).contains("transition's mix"));
+        std::println!("striafreezemix: freeze at 21..=25 inside a 6-tick dissolve at 20 -> HoldMix");
+    }
+
+    #[test]
+    fn striafreezemix_cut_tick_and_past_the_mix() {
+        let tl = fixture();
+        let (on_cut, track) = tl.freeze(20, 50).unwrap();
+        let h = on_cut.tracks[0].clips[1];
+        assert_eq!((track, h.src, h.src_in, h.at, h.len()), (0, SourceId(1), 0, 20, 50), "the hold is the incoming at the cut");
+        assert_eq!(on_cut.tracks[0].transitions[0].at, 20, "the transition stays on the cut: it dissolves into the hold");
+        let (past, _) = tl.freeze(26, 50).unwrap();
+        assert_eq!((past.tracks[0].clips[1].at, past.tracks[0].clips[1].len(), past.tracks[0].clips[2].at), (20, 6, 26), "the head keeps the whole transition");
+    }
+
+    #[test]
+    fn striafreezemix_from_black_and_to_black() {
+        let mut fb = Timeline::new(25);
+        let b = fb.add_source("B", 50);
+        fb.add_track(Kind::Video);
+        fb.tracks[0].clips = alloc::vec![Clip::new(b, 0, 20, 20)];
+        let fb = fb.add_transition_from_black(0, 20, TransitionKind::Dissolve, 6).unwrap();
+        assert_eq!(fb.freeze(22, 50), Err(EditError::HoldMix), "inside a fade from black");
+
+        let mut tb = Timeline::new(25);
+        let a = tb.add_source("A", 50);
+        tb.add_track(Kind::Video);
+        tb.add_track(Kind::Video);
+        tb.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        tb.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let tb = tb.add_transition_to_black(1, 20, TransitionKind::Dissolve, 6).unwrap();
+        assert_eq!(tb.freeze_mix(22).map(|x| (x.at, x.to_black)), Some((20, true)), "V2's fade to black wins over V1's clip");
+        assert_eq!(tb.freeze(22, 50), Err(EditError::HoldMix), "once V1's frame, a picture the preview does not show");
+        assert!(tb.freeze(26, 50).is_ok(), "past the fade V1 shows, and holds");
+        let mut alone = tb.clone();
+        alone.tracks.remove(0);
+        assert_eq!(alone.freeze(22, 50), Err(EditError::HoldMix), "once NoClip: the black is the transition's");
+    }
+
+    #[test]
+    fn striafreezemix_refusal_pushes_no_undo_step() {
+        let tl = fixture();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.seek(23);
+        assert_eq!(st.verb("freeze"), Some(Err(EditError::HoldMix)));
+        assert_eq!(st.verb("freeze-all"), Some(Err(EditError::HoldMix)));
+        assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "a refusal leaves the state");
+        st.seek(20);
+        assert_eq!(st.verb("freeze"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the cut tick holds in one commit");
     }
 }

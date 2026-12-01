@@ -28816,3 +28816,28 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAFREEZEMIX (LEDGER SR9852): a freeze inside a transition's mix is refused on the face's message row (named tail block) ----
+
+/// synth_fixture (V1 A[13,23)@0 | B@10 | A@25) with a 4-tick dissolve on the cut at 10: `freeze` at 12 (inside the mix)
+/// leaves "freeze: the picture at the playhead is a transition's mix, ..." in `last_error`, the timeline and the undo
+/// stack untouched; `freeze` on the cut tick 10 lays the hold as before.
+#[test]
+fn striafreezemix_face_refuses_inside_a_transition() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    let _ = face.verb("freeze");
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("freeze: ") && e.contains("transition's mix")), "{:?}", face.last_error);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0), "a refusal leaves the timeline and the undo stack");
+    face.last_error = None;
+    face.state.seek(10);
+    assert!(face.verb("freeze"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.timeline.tracks[0].clips[1].at, face.state.timeline.tracks[0].transitions[0].at), (10, 10), "the cut tick holds; the dissolve leads into the hold");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striafreezemix: freeze at 12 inside a 4-tick dissolve -> refused by name; at 10 -> the hold");
+}
