@@ -4840,3 +4840,35 @@ fn striaplayheadsnapkeys_chords_snap_the_playhead() {
     }
     println!("striaplayheadsnapkeys: Alt+Shift+S 13 -> 10; Ctrl+Shift+Down 27 -> 30, Up -> 25, End -> 35, Home -> 0, again refused; help rows={}", rows.len());
 }
+
+// ---- STRIAPLAYHEADSNAPWHEREKEY (LEDGER SR9766): the playhead-snap where chord on the face (named tail block) ----
+
+/// STRIAPLAYHEADSNAPWHEREKEY M3: on the synth fixture (edges 0 / 10 / 20 / 25 / 35) GTK's `Alt+Shift+I` says where the
+/// nearest target is without moving; sent as text it is not taken; on a target it is the where form's refusal with the
+/// playhead kept; no undo step, no edit; its help row has its phrase.
+#[test]
+fn striaplayheadsnapwherekey_chord_says_where() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(13);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+I".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap where: 00:00:00:10 (clip edge), 00:00:00:03 earlier"));
+    assert_eq!(f.state.playhead, 13, "where does not move the playhead");
+    assert!(!f.on(&bandy::SMessage::BrowserText("Alt+Shift+I".into())), "a chord is a key name, not text");
+    assert_eq!(f.note.take(), None);
+    f.state.seek(10);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+I".into())));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap where: already on an edge, a marker or a mark"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.playhead, 10, "the playhead kept");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view key: no undo step, no edit");
+    assert!(KEYS.contains(&("Alt+Shift+I", "playhead-snap where")));
+    let p = help_phrase("playhead-snap where");
+    assert!(!p.is_empty() && p != "playhead-snap where", "a phrase, not the word");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == "Alt+Shift+I")).expect("a help row");
+    assert_eq!(row.1, p);
+    println!("striaplayheadsnapwherekey: Alt+Shift+I at 13 -> where 10 (3 earlier), playhead kept; at 10 refused; help rows={}", rows.len());
+}

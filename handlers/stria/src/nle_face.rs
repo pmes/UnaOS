@@ -401,6 +401,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+Down", "playhead-snap later"),
     ("Ctrl+Shift+Home", "playhead-snap first"),
     ("Ctrl+Shift+End", "playhead-snap last"),
+    ("Alt+Shift+I", "playhead-snap where"), // STRIAPLAYHEADSNAPWHEREKEY (SR9766): GTK's Alt+Shift+I says where the nearest target is through the one verb (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2628,6 +2629,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("playhead-snap later", "snap the playhead to the nearest target later"),
     ("playhead-snap first", "snap the playhead to the first clip edge, marker or mark"),
     ("playhead-snap last", "snap the playhead to the last clip edge, marker or mark"),
+    ("playhead-snap where", "say where the nearest clip edge, marker or mark is"), // STRIAPLAYHEADSNAPWHEREKEY (SR9766)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3496,3 +3498,11 @@ impl Face {
 // term on the dispatch line), so each chord gets the typed word's move note or refusal from `Face::playhead_snap_verb`.
 // Each has a HELP phrase. Plain Shift+arrows / Home / End stay free for extending a selection. AppKit sends no such chord
 // (owed NLE-PLAYHEAD-SNAP-KEYS-APPKIT); the kernel Player's EDIT_KEYS is untouched (owed NLE-PLAYHEAD-SNAP-KERNEL). No new fn here.
+
+// ---- STRIAPLAYHEADSNAPWHEREKEY (LEDGER SR9766): the playhead-snap where chord (named tail block) ----
+// GTK's `Alt+Shift+I` (I for info; a BrowserKey name, never text) is a KEYS row whose action is the chain's look
+// `playhead-snap where`. The parent's dispatch term (THE parser `playhead_snap_ends_parts`) already sends it to
+// `Face::verb`, so the chord gets the typed word's note (`playhead-snap where: <tc> (<names>), <tc> earlier|later`) or
+// its refusal under `playhead-snap where:` from `Face::playhead_snap_where`; nothing moves, no undo step. It has a HELP
+// phrase. `Ctrl+Alt+Shift+I` (a sibling's `marker-clips`) is a different spelling. AppKit sends no such chord (owed
+// NLE-PLAYHEAD-SNAP-KEYS-APPKIT); the kernel Player's EDIT_KEYS is untouched (owed NLE-PLAYHEAD-SNAP-KERNEL). No new fn here.
