@@ -3120,7 +3120,7 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail (named tail block) ----
 // A video clip body at least two heads wide shows more than its head: [`head_tiles`] (THE tile rule, read by BOTH this
 // painter and the face's fill, Stria's `Thumbs::fill_strip`) lays the head (`src_in`) at the body's left, the TAIL
-// (`src_out - 1`) right-aligned, and between them a FILMSTRIP: a still every head-width px, each the frame under the tile's
+// (the frame its last tick shows: `src_out - 1` at or below 1x) right-aligned, and between them a FILMSTRIP: a still every head-width px, each the frame under the tile's
 // left column (anchored to the clip, so a scroll keeps the keys; a zoom changes them). The gap left of the tail stays the
 // colour bar. A narrower body is SR839's head exactly. [`paint_strip`] blits every tile through SR839's unchanged
 // [`paint_head`] (Fill, the crop, the off-canvas refusal per tile) via the same `thumb(src, src_tick)` hook; a tile whose
@@ -3131,7 +3131,7 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 /// THE tile rule: the stills `(x, w, src_tick)` of a video clip body `x0..x1` whose head still is `sw` px wide at `zoom` px
 /// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), src_in)`.
 /// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
-/// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_out - 1)`.
+/// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_at(at + len - 1))`.
 pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> Vec<(i64, i64, i64)> {
     let bw = x1 - x0;
     if sw <= 0 || bw <= 0 {
@@ -3147,7 +3147,7 @@ pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> V
         tiles.push((x0 + k * sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate, forward arm (file tail)
         k += 1;
     }
-    tiles.push((x1 - sw, sw, clip.src_out - 1));
+    tiles.push((x1 - sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + last))); // STRIATHUMBSRATETAIL (SR10084): the frame the clip's last tick shows, forward arm (file tail)
     tiles
 }
 
@@ -12904,11 +12904,11 @@ impl Drag {
 // `src_at(at + min(k * sw / zoom, len - 1))` (STRIACLIPSPEED SR829's map; `len` is already the rated length, so the tick is
 // always below `src_out`). At 1x `src_at(at + d)` is `src_in + d`, so every 1x tile, golden and existing assert is unchanged.
 // A reversed clip takes the FORWARD arm (`reverse: false`): its strip stays in source order, as its head (`src_in`) and tail
-// (`src_out - 1`) are, now at its rate. The head and tail keys are unchanged. `head_tiles` is read by `paint_strip` and
+// (`src_out - 1`) are, now at its rate. The head key is unchanged; the tail is SR10084's. `head_tiles` is read by `paint_strip` and
 // `thumb_want`, so the painter, Stria's fill and the kernel Player's fill move together, with no edit outside this line.
-// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`), NLE-THUMBNAILS-RATE-TAIL
-// (above 1x the clip's last tick can show a frame below `src_out - 1`: 10 source ticks at 2x play source 8 last, the tail
-// tile shows 9, a frame the clip never plays).
+// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`); NLE-THUMBNAILS-RATE-TAIL
+// BUILT by SR10084 (the tail tile is `src_at` of the clip's last tick, not `src_out - 1`: 10 source ticks at 2x show 8, as
+// the clip plays).
 
 #[cfg(test)]
 mod striathumbsrate_tests {
@@ -12920,7 +12920,7 @@ mod striathumbsrate_tests {
     fn striathumbsrate_double_speed_strip_spans_the_whole_source() {
         let c = Clip::new(SourceId(0), 5, 55, 0).at_rate(0x2_0000);
         assert_eq!(c.len(), 25);
-        assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 54)], "middles every 6 ticks show source every 12");
+        assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 53)], "middles every 6 ticks show source every 12, the tail the last played frame");
         let r = Clip { reverse: true, ..c };
         assert_eq!(head_tiles(17, 215, 48, 8, &r), head_tiles(17, 215, 48, 8, &c), "a reversed clip's strip keeps source order");
     }
@@ -12962,7 +12962,7 @@ mod striathumbsrate_tests {
             order.push(k);
             held.borrow_mut().insert(k, Some(48i64));
         }
-        assert_eq!(order, alloc::vec![(SourceId(0), 0), (SourceId(0), 12), (SourceId(0), 24), (SourceId(0), 49)], "the head, the rated middles, the tail");
+        assert_eq!(order, alloc::vec![(SourceId(0), 0), (SourceId(0), 12), (SourceId(0), 24), (SourceId(0), 48)], "the head, the rated middles, the tail the last played frame");
         std::println!("striathumbsrate: 2x keys {order:?}");
     }
 }
@@ -13455,5 +13455,42 @@ mod striaundohistrippledrag_tests {
         let w = Drag { delta: -1000, ..d }.word().unwrap();
         assert_eq!(w, "drag ripple-all out -1000");
         assert!(w.len() <= WORD_MAX, "{} > {WORD_MAX}", w.len());
+    }
+}
+// ---- STRIATHUMBSRATETAIL (LEDGER SR10084): a rated clip's tail tile is the frame its last tick plays (named tail block) ----
+// RULES. [`head_tiles`]'s tail is `src_at(at + len - 1)` on the forward arm, the frame the clip's last timeline tick shows,
+// not `src_out - 1`. `len` is the rated (ceiling) length, so the tick is at most `src_out - 1`, and exactly that at or below
+// 1x (every 1x, slowed and held tail is unchanged). Above 1x it can be lower: 10 source ticks at 2x play 0, 2, 4, 6, 8, so
+// the tail shows 8 (it showed 9, a frame the clip never plays). A reversed clip keeps SR9952's source order (forward arm);
+// its played order stays owed as NLE-THUMBNAILS-REVERSE. `paint_strip` and `thumb_want` read the one rule, so the painter,
+// Stria's fill and the kernel Player's fill ask and paint the same tail key.
+
+#[cfg(test)]
+mod striathumbsratetail_tests {
+    use super::*;
+    use crate::{Clip, SourceId};
+
+    #[test]
+    fn striathumbsratetail_double_speed_tail_is_the_last_played_frame() {
+        let c = Clip::new(SourceId(0), 0, 10, 0).at_rate(0x2_0000);
+        assert_eq!(c.len(), 5);
+        assert_eq!(c.src_at(c.end() - 1), 8);
+        assert_eq!(head_tiles(0, 10, 4, 2, &c), alloc::vec![(0, 4, 0), (6, 4, 8)], "the tail is source 8, the last frame played");
+        let r = Clip { reverse: true, ..c };
+        assert_eq!(head_tiles(0, 10, 4, 2, &r), head_tiles(0, 10, 4, 2, &c), "a reversed clip keeps source order");
+    }
+
+    #[test]
+    fn striathumbsratetail_tail_reads_the_clip_last_tick_at_every_rate() {
+        // hand-worked: len = ceil(10 / rate), tail = floor((len - 1) * rate)
+        let cases: [(u32, i64); 6] = [(0x8000, 9), (0x1_0000, 9), (0x1_8000, 9), (0x2_0000, 8), (0x3_0000, 9), (0x4_0000, 8)];
+        for (rate, tail) in cases {
+            let c = Clip::new(SourceId(0), 0, 10, 0).at_rate(rate);
+            let tiles = head_tiles(0, 10, 4, 2, &c);
+            assert_eq!(tiles.last().map(|t| t.2), Some(tail), "rate {rate:#x}");
+            assert_eq!(tail, c.src_at(c.end() - 1), "rate {rate:#x}: the frame the last tick plays");
+        }
+        let h = Clip::new(SourceId(0), 7, 8, 0).at_rate(crate::hold_rate(50));
+        assert_eq!(head_tiles(0, 10, 4, 2, &h).last().map(|t| t.2), Some(7), "a hold's tail is its one frame");
     }
 }
