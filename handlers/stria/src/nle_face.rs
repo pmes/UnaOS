@@ -20124,17 +20124,17 @@ impl Face {
 // drag model's `DragKind::Source` (Insert, as the bin click's `insert`). The platform's implicit grab keeps the moves and
 // the release on the bin Surface: while that drag lives they are the existing `hover` / `release` in tracks pixels, so the
 // tracks paint the reel laid at the drop and the release is ONE `EditorState::drop_source` (one commit, one undo step);
-// released back over the bin, nothing is laid and the reel stays loaded. A thumb grab or a move inside the bin is as before.
+// released back over the bin, nothing is laid and the reel stays loaded; either way the monitor's marks return to the reel's kept marks after the release (SR10020). A thumb grab or a move inside the bin is as before.
 
 impl Face {
     /// A bin-Surface message for the carried drag (`Some(repaint)`): while a source drag lives, a move is its `hover` and
-    /// the release its `release` in tracks pixels; a move above the bin with a row armed begins the carry. `None` otherwise.
+    /// the release its `bin_carry_release` in tracks pixels; a move above the bin with a row armed begins the carry. `None` otherwise.
     fn bin_carry(&mut self, msg: &SMessage) -> Option<bool> {
         let th = self.canvas.1 as f64;
         let live = self.drag.is_some_and(|d| d.kind == DragKind::Source);
         match *msg {
             SMessage::BrowserMouseMove(x, y, _) if live => Some(self.hover(x, y + th)),
-            SMessage::BrowserButton { down: false, x, y, .. } if live => Some(self.release(x, y + th)),
+            SMessage::BrowserButton { down: false, x, y, .. } if live => Some(self.bin_carry_release(x, y + th)), // STRIABINDRAGRANGEMARKS (SR10020): then the monitor's marks back to the reel's kept marks (file tail)
             SMessage::BrowserMouseMove(x, y, _) if y < 0.0 => self.bin_carry_begin(x, y),
             _ => None,
         }
@@ -20271,7 +20271,7 @@ mod striabindrag_tests {
 // SR9981 owed NLE-BIN-DRAG-KEPT-MARKS. `Face::bin_carry_begin` (STRIABINDRAG tail) no longer overwrites the marks SR9045's
 // `bin_load` read (SR9180's kept marks, through `load_source_at`) when the carry is not ranged: the monitor keeps mirroring
 // the document and SR9081's `drop_source` lays `source_marked` (in or 0 .. out or duration). A ranged carry still sets the
-// monitor's marks to its range (monitor only: NLE-BIN-DRAG-RANGE-MARKS owed). The bin click is unchanged: it still lays the
+// monitor's marks to its range for the drag (monitor only; after the release they return to the kept marks: SR10020). The bin click is unchanged: it still lays the
 // whole reel, so on a reel with kept marks the click and the carry now differ (NLE-BIN-CLICK-KEPT-MARKS owed).
 
 #[cfg(test)]
@@ -20356,5 +20356,113 @@ mod striabindragkeptmarks_tests {
         assert!(f.on(&button(false, (x, yt - th))));
         assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
         assert_eq!(f.state.timeline.source(SourceId(1)).map(|s| s.marks), Some((Some(5), Some(20))));
+    }
+}
+
+// ---- STRIABINDRAGRANGEMARKS (LEDGER SR10020): after a bin carry's release the monitor shows the reel's kept marks again (named tail block) ----
+// SR10006 owed NLE-BIN-DRAG-RANGE-MARKS. A ranged carry sets the monitor's marks to its range for the drag (SR9081's
+// `drop_source` and `Drag::shown` read only the monitor), and the parent left them there after the release, so the monitor
+// stopped mirroring the reel's kept marks on the document. `Face::bin_carry_release` runs the existing `release`, then puts
+// the monitor's marks back to the reel's kept marks (its document `Source.marks`, read as `load_source_at` reads them),
+// laid or not. The seat's direction: a drag never overwrites marks the person kept, so the document's marks are written
+// only by the mark words and a ranged lay keeps no marks by design; the drop stays ONE commit (one undo step). Keeping the
+// carried range as the reel's marks is the other direction, Peter's to ask for. Escape mid-carry still leaves the range on
+// the monitor until the next load (NLE-BIN-DRAG-CANCEL-MARKS owed: the "cancel" line is shared).
+
+impl Face {
+    /// The carried drag's release at tracks point `(x, y)`: the existing `release`, then the loaded monitor's marks set to
+    /// its reel's kept marks (none kept: none). Writes nothing on the document.
+    fn bin_carry_release(&mut self, x: f64, y: f64) -> bool {
+        let r = self.release(x, y);
+        let src = self.state.source.as_ref().map(|m| m.src);
+        let kept = src.map(|s| self.state.timeline.source(s).map_or((None, None), |t| t.marks));
+        if let (Some(m), Some(k)) = (self.state.source.as_mut(), kept) {
+            m.marks = k;
+        }
+        r
+    }
+}
+
+#[cfg(test)]
+mod striabindragrangemarks_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    /// The split fixture (A, B on V1 / A1) with B keeping marks `m` on the document and the bin on Surface 2.
+    fn kept(m: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_source_marks(SourceId(1), m).unwrap();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
+    fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
+        let c = Clip::new(SourceId(1), a, z, at);
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+    }
+
+    /// Row B dragged along (SR9025's 0..25), then up onto the tracks: the monitor holds the range for the drag.
+    fn carry_ranged(f: &mut Face) {
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+    }
+
+    /// B keeps 5..20; a ranged carry lays B 0..25 at 10 in ONE undo step, B's document marks stay 5..20 and the monitor
+    /// shows them again after the release.
+    #[test]
+    fn striabindragrangemarks_laid_carry_returns_the_monitor_to_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        carry_ranged(&mut f);
+        assert_eq!(f.state.timeline, tl0, "the drag writes nothing on the document");
+        let (x, yt) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.timeline.source(SourceId(1)).map(|s| s.marks), Some((Some(5), Some(20))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(5), Some(20))));
+        assert_eq!(f.state.undo_depth(), 1);
+    }
+
+    /// B keeps 5..20; a ranged carry released back over the bin lays nothing, takes no undo step and leaves the monitor
+    /// on B's kept marks.
+    #[test]
+    fn striabindragrangemarks_unlaid_carry_returns_the_monitor_to_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let yb = view::bin_point(1).1;
+        carry_ranged(&mut f);
+        f.on(&mv((198.0, yb)));
+        f.on(&button(false, (198.0, yb)));
+        assert_eq!((&f.state.timeline, f.state.undo_depth(), f.dragging().is_none()), (&tl0, 0, true));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(5), Some(20)))));
+    }
+
+    /// B keeps no marks; a ranged carry laid at 10 lays B 0..25 and the monitor shows no marks after the release.
+    #[test]
+    fn striabindragrangemarks_no_kept_marks_clears_the_monitor() {
+        let mut f = kept((None, None));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        carry_ranged(&mut f);
+        let (x, yt) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
     }
 }
