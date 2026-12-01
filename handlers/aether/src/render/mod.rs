@@ -31,7 +31,7 @@ struct Inherited {
     /// vertical-align super/sub: paint-time baseline shift in px.
     shift_y: f32,
     /// list-style-type in effect (layout::PaintStyle::list_style codes).
-    list_style: u8,
+    list_style: u8, list_image: Option<NodeId>, // AETHERLISTSTYLECONTENTIMAGE (SR1258): the box whose `PaintStyle::list_image` is in effect
     family: u16, // fonts::family_list id
     /// The image-replacement idiom: this subtree's text is off-box, but
     /// its boxes and backgrounds still paint.
@@ -249,7 +249,7 @@ fn box_inputs(layout: &LayoutTree, id: NodeId) -> Option<String> {
         return None;
     }
     let p = layout.paint_map.get(&id);
-    if p.is_some_and(|p| p.has_bg_url() || p.mask_image.is_some()) {
+    if p.is_some_and(|p| p.has_bg_url() || p.mask_image.is_some() || p.list_image.is_some()) {
         return None;
     }
     let text = n.filter(|n| layout_core::DomNode::is_text(*n)).map(layout_core::DomNode::text);
@@ -494,7 +494,7 @@ fn root_inherited() -> Inherited {
         letter_spacing: 0.0, caret_color: None, accent_color: None,
         line_through: false, overline: false,
         shift_y: 0.0,
-        list_style: 1,
+        list_style: 1, list_image: None,
         family: crate::fonts::STANDARD, // the default standard font (Times New Roman)
         text_hidden: false,
         text_transform: 0,
@@ -1022,7 +1022,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         .unwrap_or_else(|| crate::layout::default_line_through(tag, false)) || inherited.line_through; inherited.overline = spec.overline.unwrap_or(false) || inherited.overline;
     // html.css list styles: ul disc (circle one level down,
     // square deeper), ol decimal; inherited into the items.
-    inherited.list_style = list_style_of(tag, inherited.list_style, spec, dom_node);
+    inherited.list_style = list_style_of(tag, inherited.list_style, spec, dom_node); if spec.list_image.is_some() { inherited.list_image = Some(node); } // AETHERLISTSTYLECONTENTIMAGE (SR1258)
     // Blink: super raises by parent-size/3 + 1, sub lowers by
     // parent-size/5 + 1.
     match layout_core::default_vertical_align(tag).map(|v| v.0) { // SR1207: the ONE UA vertical-align table
@@ -2650,15 +2650,15 @@ fn frame_walk(
                 // painting the raw box would show a solid blob where the
                 // page means an icon glyph.
                 let mask = spec.mask_image.as_ref().map(|url| {
-                    css_image(url).map(|img| {
+                    css_image_res(url).map(|(img, res)| {
                         let g = resolve_bg_geometry(
                             spec.mask_size.as_deref(),
                             spec.mask_position.as_deref(),
                             spec.mask_repeat,
                             bw,
                             bh,
-                            img.width() as f32,
-                            img.height() as f32,
+                            img.width() as f32 / res,
+                            img.height() as f32 / res,
                         );
                         (img, g)
                     })
@@ -2750,15 +2750,15 @@ fn frame_walk(
                     // honouring background-size / -position / -repeat (the
                     // sprite-sheet idiom is exactly a positioned no-repeat
                     // layer of an intrinsically-sized sheet).
-                    if let Some(img) = layer.url().and_then(css_image) {
+                    if let Some((img, res)) = layer.url().and_then(css_image_res) {
                         let g = resolve_bg_geometry(
                             layer.size,
                             layer.position,
                             layer.repeat,
                             bw,
                             bh,
-                            img.width() as f32,
-                            img.height() as f32,
+                            img.width() as f32 / res,
+                            img.height() as f32 / res,
                         );
                         for y in y_start..end_y {
                             for x in x_start..end_x {
@@ -3315,7 +3315,7 @@ fn frame_walk(
                     if let Some(f) = mk.family { sel.family = f; }
                     let fs = mk.size(inherited.font_size);
                     let color = mk.color.unwrap_or(inherited.color);
-                    let draw = !mk.none && (mk.text.is_some() || inherited.list_style != 0);
+                    let draw = !mk.none && (mk.text.is_some() || inherited.list_style != 0 || inherited.list_image.is_some());
                     if let (true, Some(item_face)) = (draw, crate::fonts::face(&inherited.sel())) {
                         let base = match layout.inline.get(&node_id).and_then(|l| l.first_baseline) {
                             Some(b) => content_y + b,
@@ -3327,13 +3327,13 @@ fn frame_walk(
                                 let w = adv.str(t);
                                 draw_shaped(t, &adv, content_x - w, base.round(), color, surface, width, height, damage_rects, clip);
                             }
-                            None => paint_marker(
+                            None => list_image_marker(layout, inherited.list_image,
                                 dom_node, inherited.list_style, content_x, base.round(), &adv,
                                 color, surface, width, height, damage_rects, clip,
                             ),
                         }
                     }
-                } else if is_item && inherited.list_style != 0 && !inherited.text_hidden {
+                } else if is_item && (inherited.list_style != 0 || inherited.list_image.is_some()) && !inherited.text_hidden {
                     if let Some(f) = crate::fonts::face(&inherited.sel()) {
                         let fs = inherited.font_size;
                         let base = match layout.inline.get(&node_id).and_then(|l| l.first_baseline) {
@@ -3342,7 +3342,7 @@ fn frame_walk(
                         };
                         // ::marker text is unaffected by the item's letter/word spacing
                         let adv = Advancer::new(inherited.sel(), fs, 0.0).with_dir(inherited.rtl);
-                        paint_marker(
+                        list_image_marker(layout, inherited.list_image,
                             dom_node, inherited.list_style, content_x, base.round(), &adv,
                             inherited.color, surface, width, height, damage_rects, clip,
                         );
@@ -5559,7 +5559,7 @@ thread_local! {
 /// AETHERCSSIMAGELATEFETCH (SR1257): the painter's lookup for a computed `background-image` layer or `mask-image`: the store
 /// (`images::get`), and on a miss the url is asked ONCE of the one lazy image road (`images::request_lazy`: CSP, the
 /// per-(thread, url) in-flight set, the off-thread fetch); its settle relayouts in tick and the next paint shows it.
-fn css_image(url: &str) -> Option<std::rc::Rc<image::RgbaImage>> {
+pub(crate) fn css_image(url: &str) -> Option<std::rc::Rc<image::RgbaImage>> {
     let img = crate::images::get(url);
     if img.is_none() && !CSS_IMAGE_ASK_OFF.with(|o| o.get()) {
         let abs = crate::images::resolve(&crate::images::page_base(), url);
@@ -5586,3 +5586,59 @@ pub(crate) fn css_image_ask_off<R>(f: impl FnOnce() -> R) -> R {
     CSS_IMAGE_ASK_OFF.with(|o| o.set(was));
     r
 }
+
+// ---- AETHERLISTSTYLECONTENTIMAGE (LEDGER SR1258): the marker paints its list-style-image in the marker slot (named tail block) ----
+
+/// AETHERLISTSTYLECONTENTIMAGE (SR1258): the gap between an outside image marker and the item's content (Blink's kCMarkerPaddingPx).
+const LIST_IMAGE_GAP: f32 = 7.0;
+
+/// AETHERLISTSTYLECONTENTIMAGE (SR1258): css-lists-3 §3.2: the outside marker of a list item whose `list-style-image` (on the
+/// box `from`, inherited as `Inherited::list_image`) is available paints that image at its intrinsic size in `paint_marker`'s
+/// slot (its right edge LIST_IMAGE_GAP before the content edge, its bottom on the first baseline). A missing one is asked once
+/// through SR1257's `css_image`; while it loads, after it failed, or under `none`, the `list-style-type` marker paints.
+#[allow(clippy::too_many_arguments)]
+fn list_image_marker(
+    layout: &LayoutTree, from: Option<NodeId>, li: &crate::dom::NodeRef, style: u8, content_x: f32, baseline: f32, adv: &Advancer,
+    color: (u8, u8, u8), surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    let url = from.and_then(|n| layout.paint_map.get(&n)).and_then(|p| p.list_image.clone()).flatten();
+    let Some(img) = url.as_deref().and_then(css_image) else {
+        if style != 0 {
+            paint_marker(li, style, content_x, baseline, adv, color, surface, width, height, damage_rects, clip);
+        }
+        return;
+    };
+    let x0 = (content_x - LIST_IMAGE_GAP - img.width() as f32).round();
+    let y0 = (baseline - img.height() as f32).round();
+    for (u, v, px) in img.enumerate_pixels() {
+        let (x, y) = (x0 + u as f32, y0 + v as f32);
+        if x < 0.0 || y < 0.0 || x >= width as f32 || y >= height as f32 {
+            continue;
+        }
+        let (x, y, [r, g, b, a]) = (x as u32, y as u32, px.0);
+        if a > 0 && in_damage(x, y, damage_rects) && in_clip(x, y, clip) {
+            blend_px(surface, width, x, y, (r, g, b), a);
+        }
+    }
+}
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): an image-set layer picks one option for the engine's device pixel ratio (named tail block) ----
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): `css_image` with its resolution: a plain url is (its image, 1); a canonical image-set
+/// string (layout_core `paint::image_set_options`) picks ONE option by srcset's rule (`images::select_candidate_density`, the
+/// engine's `device_pixel_ratio`) among those whose `type()` is absent or decodable (`images::can_decode_type`), and only
+/// that url goes to `css_image` (store, then the one lazy ask). The painter divides the natural size by the resolution
+/// (css-images-4 §2.4: a 200px `2x` tile is 100 CSS px).
+pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<image::RgbaImage>, f32)> {
+    let Some(opts) = layout_core::paint::image_set_options(url) else {
+        return css_image(url).map(|i| (i, 1.0));
+    };
+    let set: Vec<crate::images::Candidate> = opts
+        .into_iter()
+        .filter(|o| o.1.is_none_or(crate::images::can_decode_type))
+        .map(|(d, _, u)| crate::images::Candidate { url: u.to_string(), width: None, density: Some(d) })
+        .collect();
+    let (u, d) = crate::images::select_candidate_density(&set, 1.0, crate::js::window::device_pixel_ratio() as f32)?;
+    css_image(&u).map(|i| (i, d))
+}
+
