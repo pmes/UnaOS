@@ -390,6 +390,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone"), // STRIALINKSELECTKEY (SR9372): GTK's Ctrl+Alt chords fire the link chain's selection words through the VERBS road (no Meta twin: owed NLE-SELECT-LINKED-KEY-MAC)
     ("Alt+n", "selection-reels"), // STRIASELECTIONREELSKEYS (SR9725): GTK's Alt chords fire the selection-reels note (the bare word and its by-count form) through Face::verb; a GTK menu mnemonic on n would claim Alt+n first (quartzite's window has none, read from code, not run); no Meta twin: owed NLE-SELECTION-REELS-KEY-MAC
     ("Alt+Shift+N", "selection-reels by-count"),
+    ("Alt+z", "selection-reels by-time"), // STRIASELECTIONREELSMOREKEYS (SR9738): GTK's Alt+z / Alt+Shift+Z fire the by-time and tracks forms through the parent's term on Face::key (delivery read from code, not run); no Meta twin: owed NLE-SELECTION-REELS-KEY-MAC
+    ("Alt+Shift+Z", "selection-reels tracks"),
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2609,6 +2611,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("select-linked", "add the selection's linked clips"), ("alone", "select the clip alone, not its group"), // STRIALINKSELECTKEY (SR9372)
     ("selection-reels", "note the reels the selection plays"), // STRIASELECTIONREELSKEYS (SR9725)
     ("selection-reels by-count", "note the selection's reels, most clips first"),
+    ("selection-reels by-time", "note the selection's reels, longest first"), // STRIASELECTIONREELSMOREKEYS (SR9738)
+    ("selection-reels tracks", "note the selection's clips by track"),
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).

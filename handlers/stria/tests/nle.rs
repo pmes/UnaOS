@@ -4160,3 +4160,39 @@ fn striaselectionreelskeys_chords_drive_the_reels_words() {
     assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "view keys: no edit, no undo step");
     println!("striaselectionreelskeys: Alt+n selection-reels, Alt+Shift+N selection-reels by-count; {:?}", face.note);
 }
+
+// ---- STRIASELECTIONREELSMOREKEYS (LEDGER SR9738): GTK's Alt+z / Alt+Shift+Z for `selection-reels by-time` / `selection-reels tracks` (named tail block) ----
+#[test]
+fn striaselectionreelsmorekeys_chords_drive_by_time_and_tracks() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    let mut phrases: Vec<&str> = vec![help_phrase("selection-reels"), help_phrase("selection-reels by-count")];
+    for (chord, word) in [("Alt+z", "selection-reels by-time"), ("Alt+Shift+Z", "selection-reels tracks")] {
+        let at = KEYS.iter().position(|r| *r == (chord, word)).expect(chord);
+        assert!(at < help_at, "{chord} before ?");
+        assert!(!VERBS.contains(&word), "{word}: no new VERBS word");
+        let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase(word)).expect(word);
+        assert!(row.0.split(" / ").any(|k| k == chord), "{chord} not in {:?}", row.0);
+        assert_ne!(help_phrase(word), word, "{word} has its own phrase");
+        assert!(!phrases.contains(&help_phrase(word)), "{word}: a phrase of its own");
+        phrases.push(help_phrase(word));
+    }
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+z".into())), "the by-time chord is taken");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels by-time: nothing selected"), None), "nothing selected refuses, the word's own text");
+    let c = face.state.timeline.add_source("C", 50);
+    face.state.timeline.tracks[0].clips.push(Clip::new(c, 0, 3, 40));
+    face.state.timeline.tracks[0].clips.push(Clip::new(c, 3, 6, 45));
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(0, 3).unwrap();
+    face.state.select_add(0, 4).unwrap();
+    face.on(&bandy::SMessage::BrowserText("z".into()));
+    assert_eq!(face.note, None, "a bare z is no chord");
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+z".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels by-time: B 1 clip 00:00:00:10, C 2 clips 00:00:00:06")), "Alt+z: longest first");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+Z".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels tracks: V1 3 clips 00:00:00:16")), "Alt+Shift+Z: by track, all three on V1");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "view keys: no edit, no undo step");
+    println!("striaselectionreelsmorekeys: Alt+z selection-reels by-time, Alt+Shift+Z selection-reels tracks; {:?}", face.note);
+}
