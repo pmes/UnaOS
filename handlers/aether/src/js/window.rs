@@ -1610,6 +1610,7 @@ pub fn install(vm: &mut Vm) {
     attr_with(vm, dp, "domain", doc_str, Some(doc_domain_set), s("domain"));
     attr(vm, dp, "hidden", doc_hidden, None);
     op(vm, dp, "hasFocus", 0, doc_has_focus);
+    op(vm, dp, "execCommand", 1, exec_command); op(vm, dp, "queryCommandSupported", 1, query_command_supported); op(vm, dp, "queryCommandEnabled", 1, query_command_enabled); // AETHERCONTENTEDITABLEBLOB (SR1271)
     attr(vm, dp, "activeElement", active_element, None);
     attr(vm, dp, "location", doc_location, Some(doc_location_put));
     attr(vm, dp, "dir", doc_dir_get, Some(doc_dir_set));
@@ -2049,6 +2050,210 @@ const FONT_FACE_NET: &str = r#"
 /// non-script reader (`images::selection_environment`); the same cell, no second store.
 pub fn device_pixel_ratio() -> f64 {
     DPR.with(|d| d.get())
+}
+
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): the editing host's edits at the document caret (beforeinput, the DOM change, input) and document.execCommand (named tail block) ----
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): one edit of an editing host's content at the caret (typed text, Backspace, Delete, Enter
+/// and the execCommand editing commands all run [`host_edit`]).
+#[derive(Clone, Copy)]
+pub(crate) enum HostEdit<'a> {
+    Text(&'a str),
+    Backward,
+    Forward,
+    LineBreak,
+}
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): a planned DOM change: splice a Text node (node, offset, removed, inserted), a new Text node
+/// in (parent, before), a `<br>` in (parent, before) after an optional split of (Text, offset), or a removed node.
+enum CePlan {
+    Splice(usize, u32, u32, String),
+    NewText(usize, Option<usize>, String),
+    Br(usize, Option<usize>, Option<(usize, u32)>),
+    Remove(usize),
+}
+
+fn ce_text(n: usize) -> Option<String> {
+    (dom::kind(n) == dom::NK::Text).then(|| with_doc(|d| dom::char_data(d, n)))
+}
+
+fn ce_u16(s: &str) -> u32 {
+    s.encode_utf16().count() as u32
+}
+
+fn ce_sib(n: usize, next: bool) -> Option<usize> {
+    with_doc(|d| (if next { d.next_sibling(html_core::NodeId(n)) } else { d.prev_sibling(html_core::NodeId(n)) }).map(|x| x.0))
+}
+
+fn ce_index(n: usize) -> u32 {
+    dom::parent_of(n).map_or(0, |p| dom::children_of(p).iter().position(|&c| c == n).unwrap_or(0) as u32)
+}
+
+fn ce_host_of(n: usize) -> Option<(usize, bool)> {
+    crate::dom::a11y::focus::editing_host_of(&dom::node_ref(n)).map(|(h, p)| (h.id().0, p))
+}
+
+/// The UTF-16 offset of the grapheme boundary (UAX #29, font_core) before (`back`) or after `off` in `s`; None at the edge.
+fn ce_grapheme(s: &str, off: u32, back: bool) -> Option<u32> {
+    let b = font_core::grapheme::clusters(s).into_iter().map(|(a, _)| ce_u16(&s[..a])).chain(std::iter::once(ce_u16(s)));
+    if back { b.filter(|&x| x < off).last() } else { b.into_iter().find(|&x| x > off) }
+}
+
+/// One grapheme off the near end of the neighbour `k` (a Text node), or `k` itself when it is a `<br>`.
+fn ce_delete_in(k: Option<usize>, back: bool) -> Option<CePlan> {
+    let k = k?;
+    if let Some(t) = ce_text(k) {
+        let len = ce_u16(&t);
+        let g = ce_grapheme(&t, if back { len } else { 0 }, back)?;
+        return Some(if back { CePlan::Splice(k, g, len - g, String::new()) } else { CePlan::Splice(k, 0, g, String::new()) });
+    }
+    with_doc(|d| d.element(html_core::NodeId(k)).is_some_and(|e| e.is_html("br"))).then_some(CePlan::Remove(k))
+}
+
+/// The plan of `edit` at `host`'s caret: the selection's focus when it is in `host`'s editable content (a non-collapsed selection
+/// collapses to it), else the end of `host`. An element point uses its adjacent Text child. None: nothing to do.
+fn ce_plan(host: usize, plain: bool, edit: HostEdit<'_>) -> Option<CePlan> {
+    let (n, off) = match crate::selection::get().map(|s| s.focus) {
+        Some(p) if ce_host_of(p.node).is_some_and(|(h, _)| h == host) => (p.node, p.offset),
+        _ => (host, dom::children_of(host).len() as u32),
+    };
+    let (ep, ei) = if ce_text(n).is_some() { (dom::parent_of(n)?, ce_index(n) as usize) } else { (n, off as usize) };
+    let kids = dom::children_of(ep);
+    let ei = ei.min(kids.len());
+    let tpos = if ce_text(n).is_some() { Some((n, off)) } else {
+        ei.checked_sub(1).and_then(|k| kids.get(k).copied()).and_then(|k| ce_text(k).map(|t| (k, ce_u16(&t)))).or_else(|| kids.get(ei).copied().filter(|&k| ce_text(k).is_some()).map(|k| (k, 0)))
+    };
+    let tlen = tpos.map_or(0, |(t, _)| ce_u16(&ce_text(t).unwrap_or_default()));
+    let edit = match edit { HostEdit::LineBreak if plain => HostEdit::Text("\n"), e => e };
+    match (edit, tpos) {
+        (HostEdit::Text(s), _) if s.replace('\r', "").is_empty() => None,
+        (HostEdit::Text(s), Some((t, o))) => Some(CePlan::Splice(t, o, 0, s.replace('\r', ""))),
+        (HostEdit::Text(s), None) => Some(CePlan::NewText(ep, kids.get(ei).copied(), s.replace('\r', ""))),
+        (HostEdit::LineBreak, Some((t, 0))) => Some(CePlan::Br(dom::parent_of(t)?, Some(t), None)),
+        (HostEdit::LineBreak, Some((t, o))) if o >= tlen => Some(CePlan::Br(dom::parent_of(t)?, ce_sib(t, true), None)),
+        (HostEdit::LineBreak, Some((t, o))) => Some(CePlan::Br(dom::parent_of(t)?, None, Some((t, o)))),
+        (HostEdit::LineBreak, None) => Some(CePlan::Br(ep, kids.get(ei).copied(), None)),
+        (HostEdit::Backward, Some((t, o))) if o > 0 => ce_grapheme(&ce_text(t)?, o, true).map(|g| CePlan::Splice(t, g, o - g, String::new())),
+        (HostEdit::Backward, Some((t, _))) => ce_delete_in(ce_sib(t, false), true),
+        (HostEdit::Backward, None) => ce_delete_in(ei.checked_sub(1).and_then(|k| kids.get(k).copied()), true),
+        (HostEdit::Forward, Some((t, o))) if o < tlen => ce_grapheme(&ce_text(t)?, o, false).map(|g| CePlan::Splice(t, o, g - o, String::new())),
+        (HostEdit::Forward, Some((t, _))) => ce_delete_in(ce_sib(t, true), false),
+        (HostEdit::Forward, None) => ce_delete_in(kids.get(ei).copied(), false),
+    }
+}
+
+/// Runs `plan` through the DOM's own mutators (MutationObserver records, live ranges, restyle); answers the caret after it.
+fn ce_apply(vm: &mut Vm, plan: CePlan) -> (usize, u32) {
+    match plan {
+        CePlan::Splice(t, off, del, ins) => {
+            let _ = dom::replace_data(vm, t, off, del, &ins);
+            (t, off + ce_u16(&ins))
+        }
+        CePlan::NewText(p, before, s) => {
+            let t = dom::create_text(dom::node_document(p), s.clone());
+            dom::insert(vm, t, p, before);
+            (t, ce_u16(&s))
+        }
+        CePlan::Br(p, mut before, split) => {
+            if let Some((t, off)) = split {
+                let u: Vec<u16> = ce_text(t).unwrap_or_default().encode_utf16().collect();
+                let tail = String::from_utf16_lossy(u.get(off as usize..).unwrap_or(&[]));
+                let _ = dom::replace_data(vm, t, off, u32::MAX, "");
+                let nt = dom::create_text(dom::node_document(p), tail);
+                dom::insert(vm, nt, p, ce_sib(t, true));
+                before = Some(nt);
+            }
+            let br = dom::create_element(dom::node_document(p), html_core::Namespace::Html, "br");
+            dom::insert(vm, br, p, before);
+            (p, ce_index(br) + 1)
+        }
+        CePlan::Remove(k) => {
+            let (p, i) = (dom::parent_of(k).unwrap_or(k), ce_index(k));
+            dom::remove(vm, k);
+            (p, i)
+        }
+    }
+}
+
+/// A trusted InputEvent (`beforeinput` cancelable, `input` not; both bubble) at `host`; false when a listener canceled it.
+fn ce_input_event(vm: &mut Vm, host: usize, ty: &str, input_type: &str, data: Option<&str>) -> bool {
+    let init = vm.new_plain_object();
+    let ri = root(vm, Value::Object(init));
+    let _ = vm.create_data_property(init, PropertyKey::from_str("inputType"), s(input_type));
+    let _ = vm.create_data_property(init, PropertyKey::from_str("data"), data.map_or(Value::Null, s));
+    let e = super::events::new_event(vm, "InputEvent", ty, true, ty == "beforeinput", Some(init));
+    let r = root(vm, Value::Object(e));
+    let (ok, _) = super::events::dispatch(vm, e, TargetKey::Node(host));
+    unroot(vm, r);
+    unroot(vm, ri);
+    ok
+}
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): `edit` at editing host `host`'s caret (Input Events: a `user` edit fires `beforeinput`, whose
+/// cancel blocks it; execCommand fires none, as browsers), the DOM change, the collapsed caret after it, then `input` with its
+/// `inputType` and `data`. False when there was nothing to do (no events).
+pub(crate) fn host_edit(vm: &mut Vm, host: usize, plain: bool, edit: HostEdit<'_>, user: bool) -> bool {
+    if ce_plan(host, plain, edit).is_none() {
+        return false;
+    }
+    let (it, data) = match edit {
+        HostEdit::Text(t) => ("insertText", Some(t)),
+        HostEdit::LineBreak => ("insertLineBreak", None),
+        HostEdit::Backward => ("deleteContentBackward", None),
+        HostEdit::Forward => ("deleteContentForward", None),
+    };
+    if user && !ce_input_event(vm, host, "beforeinput", it, data) {
+        return true;
+    }
+    let Some(plan) = ce_plan(host, plain, edit) else { return true }; // a beforeinput listener may have moved the caret or the text
+    let (node, offset) = ce_apply(vm, plan);
+    crate::selection::set(Some(crate::selection::Selection::collapsed(crate::selection::Point { node, offset })));
+    ce_input_event(vm, host, "input", it, data);
+    true
+}
+
+/// The commands [`exec_command`] performs (lowercase).
+const CE_COMMANDS: [&str; 6] = ["inserttext", "delete", "forwarddelete", "insertlinebreak", "insertparagraph", "selectall"];
+
+fn ce_focused_host() -> Option<(usize, bool)> {
+    page(|p| p.focused).and_then(ce_host_of)
+}
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): `document.execCommand(command, showUI, value)` on the focused editing host through the keys'
+/// [`host_edit`]: insertText, delete, forwardDelete, insertLineBreak, insertParagraph (performed as the line break; its new block
+/// is owed) and selectAll (the host's, else the body's, contents). Any other command answers false and is ledgered.
+fn exec_command(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let name = string(vm, &arg(vm, ctx, 0))?;
+    let cmd = name.to_ascii_lowercase();
+    let value = match arg(vm, ctx, 2) { Value::Undefined => String::new(), v => string(vm, &v)? };
+    let host = ce_focused_host();
+    let edit = match cmd.as_str() {
+        "inserttext" => HostEdit::Text(&value),
+        "delete" => HostEdit::Backward,
+        "forwarddelete" => HostEdit::Forward,
+        "insertlinebreak" | "insertparagraph" => HostEdit::LineBreak,
+        "selectall" => {
+            let Some(r) = host.map(|h| h.0).or_else(|| dom::body_of(dom::main_doc())) else { return Ok(Value::Bool(false)) };
+            let end = crate::selection::Point { node: r, offset: dom::children_of(r).len() as u32 };
+            crate::selection::set(Some(crate::selection::Selection { anchor: crate::selection::Point { node: r, offset: 0 }, focus: end }));
+            return Ok(Value::Bool(true));
+        }
+        _ => {
+            crate::ledger::record_dom(&format!("execCommand:{name}"));
+            return Ok(Value::Bool(false));
+        }
+    };
+    Ok(Value::Bool(host.is_some_and(|(h, plain)| host_edit(vm, h, plain, edit, false))))
+}
+
+fn query_command_supported(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let cmd = string(vm, &arg(vm, ctx, 0))?.to_ascii_lowercase();
+    Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str())))
+}
+
+fn query_command_enabled(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let cmd = string(vm, &arg(vm, ctx, 0))?.to_ascii_lowercase();
+    Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str()) && (cmd == "selectall" || ce_focused_host().is_some())))
 }
 
 // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): MediaQueryList is a platform EventTarget whose `change` fires on a flip (named tail block) ----

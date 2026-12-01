@@ -3630,7 +3630,7 @@ fn frame_walk(
             let vinit = vbuf.clone();
             // AETHERRENDER3 (SR126): a collapsed selection in an editing host of this vertical IFC — the text box
             // holding it (fragment, byte) and, once that box is drawn, its physical caret rect and colour.
-            let vcaret_at = if vmode != 0 { editable_caret(layout, ifc) } else { None };
+            let vcaret_at = editable_caret(layout, ifc); // AETHERCONTENTEDITABLEBLOB (SR1271): a horizontal editing host's caret too (was vertical only)
             let mut vcaret: Option<((f32, f32, f32, f32), (u8, u8, u8))> = None;
             {
             let vdamage = [(0u32, 0u32, vbw, vbh)];
@@ -3866,7 +3866,7 @@ fn frame_walk(
                 }
             }
             }
-            if vmode != 0 {
+            if vmode == 0 { if let Some(((cx, cy, cw, ch), color)) = vcaret { let (x0, y0) = (cx.floor(), cy.floor()); fill_rect(x0, y0, x0 + cw.round().max(1.0), y0 + ch.round().max(1.0), color, 255, surface, width, height, damage_rects, child_clip); } } if vmode != 0 { // AETHERCONTENTEDITABLEBLOB (SR1271): a horizontal caret paints on the page over its glyphs (a vertical one after the staging composite below)
                 for y in 0..vbh as i32 {
                     for x in 0..vbw as i32 {
                         let di = ((y as u32 * vbw + x as u32) * 4) as usize;

@@ -962,7 +962,7 @@ impl AetherEngine {
                 // The hit is the DEEPEST box — usually the text run
                 // inside the link or the button — so walk ancestors for
                 // the element whose default action the click runs.
-                let mut cur = Some(def);
+                if self.editable_click(&def) { return; } let mut cur = Some(def); // AETHERCONTENTEDITABLEBLOB (SR1271): a click in an editing host focuses the host (the press placed the caret)
                 while let Some(n) = cur {
                     if let Some(el) = n.as_element() {
                         match el.name.local.as_ref() {
@@ -1077,7 +1077,7 @@ impl AetherEngine {
         }
         // A focused text control takes its editing keys first (forms::edit); the page only
         // scrolls by keyboard when no field holds the keys.
-        if let Some(node) = self.editing_node() {
+        if self.editable_key(&key) { return; } if let Some(node) = self.editing_node() { // AETHERCONTENTEDITABLEBLOB (SR1271): a focused editing host takes its editing keys (after the uncanceled keydown and Tab)
             let multiline = Self::is_textarea(&node);
             let mut value = forms::control_value(&node);
             let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down | forms::edit::Key::Home | forms::edit::Key::End)))) = (multiline, forms::edit::parse_key(&key)) { if let Some((to, up, goal)) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).filter(|_| !m.ctrl || matches!(k, forms::edit::Key::Up | forms::edit::Key::Down)).and_then(|(l, adv)| render::textarea_caret_key(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), self.edit.upstream, self.edit.goal_x.map(f32::from_bits), k)) { self.edit.caret = to; self.edit.upstream = up; self.edit.goal_x = goal.map(f32::to_bits); if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends; AETHERTEXTAREAWRAPAFFINITY (SR1213): Home / End by visual row too (Ctrl+Home / End stay the value's), with the caret's affinity and goal x
@@ -1217,7 +1217,7 @@ impl AetherEngine {
     /// Inserts `text` at the focused text control's caret (replacing its selection): line breaks are
     /// stripped in a single-line field and normalized to LF in a textarea; `maxlength` is honored.
     fn insert_text(&mut self, text: &str) {
-        if self.pdf.is_some() { return self.pdf_insert(text); } let Some(node) = self.editing_node() else { return };
+        if self.pdf.is_some() { return self.pdf_insert(text); } if self.editable_insert(text) { return; } let Some(node) = self.editing_node() else { return }; // AETHERCONTENTEDITABLEBLOB (SR1271): typed text into a focused editing host at the document caret
         let multiline = Self::is_textarea(&node);
         let mut ins = forms::edit::sanitize_insert(text, multiline);
         let mut value = forms::control_value(&node);
@@ -3038,3 +3038,86 @@ impl AetherEngine {
     }
 }
 
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): an editing host is a text-entry target — click focus, typed text and the editing keys at the document caret (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): the editing host the engine's focus is in, and its plaintext-only state.
+    fn editable_host(&self) -> Option<(crate::dom::NodeRef, bool)> {
+        self.focused_node.as_ref().and_then(|n| crate::dom::a11y::focus::editing_host_of(n))
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a click whose target is in an editing host focuses the host through the ONE focus road
+    /// (`set_focus`); the press already placed the caret (`press_at`'s collapsed selection) when it hit the host's text, else the
+    /// caret goes to the end of the host (its last Text node's end, where the painter draws it). False: not editable content.
+    fn editable_click(&mut self, n: &crate::dom::NodeRef) -> bool {
+        let Some((host, _)) = crate::dom::a11y::focus::editing_host_of(n) else { return false };
+        self.set_focus(Some(host.clone()));
+        let inside = selection::get().is_some_and(|s| crate::dom::a11y::focus::editing_host_of(&js::dom::node_ref(s.focus.node)).is_some_and(|(h, _)| h == host));
+        if !inside {
+            let (id, kids) = (host.id().0, js::dom::children_of(host.id().0));
+            let end = match kids.last().copied().filter(|&k| js::dom::kind(k) == js::dom::NK::Text) {
+                Some(k) => selection::Point { node: k, offset: js::dom::with_doc(|d| js::dom::char_data(d, k)).encode_utf16().count() as u32 },
+                None => selection::Point { node: id, offset: kids.len() as u32 },
+            };
+            selection::set(Some(selection::Selection::collapsed(end)));
+        }
+        self.editable_done(&host);
+        true
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): typed (or IME-committed) text into the focused editing host. False: no host has focus.
+    fn editable_insert(&mut self, text: &str) -> bool {
+        let Some((host, plain)) = self.editable_host() else { return false };
+        self.editable_run(&host, plain, js::window::HostEdit::Text(text));
+        true
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): the editing keys of a focused host (reached only after an uncanceled `keydown`): Backspace /
+    /// Delete remove a grapheme, Enter breaks the line, Left / Right / Home / End move the caret inside the host; an unmodified
+    /// printable or Space keydown is the host's (its Text event types; the page does not scroll). Ctrl / Alt / Meta pass through.
+    fn editable_key(&mut self, key: &str) -> bool {
+        use forms::edit::Key as K;
+        let Some((host, plain)) = self.editable_host() else { return false };
+        let (m, Some(k)) = forms::edit::parse_key(key) else { return false };
+        if m.ctrl || m.alt || m.meta {
+            return false;
+        }
+        let edit = match k {
+            K::Backspace => js::window::HostEdit::Backward,
+            K::Delete => js::window::HostEdit::Forward,
+            K::Return => js::window::HostEdit::LineBreak,
+            K::Left | K::Right | K::Home | K::End => {
+                let (dir, gran) = match k { K::Left => ("left", "character"), K::Right => ("right", "character"), K::Home => ("backward", "lineboundary"), _ => ("forward", "lineboundary") };
+                let to = selection::get().and_then(|s| js::caret::modify(selection::Selection::collapsed(s.focus), "move", dir, gran));
+                if let Some(to) = to.filter(|t| crate::dom::a11y::focus::editing_host_of(&js::dom::node_ref(t.focus.node)).is_some_and(|(h, _)| h == host)) {
+                    selection::set(Some(to));
+                }
+                self.editable_done(&host);
+                return true;
+            }
+            K::Char(_) | K::Space => return true,
+            _ => return false,
+        };
+        self.editable_run(&host, plain, edit);
+        true
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): one host edit through the page realm (`js::window::host_edit`: beforeinput, the DOM change
+    /// with its mutation records, the caret, input), then the relayout and the caret's repaint.
+    fn editable_run(&mut self, host: &crate::dom::NodeRef, plain: bool, edit: js::window::HostEdit<'_>) {
+        let (w, h, scroll) = (self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        if let Some(js_engine) = self.js_engine.as_mut() {
+            js_engine.set_viewport(w, h, scroll);
+            js::window::host_edit(&mut js_engine.vm, host.id().0, plain, edit, true);
+        }
+        self.editable_done(host);
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a host edit or caret move done: relayout what changed, restart the caret blink, repaint.
+    fn editable_done(&mut self, host: &crate::dom::NodeRef) {
+        if js::take_mutated() {
+            self.relayout();
+        }
+        self.after_edit(host, false);
+    }
+}

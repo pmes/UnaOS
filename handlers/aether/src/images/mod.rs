@@ -447,12 +447,12 @@ pub fn request_lazy(abs: &str) {
             return;
         }
     }
-    let key = abs.to_string(); let me = std::thread::current().id();
+    let key = abs.to_string(); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
     std::thread::Builder::new()
         .name("aether-lazy-img".into())
         .spawn(move || {
             use std::io::Read;
-            let fetched = (|| -> Result<Vec<u8>, String> {
+            let fetched = if let Some(b) = blob { b } else { (|| -> Result<Vec<u8>, String> {
                 let client = crate::net::blocking_client_builder().build().map_err(|e| e.to_string())?;
                 let mut resp = client.get(&url).send().map_err(|e| e.to_string())?;
                 let status = resp.status().as_u16();
@@ -462,7 +462,7 @@ pub fn request_lazy(abs: &str) {
                 let mut body = Vec::new();
                 resp.read_to_end(&mut body).map_err(|e| e.to_string())?;
                 Ok(body)
-            })();
+            })() };
             match fetched {
                 Ok(bytes) => match decode_raster(&bytes).or_else(|| decode_svg(&bytes)) {
                     Some(img) => LAZY_DONE.lock().unwrap().push((me, key, Some(img))),
@@ -882,4 +882,13 @@ fn svg_fontdb() -> (std::sync::Arc<resvg::usvg::fontdb::Database>, String) {
 #[cfg(feature = "svg")]
 pub fn svg_tree(markup: &str) -> Option<resvg::usvg::Tree> {
     resvg::usvg::Tree::from_data(markup.as_bytes(), &svg_options(markup.as_bytes())).ok()
+}
+
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): a blob: image src resolves through the blob URL store, never the network (named tail block) ----
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): File API §8.3.4 "resolve a blob URL" for an image request, partitioned by this page's
+/// origin (`api::blobstore`, the store fetch and script loading resolve through): the Blob's bytes for [`request_lazy`]'s
+/// thread to decode as it decodes network bytes (sniffed), or the error a revoked / unknown url settles with.
+fn blob_bytes(url: &str) -> Result<Vec<u8>, String> {
+    crate::api::blobstore::resolve(url, Some(&crate::js::net::page_origin())).map(|e| e.bytes.to_vec()).ok_or_else(|| "revoked or unknown blob URL".to_string())
 }
