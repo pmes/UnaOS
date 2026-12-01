@@ -29305,3 +29305,39 @@ fn striaexportpresetuser_unknown_names_every_row() {
     assert!(face.verb(&format!("export {} --preset", nlefaceexport_dir("user-none").display())));
     assert_eq!(face.last_error.take().as_deref().map(|l| l.contains("--preset needs one of web|archive|proxy|tiny|lossless")), Some(true));
 }
+
+// ---- STRIAEXPORTQUEUEREORDER (LEDGER SR9922): the waiting entries in order (named tail block) ----
+
+/// `Face::export_queue_entries` names every waiting entry front first, past export-list's cap of three: after `export-up 5`
+/// the fifth entry reads fourth (export-list shows only the first three); a read, no undo step, no dirty document; a
+/// marker entry queued by `export markers` reads its real name (`M 2`, not the safe `M_2`).
+#[test]
+fn striaexportqueuereorder_entries_front_first_with_marker_names() {
+    let a = nlefaceexport_dir("reorder-a");
+    let dirs: Vec<std::path::PathBuf> = ["b", "c", "d", "e", "f"].iter().map(|s| nlefaceexport_dir(&format!("reorder-{s}"))).collect();
+    let mut face = striaexportqueue_paused(&a);
+    assert!(face.export_queue_entries().is_empty(), "a running job alone: nothing waits");
+    for x in &dirs {
+        assert!(face.verb(&format!("export {} png", x.display())));
+    }
+    let names: Vec<String> = dirs.iter().map(|d| striaexportrangeband_name(d)).collect();
+    let want = |order: [usize; 5]| order.iter().map(|&i| (names[i].clone(), "png".to_string())).collect::<Vec<_>>();
+    assert_eq!(face.export_queue_entries(), want([0, 1, 2, 3, 4]));
+    let (depth, tl, dirty) = (face.state.undo_depth(), face.state.timeline.clone(), face.dirty());
+    assert!(face.verb("export-up 5"));
+    assert_eq!(face.export_queue_entries(), want([0, 1, 2, 4, 3]), "the fifth entry is fourth");
+    assert!(face.last_error.take().is_some_and(|l| l.ends_with(", +2 more")), "export-list stops at three");
+    assert_eq!((face.state.undo_depth(), &face.state.timeline, face.dirty()), (depth, &tl, dirty), "no undo step, not dirty");
+    assert!(face.verb("export-clear"));
+    assert!(face.export_queue_entries().is_empty());
+    assert!(face.cancel_export() && face.wait_export());
+    let _ = std::fs::remove_dir_all(&a);
+    let dir = striaexportrange_dir("reorder-names");
+    let mut f = striaexportrange_face("M 2");
+    assert!(f.verb(&format!("export markers {} png", dir.display())));
+    assert_eq!(f.export_queue_entries(), vec![("M 2".to_string(), "png".to_string())], "the marker's real name");
+    assert!(f.verb("export-clear"));
+    assert!(f.cancel_export() && f.wait_export());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportqueuereorder: five entries front first, the fifth moved fourth; M 2 by its real name");
+}
