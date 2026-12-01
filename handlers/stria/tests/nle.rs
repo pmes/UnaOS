@@ -13936,8 +13936,8 @@ fn striagainenvelope_face_words() {
 // ---- STRIATRANSITIONKERNEL (LEDGER SR9057): a released transition edge drag names its new length (named tail block) ----
 
 /// The right edge zone of the 4-tick dissolve on V1's cut at 10 (the widget x 80..112, y 108..118 at zoom 8): +24 px
-/// released commits dur 7 and the message row names it; the next press drops the note; a press-release that did not move
-/// sets none.
+/// released commits dur 7 and the message row names the edge, its move and the new length (SR10228's one drag wording);
+/// the next press drops the note; a press-release that did not move sets none.
 #[test]
 fn striatransitionkernel_edge_drag_note() {
     use bandy::SMessage;
@@ -13950,7 +13950,7 @@ fn striatransitionkernel_edge_drag_note() {
     assert!(face.on(&btn(false, 134.0, 113.0)));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 7);
-    assert_eq!(face.message_text().as_deref(), Some("transition: 00:00:00:07 (7 ticks)"));
+    assert_eq!(face.message_text().as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07")); // SR10228: was the typed word's `transition: 00:00:00:07 (7 ticks)`
     face.on(&btn(true, 110.0, 113.0));
     assert_eq!(face.note, None, "the next press drops the note");
     face.on(&btn(false, 110.0, 113.0));
@@ -18107,9 +18107,10 @@ fn striapankeynote_face_pan_key_words_leave_the_note() {
 }
 // ---- STRIAKDRAGNOTES (LEDGER SR9170): a finished trim drag says what it did on the face's message row (named tail block) ----
 
-/// M3: B[0,10)@10 on V1 selected, its out handle dragged back: the release commits once and the face note is timeline_core's
-/// `Drag::finish_note` read before the commit (`trim-out: 20 -> <landing>`, the drag's own delta); `message_text` reads it,
-/// an error still wins over it, and the next taken input clears it.
+/// M3: B[0,10)@10 on V1 selected, its out handle dragged back: the release commits once and the face note is the one drag
+/// wording (SR10228, STRIADRAGNOTE's `drag_note_text`): `trim: B out by -00:00:00:02, duration 00:00:00:08`, the clip, the
+/// edge, the drag's own signed delta and the length it lands; `message_text` reads it, an error still wins over it, and the
+/// next taken input clears it. timeline_core's `Drag::finish_note` (`trim-out: 20 -> 18`) stays the kernel Player's serial line.
 #[test]
 fn striakdragnotes_face_trim_note() {
     use bandy::SMessage;
@@ -18121,8 +18122,8 @@ fn striakdragnotes_face_trim_note() {
     face.on(&SMessage::BrowserMouseMove(142.0, 100.0, 0));
     let d = *face.dragging().expect("the out handle drag");
     assert_eq!(d.kind, DragKind::TrimOut);
-    let want = d.finish_note(&face.state, &timeline_core::view::note_ticks).expect("a moved trim says its note");
-    assert_eq!(want, format!("trim-out: 20 -> {}", 20 + d.delta));
+    assert_eq!(d.delta, -2, "16 px back at 8 px a tick");
+    let want = "trim: B out by -00:00:00:02, duration 00:00:00:08".to_string(); // SR10228: was timeline_core's `trim-out: 20 -> 18`
     face.on(&btn(false, 142.0));
     assert_eq!((face.last_error.as_deref(), face.state.undo_depth()), (None, 1));
     assert_eq!(face.state.timeline.tracks[0].clips[1].end(), 20 + d.delta, "the note names the landing");
@@ -18684,7 +18685,8 @@ fn striawatchrelink_relink_through_the_watch_road() {
 
 /// M3: NLE1's fixture with a 4-tick dissolve on V1's cut at 10 (the widget x 80..112 at zoom 8): the right edge pressed at
 /// 110 and moved +24 px (3 ticks, no snap target, the NLETRANSITIONFACE gesture) commits ONE `set_transition_dur(7)`; the
-/// face note is timeline_core's `Drag::finish_note` in plain ticks (`transition-out: 4 -> 7`) and `message_text` reads it.
+/// face note is the one drag wording (SR10228): `transition: out by +00:00:00:03, duration 00:00:00:07`, and `message_text`
+/// reads it.
 #[test]
 fn striadragnotetc_face_transition_note() {
     use bandy::SMessage;
@@ -18700,7 +18702,7 @@ fn striadragnotetc_face_transition_note() {
     face.on(&btn(false, 134.0));
     assert_eq!((face.last_error.as_deref(), face.state.undo_depth()), (None, 1));
     assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 7);
-    let want = "transition-out: 4 -> 7";
+    let want = "transition: out by +00:00:00:03, duration 00:00:00:07"; // SR10228: was timeline_core's `transition-out: 4 -> 7`
     assert_eq!((face.note.as_deref(), face.message_text().as_deref()), (Some(want), Some(want)));
     println!("striadragnotetc face: {want}");
 }
@@ -27391,42 +27393,44 @@ fn striamarkerevery_face_marks_every_n_seconds_once() {
 // ---- STRIADRAGNOTE (LEDGER SR9466): every finished drag's note (named tail block) ----
 
 /// A move drag along its own row notes its count and signed length: one V1 clip +5 ticks `move: 1 clip by
-/// +00:00:00:05` (the message row too, one undo step); a two-clip set dragged -5 `move: 2 clips by -00:00:00:05`.
+/// +00:00:00:05, at 00:00:00:05` (where it lands; the message row too, one undo step); a two-clip set dragged -5
+/// `move: 2 clips by -00:00:00:05` (SR10228: no one start to name for a set).
 #[test]
 fn striadragnote_move_along_row_notes() {
     let (mut face, _) = striamovenotedrag_face(&[]);
     striamovenotedrag_drag(&mut face, (0, 5), (0, 10));
     assert_eq!(face.state.timeline.tracks[0].clips[0].at, 5);
-    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 1 clip by +00:00:00:05"), 1));
-    assert_eq!(face.message_text().as_deref(), Some("move: 1 clip by +00:00:00:05"));
+    assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 1 clip by +00:00:00:05, at 00:00:00:05"), 1)); // SR10228: the landing start follows
+    assert_eq!(face.message_text().as_deref(), Some("move: 1 clip by +00:00:00:05, at 00:00:00:05"));
     let (mut face, a) = striamovenotedrag_face(&[]);
     face.state.timeline.tracks[0].clips = vec![Clip::new(a, 0, 10, 10), Clip::new(a, 0, 10, 30)];
     face.state.select_many(&[(0, 0), (0, 1)], false);
     striamovenotedrag_drag(&mut face, (0, 15), (0, 10));
     assert_eq!((face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[0].clips[1].at), (5, 25));
     assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("move: 2 clips by -00:00:00:05")));
-    println!("striadragnote: one clip +5 -> move: 1 clip by +00:00:00:05; a set -5 -> move: 2 clips by -00:00:00:05");
+    println!("striadragnote: one clip +5 -> move: 1 clip by +00:00:00:05, at 00:00:00:05; a set -5 -> move: 2 clips by -00:00:00:05");
 }
 
-/// On SR737's pair (B[0,10)@10 selected, 8 px a tick): B's in handle +24 px with Alt `trim: B in by +00:00:00:03`, its
-/// out handle -16 px `trim: B out by -00:00:00:02`, a Ctrl body drag +40 px `slip: B by +00:00:00:05`, a Ctrl in-handle
-/// drag +40 px (snapped to 25) `slide: B by +00:00:00:05`.
+/// On SR737's pair (B[0,10)@10 selected, 8 px a tick): B's in handle +24 px with Alt `trim: B in by +00:00:00:03,
+/// duration 00:00:00:07`, its out handle -16 px `trim: B out by -00:00:00:02, duration 00:00:00:05`, a Ctrl body drag
+/// +40 px `slip: B by +00:00:00:05, source in 00:00:00:05`, a Ctrl in-handle drag +40 px (snapped to 25)
+/// `slide: B by +00:00:00:05, at 00:00:00:15` (SR10228: each names where the edit lands).
 #[test]
 fn striadragnote_trim_slip_slide_notes() {
     let (mut face, _, _) = nle3eslipface_pair();
     let l = face.layout();
     let y = l.point(0, 15).1;
     nle3eslipdrag_drag(&mut face, l.x_of(10) as f64 + 1.0, y, 24.0, bandy::MOD_ALT);
-    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("trim: B in by +00:00:00:03")));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("trim: B in by +00:00:00:03, duration 00:00:00:07"))); // SR10228: the length it lands
     nle3eslipdrag_drag(&mut face, l.x_of(20) as f64 - 1.0, y, -16.0, bandy::MOD_ALT);
-    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("trim: B out by -00:00:00:02")));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("trim: B out by -00:00:00:02, duration 00:00:00:05")));
     assert_eq!(face.state.undo_depth(), 2);
     let (mut face, _, _) = nle3eslipface_pair();
     nle3eslipdrag_drag(&mut face, l.point(0, 15).0, y, 40.0, bandy::MOD_CONTROL);
-    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("slip: B by +00:00:00:05")));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("slip: B by +00:00:00:05, source in 00:00:00:05")));
     let (mut face, _, _) = nle3eslipface_pair();
     nle3eslipdrag_drag(&mut face, l.x_of(10) as f64 + 1.0, y, 40.0, bandy::MOD_CONTROL);
-    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("slide: B by +00:00:00:05")));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("slide: B by +00:00:00:05, at 00:00:00:15")));
     println!("striadragnote: trim in +3, out -2, slip +5, slide +5 on B");
 }
 
@@ -28341,7 +28345,7 @@ fn striadraglive_at(face: &mut stria::nle_face::Face, down: Option<bool>, (r, t)
 }
 
 /// While a move drag is held the message row says what the release would do, with ` ..`, and nothing is committed:
-/// +5 along V1 `move: 1 clip by +00:00:00:05 ..`, onto V2 `move: 1 clip to V2 ..`, back on its origin nothing; the
+/// +5 along V1 `move: 1 clip by +00:00:00:05, at 00:00:00:05 ..`, onto V2 `move: 1 clip to V2 ..`, back on its origin nothing; the
 /// release on V2 leaves the finished note `move: 1 clip to V2` (one undo step).
 #[test]
 fn striadraglive_move_live_line_then_note() {
@@ -28350,8 +28354,8 @@ fn striadraglive_move_live_line_then_note() {
     striadraglive_at(&mut face, Some(true), (0, 5));
     assert_eq!(face.note, None, "a drag that has not moved shows nothing");
     striadraglive_at(&mut face, None, (0, 10));
-    assert_eq!(face.note.as_deref(), Some("move: 1 clip by +00:00:00:05 .."));
-    assert_eq!(face.message_text().as_deref(), Some("move: 1 clip by +00:00:00:05 .."));
+    assert_eq!(face.note.as_deref(), Some("move: 1 clip by +00:00:00:05, at 00:00:00:05 ..")); // SR10228: the landing start follows
+    assert_eq!(face.message_text().as_deref(), Some("move: 1 clip by +00:00:00:05, at 00:00:00:05 .."));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0), "nothing committed while the drag is live");
     striadraglive_at(&mut face, None, (1, 5));
     assert_eq!(face.note.as_deref(), Some("move: 1 clip to V2 .."));
@@ -28360,11 +28364,11 @@ fn striadraglive_move_live_line_then_note() {
     striadraglive_at(&mut face, None, (1, 5));
     striadraglive_at(&mut face, Some(false), (1, 5));
     assert_eq!((face.last_error.clone(), face.note.as_deref(), face.state.undo_depth()), (None, Some("move: 1 clip to V2"), 1));
-    println!("striadraglive: +5 -> move: 1 clip by +00:00:00:05 ..; V2 -> move: 1 clip to V2 ..; release -> move: 1 clip to V2");
+    println!("striadraglive: +5 -> move: 1 clip by +00:00:00:05, at 00:00:00:05 ..; V2 -> move: 1 clip to V2 ..; release -> move: 1 clip to V2");
 }
 
 /// A refused release, a cancel and a marquee leave no live line: on SR737's pair a Ctrl slip +40 px reads
-/// `slip: B by +00:00:00:05 ..`, released at -40 px it refuses `drag: <OutOfSource>` with no note; Escape mid-drag
+/// `slip: B by +00:00:00:05, source in 00:00:00:05 ..`, released at -40 px it refuses `drag: <OutOfSource>` with no note; Escape mid-drag
 /// clears the line with the drag; a marquee shows nothing.
 #[test]
 fn striadraglive_refusal_cancel_marquee_leave_nothing() {
@@ -28374,13 +28378,13 @@ fn striadraglive_refusal_cancel_marquee_leave_nothing() {
     let (x, y) = l.point(0, 15);
     face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_CONTROL));
     face.on(&bandy::SMessage::BrowserMouseMove(x + 40.0, y, 0));
-    assert_eq!(face.note.as_deref(), Some("slip: B by +00:00:00:05 .."));
+    assert_eq!(face.note.as_deref(), Some("slip: B by +00:00:00:05, source in 00:00:00:05 .."));
     face.on(&nle3eslipdrag_btn(false, x - 40.0, y, bandy::MOD_CONTROL));
     assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::OutOfSource)));
     assert_eq!((face.note.clone(), face.state.undo_depth(), &face.state.timeline), (None, 0, &tl));
     face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_CONTROL));
     face.on(&bandy::SMessage::BrowserMouseMove(x + 40.0, y, 0));
-    assert_eq!(face.note.as_deref(), Some("slip: B by +00:00:00:05 .."));
+    assert_eq!(face.note.as_deref(), Some("slip: B by +00:00:00:05, source in 00:00:00:05 .."));
     face.on(&bandy::SMessage::BrowserKey("Escape".into()));
     assert_eq!((face.dragging().is_none(), face.note.clone()), (true, None), "Escape drops the drag and its line");
     face.on(&bandy::SMessage::BrowserButton { down: true, x: 316.0, y: 85.0, mods: 0, surface: 0 });
