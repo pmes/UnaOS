@@ -35268,3 +35268,87 @@ fn strianormalizemutefield_muted_track_is_measured() {
     assert!(muted.state.timeline.tracks[1].muted, "the track stays muted");
     println!("strianormalizemutefield: muted A1 -> gain {} cdB", muted.state.selected().unwrap().gain_cdb);
 }
+
+// ---- STRIANORMALIZERATE (LEDGER SR10136): normalize measures the source span a rated or reversed clip plays (named tail block) ----
+
+/// STRIANORMALIZERATE (SR10136): the synth fixture with `clips` alone on the audio track (track 1), the first selected and
+/// every other one added to the selection.
+fn strianormalizerate_face(clips: Vec<timeline_core::Clip>) -> stria::nle_face::Face {
+    let (mut tl, src) = stria::nle_face::synth_fixture();
+    assert_eq!(tl.source_by_reel("A").unwrap().id, timeline_core::SourceId(0), "the clips name reel A");
+    let n = clips.len();
+    tl.tracks[1].clips = clips;
+    let mut face = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    face.state.select(1, 0).unwrap();
+    for i in 1..n {
+        face.state.select_add(1, i).unwrap();
+    }
+    face
+}
+
+/// Rule: `played_src` is the span the mix's audio road reads (hand-worked): 1x and kept-pitch clips their window; a rated
+/// clip `lo .. lo + ceil(len x rate)`, `lo` = `src_in` forward, `src_at(end - 1)` reversed; `played_ns` is its ns form.
+#[test]
+fn strianormalizerate_played_src_pins() {
+    use timeline_core::{Clip, SourceId};
+    let a = SourceId(0);
+    let x2 = 0x2_0000;
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 13, 33, 0)), 13..33, "1x: the window");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).at_rate(x2)), 0..50, "2x, whole: len 25 x 2");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 3, 0).at_rate(x2)), 0..4, "2x, odd: len ceil(1.5) = 2, 2 x 2 = 4 ticks");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 4, 0).at_rate(x2).reversed(true)), 1..5, "reversed 2x: lo = 3 - floor(1 x 2) = 1");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).reversed(true)), 0..50, "reversed 1x: the window");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).at_rate(0x1_8000)), 0..51, "1.5x: len ceil(33.3) = 34, 34 x 1.5 = 51");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).at_rate(0x1_8000).reversed(true)), 0..51, "reversed 1.5x: lo = 49 - floor(49.5) = 0");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 51, 0).at_rate(0x8000)), 0..51, "0.5x: len 102, 102 x 0.5 = 51");
+    assert_eq!(stria::nle::played_src(&Clip { keep_pitch: true, ..Clip::new(a, 0, 3, 0).at_rate(x2) }), 0..3, "kept pitch: clamped to the window");
+    let tb = timeline_core::Timeline::new(25).tb;
+    let c = Clip::new(a, 0, 3, 0).at_rate(x2);
+    assert_eq!(stria::nle::played_ns(tb, &c), tb.to_ns(0)..tb.to_ns(4));
+}
+
+/// Rule: a forward 2x clip A 0..3 plays source 0..4 (samples 0..7680, peak 7679 / 32768); `normalize` at -1 dBFS sets
+/// floor(-100 + 1260.29) = 1160 cdB (hand-worked), not the 1410 the window 0..3 (peak 5759) gave, in one undo step.
+#[test]
+fn strianormalizerate_forward_2x_measures_the_played_tail() {
+    let mut face = strianormalizerate_face(vec![timeline_core::Clip::new(timeline_core::SourceId(0), 0, 3, 0).at_rate(0x2_0000)]);
+    let want = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(0, 4), -100).unwrap();
+    assert_eq!(want, 1160, "hand-worked");
+    assert_eq!(stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(0, 3), -100), Some(1410), "the window's gain, hand-worked");
+    let depth = face.state.undo_depth();
+    assert!(face.verb("normalize"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.selected().unwrap().gain_cdb, want);
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+}
+
+/// Rule: a reversed 2x clip A 0..4 plays source 1..5 (samples 1920..9600, peak 9599 / 32768); `normalize` sets
+/// floor(-100 + 1066.45) = 966 cdB (hand-worked), not the 1160 the window 0..4 gave.
+#[test]
+fn strianormalizerate_reversed_2x_measures_its_played_span() {
+    let mut face = strianormalizerate_face(vec![timeline_core::Clip::new(timeline_core::SourceId(0), 0, 4, 0).at_rate(0x2_0000).reversed(true)]);
+    let want = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(1, 5), -100).unwrap();
+    assert_eq!(want, 966, "hand-worked");
+    assert!(face.verb("normalize"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.selected().unwrap().gain_cdb, want);
+}
+
+/// Rule: over a selection each clip is measured over its own played span: forward 2x A 0..3 at 0 (0..4) and reversed 2x
+/// A 10..14 at 5 (lo = 13 - floor(1 x 2) = 11: 11..15, samples 21120..28800, no wrap of `i mod 10000`), one commit.
+#[test]
+fn strianormalizerate_selection_measures_each_played_span() {
+    let a = timeline_core::SourceId(0);
+    let mut face = strianormalizerate_face(vec![
+        timeline_core::Clip::new(a, 0, 3, 0).at_rate(0x2_0000),
+        timeline_core::Clip::new(a, 10, 14, 5).at_rate(0x2_0000).reversed(true),
+    ]);
+    let w0 = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(0, 4), -100).unwrap();
+    let w1 = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(11, 15), -100).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("normalize"));
+    assert_eq!(face.last_error, None);
+    let g: Vec<i32> = face.state.timeline.tracks[1].clips.iter().map(|c| c.gain_cdb).collect();
+    assert_eq!(g, vec![w0, w1]);
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+}

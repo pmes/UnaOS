@@ -5099,7 +5099,7 @@ impl Face {
             return Err("not an audio clip".to_string());
         }
         let tb = self.state.timeline.tb;
-        let Some(peak) = self.normalize_peak(track, c, tb.to_ns(c.src_in)..tb.to_ns(c.src_out), target, os)? else { return Ok(NORMALIZE_SCANNING.to_string()) }; // STRIANORMALIZETHREE (SR9035): at the mix's rate, off the thread when served (file tail)
+        let Some(peak) = self.normalize_peak(track, c, crate::nle::played_ns(tb, &c), target, os)? else { return Ok(NORMALIZE_SCANNING.to_string()) }; // STRIANORMALIZETHREE (SR9035): at the mix's rate, off the thread when served (file tail); STRIANORMALIZERATE (SR10136): the span the mix plays, rated or reversed (nle.rs tail)
         self.normalize_finish(peak, target, os) // STRIANORMALIZETHREE (SR9035): the gain and its line moved to `normalize_finish` (file tail)
     }
 }
@@ -11412,7 +11412,7 @@ impl Face {
     fn normalize_peak_many(&mut self, target: i32, os: u32) -> Option<Result<String, String>> {
         let clips = self.normalize_set()?;
         let tb = self.state.timeline.tb;
-        let spans: Vec<(timeline_core::SourceId, std::ops::Range<i64>)> = clips.iter().map(|(_, c)| (c.src, tb.to_ns(c.src_in)..tb.to_ns(c.src_out))).collect();
+        let spans: Vec<(timeline_core::SourceId, std::ops::Range<i64>)> = clips.iter().map(|(_, c)| (c.src, crate::nle::played_ns(tb, c))).collect(); // STRIANORMALIZERATE (SR10136): each clip over the span the mix plays (nle.rs tail)
         if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let mut ps = Vec::with_capacity(spans.len());
             for (src, ns) in &spans {

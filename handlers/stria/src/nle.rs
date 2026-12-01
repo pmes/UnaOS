@@ -3241,3 +3241,30 @@ impl MixMeters {
         self.tracks.sort_by_key(|(t, _)| *t);
     }
 }
+// ---- STRIANORMALIZERATE (LEDGER SR10136): the source span a clip's audio plays (named tail block) ----
+// `normalize` measured every clip over `src_in..src_out`; the mix plays a rated clip's runs for `Clip::len` ticks at
+// `rated_hz`, so they cover len x rate source ticks from the run's start: forward from `src_in` (`take_rated`, past
+// `src_out` when span / rate is not whole), reversed from `reverse_lo` = `src_at(end - 1)` (`take_reversed`); a kept-pitch
+// clip is clamped to its window (`take_kept`). `played_src` states that span; it MUST stay equal to what `take_rated`
+// (the eff-rate read from the layer's `src_t`), `take_reversed` (its `lo` from schedule.rs `AudioRun::reverse_lo`) and
+// `take_kept` (its `s_out` clamp) read on their own. Owed: NLE-NORMALIZE-RATE-ONE (the mix reads this fn instead).
+
+/// STRIANORMALIZERATE (SR10136): the source ticks clip `c`'s audio plays in the mix: `src_in..src_out` at 1x, for an
+/// empty clip and for a kept-pitch clip; else `lo .. lo + ceil(len x rate)` with `lo` = `src_in` forward, `src_at(end - 1)`
+/// reversed (the ceil can only over-read a fraction of a tick: a normalize lands lower, never above its target).
+pub fn played_src(c: &timeline_core::Clip) -> std::ops::Range<i64> {
+    let q = if c.rate_q16 == 0 { 0x1_0000 } else { c.rate_q16 };
+    let len = c.len();
+    if q == 0x1_0000 || len <= 0 || c.keep_pitch {
+        return c.src_in..c.src_out;
+    }
+    let span = ((len as i128 * q as i128 + 0xFFFF) >> 16) as i64;
+    let lo = if c.reverse { c.src_at(c.end() - 1) } else { c.src_in };
+    lo..lo + span
+}
+
+/// STRIANORMALIZERATE (SR10136): [`played_src`] as source time in nanoseconds on timebase `tb` (the range `peak_mix` reads).
+pub fn played_ns(tb: Timebase, c: &timeline_core::Clip) -> std::ops::Range<i64> {
+    let s = played_src(c);
+    tb.to_ns(s.start)..tb.to_ns(s.end)
+}
