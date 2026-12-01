@@ -8115,3 +8115,15 @@ mod striagainenvrate_tests {
         assert!(!flat.ramps_over(0, 20), "a flat pair never ramps");
     }
 }
+// ---- STRIARATELANDINGZERO (LEDGER SR10037): a point dragged with no travel stays put (named tail block) ----
+// `key_tick(key_at(k))` is `k` only when a tick plays `k`: at 2x a point on skipped source tick 5 (first played at 13, which
+// plays 6) landed on 6 with no travel. A point drag's landing reads [`Clip::key_moved`]: no travel keeps the point, any other
+// travel is the old `key_tick(key_at(k) + dt)` (2x, 5 dragged +1 still lands on 8). The pan and opacity point landings
+// (view.rs `pan_point_target`, `opacity_key_landing`) read it; the gain envelope landing (SR10009) is the fold's one line.
+impl Clip {
+    /// STRIARATELANDINGZERO: THE source tick a point on source tick `k` lands on when dragged `dt` timeline ticks: `k`
+    /// itself with no travel (a skipped point stays put), else the tick `dt` past the first tick that plays it.
+    pub fn key_moved(&self, k: i64, dt: i64) -> i64 {
+        if dt == 0 { k } else { self.key_tick(self.key_at(k) + dt) }
+    }
+}
