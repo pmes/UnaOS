@@ -4715,7 +4715,7 @@ impl OpacityKeys {
 impl Clip {
     /// STRIAOPACITYKEYS: the source tick timeline tick `t` shows (the clock the opacity points live on).
     pub fn key_tick(&self, t: i64) -> i64 {
-        self.src_in + (t - self.at)
+        self.src_at(t) // STRIAOPACITYRATEFOLD (SR9972): the clip's own clock, its rate and direction (file tail)
     }
     /// STRIAOPACITYKEYS: THE opacity at timeline tick `t`: the points' value, else the static `opacity`.
     pub fn opacity_at(&self, t: i64) -> u8 {
@@ -5846,21 +5846,17 @@ mod striareverserate_tests {
 // An opacity point lives on a SOURCE tick. [`Clip::key_tick`] (SR9048) is the one road from a timeline tick to the source
 // tick it shows; [`Clip::key_at`] is the one road back: the FIRST timeline tick that shows source tick `k`. Every reader
 // of a point's timeline tick calls it (`schedule::dips`, `view::paint_opacity_keys`), so the two bodies are the only
-// place the clock is written. At this cut a clip plays at 1x forward, so both are the identity shift.
-// NLE-OPACITY-RATE-FOLD: when the speed chain (STRIACLIPSPEED SR829 `rate_q16` / `src_at`, STRIASPEEDREVERSE SR9067
-// `reverse`) meets this chain, the fold replaces the two body lines, pasted as they stand:
-//   key_tick's body:
-//         self.src_at(t)
-//   key_at's body:
-//         let n = (if self.reverse { self.src_out - 1 - k } else { k - self.src_in }) as i128;
-//         let (q, r) = ((n << 16).div_euclid(eff_rate(self.rate_q16) as i128), (n << 16).rem_euclid(eff_rate(self.rate_q16) as i128));
-//         self.at + q as i64 + i64::from(r != 0)
-// (`ceil(n * 0x1_0000 / rate)` past `at`: the first tick whose `src_at` reaches `k`, `>= k` forward, `<= k` reversed.)
+// place the clock is written. NLE-OPACITY-RATE-FOLD BUILT by STRIAOPACITYRATEFOLD (SR9972): the two bodies are rated and
+// reversed: `key_tick` is the clip's own `src_at` (STRIACLIPSPEED SR829, STRIASPEEDREVERSE SR9067), and `key_at` is
+// `at + ceil(n * 0x1_0000 / rate)` with `n` = `k - src_in` forward, `src_out - 1 - k` reversed (div_euclid / rem_euclid on
+// i128): the first tick whose `src_at` reaches `k`, `>= k` forward, `<= k` reversed. At 1x forward both are the old
+// identity shift. The opacity point drag (view.rs `key_grab`, `opacity_key_landing`, `snap_opacity_key`,
+// `opacity_key_note`) reads the same pair since SR9972.
 
 impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
-        self.at + (k - self.src_in)
+        let n = (if self.reverse { self.src_out - 1 - k } else { k - self.src_in }) as i128; let r = eff_rate(self.rate_q16) as i128; self.at + (n << 16).div_euclid(r) as i64 + i64::from((n << 16).rem_euclid(r) != 0) // STRIAOPACITYRATEFOLD (SR9972): rated and reversed (the block comment)
     }
 }
 // ---- STRIASOURCEMARKSDOC (LEDGER SR9180): a reel's own source in / out on the document (named tail block) ----
