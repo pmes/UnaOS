@@ -6476,14 +6476,15 @@ impl EditorState {
 // ---- STRIAPANSEEKPT (LEDGER SR9131): the playhead to the selected clip's previous / next point (named tail block) ----
 // `pan prev` / `pan next` seek the playhead ([`EditorState::seek`]) to the nearest pan point the selected clip SHOWS
 // ([`crate::Clip::pan_point_ticks`]) strictly before / after it; `point prev` / `point next` do the same over EVERY point kind
-// the clip carries (pan, gain-envelope and opacity points, SR9956 / SR9949; a sibling kind chains its ticks onto the one `ticks` line at the fold), and
+// the clip carries (pan, gain-envelope, opacity and placement points, SR9956 / SR9949 / SR10094; a sibling kind chains its ticks onto the one `ticks` line at the fold), and
 // are what the face's `Alt+comma` / `Alt+period` fire. The search is THE shared [`crate::key_nav`]. View-only: no commit,
 // no undo step, the document unchanged. Refused: no clip selected `EditError::NoClip`; no point that way `EditError::NoPoint`.
 impl EditorState {
     /// The selected clip's previous (`fwd` false) / next point: pan points only (`all` false) or every kind (`all` true).
     pub fn point_nav(&mut self, all: bool, fwd: bool) -> Result<(), EditError> {
         let c = self.selected().ok_or(EditError::NoClip)?;
-        let ticks = c.pan_point_ticks().chain(c.opacity_point_ticks().filter(move |_| all)).chain(c.gain_env_point_ticks().filter(move |_| all)); // every point kind the clip carries joins here (`all`); SR9949 opacity, SR9956 gain-envelope points join for point prev|next
+        let ticks = c.pan_point_ticks().chain(c.opacity_point_ticks().filter(move |_| all)).chain(c.gain_env_point_ticks().filter(move |_| all)) // every point kind the clip carries joins here (`all`); SR9949 opacity, SR9956 gain-envelope points join for point prev|next
+            .chain(c.point_ticks().filter(move |_| all)); // STRIAPOINTNAVXKEYS (SR10094): placement points (SR9069's `Clip::point_ticks`, the ticks `pip prev|next` and the key marks read) join for point prev|next
         let to = crate::key_nav(ticks, self.playhead, fwd).ok_or(EditError::NoPoint)?;
         self.seek(to);
         Ok(())

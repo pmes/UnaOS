@@ -13078,3 +13078,62 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+
+// ---- STRIAPOINTNAVXKEYS (LEDGER SR10094): point prev / next stop at the shown placement points (named tail block) ----
+/// A video clip at 10 from source 5 to 40 (ticks 10..45) with placement points at source 2 / 8 / 20 / 48: `key_at` puts
+/// them at 7 / 13 / 25 / 53 (hand-worked, 1x), and only 13 and 25 are shown. `point next` walks 10 -> 13 -> 25 then
+/// `NoPoint`, `point prev` walks back to 13 then `NoPoint`; `pan next` / `pan prev` stay pan-only (`NoPoint`); `pip next`
+/// walks the same ticks; no undo step, the document unchanged.
+#[test]
+fn striapointnavxkeys_point_words_walk_placement_points() {
+    use timeline_core::{XKeys, Xform};
+    let (mut tl, a, _) = base();
+    let keys = [(2, Xform::PIP), (8, Xform::NONE), (20, Xform::PIP), (48, Xform::NONE)].iter().fold(XKeys::NONE, |k, &(t, xf)| k.with(t, xf).unwrap());
+    tl.tracks[0].clips = vec![Clip { xkeys: keys, ..Clip::new(a, 5, 40, 10) }];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::NoPoint)), "pan next is pan-only");
+    for to in [13, 25] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "53 is past the clip");
+    assert_eq!(st.playhead, 25);
+    assert_eq!(st.verb("pan prev"), Some(Err(EditError::NoPoint)), "pan prev is pan-only");
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "7 is before the clip");
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("pip next"), Some(Ok(())));
+    assert_eq!(st.playhead, 25, "pip next walks the same ticks");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// `Clip::point_ticks` (SR9069) is what the walk chains: on SR9131's pan-keyed clip (ticks 5..25 from source 20, pan
+/// points shown at 7 / 15 / 20) placement points at source 25 / 38 / 60 show at 10 / 23 (60 -> 45 is past the clip,
+/// hand-worked); an unkeyed clip gives none; `point next` stops at the nearest of either kind, `pan next` at pan points only.
+#[test]
+fn striapointnavxkeys_ticks_are_point_ticks() {
+    use timeline_core::{XKeys, Xform};
+    let tl = striapanseekpt_keyed();
+    let keys = XKeys::NONE.with(25, Xform::PIP).unwrap().with(38, Xform::NONE).unwrap().with(60, Xform::PIP).unwrap();
+    let c = Clip { xkeys: keys, ..tl.tracks[1].clips[0] };
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![10, 23], "source 60 (tick 45) is past the clip");
+    assert_eq!(Clip::new(SourceId(0), 0, 10, 0).point_ticks().count(), 0, "no points, no ticks");
+    let mut both = tl.clone();
+    both.tracks[1].clips[0] = c;
+    let mut st = EditorState::new(both.clone());
+    st.select(1, 0).unwrap();
+    st.seek(0);
+    for to in [7, 10, 15, 20, 23] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(7);
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15, "pan next skips the placement point at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &both), "view-only");
+}
