@@ -3988,7 +3988,7 @@ fn style_source(d: &html_core::Document, id: NodeId) -> (String, Option<String>)
 pub(crate) fn style_om_publish(el: usize, op: &str, index: usize, texts: Vec<String>) {
     let Some(doc) = style_doc_key() else { return };
     STYLE_OM_RULES.with(|c| c.set(c.get() + texts.len() as u64));
-    let src = (op == "all").then(|| with_doc(|d| style_source(d, NodeId(el))));
+    let src = (op == "all").then(|| crate::css::link_source(el).unwrap_or_else(|| with_doc(|d| style_source(d, NodeId(el))))); // AETHERLINKSHEET (SR1254): a link owner's source is its applied text
     STYLE_OM.with(|m| {
         let mut m = m.borrow_mut();
         let at = m.iter().position(|o| o.doc == doc && o.el == el);

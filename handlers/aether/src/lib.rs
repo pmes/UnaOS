@@ -259,7 +259,7 @@ impl AetherEngine {
             let mut lt = layout::build_tree(&snap, w as f32, h as f32);
             crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut lt, &sheets)); // AETHERFONTFACECSSINSERTEDNET (SR1249): a nested frame's snapshot cascade never fetches a font
             let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
-            render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+            render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
             frames::clear_aliases();
             frames::set_child_surface(&cnode, frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) });
         }
