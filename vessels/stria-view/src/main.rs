@@ -1471,7 +1471,7 @@ mod striatrackspanmarks_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "track-marks");
-        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel|video|audio>")]);
+        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel|video|audio|all>")]);
         assert_eq!((face.marks(), face.state.undo_depth()), ((None, None), 0));
         println!("striatrackspanmarks: button {hit:?}");
     }
@@ -1513,5 +1513,24 @@ mod striatrackmarkskind_tests {
         assert_eq!(face.message_text().as_deref(), Some("track-marks video: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10"));
         assert_eq!((face.marks(), face.state.undo_depth()), ((Some(0), Some(35)), 1));
         println!("striatrackmarkskind: {:?}", face.message_text());
+    }
+}
+
+// ---- STRIATRACKMARKSALL (LEDGER SR9776): the track-marks:all token on the parent's arm (named tail block) ----
+#[cfg(test)]
+mod striatrackmarksall_tests {
+    use super::*;
+
+    /// `track-marks:all` rides the parent's arm to `track-marks all`: on the synth fixture (V1 and A1 each 0..35) the
+    /// marks become 0..35 in one undo step and the message words `all`.
+    #[test]
+    fn striatrackmarksall_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "track-marks:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("track-marks all: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10"));
+        assert_eq!((face.marks(), face.state.undo_depth()), ((Some(0), Some(35)), 1));
+        println!("striatrackmarksall: {:?}", face.message_text());
     }
 }

@@ -5192,8 +5192,8 @@ fn striatrackspanmarks_refused() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
     for (word, want) in [
-        ("track-marks", "track-marks: usage: track-marks <track|sel|video|audio>"),
-        ("track-marks ", "track-marks: usage: track-marks <track|sel|video|audio>"),
+        ("track-marks", "track-marks: usage: track-marks <track|sel|video|audio|all>"),
+        ("track-marks ", "track-marks: usage: track-marks <track|sel|video|audio|all>"),
         ("track-marks V9", "track-marks: no such track V9"),
         ("track-marks V1", "track-marks: V1 has no clip"),
     ] {
@@ -5362,4 +5362,67 @@ fn striatrackmarkskind_refused() {
     assert_eq!(face.last_error.take().as_deref(), Some("track-marks: no audio track"));
     assert_eq!((face.marks(), face.state.undo_depth(), face.dirty()), ((None, None), 0, false));
     println!("striatrackmarkskind: no clip on a video track, VIDEO, no audio track");
+}
+
+// ---- STRIATRACKMARKSALL (LEDGER SR9776): track-marks all, the span of every track (named tail block) ----
+
+/// Synth fixture (fps 25, V1 and A1 each 0..35) with the first clip of V1 AND of A1 removed (both 10..35): from tick 12
+/// `track-marks all` sets the marks 10..35 (the first clip's start, where fold2's `marks-all` would set 0..35) in one undo
+/// step, dirty, the note wording `all`, the playhead unmoved; a second press is refused as already spanning all. With only
+/// V1's first clip removed, `track-marks video` sets 10..35 and a padded `track-marks  all ` then sets 0..35 (A1 opens at
+/// 0), a second undo step; `undo` puts the video span back.
+#[test]
+fn striatrackmarksall_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.remove(0);
+    tl0.tracks[1].clips.remove(0);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("track-marks all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks all: marks 00:00:00:10 .. 00:00:01:10, 00:00:01:00")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty(), face.state.playhead), ((Some(10), Some(35)), 1, true, 12));
+    assert!(face.verb("track-marks all"));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span all"), (Some(10), Some(35)), 1));
+    let (mut tl1, src) = synth_fixture();
+    tl1.tracks[0].clips.remove(0);
+    let mut face = Face::new(EditorState::new(tl1), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("track-marks video"));
+    assert_eq!(face.marks(), (Some(10), Some(35)));
+    assert!(face.verb("track-marks  all "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks all: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.state.playhead), ((Some(0), Some(35)), 2, 12));
+    assert!(face.verb("undo"));
+    assert_eq!(face.marks(), (Some(10), Some(35)));
+    println!("striatrackmarksall: all set from the first clip, already, all over video, undone");
+}
+
+/// The refusals, in `last_error`, each leaving the marks, the undo depth and the playhead: every track cleared of clips,
+/// `ALL` (no form: the label reader), and a timeline with no tracks at all.
+#[test]
+fn striatrackmarksall_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    for t in tl0.tracks.iter_mut() {
+        t.clips.clear();
+    }
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    for (word, want) in [
+        ("track-marks all", "track-marks: no clip on any track"),
+        ("track-marks ALL", "track-marks: no such track ALL"),
+    ] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{word}");
+        assert_eq!((face.marks(), face.state.playhead), ((None, None), 5), "{word}");
+    }
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    let (mut tl1, src) = synth_fixture();
+    tl1.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl1), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("track-marks all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-marks: no clip on any track"));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty()), ((None, None), 0, false));
+    println!("striatrackmarksall: no clip on any track, ALL, no tracks");
 }
