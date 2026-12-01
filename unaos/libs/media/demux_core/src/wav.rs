@@ -8,7 +8,7 @@
 //! need no second road. It is reached ONLY through [`Demuxer::open_wav`]: [`crate::probe`] and [`Demuxer::open`] stay
 //! WAV-blind, because a player plays a bare WAV through audio_core's own reader exactly when the demuxer refuses it.
 //! Accepted: `fmt ` tag 1 (8-bit unsigned, 16 / 24 / 32-bit integer), tag 3 (32 / 64-bit float), and WAVE_FORMAT_EXTENSIBLE
-//! whose SubFormat is one of those with valid bits at or below the container (decoded at the container width), RF64 / BW64 with its `ds64` data size (STRIAWAVVALIDBITS, SR937) and a non-data chunk's 0xFFFFFFFF size from the ds64 table (STRIAWAVVALIDBITSNEXT, SR982); 1..=8 channels; a `data` size 0 / 0xFFFFFFFF (streamed) runs to the end of the file (STRIAIMPORTWAVWIDE, SR920). Everything else is refused by name (`wav: ...`).
+//! whose SubFormat is one of those with valid bits at or below the container (decoded at the container width), RF64 / BW64 with its `ds64` data size (STRIAWAVVALIDBITS, SR937) and a non-data chunk's 0xFFFFFFFF size from the ds64 table (STRIAWAVVALIDBITSNEXT, SR982); 1..=8 channels; a `data` size 0 / 0xFFFFFFFF (streamed) runs to the end of the file (STRIAIMPORTWAVWIDE, SR920); a file cut short opens to its cut through Demuxer::open_wav_partial (STRIAWAVPARTIAL, SR9951). Everything else is refused by name (`wav: ...`).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -80,7 +80,7 @@ fn fmt_of(f: &[u8]) -> Result<(u16, bool, u16, u32), Error> {
 }
 
 /// The one-track table of a RIFF/WAVE file (the caller checked [`is_wav`]).
-pub(crate) fn parse(data: &[u8]) -> Result<Parsed, Error> {
+pub(crate) fn parse(data: &[u8], partial: bool) -> Result<Parsed, Error> {
     let mut fmt: Option<(u16, bool, u16, u32)> = None;
     let mut p = 12usize;
     loop {
@@ -98,6 +98,7 @@ pub(crate) fn parse(data: &[u8]) -> Result<Parsed, Error> {
             b"data" => {
                 let (bits, float, ch, rate) = fmt.ok_or(Error::Invalid("wav: no fmt chunk"))?;
                 let len = if len == 0xFFFF_FFFF && &data[0..4] != b"RIFF" { rf64_data_len(data)? } else if len == 0 || len == 0xFFFF_FFFF { data.len() - body } else { len }; // STRIAWAVVALIDBITS (SR937): an RF64 / BW64 data size comes from ds64. STRIAIMPORTWAVWIDE (SR920): a streamed data size runs to the end of the file
+                let len = if partial { len.min(data.len() - body) } else { len }; // STRIAWAVPARTIAL (SR9951): a WAV cut short opens to its cut (body <= data.len(): the walk checked p + 8)
                 if !body.checked_add(len).is_some_and(|e| e <= data.len()) {
                     return Err(Error::Invalid("wav: data chunk runs past the end of the file"));
                 }
@@ -189,4 +190,20 @@ fn rf64_table_len(data: &[u8], id: &[u8]) -> Result<usize, Error> {
         }
     }
     Err(miss())
+}
+
+// ---- STRIAWAVPARTIAL (LEDGER SR9951): a WAV cut short opens to its cut (named tail block) ----
+
+impl Demuxer {
+    /// STRIAWAVPARTIAL (SR9951): the WAV twin of [`Demuxer::open_partial`]. A RIFF/WAVE file cut short (a partial copy, an
+    /// interrupted download) opens up to its cut: a `data` chunk that runs past the end is clamped to it and a partial last
+    /// frame is dropped, where [`Demuxer::open_wav`] refuses the file. A whole file opens exactly as with
+    /// [`Demuxer::open_wav`]; a cut before the first sample frame is still refused by name. No caller in the tree but its
+    /// tests: the consumer is audio_core's container open (owed NLE-WAV-PARTIAL-PLAYER). Not RIFF/WAVE: [`Error::UnknownFormat`].
+    pub fn open_wav_partial(data: Vec<u8>) -> Result<Demuxer, Error> {
+        if !is_wav(&data) {
+            return Err(Error::UnknownFormat);
+        }
+        Demuxer::open_with(data, true, true)
+    }
 }
