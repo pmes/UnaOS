@@ -498,6 +498,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
+    DurationStep, // STRIACLIPDURSTEPRIPPLE (SR9878): a word after `duration-` / `duration+` that is not `ripple`
 }
 
 impl core::fmt::Display for EditError {
@@ -572,6 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
+            EditError::DurationStep => "a duration step is duration- or duration+, alone or with ripple", // STRIACLIPDURSTEPRIPPLE (SR9878)
         })
     }
 }

@@ -9863,15 +9863,15 @@ impl EditorState {
 // op never reorders clips, so the picks stay valid), ONE commit; the op's named error refuses the whole set (a 1-tick clip
 // shrunk is `EditError::Duration`). `duration_note` is the read-only length line both faces can show: no commit.
 impl EditorState {
-    /// STRIADURATIONFACE: every selected clip `d` ticks longer (`d < 0`: shorter) by its out edge, as ONE edit.
-    pub fn step_duration(&mut self, d: i64) -> Result<(), EditError> {
+    /// STRIADURATIONFACE: every selected clip `d` ticks longer (`d < 0`: shorter) by its out edge, as ONE edit; `ripple`: what follows on each clip's track moves with it (STRIACLIPDURSTEPRIPPLE, SR9878).
+    pub fn step_duration(&mut self, d: i64, ripple: bool) -> Result<(), EditError> {
         if self.set.is_empty() {
             return Err(EditError::NoClip);
         }
         let mut tl = self.timeline.clone();
         for &(track, idx) in &self.set {
             let c = *tl.tracks.get(track).ok_or(EditError::NoTrack)?.clips.get(idx).ok_or(EditError::NoClip)?;
-            tl = tl.set_duration(&[(track, idx)], c.len() + d, false)?;
+            tl = tl.set_duration(&[(track, idx)], c.len() + d, ripple)?;
         }
         if tl != self.timeline {
             self.commit(tl);
@@ -9881,9 +9881,9 @@ impl EditorState {
     /// STRIADURATIONFACE: the `duration-` / `duration+` words of [`EditorState::verb`]; `None` for any other word.
     fn duration_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
         match v {
-            "duration-" => Some(self.step_duration(-1)),
-            "duration+" => Some(self.step_duration(1)),
-            _ => None,
+            "duration-" => Some(self.step_duration(-1, false)),
+            "duration+" => Some(self.step_duration(1, false)),
+            _ => self.duration_step_ripple_verb(v), // STRIACLIPDURSTEPRIPPLE (SR9878): `duration- ripple` / `duration+ ripple` (file tail)
         }
     }
     /// STRIADURATIONFACE: the selection's length line: one clip `duration: <ticks> (<HH:MM:SS:FF>)` (no fps: the ticks
@@ -13483,5 +13483,27 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIACLIPDURSTEPRIPPLE (LEDGER SR9878): the ripple form of the duration steps (named tail block) ----
+// `duration- ripple` / `duration+ ripple` step every selected clip one tick by its out edge through THE one walk
+// (`EditorState::step_duration`) with its ripple flag set, so `Timeline::set_duration` takes the ripple trim and what
+// follows on each clip's track moves with it; ONE commit. Any other word after the step word is
+// `EditError::DurationStep`, which names both forms; the plain words stay in `duration_step_verb`.
+impl EditorState {
+    /// STRIACLIPDURSTEPRIPPLE: the `duration- ripple` / `duration+ ripple` words of [`EditorState::verb`]; `None` when
+    /// `v` does not begin with a step word.
+    fn duration_step_ripple_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let mut w = v.split_ascii_whitespace();
+        let d = match w.next()? {
+            "duration-" => -1,
+            "duration+" => 1,
+            _ => return None,
+        };
+        Some(match (w.next(), w.next()) {
+            (None, _) => self.step_duration(d, false),
+            (Some("ripple"), None) => self.step_duration(d, true),
+            _ => Err(EditError::DurationStep),
+        })
     }
 }

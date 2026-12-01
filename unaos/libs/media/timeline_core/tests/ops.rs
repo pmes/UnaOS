@@ -9209,3 +9209,55 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIACLIPDURSTEPRIPPLE (LEDGER SR9878): the ripple form of the duration steps (named tail block) ----
+
+/// On V1's A[0,10)@0, B[20,30)@10 with A selected: `duration+ ripple` grows A by one tick and B follows to 11, ONE undo
+/// step; the plain `duration+` then runs A into B and is refused whole; `duration- ripple` puts both back; a word other
+/// than `ripple` after the step word is `DurationStep`, unchanged, and its text names both forms.
+#[test]
+fn striaclipdurstepripple_step_ripple_pushes_track() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("duration+ ripple"), Some(Err(EditError::NoClip)), "nothing selected");
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("duration+ ripple"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "one commit");
+    let (a, b) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[0].clips[1]);
+    assert_eq!(((a.src_in, a.src_out, a.at), (b.src_in, b.src_out, b.at)), ((0, 11, 0), (20, 30, 11)));
+    let before = st.timeline.clone();
+    assert_eq!(st.verb("duration+"), Some(Err(EditError::Overlap)), "the plain step still stops at B");
+    assert_eq!(st.timeline, before, "refused whole");
+    assert_eq!(st.verb("duration- ripple"), Some(Ok(())));
+    assert_eq!(st.timeline, tl, "A and B back");
+    let before = st.timeline.clone();
+    let d1 = st.undo_depth();
+    assert_eq!(st.verb("duration+ sideways"), Some(Err(EditError::DurationStep)));
+    assert_eq!(st.verb("duration- ripple ripple"), Some(Err(EditError::DurationStep)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&before, d1), "unchanged, no commit");
+    assert_eq!(EditError::DurationStep.to_string(), "a duration step is duration- or duration+, alone or with ripple");
+    println!("striaclipdurstepripple: duration+ ripple moves B to 11; duration+ sideways refused by name");
+}
+
+/// Two picks on one track: A[0,10)@0, B[20,30)@10, C[50,60)@30 with A and B selected. `duration+ ripple` grows A and B
+/// by one tick each as ONE undo step; B moves by A's change (to 11) and C by the summed change (to 32), so the walk's
+/// running value is pinned; undo puts all three back.
+#[test]
+fn striaclipdurstepripple_two_picks_sum_on_one_track() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[0].clips.push(Clip::new(a, 50, 60, 30));
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("duration+ ripple"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "one commit for both picks");
+    let c: Vec<(i64, i64, i64)> = st.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
+    assert_eq!(c, vec![(0, 11, 0), (20, 31, 11), (50, 60, 32)]);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl, "one undo step puts all three back");
+    println!("striaclipdurstepripple: two picks +1 each, C moves by 2 to {:?}", c[2]);
+}
