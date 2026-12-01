@@ -41,3 +41,9 @@ FORBID :: AETHERAPP: .* -> (FAIL|SKIP) ::
 REQUIRE :: AETHER: wheel -> PASS panel=60 page=0 ink=
 REQUIRE :: AETHERPANEL: w1=.* -> PASS ::
 FORBID :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+
+# --- AETHERELFFIXEDSTICKY (LEDGER SR9728): AETHER.ELF places position: fixed and sticky boxes ----------------------
+# user-aether main.rs `fixed_selftest`, once per start after the page report: a const page painted at scroll 0 and 400 —
+# the fixed box at row 10 both times, the flow box moved by 400, the sticky box at its flow row then held at 0, and the
+# hit test inside the fixed and the sticky text at scroll 400. A FAIL is red through mbench's default `-> FAIL` forbid.
+REQUIRE :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
