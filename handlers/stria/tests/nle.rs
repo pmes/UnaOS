@@ -30639,7 +30639,7 @@ fn striaclipdupfromblackpasthost_inside_fade_moves() {
 // `copy-here` writes timeline_core's `refusal_note` (`<word>: <EditError>`) plus `refusal_usage` (empty: the bare word has
 // no argument) to `last_error` and sets no note; the ONE commit never runs, so the timeline and undo depth stay. The texts
 // are written from lib.rs's Display arms as they read today. The whole cover (playhead 15) is NOT here: SR10052 lands it,
-// and its face witness is NLE-CLIP-DUP-FROMBLACK-OVER-HOST. Numbers hand-worked.
+// and its face witness is STRIACLIPDUPFROMBLACKOVERHOST's (SR10113, file tail). Numbers hand-worked.
 
 /// Playhead 13 with Z = A20..23 at 30 (SR10042's butted layout): Z ends at 33, X's copy's head, so `dup_unfade` keeps the
 /// fade on X; W's copy at 13..23 carves X to B3..5 and `moved_cut` finds no head with X's source edge: refused `Transition`.
@@ -34963,4 +34963,46 @@ fn striarecentmediapath_open_recent_reads_the_document() {
     assert_eq!(face.note.as_deref(), Some("open-recent: three.edl opened, 1 clip"));
     assert_eq!(face.watch_reels(), vec!["A".to_string()], "A watched at the document's file");
     println!("striarecentmediapath: open-recent 2 -> {}", face.note.as_deref().unwrap_or_default());
+}
+
+// ---- STRIACLIPDUPFROMBLACKOVERHOST (LEDGER SR10113): copy-here through the face over a picked clip whole (named tail block) ----
+// SR10052 (STRIACLIPDUPFROMBLACKOVER) was editor tests only. These drive the bare `copy-here` through `Face::verb`, whose
+// fall-through reaches timeline_core's ONE dispatch (`dup_to`), on SR10050's helper `striaclipdupfromblackpasthost_face`
+// (V1 W = A0..10 at 0, X = B0..5 at 20 with a from-black of 2 at 20, both selected). W's copy covers X whole: X is
+// overwritten and the fade moves whole to X's copy's head. No face fn names the word and `commit_landed` moves the set
+// onto the copies, so a landing leaves no note and no error; ONE undo step. Numbers hand-worked from SR10052's editor tests.
+
+/// Playhead 15: W's copy at 15..25 lies exactly over X (20..25); X is gone from the lane and the fade moves to X's copy at 35.
+#[test]
+fn striaclipdupfromblackoverhost_whole_cover_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(15);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 15), Clip::new(b, 0, 5, 35)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 35, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackoverhost: copy-here at 15 -> X overwritten whole, fade at 35, one undo");
+}
+
+/// Playhead 16 with Y = A20..25 at 25 (not picked): W's copy at 16..26 runs past X's end into Y, which keeps A21..25 at
+/// 26; the fade moves to X's copy at 36.
+#[test]
+fn striaclipdupfromblackoverhost_past_end_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, _) = striaclipdupfromblackpasthost_face(16);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 20, 25, 25));
+    let tl0 = face.state.timeline.clone();
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 16), Clip::new(a, 21, 25, 26), Clip::new(b, 0, 5, 36)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 36, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackoverhost: copy-here at 16 -> Y keeps A21..25 at 26, fade at 36, one undo");
 }
