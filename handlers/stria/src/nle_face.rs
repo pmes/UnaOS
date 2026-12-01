@@ -394,6 +394,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
+    ("Ctrl+Alt+Shift+plus", "track-height sel +"), // STRIATRACKHEIGHTSELKEYS (SR9724): GTK's Ctrl+Alt+Shift+= steps the selected clips' tracks one rung taller through `Face::verb`
+    ("Ctrl+Alt+Shift+underscore", "track-height sel -"), // STRIATRACKHEIGHTSELKEYS (SR9724): GTK's Ctrl+Alt+Shift+- one rung shorter
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -503,7 +505,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("track-height ") { // STRIATRACKHEIGHTSELKEYS (SR9724): the `track-height <target> <arg>` key words (sel + / -; any track-height chord, e.g. SR9732's all + / -) ride the same road; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2612,6 +2614,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
+    ("track-height sel +", "selected clips' tracks one rung taller"), // STRIATRACKHEIGHTSELKEYS (SR9724)
+    ("track-height sel -", "selected clips' tracks one rung shorter"), // STRIATRACKHEIGHTSELKEYS (SR9724)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -5044,5 +5048,71 @@ mod striatrackheightsel_tests {
         }
         assert_eq!((f.track_heights(), f.state.undo_depth(), f.dirty()), (Vec::new(), 0, false));
         println!("striatrackheightsel: four refusals named");
+    }
+}
+
+// ---- STRIATRACKHEIGHTSELKEYS (LEDGER SR9724): the sel row height chords (named tail block) ----
+// NLE-TRACK-HEIGHT-SEL-KEY. `Ctrl+Alt+Shift+plus` / `Ctrl+Alt+Shift+underscore` (KEYS, GTK's chord names for Ctrl+Alt+Shift
+// with `=` / `-`: the shifted keysym keeps its Shift+) send SR9706's `track-height sel +` / `track-height sel -`. Not VERBS
+// words: `Face::key`'s dispatch line admits any `track-height ` action to `Face::verb` (one `||` term), whose
+// `track_height_word` steps every track holding a selected clip one rung. View only: no undo step, not dirty. The help
+// names them (HELP). GTK only: AppKit sends no BrowserKey for these chords (owed NLE-TRACK-HEIGHT-SEL-KEY-MAC).
+
+#[cfg(test)]
+mod striatrackheightselkeys_tests {
+    use super::*;
+
+    /// The chords step the selected clips' tracks 40 -> 64, refuse at 64, then 64 -> 40 -> 24, through the key reader;
+    /// as text they are not taken; view only (no undo step, not dirty, selection kept); each chord is in its word's help
+    /// row with the word's phrase.
+    #[test]
+    fn striatrackheightselkeys_chords_step_the_selected_tracks() {
+        let (mut tl, src) = synth_fixture();
+        tl.add_track(Kind::Video);
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(1, 1).unwrap();
+        let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
+        assert!(key(&mut f, "Ctrl+Alt+Shift+plus"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 2 selected tracks up a rung"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (1, 64)]);
+        assert!(key(&mut f, "Ctrl+Alt+Shift+plus"));
+        assert_eq!(f.last_error.take().as_deref(), Some("track-height: every selected track is already at 64"));
+        assert!(key(&mut f, "Ctrl+Alt+Shift+underscore"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 2 selected tracks down a rung"));
+        assert_eq!(f.track_heights(), vec![(0, 40), (1, 40)]);
+        assert!(key(&mut f, "Ctrl+Alt+Shift+underscore"));
+        assert_eq!(f.track_heights(), vec![(0, 24), (1, 24)]);
+        assert!(!f.on(&SMessage::BrowserText("Ctrl+Alt+Shift+plus".into())), "a named chord is read from BrowserKey only");
+        assert_eq!(f.state.set, vec![(0, 0), (1, 1)]);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        let rows = help_rows();
+        for (k, w) in [("Ctrl+Alt+Shift+plus", "track-height sel +"), ("Ctrl+Alt+Shift+underscore", "track-height sel -")] {
+            assert!(KEYS.contains(&(k, w)), "{k}");
+            assert!(!VERBS.contains(&w), "{w}: a key's word, no button");
+            let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+            assert_eq!(row.1, help_phrase(w));
+            assert_ne!(row.1, w, "{w}: a phrase, not the word");
+        }
+        println!("striatrackheightselkeys: chords + + - - -> {:?}, help rows named", f.track_heights());
+    }
+
+    /// With no selection a chord is taken and refused by name; while the help shows a chord only dismisses it.
+    #[test]
+    fn striatrackheightselkeys_no_selection_and_help_dismiss() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        for k in ["Ctrl+Alt+Shift+plus", "Ctrl+Alt+Shift+underscore"] {
+            assert!(f.on(&SMessage::BrowserKey(k.into())), "{k}");
+            assert_eq!(f.last_error.take().as_deref(), Some("track-height: sel needs a selected clip"), "{k}");
+        }
+        f.state.select(0, 0).unwrap();
+        assert!(f.verb("help"));
+        assert!(f.help_shown());
+        assert!(f.on(&SMessage::BrowserKey("Ctrl+Alt+Shift+plus".into())));
+        assert!(!f.help_shown(), "the chord dismisses the help");
+        assert_eq!((f.track_heights(), f.note.take(), f.last_error.take()), (Vec::new(), None, None), "the dismissing chord is not applied");
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        println!("striatrackheightselkeys: no selection refused twice, help dismissed unapplied");
     }
 }
