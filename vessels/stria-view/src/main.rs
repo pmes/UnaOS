@@ -9926,7 +9926,7 @@ mod striaclipdurstepripplebuttons_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,duration+ripple");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+        assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 21))); // B[0,10)@10 grown one tick: src_out 11, end 10 + 11 = 21
         assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
         let errors = drive(&mut face, "duration-ripple");
         assert!(errors.is_empty(), "{errors:?}");
