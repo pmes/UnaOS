@@ -3331,14 +3331,14 @@ pub fn add_title(st: &mut EditorState, text: &str) -> Result<(), EditError> {
 // ---- STRIACLIPGAINFACE (LEDGER SR838): the gain / fade words and their message line (named tail block) ----
 // `gain-` / `gain+` / `gain [<dB>]` / `fade-in [<frames|tc>]` / `fade-out [<frames|tc>]` ride timeline_core's ONE verb
 // dispatch (`EditorState::verb`: `Timeline::set_gain` / `set_fades` through the one commit). The face puts the outcome on
-// its message line: `gain -3.0 dB` / `fade-in 10, fade-out 0` after an edit (finish_export's precedent for a success
+// its message row (the face note since SR9893; a refusal on `last_error`): `gain -3.0 dB` / `fade-in 10, fade-out 0` after an edit (finish_export's precedent for a success
 // line), `<word>: <EditError>` for a refusal (the edit dropped).
 impl Face {
     /// The gain / fade words; `None` for any other word.
     fn clip_audio_verb(&mut self, v: &str) -> Option<bool> {
         let word = v.split_ascii_whitespace().next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out" | "fade-both"))?; // STRIAFADEBOTH (SR9233): the message line prints both fades
         match self.state.verb(v) {
-            Some(Ok(())) => self.last_error = self.state.selected().map(|c| audio_line(word, &c, &self.set_clips())), // STRIAFADESLINE (SR9254): the line names the set (file tail)
+            Some(Ok(())) => self.track_gain_note(self.state.selected().map(|c| audio_line(word, &c, &self.set_clips()))), // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
             Some(Err(e)) => self.last_error = Some(format!("{word}: {e}")),
             None => return None,
         }
@@ -5777,7 +5777,7 @@ impl Face {
         v.split_ascii_whitespace().next().filter(|w| matches!(*w, "track-gain" | "track-gain-" | "track-gain+"))?;
         match self.state.verb(v) {
             Some(Ok(())) => {
-                self.track_gain_note(v); // STRIATRACKGAINMSG (SR9880): the success line is the face note (file tail)
+                self.track_gain_note(self.gain_track(v).and_then(|t| self.state.timeline.tracks.get(t).map(|tr| format!("track-gain: {} {}", track_word(&self.state.timeline, t), db_words(tr.gain_cdb))))); // STRIATRACKGAINMSG (SR9880): the success line is the face note (file tail); STRIACLIPGAINMSG (SR9893): the line built here, handed in
             }
             Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
             None => return None,
@@ -20115,11 +20115,10 @@ impl Face {
 // SR901's track gain words put `track-gain: A1 -6.0 dB` (the track `gain_track` names, `track_word`, `db_words`) on the
 // face note through SR9243's one writer `set_note`, as SR9024's mute / solo do; `last_error` is cleared so the note shows
 // (`message_text` reads `last_error` first). A refusal stays `<the word as typed>: <EditError>` on `last_error`.
+// STRIACLIPGAINMSG (SR9893): SR838's clip gain / fade words hand their `audio_line` to the same fn (each caller builds its line).
 impl Face {
-    /// STRIATRACKGAINMSG (SR9880): the success line of a track gain word `v`, on the note.
-    fn track_gain_note(&mut self, v: &str) {
-        let tl = &self.state.timeline;
-        let line = self.gain_track(v).and_then(|t| tl.tracks.get(t).map(|tr| format!("track-gain: {} {}", track_word(tl, t), db_words(tr.gain_cdb))));
+    /// STRIATRACKGAINMSG (SR9880): the success line of a track or clip gain word, built by its caller, on the note.
+    fn track_gain_note(&mut self, line: Option<String>) {
         self.last_error = None;
         self.set_note(line);
     }

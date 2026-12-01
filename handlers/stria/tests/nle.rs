@@ -4023,16 +4023,16 @@ fn striaclipgainface_gain_steps_read_on_the_message_line_and_undo() {
         assert!(face.verb("gain+"));
     }
     assert_eq!(face.state.selected().unwrap().gain_cdb, 300);
-    assert_eq!(face.last_error.take().as_deref(), Some("gain +3.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("gain +3.0 dB"));
     assert_eq!(face.state.undo_depth(), 3);
     assert!(face.verb("undo"));
     assert_eq!(face.state.selected().unwrap().gain_cdb, 200);
     assert!(face.verb("undo") && face.verb("undo"));
     assert_eq!(face.state.selected().unwrap().gain_cdb, 0, "undo restores unity");
     assert!(face.verb("gain-"));
-    assert_eq!(face.last_error.take().as_deref(), Some("gain -1.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("gain -1.0 dB"));
     assert!(face.verb("gain"));
-    assert_eq!(face.last_error.take().as_deref(), Some("gain 0.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("gain 0.0 dB"));
     assert_eq!(stria::nle_face::db_words(-350), "-3.5 dB");
 }
 
@@ -4040,7 +4040,7 @@ fn striaclipgainface_gain_steps_read_on_the_message_line_and_undo() {
 fn striaclipgainface_gain_absolute_and_out_of_range_refused_by_name() {
     let mut face = striaclipgainface_face();
     assert!(face.verb("gain -3"));
-    assert_eq!(face.last_error.take().as_deref(), Some("gain -3.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("gain -3.0 dB"));
     let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
     assert!(face.verb("gain -200"));
     assert_eq!(face.last_error.take(), Some(format!("gain: {}", timeline_core::EditError::Gain)));
@@ -4055,7 +4055,7 @@ fn striaclipgainface_gain_absolute_and_out_of_range_refused_by_name() {
 fn striaclipgainface_fades_longer_than_the_clip_refused_and_cleared() {
     let mut face = striaclipgainface_face();
     assert!(face.verb("fade-in 10"));
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 10, fade-out 0"));
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 10, fade-out 0"));
     assert!(face.verb("fade-out 15"));
     assert_eq!(face.last_error.take(), Some(format!("fade-out: {}", timeline_core::EditError::Fade)));
     let c = face.state.selected().unwrap();
@@ -4777,7 +4777,7 @@ fn striamultiselect_shift_click_two_clips_gain_steps_both_one_undo() {
     assert!(face.verb("gain+"));
     let g = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| c.gain_cdb).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(g(&face), vec![vec![0, 100, 0], vec![0, 0, 100]], "both selected clips stepped, the rest unity");
-    assert_eq!(face.last_error.take().as_deref(), Some("gain +1.0 dB on 2 clips")); // STRIAGAINSLINE (SR9267): the line names the set
+    assert_eq!(face.note.take().as_deref(), Some("gain +1.0 dB on 2 clips")); // STRIAGAINSLINE (SR9267): the line names the set
     assert_eq!(face.state.undo_depth(), 1, "ONE commit for the set");
     assert!(face.verb("gain -2"));
     assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, -200]]);
@@ -7761,7 +7761,7 @@ fn striafadeset_shift_click_two_clips_fade_in_both_one_undo() {
     assert!(face.verb("fade-in 2"));
     let f = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| (c.fade_in, c.fade_out)).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(f(&face), vec![vec![(0, 0), (2, 0), (0, 0)], vec![(0, 0), (0, 0), (2, 0)]], "both selected clips faded, the rest none");
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 0 on 2 clips")); // STRIAFADESLINE (SR9254): the line names the set
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 2, fade-out 0 on 2 clips")); // STRIAFADESLINE (SR9254): the line names the set
     assert_eq!(face.state.undo_depth(), 1, "ONE commit for the set");
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo restores the whole set");
@@ -8930,9 +8930,9 @@ fn striatrackgainkeys_keys_drive_the_audio_words() {
     let mut face = nlefaceexport_face(tl, src);
     face.state.select(1, 0).unwrap();
     assert!(nle5drangekeys_press(&mut face, "v"));
-    assert_eq!((face.last_error.take().as_deref(), face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (Some("gain -1.0 dB"), -100, 1));
+    assert_eq!((face.note.take().as_deref(), face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (Some("gain -1.0 dB"), -100, 1));
     assert!(nle5drangekeys_press(&mut face, "V"));
-    assert_eq!((face.last_error.take().as_deref(), face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (Some("gain 0.0 dB"), 0, 2));
+    assert_eq!((face.note.take().as_deref(), face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (Some("gain 0.0 dB"), 0, 2));
     assert!(nle5drangekeys_press(&mut face, ":"));
     assert_eq!((face.note.take().as_deref(), face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (Some("track-gain: A1 -1.0 dB"), -100, 3));
     assert!(nle5drangekeys_press(&mut face, "\""));
@@ -20535,7 +20535,7 @@ fn striafadeboth_shift_click_two_clips_fade_both_one_undo() {
     assert!(face.verb("fade-both 2"));
     let f = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| (c.fade_in, c.fade_out)).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert_eq!(f(&face), vec![vec![(0, 0), (2, 2), (0, 0)], vec![(0, 0), (0, 0), (2, 2)]], "both fades of both selected clips, the rest none");
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 2 on 2 clips")); // STRIAFADESLINE (SR9254): the line names the set
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 2, fade-out 2 on 2 clips")); // STRIAFADESLINE (SR9254): the line names the set
     assert_eq!(face.state.undo_depth(), 1, "ONE commit for the set");
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo restores the whole set");
@@ -20969,15 +20969,15 @@ fn striafadesline_set_line_and_the_chord() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 2)), vec![(0, 1), (1, 2)]));
     let f = |f: &stria::nle_face::Face| f.state.timeline.tracks.iter().map(|t| t.clips.iter().map(|c| (c.fade_in, c.fade_out)).collect::<Vec<_>>()).collect::<Vec<_>>();
     assert!(face.verb("fade-both 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2, fade-out 2 on 2 clips"));
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 2, fade-out 2 on 2 clips"));
     face.state.seek(15); // on V1's B (10..20), off A1's clip (25..35)
     assert!(face.verb("fade-in"));
     assert_eq!(f(&face), vec![vec![(0, 0), (5, 2), (0, 0)], vec![(0, 0), (0, 0), (2, 2)]], "B faded to the playhead, A1 skipped");
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 2..5, fade-out 2 on 2 clips")); // STRIAGAINRANGE (SR9284): the range
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 2..5, fade-out 2 on 2 clips")); // STRIAGAINRANGE (SR9284): the range
     assert_eq!(face.state.undo_depth(), 2);
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+B".into())));
     assert_eq!(f(&face), vec![vec![(0, 0); 3], vec![(0, 0); 3]], "the chord clears both fades of the set");
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 0, fade-out 0 on 2 clips"));
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 0, fade-out 0 on 2 clips"));
     assert_eq!(face.state.undo_depth(), 3, "one undo step per word");
     assert!(face.on(&bandy::SMessage::BrowserKey("Meta+Shift+B".into())));
     assert_eq!(face.state.undo_depth(), 3, "already clear: no commit");
@@ -21294,17 +21294,17 @@ fn striagainsline_set_gain_line() {
     face.on(&nle3eslipdrag_btn(true, x, y, 0));
     face.on(&nle3eslipdrag_btn(false, x, y, 0));
     assert!(face.verb("gain -3"));
-    assert_eq!(face.last_error.take().as_deref(), Some("gain -3.0 dB"), "a one-clip line reads as today");
+    assert_eq!(face.note.take().as_deref(), Some("gain -3.0 dB"), "a one-clip line reads as today");
     let (x, y) = face.layout().point(1, 30); // A1's A[23,33)@25
     face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
     face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 2)), vec![(0, 1), (1, 2)]));
     assert!(face.verb("gain+"));
     assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, 100]], "each clip stepped by its own gain");
-    assert_eq!(face.last_error.take().as_deref(), Some("gain -2.0..+1.0 dB on 2 clips")); // STRIAGAINRANGE (SR9284): the range
+    assert_eq!(face.note.take().as_deref(), Some("gain -2.0..+1.0 dB on 2 clips")); // STRIAGAINRANGE (SR9284): the range
     assert!(face.verb("gain -2"));
     assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, -200]]);
-    assert_eq!(face.last_error.take().as_deref(), Some("gain -2.0 dB on 2 clips"));
+    assert_eq!(face.note.take().as_deref(), Some("gain -2.0 dB on 2 clips"));
     assert_eq!(face.state.undo_depth(), 3, "one undo step per word");
     assert!(face.verb("undo"));
     assert_eq!(g(&face), vec![vec![0, -200, 0], vec![0, 0, 100]]);
@@ -21734,20 +21734,20 @@ fn striagainrange_set_range_line() {
     face.on(&nle3eslipdrag_btn(true, x, y, 0));
     face.on(&nle3eslipdrag_btn(false, x, y, 0));
     assert!(face.verb("gain -6"));
-    assert_eq!(face.last_error.take().as_deref(), Some("gain -6.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("gain -6.0 dB"));
     let (x, y) = face.layout().point(1, 30); // A1's A[23,33)@25
     face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
     face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 2)), vec![(0, 1), (1, 2)]));
     assert!(face.verb("gain+"));
     assert_eq!(g(&face), vec![vec![0, -500, 0], vec![0, 0, 100]], "each clip stepped by its own gain");
-    assert_eq!(face.last_error.take().as_deref(), Some("gain -5.0..+1.0 dB on 2 clips"));
+    assert_eq!(face.note.take().as_deref(), Some("gain -5.0..+1.0 dB on 2 clips"));
     assert!(face.verb("fade-both 3"));
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 3, fade-out 3 on 2 clips"));
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 3, fade-out 3 on 2 clips"));
     face.state.seek(15); // on V1's B (10..20), off A1's clip (25..35)
     assert!(face.verb("fade-in"));
     assert_eq!(f(&face), vec![vec![(0, 0), (5, 3), (0, 0)], vec![(0, 0), (0, 0), (3, 3)]], "B faded to the playhead, A1 skipped");
-    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 3..5, fade-out 3 on 2 clips"));
+    assert_eq!(face.note.take().as_deref(), Some("fade-in 3..5, fade-out 3 on 2 clips"));
     assert_eq!(face.state.undo_depth(), 4, "one undo step per word");
 }
 // ---- STRIAEXTRACTKEYS (LEDGER SR9280): Alt+; / Alt+' fire `lift-marks` / `extract-marks`, with help rows (named tail block) ----
@@ -28836,4 +28836,40 @@ fn striatrackgainmsg_track_gain_line_on_note() {
     assert_eq!(face.last_error.clone(), Some(format!("track-gain A1 x: {}", EditError::Gain)));
     assert_eq!(face.note.as_deref(), Some("track-gain: A1 -6.0 dB"));
     println!("striatrackgainmsg: track-gain A1 -6 -> note track-gain: A1 -6.0 dB, no error line");
+}
+
+// ---- STRIACLIPGAINMSG (LEDGER SR9893): the clip gain / fade success line on the face note (named tail block) ----
+
+/// M3: a stale refusal then `gain -3`: `last_error` cleared, the note and the message row read the line (one undo step);
+/// `fade-in 10` writes its line on the note; a refusal after it sets `last_error` and keeps the note.
+#[test]
+fn striaclipgainmsg_clip_gain_line_on_note() {
+    let mut face = striaclipgainface_face();
+    assert!(face.verb("gain -200"));
+    assert_eq!(face.last_error.clone(), Some(format!("gain: {}", EditError::Gain)));
+    assert_eq!(face.note, None);
+    assert!(face.verb("gain -3"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("gain -3.0 dB")));
+    assert_eq!(face.message_text().as_deref(), Some("gain -3.0 dB"));
+    assert_eq!((face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (-300, 1));
+    assert!(face.verb("fade-in 10"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("fade-in 10, fade-out 0")));
+    assert!(face.verb("gain -200"));
+    assert_eq!(face.last_error.clone(), Some(format!("gain: {}", EditError::Gain)));
+    assert_eq!(face.note.as_deref(), Some("fade-in 10, fade-out 0"));
+    println!("striaclipgainmsg: gain -3 -> note gain -3.0 dB, no error line");
+}
+
+/// M3: with an `info` line standing, a successful gain word leaves the note set and the message row showing the info line
+/// (`message_text` reads `info_text` before the note).
+#[test]
+fn striaclipgainmsg_info_line_wins_the_row() {
+    let mut face = striasourceinfo_face();
+    assert!(face.verb("info"));
+    let info = face.message_text().expect("the info line");
+    assert!(info.starts_with("info: "), "{info}");
+    assert!(face.verb("gain -3"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("gain -3.0 dB")));
+    assert_eq!(face.message_text(), Some(info));
+    println!("striaclipgainmsg: info standing, gain -3 -> note set, row shows the info line");
 }

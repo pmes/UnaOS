@@ -2341,7 +2341,7 @@ mod striatrackgainkeys_tests {
     fn striatrackgainkeys_witness_key_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(drive(&mut face, "at:12:1,key:v"), vec!["gain -1.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "at:12:1,key:v"), face.note.as_deref()), (Vec::<String>::new(), Some("gain -1.0 dB"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
         assert_eq!((drive(&mut face, "key::"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
         assert!(drive(&mut face, "key:Q").is_empty());
         assert_eq!((face.state.timeline.tracks[1].muted, face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (true, -100, 3));
@@ -4736,11 +4736,11 @@ mod striafadeboth_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:15:0,fade-both:2");
-        assert_eq!(errors, vec![String::from("fade-in 2, fade-out 2")]);
+        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("fade-in 2, fade-out 2"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
         let c = face.state.selected().expect("a clip selected");
         assert_eq!((c.fade_in, c.fade_out), (2, 2));
         let errors = drive(&mut face, "fade-both");
-        assert_eq!(errors, vec![String::from("fade-in 0, fade-out 0")]);
+        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("fade-in 0, fade-out 0"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
         let c = face.state.selected().expect("a clip selected");
         assert_eq!((c.fade_in, c.fade_out), (0, 0));
         println!("striafadeboth witness: fade-both:2 -> (2, 2), bare -> (0, 0)");
@@ -8588,5 +8588,25 @@ mod striatrackgainmsg_tests {
         assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(note_json(&face), "");
         println!("striatrackgainmsg witness: track-gain:A1:-6 -> note track-gain: A1 -6.0 dB, no errors");
+    }
+}
+
+// ---- STRIACLIPGAINMSG (LEDGER SR9893): the clip gain / fade success line on the witness's note (named tail block) ----
+#[cfg(test)]
+mod striaclipgainmsg_tests {
+    use super::*;
+
+    /// M3: `at:12:1,key:v` lists no error and the witness line carries `"note":"gain -1.0 dB"`; with the clip deselected
+    /// `key:v` is listed under errors, and its input clears the note (`laid_clear`), so the field goes.
+    #[test]
+    fn striaclipgainmsg_witness_note_json() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:1,key:v").is_empty());
+        assert_eq!(note_json(&face), r#","note":"gain -1.0 dB""#);
+        face.state.deselect();
+        assert_eq!(drive(&mut face, "key:v"), vec![format!("gain-: {}", timeline_core::EditError::NoClip)]);
+        assert_eq!(note_json(&face), "");
+        println!("striaclipgainmsg witness: key:v -> note gain -1.0 dB, no errors");
     }
 }
