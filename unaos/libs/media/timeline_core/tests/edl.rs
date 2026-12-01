@@ -1331,3 +1331,12 @@ fn striasnapshotedl_write_parse_kept() {
     assert_eq!(edl::parse_kept(&dropped, 25).unwrap()[0].1.sources[0].duration, 1500);
     println!("striasnapshotedl: empty -> write's bytes; 16 versions round-trip; nested inert; bad quote / bare / repeat -> Syntax; drop-frame document opens");
 }
+// ---- STRIAFITHOSTREEL (LEDGER SR9926): the box a reel's frame is placed in (named tail block) ----
+
+#[test]
+fn striafithostreel_reel_box_is_the_project() {
+    assert_eq!(timeline_core::reel_box((64, 48), (64, 48)), (64, 48), "a reel of the project's size: its own box");
+    assert_eq!(timeline_core::reel_box((32, 24), (64, 48)), (64, 48), "a reel of another size: the project's box");
+    assert_eq!(timeline_core::reel_box((32, 24), (0, 0)), (32, 24), "an unsized project: the reel's own box");
+    println!("striafithostreel: reel_box 32x24 on 64x48 -> 64x48, on 0x0 -> 32x24");
+}

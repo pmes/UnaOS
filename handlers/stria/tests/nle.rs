@@ -28922,3 +28922,51 @@ fn striasnapshotedl_save_open_round_trip() {
     assert_eq!(bad.state.snapshot_names(), Vec::<&str>::new(), "a refused read keeps none (parse_kept reads all or nothing)");
     println!("striasnapshotedl: keep v1, split, save -> file carries v1; reopen lists v1, restore -> fixture; broken line -> named refusal");
 }
+// ---- STRIAFITHOSTREEL (LEDGER SR9926): a second reel of another size is fitted into the project (named tail block) ----
+// NLE-FIT-HOST-REEL: `reel_rgba` refused a reel whose first size was not the project's (`source 1 frame 8x8 is not the
+// project size`); it now places the frame into the project's box (`timeline_core::reel_box`) by the reel's fit.
+
+/// Sequence A (16x8, red) at tick 0 then sequence B (8x8, green, size policy `fit`) at tick 1 on one video track.
+fn striafithostreel_render(name: &str, fit: SizePolicy) -> Vec<(i64, u32, u32, Vec<u8>)> {
+    let a_pat = striaimportimagesequence_dir(&format!("{name}_a"), 16, 8, &[(1, [200, 0, 0])]);
+    let b_pat = striaimportimagesequence_dir(&format!("{name}_b"), 8, 8, &[(1, [0, 200, 0])]);
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 1);
+    let b = tl.add_source("B", 1);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 1, 0), Clip::new(b, 0, 1, 1)];
+    let tl = tl.set_size_policy(b, fit).unwrap();
+    let mut src = Sources::new(&tl);
+    src.add_sequence(a, &a_pat).unwrap();
+    src.add_sequence(b, &b_pat).unwrap();
+    let mut sink = StriaTitleFrames::default();
+    let r = render(&tl, 0..2, &src, &mut sink).unwrap();
+    assert_eq!((r.width, r.height), (16, 8), "the first reel sizes the project");
+    assert_eq!(sink.0.len(), 2);
+    sink.0
+}
+
+/// The RGBA of pixel (`x`, `y`) of a 16-wide frame.
+fn striafithostreel_px(f: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let i = (y * 16 + x) * 4;
+    [f[i], f[i + 1], f[i + 2], f[i + 3]]
+}
+
+#[test]
+fn striafithostreel_second_reel_of_another_size_letterboxes() {
+    let frames = striafithostreel_render("letterbox", SizePolicy::Letterbox);
+    let (t, w, h, ref px) = frames[1];
+    assert_eq!((t, w, h), (1, 16, 8), "the 8x8 reel placed in the 16x8 project");
+    assert_eq!(striafithostreel_px(px, 8, 4), [0, 200, 0, 255], "the centre is the reel's picture");
+    assert_eq!(striafithostreel_px(px, 0, 4), timeline_core::view::FIELD, "the bars are FIELD");
+    println!("striafithostreel: 8x8 reel on a 16x8 project -> letterboxed, was refused");
+}
+
+#[test]
+fn striafithostreel_second_reel_stretches_by_its_policy() {
+    let frames = striafithostreel_render("stretch", SizePolicy::Stretch);
+    let (t, w, h, ref px) = frames[1];
+    assert_eq!((t, w, h), (1, 16, 8));
+    assert_eq!(striafithostreel_px(px, 0, 4), [0, 200, 0, 255], "stretched to the project's edge");
+    println!("striafithostreel: 8x8 reel, size stretch -> fills the 16x8 project");
+}
