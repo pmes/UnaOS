@@ -9852,3 +9852,80 @@ fn striaclipreverseedge_audio_edge_explicit_rides_derived_refuses() {
     assert_eq!(d.reverse_run(1, 1, 3), Err(EditError::Swap), "a derived crossfade on the edge head");
     println!("striaclipreverseedge: explicit xfade kept at 10, derived refused");
 }
+// ---- STRIACLIPSWAPLINKS (LEDGER SR9833, re-cut SR10076): the swap partners picked by clip links (named tail block) ----
+
+/// STRIACLIPSWAPLINKS: `base()` with A1 = V1 linked pairwise (A in group 1, B in group 2) and an UNLINKED tick mirror A2.
+fn striaclipswaplinks_base() -> (Timeline, usize, SourceId, SourceId) {
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let k = tl.add_track(Kind::Audio);
+    tl.tracks[k].clips = tl.tracks[0].clips.clone();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap().set_group(&[(0, 1), (1, 1)], 2).unwrap();
+    (tl, k, a, b)
+}
+
+/// Selecting the linked A takes its A1 mate, and `swap-next` swaps V1 and A1 by their links in ONE undo step: the groups
+/// ride with their clips, the unlinked tick mirror A2 is left alone (links, not ticks), the set follows to both moved
+/// clips, and `swap-prev` puts it back. From the audio primary the op is the same value; the sync word on a linked set
+/// goes by the links too.
+#[test]
+fn striaclipswaplinks_linked_pair_swaps_by_links() {
+    use timeline_core::editor::EditorState;
+    let (tl, k, a, b) = striaclipswaplinks_base();
+    let want = vec![Clip { group: 2, ..Clip::new(b, 20, 30, 0) }, Clip { group: 1, ..Clip::new(a, 0, 10, 10) }];
+    let s = tl.swap_runs_linked(0, 0, 1, 2).unwrap();
+    assert_eq!((&s.tracks[0].clips, &s.tracks[1].clips), (&want, &want));
+    assert_eq!(s.tracks[k].clips, tl.tracks[k].clips, "an unlinked tick mirror is no partner");
+    assert_eq!(tl.swap_runs_linked(1, 0, 1, 2).unwrap(), s, "from the audio track: the same value");
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set, vec![(0, 0), (1, 0)], "the mate comes with the pick");
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth(), st.selection), (&s, 1, Some((0, 1))));
+    assert_eq!(st.set, vec![(0, 1), (1, 1)], "the set follows to both moved clips");
+    assert_eq!(st.verb("swap-prev"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 2), "and back");
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("swap-next sync"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.selection), (&s, Some((1, 1))), "the sync word on a linked set: by links");
+    println!("striaclipswaplinks: V1 and A1 swapped by link in one undo step, A2 alone");
+}
+
+/// The strict rule refuses the whole op `EditError::Swap`, nothing moved and no undo step: the neighbour unlinked, a mate
+/// outside the run on the same track, one group across the run and its neighbour, and a J-cut mate that would move a
+/// different distance.
+#[test]
+fn striaclipswaplinks_strict_refusals() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, a, b) = striaclipswaplinks_base();
+    let lone = tl.set_group(&[(0, 1), (1, 1)], 0).unwrap();
+    assert_eq!(lone.swap_runs_linked(0, 0, 1, 2), Err(EditError::Swap), "the neighbour's partner is not linked");
+    let mut st = EditorState::new(lone.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::Swap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&lone, 0));
+    let mut out = tl.clone();
+    out.tracks[0].clips.push(Clip { group: 1, ..Clip::new(a, 50, 60, 40) });
+    assert_eq!(out.swap_runs_linked(0, 0, 1, 2), Err(EditError::Swap), "a mate on the track outside the runs");
+    let across = tl.set_group(&[(0, 0), (0, 1), (1, 0), (1, 1)], 1).unwrap();
+    assert_eq!(across.swap_runs_linked(0, 0, 1, 2), Err(EditError::Swap), "one group in the run and its neighbour");
+    let mut jcut = tl.clone();
+    jcut.tracks[1].clips[1] = Clip { group: 2, ..Clip::new(b, 20, 32, 10) };
+    assert_eq!(jcut.swap_runs_linked(0, 0, 1, 2), Err(EditError::Swap), "the mate would move 12, its partner 10");
+    println!("striaclipswaplinks: unlinked neighbour, outside mate, shared group, J-cut -> {}", EditError::Swap);
+}
+
+/// After `alone` the set is the clip by itself and the bare swap moves V1 only: its A1 mate stays where it was.
+#[test]
+fn striaclipswaplinks_alone_stays_one_track() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _, _) = striaclipswaplinks_base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.swap_runs(0, 0, 1, 2).unwrap());
+    assert_eq!(st.timeline.tracks[1].clips, tl.tracks[1].clips, "the mate is not carried");
+    println!("striaclipswaplinks: alone + swap-next moves V1 only");
+}

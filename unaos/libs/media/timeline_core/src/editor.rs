@@ -7121,7 +7121,7 @@ impl EditorState {
     /// STRIACLIPSWAP: the selected clip trades places with its next (`next`) or previous neighbour.
     pub fn swap_selected(&mut self, next: bool) -> Result<(), EditError> { self.swap_selected_by(next, false) } fn swap_selected_by(&mut self, next: bool, sync: bool) -> Result<(), EditError> { // STRIACLIPSWAPSYNC (SR9279): the body takes `sync` (the `swap-next sync` / `swap-prev sync` words, file tail)
         let (t, i) = self.selection.ok_or(EditError::NoClip)?;
-        let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?; // STRIACLIPSWAPMORE (SR9220): the set as one run (file tail)
+        let (lo, hi) = self.selected_run().or_else(|| self.selected_linked_run()).ok_or(EditError::Swap)?; // STRIACLIPSWAPLINKS (SR9833, re-cut SR10076): or the primary's run with its link mates (file tail); STRIACLIPSWAPMORE (SR9220): the set as one run (file tail)
         let (a, m, b) = if next { (lo, hi + 1, hi + 2) } else { (lo.checked_sub(1).ok_or(EditError::Swap)?, lo, hi + 1) };
         let tl = self.swap_runs_picked(sync, t, a, m, b)?; // STRIACLIPSWAPSYNC (SR9279): `swap_runs`, or `swap_runs_sync` for the sync words (file tail)
         self.timeline.swap_keeps_fades(&tl)?; // STRIACLIPSWAPAUDIOPAIR (SR9873): an implied audio fade on a track the swap does not move is refused `SwapFade`, before the commit (lib.rs file tail)
@@ -9254,7 +9254,7 @@ impl EditorState {
 impl EditorState {
     /// STRIACLIPSWAPSYNC: the swap op the words pick: the bare `swap_runs`, or `swap_runs_sync` when `sync`.
     fn swap_runs_picked(&self, sync: bool, t: usize, a: usize, m: usize, b: usize) -> Result<Timeline, EditError> {
-        if sync { self.timeline.swap_runs_sync(t, a, m, b) } else { self.timeline.swap_runs(t, a, m, b) }
+        if self.swap_set_linked() { self.timeline.swap_runs_linked(t, a, m, b) } else if sync { self.timeline.swap_runs_sync(t, a, m, b) } else { self.timeline.swap_runs(t, a, m, b) } // STRIACLIPSWAPLINKS (SR9833, re-cut SR10076): a linked set swaps by its links under either word (file tail)
     }
 }
 
@@ -13529,5 +13529,37 @@ impl EditorState {
             [_, "alone"] | ["alone"] => Some(Err(EditError::NotKind)),
             _ => None,
         }
+    }
+}
+// ---- STRIACLIPSWAPLINKS (LEDGER SR9833, re-cut SR10076): the selected run with its link mates (named tail block) ----
+// Selecting a linked clip takes its whole group (`add_mates`), so the set of a linked run spans tracks and is no one-track
+// run. `selected_linked_run` reads it as the primary's run: the picks on the primary's track consecutive and holding the
+// primary, and the set EXACTLY those picks with their `Timeline::mates`, at least one pick on another track. The swap
+// words then swap through `Timeline::swap_runs_linked` (the partners picked by link, refused `EditError::Swap` by its
+// strict rule) in ONE `commit`; the follow-up `select_many` of the moved run brings each mate back by its group. After
+// `alone` the set is one track again and the bare swap moves the clip by itself.
+impl EditorState {
+    /// STRIACLIPSWAPLINKS: `(first, last)` index of the primary's run when the set is that run plus its link mates on
+    /// other tracks (see the block); `None` otherwise.
+    fn selected_linked_run(&self) -> Option<(usize, usize)> {
+        let (t, i) = self.selection?;
+        let mut on: Vec<usize> = self.set.iter().filter(|&&(tt, _)| tt == t).map(|&(_, ii)| ii).collect();
+        on.sort_unstable();
+        on.dedup();
+        let (&lo, &hi) = (on.first()?, on.last()?);
+        if !on.windows(2).all(|w| w[1] == w[0] + 1) || !(lo..=hi).contains(&i) || !self.swap_set_linked() {
+            return None;
+        }
+        let mut want: Vec<(usize, usize)> = on.iter().flat_map(|&ii| self.timeline.mates(t, ii)).collect();
+        want.sort_unstable();
+        want.dedup();
+        let mut have = self.set.clone();
+        have.sort_unstable();
+        have.dedup();
+        (want == have).then_some((lo, hi))
+    }
+    /// STRIACLIPSWAPLINKS: the set holds a pick off the primary's track (a linked run's mates).
+    fn swap_set_linked(&self) -> bool {
+        self.selection.is_some_and(|(t, _)| self.set.iter().any(|&(tt, _)| tt != t))
     }
 }

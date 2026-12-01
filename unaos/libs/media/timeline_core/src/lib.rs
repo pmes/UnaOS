@@ -6917,7 +6917,7 @@ impl Timeline {
 // every VIDEO track first, then every AUDIO track (a derived audio crossfade pins its audio swap until its video partner
 // has moved, then pairs again on the new cut), so the derived crossfade follows its carried transition in one op. Any
 // refusal refuses the whole op: the selected track's error as the bare op names it, a mirror's as `EditError::Swap`.
-// Clip links (SR863) picking the partners instead of tick mirroring: owed NLE-CLIP-SWAP-LINKS.
+// Clip links (SR863) picking the partners instead of tick mirroring: `swap_runs_linked`, STRIACLIPSWAPLINKS (SR9833, re-cut SR10076, file tail).
 impl Timeline {
     /// STRIACLIPSWAPSYNC: `(track, klo)` of every OTHER track whose clips `klo..klo + (hi - lo)` mirror `lo..hi` of `track`.
     fn swap_mirrors(&self, track: usize, lo: usize, hi: usize) -> Vec<(usize, usize)> {
@@ -6936,11 +6936,17 @@ impl Timeline {
 
     /// STRIACLIPSWAPSYNC: [`Timeline::swap_runs`] on `track` and on every track that mirrors it, video first (see the block).
     pub fn swap_runs_sync(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
+        self.swap_runs_sync_by(track, lo, mid, hi, false)
+    }
+
+    /// STRIACLIPSWAPLINKS (SR9833, re-cut SR10076): the sync swap; `linked` picks the partners by clip link ([`Timeline::swap_runs_linked`]).
+    fn swap_runs_sync_by(&self, track: usize, lo: usize, mid: usize, hi: usize, linked: bool) -> Result<Timeline, EditError> {
         let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
         if !(lo < mid && mid < hi) || hi > t.clips.len() {
             return self.swap_runs(track, lo, mid, hi);
         }
-        self.sync_compose(track, lo, hi, |p, k, klo| p.swap_runs(k, klo, klo + (mid - lo), klo + (hi - lo))) // STRIACLIPREVERSESYNC (SR9898): the order and the loop moved to `sync_compose`, which reverse-order sync shares (file tail)
+        let partners = if linked { self.swap_links(track, lo, mid, hi)? } else { self.swap_mirrors(track, lo, hi) }; // STRIACLIPSWAPLINKS (SR9833, re-cut SR10076): the partners by clip link (file tail)
+        self.sync_compose_by(partners, track, lo, hi, |p, k, klo| p.swap_runs(k, klo, klo + (mid - lo), klo + (hi - lo))) // STRIACLIPREVERSESYNC (SR9898): the order and the loop moved to `sync_compose`, which reverse-order sync shares; STRIACLIPSWAPLINKS (SR10076): now `sync_compose_by`, given the partner list (file tail)
     }
 }
 
@@ -7075,9 +7081,9 @@ impl Timeline {
 // with a NON-participating video track, an explicit record, a fade to / from silence and every outer-edge pin still pin.
 impl Timeline {
     /// STRIASWAPSYNCKEYS: `op` (participant `k`'s run op; STRIACLIPREVERSESYNC SR9898) on the sync op's working value `self`; `orig` is the op's input,
-    /// `track` / `lo..hi` its selected run (see the block).
+    /// `track` / `lo..hi` its selected run, `partners` the op's other participating tracks (STRIACLIPSWAPLINKS SR10076: the mirrors or the link partners) (see the block).
     #[allow(clippy::too_many_arguments)]
-    fn run_carried(&self, orig: &Timeline, track: usize, lo: usize, hi: usize, k: usize, op: impl FnOnce(&Timeline) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
+    fn run_carried(&self, orig: &Timeline, partners: &[(usize, usize)], track: usize, lo: usize, hi: usize, k: usize, op: impl FnOnce(&Timeline) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
         if self.tracks.get(k).is_none_or(|t| t.kind != Kind::Audio) {
             return op(self);
         }
@@ -7085,8 +7091,8 @@ impl Timeline {
             return op(self);
         };
         let (s, e) = (run[0].at, run[run.len() - 1].end());
-        let vids: Vec<usize> = orig
-            .swap_mirrors(track, lo, hi)
+        let vids: Vec<usize> = partners
+            .to_vec()
             .into_iter()
             .map(|(v, _)| v)
             .chain([track])
@@ -8317,12 +8323,18 @@ impl Timeline {
 impl Timeline {
     /// STRIACLIPREVERSESYNC: `op(probe, k, klo)` on `track` and on every track that mirrors run `lo..hi`, video first.
     fn sync_compose(&self, track: usize, lo: usize, hi: usize, op: impl Fn(&Timeline, usize, usize) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
-        let mut order = self.swap_mirrors(track, lo, hi);
+        self.sync_compose_by(self.swap_mirrors(track, lo, hi), track, lo, hi, op) // STRIACLIPSWAPLINKS (SR10076, re-cut of SR9833): the partners are the mirrors; the loop moved to `sync_compose_by`
+    }
+
+    /// STRIACLIPSWAPLINKS (SR10076): [`Timeline::sync_compose`]'s loop over the given partner tracks `(k, klo)` plus `track`, video first;
+    /// `partners` is the mirrors, or the link partners of [`Timeline::swap_runs_linked`].
+    fn sync_compose_by(&self, partners: Vec<(usize, usize)>, track: usize, lo: usize, hi: usize, op: impl Fn(&Timeline, usize, usize) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
+        let mut order = partners.clone();
         order.push((track, lo));
         order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
         let mut tl = self.clone();
         for (k, klo) in order {
-            let r = tl.run_carried(self, track, lo, hi, k, |p| op(p, k, klo)); // STRIASWAPSYNCKEYS (SR9297): an audio participant judged without the transitions riding in this op
+            let r = tl.run_carried(self, &partners, track, lo, hi, k, |p| op(p, k, klo)); // STRIASWAPSYNCKEYS (SR9297): an audio participant judged without the transitions riding in this op
             tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
         }
         Ok(tl)
@@ -8376,5 +8388,67 @@ impl Timeline {
     /// video transition, a fade from silence under a from-black), not an explicit [`AudioXfade`] on its tick.
     fn reverse_derived(&self, track: usize, ci: usize) -> bool {
         self.crossfade_at(track, ci).is_some_and(|x| !self.audio_xfades.iter().any(|a| a.track == track && a.at == x.at))
+    }
+}
+// ---- STRIACLIPSWAPLINKS (LEDGER SR9833, re-cut SR10076): the swap partners picked by clip links (named tail block) ----
+// `swap_runs_linked` is `swap_runs_sync`'s compose (`swap_runs_sync_by` into `sync_compose_by`, SR9898's one loop: video
+// first, one working value, each participant through `run_carried`, the audio probe of SR9297) with the partner list
+// picked by `Clip::group` (SR863) instead of tick mirroring: a track holding a link mate of E = `lo..mid`
+// or L = `mid..hi` swaps its mates of E (Ek) past its mates of L (Lk); a track holding none is left alone, a tick mirror
+// with no link included. The rule is STRICT, so every mate keeps its tick offset to its partner and no mate is left
+// behind; anything else refuses the whole op `EditError::Swap`: one group in both E and L, a member of their groups on
+// `track` outside `lo..hi`, and on another track Ek or Lk not consecutive, one of them empty while the other is not, Lk
+// not starting right after Ek, a clip count other than E's / L's, or a move other than the selected track's (`de` / `dl`
+// of `swap_runs`). With no linked clip in `lo..hi` it is the bare `swap_runs`. The list `swap_links` returns is also the
+// probe's participant list (`run_carried`'s `partners`), so no second partner walk is needed.
+impl Timeline {
+    /// STRIACLIPSWAPLINKS: [`Timeline::swap_runs`] on `track` and on every track holding a link mate of the runs, video
+    /// first, as ONE op (see the block).
+    pub fn swap_runs_linked(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
+        self.swap_runs_sync_by(track, lo, mid, hi, true)
+    }
+
+    /// STRIACLIPSWAPLINKS: `(k, klo)` of every OTHER track whose link mates of `lo..mid` / `mid..hi` of `track` swap with
+    /// them, `klo` the first mate of E there; refused `EditError::Swap` by the block's strict rule.
+    fn swap_links(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Vec<(usize, usize)>, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if !(lo < mid && mid < hi) || hi > t.clips.len() {
+            return Err(EditError::Swap);
+        }
+        let groups = |r: &[Clip]| -> Vec<u32> {
+            let mut g: Vec<u32> = r.iter().map(|c| c.group).filter(|&g| g != 0).collect();
+            g.sort_unstable();
+            g.dedup();
+            g
+        };
+        let (ge, gl) = (groups(&t.clips[lo..mid]), groups(&t.clips[mid..hi]));
+        if ge.iter().any(|g| gl.contains(g)) {
+            return Err(EditError::Swap);
+        }
+        let member = |c: &Clip| c.group != 0 && (ge.contains(&c.group) || gl.contains(&c.group));
+        if t.clips.iter().enumerate().any(|(i, c)| !(lo..hi).contains(&i) && member(c)) {
+            return Err(EditError::Swap);
+        }
+        let de = t.clips[hi - 1].end() - t.clips[mid - 1].end();
+        let dl = t.clips[lo].at - t.clips[mid].at;
+        let run = |v: &[usize]| v.windows(2).all(|w| w[1] == w[0] + 1);
+        let mut out = Vec::new();
+        for (k, tr) in self.tracks.iter().enumerate().filter(|&(k, _)| k != track) {
+            let ek: Vec<usize> = (0..tr.clips.len()).filter(|&i| ge.contains(&tr.clips[i].group)).collect();
+            let lk: Vec<usize> = (0..tr.clips.len()).filter(|&i| gl.contains(&tr.clips[i].group)).collect();
+            if ek.is_empty() && lk.is_empty() {
+                continue;
+            }
+            let (Some(&klo), Some(&kmid)) = (ek.first(), lk.first()) else { return Err(EditError::Swap) };
+            if !run(&ek[..]) || !run(&lk[..]) || ek.len() != mid - lo || lk.len() != hi - mid || kmid != klo + ek.len() {
+                return Err(EditError::Swap);
+            }
+            let (c, khi) = (&tr.clips, kmid + lk.len());
+            if c[khi - 1].end() - c[kmid - 1].end() != de || c[klo].at - c[kmid].at != dl {
+                return Err(EditError::Swap);
+            }
+            out.push((k, klo));
+        }
+        Ok(out)
     }
 }
