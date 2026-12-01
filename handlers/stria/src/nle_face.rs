@@ -11623,7 +11623,7 @@ mod striapacetail_tests {
 // while open it takes `BrowserText` (appended), `BackSpace`, `Return` / `KP_Enter` (closes, fires the trimmed line through
 // `Face::verb`; a word the face does not take is `last_error`) and `Escape` (closes); every other key is taken and ignored.
 // It shows on the message row (`message_text`) as `<text>_`, labels on only, so every labels-off golden is byte-identical.
-// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
+// Owed: NLE-TC-ENTRY-FADE / -MARKER (BUILT by SR9915: `marker-move <tc>` in `tc_amount_verb`) / -NUDGE, NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
 
 /// STRIAGOTOMORE (SR9097): the tick `goto <a>` names: a signed `a` is relative to the playhead `ph`, else absolute.
 fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
@@ -11635,13 +11635,14 @@ fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
 }
 
 impl Face {
-    /// `slip` / `slide <tc>` and `rtrim in|out <tc>`: the signed timecode as ticks, then the integer word through
+    /// `slip` / `slide <tc>`, `rtrim in|out <tc>` and `marker-move <tc>` (SR9915, a position through `goto_target`): the signed timecode as ticks, then the integer word through
     /// [`Face::verb`]; a refusal is `last_error`. `None` for any other word, or an amount that is an integer or no timecode.
     fn tc_amount_verb(&mut self, v: &str) -> Option<bool> {
         let w: Vec<&str> = v.split_whitespace().collect();
         let (word, x) = match w.as_slice() {
             [h @ ("slip" | "slide"), x] => (String::from(*h), *x),
             ["rtrim", e, x] if timeline_core::editor::EDGE_WORDS.contains(e) => (format!("rtrim {e}"), *x), // STRIAENTRYWORDS (SR9169): the editor's one edge list (file tail)
+            ["marker-move", x] if x.contains([':', ';']) => return Some(self.marker_tc_verb(x)), // STRIATCENTRYMARKER (SR9915): a typed position or signed amount re-enters as `marker-move <tick>` (file tail)
             _ => return None,
         };
         if x.parse::<i64>().is_ok() || !x.contains([':', ';']) {
@@ -17221,6 +17222,7 @@ impl Face {
 // `marker-move` takes a tick or `HH:MM:SS:FF` (timeline_core `editor::marker_move_tick`, through `edl::parse_tc`); a
 // malformed argument is refused on `last_error` naming both forms, and a timecode under a non-integral time base (no
 // timecode there) is refused by name, the tick form kept.
+// STRIATCENTRYMARKER (SR9915): a lone timecode argument now meets `edl::tc_entry` first (`tc_amount_verb`), so the face reaches the non-integer-fps branch only for a `:` argument of more than one word (`marker-move 00:00 x`).
 
 impl Face {
     /// STRIAMARKERMOVETC (SR9401): the refusal for word `w`'s malformed argument `rest`.
@@ -20110,5 +20112,33 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATCENTRYMARKER (LEDGER SR9915): marker-move reads a typed position or a signed amount (named tail block) ----
+// NLE-TC-ENTRY-MARKER. `marker-move <tc>` (any argument holding `:` or `;`; `tc_amount_verb`'s one arm) reads through
+// `goto_target`, THE position-or-relative fn over `edl::tc_entry` / `edl::tc_delta`: `marker-move 00:00:01:00` absolute
+// (the drop-frame label on a 29.97 / 59.94 base), `marker-move +00:00:00:08` / `-00:00:00:05` from the marker at the
+// playhead. The tick re-enters `Face::verb` as `marker-move <tick>` (`marker_step_verb` -> `EditorState::step_marker`,
+// ONE commit, its note and refusals). A bad timecode is refused by the reader's own text; a relative move below 0 by
+// `MARKER_TC_BEFORE`. An integer or a text with no `:` / `;` keeps the old road.
+
+/// STRIATCENTRYMARKER (SR9915): the refusal tail of a relative `marker-move` that lands below tick 0.
+const MARKER_TC_BEFORE: &str = "lands before the start";
+
+impl Face {
+    /// STRIATCENTRYMARKER (SR9915): `marker-move <x>` with a timecode `x`: the tick through [`goto_target`], then
+    /// `marker-move <tick>` through [`Face::verb`]; a refusal is `last_error`. Always taken.
+    fn marker_tc_verb(&mut self, x: &str) -> bool {
+        match goto_target(x, self.state.playhead, &self.state.timeline) {
+            Ok(t) if t >= 0 => self.verb(&format!("marker-move {t}")),
+            Ok(_) => {
+                self.last_error = Some(format!("marker-move: {x} {MARKER_TC_BEFORE}{}", usage_tail("marker-move")));
+                true
+            }
+            Err(m) => {
+                self.last_error = Some(format!("marker-move: {m}{}", usage_tail("marker-move")));
+                true
+            }
+        }
     }
 }

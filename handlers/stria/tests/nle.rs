@@ -25182,8 +25182,8 @@ fn striamarkermovetc_face_timecode_moves_with_note() {
     println!("striamarkermovetc: marker-move 00:00:00:20 M1 12 -> 20, undo back");
 }
 
-/// A bad timecode is refused naming both forms; a timecode under a non-integral time base is refused by name and the
-/// tick form still moves; nothing is committed by a refusal.
+/// A bad timecode is refused by `edl::tc_entry`'s own text (STRIATCENTRYMARKER SR9915); on a 1001/30000 base the timecode is
+/// read (drop-frame) and moves, one undo step; nothing is committed by a refusal.
 #[test]
 fn striamarkermovetc_face_refusals_name_both_forms() {
     let mut f = striamarkerjumpkeys_face();
@@ -25191,17 +25191,17 @@ fn striamarkermovetc_face_refusals_name_both_forms() {
     f.state.seek(12);
     let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
     assert!(f.verb("marker-move 00:00:00:25"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00:00:00:25' is not a tick or a timecode HH:MM:SS:FF"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00:00:00:25 is not HH:MM:SS:FF or a frame count"));
     assert!(f.verb("marker-move 00;00;00;20"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00;00;00;20' is not a tick or a timecode HH:MM:SS:FF"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00;00;00;20: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline"));
     assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
     f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
     assert!(f.verb("marker-move 00:00:00:20"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: '00:00:00:20' is a timecode and the time base is not an integer fps (use a tick)"));
-    assert_eq!(f.state.undo_depth(), depth);
+    assert_eq!((f.state.playhead, f.last_error.take()), (20, None));
+    assert_eq!(f.state.undo_depth(), depth + 1);
     assert!(f.verb("marker-move 20"));
-    assert_eq!(f.state.playhead, 20, "the tick form is kept");
-    println!("striamarkermovetc: bad timecode / drop frame / no integer fps refused by name");
+    assert_eq!(f.state.playhead, 20, "the playhead stays at 20");
+    println!("striamarkermovetc: bad timecode / `;` on 25 fps refused by tc_entry's text; 1001/30000 timecode moves");
 }
 // ---- STRIABUTTKEY (LEDGER SR9409): the GTK chord sends butt (named tail block) ----
 
@@ -28815,4 +28815,49 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+
+// ---- STRIATCENTRYMARKER (LEDGER SR9915): marker-move <tc> / <±tc> through `goto_target` on the face (named tail block) ----
+
+/// With M1 at the playhead 12: `marker-move +00:00:00:08` moves it (and the playhead) to 20 and `marker-move -00:00:00:05`
+/// back to 15, each ONE undo step with the note; one undo puts it back at 20.
+#[test]
+fn striatcentrymarker_signed_timecode_moves_marker() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    f.state.seek(12);
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-move +00:00:00:08"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (20, depth + 1));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-move: M1 at 00:00:00:20"));
+    assert!(f.verb("marker-move -00:00:00:05"));
+    assert_eq!((f.state.playhead, f.state.undo_depth()), (15, depth + 2));
+    assert_eq!(f.state.timeline.marker_at(15).map(|m| m.name.as_str()), Some("M1"));
+    assert_eq!(f.note.as_deref(), Some("marker-move: M1 at 00:00:00:15"));
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"), "one undo step");
+    println!("striatcentrymarker: marker-move +00:00:00:08 12 -> 20, -00:00:00:05 20 -> 15, undo back to 20");
+}
+
+/// A relative move below 0 is refused `lands before the start`; a bad timecode and a signed `;` on 25 fps are refused by
+/// the reader's own text; none commits; on a 1001/30000 base `marker-move 00:00:00;20` reads the drop-frame label.
+#[test]
+fn striatcentrymarker_refusals_are_the_readers() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(12, "M1").unwrap();
+    f.state.seek(12);
+    let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
+    assert!(f.verb("marker-move -00:00:01:00"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: -00:00:01:00 lands before the start"));
+    assert!(f.verb("marker-move +00:00:00:30"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00:00:00:30 is not HH:MM:SS:FF or a frame count"));
+    assert!(f.verb("marker-move +00:00:00;01"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-move: 00:00:00;01: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline"));
+    assert_eq!((f.state.timeline.clone(), f.state.undo_depth(), f.note.as_deref()), (tl, depth, None));
+    f.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    assert!(f.verb("marker-move 00:00:00;20"));
+    assert_eq!((f.state.playhead, f.state.undo_depth(), f.last_error.take()), (20, depth + 1, None));
+    assert_eq!(f.state.timeline.marker_at(20).map(|m| m.name.as_str()), Some("M1"));
+    println!("striatcentrymarker: before start / bad tc / `;` on 25 fps refused; 00:00:00;20 on 29.97 moves to 20");
 }
