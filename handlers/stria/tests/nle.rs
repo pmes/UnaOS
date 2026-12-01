@@ -29624,3 +29624,26 @@ fn strialinknotecountunlink_face_unlink_note() {
     assert_eq!(face.state.undo_depth(), 2, "link, unlink");
     println!("strialinknotecountunlink: refused, no-op 0 linked, pair 2 unlinked");
 }
+// ---- STRIACLIPSWAPLINKS (LEDGER SR9833, re-cut SR10076): the bare swap word carries the link mates (named tail block) ----
+
+/// On the fixture with its V1 / A1 pairs linked (`link_av`), selecting B[0,10)@10 takes its A1 mate, and the BARE
+/// `swap-next` swaps it past A[23,33)@25 on both tracks: no error, one undo step, the mates keep one group each.
+#[test]
+fn striaclipswaplinks_face_word_swaps_linked_pair() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl0 = tl0.link_av();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert_eq!(face.state.set, vec![(0, 1), (1, 1)], "the link mate comes with the pick");
+    assert!(face.verb("swap-next"));
+    assert_eq!(face.last_error.take(), None);
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)];
+    let bare = |k: usize| -> Vec<Clip> { face.state.timeline.tracks[k].clips.iter().map(|c| Clip { group: 0, ..*c }).collect() };
+    assert_eq!((bare(0), bare(1)), (want.clone(), want));
+    let (v, au) = (&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips);
+    assert!(v.iter().zip(au.iter()).all(|(x, y)| x.group != 0 && x.group == y.group), "each mate keeps its partner");
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 2)), 1));
+    println!("striaclipswaplinks: bare swap-next moved the linked B to 25 on V1 and A1");
+}
