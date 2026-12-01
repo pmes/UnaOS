@@ -20252,23 +20252,24 @@ impl Face {
 // A face's document was fixed at `Face::new` (SR884's NLE-RECENT-OPEN). `open-recent <n>` (1-based, in the order
 // `--do recent` prints Principia's `stria.recent`; entry 1 is the window's own document) opens that file IN this face: the
 // EDL read and parsed once (`edl::parse`), its reels found by THE reel walk stria-view's `load` calls too
-// ([`add_doc_reels`]: this session's reel paths by reel name, else the document's `* UNA SEQPATH`), then a FRESH face built
+// ([`add_doc_reels`]: this session's reel paths by reel name, then the document's `* UNA MEDIAPATH`, else its `* UNA SEQPATH`), then a FRESH face built
 // through `Face::new` and its own builders (`with_doc`, `with_reel_paths`, `with_audio`, `serve_threads`) takes the person's
 // session state across ([`Face::carry_session`]) and replaces this one. Everything the document owns (undo, marks, caches,
 // peaks, autosave, watch) starts as a launch on that file would. No undo step; the face is clean after.
 // Refused by name, the face untouched, in this order: no recent document; the usage (bare, not a number, out of range);
 // the document already open; unsaved changes; background work running (each of BUSY_KINDS: its result would be lost);
 // the file's read / parse error; another timebase (serve's clock is fixed at launch); a reel this session has no path for
-// and the document carries no sequence pattern for (an EDL names no movie file). What the face cannot reach is owed: the
+// and the document carries no media path nor sequence pattern for (an EDL names no movie file). What the face cannot reach is owed: the
 // window title stays the launch file's (NLE-RECENT-OPEN-TITLE); the store is not rewritten by an in-session open, so the
 // face's refolded list and Principia's row can differ until the next launch (NLE-RECENT-OPEN-REMEMBER).
 
 /// STRIARECENTOPEN (SR9816): THE reel walk (lifted from stria-view's `load`): each non-title source of `tl` added to
-/// `sources` from `paths` by reel name (a `%0Nd` path a PNG sequence, else the file's bytes), else from the document's
+/// `sources` from `paths` by reel name, then the document's `* UNA MEDIAPATH` files (nle.rs `media_doc_paths`, read against `doc`'s folder; a `paths` entry wins; a `%0Nd` path a PNG sequence, else the file's bytes), else from the document's
 /// `* UNA SEQPATH` (read against `doc`'s folder; a failure there is `Sources::seq_lost`'s named refusal, the document
 /// still loads), else refused: `no --src for reel <reel>`; a read or decode error is `<path>: <error>`. `peak`: `Some(dir)`
 /// notes each file and the per-user peak dir for the opt-in peak cache.
 pub fn add_doc_reels(sources: &mut Sources, tl: &Timeline, doc: &std::path::Path, paths: &[(String, std::path::PathBuf)], peak: Option<Option<std::path::PathBuf>>) -> Result<(), String> {
+    let paths: Vec<(String, std::path::PathBuf)> = paths.iter().cloned().chain(crate::nle::media_doc_paths(tl, doc).into_iter().map(|(r, p)| (r, p.into()))).collect(); // STRIARECENTMEDIAPATH (SR10081): the document's `* UNA MEDIAPATH` files after `paths`, so `load` and `open-recent` read them alike (nle.rs `media_doc_paths`)
     for s in tl.sources.iter().filter(|s| s.title.is_none()) {
         let Some((_, path)) = paths.iter().find(|(r, _)| *r == s.reel) else {
             if sources.add_doc_sequence(&crate::nle::seq_doc_resolve(s, doc)).is_some() {

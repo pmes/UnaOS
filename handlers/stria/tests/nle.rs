@@ -32984,3 +32984,69 @@ fn striatrackdupstate_copy_unlinked_selection_kept() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (2, 0)]), "redo maps it to row 2");
     println!("striatrackdupstate: V1 copied unlinked; the set follows undo / redo");
 }
+// ---- STRIARECENTMEDIAPATH (LEDGER SR10081): THE reel walk reads the document's own media paths (named tail block) ----
+
+/// A timeline of reels A and B, one clip each, A's `* UNA MEDIAPATH` relative (`moved/A2.mp4`, present beside the document),
+/// B's absolute and gone; the document written to `<dir>/cut.edl`. Returns (dir, doc, B's present file, timeline).
+fn striarecentmediapath_doc(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, Timeline) {
+    let dir = common::fresh_dir("striarecentmediapath", name);
+    std::fs::create_dir_all(dir.join("moved")).unwrap();
+    std::fs::write(dir.join("moved").join("A2.mp4"), synth_source(0, 50, 25)).unwrap();
+    let pb = dir.join("B.mp4");
+    std::fs::write(&pb, synth_source(1000, 50, 25)).unwrap();
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+    tl.sources[0].media_path = Some("moved/A2.mp4".into());
+    tl.sources[1].media_path = Some(format!("{}/gone/B.mp4", dir.display()));
+    let doc = dir.join("cut.edl");
+    std::fs::write(&doc, edl::write(&tl, "cut").unwrap()).unwrap();
+    (dir, doc, pb, tl)
+}
+
+/// THE walk reads the document's MEDIAPATH after `paths`: with B's own path given, A opens from the document's relative
+/// file and B's gone document file is never read (a `paths` entry wins); with no paths, A opens and B's document file is read
+/// and refused as `<file>: <error>`. Hand-worked; written, not run.
+#[test]
+fn striarecentmediapath_walk_reads_the_document() {
+    use stria::nle_face::add_doc_reels;
+    let (dir, doc, pb, tl) = striarecentmediapath_doc("walk");
+    assert_eq!(add_doc_reels(&mut Sources::new(&tl), &tl, &doc, &[("B".to_string(), pb.clone())], None), Ok(()), "A by the document, B by its path");
+    let gone = format!("{}/gone/B.mp4: ", dir.display());
+    let err = add_doc_reels(&mut Sources::new(&tl), &tl, &doc, &[], None).unwrap_err();
+    assert!(err.starts_with(&gone), "B's document file read: {err}");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striarecentmediapath: walk with B given -> Ok; walk with nothing -> {err}");
+}
+
+/// A face launched on a title document (no reel paths) `open-recent 2` onto a document whose reel A is named only by its
+/// own `* UNA MEDIAPATH` line: it opens (before SR10081 the row read `open-recent: <doc>: no --src for reel A`) and A is
+/// watched at that file. Hand-worked; written, not run.
+#[test]
+fn striarecentmediapath_open_recent_reads_the_document() {
+    use stria::nle_face::{EditorState, Face, PixelOrder};
+    let d = striarecentopen_dir("mediapath");
+    let (two, three) = (d.join("two.edl"), d.join("three.edl"));
+    striarecentopen_title_doc(&two, 25);
+    std::fs::write(d.join("A.mp4"), synth_source(0, 50, 25)).unwrap();
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.sources[0].media_path = Some("A.mp4".into());
+    let text = edl::write(&tl, "three").unwrap();
+    assert!(text.contains("* UNA MEDIAPATH A \"A.mp4\"\n"), "{text}");
+    std::fs::write(&three, text).unwrap();
+    let launch = edl::parse(&std::fs::read_to_string(&two).unwrap(), 25).unwrap();
+    let src = Sources::new(&launch);
+    let (s2, s3) = (two.to_string_lossy().into_owned(), three.to_string_lossy().into_owned());
+    let mut face = Face::new(EditorState::new(launch), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(two.as_path())).with_recent(vec![s2, s3]);
+    assert!(face.verb("open-recent 2"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.doc_path(), Some(three.as_path()));
+    assert_eq!(face.note.as_deref(), Some("open-recent: three.edl opened, 1 clip"));
+    assert_eq!(face.watch_reels(), vec!["A".to_string()], "A watched at the document's file");
+    println!("striarecentmediapath: open-recent 2 -> {}", face.note.as_deref().unwrap_or_default());
+}
