@@ -303,7 +303,7 @@ impl Face {
         if let Some(r) = self.meter_clip_reset(x, y) { return r; } if let Some(r) = self.pick_header(x, y) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } // STRIATRACKSTHREE (SR9038): a header names bare `track-`'s track (file tail)
         let l = self.layout();
         match l.hit(&self.state.timeline, x, y) {
-            Hit::Ruler(t) => self.state.seek(t),
+            Hit::Ruler(t) => self.state.seek(self.ruler_click_tick(l, x, y, t)), // STRIARULERCLICKSNAP (SR9965): a bare ruler click snaps as the ruler scrub does (file tail)
             Hit::Clip(row, idx, t) => {
                 self.state.seek(t);
                 let _ = self.state.select(row, idx);
@@ -20182,5 +20182,94 @@ mod striasourcescrubsnapclick_tests {
         assert!(f.on(&SMessage::BrowserClick(60.0, y, 0)));
         assert_eq!(at(&f), Some(10));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
+    }
+}
+
+// ---- STRIARULERCLICKSNAP (LEDGER SR9965): a bare ruler click snaps by the face's snap default (named tail block) ----
+// SR9990 owed NLE-RULER-CLICK-SNAP: a timeline ruler click on a surface sending no buttons (`BrowserClick` while
+// `!self.buttons`) reached `Face::click`'s `Hit::Ruler` arm and seeked the raw tick, while the button road's ruler press is
+// a Scrub drag whose release snaps (`Drag::update` -> `snap_delta`'s Scrub arm). The click now seeks the tick that same
+// scrub snap gives: timeline_core's `Drag::hit_with` (pure) + `Drag::update` + `Drag::scrub_tick`, with the face's ONE
+// snap default through `view::press_nosnap(false, snap_off)` (a click carries no Alt). The targets are the scrub's: clip
+// edges, tick 0 and the in / out marks (no playhead, no audio onsets: SR9989's onset list fills only on a press that snaps).
+// A click is no live drag, so no guide paints. Hazard for the witness: on a face zoomed under 7 px a tick a stria-view
+// `ruler:<t>` token can land on a target beside t (owed NLE-RULER-CLICK-SNAP-TOKEN).
+
+impl Face {
+    /// The tick a ruler click at `(x, y)` on `l` (raw tick `t`) seeks: on a surface sending no buttons, the ruler scrub's
+    /// own snap by the face's snap default; else `t`.
+    fn ruler_click_tick(&self, l: Layout, x: f64, y: f64, t: i64) -> i64 {
+        if self.buttons {
+            // A button surface's ruler press is a Scrub drag whose release snapped already; a release reaching `click` is
+            // raw by Alt or by no target in range, so it stays raw.
+            return t;
+        }
+        let Some(mut d) = Drag::hit_with(&self.state, l, x, y, false, view::press_nosnap(false, self.snap_off), false) else { return t };
+        d.update(&self.state, x, y);
+        d.scrub_tick().unwrap_or(t)
+    }
+}
+
+#[cfg(test)]
+mod striarulerclicksnap_tests {
+    use super::*;
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    /// synth_fixture at 320x160 (zoom 8, no headers): the ruler targets are ticks 0, 10, 20, 25 and 35; `y` is a ruler row.
+    fn ruled() -> (Face, Layout, f64) {
+        let (tl, src) = synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let l = f.layout();
+        (f, l, l.ruler_y as f64 + 1.0)
+    }
+
+    /// A bare ruler click snaps to a target within `SNAP_PX` (hand-worked: x 155 is raw 19, 5 px from 20; x 196 is raw 24,
+    /// 4 px from 25) and seeks raw with none in range (x 180 is raw 22, 20 px from 20 and 25).
+    #[test]
+    fn striarulerclicksnap_bare_click_snaps() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        assert_eq!(l.hit(&f.state.timeline, x, y), Hit::Ruler(19));
+        assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
+        assert_eq!(f.state.playhead, 20, "raw 19, 5 px from 20");
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(25) as f64 - 4.0, y, 0)));
+        assert_eq!(f.state.playhead, 25, "raw 24, 4 px from 25");
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(22) as f64 + 4.0, y, 0)));
+        assert_eq!(f.state.playhead, 22, "no target in range");
+    }
+
+    /// With the `snap` word's default off a bare ruler click seeks the raw tick.
+    #[test]
+    fn striarulerclicksnap_snap_off_clicks_raw() {
+        let (mut f, l, y) = ruled();
+        assert!(f.verb("snap"));
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(20) as f64 - 5.0, y, 0)));
+        assert_eq!(f.state.playhead, 19);
+    }
+
+    /// The button road is unchanged: a still press / release snaps through the Scrub drag's release; an Alt still press /
+    /// release stays raw (the `buttons` gate keeps `click` raw there).
+    #[test]
+    fn striarulerclicksnap_buttons_unchanged() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        f.on(&btn(true, x, y, 0));
+        assert!(f.on(&btn(false, x, y, 0)));
+        assert_eq!(f.state.playhead, 20, "the drag's snap, as before");
+        f.on(&btn(true, x, y, bandy::MOD_ALT));
+        assert!(f.on(&btn(false, x, y, bandy::MOD_ALT)));
+        assert_eq!(f.state.playhead, 19, "Alt: raw");
+    }
+
+    /// A snapped click is a view act: no undo step, not dirty, no drag left.
+    #[test]
+    fn striarulerclicksnap_click_is_no_undo_step() {
+        let (mut f, l, y) = ruled();
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(20) as f64 - 5.0, y, 0)));
+        assert_eq!(f.state.playhead, 20);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.dragging().is_none()), (0, false, true));
     }
 }
