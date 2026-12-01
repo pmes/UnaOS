@@ -259,7 +259,7 @@ pub struct PaintStyle<H: Host> {
     /// AETHERSTYLE3B (SR115): `column-span` (css-multicol-1 §6.1): true = `all`.
     pub col_span: Option<bool>,
     /// AETHERSTYLE3C (SR122): `box-decoration-break` (css-break-3 §5.4): true = `clone`, false = `slice`.
-    pub deco_clone: Option<bool>,
+    pub deco_clone: Option<bool>, /** AETHERLAYOUTGAPBREAKFIXES (SR1277): `break-inside` (css-break-3 §3.2, and the legacy `page-break-inside` / `-webkit-column-break-inside`): true = `avoid` / `avoid-column`, the multicol balancer keeps the box whole. */ pub break_avoid: Option<bool>,
     /// AETHERSTYLE3C (SR122): `text-combine-upright` (css-writing-modes-4 §9.1), inherited: true = `all`.
     pub text_combine: Option<bool>,
     /// AETHERSTYLE3C (SR122): `scroll-margin` (css-scroll-snap-1 §6.3) in px: [top, right, bottom, left] — the
@@ -391,7 +391,7 @@ impl<H: Host> Default for PaintStyle<H> {
             snap_stop: None,
             scroll_padding: None,
             col_span: None,
-            deco_clone: None,
+            deco_clone: None, break_avoid: None,
             text_combine: None,
             scroll_margin: None,
             container_scroll: None,

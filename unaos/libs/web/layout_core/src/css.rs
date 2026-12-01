@@ -308,8 +308,8 @@ impl<H: Host> SpecifiedStyle<H> {
         } else if let Some(w) = self.flex_wrap {
             node_style.flex_wrap = w;
         }
-        if let Some(g) = self.row_gap { node_style.gap.height = g; }
-        if let Some(g) = self.column_gap { node_style.gap.width = g; }
+        if let Some(g) = self.row_gap.filter(|_| self.gap_applies()) { node_style.gap.height = g; } // AETHERLAYOUTGAPBREAKFIXES (SR1277): css-align-3 §8, only a flex / grid container's gap reaches taffy
+        if let Some(g) = self.column_gap.filter(|_| self.gap_applies()) { node_style.gap.width = g; } // SR1277: the multicol gutter is PaintStyle::col_gap's road
         if let Some(v) = self.flex_grow { node_style.flex_grow = v; }
         if let Some(v) = self.flex_shrink { node_style.flex_shrink = v; }
         if let Some(v) = self.flex_basis { node_style.flex_basis = v; }
@@ -1096,7 +1096,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // lays out no columns, so there is nothing for them to do (the column-* properties stay ledgered).
         "break-before" | "break-after" | "break-inside" | "page-break-before" | "page-break-after"
         | "page-break-inside" | "-webkit-column-break-before" | "-webkit-column-break-after"
-        | "-webkit-column-break-inside" => {}
+        | "-webkit-column-break-inside" => break_inside_arm(prop, value, &mut style.paint), // AETHERLAYOUTGAPBREAKFIXES (SR1277): the *break-inside names write PaintStyle::break_avoid
         // Float approximation: no real float layout (text does not wrap
         // around the box), but a floated box sizes to content and hugs its
         // edge instead of stretching full width.
@@ -2464,7 +2464,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         overflow, col_count, col_width, col_gap, col_fill, col_rule_width, col_rule_style, col_rule_color,
         writing_mode, text_orientation, container_type, contain_size,
         scrollbar_gutter, scroll_smooth, snap_type, snap_align, snap_stop, scroll_padding, col_span,
-        deco_clone, text_combine, scroll_margin, container_scroll,
+        deco_clone, text_combine, scroll_margin, container_scroll, break_avoid,
         outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
     );
     clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name, list_image); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
@@ -5766,5 +5766,32 @@ fn merge_grid<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyle<H>) {
     if s.areas.is_some() { d.areas = s.areas.clone(); }
     for i in 0..4 {
         if s.lines[i].is_some() { d.lines[i] = s.lines[i].clone(); }
+    }
+}
+
+// ---- AETHERLAYOUTGAPBREAKFIXES (LEDGER SR1277): the gap container gate and the break-inside value (named tail block) ----
+
+impl<H: Host> SpecifiedStyle<H> {
+    /// AETHERLAYOUTGAPBREAKFIXES (SR1277): css-align-3 §8: `row-gap` / `column-gap` act on flex and grid containers
+    /// (grid rides `flex_container = Some(true)`, SR1264) and, for the column gap, multicol containers (the
+    /// `PaintStyle::col_gap` road, not taffy's). On any other box the gap is stored, reported, and kept out of
+    /// taffy's style. `paint.flex_container` carries the kind into a partial-spec refold (`tree::refold`'s seed).
+    fn gap_applies(&self) -> bool {
+        self.flex_container == Some(true) || self.paint.flex_container == Some(true)
+    }
+}
+
+/// AETHERLAYOUTGAPBREAKFIXES (SR1277): css-break-3 §3.2 `break-inside`, and its legacy aliases `page-break-inside` /
+/// `-webkit-column-break-inside` (§3.4), into `PaintStyle::break_avoid`: `avoid` / `avoid-column` keep the box whole in
+/// a multicol container; `auto` / `avoid-page` / `avoid-region` do not. break-before / break-after stay dropped (owed
+/// AETHER-MULTICOL-FORCED-BREAKS).
+fn break_inside_arm<H: Host>(prop: &str, value: &str, p: &mut PaintStyle<H>) {
+    if !prop.ends_with("break-inside") {
+        return;
+    }
+    match value.trim().to_ascii_lowercase().as_str() {
+        "avoid" | "avoid-column" => p.break_avoid = Some(true),
+        "auto" | "avoid-page" | "avoid-region" => p.break_avoid = Some(false),
+        _ => {}
     }
 }

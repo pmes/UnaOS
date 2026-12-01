@@ -4029,7 +4029,7 @@ fn table_align_hint<H: Host>(align: &str, tag: &str, style: &mut Style, paint: &
 /// not seeded: the re-resolution keeps a re-applied min-height on a size container (owed AETHER-CSS-CONTAIN-SIZE-MIN-HEIGHT).
 fn refold<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, mut spec: SpecifiedStyle<H>) {
     if let Some(p) = tree.paint_map.get(&id) {
-        spec.paint.position_kind = spec.paint.position_kind.or(p.position_kind);
+        spec.paint.position_kind = spec.paint.position_kind.or(p.position_kind); spec.paint.flex_container = spec.paint.flex_container.or(p.flex_container); // AETHERLAYOUTGAPBREAKFIXES (SR1277): the container kind the gap gate reads
         if p.scrollbar_gutter != Some(2) || spec.padding[3].is_some() {
             spec.paint.overflow = spec.paint.overflow.or(p.overflow);
             spec.paint.scrollbar_gutter = spec.paint.scrollbar_gutter.or(p.scrollbar_gutter);

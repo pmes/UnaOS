@@ -2097,7 +2097,7 @@ pub(crate) fn css_supports(property: &str, value: Option<&str>) -> bool {
 /// `normal`; a zero LENGTH only, so a later `0%` reads its percent). Undeclared (`None` in the cascade) is `normal`.
 fn gap_column(spec: Option<&SpecifiedStyle>, st: Option<&taffy::Style>, paint: &crate::layout::PaintStyle, axis: usize) -> Option<LengthPercentage> {
     let (spec, st) = (spec?, st?);
-    let v = if axis == 0 { st.gap.height } else { st.gap.width };
+    let v = if paint.flex_container == Some(true) { if axis == 0 { st.gap.height } else { st.gap.width } } else if axis == 0 { spec.row_gap.unwrap_or(st.gap.height) } else { spec.column_gap.unwrap_or(st.gap.width) }; // AETHERLAYOUTGAPBREAKFIXES (SR1277): a non-flex / non-grid box keeps its declared gap out of taffy
     let zero_len = matches!(v.expand(), taffy::style::ExpandedLengthPercentage::Length(l) if l == 0.0);
     let normal = if axis == 0 { spec.row_gap.is_none() || spec.row_gap_normal == Some(true) } else { spec.column_gap.is_none() || (zero_len && paint.col_gap == Some(None)) };
     (!normal).then_some(v)
