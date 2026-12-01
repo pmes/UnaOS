@@ -17832,6 +17832,7 @@ fn striaproxyexportwitness_export_verdict_by_the_range_rule() {
     assert!(face.verb(&format!("export {} png none", again.display())));
     assert!(face.wait_export());
     assert_eq!(face.export_stale_reels(), Some(&[] as &[String]), "started after the reload: fresh");
+    assert!(face.last_error.take().is_some_and(|l| l.starts_with("export: ")), "the again export's done line"); // SR9837 round seven (d1): `finish_export` leaves the done line on the message row; the test never took it before the ranged export's own `is_none` below
     face.state.set_marks((Some(0), Some(10))).unwrap();
     let ranged = dir.join("ranged");
     assert!(face.verb(&format!("export {} png none", ranged.display())));
