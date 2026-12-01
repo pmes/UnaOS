@@ -35390,3 +35390,53 @@ fn striasourceselectbinid_each_duplicate_row_selects_its_own_clips() {
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
     println!("striasourceselectbinid: row 0 a0 2 clips, row 1 a1 2 clips, the word a0, B unused");
 }
+
+// ---- STRIAPROXYSAVEFRAME (LEDGER SR10142): a saved frame of a proxied reel reads the original (named tail block) ----
+
+/// NLE1's fixture with a proxy attached to reel A (the 5000 synth reel, so its frames differ from A's): the preview at tick 3
+/// keeps the proxy's frame, `save_frame` at tick 3 writes the ORIGINAL's frame, byte for byte the un-proxied preview's.
+/// Hand-worked: tick 3 is clip A[13,23)@0, so the frame is A's source tick 16; the project size stays 64x48.
+#[test]
+fn striaproxysaveframe_save_frame_reads_the_original() {
+    use gneiss_pal::dsp::image::decode_png;
+    use stria::nle_face::{preview, save_frame};
+    let (tl, src) = synth_fixture();
+    let a = tl.sources[0].id;
+    let orig = preview(&tl, &src, 3).unwrap().expect("A's original frame at 3");
+    src.set_proxy(a, synth_source(5000, 50, 25)).unwrap();
+    assert!(src.has_proxy(a));
+    let shown = preview(&tl, &src, 3).unwrap().expect("the proxy's frame at 3");
+    assert!(shown.rgba != orig.rgba, "the preview keeps the proxy");
+    let dir = fresh_dir("nle", "striaproxysaveframe-save");
+    let path = dir.join("three.png");
+    assert_eq!(save_frame(&tl, &src, 3, &path).unwrap(), (64, 48));
+    let img = decode_png(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!((img.width, img.height), (orig.width, orig.height));
+    assert!(img.rgba == orig.rgba, "the saved frame is the original's");
+    assert!(img.rgba != shown.rgba, "the saved frame is not the proxy's");
+    println!("striaproxysaveframe: tick 3 with A proxied -> the original 64x48 frame");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The face's `frame` verb over a proxied reel A writes the original's frame beside the document; the note names the file.
+#[test]
+fn striaproxysaveframe_face_frame_reads_the_original() {
+    use gneiss_pal::dsp::image::decode_png;
+    use stria::nle_face::preview;
+    let dir = fresh_dir("nle", "striaproxysaveframe-face");
+    let doc = dir.join("reel.edl");
+    let (tl, src) = synth_fixture();
+    let a = tl.sources[0].id;
+    let orig = preview(&tl, &src, 3).unwrap().expect("A's original frame at 3");
+    src.set_proxy(a, synth_source(5000, 50, 25)).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&doc));
+    face.state.seek(3);
+    assert!(face.verb("frame"));
+    let png = dir.join("reel-00-00-00-03.png");
+    assert!(png.exists(), "{}", png.display());
+    assert_eq!(face.frame_message(), Some("frame: reel-00-00-00-03.png"));
+    let img = decode_png(&std::fs::read(&png).unwrap()).unwrap();
+    assert!(img.rgba == orig.rgba, "the face's saved frame is the original's");
+    println!("striaproxysaveframe: face frame at 3 with A proxied -> {}", png.display());
+    let _ = std::fs::remove_dir_all(&dir);
+}
