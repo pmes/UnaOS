@@ -10925,7 +10925,7 @@ pub const SCRIPT_WORDS: [(&str, &str, u8); 161] = [
     ("press:", "press:<x>:<y>, a button press at surface pixels", A2),
     ("move:", "move:<x>:<y>, the pointer moves there", A2),
     ("release", "the button up and the click, at the last pointer", A0),
-    ("key:", "key:<name>, the key as GTK sends it (key:space; key:Ctrl+a / key:Meta+a select all; key:: the colon key)", REST),
+    ("key:", "key:<name>, the key as GTK sends it (key:space; key:Ctrl+a / key:Meta+a select all; key:: the colon key)", KEY),
     ("wheel:", "wheel:<n>, n notches at the last pointer (n > 0 zooms in)", A1),
     ("marquee:", "marquee:<x0>:<y0>:<x1>:<y1>, a press, a move and the release", A4),
     ("shift:", "shift:<token>, the token with MOD_SHIFT on its presses (add to the set)", NEST),
@@ -11125,7 +11125,7 @@ mod scriptwords_tests {
         if !w.ends_with(':') {
             return w.to_string(); // a bare word
         }
-        let k = if n == REST || n == NEST { 1 } else { (0..8).find(|c| n & (1u8 << c) != 0).unwrap_or(1) };
+        let k = if n == REST || n == NEST || n == KEY { 1 } else { (0..8).find(|c| n & (1u8 << c) != 0).unwrap_or(1) };
         format!("{w}{}", vec!["1"; k].join(":"))
     }
 
@@ -11188,8 +11188,11 @@ pub const A2: u8 = 1 << 2;
 pub const A3: u8 = 1 << 3;
 /// Four arguments.
 pub const A4: u8 = 1 << 4;
-/// A free rest after the word: any number of `:`-separated parts (`key::`, `seq:SHOT:c:/f_%04d.png`, `goto=00:00:01:00`).
+/// A free rest after the word: any number of `:`-separated parts (`seq:SHOT:c:/f_%04d.png`, `goto=00:00:01:00`).
 pub const REST: u8 = u8::MAX - 1;
+/// keeperfix (SR10234): exactly one key name after the word, where the name may itself be the single character `:` (`key::`,
+/// the colon key, track-gain- in the face's KEYS); `key:a:b` is refused as trunk's gate refused it (SR1129). Answers 1.
+pub const KEY: u8 = u8::MAX - 2;
 
 /// The [`SCRIPT_WORDS`] row whose word heads `tok` (`<word>:` through its first `:` or `=`, else the whole token) and the count of
 /// `:`-separated arguments, when the row's set holds that count (a [`NEST`] row takes any rest and answers NEST, a [`REST`] row
@@ -11201,6 +11204,7 @@ pub fn script_word(tok: &str) -> Option<(&'static str, u8)> {
     match n {
         NEST => Some((w, NEST)),
         REST => Some((w, c.min(u8::MAX as usize - 2) as u8)),
+        KEY => (c == 1 || tok.strip_prefix(w) == Some(":")).then_some((w, 1)), // keeperfix (SR10234): one name, `:` itself one
         _ => (c < 8 && n & (1u8 << c) != 0).then_some((w, c as u8)), // keeper fold SR10233: the count is one of the row's set
     }
 }
@@ -11222,7 +11226,9 @@ mod tabledriven_tests {
         assert_eq!(script_word("release"), Some(("release", 0)));
         assert_eq!(script_word("shift:at:12:0"), Some(("shift:", NEST)));
         assert_eq!(script_word("key:Ctrl+a"), Some(("key:", 1)));
-        assert_eq!(script_word("key::"), Some(("key:", 2)), "keeper fold SR10233: `key::` is the colon key (track-gain-, SR926), so a key name may carry `:`");
+        assert!(script_word("key:a:b").is_none(), "a key name carries no `:` (the one behaviour change: was BrowserKey(a:b))");
+        assert_eq!(script_word("key::"), Some(("key:", 1)), "keeperfix SR10234: `key::` is ONE key name, the colon key (track-gain-, SR926)");
+        assert!(script_word("key:::").is_none() && script_word("key::a").is_none() && script_word("key:a:").is_none(), "keeperfix SR10234: only the bare colon is a name with a `:`");
         assert_eq!(script_word("wheel:-2"), Some(("wheel:", 1)));
         assert_eq!(script_word("marquee:1:2:3:4"), Some(("marquee:", 4)));
         assert!(script_word("bogus").is_none() && script_word("help") == Some(("help", 0)), "SR1132: help is a verb, arity 0");
@@ -11231,6 +11237,7 @@ mod tabledriven_tests {
         assert!(token(&mut face, "help").is_some() && token(&mut face, "kind").is_some());
         assert!(token(&mut face, "at:12").is_none() && token(&mut face, "shift:at:12").is_none() && token(&mut face, "bogus").is_none());
         assert!(token(&mut face, "at:12:0").is_some() && token(&mut face, "shift:at:12:0").is_some());
+        assert!(token(&mut face, "key:a:b").is_none() && token(&mut face, "key::").is_some(), "keeperfix SR10234: the gate refuses key:a:b and takes the colon key");
     }
 
     /// NLEFACEWITNESSTABLEDRIVENPARSER (SR1129): the usage line's word list is the table; the head carries no script word.
