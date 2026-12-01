@@ -7649,7 +7649,7 @@ mod striaclipdup_tests {
 // false)` (as `select_all` does), so the primary is its first pick. A view word: no `commit`, no undo step, the timeline
 // (and so the document's dirty reading) untouched. Nothing matching is refused by name (`EditError::Select`) before
 // the selection is touched. A word with an extra argument is not one of these words (`None`).
-// A locked or muted track (`Track::locked` / `Track::muted`) is skipped: its clips are no pick, so a primary there leaves no pick and the word is refused `EditError::Select` (STRIASELECTFWDLOCK SR10119).
+// A locked or muted track (`Track::locked` / `Track::muted`) is skipped: its clips are no pick, so a primary there leaves no pick and the word is refused `EditError::Select` (STRIASELECTFWDLOCK SR10119); every select word skips it through `select_skips` (STRIASELECTMORELOCK SR10180).
 impl EditorState {
     /// STRIASELECTFWD: `select-fwd` / `select-back` / `select-track`; `None` for any other word.
     pub fn select_fwd_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -7662,7 +7662,7 @@ impl EditorState {
             Err(e) => Err(e),
         })
     }
-    /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order (the three words: a locked or muted track skipped).
+    /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order (a locked or muted track skipped, `select_skips`).
     fn select_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
         let ph = self.playhead; if let Some(r) = self.select_more_picks(v) { return Some(r); } // STRIASELECTMORE (SR9231): `select-invert` / `select-under` / `select-same` pick here too (file tail)
         let take: fn(&Clip, i64) -> bool = match v {
@@ -7680,7 +7680,7 @@ impl EditorState {
             if only.is_some_and(|o| o != t) {
                 continue;
             }
-            if tr.locked || tr.muted { // STRIASELECTFWDLOCK (SR10119): a locked or muted track gives no pick (NLE-SELECT-FWD-LOCK)
+            if Self::select_skips(tr) { // STRIASELECTFWDLOCK (SR10119): a locked or muted track gives no pick (NLE-SELECT-FWD-LOCK); the one skip fn, STRIASELECTMORELOCK SR10180
                 continue;
             }
             for (i, c) in tr.clips.iter().enumerate() {
@@ -8159,6 +8159,7 @@ impl EditorState {
 // playhead falls inside, on every track; `select-same` every clip, on every track, of the primary's reel (compared by
 // reel NAME: `add_source` does not dedup reels; nothing selected is `EditError::NoClip`). `select_note` is THE message
 // line for all six select words, read from the set after the word.
+// A locked or muted track gives no pick (`select_skips`, STRIASELECTMORELOCK SR10180).
 impl EditorState {
     /// STRIASELECTMORE: the picks of `select-invert` / `select-under` / `select-same`; `None` for any other word.
     fn select_more_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
@@ -8173,6 +8174,9 @@ impl EditorState {
         }
         let mut picks = Vec::new();
         for (t, tr) in tl.tracks.iter().enumerate() {
+            if Self::select_skips(tr) { // STRIASELECTMORELOCK (SR10180): a locked or muted track gives no pick (NLE-SELECT-MORE-LOCK)
+                continue;
+            }
             for (i, c) in tr.clips.iter().enumerate() {
                 let take = match v {
                     "select-invert" => only.map_or(true, |o| o == t) && !self.set.contains(&(t, i)),
@@ -8760,6 +8764,7 @@ impl EditorState {
 // matching is `EditError::Select` before the selection is touched, else `select_many(picks, false)`, no commit). One
 // mark alone bounds one side (the in mark to the end, or the start to the out mark); no mark set is
 // `EditError::NoMarks`. Any other argument is not this word (`None`).
+// A locked or muted track gives no pick (`select_skips`, STRIASELECTMORELOCK SR10180).
 impl EditorState {
     /// STRIASELECTMARKS: the picks of `select-marks` / `select-marks touch`; `None` for any other word.
     fn select_marks_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
@@ -8778,6 +8783,9 @@ impl EditorState {
         };
         let mut picks = Vec::new();
         for (t, tr) in self.timeline.tracks.iter().enumerate() {
+            if Self::select_skips(tr) { // STRIASELECTMORELOCK (SR10180): a locked or muted track gives no pick (NLE-SELECT-MORE-LOCK)
+                continue;
+            }
             for (i, c) in tr.clips.iter().enumerate() {
                 let take = if touch { c.end() > lo && c.at < hi } else { c.at >= lo && c.end() <= hi };
                 if take {
@@ -16177,5 +16185,16 @@ impl EditorState {
         self.commit(tl)?;
         self.deselect();
         Ok(())
+    }
+}
+// ---- STRIASELECTMORELOCK (LEDGER SR10180): the one skip every select word's pick loop reads (named tail block) ----
+// SR10119's condition lifted into one fn: a locked or muted track (`Track::locked` / `Track::muted`) gives no pick. Read by
+// `select_picks` (select-fwd / -back / -track), `select_more_picks` (select-invert / -under / -same) and `select_marks_picks`
+// (select-marks [touch]; `select-marks track` reaches it through that fn). A scoped form whose primary sits on a skipped
+// track finds no pick and SR9216's road refuses it `EditError::Select`; an every-track form picks on the other tracks.
+impl EditorState {
+    /// STRIASELECTMORELOCK: a locked or muted track gives no pick to any select word.
+    fn select_skips(tr: &crate::Track) -> bool {
+        tr.locked || tr.muted
     }
 }

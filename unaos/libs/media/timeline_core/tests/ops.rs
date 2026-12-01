@@ -14414,3 +14414,58 @@ fn strialinklonemate_cut_keeps_mate_and_paste_repairs() {
     assert_eq!(st.timeline.mates(1, 0), vec![(0, 0), (1, 0)], "re-paired");
     println!("strialinklonemate: alone + cut keeps the mate's group; paste re-pairs");
 }
+// ---- STRIASELECTMORELOCK (LEDGER SR10180): select-invert / -under / -same and select-marks skip a locked or muted track (named tail block) ----
+
+/// SR9216's fixture (V1 A@0, A@10, A@20; V2 B[0,10)@5, B[10,20)@20) with marks 5..20, then V2 locked, hand-worked:
+/// `select-under` / `select-invert` / `select-marks [touch]` give no pick on V2; with the primary on V2 the every-track
+/// `select-under` picks on V1, the scoped `select-marks track` and `select-invert` find none and are refused
+/// `EditError::Select` with the set kept; no undo step. Written, not run.
+#[test]
+fn striaselectmorelock_invert_under_marks_skip_a_locked_track() {
+    let mut st = striaselectfwd_state();
+    st.set_marks((Some(5), Some(20))).unwrap();
+    let (tl, d0) = (st.timeline.clone(), st.undo_depth());
+    st.timeline.tracks[1].locked = true;
+    st.seek(7);
+    assert_eq!(st.verb("select-under"), Some(Ok(())), "B@5 shows tick 7 but V2 is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    st.deselect();
+    assert_eq!(st.verb("select-invert"), Some(Ok(())), "nothing selected: every clip but V2's");
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2)]);
+    assert_eq!(st.verb("select-marks"), Some(Ok(())), "B[5,15) lies inside 5..20 but V2 is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1)], Some((0, 1))));
+    assert_eq!(st.verb("select-marks touch"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1)]);
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("select-marks track"), Some(Err(EditError::Select)), "the primary's track is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    assert_eq!(st.verb("select-invert"), Some(Err(EditError::Select)), "the primary's track is locked");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    assert_eq!(st.verb("select-under"), Some(Ok(())), "an every-track word picks on the other tracks");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    st.timeline.tracks[1].locked = false;
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, d0), "view words: no commit");
+    println!("striaselectmorelock: locked V2 gives no pick to invert / under / marks; scoped primary there -> {}", EditError::Select);
+}
+
+/// `select-same` skips a muted or locked track: the primary's reel lives on one track only in this fixture, so a muted
+/// primary track leaves no pick (`EditError::Select`, the set kept); a locked V2 leaves V1's A clips as before. Written,
+/// not run; hand-worked.
+#[test]
+fn striaselectmorelock_same_skips_a_muted_track() {
+    let mut st = striaselectfwd_state();
+    st.timeline.tracks[1].muted = true;
+    st.select(1, 1).unwrap();
+    assert_eq!(st.verb("select-same"), Some(Err(EditError::Select)), "reel B lives only on the muted V2");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 1)], Some((1, 1))));
+    st.timeline.tracks[1].muted = false;
+    st.timeline.tracks[0].muted = true;
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-same"), Some(Err(EditError::Select)), "reel A lives only on the muted V1");
+    assert_eq!(st.set, vec![(0, 0)]);
+    st.timeline.tracks[0].muted = false;
+    st.timeline.tracks[1].locked = true;
+    assert_eq!(st.verb("select-same"), Some(Ok(())));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1), (0, 2)], Some((0, 0))));
+    println!("striaselectmorelock: select-same skips a muted track -> {}", EditError::Select);
+}
