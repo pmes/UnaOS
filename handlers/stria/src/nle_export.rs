@@ -368,7 +368,7 @@ impl ExportSink {
         for &b in rgba {
             self.report.fnv = (self.report.fnv ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
         }
-        self.size = self.video.coded_size(w, h); // STRIAPROXYMEDIA (SR882): the encoded size (a scaling encoder's), the track's; STRIAEXPORTPRESETSNEXT (SR989): the coded size, not the handed one (file tail)
+        let (ow, oh) = self.video.out_size(w, h); self.size = self.video.coded_size(ow, oh); // STRIAPROXYMEDIA (SR882): the encoded size (a scaling encoder's), the track's; STRIAEXPORTPRESETSNEXT (SR989): the coded size, not the handed one (file tail); SR9837 COMPOSED: SR882's `self.video.out_size(w, h)` and SR989's `self.video.coded_size(w, h)` each replaced `self.size = (w, h)`; the fold kept only SR989's (631d40936), so HalfSize's half never reached the track
         if self.report.frames == 0 { self.colour = self.video.colour(self.reels); } // H264ENCCOLOURHOST (SR377): the file colour, fixed at the first frame
         let units = self.video.encode(w, h, rgba)?;
         self.store(units)?;
