@@ -11071,8 +11071,8 @@ mod striadragshownsqueeze_tests {
 // playhead during a source drag replays once per step, since the whole `SourceMon` is keyed.
 
 /// STRIADRAGSHOWNSOURCE (SR10027): the loaded source [`Drag::shown`] copies into its scratch state: `st.source` for a Source
-/// drag, `None` for every other drag (whose preview does not read it).
-fn shown_source(d: &Drag, st: &EditorState) -> Option<crate::editor::SourceMon> {
+/// drag, `None` for every other drag (whose preview does not read it). Read too by stria's `drag_key` (STRIADRAGPREVIEWSOURCE SR10038).
+pub fn shown_source(d: &Drag, st: &EditorState) -> Option<crate::editor::SourceMon> {
     if d.kind != DragKind::Source {
         return None;
     }

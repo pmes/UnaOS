@@ -15807,14 +15807,14 @@ impl Face {
 // ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
 // A live drag's shown state is a fresh `EditorState` (its edit count collides with the face's), so the one cached
 // video-only view (`preview_programme`) is keyed on the drag itself too: the `Drag` with its pixel-only fields
-// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads. One view per change of the drag.
+// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads, and for a Source drag the loaded source (view's `shown_source`, SR10038). One view per change of the drag.
 
 /// STRIADRAGPREVIEWCOST: the drag's part of the preview key (None in the key: no shown drag).
-type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>);
+type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>, Option<timeline_core::editor::SourceMon>); // STRIADRAGPREVIEWSOURCE (SR10038): the loaded source as `shown` copies it (file tail)
 
 /// STRIADRAGPREVIEWCOST: the key of `d`'s preview over `st`: a pointer move that leaves the delta and the row is the same key.
 fn drag_key(d: &Drag, st: &EditorState) -> DragKey {
-    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone())
+    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone(), view::shown_source(d, st)) // STRIADRAGPREVIEWSOURCE (SR10038): a source change mid source drag is a new key (file tail)
 }
 // ---- STRIAPLAYAROUND (LEDGER SR9278): the bounded play-around and its return (named tail block) ----
 // `play-around` (VERBS, the transport's Around button) plays from AROUND_SECS before the playhead to AROUND_SECS after it
@@ -20112,3 +20112,9 @@ impl Face {
         Some(true)
     }
 }
+// ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
+// timeline_core editor.rs `load_source_at` (reached by Alt+s `source`, Alt+f `match` and `source <reel>`) writes the loaded
+// source without `settle`, so `st.edits()` and SR9282's `drag_key` stayed equal mid source drag and `preview_programme` showed
+// the cached picture of the OLD reel's drop while the tracks band replayed (SR10027). `DragKey` now holds the loaded source
+// as `Drag::shown` copies it (view's `shown_source`, the one copy rule; `None` for every other drag). Cost, as a fact: a moved
+// source playhead during a source drag rebuilds the view once per step. No new fn.

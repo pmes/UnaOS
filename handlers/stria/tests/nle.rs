@@ -28918,3 +28918,44 @@ fn striadragshownsource_face_unload_key_replays() {
     assert!(face.last_error.is_some(), "the release words the refusal");
     println!("striadragshownsource: an unload mid-drag = 1 replay, the release refused");
 }
+// ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
+
+/// synth_fixture with reel 1 (B) loaded, the playhead at 20: an Alt-press in the preview band begins a source drag and a
+/// move onto V1 at tick 15 rebuilds the paint's video-only view once (its still the drag's shown timeline at 20); loading
+/// reel 0 (A) mid-drag leaves the edit count and SR9282's selection / set equal, and the next paint rebuilds the view once
+/// more (nle_face.rs `drag_key` holds view's `shown_source`), its still A's drop, not B's; a repaint is a hit. Written, not run.
+#[test]
+fn striadragpreviewsource_face_source_change_rebuilds_picture() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, preview, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let (_, fresh) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    face.state.seek(20);
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 1, "no drag: one view");
+    let l = face.layout();
+    assert!(10 < l.ruler_y, "the press is in the preview band");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the preview band press drags the source");
+    let (x, y) = l.point(0, 15);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 2, "the moved source drag's one view");
+    let shown_b = face.dragging().and_then(|d| d.shown(&face.state)).expect("B's drop is shown");
+    let want_b = preview(&shown_b.timeline, &fresh, 20).unwrap();
+    assert_eq!(face.still(), want_b.as_ref(), "the picture is B's drop");
+    let edits = face.state.edits();
+    assert_eq!(face.state.load_source(SourceId(0), &[Kind::Video, Kind::Audio]), Ok(()));
+    assert_eq!(face.state.edits(), edits, "a load is not an edit");
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the drag stays live");
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 3, "a source change during a source drag rebuilds the picture");
+    let shown_a = face.dragging().and_then(|d| d.shown(&face.state)).expect("A's drop is shown");
+    let want_a = preview(&shown_a.timeline, &fresh, 20).unwrap();
+    assert_ne!(want_a, want_b, "A's frame at 20 is not B's");
+    assert_eq!(face.still(), want_a.as_ref(), "the picture is A's drop");
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 3, "an unchanged source is a hit");
+    println!("striadragpreviewsource: a source change mid-drag = 1 view, the picture A's drop");
+}
