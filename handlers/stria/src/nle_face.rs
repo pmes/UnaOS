@@ -5321,10 +5321,7 @@ impl Face {
     /// STRIAKEYBOARDMAP (SR886): the face with a person's key map ([`parse_keymap`]); a refused map leaves the static table
     /// and its reason on the message row (`last_error`). Empty text is the empty map. View-only: no undo step, no dirty.
     pub fn with_keymap(mut self, text: &str) -> Face { // fold: SR886's with_keys renamed; with_keys is SR9161's keys file (KEYMAP-TWO-TABLES)
-        match parse_keymap(text) {
-            Ok(m) => self.keymap = m,
-            Err(e) => self.last_error = Some(e.to_string()),
-        }
+        self.set_keymap(text); // STRIAKEYSSTORELIVE (SR9905): THE match lives in `set_keymap` (file tail)
         self
     }
     /// STRIAKEYBOARDMAP (SR886): the face's key overlay.
@@ -20204,3 +20201,22 @@ fn bin_select_refusal(n: usize, reel: &str) -> String {
 
 /// STRIATRACKINFOHOVERBTN: the `Track ?` button's word, `track-info` that never reads the pointer.
 pub const TRACK_INFO_BUTTON: &str = "track-info button";
+// ---- STRIAKEYSSTORELIVE (LEDGER SR9905): the key map re-taken while open (named tail block) ----
+// NLE-KEYS-STORE-LIVE: a changed key map text (Principia's `stria.keys`, SR917) takes effect on an open face through
+// [`Face::set_keymap`], THE one road SR886's [`parse_keymap`] match lives on ([`Face::with_keymap`] is its delegate at the
+// open). A refused text keeps the overlay in force, whatever it is, and names why on `last_error` by the same
+// [`KeymapError`] text; "" is the empty map (the built-in table). View-only: no undo step, nothing dirtied, no paint change.
+// The face reads no store. Owed NLE-KEYS-STORE-WATCH, the lane (stria-view hears no Principia broadcast today): on
+// `SMessage::Principia(PrincipiaCommand::PrefChanged { ns, key, value, .. }) if ns == nle_face::KEYS_NS && key ==
+// nle_face::KEYS_KEY` -> `face.set_keymap(&nle_face::keys_text(c.keymap.as_deref(), || value.and_then(Str text)))`
+// (`value: None` = unset -> "" the built-in table; the flag still wins).
+impl Face {
+    /// STRIAKEYSSTORELIVE (SR9905): the face's key overlay re-taken from `text` ([`parse_keymap`]); a refusal is
+    /// `last_error` and the overlay in force is kept.
+    pub fn set_keymap(&mut self, text: &str) {
+        match parse_keymap(text) {
+            Ok(m) => self.keymap = m,
+            Err(e) => self.last_error = Some(e.to_string()),
+        }
+    }
+}
