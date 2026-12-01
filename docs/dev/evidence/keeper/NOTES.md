@@ -193,3 +193,63 @@ docs/dev/exec-branches.txt as IN-FLIGHT (cut 90998cba).
 No QEMU, no metal, no card, no serial, no `./arroyo test` / `test-arm` / `kernel8-test` / `foldleg` / `twoboot`
 (the owner's order tonight). No tegra-polarity or strict check. The kernel face's changes are type-checked only.
 No push.
+
+## 2026-12-01 — keeperfix (SR10234): three reviewed defects, the slips, the seat-line run
+
+Written by the keeperfix executor on exec-keeper (base 9310d7760). An independent measure of the keeper fold found three
+defects and four slips; the slips are corrected in place above (8065e79eb). No push, no QEMU, no metal, no arroyo test
+verbs. Stria is one UnaOS app; vplay.rs's editor face is a duplicate to be removed, and only the listed label was fixed there.
+
+| sha | what |
+|---|---|
+| 8a45472dc | D-A kernel/video: help_rows labels a control byte 0x01..=0x1A `Ctrl+<letter>` (clip-off's 0x05 shows `Ctrl+e`, was a raw control character); Delete / Backspace kept |
+| d7ab48c41 | D-B stria: preset_plan_refusal and picked_preset_words read ONE rule, picked_preset_in_force; the export usage puts `--preset` and the rate and plan words in one `[a \| b]` group |
+| 4c426b785 | D-C stria-view: `key:` takes exactly one key name (arity KEY), the bare `:` included; `key:a:b` refused again, trunk's assert restored |
+| 8065e79eb | docs: the slips (handlers.md 119 lines, GATE-FAMILY +sample, 10 regions, the 8 reds named right); stria-witness.md §4 names KEY |
+
+Tests and go-red, each on this tree:
+- D-A: the kernel crate has no host test; a const block at vplay.rs's tail holds every EDIT_KEYS byte, HELP_KEY and every
+  TRANSPORT_KEYS label to a readable label at compile time and pins `ctrl_letter(0x05) == b'e'`. Go-red: clip-off's row
+  mutated to 0x1B, the x86 kernel check with the x86-zenbook-image features (wc, videoplayer) fails E0080 "an EDIT_KEYS
+  byte has no readable help label"; restored, rc=0.
+- D-B: the unit pin that held the over-refusal (`bitrate 400 two-pass` + picked proxy refused) now expects None, beside
+  bare `aq` / `two-pass` refused and `out bitrate 400` None; keeperfix_picked_preset_one_rule holds both readers to one
+  answer over ten word shapes; tests/nle.rs keeperfix_picked_preset_plan_words_follow_the_preset_rule: `web` picked,
+  `export aq` refused naming aq with nothing started; `export <dir> bitrate 400` taken, result `h264 + wav` (not web's
+  aac), video.mp4 byte-equal to the same words with no preset picked, export-preset save notes settings no knob preset
+  names. Usage pins updated (striafaceusageexact_export_usage_is_the_tables; the presets usage line). Go-red: the old
+  rule put back reds three tests.
+- D-C: restored `script_word("key:a:b").is_none()` with trunk's text, `script_word("key::") == Some(("key:", 1))`,
+  `key:::` / `key::a` / `key:a:` refused, and at the parser `token(face, "key:a:b")` refused, `token(face, "key::")`
+  taken. Go-red: the row put back to REST reds the gate test on the restored assert. rawkey: / emptykey: keep REST.
+
+The 8 seat-package reds on the seat line. Detached worktree at a2042ab18 (seat-l1-stria), the same toolchain pin
+(rust-toolchain.toml identical, nightly-2026-10-26), its own target dir, `cargo test -j6 -p text_host --no-fail-fast`
+and `-p aether --no-fail-fast`, each to its end: text_host 85 / 1, aether 1390 / 7 (1398 test lines, WHOLE). Failing
+names compared with the keeper's: identical sets. Also red on the seat line, same names: text_host
+`db::tests::resolution_and_fallback_vs_fontconfig`; aether `aethersee_text_is_measured_with_the_face_it_is_painted_with`,
+`color_scheme_light_twins`, `color_scheme_meta_author_root_wins`, `color_scheme_normal_resets_under_dark`,
+`cssom_minmax_used_shrink_parent_kept`, `submit_caption_paints`, `text_widths_vs_chromium_frozen`. An environment condition
+of this bench: the run prints `[fonts] generics os=linux sans=none serif=none mono=DejaVu Sans Mono ui=none`; text_host's
+Linux generics want Arial (sans-serif) and Times New Roman (serif), with Arimo / Liberation Sans and Tinos / Liberation
+Serif as the metric-equivalent class, and `fc-list` here has none of the six; the fontconfig test fails on fc-match's
+family order (Noto Sans, DejaVu Sans, then DejaVu Sans Mono where text_host's model gives Noto Sans Adlam). The worktree
+is removed.
+
+Host suites on the final source (runners = the keeper's k.t1.sh / k.trunk.sh with an own output dir), `--no-fail-fast`,
+every target WHOLE:
+- k2's set (tag f2): 3996 passed, 0 failed (timeline_core 1613, stria nle 1394, stria-view 391, stria lib 308, nle cli 60,
+  nle_export 41, demux_core 78, media 54, audio 7, doc 0, av1_core 50). Against k2's 3994: +1 lib, +1 nle (the new tests).
+- kt1's set (tag ft1): 2382 passed, 8 failed; the failing names are kt1's 8, the same set. No network failure.
+
+`cd unaos && CARGO_BUILD_JOBS=6 ./arroyo check` at 8065e79eb, worktree clean before and after (0 lines of `git status
+--short`), 2026-12-01T18:37:51Z to 19:52:48Z, rc=1, ran to its final line (`check FAILED — a host gate is red or missing`),
+94317 log lines:
+- 98 kernel cfg legs listed (88 board + 10 x86 pairwise-mix), 98 leg results, 98 rc=0. GATE-BRACES: 516 .rs files
+  balance. x86_64 OK, aarch64 OK, userspace aarch64 OK (11), net / rast and midden_core host suites OK, mbench 55/55.
+- Red, every one inherited (named, not fixed: the cloud seat fixes trunk's gates):
+  - GATE-HOSTTESTS: gneiss_pal `api::claudecode::tests::a_refused_credential_does_not_wait_out_the_cli_retries`,
+    "could not start `claude`: Text file busy (os error 26)" (109 passed, 1 failed; the step stops at that target).
+  - GATE-FAMILY: `+current`, `+release`, `+sample`.
+  - GATE-ROOTS: crates/user-linux-rust named by no leg.
+  - gates 23 of 25: status (`rows=417 ... -> FAIL`) and deps (`90 crates, 24 failing`).
