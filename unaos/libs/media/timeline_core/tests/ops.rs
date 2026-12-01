@@ -9363,3 +9363,123 @@ fn striagaptrackslink_verb() {
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
     println!("striagaptrackslink: gap-close-tracks refused, no undo step");
 }
+
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): kept versions installed from a document (named tail block) ----
+
+/// `keep_snapshots` installs read versions through the parent's keep rule: re-keyed by reel onto the live timeline (a reel
+/// the live timeline lacks takes a fresh id above both), no undo step, the live timeline unchanged, the name rule refusing
+/// by name (the versions before it kept), the bound dropping the oldest. `snapshots_kept` reads them back. Written, not run.
+#[test]
+fn striasnapshotedl_install_and_rekey() {
+    use timeline_core::editor::{EditorState, SNAPSHOT_MAX};
+    let (tl, a, b) = base();
+    let mut st = EditorState::new(tl.clone());
+    let mut w = Timeline::new(25);
+    let wb = w.add_source("B", 60);
+    let wa = w.add_source("A", 100);
+    let wc = w.add_source("C", 40);
+    w.add_track(Kind::Video);
+    w.tracks[0].clips = vec![Clip::new(wb, 20, 30, 0), Clip::new(wa, 0, 10, 10), Clip::new(wc, 0, 5, 20)];
+    w.validate().unwrap();
+    assert_eq!((wb, wa, wc), (SourceId(0), SourceId(1), SourceId(2)));
+    assert_eq!(st.keep_snapshots(vec![("w".to_string(), w)]), Ok(()));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "no commit, the live timeline unchanged");
+    let kept = &st.snapshots_kept()[0];
+    assert_eq!(kept.0, "w");
+    let ids: Vec<(&str, SourceId)> = kept.1.sources.iter().map(|s| (s.reel.as_str(), s.id)).collect();
+    assert_eq!(ids, vec![("B", b), ("A", a), ("C", SourceId(3))], "by reel; C fresh above both");
+    let srcs: Vec<SourceId> = kept.1.tracks[0].clips.iter().map(|c| c.src).collect();
+    assert_eq!(srcs, vec![b, a, SourceId(3)], "every clip follows its reel");
+    assert_eq!(st.keep_snapshots(vec![("ok".to_string(), tl.clone()), ("a:b".to_string(), tl.clone())]), Err(EditError::SnapshotName));
+    assert_eq!(st.snapshot_names(), vec!["w", "ok"], "the version before the refusal stays kept");
+    let many: Vec<(String, Timeline)> = (0..SNAPSHOT_MAX + 1).map(|i| (format!("n{i}"), tl.clone())).collect();
+    assert_eq!(st.keep_snapshots(many), Ok(()));
+    let names = st.snapshot_names();
+    assert_eq!((names.len(), names[0], names[SNAPSHOT_MAX - 1]), (SNAPSHOT_MAX, "n1", "n16"), "the oldest dropped");
+    assert_eq!(st.undo_depth(), 0);
+    println!("striasnapshotedl: B,A,C -> ids by reel, C fresh 3; a:b refused by name; 17 -> 16 kept");
+}
+
+// ---- STRIAEXPORTPRESETUSER (LEDGER SR9891): the operator's preset rows through THE lookup (named tail block) ----
+// Written, not run (code-only arc).
+
+/// A listed line pastes back as a row: each built-in's `words()` under a new name parses to the same knobs.
+#[test]
+fn striaexportpresetuser_words_round_trip() {
+    use timeline_core::export_presets::{PRESETS, parse_user_presets};
+    for p in &PRESETS {
+        let line: &'static str = Box::leak(p.words().replacen(p.name, "mine", 1).into_boxed_str());
+        let rows = parse_user_presets(line, &PRESETS).unwrap_or_else(|e| panic!("{line}: {e}"));
+        assert_eq!(rows.len(), 1, "{line}");
+        assert_eq!(rows[0], timeline_core::export_presets::ExportPreset { name: "mine", ..*p }, "{line}");
+        assert_eq!(rows[0].words(), line);
+    }
+    let rows = parse_user_presets("tiny: h264 + aac:48 crf=40 scale=1/4;\n  ; lossless: png + wav\n", &PRESETS).unwrap();
+    assert_eq!(rows.iter().map(|p| p.words()).collect::<Vec<_>>(), ["tiny: h264 + aac:48 crf=40 scale=1/4", "lossless: png + wav"]);
+    assert_eq!((rows[0].qp, rows[0].scale, rows[1].scale), (PRESETS[0].qp, 4, 1));
+    assert_eq!(parse_user_presets("", &PRESETS), Ok(Vec::new()));
+    assert_eq!(parse_user_presets(" ;\n", &PRESETS), Ok(Vec::new()));
+}
+
+/// Every refusal names its row and the form, one const each.
+#[test]
+fn striaexportpresetuser_refusals_by_name() {
+    use timeline_core::export_presets::*;
+    let refused = |text: &'static str, row: &str, why: &str| {
+        assert_eq!(parse_user_presets(text, &PRESETS), Err(user_preset_refusal(row, why)), "{text}");
+    };
+    refused("tiny h264 + aac", "tiny h264 + aac", USER_PRESET_NO_NAME);
+    refused(": h264 + aac", ": h264 + aac", USER_PRESET_NO_NAME);
+    refused("my,tiny: h264 + aac", "my,tiny: h264 + aac", USER_PRESET_BAD_NAME);
+    refused("none: h264 + aac", "none: h264 + aac", USER_PRESET_NONE);
+    refused("web: h264 + aac", "web: h264 + aac", USER_PRESET_BUILTIN);
+    refused("a: png + wav; a: h264 + aac", "a: h264 + aac", USER_PRESET_TWICE);
+    refused("a: h264 aac", "a: h264 aac", USER_PRESET_NO_PLUS);
+    refused("a: h264 +", "a: h264 +", USER_PRESET_NO_PLUS);
+    refused("a: h264 + aac qp=20", "a: h264 + aac qp=20", USER_PRESET_KNOB);
+    refused("a: h264 + aac crf", "a: h264 + aac crf", USER_PRESET_KNOB);
+    refused("a: h264 + aac crf=20 crf=21", "a: h264 + aac crf=20 crf=21", USER_PRESET_KNOB_TWICE);
+    refused("a: h264 + aac aq=-1", "a: h264 + aac aq=-1", USER_PRESET_VALUE);
+    refused("a: h264 + aac scenecut=256", "a: h264 + aac scenecut=256", USER_PRESET_VALUE);
+    refused("a: h264 + aac crf=52", "a: h264 + aac crf=52", USER_PRESET_CRF);
+    refused("a: h264 + aac scale=2", "a: h264 + aac scale=2", USER_PRESET_SCALE);
+    refused("a: h264 + aac scale=1/0", "a: h264 + aac scale=1/0", USER_PRESET_SCALE);
+    assert!(user_preset_refusal("r", USER_PRESET_CRF).starts_with("export presets: row `r` has a crf above 51 (form <name>: "));
+}
+
+/// THE lookup takes its table; the built-in readers are it over `PRESETS`, unchanged.
+#[test]
+fn striaexportpresetuser_lookup_in_table() {
+    use timeline_core::export_presets::{PRESETS, parse_user_presets, preset_in, preset_named, preset_words, preset_words_in};
+    assert_eq!(preset_words(), "web|archive|proxy");
+    assert_eq!(preset_words_in(&PRESETS), preset_words());
+    for p in &PRESETS {
+        assert_eq!(preset_in(&PRESETS, p.name), preset_named(p.name));
+    }
+    let rows = parse_user_presets("tiny: h264 + aac:48 crf=40 scale=1/4", &PRESETS).unwrap();
+    let table: &'static [timeline_core::export_presets::ExportPreset] = Vec::leak(PRESETS.iter().copied().chain(rows).collect());
+    assert_eq!(preset_words_in(table), "web|archive|proxy|tiny");
+    assert_eq!(preset_in(table, "tiny").map(|p| (p.crf, p.scale)), Some((Some(40), 4)));
+    assert_eq!(preset_in(table, "web"), preset_named("web"));
+    assert_eq!(preset_named("tiny"), None, "the built-in lookup never sees an operator row");
+}
+
+// ---- STRIAAACRATEPLUS (LEDGER SR9876): the AAC rate text, digits only (named tail block) ----
+
+/// Rule: `aac_kbps_word` takes 1 to 10 digits above 0 that fit a u32 (leading zeros taken) and nothing else; a preset's
+/// `aac_kbps` reads it, so a signed rate there is None while the table's own rates are unchanged.
+#[test]
+fn striaaacrateplus_kbps_word_digits_only() {
+    use timeline_core::aac_kbps_word;
+    use timeline_core::export_presets::{ExportPreset, preset_named};
+    for (k, want) in [("96", Some(96)), ("096", Some(96)), ("1", Some(1)), ("4294967295", Some(u32::MAX))] {
+        assert_eq!(aac_kbps_word(k), want, "{k:?}");
+    }
+    for k in ["+96", "-96", "", "x", "0", "000", "9 6", "96k", "4294967296", "00000000096"] {
+        assert_eq!(aac_kbps_word(k), None, "{k:?} refused");
+    }
+    let signed = ExportPreset { name: "signed", video: "h264", audio: "aac:+64", qp: 26, crf: None, scenecut: None, aq: None, scale: 1 };
+    assert_eq!(signed.aac_kbps(), None, "a signed preset rate is refused by the same rule");
+    let kbps = |n: &str| preset_named(n).unwrap().aac_kbps();
+    assert_eq!((kbps("web"), kbps("proxy"), kbps("archive")), (Some(128), Some(64), None));
+}

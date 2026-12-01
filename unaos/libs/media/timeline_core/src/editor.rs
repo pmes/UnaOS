@@ -6974,6 +6974,7 @@ impl EditorState {
         for s in self.timeline.sources.iter_mut() {
             if let Some(f) = from.source(s.id) {
                 s.marks = f.marks;
+                s.media_path = f.media_path.clone(); // STRIAWATCHRELINKSAVE (SR9931): a relinked reel's file is no undo step either (file tail)
             }
         }
     }
@@ -7154,7 +7155,7 @@ impl EditorState {
 impl EditorState {
     /// The document's saved monitor set from the loaded one: `(reel, source playhead)`, or none when nothing is loaded.
     pub fn keep_source_mon(&mut self) {
-        let mon = self.source.as_ref().and_then(|m| self.timeline.source(m.src).map(|s| (s.reel.clone(), m.at)));
+        let mon = self.source_mon_kept(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the pair read by the one `&self` fn (file tail)
         self.timeline.source_mon = mon;
     }
     /// The document's saved monitor loaded (no saved monitor: nothing, `Ok`). An unknown reel: `EditError::NoSource`; a
@@ -8588,7 +8589,7 @@ impl EditorState {
 // a second snapshot of one name replaces it and becomes the newest; a full store drops the oldest. `snapshot-restore <name>`
 // puts a kept timeline back through the ONE `commit` (one undo step; none when it equals the current timeline); an unknown or
 // empty name is refused by name (`EditError::Snapshot`). `snapshots` changes nothing (the face lists the names on its note).
-// The store lives on the editor state, so both faces share it; it is not written to the EDL (NLE-SNAPSHOT-EDL owed).
+// The store lives on the editor state, so both faces share it; the host face's save writes it after the document (STRIASNAPSHOTEDL, file tail).
 
 /// STRIASNAPSHOT: the most named versions kept; the oldest is dropped past it.
 pub const SNAPSHOT_MAX: usize = 16;
@@ -13585,5 +13586,210 @@ mod striatitlestylehover_tests {
         let now = st.clip_title_style(title).unwrap();
         assert_eq!(st.title_style(now), Ok(()), "the same style");
         assert_eq!(st.undo_depth(), d, "no step for the same style");
+    }
+}
+
+// ---- STRIAVIEWSTATEAUTOSAVE (LEDGER SR9927): the kept source monitor read without writing (named tail block) ----
+// The pair [`EditorState::keep_source_mon`] writes onto the document, read through `&self`, so the host face can build the
+// timeline AS SAVED as a clone (its autosave text) without touching the live timeline, `dirty` or the undo stack.
+
+impl EditorState {
+    /// The loaded monitor as the document keeps it: `(reel, source playhead)`, or none when nothing is loaded.
+    pub fn source_mon_kept(&self) -> Option<(alloc::string::String, i64)> {
+        self.source.as_ref().and_then(|m| self.timeline.source(m.src).map(|s| (s.reel.clone(), m.at)))
+    }
+}
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked movie reel's file on the document (named tail block) ----
+// The host face's `relink` reopens a movie reel from another file and keeps that file on the document
+// ([`crate::Source::media_path`], `edl`'s `* UNA MEDIAPATH`) through [`EditorState::keep_media_path`]: SR9180's road, no
+// commit and no undo step (the session shows the new file whatever the undo stack holds), the face reads dirty, and
+// undo / redo carry it across their snapshot swaps (`carry_source_marks`).
+
+impl EditorState {
+    /// Source `src`'s file set to `path` on the document, with no undo step. Refused by name: no such source
+    /// `EditError::NoSource`; a title or an image-sequence reel `EditError::Kind` (neither is a movie file).
+    pub fn keep_media_path(&mut self, src: crate::SourceId, path: alloc::string::String) -> Result<(), EditError> {
+        let s = self.timeline.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?;
+        if s.title.is_some() || s.seq_path.is_some() {
+            return Err(EditError::Kind);
+        }
+        s.media_path = Some(path);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striawatchrelinksave_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A's file kept with no undo step; an edit, its undo and its redo keep it; a title or sequence reel and an unknown
+    /// source are refused with the timeline untouched.
+    #[test]
+    fn striawatchrelinksave_keep_media_path_no_undo_step_survives_undo() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.sources[1].seq_path = Some(alloc::string::String::from("/m/b_%04d.png"));
+        let mut st = EditorState::new(tl);
+        st.seek(5);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.keep_media_path(a, "/m/A2.mp4".into()), Ok(()));
+        assert_eq!(st.undo_depth(), 1, "no undo step");
+        let want = Some(alloc::string::String::from("/m/A2.mp4"));
+        assert_eq!(st.timeline.source(a).map(|s| s.media_path.clone()), Some(want.clone()));
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (None, None), "the mark undone");
+        assert_eq!(st.timeline.source(a).map(|s| s.media_path.clone()), Some(want.clone()), "the file kept across undo");
+        assert!(st.redo());
+        assert_eq!(st.timeline.source(a).map(|s| s.media_path.clone()), Some(want), "and across redo");
+        let before = st.timeline.clone();
+        assert_eq!(st.keep_media_path(b, "/m/B.mp4".into()), Err(EditError::Kind), "a sequence reel");
+        assert_eq!(st.keep_media_path(SourceId(9), "/m/Z.mp4".into()), Err(EditError::NoSource));
+        assert_eq!(st.timeline, before);
+    }
+}
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the store read and installed (named tail block) ----
+// The face's save writes the kept versions after the document (`edl::write_kept`, through [`EditorState::snapshots_kept`]);
+// its open reads them back (`edl::parse_kept`) and installs them here. Each version is re-keyed onto the live timeline's
+// source ids by reel (a reloaded version numbers its reels densely, so after a purge its ids could name another reel: a
+// wrong picture), then kept through the parent's [`EditorState::snapshot`] with it swapped in: the one name rule, a same
+// name replaced, the oldest dropped past `SNAPSHOT_MAX`. No commit: undo, redo and the timeline are unchanged.
+
+impl EditorState {
+    /// STRIASNAPSHOTEDL: the kept versions, oldest first (name, timeline).
+    pub fn snapshots_kept(&self) -> &[(String, Timeline)] {
+        &self.snapshots
+    }
+    /// STRIASNAPSHOTEDL: keep each `(name, timeline)` in order through [`EditorState::snapshot`], re-keyed by reel onto the
+    /// live timeline; the first refusal is returned (the versions before it stay kept). No commit.
+    pub fn keep_snapshots(&mut self, kept: Vec<(String, Timeline)>) -> Result<(), EditError> {
+        for (name, t) in kept {
+            let t = snapshot_rekey(t, &self.timeline);
+            let live = core::mem::replace(&mut self.timeline, t);
+            let r = self.snapshot(&name);
+            self.timeline = live;
+            r?;
+        }
+        Ok(())
+    }
+}
+
+/// STRIASNAPSHOTEDL: `t` with every source id (`Source::id`, `Clip::src`) moved to `main`'s id for the same reel; a reel
+/// `main` lacks takes a fresh id above both timelines' highest.
+fn snapshot_rekey(mut t: Timeline, main: &Timeline) -> Timeline {
+    let mut next = main.sources.iter().chain(t.sources.iter()).map(|s| s.id.0 + 1).max().unwrap_or(0);
+    let mut map: Vec<(crate::SourceId, crate::SourceId)> = Vec::new();
+    for s in &t.sources {
+        let to = match main.source_by_reel(&s.reel) {
+            Some(m) => m.id,
+            None => {
+                next += 1;
+                crate::SourceId(next - 1)
+            }
+        };
+        map.push((s.id, to));
+    }
+    let key = |id: crate::SourceId| map.iter().find(|m| m.0 == id).map_or(id, |m| m.1);
+    for s in t.sources.iter_mut() {
+        s.id = key(s.id);
+    }
+    for tr in t.tracks.iter_mut() {
+        for c in tr.clips.iter_mut() {
+            c.src = key(c.src);
+        }
+    }
+    t
+}
+// ---- STRIAPROXYWATCHLENGTH (LEDGER SR9958): a reel's length set to its file's in ONE commit (named tail block) ----
+// The host's watch reloads a reel whose file changed on disk; when the file's length moved, the document's
+// `Source.duration` (every trim, handle and `validate` limit) still reads the old one. The host's typed word `reel-length`
+// adopts the open file's length through [`EditorState::set_source_lengths`], in STRIASEQFACE `set_seq_rate`'s shape:
+// clone, set, `validate`, ONE commit (one undo step, history word `reel-length`).
+impl EditorState {
+    /// Each `(src, ticks)` sets that source's length in ONE commit. A reel whose new length leaves a clip past its end
+    /// (`Timeline::validate`, `EditError::OutOfSource`) keeps its length and answers the error; no such source answers
+    /// `NoSource`; a kept or already equal one answers its old length. Nothing changed commits nothing. Refused as a whole
+    /// only by `commit` (a locked track's guard).
+    pub fn set_source_lengths(&mut self, lens: &[(crate::SourceId, i64)]) -> Result<Vec<(crate::SourceId, Result<i64, EditError>)>, EditError> {
+        let mut tl = self.timeline.clone();
+        let (mut out, mut changed) = (Vec::new(), false);
+        for &(src, dur) in lens {
+            let Some(s) = tl.sources.iter_mut().find(|s| s.id == src) else {
+                out.push((src, Err(EditError::NoSource)));
+                continue;
+            };
+            let old = core::mem::replace(&mut s.duration, dur);
+            if old == dur {
+                out.push((src, Ok(old)));
+                continue;
+            }
+            match tl.validate() {
+                Ok(()) => {
+                    changed = true;
+                    out.push((src, Ok(old)));
+                }
+                Err(e) => {
+                    if let Some(s) = tl.sources.iter_mut().find(|s| s.id == src) {
+                        s.duration = old;
+                    }
+                    out.push((src, Err(e)));
+                }
+            }
+        }
+        if changed {
+            self.hist.word = Some(String::from("reel-length"));
+            let r = self.commit(tl);
+            if r.is_err() {
+                self.hist.word = None;
+            }
+            r?;
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod striaproxywatchlength_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> (EditorState, crate::SourceId, crate::SourceId) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 33, 0), Clip::new(b, 0, 10, 20)];
+        (EditorState::new(tl), a, b)
+    }
+
+    /// STRIAPROXYWATCHLENGTH M3: A lengthens and B (a clip to 10) shortens to 30 in ONE commit named `reel-length`; undo
+    /// restores both.
+    #[test]
+    fn striaproxywatchlength_lengthen_and_shorten_one_commit() {
+        let (mut st, a, b) = state();
+        let r = st.set_source_lengths(&[(a, 60), (b, 30)]).unwrap();
+        assert_eq!(r, alloc::vec![(a, Ok(50)), (b, Ok(50))]);
+        assert_eq!((st.timeline.source(a).unwrap().duration, st.timeline.source(b).unwrap().duration), (60, 30));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.hist.undo.last().cloned().flatten().as_deref(), Some("reel-length"));
+        assert!(st.undo());
+        assert_eq!((st.timeline.source(a).unwrap().duration, st.timeline.source(b).unwrap().duration), (50, 50));
+    }
+
+    /// STRIAPROXYWATCHLENGTH M3: A shortened to 30 leaves its clip [13, 33) past the end: refused `OutOfSource`, A keeps 50,
+    /// nothing commits; an equal length and an unknown source commit nothing either.
+    #[test]
+    fn striaproxywatchlength_past_a_clip_equal_and_unknown_commit_nothing() {
+        let (mut st, a, b) = state();
+        let r = st.set_source_lengths(&[(a, 30)]).unwrap();
+        assert_eq!(r, alloc::vec![(a, Err(EditError::OutOfSource))]);
+        assert_eq!((st.timeline.source(a).unwrap().duration, st.undo_depth()), (50, 0));
+        let r = st.set_source_lengths(&[(b, 50), (crate::SourceId(99), 10)]).unwrap();
+        assert_eq!(r, alloc::vec![(b, Ok(50)), (crate::SourceId(99), Err(EditError::NoSource))]);
+        assert_eq!(st.undo_depth(), 0);
     }
 }

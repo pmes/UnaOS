@@ -318,7 +318,7 @@ impl Demuxer {
         let parsed = match probe(&data) {
             Some(Format::Mp4) => mp4::parse(&data, partial)?,
             Some(_) => mkv::parse(&data)?,
-            None if wav => wav::parse(&data)?, // STRIAIMPORTWAV (SR889): open_wav's door
+            None if wav => wav::parse(&data, partial)?, // STRIAIMPORTWAV (SR889): open_wav's door; STRIAWAVPARTIAL (SR9951): a partial open clamps the data chunk
             None => return Err(Error::UnknownFormat),
         };
         let Parsed { format, mut tracks, mut samples, declared_duration_ns, edits } = parsed;
