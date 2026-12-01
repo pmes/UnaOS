@@ -1442,7 +1442,7 @@ pub fn timecode_drop(t: i64, nominal: u32) -> String {
 // runs at the nominal and the timeline's base becomes `1001/(nominal*1000)`. Write: a 30000/1001 or 60000/1001 timeline
 // writes at its nominal and every label is relabelled through `timecode_drop`, the FCM line `DROP FRAME`. `drop_number`
 // is SR964's renumbering (moved, one rule) and `drop_tick` its inverse. Other nominals keep `DropFrame`; a skipped label is
-// `Timecode`. NLE-TC-NTSC24-EDL BUILT by SR9966 (`* UNA NTSC`, file tail); NLE-TC-NTSC-NEW BUILT by SR9992 (`ntsc_media_tb`, file tail).
+// `Timecode`. NLE-TC-NTSC24-EDL BUILT by SR9966 (`* UNA NTSC`, file tail); NLE-TC-NTSC-NEW BUILT by SR9992 (`ntsc_media_tb`, file tail); NLE-TC-NTSC24-NEW BUILT by SR10103 (24 in `ntsc_media_tb`).
 
 /// STRIATCTHREE (SR9030): `k` for an NTSC base `1001/(k*1000)`, else `None`.
 pub fn ntsc_nominal(tb: crate::Timebase) -> Option<u32> {
@@ -2573,19 +2573,19 @@ fn name_line(c: &Clip) -> String {
 
 // ---- STRIATCNTSCNEW (LEDGER SR9992): a media cadence's NTSC base (named tail block) ----
 // A new timeline from media (stria's `Sources::from_media`) asks this rule for its base: a video track of `frames` samples
-// spanning `duration_ns` whose MEAN frame time sits within 0.05 % of 1001/30000 s or 1001/60000 s takes SR9030's NTSC base
-// (`ntsc_tb`, the drop-frame nominals 30 / 60 only, the bases `write` can spell); 0.05 % is half the 0.1 % gap to the integer
+// spanning `duration_ns` whose MEAN frame time sits within 0.05 % of 1001/24000, 1001/30000 or 1001/60000 s takes SR9030's NTSC base
+// (`ntsc_tb` at 24, 30 or 60: 23.976 writes since SR9966, NLE-TC-NTSC24-NEW BUILT by SR10103); 0.05 % is half the 0.1 % gap to the integer
 // rate, the seat's accepted choice with no run behind it. The rule reads the mean only, so a variable-frame-rate file whose
 // mean frame time falls inside that band gets the NTSC base, and one whose mean falls outside it gets `None`.
 
-/// STRIATCNTSCNEW: the NTSC base (30000/1001 or 60000/1001) of video whose mean frame time (`duration_ns / frames`) is within
-/// 0.05 % of 1001/30000 s or 1001/60000 s, else `None` (integer rates, 23.976, fewer than two frames).
+/// STRIATCNTSCNEW: the NTSC base (24000/1001, 30000/1001 or 60000/1001) of video whose mean frame time (`duration_ns / frames`) is within
+/// 0.05 % of 1001/24000, 1001/30000 or 1001/60000 s, else `None` (integer rates, fewer than two frames).
 pub fn ntsc_media_tb(duration_ns: u64, frames: u64) -> Option<crate::Timebase> {
     if frames < 2 {
         return None;
     }
     let want = frames as u128 * 1_001_000_000_000;
-    [30u32, 60].into_iter().find(|k| (duration_ns as u128 * *k as u128 * 1000).abs_diff(want) * 2000 < want).map(ntsc_tb)
+    [24u32, 30, 60].into_iter().find(|k| (duration_ns as u128 * *k as u128 * 1000).abs_diff(want) * 2000 < want).map(ntsc_tb)
 }
 
 // ---- STRIATCNTSC24EDL (LEDGER SR9966): the `* UNA NTSC` line (named tail block) ----

@@ -1273,7 +1273,7 @@ fn striamarksgoto_seek_no_commit() {
 
 // ---- STRIATCNTSCNEW (LEDGER SR9992): a media cadence's NTSC base (named tail block) ----
 
-/// STRIATCNTSCNEW: 29.97 / 59.94 cadences take SR9030's NTSC bases; integer rates, 23.976 and fewer than two frames do not.
+/// STRIATCNTSCNEW: 29.97 / 59.94 (and since SR10103 23.976) cadences take SR9030's NTSC bases; integer rates and fewer than two frames do not.
 #[test]
 fn striatcntscnew_media_tb() {
     let ntsc30 = timeline_core::Timebase { num: 1001, den: 30000 };
@@ -1285,10 +1285,10 @@ fn striatcntscnew_media_tb() {
     assert_eq!(edl::ntsc_media_tb(10_000_000_000, 600), None, "exact 60");
     assert_eq!(edl::ntsc_media_tb(12_000_000_000, 300), None, "25");
     assert_eq!(edl::ntsc_media_tb(12_500_000_000, 300), None, "24");
-    assert_eq!(edl::ntsc_media_tb(300 * 1_001_000_000 / 24, 300), None, "23.976 stays owed (NLE-TC-NTSC24-NEW)");
+    assert_eq!(edl::ntsc_media_tb(300 * 1_001_000_000 / 24, 300), Some(timeline_core::Timebase { num: 1001, den: 24000 }), "23.976 (NLE-TC-NTSC24-NEW BUILT by SR10103)");
     assert_eq!(edl::ntsc_media_tb(33_366_667, 1), None, "one frame");
     assert_eq!(edl::ntsc_media_tb(0, 0), None, "no frames");
-    println!("striatcntscnew: 29.97 -> 1001/30000, 59.94 -> 1001/60000; 30 / 60 / 25 / 24 / 23.976 / 1 / 0 frames -> None");
+    println!("striatcntscnew: 29.97 -> 1001/30000, 59.94 -> 1001/60000, 23.976 -> 1001/24000; 30 / 60 / 25 / 24 / 1 / 0 frames -> None");
 }
 
 // ---- STRIATCNTSC24EDL (LEDGER SR9966): the `* UNA NTSC` line (named tail block) ----
@@ -1459,4 +1459,19 @@ fn striatracklockempty_word_saves() {
     let text = edl::write(&st.timeline, "CUT ONE").unwrap();
     assert!(text.contains("* UNA TRACKS 2 2\n") && !text.contains("UNA LOCK"), "{text}");
     println!("striatracklockempty: track+ audio, track-lock A2 -> saved and reopened locked; undo -> no lock line");
+}
+
+// ---- STRIATCNTSC24NEW (LEDGER SR10103): a 23.976 cadence takes 24000/1001 (named tail block) ----
+
+/// STRIATCNTSC24NEW: 240 frames at 1001/24000 s (10.01 s) take 24000/1001; inside the 0.05 % band (+4 ms) too, outside it
+/// (+6 ms) and exact 24.000 do not. Hand-worked: want = 240 * 1_001e9 = 2.4024e14; +4 ms: 4e6 * 24_000 * 2000 = 1.92e14 < want;
+/// +6 ms: 2.88e14; exact 24: 1e7 * 24_000 * 2000 = 4.8e14.
+#[test]
+fn striatcntsc24new_media_tb() {
+    let ntsc24 = timeline_core::Timebase { num: 1001, den: 24000 };
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000, 240), Some(ntsc24));
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000 + 4_000_000, 240), Some(ntsc24), "within 0.05 %");
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000 + 6_000_000, 240), None, "outside 0.05 %");
+    assert_eq!(edl::ntsc_media_tb(10_000_000_000, 240), None, "exact 24");
+    println!("striatcntsc24new: 23.976 -> 1001/24000 (+4 ms too); +6 ms and exact 24 -> None");
 }
