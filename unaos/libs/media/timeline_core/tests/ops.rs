@@ -9212,3 +9212,32 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIACOMMITRESULT (LEDGER SR9837 round nine): a word on a locked track returns SR9200's refusal (named tail block) ----
+
+/// A (100 ticks), B (60 ticks); V1 holds A[0,10)@0 and B[20,30)@15 (a gap 10..15); A1 empty.
+fn striacommitresult_gap() -> Timeline {
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 15)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// SR9200: an edit of a locked track is refused `Locked` whole. `extend-in` with B selected and the playhead at 12 trims
+/// B's in edge to tick 12 (unlocked: one step); with V1 locked it returns the refusal, timeline and undo depth unchanged.
+#[test]
+fn striacommitresult_extend_locked_refuses() {
+    use timeline_core::editor::EditorState;
+    let tl = striacommitresult_gap();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 1).unwrap();
+    open.seek(12);
+    assert_eq!(open.verb("extend-in"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips[1].at, open.undo_depth()), (12, 1));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 1).unwrap();
+    st.seek(12);
+    assert_eq!(st.verb("extend-in"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+}

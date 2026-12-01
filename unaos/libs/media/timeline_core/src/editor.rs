@@ -8269,7 +8269,7 @@ impl EditorState {
                 Edge::Out => if ripple { tl.ripple_trim_out(t, i, k)? } else { tl.trim_out(t, i, k)? },
             };
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
     /// The extend words of [`EditorState::verb`]; `None` for any other word.
@@ -8794,7 +8794,7 @@ impl EditorState {
     /// Trim the selection (or every clip) to the export marks; refused whole by the op's named error.
     pub fn trim_to_marks(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.trim_to_marks(&self.set)?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
 }
@@ -8975,7 +8975,7 @@ impl EditorState {
         let mut tl = self.timeline.clone();
         replace_pick(&mut tl, (track, idx), &c, m.src, a)?; // STRIAREPLACEKEYS (SR9285): the points shifted to keep their timeline ticks (file tail); STRIAREPLACELINKED (SR9298): the one body lifted to replace_pick (file tail)
         tl.validate()?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
     /// STRIACLIPREPLACE: the bare word `replace`; any other word is not this verb.
@@ -9561,7 +9561,7 @@ impl EditorState {
     /// STRIAGAPWORDS: the gap under the playhead closed (one commit).
     pub fn gap_close(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_gap(self.gap_track()?, self.playhead)?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
     /// STRIAGAPWORDS: the playhead to the first gap start after it (`fwd`) or the last one before it; no commit.
@@ -9631,7 +9631,7 @@ impl EditorState {
             replace_pick(&mut tl, pick, &o, m.src, a + (o.src_in - c.src_in))?;
         }
         tl.validate()?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
     /// STRIAREPLACELINKED: exactly the two words `replace all`; any other word is not this verb.
@@ -10560,7 +10560,7 @@ impl EditorState {
     /// STRIAGAPCLOSEALL: every gap of the gap words' track closed (one commit).
     pub fn gap_close_all(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_all_gaps(self.gap_track()?)?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
     /// STRIAGAPCLOSEALL: the number of gaps on the gap words' track; 0 when there is no such track.
