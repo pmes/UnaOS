@@ -3507,7 +3507,7 @@ impl EditorState {
 // same clip on every one, so the tracks stay in sync) and the ONE `commit`, so one undo restores all of them; any refusal
 // commits nothing. SR852's `place_at_playhead` is its one-track case; the bin's unused AV reel lays its video and audio.
 impl EditorState {
-    /// Lay source `src` ticks `src_in..src_out` at the playhead on every track of `tracks` (`Timeline::place` in `mode`
+    /// Lay source `src` ticks `src_in..src_out` at the playhead on every track of `tracks` (`Timeline::place`, the first in `mode`, an InsertAll's later lays by Overwrite into its room, one
     /// on each, ONE commit); the clip on the first track is selected and the playhead moves to its end. No track:
     /// `EditError::NoTrack`.
     pub fn place_tracks_at_playhead(&mut self, tracks: &[usize], src: crate::SourceId, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
@@ -3515,7 +3515,7 @@ impl EditorState {
         let clip = Clip::new(src, src_in, src_out, self.playhead);
         let mut tl = self.timeline.place(first, clip, mode)?;
         for &t in rest {
-            tl = tl.place(t, clip, mode)?;
+            tl = tl.place(t, clip, if mode == crate::Mode::InsertAll { crate::Mode::Overwrite } else { mode })?; // STRIAINSERTALLAV (SR9826): InsertAll's room is made once by the first lay; the rest drop into it (file tail)
         }
         self.commit(tl)?;
         self.select_at(first, clip.at).unwrap_or_else(|_| self.deselect());
@@ -13483,5 +13483,110 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIAINSERTALLAV (LEDGER SR9826): one room for an all-track insert on several tracks (named tail block) ----
+// NLE-INSERT-ALL-AV: `insert-all` with a loaded source of two kinds lays on two tracks through SR976's
+// `place_tracks_at_playhead`. It ran `place(.., InsertAll)` once per laid track, and each call ripples every OTHER track,
+// so the second lay moved the first laid clip by the clip's length and every later clip moved by twice the length (a hole
+// on every track, the picture off the playhead and out of sync with its sound). Now the FIRST lay keeps `mode`: its
+// InsertAll makes the room ONCE on every track (Insert on that track, `ripple_others` on every other one, laid or not).
+// Each LATER laid track drops the clip into that room by `Mode::Overwrite`, which carves `at..at+len` and pushes the clip.
+// Why the carved span is empty: `ripple_others` split every other track at `at` (`split_at`) and moved every clip from
+// `at` on later by `len`. A clip that spanned the playhead is cut there: its head ends at `at` and its tail (`cut_halves`
+// sets the tail's `at` to `at` exactly) now starts at `at + len`, so nothing starts inside `at..at+len` and nothing
+// spans `at + len`; a clip that began at or after `at` now begins at or after `at + len`. Overwrite's `carve` then removes
+// nothing, and the result is a plain Insert on that track with no second ripple. A rated or reversed clip spanning the
+// playhead is split by the same `cut_halves`; the later lay's `cut_clean(t, at)` check is the one today's second Insert
+// made on the same split track, so the same clips are refused `Rate`. Owed: NLE-INSERT-ALL-RATED-ROOM (`ripple_others`
+// splits a rated clip without `cut_clean`, so an inexact cut on a track the first lay does not check can leave a head
+// that does not end exactly at `at`; pre-existing, SR985's walk). One laid track: `rest` is empty, the path is unchanged.
+// Insert / Overwrite on several tracks: unchanged. `insert-marked-all`, `insert-all <reel>` and `insert-all` on the
+// selected clip are one-track roads (`place_at_playhead`) and unchanged. Still ONE `commit`, one undo step.
+// Fold notes: SR9822's marker ride (lib.rs `place`) now runs once per AV insert-all, so its
+// `striainsertallmarkers_av_source_double_ride_follows_the_double_ripple` moves to `Some(80)` / `[2, 62, 80]`. SR9811's
+// `link_laid` on the `commit` line just after the edited `place` line finds both laid clips at the playhead only with this fix.
+
+#[cfg(test)]
+mod striainsertallav_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// Fixture F: V1 and A1 hold A[0,20)@0 and B[0,10)@30, V2 holds B[0,10)@30; A and B are 50 long.
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        tl.tracks[2].clips = alloc::vec![Clip::new(b, 0, 10, 30)];
+        tl
+    }
+
+    /// `insert-all` at 7 with B loaded on V1 + A1 (the whole reel, 50 ticks).
+    fn av_insert_all() -> (Timeline, EditorState) {
+        let tl0 = fixture();
+        let mut st = EditorState::new(tl0.clone());
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        (tl0, st)
+    }
+
+    /// Both laid clips at the playhead, every later clip on every track moved by 50 once, V1's laid clip selected.
+    #[test]
+    fn striainsertallav_av_source_lays_once() {
+        let (tl0, mut st) = av_insert_all();
+        let (a, b) = (SourceId(0), SourceId(1));
+        let laid = alloc::vec![Clip::new(a, 0, 7, 0), Clip::new(b, 0, 50, 7), Clip::new(a, 7, 20, 57), Clip::new(b, 0, 10, 80)];
+        assert_eq!(st.timeline.tracks[0].clips, laid, "V1");
+        assert_eq!(st.timeline.tracks[1].clips, laid, "A1, in sync with V1");
+        assert_eq!(st.timeline.tracks[1].clips[0], Clip::new(a, 0, 7, 0), "A1's A spanning the playhead split there, its tail after the room");
+        assert_eq!(st.timeline.tracks[2].clips, alloc::vec![Clip::new(b, 0, 10, 80)], "V2 (not laid) moved by 50 once");
+        assert_eq!((st.selection, st.playhead, st.undo_depth()), (Some((0, 1)), 57, 1));
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "one undo restores every track");
+    }
+
+    /// Each laid track equals a plain Insert on that track alone.
+    #[test]
+    fn striainsertallav_laid_tracks_are_plain_inserts() {
+        let (tl0, st) = av_insert_all();
+        let c = Clip::new(SourceId(1), 0, 50, 7);
+        assert_eq!(st.timeline.tracks[0], tl0.place(0, c, Mode::Insert).unwrap().tracks[0]);
+        assert_eq!(st.timeline.tracks[1], tl0.place(1, c, Mode::Insert).unwrap().tracks[1]);
+        assert_eq!(st.timeline.tracks[2].clips, alloc::vec![Clip::new(SourceId(1), 0, 10, 80)]);
+    }
+
+    /// One laid track: the InsertAll path as before. Plain `insert` of the AV source: two Inserts, as before.
+    #[test]
+    fn striainsertallav_single_track_unchanged() {
+        let tl0 = fixture();
+        let c = Clip::new(SourceId(1), 0, 50, 7);
+        let mut st = EditorState::new(tl0.clone());
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video]), Ok(()));
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, c, Mode::InsertAll).unwrap(), "a video-only source: one track, unchanged");
+        let mut s = EditorState::new(tl0.clone());
+        assert_eq!(s.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        s.seek(7);
+        assert_eq!(s.verb("insert"), Some(Ok(())));
+        assert_eq!(s.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap(), "plain insert unchanged");
+    }
+
+    /// `insert-marked-all` lays the selected clip on its own track only; a loaded AV source is not read.
+    #[test]
+    fn striainsertallav_insert_marked_all_one_track() {
+        let tl0 = fixture().set_marks((Some(5), Some(9))).unwrap();
+        let mut st = EditorState::new(tl0.clone());
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("insert-marked-all"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 4, 5), Mode::InsertAll).unwrap());
     }
 }
