@@ -11295,6 +11295,7 @@ fn fill_step(tl: &Timeline, (t, i): (usize, usize), edge: Edge, partial: bool) -
     let gap = if partial { fill_room(tl, c, edge, gap)? } else { gap }; if gap <= 0 { // STRIAFILLGAPSPARTIAL (SR9470): a short source fills as far as it allows (file tail)
         return Err(EditError::NoGap);
     }
+    let (edge, gap) = fill_src_delta(c, edge, gap)?; // STRIAFILLGAPRATE (SR9845): the timeline gap as the source ticks covering it, the source edge on a reversed clip (file tail)
     match edge {
         Edge::Out => tl.trim_out(t, i, c.src_out + gap),
         Edge::In => tl.trim_in(t, i, c.src_in - gap),
@@ -13484,4 +13485,27 @@ impl EditorState {
             _ => None,
         }
     }
+}
+
+// ---- STRIAFILLGAPRATE (LEDGER SR9845): a fill on a rated or reversed clip covers the gap exactly (named tail block) ----
+// SR9379's ONE `fill_step` measures the gap in TIMELINE ticks (`fill_gap_len`) and trims a SOURCE edge. At 1x on a forward
+// clip the two are the same and the parent's delta is returned unchanged. At any other rate the source span becomes the
+// one whose timeline length (THE `Clip::len` road, `rated_len`) is the clip's length plus the gap: the largest such span,
+// `scale_q16(len + gap)` (for the out edge of a forward clip exactly `edge_delta(&c, Out, c.end() + gap)`, the drag's
+// conversion). A slow clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::Rate`
+// as `cut_clean` refuses an off-grid cut. A reversed clip (SR9067) shows its `src_in` side at its timeline end, so the
+// source edge is THE flip `timeline_edge` (out -> in, in -> out) and the clip grows on the gap's side. Both fill-gap
+// words and both fill-gaps walks (with or without `partial`) read it through `fill_step`.
+
+/// STRIAFILLGAPRATE: the source edge and the source ticks that fill a `gap` of timeline ticks on `c`'s timeline `edge`.
+fn fill_src_delta(c: Clip, edge: Edge, gap: i64) -> Result<(Edge, i64), EditError> {
+    if c.rate_q16 == 0x1_0000 && !c.reverse {
+        return Ok((edge, gap));
+    }
+    let want = c.len() + gap;
+    let n = crate::scale_q16(want, crate::eff_rate(c.rate_q16));
+    if crate::rated_len(n, c.rate_q16) != want {
+        return Err(EditError::Rate);
+    }
+    Ok((timeline_edge(Some(c), edge, 0).0, n - (c.src_out - c.src_in)))
 }

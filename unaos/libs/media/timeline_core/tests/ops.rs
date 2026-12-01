@@ -9209,3 +9209,102 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAFILLGAPRATE (LEDGER SR9845): a fill on a rated or reversed clip covers the gap exactly (named tail block) ----
+
+/// A 1x 0..10@0, B 40..60@20 at 2x (len 10, end 30), C @50, source 200.
+fn striafillgaprate_fast_track() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 200);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 60, 20).at_rate(0x2_0000), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// The 2x clip B: `fill-gap` trims its source out by 40 (the 20 timeline ticks of gap at 2x) so it ends on C at 50, one
+/// undo step (the parent trimmed by 20 source ticks and left 10 ticks of gap); `fill-gap-before` trims its source in by
+/// 20 so it starts on A's end at 10. The 1x clip A is pinned to the parent's result: `trim_out` by the gap itself.
+#[test]
+fn striafillgaprate_fast_clip_fills_both_edges() {
+    use timeline_core::editor::EditorState;
+    let tl = striafillgaprate_fast_track();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 1, 100).unwrap(), 1));
+    assert_eq!(st.timeline.tracks[0].clips[1].end(), 50);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    assert_eq!(st.verb("fill-gap-before"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_in(0, 1, 20).unwrap(), 1));
+    assert_eq!(st.timeline.tracks[0].clips[1].at, 10);
+    assert!(st.undo());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 10 + 10).unwrap(), 1), "1x forward: the parent's delta");
+    println!("striafillgaprate: 2x fill-gap -> end 50, fill-gap-before -> at 10; 1x the parent's trim");
+}
+
+/// B 40..45@20 at 0.5x (len 10): a 4-tick gap is 2 source ticks, so `fill-gap` ends B on C at 34; a 3-tick gap has no
+/// source span (off the 0.5x grid) and is refused `Rate`, nothing changed.
+#[test]
+fn striafillgaprate_slow_clip_on_and_off_grid() {
+    use timeline_core::editor::EditorState;
+    let track = |c_at: i64| {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 200);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = vec![Clip::new(a, 40, 45, 20).at_rate(0x8000), Clip::new(a, 0, 10, c_at)];
+        tl.validate().unwrap();
+        tl
+    };
+    let tl = track(34);
+    assert_eq!(tl.tracks[0].clips[0].len(), 10);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 0, 47).unwrap(), 1));
+    assert_eq!(st.timeline.tracks[0].clips[0].end(), 34);
+    let tl = track(33);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::Rate)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striafillgaprate: 0.5x gap 4 -> end 34; gap 3 refused {}", EditError::Rate);
+}
+
+/// A reversed 1x clip B 40..50@20 (A ends 10, C @40) shows `src_in` at its end: `fill-gap` lowers `src_in` by 10 (start
+/// stays 20, end 40), where the parent's `trim_out` grew it back over A's gap; `fill-gap-before` raises `src_out` by 10
+/// (end stays 30, start 10).
+#[test]
+fn striafillgaprate_reversed_clip_grows_the_gap_side() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 200);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 50, 20).reversed(true), Clip::new(a, 0, 10, 40)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_in(0, 1, 30).unwrap(), 1));
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[0].clips[1].end()), (20, 40));
+    assert!(st.undo());
+    assert_eq!(st.verb("fill-gap-before"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.trim_out(0, 1, 60).unwrap(), 1));
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[0].clips[1].end()), (10, 30));
+    println!("striafillgaprate: reversed fill-gap -> 20..40, fill-gap-before -> 10..30");
+}
+
+/// `fill-gaps` over the fast track fills A (1x) and the 2x B in ONE commit: 2 gaps filled, none skipped.
+#[test]
+fn striafillgaprate_walk_counts_the_rated_clip() {
+    use timeline_core::editor::EditorState;
+    let tl = striafillgaprate_fast_track();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.fill_gaps(), Ok((2, 0)));
+    assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[0].clips[1].end(), st.undo_depth()), (20, 50, 1));
+    println!("striafillgaprate: fill-gaps -> 2 gaps filled over a 2x clip");
+}
