@@ -5056,7 +5056,7 @@ fn striarazorkeys_split_marks_refusals() {
     let base = striarazorall_base();
     let x = base.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap().set_marks((Some(12), Some(28))).unwrap();
     for (tl, e) in [
-        (base.clone(), EditError::NoMarks),
+        (base.clone(), EditError::NoMarks(timeline_core::Unmarked::Both)),
         (base.set_marks((Some(10), Some(25))).unwrap(), EditError::NoClip),
         (x, EditError::Handle),
     ] {
@@ -5771,8 +5771,8 @@ fn striatrimmarks_trims_to_the_marks() {
     let one = tl.set_marks((None, Some(15))).unwrap().trim_to_marks(&[]).unwrap();
     assert_eq!(one.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 10)]);
     assert_eq!(tl.set_marks((Some(2), Some(8))).unwrap().trim_to_marks(&[(0, 1)]), Err(EditError::NoClip));
-    assert_eq!(tl.trim_to_marks(&[]), Err(EditError::NoMarks));
-    assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
+    assert_eq!(tl.trim_to_marks(&[]), Err(EditError::NoMarks(timeline_core::Unmarked::Both)));
+    assert_eq!(EditError::NoMarks(timeline_core::Unmarked::Both).to_string(), "no in or out mark is set");
     println!("striatrimmarks: marks 5..15 -> A[5,10)@5 B[20,25)@10");
 }
 
@@ -5821,8 +5821,8 @@ fn striaselectmarks_inside_touch_and_one_side() {
 fn striaselectmarks_refusals() {
     let mut st = striaselectfwd_state();
     st.select(0, 0).unwrap();
-    assert_eq!(st.verb("select-marks"), Some(Err(EditError::NoMarks)));
-    assert_eq!(st.verb("select-marks touch"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("select-marks"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
+    assert_eq!(st.verb("select-marks touch"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
     st.set_marks((Some(11), Some(14))).unwrap();
     assert_eq!(st.verb("select-marks"), Some(Err(EditError::Select)), "no clip lies wholly inside 11..14");
@@ -5831,8 +5831,8 @@ fn striaselectmarks_refusals() {
     assert_eq!(st.set, vec![(0, 1), (1, 0)]);
     assert_eq!(st.verb("select-marks x"), None);
     assert_eq!(st.verb("select-marks touch x"), None);
-    assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
-    println!("striaselectmarks: refusals by name: {}", EditError::NoMarks);
+    assert_eq!(EditError::NoMarks(timeline_core::Unmarked::Both).to_string(), "no in or out mark is set");
+    println!("striaselectmarks: refusals by name: {}", EditError::NoMarks(timeline_core::Unmarked::Both));
 }
 // ---- STRIAREVERSEORDER (LEDGER SR9260): a run of clips reverses its order inside its span (named tail block) ----
 
@@ -6104,8 +6104,8 @@ fn striaextractmarks_editor_words() {
     use timeline_core::editor::EditorState;
     let tl = striaextractmarks_base();
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.verb("lift-marks"), Some(Err(EditError::NoMarks)));
-    assert_eq!(st.verb("extract-marks"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("lift-marks"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
+    assert_eq!(st.verb("extract-marks"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!(st.undo_depth(), 0);
     let mut st = EditorState::new(tl.set_marks((Some(40), Some(50))).unwrap());
     assert_eq!(st.verb("lift-marks"), Some(Err(EditError::Range)));
@@ -6331,14 +6331,14 @@ fn striaselectmarksmore_refusals() {
     assert_eq!(st.verb("select-marks track"), Some(Err(EditError::NoClip)));
     assert!(st.set.is_empty());
     st.select(0, 0).unwrap();
-    assert_eq!(st.verb("select-marks track"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("select-marks track"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
     st.set_marks((Some(11), Some(14))).unwrap();
     assert_eq!(st.verb("select-marks track"), Some(Err(EditError::Select)), "no V1 clip wholly inside 11..14");
     assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
     assert_eq!(st.verb("select-marks track track"), None);
     assert_eq!(st.verb("select-marks track x"), None);
     assert_eq!(st.verb("select-marks touch touch"), None);
-    println!("striaselectmarksmore: refusals by name: {} / {} / {}", EditError::NoClip, EditError::NoMarks, EditError::Select);
+    println!("striaselectmarksmore: refusals by name: {} / {} / {}", EditError::NoClip, EditError::NoMarks(timeline_core::Unmarked::Both), EditError::Select);
 }
 
 // ---- STRIASNAPSHOTPICK (LEDGER SR9273): keep / restore with no name typed (named tail block) ----
@@ -6429,7 +6429,7 @@ fn striacropmarks_crops_to_the_marks() {
     let head = tl.set_marks((None, Some(5))).unwrap().crop_to_marks().unwrap();
     assert_eq!(head.tracks[0].clips, vec![Clip::new(a, 0, 5, 0)]);
     assert_eq!(tl.set_marks((Some(0), Some(20))).unwrap().crop_to_marks(), Err(EditError::NoClip));
-    assert_eq!(tl.crop_to_marks(), Err(EditError::NoMarks));
+    assert_eq!(tl.crop_to_marks(), Err(EditError::NoMarks(timeline_core::Unmarked::Both)));
     let dec = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
     assert_eq!(dec.set_marks((Some(10), None)).unwrap().crop_to_marks(), Err(EditError::Transition));
     println!("striacropmarks: marks 12..18 -> B[22,28)@12; out 5 -> A[0,5)@0");
@@ -8216,10 +8216,10 @@ fn striatrackclearmarks_word_one_commit() {
     let tl = striatrackclear_tl();
     let mut st = EditorState::new(tl.clone());
     st.select(0, 1).unwrap();
-    assert_eq!(st.verb("track-clear-marks"), Some(Err(EditError::NoMarks)));
-    assert_eq!(st.verb("track-clear-marks 0"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("track-clear-marks"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
+    assert_eq!(st.verb("track-clear-marks 0"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
     st.set_marks((Some(10), None)).unwrap();
-    assert_eq!(st.verb("track-clear-marks"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("track-clear-marks"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Out))));
     st.set_marks((Some(10), Some(20))).unwrap();
     let marked = st.timeline.clone();
     let d = st.undo_depth();
@@ -8250,7 +8250,7 @@ fn striatrackclearmarks_word_one_commit() {
     assert_eq!(st.verb("track-clear-marks x"), Some(Err(EditError::TrackClear)));
     assert_eq!(st.verb("track-clear-marks 0 1"), Some(Err(EditError::TrackClear)));
     assert_eq!(st.verb("track-clear-marksx"), None);
-    println!("striatrackclearmarks: 10..20 drops B + Dissolve, 5..20 keeps A whole, 0..10 on A1 drops A + record; {}", EditError::NoMarks);
+    println!("striatrackclearmarks: 10..20 drops B + Dissolve, 5..20 keeps A whole, 0..10 on A1 drops A + record; {}", EditError::NoMarks(timeline_core::Unmarked::Both));
 }
 // ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): step to the next / previous clip of the primary's source (named tail block) ----
 
@@ -8532,7 +8532,7 @@ fn striatrackcutmarks_word_one_commit() {
     let tl = striatrackcutmarks_tl();
     let mut st = EditorState::new(tl.clone());
     st.select(0, 1).unwrap();
-    assert_eq!(st.verb("track-cut-marks"), Some(Err(EditError::NoMarks)));
+    assert_eq!(st.verb("track-cut-marks"), Some(Err(EditError::NoMarks(timeline_core::Unmarked::Both))));
     st.set_marks((Some(10), Some(20))).unwrap();
     let marked = st.timeline.clone();
     let d = st.undo_depth();

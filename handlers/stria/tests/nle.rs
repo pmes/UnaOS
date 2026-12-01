@@ -7850,12 +7850,12 @@ fn striainsertmarks_face_refusals_by_name() {
     face.state.select(0, 1).unwrap();
     for v in ["insert-marked", "overwrite-marked"] {
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.last_error.take(), Some(format!("{v}: {}", EditError::NoMarks)));
+        assert_eq!(face.last_error.take(), Some(format!("{v}: {}", EditError::NoMarks(timeline_core::Unmarked::Both))));
     }
     assert!(face.verb("insert-marked now"));
     assert_eq!(face.last_error.take(), Some(format!("insert-marked now: {}", EditError::InsertForm)));
     assert_eq!(face.state.timeline, tl);
-    println!("striainsertmarks: no marks -> insert-marked: {}", EditError::NoMarks);
+    println!("striainsertmarks: no marks -> insert-marked: {}", EditError::NoMarks(timeline_core::Unmarked::Both));
 }
 
 // ---- STRIAZOOMFITKEYS (LEDGER SR907): `\` / `|` fit keys, their help rows, the refit on a resize (named tail block) ----
@@ -8882,10 +8882,10 @@ fn striainsertmarkskeys_shift_w_fills_the_marks_and_names_it() {
     assert!(face.verb("mark clear"));
     let before = face.state.timeline.clone();
     assert!(nle5drangekeys_press(&mut face, "D"));
-    assert_eq!(face.last_error.take(), Some(format!("overwrite-marked: {}", EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("overwrite-marked: {}", EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!(face.state.timeline, before);
     assert!(!face.message_text().is_some_and(|m| m.starts_with("overwrite-marked")), "{:?}", face.message_text());
-    println!("striainsertmarkskeys: in 5 out 9, W -> insert-marked: B 00:00:00:04 at 00:00:00:05; D unmarked -> {}", EditError::NoMarks);
+    println!("striainsertmarkskeys: in 5 out 9, W -> insert-marked: B 00:00:00:04 at 00:00:00:05; D unmarked -> {}", EditError::NoMarks(timeline_core::Unmarked::Both));
 }
 
 /// B selected, playhead 15: `w` inserts and `d` overwrites B 0..10 there, each naming `<word>: B 00:00:00:10 at
@@ -20234,7 +20234,7 @@ fn striarazorkeys_chord_and_help() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("split-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
     println!("striarazorkeys: Ctrl/Meta+Shift+K -> split-all at 12, help row {:?}; VERBS[{}] = split-marks", row, VERBS.len() - 2);
 }
@@ -20808,7 +20808,7 @@ fn striarazorkernel_keys_and_help() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.on(&bandy::SMessage::BrowserText("`".into())));
-    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
     let rows = help_rows();
     let all = rows.iter().find(|r| r.1 == help_phrase("split-all")).expect("the split-all help row");
@@ -21270,7 +21270,7 @@ fn striaselectmarks_face_word_note() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("select-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("select-marks: {}", EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("select-marks: {}", EditError::NoMarks(timeline_core::Unmarked::Both))));
     face.state.set_marks((Some(5), Some(20))).unwrap();
     let (marked, d0) = (face.state.timeline.clone(), face.state.undo_depth());
     assert!(face.verb("select-marks"));
@@ -21313,7 +21313,7 @@ fn striaextractmarks_face_words() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("extract-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("extract-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("extract-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!(face.state.timeline, tl0);
     let marked = tl0.set_marks((Some(5), Some(15))).unwrap();
     let (_, src) = synth_fixture();
@@ -24795,7 +24795,7 @@ fn striatrackclearmarks_face_word() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("track-clear-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("track-clear-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("track-clear-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!(face.state.timeline, tl0);
     face.state.set_marks((Some(10), Some(35))).unwrap();
     assert!(face.verb("track-clear-marks"));
@@ -25690,7 +25690,7 @@ fn striatrackcutmarks_face_word() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("track-cut-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     face.state.set_marks((Some(5), Some(20))).unwrap();
     assert!(face.verb("track-cut-marks"));
     assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::Straddle)));
@@ -35989,4 +35989,31 @@ fn striaduptoblackhostwit_past_end_moves() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo");
     println!("striaduptoblackhostwit: copy-here at 18 -> Y keeps A21..25 at 28, to-black at 43, one undo");
+}
+
+// ---- REDREVIEW (LEDGER SR10230): a mark refusal names the missing mark (named tail block) ----
+
+/// With only the in mark set a mark word says the out mark is missing, with only the out mark the in mark, with neither
+/// both (`EditError::NoMarks` carries which: `timeline_core::Unmarked`).
+#[test]
+fn redreview_mark_refusal_names_the_missing_mark() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.select(0, 1).unwrap();
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clear-marks: no in or out mark is set"));
+    f.state.set_marks((Some(10), None)).unwrap();
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clear-marks: no out mark is set"));
+    assert!(f.verb("track-cut-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("track-cut-marks: no out mark is set"));
+    f.state.set_marks((None, Some(20))).unwrap();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("insert-marked"));
+    assert_eq!(f.last_error.take().as_deref(), Some("insert-marked: no in mark is set"));
+    assert!(f.verb("marker-trim-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no in mark is set"));
+    assert_eq!(f.state.undo_depth(), depth, "a refusal is no undo step");
+    println!("redreview: in only -> no out mark is set; out only -> no in mark is set");
 }

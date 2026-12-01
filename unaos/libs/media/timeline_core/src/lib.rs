@@ -382,6 +382,26 @@ pub enum Mode {
     InsertAll, // STRIAINSERTMARKSKEYSNEXT (SR985): Insert on the target track and the same room (split, ripple) on every other track (file tail)
 }
 
+/// SR10230: which export mark a mark word found unset ([`EditError::NoMarks`]): only the in mark, only the out mark, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmarked {
+    In,
+    Out,
+    Both,
+}
+
+impl EditError {
+    /// SR10230: the `NoMarks` refusal for a timeline's `marks`, naming the unset one; both unset (or, never asked, both set)
+    /// is [`Unmarked::Both`].
+    pub fn no_marks(marks: (Option<i64>, Option<i64>)) -> EditError {
+        EditError::NoMarks(match marks {
+            (None, Some(_)) => Unmarked::In,
+            (Some(_), None) => Unmarked::Out,
+            _ => Unmarked::Both,
+        })
+    }
+}
+
 /// Why an edit (or a timeline) was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditError {
@@ -427,7 +447,7 @@ pub enum EditError {
     Grade, // STRIACOLORLIFT (SR869): a grade value outside -1000..=1000, or the `color` word misshapen
     /// STRIAPOSITIONSCALE (SR879): a placement off the frame (`x + s` or `y + s` past 1000, `s` 0) or a malformed `pip` / `scale` word.
     Xform,
-    NoMarks, // STRIAINSERTMARKS (SR905): `insert-marked` / `overwrite-marked` with an export mark unset
+    NoMarks(Unmarked), // STRIAINSERTMARKS (SR905): `insert-marked` / `overwrite-marked` with an export mark unset; SR10230: which one ([`EditError::no_marks`])
     InsertForm, // STRIAINSERTMARKS (SR905): an `insert` / `overwrite` word in a shape other than bare or `<reel> <in> <out>`
     Crossfade, // STRIATRACKORDERKEYS (SR922): a track reorder that would change an audio fade a video transition implies /** STRIAFREEZELEN (SR916): a `freeze` hold the one-tick hold rate cannot lay at exactly the asked length, or a hold length the `freeze` words cannot read. */ Hold,
     /// STRIAXFORMKEYS (SR9049): a placement key word with the playhead off the selected clip, a ninth point, or no point to remove.
@@ -541,7 +561,9 @@ impl core::fmt::Display for EditError {
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::Grade => "color is b c s, each in -1000..=1000",
             EditError::Xform => "pip is x y and scale s in 1/1000 with x + s and y + s at most 1000",
-            EditError::NoMarks => "no in or out mark is set", // STRIAINSERTMARKS (SR905); SR10225: the one text the mark words share
+            EditError::NoMarks(Unmarked::Both) => "no in or out mark is set", // STRIAINSERTMARKS (SR905); SR10225: the one text the mark words share
+            EditError::NoMarks(Unmarked::In) => "no in mark is set", // SR10230: the refusal names the mark that is missing
+            EditError::NoMarks(Unmarked::Out) => "no out mark is set", // SR10230
             EditError::InsertForm => "insert / overwrite take nothing or <reel> <in> <out>", // STRIAINSERTMARKS (SR905)
             EditError::Crossfade => "the reorder changes an audio crossfade a video transition implies", EditError::Hold => "no exact one-frame hold of that length", // STRIAFREEZELEN (SR916)
             EditError::XKey => "a placement key needs the playhead on the selected clip, at most 8 points, and a point there to remove, and a keyed clip for an ease (linear|in|out|inout)",
@@ -6323,7 +6345,7 @@ impl Timeline {
     pub fn split_marks(&self) -> Result<Timeline, EditError> {
         let (a, b) = self.marks;
         if a.is_none() && b.is_none() {
-            return Err(EditError::NoMarks);
+            return Err(EditError::NoMarks(Unmarked::Both));
         }
         let (mut tl, mut cut) = (self.clone(), false);
         for t in [a, b].into_iter().flatten() {
@@ -6609,7 +6631,7 @@ impl Timeline {
     pub fn trim_to_marks(&self, picks: &[(usize, usize)]) -> Result<Timeline, EditError> {
         let (a, b) = self.marks;
         if a.is_none() && b.is_none() {
-            return Err(EditError::NoMarks);
+            return Err(EditError::NoMarks(Unmarked::Both));
         }
         let all: Vec<(usize, usize)> = self.tracks.iter().enumerate().flat_map(|(t, tr)| (0..tr.clips.len()).map(move |i| (t, i))).collect();
         let picks = if picks.is_empty() { &all[..] } else { picks };

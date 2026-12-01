@@ -2634,7 +2634,7 @@ mod striamarkerjump_tests {
 impl EditorState {
     /// The selected clip's source from its in point, for the marked length, laid at the in mark on its track (`mode`).
     pub fn place_marked(&mut self, mode: crate::Mode) -> Result<(), EditError> {
-        let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
+        let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::no_marks(self.timeline.marks)) };
         let (track, _) = self.selection.ok_or(EditError::NoClip)?; let track = self.aim(track)?; // STRIAINSERTMARKSKEYSNEXT (SR985): the target track when set (file tail)
         let c = self.selected().ok_or(EditError::NoClip)?;
         let ph = core::mem::replace(&mut self.playhead, a);
@@ -2711,11 +2711,11 @@ mod striainsertmarks_tests {
         st.seek(7);
         assert_eq!(st.verb("insert-marked"), Some(Err(EditError::OutOfSource)), "A from 23 for 30 runs past 50");
         assert_eq!((st.timeline.clone(), st.playhead, st.undo_depth()), (tl0, 7, 0));
-        for m in [(None, None), (Some(5), None), (None, Some(9))] {
+        for (m, u) in [((None, None), crate::Unmarked::Both), ((Some(5), None), crate::Unmarked::Out), ((None, Some(9)), crate::Unmarked::In)] {
             let mut s = state(m);
             s.select(0, 1).unwrap();
-            assert_eq!(s.verb("insert-marked"), Some(Err(EditError::NoMarks)), "{m:?}");
-            assert_eq!(s.verb("overwrite-marked"), Some(Err(EditError::NoMarks)), "{m:?}");
+            assert_eq!(s.verb("insert-marked"), Some(Err(EditError::NoMarks(u))), "{m:?}");
+            assert_eq!(s.verb("overwrite-marked"), Some(Err(EditError::NoMarks(u))), "{m:?}");
         }
         let mut s = state((Some(5), Some(9)));
         assert_eq!(s.verb("insert-marked"), Some(Err(EditError::NoClip)));
@@ -2727,7 +2727,9 @@ mod striainsertmarks_tests {
             assert_eq!(s.verb(v), None, "{v}: not this verb");
         }
         assert_eq!(s.undo_depth(), 0);
-        assert_eq!(EditError::NoMarks.to_string(), "no in or out mark is set");
+        assert_eq!(EditError::no_marks((None, None)).to_string(), "no in or out mark is set");
+        assert_eq!(EditError::no_marks((None, Some(9))).to_string(), "no in mark is set"); // SR10230: the missing one by name
+        assert_eq!(EditError::no_marks((Some(5), None)).to_string(), "no out mark is set");
     }
 }
 
@@ -5006,7 +5008,7 @@ mod striakinsert_tests {
         let mut st = state();
         st.timeline.marks = (Some(5), None);
         let tl0 = st.timeline.clone();
-        assert_eq!(key(&mut st, 12, "overwrite-marked"), Some(Err(EditError::NoMarks)));
+        assert_eq!(key(&mut st, 12, "overwrite-marked"), Some(Err(EditError::NoMarks(crate::Unmarked::Out))));
         assert_eq!(st.timeline, tl0);
         assert_eq!(st.playhead, 12);
     }
@@ -8779,7 +8781,7 @@ impl EditorState {
             _ => return None,
         };
         let (lo, hi) = match self.timeline.marks {
-            (None, None) => return Some(Err(EditError::NoMarks)),
+            (None, None) => return Some(Err(EditError::NoMarks(crate::Unmarked::Both))),
             (a, b) => (a.unwrap_or(0), b.unwrap_or(i64::MAX)),
         };
         let mut picks = Vec::new();
@@ -8864,7 +8866,7 @@ impl EditorState {
     }
     /// The one body of the two range words.
     fn marks_edit(&mut self, close: bool) -> Result<(), EditError> {
-        let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
+        let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::no_marks(self.timeline.marks)) };
         if close && !self.marks_locked("extract-marks").is_empty() { return Err(EditError::Locked); } // STRIAEXTRACTMARKSLOCKS (SR9827): an extract that would change a locked track is refused whole (file tail)
         let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b).map_err(|e| self.marks_locked_err(e))? }; // STRIAEXTRACTMARKSLOCKS (SR9827): a lift that skipped only locked tracks is `Locked` (file tail)
         self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
@@ -10588,8 +10590,8 @@ impl EditorState {
             Some("track-clear") => (i64::MIN, i64::MAX),
             Some("track-clear-after") => (ph, i64::MAX),
             Some("track-clear-before") => (i64::MIN, ph),
-            Some("track-clear-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), _ => return Some(Err(EditError::NoMarks)) }, // STRIATRACKCLEARMARKS (SR9380): the clips wholly between the in and out export marks; a missing mark refused by name
-            Some("track-cut-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), _ => return Some(Err(EditError::NoMarks)) }, // STRIATRACKCUTMARKS (SR9407): the marked span removed and closed on the one track (file tail); a missing mark refused by name
+            Some("track-clear-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), m => return Some(Err(EditError::no_marks(m))) }, // STRIATRACKCLEARMARKS (SR9380): the clips wholly between the in and out export marks; a missing mark refused by name
+            Some("track-cut-marks") => match self.timeline.marks { (Some(a), Some(b)) => (a, b), m => return Some(Err(EditError::no_marks(m))) }, // STRIATRACKCUTMARKS (SR9407): the marked span removed and closed on the one track (file tail); a missing mark refused by name
             _ => return None,
         };
         let cut_split = split_arg(v); let mut w = w.filter(move |a| !(cut_split && *a == "split")); Some(match (w.next(), w.next()) { // STRIATRACKCUTSPLIT (SR9435): `split` is not a row for `track-cut-marks` (file tail)
@@ -12092,7 +12094,7 @@ impl EditorState {
     /// working value, then ONE commit; the count removed. Refused: a mark unset (`NoMarks`); none on that side (`Marker`).
     pub fn marker_remove_marks(&mut self, inside: bool) -> Result<usize, EditError> { // STRIAMARKERKEEPMARKS (SR9479): the side to remove
         let (Some(a), Some(b)) = self.timeline.marks else {
-            return Err(EditError::NoMarks);
+            return Err(EditError::no_marks(self.timeline.marks));
         };
         let ats: Vec<i64> = self.timeline.markers.iter().filter(|m| marker_side(m, a, b) == Some(inside)).map(|m| m.at).collect(); // STRIAMARKERKEEPMARKS (SR9479): inside or outside; STRIAMARKERMARKSRANGES (SR9495): a range marker by its whole span, a straddler on neither side (file tail)
         if ats.is_empty() {
@@ -12150,10 +12152,10 @@ mod striamarkerclearmarks_tests {
     #[test]
     fn striamarkerclearmarks_refusals_and_word() {
         let mut s = st();
-        assert_eq!(s.marker_clear_marks(), Err(EditError::NoMarks));
+        assert_eq!(s.marker_clear_marks(), Err(EditError::NoMarks(crate::Unmarked::Both)));
         s.set_marks((Some(5), None)).unwrap();
         let depth = s.undo_depth();
-        assert_eq!(s.marker_clear_marks(), Err(EditError::NoMarks));
+        assert_eq!(s.marker_clear_marks(), Err(EditError::NoMarks(crate::Unmarked::Out)));
         assert_eq!(s.undo_depth(), depth);
         s.set_marks((Some(5), Some(15))).unwrap();
         assert_eq!(s.marker_clear_marks(), Ok(1));
@@ -12497,10 +12499,10 @@ mod striamarkerkeepmarks_tests {
     #[test]
     fn striamarkerkeepmarks_refusals_word_and_clear_wrapper() {
         let mut s = st();
-        assert_eq!(s.marker_keep_marks(), Err(EditError::NoMarks));
+        assert_eq!(s.marker_keep_marks(), Err(EditError::NoMarks(crate::Unmarked::Both)));
         s.set_marks((None, Some(15))).unwrap();
         let depth = s.undo_depth();
-        assert_eq!(s.marker_keep_marks(), Err(EditError::NoMarks));
+        assert_eq!(s.marker_keep_marks(), Err(EditError::NoMarks(crate::Unmarked::In)));
         assert_eq!(s.undo_depth(), depth);
         s.set_marks((Some(0), Some(30))).unwrap();
         assert_eq!(s.marker_keep_marks(), Ok(1));
@@ -13280,7 +13282,7 @@ impl EditorState {
     /// left)`, `left` counting the markers whose new start is taken. Refused: `NoMarks`; nothing trimmed `Marker`.
     pub fn marker_trim_marks(&mut self) -> Result<(usize, usize), EditError> {
         let (Some(a), Some(b)) = self.timeline.marks else {
-            return Err(EditError::NoMarks);
+            return Err(EditError::no_marks(self.timeline.marks));
         };
         let straddlers: Vec<crate::Marker> = self.timeline.markers.iter().filter(|m| marker_side(m, a, b).is_none()).cloned().collect();
         if straddlers.is_empty() {
@@ -13373,7 +13375,7 @@ mod striamarkertrimmarks_tests {
         }
         let tl = tl.range_marker(4, 10).unwrap().range_marker(6, 10).unwrap();
         let mut s = EditorState::new(tl);
-        assert_eq!(s.marker_trim_marks(), Err(EditError::NoMarks));
+        assert_eq!(s.marker_trim_marks(), Err(EditError::NoMarks(crate::Unmarked::Both)));
         s.set_marks((Some(20), Some(40))).unwrap();
         let depth = s.undo_depth();
         assert_eq!(s.marker_trim_marks(), Err(EditError::Marker), "no straddler");

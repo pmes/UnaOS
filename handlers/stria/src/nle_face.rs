@@ -18549,7 +18549,7 @@ impl Face {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
                 self.note = Some((if n == 1 { String::from("marker-clear-marks: 1 marker removed") } else { format!("marker-clear-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
-            Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-clear-marks: no in or out mark is set")),
+            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-clear-marks: {e}")), // SR10230: the refusal names the missing mark
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-clear-marks: no marker between the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
             Err(e) => self.last_error = Some(format!("marker-clear-marks: {e}")),
         }
@@ -19151,7 +19151,7 @@ impl Face {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
                 self.note = Some((if n == 1 { String::from("marker-keep-marks: 1 marker removed") } else { format!("marker-keep-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
-            Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-keep-marks: no in or out mark is set")),
+            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-keep-marks: {e}")), // SR10230: the refusal names the missing mark
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-keep-marks: no marker outside the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
             Err(e) => self.last_error = Some(format!("marker-keep-marks: {e}")),
         }
@@ -20170,7 +20170,7 @@ impl Face {
                 let n = before.saturating_sub(left);
                 self.note = Some((if n == 1 { String::from("marker-trim-marks: 1 marker trimmed") } else { format!("marker-trim-marks: {n} markers trimmed") }) + &trim_left(left));
             }
-            Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-trim-marks: no in or out mark is set")),
+            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-trim-marks: {e}")), // SR10230: the refusal names the missing mark
             Err(EditError::Marker) if before == 0 => self.last_error = Some(String::from("marker-trim-marks: no marker straddles a mark")),
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-trim-marks: no marker trimmed") + &trim_left(before)),
             Err(e) => self.last_error = Some(format!("marker-trim-marks: {e}")),
