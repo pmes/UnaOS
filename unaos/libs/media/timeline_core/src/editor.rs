@@ -120,7 +120,9 @@ impl EditorState {
             Edge::In => self.timeline.trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.trim_out(track, idx, c.src_out + delta)?,
         };
-        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.trim_in(k, i, m.src_in + delta), Edge::Out => t.trim_out(k, i, m.src_out + delta) })?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate trims by the same source delta, all-or-nothing (lib.rs tail)
+        let tl = tl.linked(track, idx, |t, k, i, m| {
+            let (edge, delta) = link_rate_edge(&c, t, track, idx, &m, edge, delta)?; // STRIALINKRATE (SR9866): a mate of another rate or direction moves by the primary's timeline ticks (file tail)
+            match edge { Edge::In => t.trim_in(k, i, m.src_in + delta), Edge::Out => t.trim_out(k, i, m.src_out + delta) } })?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate trims by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// Move the selected clip to `to_at` on `to_track` (`Timeline::move_clip`); the selection follows the clip.
@@ -477,7 +479,9 @@ impl EditorState {
             Edge::In => self.timeline.ripple_trim_in(track, idx, c.src_in + delta)?,
             Edge::Out => self.timeline.ripple_trim_out(track, idx, c.src_out + delta)?,
         };
-        let tl = tl.linked(track, idx, |t, k, i, m| match edge { Edge::In => t.ripple_trim_in(k, i, m.src_in + delta), Edge::Out => t.ripple_trim_out(k, i, m.src_out + delta) })?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate ripple-trims by the same source delta, all-or-nothing (lib.rs tail)
+        let tl = tl.linked(track, idx, |t, k, i, m| {
+            let (edge, delta) = link_rate_edge(&c, t, track, idx, &m, edge, delta)?; // STRIALINKRATE (SR9866): a mate of another rate or direction moves by the primary's timeline ticks (file tail)
+            match edge { Edge::In => t.ripple_trim_in(k, i, m.src_in + delta), Edge::Out => t.ripple_trim_out(k, i, m.src_out + delta) } })?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate ripple-trims by the same source delta, all-or-nothing (lib.rs tail)
         Ok(())
     }
     /// The `rtrim` words of [`EditorState::verb`].
@@ -13484,4 +13488,34 @@ impl EditorState {
             _ => None,
         }
     }
+}
+// ---- STRIALINKRATE (LEDGER SR9866): a link mate of another rate trims by timeline ticks (named tail block) ----
+// SR910's linked trim handed every mate the primary's SOURCE delta. A mate at another `rate_q16` moved its edge by another
+// number of timeline ticks (the pair parted), and a mate of the other direction took the primary's already-swapped edge
+// (the wrong one). Every trim door keeps the edge it does not name (`trim_in` / `trim_out`, either direction) or the start
+// (`ripple_trim_*`), so ONE number fixes the mate: the primary's LENGTH change. `link_rate_edge` turns it into the mate's own
+// source edge and delta; a length the mate's rate cannot lay exactly is refused `LinkRate`, which `Timeline::linked` makes
+// the whole edit's refusal. A mate of the primary's own rate and direction keeps SR910's source delta unchanged.
+
+/// STRIALINKRATE: the `(edge, delta)` source trim of link mate `m` when the primary `c0` (pre-edit) became clip `idx` of
+/// `track` in `t`, its word naming the source trim `(edge, delta)` (already mapped by `timeline_edge`).
+fn link_rate_edge(c0: &Clip, t: &Timeline, track: usize, idx: usize, m: &Clip, edge: Edge, delta: i64) -> Result<(Edge, i64), EditError> {
+    if (m.rate_q16, m.reverse) == (c0.rate_q16, c0.reverse) {
+        return Ok((edge, delta));
+    }
+    let c1 = t.tracks.get(track).and_then(|tr| tr.clips.get(idx)).ok_or(EditError::NoClip)?;
+    let want = m.len() + (c1.len() - c0.len());
+    if want < 1 {
+        return Err(EditError::Empty);
+    }
+    let span = crate::scale_q16(want, crate::eff_rate(m.rate_q16));
+    if crate::rated_len(span, m.rate_q16) != want {
+        return Err(EditError::LinkRate);
+    }
+    let grow = span - (m.src_out - m.src_in);
+    let named = timeline_edge(Some(*c0), edge, delta).0;
+    Ok(match timeline_edge(Some(*m), named, 0).0 {
+        Edge::In => (Edge::In, -grow),
+        Edge::Out => (Edge::Out, grow),
+    })
 }

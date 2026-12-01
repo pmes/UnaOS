@@ -9209,3 +9209,78 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIALINKRATE (LEDGER SR9866): a link mate of another rate or direction trims by the primary's timeline ticks (named tail block) ----
+
+/// SR863's linked pair with A1's first clip replaced by `mate` (V1's first clip: reel A 0..10 at 0, 1x).
+fn strialinkrate_linked(mate: Clip) -> Timeline {
+    let mut tl = striacliplink_base();
+    tl.tracks[1].clips[0] = mate;
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (1, 0)], 1).unwrap()
+}
+
+/// A 0.5x mate (5 source ticks over 10 timeline ticks): `trim out -2` on the 1x primary moves the mate's out by one source
+/// tick, so both ends land on tick 8; ONE undo step restores both.
+#[test]
+fn strialinkrate_half_speed_mate_keeps_the_edge() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 5, 0).at_rate(0x8000));
+    assert_eq!(tl.tracks[1].clips[0].len(), 10);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.trim(Edge::Out, -2).unwrap();
+    assert_eq!(st.timeline, tl.trim_out(0, 0, 8).unwrap().trim_out(1, 0, 4).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[1].clips[0].end()), (8, 8), "the pair's ends together");
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+}
+
+/// A step the 0.5x mate cannot lay exactly (9 ticks would need 4.5 source ticks) refuses the whole trim by name: nothing
+/// committed, the primary untouched too.
+#[test]
+fn strialinkrate_step_the_mate_cannot_land_is_refused() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 5, 0).at_rate(0x8000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.trim(Edge::Out, -1), Err(EditError::LinkRate));
+    assert_eq!(st.verb("{"), Some(Err(EditError::LinkRate)), "the `{` word rides the same trim");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "nothing committed");
+    assert_eq!(EditError::LinkRate.to_string(), "a linked clip at another speed cannot move its edge by that many ticks (trim by a step it can land)");
+}
+
+/// A 2x mate (20 source ticks over 10): `]` moves both starts to tick 1 (the mate's in by two source ticks, its end kept at
+/// 10); `rtrim out -2` then ends both at 8 and ripples each track's next clip to 8.
+#[test]
+fn strialinkrate_double_speed_mate_trims_and_ripples() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 20, 0).at_rate(0x2_0000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("]"), Some(Ok(())));
+    let m = st.timeline.tracks[1].clips[0];
+    assert_eq!((m.src_in, m.at, m.end()), (2, 1, 10), "the mate's in moved by its own two source ticks");
+    assert_eq!(st.timeline.tracks[0].clips[0].at, 1);
+    assert_eq!(st.verb("rtrim out -2"), Some(Ok(())));
+    let (v, m) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[1].clips[0]);
+    assert_eq!((v.end(), m.end(), m.src_out), (8, 8, 16), "both ends at 8, the mate's out four source ticks in");
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[1].clips[1].at), (8, 8), "both tracks rippled");
+    assert_eq!(st.undo_depth(), 2, "one step per trim");
+}
+
+/// A reversed 1x mate (a behaviour change: SR910 handed it the primary's source edge): `trim out -2` moves the mate's
+/// TIMELINE out edge, which is its source in edge, so both ends land on 8.
+#[test]
+fn strialinkrate_reversed_mate_trims_its_timeline_edge() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip { reverse: true, ..Clip::new(a, 0, 10, 0) });
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.trim(Edge::Out, -2).unwrap();
+    let m = st.timeline.tracks[1].clips[0];
+    assert_eq!((m.src_in, m.src_out, m.at, m.end()), (2, 10, 0, 8), "the reversed mate's src_in moved, its start kept");
+    assert_eq!(st.timeline, tl.trim_out(0, 0, 8).unwrap().trim_in(1, 0, 2).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+}

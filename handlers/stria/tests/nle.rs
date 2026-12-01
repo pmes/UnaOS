@@ -28816,3 +28816,25 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIALINKRATE (LEDGER SR9866): the face's trim words carry a link mate of another speed by timeline ticks (named tail block) ----
+#[test]
+fn strialinkrate_face_trim_word() {
+    let (mut tl, src) = synth_fixture();
+    let a = tl.tracks[1].clips[2].src;
+    tl.tracks[1].clips[2] = Clip::new(a, 23, 28, 25).at_rate(0x8000);
+    let tl = tl.set_group(&[(0, 2), (1, 2)], 1).unwrap();
+    let tl0 = tl.clone();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 2).unwrap();
+    let _ = face.verb("{");
+    assert!(face.last_error.take().is_some_and(|e| e.contains("cannot move its edge by that many ticks")), "a step the 0.5x mate cannot land");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing committed");
+    let _ = face.verb("rtrim out -2");
+    assert_eq!(face.last_error.take(), None);
+    let want = tl0.ripple_trim_out(0, 2, 31).unwrap().ripple_trim_out(1, 2, 27).unwrap();
+    assert_eq!(face.state.timeline, want, "picture and sound trimmed together");
+    assert_eq!((face.state.timeline.tracks[0].clips[2].end(), face.state.timeline.tracks[1].clips[2].end()), (33, 33));
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("strialinkrate: linked pair at 1x / 0.5x ends at {}", face.state.timeline.tracks[1].clips[2].end());
+}
