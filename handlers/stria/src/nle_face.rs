@@ -3553,7 +3553,7 @@ fn doc_info_holds_of(tl: &Timeline) -> String {
 
 // ---- STRIAREVERTINFODIFF (LEDGER SR9636): revert info names what differs per track (named tail block) ----
 // NLE-REVERT-INFO-DIFF. STRIAREVERTINFO's differing note gains a tail naming how the timeline on disk (the parent's ONE
-// `revert_judge`) differs from the open one: `; <n> video|audio track(s) more|fewer on disk` (SR9697) then the totals when the track counts or the per-kind counts differ (SR9708); else the
+// `revert_judge`) differs from the open one: `; <n> video|audio track(s) more|fewer (<labels>) on disk` (SR9697, labels SR9721) then the totals when the track counts or the per-kind counts differ (SR9708); else the
 // clip count delta (disk minus open) per track in track order, equal-count tracks left out (`; V1 +1 clip, A1 -2 clips`);
 // every count equal but some track's clips differ: `; clips changed`; every track's clips equal (only transitions,
 // crossfades, marks, track kinds or sources differ): STRIAREVERTINFOOTHER's tail names them (SR9656, below). A view word: no undo step, not dirty. Owed: NLE-REVERT-INFO-DIFF-CLIPS (which
@@ -3677,15 +3677,15 @@ fn revert_info_totals(disk: &Timeline, open: &Timeline) -> Vec<String> {
 
 // ---- STRIAREVERTINFOWHICH (LEDGER SR9697): revert info names which kinds of track differ in count (named tail block) ----
 // NLE-REVERT-INFO-DIFF-TRACKS-WHICH. With a track count difference the tail names the kinds, from the per-kind track
-// counts of the two timelines, disk against open: `; 1 video track more on disk`, `; 2 audio tracks fewer on disk`,
-// both kinds changed: `; 1 video track more, 1 audio track fewer on disk`; SR9690's totals follow. No per-index
+// counts of the two timelines, disk against open: `; 1 video track more (V2) on disk`, `; 2 audio tracks fewer (A2, A3) on disk`,
+// both kinds changed: `; 1 video track more (V2), 1 audio track fewer (A1) on disk`; SR9690's totals follow. No per-index
 // pairing: with a different count the indices of the two timelines do not name the same tracks. Per-kind counts equal
 // with a different total cannot happen: `Kind` has exactly two variants (matched exhaustively below), so the total is
-// video plus audio. An equal total reaches it only when the per-kind counts differ (SR9708). Owed: NLE-REVERT-INFO-DIFF-TRACKS-LABEL (which
-// track, by label); NLE-REVERT-INFO-DIFF-KINDS-SWAP built by SR9708. A view word: no undo step,
+// video plus audio. An equal total reaches it only when the per-kind counts differ (SR9708). NLE-REVERT-INFO-DIFF-TRACKS-LABEL (which
+// track, by label) built by SR9721; NLE-REVERT-INFO-DIFF-KINDS-SWAP built by SR9708. A view word: no undo step,
 // not dirty.
 
-/// STRIAREVERTINFOWHICH: the per-kind track count difference, disk against open, video before audio, `, ` between.
+/// STRIAREVERTINFOWHICH: the per-kind track count difference, disk against open, video before audio, `, ` between, each with the extra tracks' labels (SR9721).
 fn revert_info_kinds(disk: &Timeline, open: &Timeline) -> String {
     let count = |tl: &Timeline, k: Kind| tl.tracks.iter().filter(|t| t.kind == k).count();
     let mut parts: Vec<String> = Vec::new();
@@ -3697,7 +3697,7 @@ fn revert_info_kinds(disk: &Timeline, open: &Timeline) -> String {
         let (d, o) = (count(disk, k), count(open, k));
         if d != o {
             let n = d.abs_diff(o);
-            parts.push(format!("{n} {word} {} {}", if n == 1 { "track" } else { "tracks" }, if d > o { "more" } else { "fewer" }));
+            parts.push(format!("{n} {word} {} {} ({})", if n == 1 { "track" } else { "tracks" }, if d > o { "more" } else { "fewer" }, revert_info_kind_labels(if d > o { disk } else { open }, k, d.min(o)))); // STRIAREVERTINFOTRACKSLABEL (SR9721): the extra tracks by label, from the side holding more (file tail)
         }
     }
     parts.join(", ")
@@ -3705,3 +3705,17 @@ fn revert_info_kinds(disk: &Timeline, open: &Timeline) -> String {
 
 // ---- STRIAREVERTINFOKINDSSWAP (LEDGER SR9708): revert info words a kind swap at an equal track total (named tail block) ----
 // NLE-REVERT-INFO-DIFF-KINDS-SWAP built by SR9708: `revert_info_diff`'s count condition also takes different per-kind counts, so one return words both.
+
+// ---- STRIAREVERTINFOTRACKSLABEL (LEDGER SR9721): revert info names which tracks by label (named tail block) ----
+// NLE-REVERT-INFO-DIFF-TRACKS-LABEL built by SR9721. Each kind's part of STRIAREVERTINFOWHICH's track-count tail names the
+// extra tracks of that kind: those past the smaller count within the kind, on the side holding more (the disk timeline
+// for `more`, the open one for `fewer`), labelled through the chain's ONE label fn against that timeline:
+// `1 video track more (V2)`, `2 audio tracks fewer (A2, A3)`. This names tracks by POSITION within the kind, not by
+// content: a V1 dropped from disk words as the last video label (`1 video track fewer (V2)`), not as V1. The whole list,
+// as nothing on this chain caps a list. Owed: NLE-REVERT-INFO-DIFF-TRACKS-CONTENT (by what a track holds),
+// NLE-REVERT-INFO-DIFF-CLIPS, NLE-REVERT-INFO-DIFF-KINDS-ORDER. A view word: no undo step, not dirty.
+
+/// STRIAREVERTINFOTRACKSLABEL: the labels of `tl`'s tracks of kind `k` past the first `skip` of that kind, `, ` between.
+fn revert_info_kind_labels(tl: &Timeline, k: Kind, skip: usize) -> String {
+    tl.tracks.iter().enumerate().filter(|(_, t)| t.kind == k).skip(skip).map(|(ti, _)| revert_info_label(tl, ti)).collect::<Vec<_>>().join(", ")
+}

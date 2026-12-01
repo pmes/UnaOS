@@ -4884,9 +4884,9 @@ fn striarevertinfodiff_track_count() {
         let c = tl.tracks[0].clips[0];
         tl.tracks[v2].clips.push(c);
     });
-    assert!(more.ends_with(", no unsaved edits would be dropped; 1 video track more on disk, +1 clip"), "{more}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows; STRIAREVERTINFOWHICH (SR9697): the kind named
+    assert!(more.ends_with(", no unsaved edits would be dropped; 1 video track more (V2) on disk, +1 clip"), "{more}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows; STRIAREVERTINFOWHICH (SR9697): the kind named
     let fewer = striarevertinfodiff_note("revertinfodifftrackfewer", |tl| tl.tracks.truncate(1));
-    assert!(fewer.ends_with(", no unsaved edits would be dropped; 1 audio track fewer on disk, -3 clips"), "{fewer}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows; STRIAREVERTINFOWHICH (SR9697): the kind named
+    assert!(fewer.ends_with(", no unsaved edits would be dropped; 1 audio track fewer (A1) on disk, -3 clips"), "{fewer}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows; STRIAREVERTINFOWHICH (SR9697): the kind named
     println!("striarevertinfodiff: {more} / {fewer}");
 }
 
@@ -4975,7 +4975,7 @@ fn striarevertinfoother_after_clips() {
 #[test]
 fn striarevertinfoother_kinds_sources() {
     let kinds = striarevertinfoother_note("revertinfootherkinds", |_| {}, |tl| tl.tracks[1].kind = Kind::Video);
-    assert!(kinds.ends_with(", no unsaved edits would be dropped; 1 video track more, 1 audio track fewer on disk"), "{kinds}"); // STRIAREVERTINFOKINDSSWAP (SR9708): a kind swap words as the per-kind count change
+    assert!(kinds.ends_with(", no unsaved edits would be dropped; 1 video track more (V2), 1 audio track fewer (A1) on disk"), "{kinds}"); // STRIAREVERTINFOKINDSSWAP (SR9708): a kind swap words as the per-kind count change
     let dur = striarevertinfoother_note("revertinfootherdur", |_| {}, |tl| tl.sources[1].duration = 60);
     assert!(dur.ends_with(", no unsaved edits would be dropped; sources changed"), "{dur}");
     let policy = striarevertinfoother_note("revertinfootherpolicy", |_| {}, |tl| tl.sources[0].size_policy = timeline_core::SizePolicy::Fill);
@@ -4995,7 +4995,7 @@ fn striarevertinfotracks_totals() {
         tl.tracks[v2].clips.push(c);
         tl.marks = (Some(5), Some(30));
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track more on disk, +1 clip, +1 transition, marks changed"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): the kind named
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track more (V2) on disk, +1 clip, +1 transition, marks changed"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): the kind named
     println!("striarevertinfotracks: {note}");
 }
 
@@ -5007,7 +5007,7 @@ fn striarevertinfotracks_no_per_track() {
         tl.tracks[0].kind = Kind::Audio;
         tl.sources[1].duration = 60;
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track fewer on disk, -3 clips, sources changed"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): video 1 to 0, audio 1 to 1
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track fewer (V1) on disk, -3 clips, sources changed"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): video 1 to 0, audio 1 to 1
     println!("striarevertinfotracks: {note}");
 }
 
@@ -5019,7 +5019,7 @@ fn striarevertinfotracks_equal_totals() {
         let v2 = tl.add_track(Kind::Video);
         tl.tracks[v2].clips.push(c);
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track more on disk"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): the kind named
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track more (V2) on disk"), "{note}"); // STRIAREVERTINFOWHICH (SR9697): the kind named
     println!("striarevertinfotracks: {note}");
 }
 
@@ -5036,7 +5036,7 @@ fn striarevertinfowhich_both_kinds() {
             tl.tracks[v].clips.push(c);
         }
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 2 video tracks more, 1 audio track fewer on disk, -1 clip"), "{note}");
+    assert!(note.ends_with(", no unsaved edits would be dropped; 2 video tracks more (V2, V3), 1 audio track fewer (A1) on disk, -1 clip"), "{note}"); // STRIAREVERTINFOTRACKSLABEL (SR9721): the extra tracks by label
     println!("striarevertinfowhich: {note}");
 }
 
@@ -5048,7 +5048,7 @@ fn striarevertinfowhich_audio_more() {
         let a2 = tl.add_track(Kind::Audio);
         tl.tracks[a2].clips.push(c);
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 audio track more on disk, +1 clip"), "{note}");
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 audio track more (A2) on disk, +1 clip"), "{note}"); // STRIAREVERTINFOTRACKSLABEL (SR9721): the extra track by label
     println!("striarevertinfowhich: {note}");
 }
 
@@ -5061,6 +5061,23 @@ fn striarevertinfokindsswap_totals() {
         tl.tracks[0].kind = Kind::Audio;
         tl.tracks[1].clips.truncate(1);
     });
-    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track fewer, 1 audio track more on disk, -2 clips"), "{note}");
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 video track fewer (V1), 1 audio track more (A2) on disk, -2 clips"), "{note}"); // STRIAREVERTINFOTRACKSLABEL (SR9721): the extra tracks by label
     println!("striarevertinfokindsswap: {note}");
+}
+
+// ---- STRIAREVERTINFOTRACKSLABEL (LEDGER SR9721): revert info names which tracks by label (named tail block) ----
+
+/// Two video tracks fewer on disk: the open timeline holds V2 and V3 after A1 (interleaved), each with a clip, the file
+/// only V1 and A1; the labels are read off the open side, by position within the kind.
+#[test]
+fn striarevertinfotrackslabel_open_side() {
+    let note = striarevertinfoother_note("revertinfotrackslabel", |tl| {
+        let c = tl.tracks[0].clips[0];
+        for _ in 0..2 {
+            let v = tl.add_track(Kind::Video);
+            tl.tracks[v].clips.push(c);
+        }
+    }, |tl| tl.tracks.truncate(2));
+    assert!(note.ends_with(", no unsaved edits would be dropped; 2 video tracks fewer (V2, V3) on disk, -2 clips"), "{note}");
+    println!("striarevertinfotrackslabel: {note}");
 }
