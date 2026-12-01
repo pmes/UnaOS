@@ -5194,7 +5194,7 @@ impl Face {
     /// STRIAAUTOSAVE (SR883): `save`'s text for `doc` (the ONE writer, titled by the document's stem).
     fn doc_text(&self, doc: &std::path::Path) -> Result<String, String> {
         let title = doc.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        timeline_core::edl::write(&self.doc_timeline(), title).map_err(|e| format!("{}: {e}", doc.display())) // STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
+        timeline_core::edl::write_kept(&self.doc_timeline(), title, self.state.snapshots_kept()).map_err(|e| format!("{}: {e}", doc.display())) // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the kept versions after it, raw like the timeline (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
     }
     /// STRIAAUTOSAVE (SR883): write the autosave atomically (the `.tmp` sibling, then rename over the autosave).
     fn write_autosave(&mut self, doc: &std::path::Path) -> Result<(), String> {
@@ -5254,6 +5254,7 @@ impl Face {
         }
         self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0 };
         self.view_state_recovered(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the recovered through-marks flag and source monitor applied to the face (file tail)
+        self.install_snapshots(&text, &path); // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the autosave's kept versions merged into the store, no commit (file tail)
         Ok(())
     }
 }
@@ -22664,13 +22665,7 @@ impl Face {
     fn load_snapshots(&mut self) {
         let Some(path) = self.doc_path.clone() else { return };
         let Ok(text) = std::fs::read_to_string(&path) else { return };
-        let fps = self.state.timeline.fps().unwrap_or(25);
-        let r = timeline_core::edl::parse_kept(&text, fps).map_err(|e| e.to_string()).and_then(|kept| self.state.keep_snapshots(kept).map_err(|e| e.to_string()));
-        if let Err(e) = r {
-            if self.last_error.is_none() {
-                self.last_error = Some(format!("{SNAPSHOT_LOAD}: {}: {e}", path.display()));
-            }
-        }
+        self.install_snapshots(&text, &path); // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the one read-and-install rule, shared with `recover` (file tail)
     }
 }
 // ---- STRIAPROXYWATCHLENGTH (LEDGER SR9958): the watch says a reloaded file's length; `reel-length` adopts it (named tail block) ----
@@ -24083,4 +24078,26 @@ pub fn paint_loop_band(px: Vec<u8>, l: Layout, order: PixelOrder, span: Option<(
     let y1 = l.tracks_y as i64 - EXPORT_BAND_H as i64 - 1;
     c.rect(l.x_of(from), y1 - LOOP_BAND_H as i64, l.x_of(to) + 1, y1, view::GUIDE);
     c.px
+}
+// ---- STRIASNAPSHOTEDLAUTOSAVE (LEDGER SR10090): the autosave carries the kept versions; recover installs them (named tail block) ----
+// The autosave text (`doc_text`) is `edl::write_kept` over the timeline as saved and the store's versions RAW (the live
+// model, like the autosave's own timeline: no `seq_rated` / `seq_doc_rel`, which only `save` applies). `recover` (and
+// `recover 1`), after its one commit succeeded, reads the same file's `* UNA SNAPSHOT` lines through the one installer the
+// open uses: `edl::parse_kept`, then `EditorState::keep_snapshots` (the parent's keep rule, re-keyed by reel, no commit).
+// The store is MERGED: a same name is replaced by the autosave's, every other version stays, so a version dropped in the
+// lost session comes back when the document still holds it. A refused recover (lock, parse, "matches the timeline")
+// installs nothing. A keep or drop alone writes no autosave (the counts are commits): owed NLE-SNAPSHOT-EDL-AUTOSAVE-KEEP.
+
+impl Face {
+    /// STRIASNAPSHOTEDLAUTOSAVE: the kept versions in `text` (read from `path`) installed on the store; a refusal reads
+    /// `snapshots: <path>: <why>` on the message row unless an error already stands there (the versions before it kept).
+    fn install_snapshots(&mut self, text: &str, path: &std::path::Path) {
+        let fps = self.state.timeline.fps().unwrap_or(25);
+        let r = timeline_core::edl::parse_kept(text, fps).map_err(|e| e.to_string()).and_then(|kept| self.state.keep_snapshots(kept).map_err(|e| e.to_string()));
+        if let Err(e) = r {
+            if self.last_error.is_none() {
+                self.last_error = Some(format!("{SNAPSHOT_LOAD}: {}: {e}", path.display()));
+            }
+        }
+    }
 }
