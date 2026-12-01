@@ -9449,3 +9449,74 @@ fn striaalignleadcross_no_retry_same() {
     let got = tl.align_ride(&[(0, 0), (1, 0), (2, 0)], Some((1, 0)), true, |t, p| t.align_to((1, 0), p, true)).unwrap();
     assert_eq!(got, (want, vec![(0, 50), (2, 50)]));
 }
+
+// ---- STRIAALIGNLEADAHEAD (LEDGER SR9886): a rider ahead of the primary, the retry taken (named tail block) ----
+
+/// V1 X (0) at `x` linked (group 1) to A1 R [25, 35) (ahead of the primary); A1 P [50, 60) unlinked. X selected (R joins),
+/// then P added as the primary.
+fn striaalignleadahead_st(x: i64) -> (Timeline, timeline_core::editor::EditorState) {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, x)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 25), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 1)), vec![(0, 0), (1, 0), (1, 1)]));
+    (tl, st)
+}
+
+/// align-here at 20 and align-end-here at 30: P lands on R's old spot (before: the retry was refused for a rider ahead of
+/// the primary, `Overlap`), R rides X's +20 to 45; ONE undo step, the primary follows P.
+#[test]
+fn striaalignleadahead_here_rider_ahead() {
+    for (word, ph) in [("align-here", 20), ("align-end-here", 30)] {
+        let (_, mut st) = striaalignleadahead_st(0);
+        st.seek(ph);
+        assert_eq!(st.verb(word), Some(Ok(())), "{word}");
+        let t = &st.timeline;
+        assert_eq!(t.tracks[0].clips[0].at, 20, "{word}: X at 20");
+        let a1: Vec<(i64, u32)> = t.tracks[1].clips.iter().map(|c| (c.at, c.group)).collect();
+        assert_eq!(a1, vec![(20, 0), (45, 1)], "{word}: P took R's old spot, R rode +20");
+        assert_eq!((st.undo_depth(), st.selection), (1, Some((1, 0))), "{word}");
+    }
+}
+
+/// X already at 20, so R does not ride and P still lands on it: a true end-state collision, `Overlap` as before (the
+/// retry is taken now and refused), nothing committed.
+#[test]
+fn striaalignleadahead_ahead_still_refused() {
+    let (tl, mut st) = striaalignleadahead_st(20);
+    st.seek(20);
+    assert_eq!(st.verb("align-here"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// `butt` with a rider ahead of the primary on its track and no rider between leaders: A1 R [0, 10) (linked to V1 X),
+/// L [20, 30), P [50, 60) primary. P butts to 30, R stays (X does not move); `sel` found by position puts P's landing
+/// first, so the primary stays on P.
+#[test]
+fn striaalignleadahead_butt_rider_ahead() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 20), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    st.select_add(1, 2).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 2)), vec![(0, 0), (1, 0), (1, 1), (1, 2)]));
+    assert_eq!(st.verb("butt"), Some(Ok(())));
+    let ats = |k: usize| st.timeline.tracks[k].clips.iter().map(|c| c.at).collect::<Vec<_>>();
+    assert_eq!((ats(0), ats(1)), (vec![0], vec![0, 20, 30]));
+    assert_eq!((st.undo_depth(), st.selection), (1, Some((1, 2))));
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (1, 1), (1, 2)]);
+}

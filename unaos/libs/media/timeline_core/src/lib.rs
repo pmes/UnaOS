@@ -8136,7 +8136,7 @@ impl Timeline {
         if !riders.is_empty() && leaders.iter().all(|&p| on_stay(p)) {
             return Ok((self.clone(), Vec::new()));
         }
-        let (mut tl, mut landed, pre) = self.align_lead(&leaders, &riders, primary, &op)?; // STRIAALIGNLEADCROSS (SR9872): on the op's Overlap, retried once with every rider parked (lib.rs tail)
+        let (mut tl, mut landed, pre) = self.align_lead(&leaders, &riders, &op)?; // STRIAALIGNLEADCROSS (SR9872): on the op's Overlap, retried once with every rider parked (lib.rs tail)
         let mut delta: Vec<((usize, usize), i64)> = Vec::new();
         for t in 0..self.tracks.len() {
             let mut ats: Vec<i64> = landed.iter().filter(|l| l.0 == t).map(|l| l.1).collect();
@@ -8219,8 +8219,8 @@ impl Timeline {
 // a parked end is at most three times the end), the leaders found there by position (`clip_at` on each one's original
 // `at`: leaders never park). The ops read the riders only through indices: a leader behind a rider on its track (found by
 // position), a rider BETWEEN two leaders on its track (`butt`'s between-picks rule) and a rider AHEAD of the primary on
-// its track (`butt`'s captured `sel` orders its landings; `align_to`'s primary track holds no rider under `stay`); for the
-// last two the retry is not tried and the op's `Overlap` stands (owed NLE-ALIGN-LINKED-LEADCROSS-AHEAD). Every retry
+// its track (`butt` finds its captured `sel` by position, SR9886; `align_to`'s primary track holds no rider under `stay`);
+// for a rider between the retry is not tried and the op's `Overlap` stands (owed NLE-ALIGN-LINKED-LEADCROSS-BETWEEN). Every retry
 // failure returns that first `Overlap`, so a word that succeeded or was refused before this block is byte-identical
 // (no retry, distance 0). After a retry the parent's zip runs on the original value as before; `align_unpark` then sends
 // every rider that does not move back by the distance in ONE `move_riding` (a leader on its spot: a true end-state
@@ -8235,7 +8235,7 @@ impl Timeline {
     }
     /// STRIAALIGNLEADCROSS: `op` on the leaders; on its `Overlap` retried once with every rider parked by
     /// [`Timeline::align_lead_park`]; returns the op's value and landings and the park distance (0: no retry).
-    fn align_lead(&self, leaders: &[(usize, usize)], riders: &[((usize, usize), Option<(usize, usize)>)], primary: Option<(usize, usize)>, op: &impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>, i64), EditError> {
+    fn align_lead(&self, leaders: &[(usize, usize)], riders: &[((usize, usize), Option<(usize, usize)>)], op: &impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>, i64), EditError> {
         match op(self, leaders) {
             Ok((tl, landed)) => return Ok((tl, landed, 0)),
             Err(EditError::Overlap) => {}
@@ -8243,8 +8243,7 @@ impl Timeline {
         }
         let parked: Vec<(usize, usize)> = riders.iter().map(|r| r.0).collect();
         let between = |&(t, i): &(usize, usize)| leaders.iter().any(|l| l.0 == t && l.1 < i) && leaders.iter().any(|l| l.0 == t && l.1 > i);
-        let ahead = |&(t, i): &(usize, usize)| primary.is_some_and(|p| p.0 == t && p.1 > i);
-        if parked.is_empty() || parked.iter().any(|r| between(r) || ahead(r)) {
+        if parked.is_empty() || parked.iter().any(|r| between(r)) { // STRIAALIGNLEADAHEAD (SR9886): a rider ahead of the primary no longer blocks the retry (lib.rs tail)
             return Err(EditError::Overlap);
         }
         let Some(p) = self.align_lead_park() else { return Err(EditError::Overlap) };
@@ -8278,3 +8277,14 @@ impl Timeline {
         Ok(())
     }
 }
+// ---- STRIAALIGNLEADAHEAD (LEDGER SR9886): a rider ahead of the primary, the retry taken (named tail block) ----
+// NLE-ALIGN-LINKED-LEADCROSS-AHEAD. SR9872's retry was refused when a rider sat ahead of the primary on its track, since a
+// park renumbers that track. Of the four ops only `butt` reads a captured index on a track that can hold a parked rider
+// (`align_here` / `align_end_here` read none; `align_to`'s primary track holds no rider under `stay`); `butt`'s closure
+// (editor.rs `EditorState::butt`) now finds `sel` by position on the value it is handed, so that guard is gone and
+// align-here / align-end-here retry. No code in this block. A word the guard refused `Overlap` may now land (a legal end
+// state) or name the walk's fault (e.g. `Negative`). The argument that a retried landing never meets a parked rider:
+// a retry helps only when the op's first `Overlap` met a rider R (`R.end <= end`); `align_to` and `butt` land below the
+// end; align-here lands every leader at `ph < R.end`, align-end-here ends every leader at `ph < R.end + len`, each length
+// at most the end, so every landing ends below twice the end, where a parked rider starts. Owed
+// NLE-ALIGN-LINKED-LEADCROSS-BETWEEN: a rider between two leaders cannot be landed without reordering `butt`'s track.

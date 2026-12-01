@@ -11555,7 +11555,7 @@ impl EditorState {
 impl EditorState {
     /// STRIACLIPSBUTT: each track's selected clips butted against the one before, one commit.
     pub fn butt(&mut self) -> Result<(), EditError> {
-        let sel = self.selection; let (tl, landed) = self.timeline.align_ride(&self.set, sel, false, |tl, p| tl.butt(p, sel))?; // STRIAALIGNLINKED (SR9832): linked mates ride their leader (lib.rs tail)
+        let sel = self.selection; let (tl, landed) = self.timeline.align_ride(&self.set, sel, false, |tl, p| tl.butt(p, sel.map(|(t, i)| (t, self.timeline.tracks.get(t).and_then(|r| r.clips.get(i)).and_then(|c| tl.clip_at(t, c.at)).unwrap_or(i)))))?; // STRIAALIGNLINKED (SR9832): linked mates ride their leader (lib.rs tail); STRIAALIGNLEADAHEAD (SR9886): sel found by position (lib.rs tail)
         self.align_land(tl, landed)
     }
 }
