@@ -3199,8 +3199,8 @@ impl Face {
 // never the face's scaled paint) through pixel_core's ONE PNG writer (`gneiss_pal::dsp::image::encode_rgba`, the one
 // `PngSequence` calls), written synchronously on the face's thread. The outcome is THE message (`last_error`): `frame: <file
 // name>` or `frame: <why>`; `frame_saved` keeps the path the last `frame` wrote for the witness. `nle frame` calls the same
-// `save_frame`. Owed: NLE-EXPORT-FRAME-FORMAT, NLE-EXPORT-FRAME-RANGE (the export door's `png` writes every frame of the
-// range), NLE-EXPORT-FRAME-KERNEL, NLE-EXPORT-FRAME-USAGE, NLE-EXPORT-FRAME-TC.
+// `save_frame`. Owed: NLE-EXPORT-FRAME-FORMAT, NLE-EXPORT-FRAME-RANGE closed by SR10129 (SR717 /
+// SR9154: the export door's `png` over the marks), NLE-EXPORT-FRAME-KERNEL, NLE-EXPORT-FRAME-USAGE, NLE-EXPORT-FRAME-TC.
 
 use gneiss_pal::dsp::image::PngError;
 
