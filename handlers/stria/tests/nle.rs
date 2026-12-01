@@ -35477,3 +35477,32 @@ fn striabinrangeminmove_short_move_asks_no_repaint() {
     assert_eq!(face.state.undo_depth(), 1, "the click's one lay");
     println!("striabinrangeminmove: moves of span 2, 3 on live row B ask no repaint; 4 paints the bar; 1 takes it away");
 }
+
+// ---- STRIAFACEUSAGEEXACT (LEDGER SR10158): the face's `export` usage is the tables, exactly (named tail block) ----
+/// NLE5D-FACE-USAGE-EXACT (owed by SR10118): the usage refusal is byte-equal to the line built from `VIDEO_NAMES`,
+/// `AUDIO_NAMES` (`aac` shown `aac[:KBPS]`) and `preset_words`, and each group is its table in order. Hand-worked with
+/// today's tables: `export: usage: export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy]`.
+#[test]
+fn striafaceusageexact_export_usage_is_the_tables() {
+    use stria::nle_export::{AUDIO_NAMES, VIDEO_NAMES, preset_words};
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("export a b c d"));
+    let u = face.last_error.take().expect("the usage refusal");
+    let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
+    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
+    assert_eq!(u, want, "the usage is the tables, exactly");
+    let groups: Vec<&str> = u.split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
+    assert_eq!(groups.len(), 5, "{u}");
+    let video: Vec<&str> = groups[2].split('|').collect();
+    assert_eq!(video, VIDEO_NAMES.to_vec(), "the video group is VIDEO_NAMES in order: {u}");
+    let heard: Vec<&str> = groups[3].split('|').map(|w| if w == "aac[:KBPS]" { "aac" } else { w }).collect();
+    assert_eq!(heard, AUDIO_NAMES.to_vec(), "the audio group is AUDIO_NAMES in order: {u}");
+    assert!(video.iter().all(|w| !heard.contains(w)), "no word in both groups: {u}");
+    assert!(!face.exporting());
+    assert!(face.verb("export a png flac"));
+    let e = face.last_error.take().expect("the unknown-audio refusal");
+    assert_eq!(e, format!("export: unknown audio flac; the words are {}", &want["export: usage: ".len()..]), "the other refusal names the same exact usage");
+    assert!(!face.exporting());
+    println!("striafaceusageexact: {u}");
+}
