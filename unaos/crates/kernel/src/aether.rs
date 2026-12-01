@@ -73,6 +73,7 @@ const REPORT: &str = ":: AETHER: page";
 pub fn ensure() {
     use core::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
+    if boot_held() { return; } // AETHERBOOTROOT (SR9781): under tests-at-boot, not before the root pass's verdict (tail block)
     if !DONE.swap(true, Ordering::AcqRel) {
         crate::tests::register("aether", selftest);
     }
@@ -418,7 +419,8 @@ fn panel_drive(slot: u64) {
     evs.extend(b"/system/doc/panel.html".iter().map(|&c| key(c)));
     evs.push(key(b'\n'));
     let nav = step(slot, ":: AETHER: nav", &evs);
-    let focus = if nav.as_deref().is_some_and(|t| t.starts_with("PASS")) { step(slot, ":: AETHER: focus", &[key(b'\t')]) } else { None };
+    let focus = if nav.is_some() { // the watch hit; its tail can be the favicon line's that follows every nav (`step`'s grace keeps the LAST tail), so the wheel lines carry the verdict
+        step(slot, ":: AETHER: focus", &[key(b'\t')]) } else { None };
     let at = focus.as_deref().filter(|t| t.starts_with("PASS")).map(|t| ints(t, "at=")).unwrap_or_default();
     let [x0, y, _] = at[..] else {
         serial_println!(":: AETHERPANEL: nav={:?} focus={:?} -> SKIP ::", nav.as_deref(), focus.as_deref());
@@ -433,4 +435,28 @@ fn panel_drive(slot: u64) {
     let ok = p1 == Some(60) && g1 == Some(0) && l1 == Some(0) && i1.is_some() && i1 == t1.map(|t| t + 40)
         && p2 == Some(60) && g2 == Some(60) && l2 == Some(0) && i2 == t2.map(|t| t + 40) && i2 == i1.map(|i| i - 60);
     serial_println!(":: AETHERPANEL: w1={:?} w2={:?} -> {} ::", w1.as_deref(), w2.as_deref(), if ok { "PASS" } else { "FAIL" });
+}
+
+// ---- AETHERBOOTROOT (LEDGER SR9781): under tests-at-boot `tests aether` waits for the root pass's verdict (named tail block) ----
+
+/// AETHERBOOTROOT (SR9781): `tests-at-boot` runs a fixture at its registration (tests.rs `register`), and the first
+/// `ensure_shellux` call came at ~8 s, before the root pass bound the volume `/apps` is mounted from (`[vfs] root-pass
+/// HOLD … at=8023ms`, then `[vfs] apps mount /apps` after the resurvey at ~11.2 s), so `check` read no AETHER.ELF and the
+/// fixture SKIPped `AETHER.ELF-not-on-the-volume` on every such boot. The probes that do not serve the root (hda, the
+/// Bluetooth campaign, bthid's store) ask `fs::bootdisk::root_pass_open` on each service pass; `ensure` asks it the same
+/// way and returns unregistered while it is closed, and main.rs's P_ROOT step calls `ensure` again after
+/// `root_pass_service` on every pass, so the fixture runs on the first pass after the verdict (bound, or settled without
+/// a root after `ROOT_PASS_SETTLE_MS`, when it SKIPs honestly). x86 only: the root pass is x86's (`root_pass_service`
+/// is x86-gated at its call sites); every other configuration registers at once, as before.
+/// Only the P_ROOT step of main.rs's desktop loop (the one `root_pass_fixture` runs in) calls `ensure`: a tests-at-boot
+/// build that never reaches that loop prints no AETHERAPP line at all, which x86-aether.spec's REQUIRE reds.
+fn boot_held() -> bool {
+    #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+    {
+        !crate::fs::bootdisk::root_pass_open("tests-aether")
+    }
+    #[cfg(not(all(feature = "tests-at-boot", target_arch = "x86_64")))]
+    {
+        false
+    }
 }

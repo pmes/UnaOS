@@ -1,0 +1,33 @@
+# run3 — UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300, rc=1
+# tree: run2's + panel_drive gates focus on the nav watch hit
+# sidecar:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=303.2
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/scripts/specs/x86-test.spec
+#   sha=c3b0ed7c-ddb5548
+#   label=test
+#   completion=truncated
+#   complete_line=-
+#   artifact=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/target/x86_64_esp
+#   log_bytes=652693
+#   log_sha256=54eb15f99a7f5634049e44e11d040edfceedfe0f3a9570ade7f92cc5d5aa5a05
+# serial.log 6525 lines; awk on root-pass / AETHER / aetherapp / AETHERPANEL / AETHERPDF:
+[vfs] root-pass HOLD probe=witness-fixture at=5342ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[vfs] root-pass HOLD probe=tests-aether at=5344ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[vfs] apps mount /apps = fat boot volume source=global rooted=APPS ::
+[vfs] root-pass BOUND source=global match=/KERNEL.ELF at=8444ms source_seen_at=5343ms wait_ms=3101ms pass=60 held=witness-fixture,tests-aether :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+[aetherapp] bytes=3953408 entry=0x200000 segs=3 stack=262144 note_flags=Some(1)
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=713 start_ms=1201 heap_kib=4443 ::
+[aetherapp] pid=40 slot=0 entry=0x10000200000 sight_ms=73 spawn_ms=28 report_ms=1196 wait_ms=20000 kill=killed, row reaped tail=Some("FAIL")
+:: AETHERAPP: reason=report-unread ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=0 lines=0 hover=0 nav=0 select=0 tab=0 url=0 back=0 find=0 -> FAIL ::
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=685 start_ms=733 heap_kib=4187 ::
