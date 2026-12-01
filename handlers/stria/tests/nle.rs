@@ -33206,7 +33206,7 @@ fn striaexportframeformat_face_frame_word_refuses_by_name() {
     let upper = dir.join("still.PNG");
     assert!(face.verb(&format!("frame {}", upper.display())));
     assert!(upper.exists());
-    assert_eq!(face.last_error.take().as_deref(), Some("frame: still.PNG"));
+    assert_eq!(face.note.take().as_deref(), Some("frame: still.PNG")); // fold3 r5: SR9938, the frame success line is the note
     println!("striaexportframeformat: face refused -> {want}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -10149,7 +10149,7 @@ mod striamarkerstokenquote_tests {
         assert!(matches!(token(&mut face, "mark:Intro").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark Intro"), "one part: its own arm, unchanged");
         let depth = face.state.undo_depth();
         let msgs = drive(&mut face, &tok);
-        assert!(msgs.len() == 1 && msgs[0].starts_with("marked "), "{msgs:?}");
+        assert!(msgs.is_empty() && face.note.as_deref().is_some_and(|n| n.starts_with("marked ")), "{msgs:?} {:?}", face.note); // fold3 r5: SR9938's `(errors, note)` form, the success line is the note
         assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
         assert_eq!(face.state.timeline.markers.len(), 1);
         assert_eq!(face.state.timeline.markers[0].name.as_str(), want);
@@ -10159,7 +10159,7 @@ mod striamarkerstokenquote_tests {
         assert_eq!(back.markers, face.state.timeline.markers);
         assert_eq!(edl::write(&back, "X").unwrap(), text, "write(parse(write)) byte-identical");
         let msgs = drive(&mut face, "mark:e:f");
-        assert!(msgs.len() == 1 && msgs[0].starts_with("renamed "), "{msgs:?}");
+        assert!(msgs.is_empty() && face.note.as_deref().is_some_and(|n| n.starts_with("renamed ")), "{msgs:?} {:?}", face.note); // fold3 r5: SR9938's `(errors, note)` form
         assert_eq!(face.state.undo_depth(), depth + 2, "the rename is one more undo step");
         assert_eq!(face.state.timeline.markers[0].name.as_str(), "e:f");
         println!("striamarkerstokenquote: mark token kept the colon: {text:?}");
