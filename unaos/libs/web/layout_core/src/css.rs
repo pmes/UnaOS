@@ -24,12 +24,12 @@ pub struct ParseCx {
     /// AETHERSTYLE3B (SR115): the query container's content-box (width, height) for the container-relative
     /// units (css-contain-3 §6.1: cqw / cqi on the nearest container with a width, cqh / cqb on the nearest
     /// with a height; None = the small viewport's axis). `remeasure` fills it per element after a first layout.
-    pub container: (Option<f32>, Option<f32>),
+    pub container: (Option<f32>, Option<f32>), pub lh: (f32, f32), // AETHERTEXTINDENTFIRSTLINE (SR1282): the `lh` / `rlh` basis (the element's and the root's used line height; `tree::line_units` fills it on the font-relative replay)
 }
 
 impl Default for ParseCx {
     fn default() -> Self {
-        ParseCx { viewport: (800.0, 600.0), font: (16.0, 16.0, 8.0, 8.0), container: (None, None) }
+        ParseCx { viewport: (800.0, 600.0), font: (16.0, 16.0, 8.0, 8.0), container: (None, None), lh: (16.0 * 1.15, 16.0 * 1.15) }
     }
 }
 
@@ -461,7 +461,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         }
         // css-lists-3 §3: the marker style (inherited); `list-style` takes
         // its type keyword (position/image parts are not painted).
-        "list-style-type" | "list-style" | "list-style-image" => {
+        "list-style-type" | "list-style" | "list-style-image" | "list-style-position" => { // AETHERTEXTINDENTFIRSTLINE (SR1282): list-style-position
             for part in list_style_image::<H>(prop, value, style).split_whitespace() {
                 let code = match part {
                     "none" => Some(0),
@@ -474,7 +474,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                     "lower-roman" => Some(7),
                     "upper-roman" => Some(8),
                     "decimal-leading-zero" => Some(9),
-                    _ => None,
+                    "inside" | "outside" => { style.paint.list_inside = Some(part == "inside"); None } _ => None, // AETHERTEXTINDENTFIRSTLINE (SR1282)
                 };
                 if code.is_some() {
                     style.paint.list_style = code;
@@ -1147,7 +1147,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // this). Hiding the whole box would drop that image — only the
         // TEXT goes away. Small indents are ignored (no first-line
         // indent support).
-        "text-indent" => {
+        "text-indent" => { style.paint.text_indent = text_indent_of(value, cx).or(style.paint.text_indent); // AETHERTEXTINDENTFIRSTLINE (SR1282): the first-line indent (inline::first_line_edges); the IR hide below is kept
             if let Some(px) = parse_px(value, cx) {
                 if px <= -999.0 {
                     style.paint.text_hidden = Some(true);
@@ -2460,7 +2460,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
     }
     merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.radius.is_some() { dst.radius_v = src.radius_v; } if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
         background, color, font_size, weight, border, line_height, hidden, clip, underline,
-        nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
+        nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden, text_indent, list_inside,
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
         white_space, word_break, overflow_wrap, hyphens, tab_size, line_break, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
         ua_vmargin, border_collapse, caption_side, border_spacing, has_width, has_height, position_kind, z_index,
@@ -2713,7 +2713,7 @@ fn font_unit_px(unit: &str, cx: &ParseCx) -> Option<f32> {
         "em" => Some(em),
         "rem" => Some(rem),
         "ex" => Some(ex),
-        "ch" => Some(ch),
+        "ch" => Some(ch), "lh" => Some(cx.lh.0), "rlh" => Some(cx.lh.1), // AETHERTEXTINDENTFIRSTLINE (SR1282): css-values-4 §6.1.1
         _ => None,
     }
 }
@@ -2721,7 +2721,7 @@ fn font_unit_px(unit: &str, cx: &ParseCx) -> Option<f32> {
 /// A number with a font-relative unit, as a value in px at the current
 /// basis (`1.5em`, `2rem`, `3ex`, `10ch`).
 fn parse_font_relative(v: &str, cx: &ParseCx) -> Option<f32> {
-    for unit in ["rem", "em", "ex", "ch"] {
+    for unit in ["rlh", "rem", "lh", "em", "ex", "ch"] { // AETHERTEXTINDENTFIRSTLINE (SR1282): lh / rlh
         if let Some(n) = v.strip_suffix(unit) {
             let n = n.trim();
             if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e')) {
@@ -2748,7 +2748,7 @@ pub fn is_font_relative(value: &str) -> bool {
             while i < b.len() && b[i].is_ascii_alphabetic() {
                 i += 1;
             }
-            if matches!(&value[start..i], "em" | "rem" | "ex" | "ch") {
+            if matches!(&value[start..i], "em" | "rem" | "ex" | "ch" | "lh" | "rlh") { // AETHERTEXTINDENTFIRSTLINE (SR1282)
                 return true;
             }
         } else {
@@ -3999,7 +3999,7 @@ fn font_rel_undo<H: Host>(paint: &mut PaintStyle<H>, prop: &str, fr: &FontRelUnd
 /// [`apply_declaration`] except `direction`. THE one list of the parsed longhand names; `css_wide_all_list_covers_arms`
 /// (tests/css_wide_initial.rs) pins that every arm name is here or in [`ALL_SKIPPED`], so a new arm reds the pin.
 pub const ALL_LONGHANDS: &[&str] = &[
-    "display", "list-style-type", "list-style-image", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
+    "display", "list-style-type", "list-style-image", "list-style-position", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
     "flex-direction", "flex-wrap", "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis", "order", // SR1293: order
     "width", "min-width", "max-width", "height", "min-height", "max-height",
     "table-layout", "border-collapse", "caption-side", "border-spacing",
@@ -6015,4 +6015,22 @@ fn line_break_facts_decl<H: Host>(prop: &str, value: &str, style: &mut Specified
     if ok.is_none() {
         H::record_css(&format!("{prop}-value:{}", clip(value)));
     }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): text-indent's value (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): css-text-3 §7.1 `text-indent: <length-percentage> && hanging? && each-line?` as
+/// (value, is a percentage of the block's content width, hanging). `each-line` parses and is not built (owed
+/// AETHER-TEXT-INDENT-EACH-LINE). None for anything else. `inline::first_line_edges` applies it to the first line.
+pub fn text_indent_of(value: &str, cx: &ParseCx) -> Option<(f32, bool, bool)> {
+    let (mut len, mut hanging) = (None, false);
+    for t in value.split_whitespace() {
+        match t {
+            "hanging" => hanging = true,
+            "each-line" => {}
+            _ if len.is_none() => len = Some(match t.strip_suffix('%') { Some(p) => (p.parse::<f32>().ok()?, true), None => (parse_px(t, cx)?, false) }),
+            _ => return None,
+        }
+    }
+    len.map(|(v, pct)| (v, pct, hanging))
 }

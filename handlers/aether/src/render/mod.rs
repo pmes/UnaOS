@@ -3330,7 +3330,7 @@ fn frame_walk(
                                 draw_shaped(t, &adv, content_x - w, base.round(), color, surface, width, height, damage_rects, clip);
                             }
                             None => list_image_marker(layout, inherited.list_image,
-                                dom_node, inherited.list_style, content_x, base.round(), &adv,
+                                dom_node, inherited.list_style, content_x + marker_inside_dx(layout, node_id, &adv), base.round(), &adv, // AETHERTEXTINDENTFIRSTLINE (SR1282): an inside bullet
                                 color, surface, width, height, damage_rects, clip,
                             ),
                         }
@@ -3345,7 +3345,7 @@ fn frame_walk(
                         // ::marker text is unaffected by the item's letter/word spacing
                         let adv = Advancer::new(inherited.sel(), fs, 0.0).with_dir(inherited.rtl);
                         list_image_marker(layout, inherited.list_image,
-                            dom_node, inherited.list_style, content_x, base.round(), &adv,
+                            dom_node, inherited.list_style, content_x + marker_inside_dx(layout, node_id, &adv), base.round(), &adv, // AETHERTEXTINDENTFIRSTLINE (SR1282): an inside bullet
                             inherited.color, surface, width, height, damage_rects, clip,
                         );
                     }
@@ -3744,7 +3744,7 @@ fn frame_walk(
                         if skip.contains(node) {
                             continue;
                         }
-                        let Some(i) = inh.get(node).copied() else { continue };
+                        let Some(i) = inh.get(node).copied().map(|i| first_line_recolour(i, layout, node_id, ifc, *baseline, inherited.color)) else { continue }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the ::first-line colour
                         if i.text_hidden {
                             continue;
                         }
@@ -6428,4 +6428,25 @@ fn paint_collapsed_borders(
             }
         }
     }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): the inside bullet's place and the ::first-line colour (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): how far right of its outside place an inside bullet is drawn (css-lists-3 §3.1).
+/// `paint_marker` puts a bullet one em left of `content_x`; an inside one starts at the content edge, where layout
+/// (`layout_core::inline::marker_inside`) left its advance before the text. 0 for an outside, text or image marker.
+fn marker_inside_dx(layout: &LayoutTree, node: taffy::NodeId, adv: &Advancer) -> f32 {
+    if layout_core::inline::marker_inside(layout, node) { adv.size } else { 0.0 }
+}
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): css-pseudo-4 §2.2 `::first-line { color }` (layout/generated.rs
+/// `first_line_paint`): a text fragment of IFC root `root` on its first line box takes the first-line colour when its
+/// own colour is the root's (inherited through the line; a span with its own colour keeps it). Re-wrap moves the line,
+/// so the recolour follows the layout.
+fn first_line_recolour(mut i: Inherited, layout: &LayoutTree, root: taffy::NodeId, ifc: &layout_core::inline::InlineLayout, baseline: f32, root_color: (u8, u8, u8)) -> Inherited {
+    let Some(c) = layout.paint_map.get(&root).and_then(|p| p.first_line_color) else { return i };
+    if i.color == root_color && ifc.lines.first().is_some_and(|&(t, h, _)| baseline >= t && baseline < t + h) {
+        i.color = c;
+    }
+    i
 }

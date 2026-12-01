@@ -137,7 +137,7 @@ fn ledger_rules(rules: &[css_core::stylesheet::CssRule]) {
                 for sel in &s.selectors.0 {
                     let name = match &sel.pseudo_element {
                         None | Some(PE::Before | PE::After | PE::Marker) => continue,
-                        Some(PE::FirstLine) => "first-line",
+                        Some(PE::FirstLine) => continue, // AETHERTEXTINDENTFIRSTLINE (SR1282): ::first-line is styled (its colour, PseudoStyles slot 5)
                         Some(PE::FirstLetter) => "first-letter",
                         Some(PE::Placeholder) => continue, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): styled (the pseudo store slot 3, painted by render::placeholder_ink)
                         Some(PE::Selection) => continue, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): styled (the pseudo store slot 4, painted by render::selection_ink)
@@ -187,7 +187,7 @@ pub fn apply_css(layout_tree: &mut LayoutTree, css: &str) {
 fn cascade_document(
     doc: &html_core::Document,
     rules: &css_core::cascade::RuleSet<'_>,
-    pseudo_rules: &[css_core::cascade::RuleSet<'_>; 5], // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection
+    pseudo_rules: &[css_core::cascade::RuleSet<'_>; 6], // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection; AETHERTEXTINDENTFIRSTLINE (SR1282): + ::first-line
     boxed: &std::collections::HashSet<html_core::NodeId>,
     containers: Option<&ContainerSizes>,
     scope: Option<&Scope<'_>>,
@@ -214,7 +214,7 @@ fn cascade_document(
     let pseudo_kinds = [
         css_core::selectors::PseudoElement::Marker,
         css_core::selectors::PseudoElement::Before,
-        css_core::selectors::PseudoElement::After, css_core::selectors::PseudoElement::Placeholder, css_core::selectors::PseudoElement::Selection, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
+        css_core::selectors::PseudoElement::After, css_core::selectors::PseudoElement::Placeholder, css_core::selectors::PseudoElement::Selection, css_core::selectors::PseudoElement::FirstLine, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269); AETHERTEXTINDENTFIRSTLINE (SR1282): slot 5
     ];
     let mut root_customs = BTreeMap::new();
     // AETHERSTYLE3C (SR122): each element's resolved declarations (name, value text), kept only when a
@@ -454,7 +454,7 @@ fn cascade_document(
 
 /// The cascaded styles of an element's ::marker, ::before and ::after (in that order; `None` = no
 /// rule styles it).
-pub(crate) type PseudoStyles = [Option<std::rc::Rc<SpecifiedStyle>>; 5]; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): [3] ::placeholder, [4] ::selection
+pub(crate) type PseudoStyles = [Option<std::rc::Rc<SpecifiedStyle>>; 6]; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): [3] ::placeholder, [4] ::selection; AETHERTEXTINDENTFIRSTLINE (SR1282): [5] ::first-line
 
 /// AETHERSTYLE3 (SR103): each query container's names and content-box size, by element, from a first layout.
 pub(crate) struct QueryContainer {
@@ -775,12 +775,12 @@ fn apply_stylesheets_with(
     };
     let boxed: std::collections::HashSet<html_core::NodeId> = svg_styled(&any, boxes.keys().copied().chain(crate::layout::contents_ids(&any)).collect()); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a contents element has no box but is cascaded; AETHERSVGDOMGEOMETRY (SR1297): an inline svg's unboxed descendants are styled too (css/anim runs their animations)
     // AETHERGEN (SR71): the rules that style ::marker, ::before and ::after, one hashed set each.
-    let pseudo_rules: [css_core::cascade::RuleSet<'_>; 5] = std::array::from_fn(|k| { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection
+    let pseudo_rules: [css_core::cascade::RuleSet<'_>; 6] = std::array::from_fn(|k| { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection
         use css_core::selectors::PseudoElement as PE;
         let mut set = css_core::cascade::RuleSet::new();
         for e in &rules.entries {
             let hit = match (&e.selector.pseudo_element, k) {
-                (Some(PE::Marker), 0) | (Some(PE::Before), 1) | (Some(PE::After), 2) | (Some(PE::Placeholder), 3) | (Some(PE::Selection), 4) => true, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
+                (Some(PE::Marker), 0) | (Some(PE::Before), 1) | (Some(PE::After), 2) | (Some(PE::Placeholder), 3) | (Some(PE::Selection), 4) | (Some(PE::FirstLine), 5) => true, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
                 _ => false,
             };
             if hit {
@@ -2012,7 +2012,7 @@ fn inset_font_rel(paint: &crate::layout::PaintStyle, side: usize, fs: f32, root_
     if !layout_core::css::is_font_relative(&last.1) {
         return None;
     }
-    let cx = ParseCx { viewport: parse_cx().viewport, font: (fs, root_fs, fs * 0.5, fs * 0.5), container: (None, None) };
+    let cx = ParseCx { viewport: parse_cx().viewport, font: (fs, root_fs, fs * 0.5, fs * 0.5), container: (None, None), ..ParseCx::default() }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the default lh basis
     let s: SpecifiedStyle = layout_core::css::reapply_declarations(std::slice::from_ref(last), &cx);
     [s.inset_top, s.inset_right, s.inset_bottom, s.inset_left][side]
 }

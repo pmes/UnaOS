@@ -407,7 +407,7 @@ pub(crate) fn generate(
             tree.paint_map.entry(*tid).or_default().marker = Some(Rc::new(mp.clone()));
         }
     }
-    if gen_boxes.is_empty() {
+    first_line_paint(tree, pseudos, boxes); if gen_boxes.is_empty() { // AETHERTEXTINDENTFIRSTLINE (SR1282): the ::first-line colour onto its block's boxes
         return Vec::new();
     }
     let doc = any.document_node();
@@ -519,4 +519,20 @@ fn share_line(tree: &mut LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedStyle>
     let Ok(id) = tree.taffy.new_with_children(anon, &run) else { return };
     tree.paint_map.insert(id, super::PaintStyle::default());
     let _ = tree.taffy.insert_child_at_index(host, a, id);
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): a block's ::first-line colour reaches its boxes (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): css-pseudo-4 §2.2 `::first-line`, its colour only: the cascaded colour of each
+/// element's ::first-line (PseudoStyles slot 5) onto `PaintStyle::first_line_color` of the element's boxes, as slot 0
+/// becomes `marker`. The painter recolours the fragments on the block's first line (render `first_line_recolour`). Owed
+/// AETHER-CSS-FIRST-LINE-METRICS (font, spacing, transform, line-height in the breaker) and AETHER-CSS-FIRST-LINE-PAINT
+/// (background-color, text-decoration).
+fn first_line_paint(tree: &mut LayoutTree, pseudos: &HashMap<NodeId, PseudoStyles>, boxes: &HashMap<NodeId, Vec<taffy::NodeId>>) {
+    for (id, ps) in pseudos {
+        let Some(c) = ps[5].as_ref().and_then(|s| s.paint.color) else { continue };
+        for tid in boxes.get(id).into_iter().flatten() {
+            tree.paint_map.entry(*tid).or_default().first_line_color = Some(c);
+        }
+    }
 }

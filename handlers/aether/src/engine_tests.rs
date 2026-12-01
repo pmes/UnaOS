@@ -28070,14 +28070,13 @@ hello!</pre>
 
     // (21) text-indent
 
-    /// (21) KNOWN DEFECT: `text-indent: 40px`. Browser: line 1 ink from x 40. Today: from 1. Cause:
-    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
-    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    /// (21) `text-indent: 40px`: line 1 ink from x 40 (AETHER-TEXT-INDENT BUILT by SR1282: layout_core inline.rs
+    /// `first_line_edges`).
     #[test]
-    fn audit_text_indent_first_line_known_defect() {
+    fn audit_text_indent_first_line() {
         let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
         let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
-        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+        assert!(ink.is_some_and(|(l, _)| (40..44).contains(&l)), "browser: from 40 ({ink:?})");
     }
 
     /// (21) the indent is the first line's only: line 2 starts at x < 3.
@@ -28088,24 +28087,20 @@ hello!</pre>
         assert!(ink.is_some_and(|(l, _)| l < 3), "browser: line 2 not indented ({ink:?})");
     }
 
-    /// (21) KNOWN DEFECT: a hanging indent (`padding-left: 40px; text-indent: -40px`). Browser: line 1 at x < 3, line 2
-    /// at 40. Today: both at 41. Cause: unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the
-    /// image-replacement hide (<= -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    /// (21) a hanging indent (`padding-left: 40px; text-indent: -40px`): line 1 at x < 3, line 2 at 40 (SR1282).
     #[test]
-    fn audit_text_indent_hanging_known_defect() {
+    fn audit_text_indent_hanging() {
         let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;padding-left:40px;text-indent:-40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
-        let a = audit_text_ink_x(&e, 0, 300, 0, 20);
-        assert!(a.is_some_and(|(l, _)| (39..=43).contains(&l)), "today: line 1 at the padding edge ({a:?})");
+        let (a, b) = (audit_text_ink_x(&e, 0, 300, 0, 20), audit_text_ink_x(&e, 0, 300, 20, 40));
+        assert!(a.is_some_and(|(l, _)| l < 3) && b.is_some_and(|(l, _)| (39..=43).contains(&l)), "browser: 0 then 40 ({a:?} / {b:?})");
     }
 
-    /// (21) KNOWN DEFECT: `text-indent: 10%` of 400px. Browser: ink from 40. Today: from 1. Cause:
-    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
-    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    /// (21) `text-indent: 10%` of 400px: ink from 40 (SR1282).
     #[test]
-    fn audit_text_indent_percent_known_defect() {
+    fn audit_text_indent_percent() {
         let e = audit_css_engine("", r#"<div style="line-height:20px;text-indent:10%">abc</div>"#);
         let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
-        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+        assert!(ink.is_some_and(|(l, _)| (40..44).contains(&l)), "browser: from 40 ({ink:?})");
     }
 
     // (22) letter-spacing / (23) word-spacing
@@ -28174,13 +28169,12 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "text-transform"), "uppercase");
     }
 
-    /// (24) KNOWN DEFECT: `innerText` of an uppercase-transformed "abc". Browser: "ABC" (the rendered text). Today:
-    /// "abc". Cause: handlers/aether/src/js/html.rs:498 `inner_text_of` walks the DOM text and never applies the
-    /// computed `text-transform` (not the hidden-text part, SR1263). Owed AETHER-INNERTEXT-TRANSFORM.
+    /// (24) `innerText` of an uppercase-transformed "abc" is "ABC", the rendered text (AETHER-INNERTEXT-TRANSFORM BUILT by
+    /// SR1282: js/html.rs `inner_text_transform`).
     #[test]
-    fn audit_text_transform_inner_text_known_defect() {
+    fn audit_text_transform_inner_text() {
         let mut e = audit_css_engine("", r#"<span id="t" style="text-transform:uppercase">abc</span>"#);
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').innerText"), "abc", "today: untransformed (browser: ABC)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').innerText"), "ABC", "browser: ABC");
     }
 
     // (25) small-caps
@@ -28906,14 +28900,13 @@ hello!</pre>
 
     const AUDIT_TEXT_PARA: &str = r#"<div id="p" style="width:200px;line-height:20px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#;
 
-    /// (44) KNOWN DEFECT: `::first-line { color: red }`. Browser: a red first line. Today: no red. Cause: rules on this
-    /// pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled.
-    /// Owed AETHER-CSS-FIRST-LINE.
+    /// (44) `::first-line { color: red }` paints a red first line (AETHER-CSS-FIRST-LINE BUILT by SR1282, its colour:
+    /// render `first_line_recolour`).
     #[test]
-    fn audit_text_first_line_color_known_defect() {
+    fn audit_text_first_line_color() {
         let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", AUDIT_TEXT_PARA);
         let n = (0..20).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
-        assert_eq!(n, 0, "today: not red (browser: red line 1)");
+        assert!(n > 20, "browser: red line 1 ({n} red px)");
     }
 
     /// (44) `::first-line` leaves line 2 in the element's colour (black ink, no red).
@@ -28926,7 +28919,8 @@ hello!</pre>
 
     /// (44) KNOWN DEFECT: `::first-line { font-size: 32px }`. Browser: a taller first line (paragraph over 50px).
     /// Today: 40 (two 20px lines). Cause: rules on this pseudo-element are only ledgered
-    /// (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LINE.
+    /// (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled; SR1282 styles its colour only. Owed
+    /// AETHER-CSS-FIRST-LINE-METRICS.
     #[test]
     fn audit_text_first_line_font_size_known_defect() {
         let mut e = audit_css_engine("#p::first-line { font-size: 32px; line-height: normal }", AUDIT_TEXT_PARA);
@@ -29017,13 +29011,13 @@ hello!</pre>
         assert!((r.0 - 40.0).abs() < 0.6, "browser: 40 ({})", r.0);
     }
 
-    /// (45) KNOWN DEFECT: `list-style-position: inside`. Browser: the text starts after the in-box marker (x > 50).
-    /// Today: at 40 (the marker stays outside). Cause: layout_core has no `list-style-position` arm (only js/cssom.rs /
-    /// js/typed_om.rs name it). Owed AETHER-LIST-STYLE-POSITION (SR1258's word).
+    /// (45) `list-style-position: inside`: the text starts after the in-box marker "• " (40 + 10.05; Aether snaps a text
+    /// fragment to the whole pixel, 50) (AETHER-LIST-STYLE-POSITION BUILT by SR1282 for bullets: layout_core inline.rs
+    /// `marker_inside`).
     #[test]
-    fn audit_text_list_inside_moves_text_known_defect() {
+    fn audit_text_list_inside_moves_text() {
         let r = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px;list-style-position:inside"><li><span id="t">x</span></li></ul>"#, "t");
-        assert!((r.0 - 40.0).abs() < 0.6, "today: 40 ({}; browser: past 50)", r.0);
+        assert!(r.0 >= 49.5 && r.0 < 56.0, "browser: 50.05 ({})", r.0);
     }
 
     /// (45) `<ol reversed>` of ten items: the first marker ("10.") reaches 5+px further left than the last ("1.").
@@ -29219,12 +29213,12 @@ hello!</pre>
         assert!((75.0..92.0).contains(&r.2), "browser: about 83 ({})", r.2);
     }
 
-    /// (50) KNOWN DEFECT: `height: 2lh` under `line-height: 25px`. Browser: 50. Today: 0 (dropped). Cause:
-    /// unaos/libs/web/layout_core/src/css.rs:2703-2711 `font_unit_px` has no `lh` / `rlh` arm. Owed AETHER-CSS-LH-UNIT.
+    /// (50) `height: 2lh` under `line-height: 25px` is 50 (AETHER-CSS-LH-UNIT BUILT by SR1282: layout_core tree.rs
+    /// `line_units` on the font-relative replay).
     #[test]
-    fn audit_text_unit_lh_known_defect() {
+    fn audit_text_unit_lh() {
         let r = audit_text_rect("", r#"<div style="line-height:25px"><div id="d" style="height:2lh"></div></div>"#, "d");
-        assert_eq!(r.3.round(), 0.0, "today: dropped (browser: 50)");
+        assert_eq!(r.3.round(), 50.0, "browser: 50");
     }
 
     // (51) DOM text geometry, selection, innerText
@@ -29313,15 +29307,151 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""a b""#);
     }
 
-    /// (51) KNOWN DEFECT: `offsetWidth` of an inline wrapped over two lines. Browser: its fragments' bounding width
-    /// (about 75.6). Today: 36, the first fragment's. Cause: handlers/aether/src/js/cssom.rs:1325 takes the box metrics
-    /// from the first fragment (`offset_held_first`) and :1349 answers its width. Owed AETHER-CSSOM-OFFSET-INLINE-
-    /// BOUNDS.
+    /// (51) `offsetWidth` of an inline wrapped over two lines is its fragments' bounding width, about 75.6
+    /// (AETHER-CSSOM-OFFSET-INLINE-BOUNDS BUILT by SR1282: js/cssom.rs `offset_fragments`).
     #[test]
-    fn audit_text_offset_width_wrapped_inline_known_defect() {
+    fn audit_text_offset_width_wrapped_inline() {
         let mut e = audit_css_engine("", r#"<div style="width:100px;line-height:20px">aaaa <span id="s">bbbb cccc dddd</span></div>"#);
         let w = js_num(&mut e, "document.getElementById('s').offsetWidth");
-        assert!((30.0..40.0).contains(&w), "today: the first fragment ({w}; browser: about 75.6)");
+        assert!((70.0..82.0).contains(&w), "browser: about 75.6 ({w})");
+    }
+
+    // ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): text-indent, lh / rlh, innerText transform, inline offset box, inside bullets, ::first-line colour (named tail block) ----
+    //
+    // Liberation Sans 16px (the audit page): `aaaa` 35.6, space 4.45, so five `aaaa` words are 195.8 wide.
+
+    const TEXT_INDENT_NINE: &str = "aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa";
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): 40px indent in a 200px box: line 1 from x 40 holds four words (five fit
+    /// unindented), line 2 starts at 0 and holds the full five, so nine words take two lines (a line 2 narrowed by the
+    /// indent would need three).
+    #[test]
+    fn text_indent_first_line_only_and_breaks_earlier() {
+        let body = format!(r#"<div id="d" style="width:200px;line-height:20px;text-indent:40px">{TEXT_INDENT_NINE}</div><div id="u" style="width:200px;line-height:20px">aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let mut e = audit_css_engine("", &body);
+        let (a, b) = (audit_text_ink_x(&e, 0, 260, 0, 20), audit_text_ink_x(&e, 0, 260, 20, 40));
+        assert!(a.is_some_and(|(l, _)| (40..44).contains(&l)) && b.is_some_and(|(l, _)| l < 3), "40 then 0 ({a:?} / {b:?})");
+        assert_eq!(imgalt_rect(&mut e, "d").3.round(), 40.0, "nine words: 4 + 5");
+        assert_eq!(imgalt_rect(&mut e, "u").3.round(), 20.0, "five words fit unindented");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): `text-indent: 10%` of a 300px box is 30.
+    #[test]
+    fn text_indent_first_percent_of_box() {
+        let e = audit_css_engine("", r#"<div style="width:300px;line-height:20px;text-indent:10%">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| (30..34).contains(&l)), "30 ({ink:?})");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): in RTL the indent is at the right: "abc" ends at 200 - 40.
+    #[test]
+    fn text_indent_first_rtl_from_right() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;direction:rtl;text-indent:40px">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| (150..161).contains(&r)), "ends at 160 ({ink:?})");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): the line after a `<br>` is not indented.
+    #[test]
+    fn text_indent_first_not_after_br() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">a<br>b</div>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 260, 0, 20), audit_text_ink_x(&e, 0, 260, 20, 40));
+        assert!(a.is_some_and(|(l, _)| l >= 40) && b.is_some_and(|(l, _)| l < 3), "40 then 0 ({a:?} / {b:?})");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): inherited: each child block's first line is indented.
+    #[test]
+    fn text_indent_first_each_child_block() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px"><div>a</div><div>b</div></div>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 260, 0, 20), audit_text_ink_x(&e, 0, 260, 20, 40));
+        assert!(a.is_some_and(|(l, _)| l >= 40) && b.is_some_and(|(l, _)| l >= 40), "both at 40 ({a:?} / {b:?})");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): the first FORMATTED line: leading collapsed whitespace and an empty inline do
+    /// not use it up; beside a top left float the text starts at the float edge + the indent and the float stays at 0.
+    #[test]
+    fn text_indent_first_formatted_line_and_float() {
+        let mut e = audit_css_engine("", r#"<div style="width:300px;line-height:20px;text-indent:20px">  <span></span>  <span id="a">abc</span></div><div style="width:300px;line-height:20px;text-indent:20px"><div id="f" style="float:left;width:50px;height:30px"></div><span id="b">abc</span></div>"#);
+        let (a, b, f) = (imgalt_rect(&mut e, "a"), imgalt_rect(&mut e, "b"), imgalt_rect(&mut e, "f"));
+        assert!((a.0 - 20.0).abs() < 1.5, "whitespace / empty inline: 20 ({})", a.0);
+        assert!(f.0.abs() < 0.6 && (b.0 - 70.0).abs() < 1.5, "float at 0 ({}), text at 70 ({})", f.0, b.0);
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): `40px hanging` indents every line but the first.
+    #[test]
+    fn text_indent_first_hanging_keyword() {
+        let e = audit_css_engine("", &format!(r#"<div style="width:200px;line-height:20px;text-indent:40px hanging">{TEXT_INDENT_NINE}</div>"#));
+        let (a, b) = (audit_text_ink_x(&e, 0, 260, 0, 20), audit_text_ink_x(&e, 0, 260, 20, 40));
+        assert!(a.is_some_and(|(l, _)| l < 3) && b.is_some_and(|(l, _)| (40..44).contains(&l)), "0 then 40 ({a:?} / {b:?})");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): the image-replacement idiom is unmoved: the box keeps its size and no text
+    /// ink shows in it.
+    #[test]
+    fn text_indent_first_image_replacement_unmoved() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="width:100px;height:30px;text-indent:-9999px;overflow:hidden">Logo text</div>"#);
+        let r = imgalt_rect(&mut e, "d");
+        assert_eq!((r.2.round(), r.3.round()), (100.0, 30.0));
+        assert_eq!(imgalt_ink(&e, 0, 100, 0, 30), 0, "no text ink");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): `rlh` is the root's line height (html 30px: 2rlh = 60) and `lh` works in a
+    /// width (line-height 25px: 4lh = 100).
+    #[test]
+    fn text_indent_first_rlh_and_lh_width() {
+        let mut e = audit_css_engine("html { line-height: 30px }", r#"<div id="r" style="width:2rlh;height:1px"></div><div style="line-height:25px"><div id="l" style="width:4lh;height:1px"></div></div>"#);
+        assert_eq!(imgalt_rect(&mut e, "r").2.round(), 60.0, "2rlh");
+        assert_eq!(imgalt_rect(&mut e, "l").2.round(), 100.0, "4lh");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): innerText capitalizes each word and keeps the collapse; lowercase applies.
+    #[test]
+    fn text_indent_first_inner_text_capitalize_lowercase() {
+        let mut e = audit_css_engine("", r#"<div id="c" style="text-transform:capitalize">hello  wide <b>world</b></div><div id="l" style="text-transform:lowercase">ABC Def</div>"#);
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').innerText"), "Hello Wide World");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('l').innerText"), "abc def");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): a link wrapped over two lines: offsetWidth the union (about 75.6),
+    /// offsetHeight two lines (about 38.4), offsetLeft the first fragment's (after "aaaa ": about 40).
+    #[test]
+    fn text_indent_first_offset_wrapped_link() {
+        let mut e = audit_css_engine("", r##"<div style="width:100px;line-height:20px">aaaa <a id="s" href="#">bbbb cccc dddd</a></div>"##);
+        let (w, h, l) = (js_num(&mut e, "document.getElementById('s').offsetWidth"), js_num(&mut e, "document.getElementById('s').offsetHeight"), js_num(&mut e, "document.getElementById('s').offsetLeft"));
+        assert!((70.0..82.0).contains(&w) && (34.0..42.0).contains(&h) && (38.0..43.0).contains(&l), "w {w} h {h} left {l}");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): an inside disc is drawn at the content edge (ink from 40), the text after it,
+    /// and line 2 starts under the marker at 40.
+    #[test]
+    fn text_indent_first_inside_marker_wraps_under() {
+        let e = audit_css_engine("", r#"<ul style="margin:0;padding-left:40px;width:100px;line-height:20px;list-style-position:inside"><li>aaaa bbbb cccc</li></ul>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 200, 0, 20), audit_text_ink_x(&e, 0, 200, 20, 40));
+        assert!(a.is_some_and(|(l, _)| (40..45).contains(&l)) && b.is_some_and(|(l, _)| (40..44).contains(&l)), "marker at 40, line 2 at 40 ({a:?} / {b:?})");
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): the `list-style` shorthand takes `inside`; an image marker inside stays
+    /// outside (owed AETHER-LIST-STYLE-POSITION-TEXT-IMAGE): its text at 40.
+    #[test]
+    fn text_indent_first_inside_shorthand_and_image_owed() {
+        let a = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px;list-style:square inside"><li><span id="t">x</span></li></ul>"#, "t");
+        let img = "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)";
+        let b = audit_text_rect("", &format!(r#"<ul style="margin:0;padding-left:40px;list-style-position:inside;list-style-image:{img}"><li><span id="t">x</span></li></ul>"#), "t");
+        assert!(a.0 >= 49.5 && (b.0 - 40.0).abs() < 0.6, "square inside {} / image {}", a.0, b.0);
+    }
+
+    /// AETHERTEXTINDENTFIRSTLINE (SR1282): `::first-line` follows the re-wrap: in a 100px box the red stays left of 100
+    /// on line 1, line 2 has none; a span with its own colour on line 1 keeps it.
+    #[test]
+    fn text_indent_first_first_line_rewrap_and_span() {
+        let red = |p: (u8, u8, u8)| p.0 > 200 && p.1 < 80 && p.2 < 80;
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", r#"<div id="p" style="width:100px;line-height:20px">aaaa aaaa aaaa aaaa</div>"#);
+        let l1: Vec<usize> = (0..20).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| red(imgalt_px(&e, x, y))).map(|(x, _)| x).collect();
+        let l2 = (20..40).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| red(imgalt_px(&e, x, y))).count();
+        assert!(!l1.is_empty() && l1.iter().all(|&x| x < 100) && l2 == 0, "line 1 red left of 100, line 2 none ({} / {l2})", l1.len());
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", r#"<div id="p" style="width:300px;line-height:20px"><span style="color:rgb(0,0,255)">aaaa</span> bbbb</div>"#);
+        let blue = (0..20).flat_map(|y| (0..60).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.2 > 200 && p.0 < 80 }).count();
+        assert!(blue > 10, "the span keeps blue ({blue})");
     }
 
     // ---- AETHERAUDITPLATFORMAPIS (LEDGER SR1276): the platform-API audit (named tail block) ----

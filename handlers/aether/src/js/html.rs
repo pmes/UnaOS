@@ -507,7 +507,7 @@ pub fn inner_text_of(el: usize) -> String {
                 html_core::NodeData::Text(t) => {
                     if matches!(super::cssom::computed_value(n.0, "visibility").as_str(), "hidden" | "collapse") { continue; } // AETHERAUDITJSSMALLFIXES (SR1263): invisible text is not rendered text
                     if pre {
-                        out.push((t.clone(), 0));
+                        out.push((inner_text_transform(n, t.clone()), 0)); // AETHERTEXTINDENTFIRSTLINE (SR1282): text-transform
                     } else {
                         let mut buf = String::new();
                         let mut ws = false;
@@ -525,7 +525,7 @@ pub fn inner_text_of(el: usize) -> String {
                         if ws {
                             buf.push(' ');
                         }
-                        out.push((buf, 0));
+                        out.push((inner_text_transform(n, buf), 0)); // AETHERTEXTINDENTFIRSTLINE (SR1282): text-transform
                     }
                 }
                 html_core::NodeData::Element(e) => {
@@ -555,7 +555,7 @@ pub fn inner_text_of(el: usize) -> String {
             }
         }
     }
-    let _ = super::cssom::computed_value(el, "display"); with_doc(|d| { // AETHERAUDITJSSMALLFIXES (SR1263): the style flush runs here, outside the arena borrow (computed_value flushes nothing for a disconnected element); the walk's reads hit it
+    let _ = super::cssom::computed_value(el, "display"); with_doc(|d| { // AETHERTEXTINDENTFIRSTLINE (SR1282): the same flush serves text-transform; AETHERAUDITJSSMALLFIXES (SR1263): the style flush runs here, outside the arena borrow (computed_value flushes nothing for a disconnected element); the walk's reads hit it
         let mut items: Vec<(String, u8)> = Vec::new();
         walk(d, NodeId(el), &mut items, false);
         // Collapse: spaces at line starts/ends removed, required line breaks merged (max wins).
@@ -2440,5 +2440,27 @@ pub(crate) fn commit_change(vm: &mut Vm, el: usize) {
     });
     if fire {
         super::events::fire_simple(vm, super::TargetKey::Node(el), "change", true, false);
+    }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): innerText applies text-transform (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): HTML's "rendered text" of a text node under element `parent`, its computed
+/// `text-transform` applied (css-text-3 §2.1, as browsers' innerText does): uppercase, lowercase, or capitalize (each
+/// letter after whitespace or at the run's start; the whitespace itself is kept for the innerText collapse).
+fn inner_text_transform(parent: NodeId, s: String) -> String {
+    match super::cssom::computed_value(parent.0, "text-transform").as_str() {
+        "uppercase" => s.to_uppercase(),
+        "lowercase" => s.to_lowercase(),
+        "capitalize" => {
+            let mut out = String::with_capacity(s.len());
+            let mut start = true;
+            for ch in s.chars() {
+                if start && ch.is_alphanumeric() { out.extend(ch.to_uppercase()); } else { out.push(ch); }
+                start = ch.is_whitespace();
+            }
+            out
+        }
+        _ => s,
     }
 }

@@ -361,7 +361,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
     // css-text-3 §6.1: start/end resolve against the paragraph direction → 0 left, 1 center, 2 right.
     let mut align = align_code(root_run.text_align, root_run.mode.rtl); let mut last_align = last_line_align(align, root_run.text_align_last, root_run.mode.rtl); let plaintext = tree.node_map.get(&root).is_some_and(|n| crate::unicode_bidi_tag(&tag(tree, root).unwrap_or_default(), tree.paint_map.get(&root).and_then(|p| p.unicode_bidi), n) == 5); let mut para_rtl = root_run.mode.rtl; if plaintext { (align, last_align, para_rtl) = plaintext_align(tree, ctx, &root_run, &items, 0, 0); } // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): its direction per line; AETHERBIDIPLAINTEXTPERLINE (SR1183): a plaintext root's first paragraph; AETHERTEXTALIGNLAST (SR1062): the map moved to align_code; the last / forced-break line's code
 
-    let edges = |floats: &[Float], y: f32| -> (f32, f32) { float_edges(floats, y, avail_w) }; // AETHERFLOATBFC (SR1292): the one fit, shared with the block flow
+    let edges = |floats: &[Float], y: f32| -> (f32, f32) { let (l, r) = float_edges(floats, y, avail_w); first_line_edges(tree, ctx, root, root_run.mode.rtl, avail_w, l, r, y) }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the first formatted line's text-indent / inside marker (floats keep the float edge: `float_fit` does not pass here); AETHERFLOATBFC (SR1292): the one fit, shared with the block flow
 
     let place_float = |floats: &mut Vec<Float>, out: &mut InlineLayout, id: NodeId, side: u8, y: f32| {
         let (w, h, _) = atomic_box(tree, ctx, id, &default_run);
@@ -675,7 +675,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                         continue;
                     }
                 }
-                let (lines, nl_end) = break_marked(ctx.fonts, &run.text, &mode, &adv, line_w, cur_x, has_content); let (lines, nl_end) = match (lines.len() > 1 && lines[0].text.is_empty()).then(|| carry_open(tree, &mut pieces, &mut cur_x)).flatten() { Some(ids) => { break_line!(); reopen(tree, &ids, &mut pieces, &mut line_open, &mut cur_x, &mut has_content); let line_w = { let (l, r) = edges(&floats, y); r - l }; break_marked(ctx.fonts, &run.text, &crate::TextMode { break_before: false, ..mode }, &adv, line_w, cur_x, has_content) } None => (lines, nl_end) }; // AETHERLINEBREAKFACTS (SR1281): an inline box whose first content wraps starts on the next line; AETHERTEXTALIGNLASTPRE (SR1161): each line's preserved-newline mark
+                let k = if y <= 0.0 { first_line_shift(tree, ctx, root, avail_w, 0.0) - first_line_shift(tree, ctx, root, avail_w, 1.0) } else { 0.0 }; let (lines, nl_end) = break_marked(ctx.fonts, &run.text, &mode, &adv, line_w + k, cur_x + k, has_content); let (lines, nl_end) = match (lines.len() > 1 && lines[0].text.is_empty()).then(|| carry_open(tree, &mut pieces, &mut cur_x)).flatten() { Some(ids) => { break_line!(); reopen(tree, &ids, &mut pieces, &mut line_open, &mut cur_x, &mut has_content); let line_w = { let (l, r) = edges(&floats, y); r - l }; break_marked(ctx.fonts, &run.text, &crate::TextMode { break_before: false, ..mode }, &adv, line_w, cur_x, has_content) } None => (lines, nl_end) }; // AETHERLINEBREAKFACTS (SR1281): an inline box whose first content wraps starts on the next line; AETHERTEXTALIGNLASTPRE (SR1161): each line's preserved-newline mark
                 let preserved = matches!(mode.white_space, 2 | 3 | 5);
                 for (i, l) in lines.into_iter().enumerate() {
                     if i > 0 {
@@ -1640,4 +1640,60 @@ fn reopen<H: Host>(tree: &LayoutTree<H>, ids: &[NodeId], pieces: &mut Vec<Piece>
             *has_content = true;
         }
     }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): the first formatted line's start edge: text-indent and an inside marker (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): how far the start edge of the line at top `y` moves: css-text-3 §7.1 `text-indent`
+/// (inherited, so each IFC root reads its own; a percentage of the root's content width `avail_w`; negative allowed;
+/// `hanging` indents every line but the first) plus, on the first line, css-lists-3 §3.1 an inside bullet's advance
+/// ("• " in the item's font, Chromium's inside marker text). The first formatted line is the one at top 0: `layout_root`
+/// advances `y` only when it finishes a line with content or a forced break, so leading collapsed whitespace, an empty
+/// inline or a float beside the line leave the next content line first.
+pub(crate) fn first_line_shift<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F>, root: NodeId, avail_w: f32, y: f32) -> f32 {
+    let first = y <= 0.0;
+    let mut d = match inherited(tree, root, |p| p.text_indent) {
+        Some((v, pct, hanging)) if first != hanging => if pct { v * (avail_w - 0.01).max(0.0) / 100.0 } else { v },
+        _ => 0.0,
+    };
+    if first && marker_inside(tree, root) {
+        let dflt = TextRun { font_size: 16.0, ..Default::default() };
+        let run = run_of(ctx, root, &dflt);
+        if ctx.fonts.has_face(run.sel()) {
+            d += ctx.fonts.measure("\u{2022} ", &run.advancer());
+        }
+    }
+    d
+}
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): `layout_root`'s `edges` (the float-shortened start `l` and end `r` of the line at
+/// top `y`) with [`first_line_shift`] taken off the start side: the left in LTR, the right in RTL. The breaker sees the
+/// shorter (or, negative, longer) line through `line_w`, and `finish_line` places the line from the moved edge.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn first_line_edges<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F>, root: NodeId, rtl: bool, avail_w: f32, l: f32, r: f32, y: f32) -> (f32, f32) {
+    let d = first_line_shift(tree, ctx, root, avail_w, y);
+    if rtl { (l, (r - d).max(l)) } else { (l + d, r.max(l + d)) }
+}
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): `id` is a list item whose marker is an INSIDE bullet (css-lists-3 §3.1
+/// `list-style-position: inside`, inherited): no list-style-image, and the inherited list-style-type (else the nearest
+/// list's UA default: `ol` decimal, else disc) is disc, circle or square. Text and image markers stay outside (owed
+/// AETHER-LIST-STYLE-POSITION-TEXT-IMAGE). Read by [`first_line_shift`] and by aether's marker painter.
+pub fn marker_inside<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> bool {
+    let item = tree.paint_map.get(&id).and_then(|p| p.list_item).unwrap_or_else(|| tag(tree, id).as_deref() == Some("li"));
+    if !item || inherited(tree, id, |p| p.list_inside) != Some(true) || inherited(tree, id, |p| p.list_image.clone()).flatten().is_some() {
+        return false;
+    }
+    let ua = || {
+        let mut c = tree.taffy.parent(id);
+        while let Some(p) = c {
+            match tag(tree, p).as_deref() {
+                Some("ol") => return 4,
+                Some("ul" | "menu" | "dir") => return 1,
+                _ => c = tree.taffy.parent(p),
+            }
+        }
+        1
+    };
+    (1..=3).contains(&inherited(tree, id, |p| p.list_style).unwrap_or_else(ua))
 }

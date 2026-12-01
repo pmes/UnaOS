@@ -3023,7 +3023,7 @@ mod cssom_align_words_one_tests {
 /// getBoundingClientRect does. Width and height are untouched (a hold moves, it does not resize). Read for both the
 /// element and its offsetParent: inside the parent's own stuck subtree both shift equally and the difference holds.
 fn offset_held_first(f: &Flushed, el: usize) -> Option<(f32, f32, f32, f32)> {
-    let (x, y, w, h) = f.boxes.get(&NodeId(el)).and_then(|v| v.first().copied())?;
+    let (x, y, w, h) = f.boxes.get(&NodeId(el)).and_then(|v| offset_fragments(v))?; // AETHERTEXTINDENTFIRSTLINE (SR1282): was v.first(); an inline's offset size is its fragments' union
     let (x, y) = sticky_held_at(f, NodeId(el), x, y, page(|p| p.scroll));
     Some((x, y, w, h))
 }
@@ -3850,7 +3850,7 @@ fn minmax_computed(el: usize, v: &str) -> String {
     let fs = |e: usize| computed_value(e, "font-size").trim_end_matches("px").parse::<f32>().unwrap_or(16.0);
     let root = with_doc(|d| d.document_element().map(|r| r.0));
     let (f, rf) = (fs(el), root.map_or(16.0, fs));
-    let cx = layout_core::css::ParseCx { viewport: crate::css::parse_cx().viewport, font: (f, rf, f * 0.5, f * 0.5), container: (None, None) };
+    let cx = layout_core::css::ParseCx { viewport: crate::css::parse_cx().viewport, font: (f, rf, f * 0.5, f * 0.5), container: (None, None), ..layout_core::css::ParseCx::default() }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the default lh basis
     layout_core::css::parse_px(v, &cx).map_or_else(|| v.to_string(), |px| format!("{}px", trim_num(px as f64)))
 }
 
@@ -4426,4 +4426,23 @@ fn scroll_extent_of(el: usize) -> Option<(f32, f32)> {
         f.tree.taffy.layout(t).ok()?;
         Some(*f.extent.borrow_mut().entry(t).or_insert_with(|| layout_core::scroll::scroll_size(&f.tree, t)))
     })
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): an inline's offset box spans its line fragments (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): CSSOM View §7 for an element's border-box fragments `v` (document space):
+/// offsetLeft / offsetTop from the FIRST fragment's top-left, offsetWidth / offsetHeight from the bounding box of all of
+/// them (Chromium: a link wrapped over two lines is as wide as its lines' union and two lines tall). With several
+/// fragments the empty ones are left out, as [`bounding`] does. One fragment (a block) answers itself.
+fn offset_fragments(v: &[(f32, f32, f32, f32)]) -> Option<(f32, f32, f32, f32)> {
+    let &(x, y, w, h) = v.first()?;
+    let live: Vec<_> = v.iter().filter(|r| v.len() == 1 || r.2 > 0.0 || r.3 > 0.0).collect();
+    if live.len() < 2 {
+        return Some((x, y, w, h));
+    }
+    let x0 = live.iter().map(|r| r.0).fold(f32::INFINITY, f32::min);
+    let y0 = live.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
+    let x1 = live.iter().map(|r| r.0 + r.2).fold(f32::NEG_INFINITY, f32::max);
+    let y1 = live.iter().map(|r| r.1 + r.3).fold(f32::NEG_INFINITY, f32::max);
+    Some((x, y, x1 - x0, y1 - y0))
 }

@@ -1665,7 +1665,7 @@ fn reresolve_font_relative<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>,
     let viewport = ParseCx::new(tree.viewport.0, tree.viewport.1).viewport;
     for (id, decls) in todo {
         let Some(run) = elems.get(&id) else { continue };
-        let cx = ParseCx { viewport, font: font_units(fonts, run.sel(), run.font_size, root_fs), container: (None, None) };
+        let cx = ParseCx { viewport, font: font_units(fonts, run.sel(), run.font_size, root_fs), container: (None, None), lh: line_units(tree, elems, fonts, run) }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the lh / rlh basis
         refold(tree, id, css::reapply_declarations(&decls, &cx)); // SR1130 / SR1136: the one refold tail, seeded with the paint fields fold_into reads
     }
     true
@@ -2721,7 +2721,7 @@ fn reresolve_container_units<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H
             Some(run) => font_units(fonts, run.sel(), run.font_size, root_fs),
             None => ParseCx::default().font,
         };
-        let cx = ParseCx { viewport, font, container: (qw, qh) };
+        let cx = ParseCx { viewport, font, container: (qw, qh), lh: elems.get(&id).map_or(ParseCx::default().lh, |r| line_units(tree, elems, fonts, r)) }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the lh / rlh basis
         refold(tree, id, css::reapply_declarations(&decls, &cx)); // SR1136: the one refold tail, seeded with the paint fields fold_into reads
     }
     true
@@ -4721,4 +4721,15 @@ fn img_auto_ratio<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Sty
     if tree.paint_map.get(&id).and_then(|p| p.aspect_auto) == Some(true) {
         st.aspect_ratio = None;
     }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): the lh / rlh basis (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): css-values-4 §6.1.1 `lh` / `rlh`: (the element's, the root element's) used line
+/// height, through the ONE fn the line box uses (`Fonts::line_height`; `line-height: normal` is the font's normal line
+/// height). Fills `ParseCx::lh` on the font-relative replay. The root is the `html` element's run, else the element's own.
+pub(crate) fn line_units<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, elems: &NodeMap<TextRun>, fonts: &F, run: &TextRun) -> (f32, f32) {
+    let lh = |r: &TextRun| fonts.line_height(r.sel(), r.font_size, r.line_height);
+    let html = tree.node_map.iter().find_map(|(id, n)| n.tag().filter(|t| t == "html").map(|_| *id));
+    (lh(run), html.and_then(|h| elems.get(&h)).map_or(lh(run), lh))
 }
