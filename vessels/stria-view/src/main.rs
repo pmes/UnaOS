@@ -10431,3 +10431,78 @@ mod striagapsnotewitness_tests {
         println!("striagapsnotewitness: close-gaps:keep / :keep:sync / :keep:all ride \"note\"; zoom+ clears it between them");
     }
 }
+// ---- STRIABINMONITORWITNESS (LEDGER SR10116): `binload:` on a sequence row and a lost row (named tail block) ----
+// SR9919's witness through the existing `binload:<row>` token (`source_token`) and `"source"` field (`source_json`):
+// an open image sequence reel on no track loads into the source monitor as video and its insert lays on V1; a lost
+// document sequence row is refused `source: <reel>: lost: <why>` and nothing loads. Test-only. Written, not run.
+#[cfg(test)]
+mod striabinmonitorwitness_tests {
+    use super::*;
+    use timeline_core::{Clip, Kind, SourceId};
+
+    /// A folder beside the test binary holding `shot.edl`: reel SHOT (3 ticks) on NO track of one video track, its
+    /// `* UNA SEQPATH` = `pattern(dir)`; the `--split --bin` Cli over it, the folder and the document as written.
+    fn striabinmonitorwitness_edl(name: &str, pattern: impl Fn(&std::path::Path) -> String) -> (Cli, std::path::PathBuf, Timeline) {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinmonitorwitness-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tl = Timeline::new(25);
+        tl.add_source("SHOT", 3);
+        tl.add_track(Kind::Video);
+        tl.sources[0].seq_path = Some(pattern(&dir));
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        (c, dir, tl)
+    }
+
+    /// `binload:0,src-next` on an unused open sequence reel: loaded with kinds [Video] at source tick 1, no edit; then
+    /// `insert` lays SHOT 0..3 at 0 on V1, one undo step. Hand-worked: no marks -> `source_marked` (0, 3); `source_tracks`
+    /// -> [0] (the first video track); one video track, so `link_laid` leaves the timeline as placed.
+    #[test]
+    fn striabinmonitorwitness_binload_plays_a_sequence_row() {
+        use stria::nle_export::{AudioOut, Container, export_png};
+        let (c, dir, _) = striabinmonitorwitness_edl("seq", |d| format!("{}/frames/%06d.png", d.display()));
+        let (synth, synth_src) = nle_face::synth_fixture();
+        let (r, _) = export_png(&synth, 0..3, &synth_src, &dir.join("frames"), AudioOut::None, Container::Mp4).unwrap();
+        assert_eq!(r.frames, 3);
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        assert_eq!(face.last_error.take(), None, "the sequence opened");
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binload:0,src-next", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        let m = face.state.source.as_ref().expect("the reel loaded");
+        assert_eq!((m.src, m.kinds.clone()), (SourceId(0), vec![Kind::Video]), "a sequence reel feeds video");
+        assert_eq!(source_json(&face), r#","source":{"reel":"SHOT","at":1,"in":null,"out":null}"#);
+        assert!(face.state.source_view().is_some(), "the monitor's one-clip view for the frame road");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "a load pushes nothing");
+        let errors = drive_on(&mut face, "insert", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(SourceId(0), 0, 3, 0)], "SHOT 0..3 at 0 on V1");
+        assert_eq!(face.state.undo_depth(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinmonitorwitness witness: --split --bin --do binload:0,src-next,insert on an unused sequence reel -> kinds [V], at 1, SHOT 0..3 at 0 on V1, undo 1");
+    }
+
+    /// `binload:0` on a lost SEQPATH row: one error `source: SHOT: lost: <why>` naming the pattern; nothing loaded, no
+    /// edit, no undo step, not dirty.
+    #[test]
+    fn striabinmonitorwitness_binload_refuses_a_lost_row() {
+        let (c, dir, _) = striabinmonitorwitness_edl("lost", |d| format!("{}/gone/f_%04d.png", d.display()));
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        let _ = face.last_error.take();
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binload:0", Some((1, 0)), &mut presses);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("source: SHOT: lost: "), "{errors:?}");
+        assert!(errors[0].contains(&gone), "names the pattern: {errors:?}");
+        assert!(face.state.source.is_none(), "nothing loaded");
+        assert_eq!(source_json(&face), "");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
+        assert!(!face.dirty());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinmonitorwitness witness: --split --bin --do binload:0 on a lost SEQPATH row -> source: SHOT: lost: ..., nothing loaded");
+    }
+}
