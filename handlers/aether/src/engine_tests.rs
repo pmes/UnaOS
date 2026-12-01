@@ -18622,6 +18622,103 @@ hello!</pre>
             "auto|auto"
         );
     }
+
+    // ---- AETHERDIRNAMESUBMIT (LEDGER SR1226): the dirname entry carries the element's resolved directionality (named tail block) ----
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a GET form `#f` (action /s) holding `fields`, `<html{html_attr}>`, scripts on.
+    fn dirname_submit_engine(html_attr: &str, fields: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html{html_attr}><body><form id=f action=/s>{fields}</form></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.load_html("https://example.com/page", &html, true);
+        e
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): (the engine builder's GET query, `new FormData(f)`'s entries as raw `k=v&...`).
+    fn dirname_submit_both(e: &mut crate::AetherEngine) -> (String, String) {
+        let control = {
+            let doc = e.document.clone().expect("a document");
+            doc.select("#f [name]").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("a named control")
+        };
+        let od = e.build_form_submission(&control).expect("submission built");
+        let q = od.url.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+        let fd = e.js_engine.as_mut().unwrap().eval_string("var a = []; new FormData(document.getElementById('f')).forEach(function (v, k) { a.push(k + '=' + v); }); a.join('&')").unwrap();
+        (q, fd)
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): an ltr text field submits `dirname=ltr` right after its own entry, on both builders.
+    #[test]
+    fn dirname_submit_ltr_field() {
+        let mut e = dirname_submit_engine("", "<input name=q value=hi dirname=q.dir>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&q.dir=ltr".into(), "q=hi&q.dir=ltr".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): `dir=rtl` submits rtl (armed: both builders hard-coded "ltr").
+    #[test]
+    fn dirname_submit_dir_rtl_field() {
+        let mut e = dirname_submit_engine("", "<input name=q dir=rtl value=hi dirname=q.dir>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&q.dir=rtl".into(), "q=hi&q.dir=rtl".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): `dir=auto` resolves from the value: Hebrew and Arabic rtl (armed), Latin ltr.
+    #[test]
+    fn dirname_submit_dir_auto_from_value() {
+        for (value, want) in [("שלום", "rtl"), ("مرحبا", "rtl"), ("hello", "ltr")] {
+            let mut e = dirname_submit_engine("", &format!("<input name=q dir=auto value=\"{value}\" dirname=q.dir>"));
+            let (q, fd) = dirname_submit_both(&mut e);
+            assert!(q.ends_with(&format!("&q.dir={want}")), "{value}: query {q}");
+            assert_eq!(fd, format!("q={value}&q.dir={want}"), "{value}");
+        }
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a field with no `dir` inherits `<html dir=rtl>` (armed); a `dir=ltr` ancestor wins.
+    #[test]
+    fn dirname_submit_inherited_from_html() {
+        let mut e = dirname_submit_engine(" dir=rtl", "<input name=a dirname=a.dir><div dir=ltr><input name=b dirname=b.dir></div>");
+        assert_eq!(dirname_submit_both(&mut e), ("a=&a.dir=rtl&b=&b.dir=ltr".into(), "a=&a.dir=rtl&b=&b.dir=ltr".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a textarea carries its direction too (armed for rtl).
+    #[test]
+    fn dirname_submit_textarea() {
+        let mut e = dirname_submit_engine("", "<textarea name=t dir=rtl dirname=t.dir>x</textarea>");
+        assert_eq!(dirname_submit_both(&mut e), ("t=x&t.dir=rtl".into(), "t=x&t.dir=rtl".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): tel / email / url / hidden / password carry `dirname` (armed: absent before); a
+    /// number field (not an auto-directionality element) does not.
+    #[test]
+    fn dirname_submit_text_like_types() {
+        let mut e = dirname_submit_engine(
+            "",
+            "<input type=tel name=a value=1 dirname=ad><input type=email name=b value=2 dirname=bd><input type=url name=c value=3 dirname=cd><input type=hidden name=d value=4 dirname=dd><input type=password name=p value=5 dirname=pd><input type=number name=n value=6 dirname=nd>",
+        );
+        let want = "a=1&ad=ltr&b=2&bd=ltr&c=3&cd=ltr&d=4&dd=ltr&p=5&pd=ltr&n=6";
+        assert_eq!(dirname_submit_both(&mut e), (want.into(), want.into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): an empty `dirname` attribute adds nothing.
+    #[test]
+    fn dirname_submit_empty_attr_adds_nothing() {
+        let mut e = dirname_submit_engine("", "<input name=q dir=rtl value=hi dirname=\"\">");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi".into(), "q=hi".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a script-set value re-resolves `dir=auto` on both builders (the live value road).
+    #[test]
+    fn dirname_submit_dir_auto_live_value() {
+        let mut e = dirname_submit_engine("", "<input id=q name=q dir=auto value=hello dirname=q.dir>");
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('q').value = 'שלום'; 'ok'").unwrap();
+        let (q, fd) = dirname_submit_both(&mut e);
+        assert!(q.ends_with("&q.dir=rtl"), "query {q}");
+        assert_eq!(fd, "q=שלום&q.dir=rtl");
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a form without `dirname` submits exactly what it did before.
+    #[test]
+    fn dirname_submit_no_dirname_identical() {
+        let mut e = dirname_submit_engine(" dir=rtl", "<input name=q value=hi><textarea name=t>x</textarea>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&t=x".into(), "q=hi&t=x".into()));
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
