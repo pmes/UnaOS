@@ -5211,12 +5211,12 @@ impl Face {
 // (`verb_unnamed`), so every undo step a face word commits carries that word, the face's own roads too (a selected
 // transition's `delete` / `[` / `]`, the `in` / `out` marks); the outer word wins over the editor word it calls (`slip+`, not
 // `slip 1`). `history` is view-only: the last `HISTORY_N` undo entries, newest first, as ONE line on the message row
-// (`last_error`, THE message: `serve` logs it, stria-view lists it under `errors`); it commits nothing and dirties nothing.
+// (the face note alone, STRIAFACENOTEHISTORY SR10051: `serve` no longer warns on it); it commits nothing and dirties nothing.
 impl Face {
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
         if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.history_rows_verb(v) { return r; } if v == "history" {
-            self.last_error = Some(self.state.history_line(timeline_core::editor::HISTORY_N)); self.note = self.last_error.clone().map(|l| self.with_redo(l, timeline_core::editor::HISTORY_N)); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail)
+            self.history_note(timeline_core::editor::HISTORY_N); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone (file tail)
             return true;
         }
         let armed = self.state.arm_word(v);
@@ -6079,7 +6079,7 @@ impl Face {
         let arg = v.strip_prefix("history ")?.trim();
         let max = timeline_core::editor::UNDO_MAX;
         self.last_error = Some(match arg.parse::<usize>() {
-            Ok(n) if (1..=max).contains(&n) => { let s = self.state.history_line(n); self.note = Some(self.with_redo(s.clone(), n)); s } // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail)
+            Ok(n) if (1..=max).contains(&n) => return self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
             _ => format!("history: {arg:?} is not a count 1..={max}"),
         });
         Some(true)
@@ -8873,8 +8873,8 @@ impl Face {
 // ---- STRIAUNDOTHREE (LEDGER SR9027): redo entries on the noted history line, picked by pointer (named tail block) ----
 // The history words' note (SR973) carries the redo entries after the undo line: `history: 1 split || redo: r1 delete | r2
 // slip+` (the top n redo entries, next first, from timeline_core's ONE name store through `EditorState::redo_history`);
-// with an empty redo stack the note is the history line unchanged. `last_error` keeps SR876's line (serve's log, stria-
-// view's errors). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
+// with an empty redo stack the note is the history line unchanged. The line rides the note alone (SR10051: `last_error` is
+// cleared, so serve does not warn and stria-view lists it under note). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
 // named on the message line; a press elsewhere in the redo part is taken and moves nothing. Owed: NLE-UNDO-PICK-SPLIT.
 
 /// STRIAUNDOTHREE (SR9027): the separator between the undo line and the redo entries on the note.
@@ -20150,5 +20150,19 @@ impl Face {
             self.track_gain_note(Some(line));
         }
         Some(())
+    }
+}
+
+// ---- STRIAFACENOTEHISTORY (LEDGER SR10051): the history line on the face note alone (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-HISTORY: `history` and `history <n>` wrote both fields, `last_error` the bare line and the note
+// SR9027's `with_redo` line, and `message_text` reads `last_error` first, so the row showed the bare line until `serve` / the
+// witness took it and a pick worked only after that. A success (the word's road, `history: nothing to undo` included) now
+// writes the note alone through `track_gain_note` (`last_error` cleared); the count refusal stays on `last_error`. Text unchanged.
+impl Face {
+    /// STRIAFACENOTEHISTORY: the top `n` undo entries (and the redo entries) on the note; always `Some(true)`.
+    fn history_note(&mut self, n: usize) -> Option<bool> {
+        let line = self.with_redo(self.state.history_line(n), n);
+        self.track_gain_note(Some(line));
+        Some(true)
     }
 }
