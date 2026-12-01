@@ -2849,7 +2849,7 @@ impl Drag {
     /// THE commit of the gesture: one `trim`, `move_selected` / `move_set` or marquee selection (a scrub commits nothing),
     /// its undo entry named by the drag's kind ([`DragKind::word`]).
     pub fn finish(&self, st: &mut EditorState) -> Result<(), EditError> {
-        let armed = self.word().map_or(false, |w| st.arm_word(&w)); // STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
+        let armed = self.word_in(st).map_or(false, |w| st.arm_word(&w)); // STRIACLIPGAINDRAGWORD (SR9994): a gain line drag names its gain (file tail); STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
         let r = self.finish_unnamed(st);
         st.disarm_word(armed);
         r
@@ -11111,19 +11111,19 @@ mod striatrackgaindrag_tests {
     }
 }
 // ---- STRIACLIPGAINDRAG (LEDGER SR9982): drag the selected audio clip's gain line (named tail block) ----
-// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG (SR838's owed id). A selected AUDIO clip with an EMPTY envelope whose gain line
+// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG (SR838's owed id). A selected AUDIO clip (any envelope: SR10002) whose gain line
 // [`paint_gain_fades`] paints (a gain off unity or a fade: the painter's own condition) takes a press within [`ENV_GRAB`]
 // px of that line's row (`gain_y` on SR9082's [`gain_env_rows`]), outside the two trim-handle zones: [`Drag::begin_gain_env`]
 // (so [`Drag::begin_grab`], both faces) begins the existing `DragKind::GainEnv` on it, and [`Drag::finish_gain_env`] commits
 // ONE `EditorState::set_selected_gain` of [`Drag::gain_line_landing`]: the dB under the moved row ([`gain_cdb_at`]),
-// clamped to `GAIN_MIN_CDB..=GAIN_MAX_CDB`; no vertical travel commits nothing. The envelope stays empty. A unity clip
+// clamped to `GAIN_MIN_CDB..=GAIN_MAX_CDB`; no vertical travel commits nothing. The envelope is untouched. A unity clip
 // with no fade paints no line and takes no press (owed NLE-CLIP-GAIN-DRAG-UNITY); a clip with an envelope keeps SR9082's
-// rules (owed NLE-CLIP-GAIN-DRAG-ENV). The undo entry still reads `drag gain point` (owed NLE-CLIP-GAIN-DRAG-WORD).
+// rules where its own grab takes the press (NLE-CLIP-GAIN-DRAG-ENV BUILT by SR10002: elsewhere its flat line drags the gain). The undo entry reads `drag gain <dB> dB` (NLE-CLIP-GAIN-DRAG-WORD BUILT by SR9994: `Drag::word_in`).
 
 /// STRIACLIPGAINDRAG (SR9982): a press at `(x, y)` on `clip`'s painted gain line on row `row` (see the block comment);
-/// `None` for a clip with an envelope, a clip whose line is not painted, a press in a trim-handle zone or off the line.
+/// `None` for a press [`env_grab`] takes (SR10002), a clip whose line is not painted, a press in a trim-handle zone or off the line.
 pub fn gain_line_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> Option<()> {
-    if !clip.gain_env.is_empty() || (clip.gain_cdb == 0 && clip.fade_in <= 0 && clip.fade_out <= 0) {
+    if env_grab(l, row, clip, x, y).is_some() || (clip.gain_cdb == 0 && clip.fade_in <= 0 && clip.fade_out <= 0) { // STRIACLIPGAINDRAGENV (SR10002): an enveloped clip's flat line too, the envelope's own grab first (file tail)
         return None;
     }
     let (top, bottom) = gain_env_rows(l, row);
@@ -11187,7 +11187,7 @@ mod striaclipgaindrag_tests {
     }
 
     /// M3: a press on a -6 dB clip's line begins GainEnv; a faded unity clip's line (mid-height) too; none 4 px off, on a
-    /// unity clip with no fade, an unselected clip, a video clip, the in handle's zone, or a clip with an envelope.
+    /// unity clip with no fade, an unselected clip, a video clip, the in handle's zone, or where an envelope's curve takes the press.
     #[test]
     fn striaclipgaindrag_grab() {
         let c = gained(-600);
@@ -11211,7 +11211,7 @@ mod striaclipgaindrag_tests {
         let (s5, l5) = st(Kind::Video, c, true);
         assert!(Drag::begin_gain_env(&s5, l5, x, y).is_none(), "video");
         let enveloped = Clip { gain_env: GainEnv::EMPTY.with(4, -1200).unwrap(), ..c };
-        assert!(gain_line_grab(&l, 0, &enveloped, x, y).is_none(), "a clip with an envelope keeps SR9082's rules");
+        assert!(gain_line_grab(&l, 0, &enveloped, x, y).is_none(), "the envelope's curve 1 px off takes the press first (SR10002)");
         std::println!("striaclipgaindrag: -6 dB line and a faded unity line grab; off / unity / unselected / video / handle / envelope do not");
     }
 
@@ -11255,5 +11255,197 @@ mod striaclipgaindrag_tests {
         assert!(matches!(Drag::begin_grab(&mut s, l, x, y, false, false, false), Some(Grab::Drag(d)) if d.kind == DragKind::GainEnv));
         assert!(Drag::begin_grab(&mut s, l, x, y, true, false, false).is_none(), "Shift: begin_with's");
         std::println!("striaclipgaindrag: begin_grab plain -> GainEnv, Shift -> None");
+    }
+}
+// ---- STRIACLIPGAINDRAGWORD (LEDGER SR9994): a gain line drag's undo entry names its gain (named tail block) ----
+// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG-WORD (SR9982's owed id). [`Drag::word`] takes no state, so a gain line drag
+// (SR9982's second case of `DragKind::GainEnv`) was named by its kind and tick delta: `drag gain point +0`. [`Drag::finish`]
+// (both faces and the kernel Player) now arms [`Drag::word_in`]: for a gain line drag the gain it commits, read through
+// SR9982's [`Drag::gain_line_landing`] on the pre-commit state and written by THE dB rule [`db_text`] with its unit
+// (`drag gain -5.0 dB`, as the face's note `gain -5.0 dB`; at most 19 bytes, `drag gain -144.0 dB`, inside `WORD_MAX`);
+// every other drag (an envelope point drag included) keeps [`Drag::word`]'s word. A click with no travel commits nothing,
+// so no entry is named.
+
+impl Drag {
+    /// STRIACLIPGAINDRAGWORD (SR9994): the word [`Drag::finish`] names its undo entry with: `drag gain <dB> dB` for a gain
+    /// line drag (the gain [`Drag::gain_line_landing`] lands at), else [`Drag::word`]'s.
+    pub fn word_in(&self, st: &EditorState) -> Option<alloc::string::String> {
+        if self.kind == DragKind::GainEnv {
+            if let Some(Ok(v)) = self.gain_line_landing(st) {
+                return Some(alloc::format!("drag gain {} dB", db_text(v)));
+            }
+        }
+        self.word()
+    }
+}
+
+#[cfg(test)]
+mod striaclipgaindragword_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One audio track with `clip` (0..20 at 0) selected, the tracks band of a 320x56 canvas.
+    fn st(clip: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// A -6 dB clip, its state, and a press point on its painted gain line over tick 10.
+    fn minus6() -> (Clip, EditorState, Layout, f64, f64) {
+        let c = Clip { gain_cdb: -600, ..Clip::new(crate::SourceId(0), 0, 20, 0) };
+        let (s, l) = st(c);
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(10) as f64 + 0.5, gain_y(-600, top, bottom) as f64 + 0.5);
+        (c, s, l, x, y)
+    }
+
+    /// M3: dragged 5 px up the gain line drag's word is `drag gain <landing> dB`; the same drag as a move keeps
+    /// `Drag::word`'s; where the envelope's curve takes the press (not a gain line drag) it stays `drag gain point`.
+    #[test]
+    fn striaclipgaindragword_word() {
+        let (c, s, l, x, y) = minus6();
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y - 5.0);
+        let v = match d.gain_line_landing(&s) {
+            Some(Ok(v)) => v,
+            other => panic!("not a gain line drag: {other:?}"),
+        };
+        let w = alloc::format!("drag gain {} dB", db_text(v));
+        assert_eq!(d.word_in(&s).as_deref(), Some(w.as_str()));
+        let mv = Drag { kind: DragKind::Move, ..d };
+        assert_eq!(mv.word_in(&s), mv.word(), "a move keeps Drag::word");
+        let enveloped = Clip { gain_env: GainEnv::EMPTY.with(4, -1200).unwrap(), ..c };
+        let (se, _) = st(enveloped);
+        assert_eq!(d.word_in(&se), d.word(), "the envelope's grab (its curve 1 px off) keeps Drag::word (SR10002)");
+        assert!(d.word_in(&se).is_some_and(|w| w.starts_with("drag gain point")));
+        assert!(alloc::format!("drag gain {} dB", db_text(crate::GAIN_MIN_CDB)).len() <= crate::editor::WORD_MAX);
+        std::println!("striaclipgaindragword: -6 dB up 5 px -> {w}; move / envelope keep Drag::word");
+    }
+
+    /// M3: the release names the ONE undo entry `drag gain <dB> dB`; a click with no travel names nothing.
+    #[test]
+    fn striaclipgaindragword_history() {
+        let (_, mut s, l, x, y) = minus6();
+        let d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.undo_depth(), s.history(1).len()), (0, 0), "a click names nothing");
+        let mut d2 = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d2.update(&s, x, y - 5.0);
+        let w = d2.word_in(&s).unwrap();
+        d2.finish(&mut s).unwrap();
+        assert_eq!(s.history(1), alloc::vec![(1, Some(w.as_str()))]);
+        assert!(w.starts_with("drag gain ") && w.ends_with(" dB") && !w.contains("point"));
+        std::println!("striaclipgaindragword: history -> {w}");
+    }
+}
+// ---- STRIACLIPGAINDRAGENV (LEDGER SR10002): the flat gain line of an enveloped clip drags its gain (named tail block) ----
+// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG-ENV (SR9982's owed id). [`paint_gain_fades`] paints the flat line at the clip
+// gain whatever the envelope, and SR9047 makes every envelope point an OFFSET of that gain (heard = `gain_cdb +
+// gain_env.at(s)`). So SR9982's own drag reaches that line on an enveloped clip too: [`gain_line_grab`] now refuses only
+// a press [`env_grab`] takes (the envelope's grab stays FIRST: where the curve lies within [`ENV_GRAB`] px of the flat
+// line the press adds or moves a point, unchanged), and the release is SR9982's ONE `set_selected_gain` of
+// [`Drag::gain_line_landing`], the points untouched, so the flat line and the whole curve move together. No new fn:
+// [`Drag::begin_gain_env`], [`Drag::finish_gain_env`] and [`Drag::word_in`] take it as they are.
+
+#[cfg(test)]
+mod striaclipgaindragenv_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One audio track with `clip` selected, the tracks band of a 320x56 canvas.
+    fn st(clip: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// A 0..20 at 0, gain `cdb`, envelope `env`.
+    fn enveloped(cdb: i32, env: GainEnv) -> Clip {
+        Clip { gain_cdb: cdb, gain_env: env, ..Clip::new(crate::SourceId(0), 0, 20, 0) }
+    }
+
+    /// The press point over tick `t` of `clip`'s FLAT gain line (row 0).
+    fn on_flat_line(l: &Layout, clip: &Clip, t: i64) -> (f64, f64) {
+        let (top, bottom) = gain_env_rows(l, 0);
+        (l.x_of(t) as f64 + 0.5, gain_y(clip.gain_cdb, top, bottom) as f64 + 0.5)
+    }
+
+    /// M3: a -6 dB clip with points (4, +18 dB), (16, +12 dB): its curve lies far above the flat line, so a press on the
+    /// flat line at tick 10 is SR9982's gain line drag; 5 px up it lands at the moved row's dB, ONE undo step named
+    /// `drag gain <dB> dB`, the points byte-identical and the heard gain moving with it; undo restores.
+    #[test]
+    fn striaclipgaindragenv_flat_line_drags_gain() {
+        let env = GainEnv::EMPTY.with(4, 1800).unwrap().with(16, 1200).unwrap();
+        let c = enveloped(-600, env);
+        let (mut s, l) = st(c);
+        let tl0 = s.timeline.clone();
+        let (top, bottom) = gain_env_rows(&l, 0);
+        assert!((gain_y(-600 + env.at(10), top, bottom) - gain_y(-600, top, bottom)).abs() > ENV_GRAB as i64, "the curve is far");
+        let (x, y) = on_flat_line(&l, &c, 10);
+        assert!(env_grab(&l, 0, &c, x, y).is_none() && gain_line_grab(&l, 0, &c, x, y).is_some());
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        assert_eq!(d.kind, DragKind::GainEnv);
+        d.update(&s, x, y - 5.0);
+        let v = gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+        assert_ne!(v, -600);
+        assert_eq!(d.gain_line_landing(&s), Some(Ok(v)));
+        let w = alloc::format!("drag gain {} dB", db_text(v));
+        assert_eq!(d.word_in(&s).as_deref(), Some(w.as_str()));
+        d.finish(&mut s).unwrap();
+        let got = s.timeline.tracks[0].clips[0];
+        assert_eq!((got.gain_cdb, got.gain_env, s.undo_depth()), (v, env, 1));
+        assert_eq!((got.gain_cdb + got.gain_env.at(4), got.gain_cdb + got.gain_env.at(16)), (v + 1800, v + 1200), "the curve rides");
+        assert_eq!(s.history(1), alloc::vec![(1, Some(w.as_str()))]);
+        s.undo();
+        assert_eq!(s.timeline, tl0);
+        std::println!("striaclipgaindragenv: enveloped -6 dB flat line up 5 px -> {w}, points kept, one undo");
+    }
+
+    /// M3: the hand-worked example (-6 dB, points (4, -12 dB), (12, 0 dB)): in this 36-row body the curve at tick 10
+    /// (heard -9 dB) sits on the flat line's row, so the envelope's grab is first: the drag adds a point and the gain
+    /// stays -6 dB.
+    #[test]
+    fn striaclipgaindragenv_curve_grab_first() {
+        let env = GainEnv::EMPTY.with(4, -1200).unwrap().with(12, 0).unwrap();
+        let c = enveloped(-600, env);
+        let (mut s, l) = st(c);
+        let (top, bottom) = gain_env_rows(&l, 0);
+        assert!((gain_y(-600 + env.at(10), top, bottom) - gain_y(-600, top, bottom)).abs() <= ENV_GRAB as i64, "the curve is near");
+        let (x, y) = on_flat_line(&l, &c, 10);
+        assert!(env_grab(&l, 0, &c, x, y).is_some() && gain_line_grab(&l, 0, &c, x, y).is_none());
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y - 5.0);
+        assert_eq!(d.gain_line_landing(&s), None, "the envelope drag's road");
+        d.finish(&mut s).unwrap();
+        let got = s.timeline.tracks[0].clips[0];
+        assert_eq!((got.gain_cdb, got.gain_env.points().len(), s.undo_depth()), (-600, 3, 1));
+        std::println!("striaclipgaindragenv: curve on the flat line -> a point added, gain kept");
+    }
+
+    /// M3: the release's commit on the hand-worked example: `set_selected_gain(+3 dB)` keeps the points, so the heard
+    /// gain is -9 dB at source tick 4 and +3 dB at 12 (was -18 and -6).
+    #[test]
+    fn striaclipgaindragenv_example_rides() {
+        let env = GainEnv::EMPTY.with(4, -1200).unwrap().with(12, 0).unwrap();
+        let (mut s, _) = st(enveloped(-600, env));
+        let c = s.selected().unwrap();
+        assert_eq!((c.gain_cdb + c.gain_env.at(4), c.gain_cdb + c.gain_env.at(12)), (-1800, -600));
+        s.set_selected_gain(300).unwrap();
+        let c = s.selected().unwrap();
+        assert_eq!((c.gain_env, c.gain_cdb + c.gain_env.at(4), c.gain_cdb + c.gain_env.at(12)), (env, -900, 300));
+        std::println!("striaclipgaindragenv: -6 -> +3 dB: heard -9.0 at 4, +3.0 at 12");
     }
 }
