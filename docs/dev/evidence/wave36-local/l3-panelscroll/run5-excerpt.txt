@@ -1,0 +1,23 @@
+# run5 — UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 on 96a372673 + SR9814 (uncommitted at the run), rc=1; host load average 16-22 on 20 cores (other executors' kernel builds)
+# sidecar:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=301.3
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/scripts/specs/x86-test.spec
+#   sha=96a37267-d336d86
+#   label=test
+#   completion=truncated
+#   complete_line=-
+#   artifact=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/target/x86_64_esp
+#   log_bytes=60779
+#   log_sha256=04e6b4f1001f62f10862e00ed172869348cf8b3e2e18ff9f5076e6089756e575
+# serial.log 732 lines; [serial] dropped lines: 0; AETHER lines: 0
+# last 6 lines:
+:: LOCKREG: locks=20 wrapped=360/699236 held_max_ms=8499 inversions=0 released_on_death=no-task poisoned=0 retake_ms=0 heap_check=no-heap-task mount_poison=skip(no-unafs) heap_reinit=ok free_first=skip(heap-leg) named=no-task overflow=0 -> FAIL :: he
+[lock] released-on-death name=sync.rs:1344 at=sync.rs:1344 by=16777214@cpu0 why=intent-gap death=tests lockreg reggap poisoned=1
+[lock] poison slots=1/16 lost=0
+:: REGGAP: intent=ok flip=ok walk_released=1 why=intent-gap waiter_kept=ok -> PASS ::
+:: LOCKXCORE: -> SKIP(no-task) ::
+[lockreg] xcore census=off
