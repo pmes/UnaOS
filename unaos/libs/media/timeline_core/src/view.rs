@@ -9359,9 +9359,9 @@ pub const TARGET: [u8; 4] = [0x40, 0xd0, 0xff, 255];
 /// The target mark's width (px), from the row's left edge.
 pub const TARGET_W: i64 = 3;
 
-/// The target row's bar; nothing when no target is set or the target is not a painted row.
+/// The target row's bar; nothing when no target is set or the target is not a painted row (past the rows, or above the first shown row `row0`).
 fn paint_target(c: &mut Canvas, l: Layout, st: &EditorState) {
-    let Some(row) = st.target.filter(|&r| r < l.rows && r < st.timeline.tracks.len()) else { return };
+    let Some(row) = st.target.filter(|&r| r >= l.row0 && r < l.rows && r < st.timeline.tracks.len()) else { return }; // STRIATRACKTARGETROW0PAINT (SR10155): no bar for a row above the band, the painter's own row guard (file tail)
     let y0 = l.row_y(row);
     c.rect(0, y0, TARGET_W, y0 + l.row_h as i64, TARGET);
 }
@@ -13652,5 +13652,54 @@ mod striathumbsreverse_tests {
         }
         assert_eq!(order, alloc::vec![(SourceId(0), 49), (SourceId(0), 37), (SourceId(0), 25), (SourceId(0), 1)], "the head src_out - 1, then the played middles and tail");
         std::println!("striathumbsreverse: 2x reversed keys {order:?}");
+    }
+}
+// ---- STRIATRACKTARGETROW0PAINT (LEDGER SR10155): no target bar above the band (named tail block) ----
+// NLE-TRACK-TARGET-ROW0-PAINT. `paint_target` painted the insert target row's bar by `row_y` with no row0 guard, so with the
+// band scrolled (`row0` > 0) a hidden target row's bar clipped into the ruler (the corner, with the header column on). Its
+// filter now takes the painter's own row guard `r >= l.row0`; at row0 0 the bytes are the old ones.
+
+#[cfg(test)]
+mod striatracktargetrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 64 px with the header column (left 32) scrolled to row0 1: ruler_y 0, tracks_y 16, hidden row 0 at
+    /// y -48..16. Hand-worked: with target 0 the corner x 0..32, y 0..16 is all RULER and the paint equals the untargeted
+    /// one; target 1's bar puts TARGET at (1, 20); at row0 0, target 0's bar is at (1, 20) and (1, 5) is RULER. On the base
+    /// the hidden row's bar made x 0..3, y 0..16 TARGET (48 pixels).
+    #[test]
+    fn striatracktargetrow0paint_hidden_target_paints_no_bar() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let mut st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_headers(true, &st).with_rows(Role::Tracks, 64);
+        assert_eq!((l.left, l.ruler_y, l.tracks_y, l.row0_max()), (HEADER_W, 0, RULER_H, 1));
+        let s = l.with_row0(1);
+        assert_eq!(s.row0, 1);
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let plain = paint_in(&st, s, Order::Rgba, None, None, None);
+        st.target = Some(0);
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..RULER_H as usize {
+            for x in 0..HEADER_W as usize {
+                assert_eq!(px(&b, x, y), put(RULER), "corner ({x}, {y}) at row0 1, target 0");
+            }
+        }
+        assert_eq!(b, plain, "a hidden target paints nothing");
+        st.target = Some(1);
+        let b1 = paint_in(&st, s, Order::Rgba, None, None, None);
+        assert_eq!(px(&b1, 1, 20), put(TARGET), "the shown target row's bar");
+        st.target = Some(0);
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 1, 20), put(TARGET), "row 0's bar at row0 0");
+        assert_eq!(px(&a0, 1, 5), put(RULER), "the corner at row0 0");
+        std::println!("striatracktargetrow0paint: row0 1, target 0 -> no bar in the ruler corner");
     }
 }
