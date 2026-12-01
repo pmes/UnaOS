@@ -3383,7 +3383,8 @@ impl Timeline {
         for t in &mut tl.tracks {
             sort(t);
         }
-        tl.retarget_transitions(&self.carry_cuts(picks, dtrack))?; // STRIAMULTISELECTNEXT (SR998): a fully picked cut is carried (file tail)
+        tl.landing_clear()?; // STRIAMULTISELECTTRACKMOVEXFADEDEST (SR9996): an overlapping landing is Overlap before the matcher (file tail)
+        tl.retarget_transitions(&self.carry_cuts(picks, dtrack, delta))?; // STRIAMULTISELECTNEXT (SR998): a fully picked cut is carried (file tail); SR9996: at its landed ticks
         tl.validate()?;
         Ok(tl)
     }
@@ -3761,13 +3762,13 @@ impl Timeline {
 
 // ---- STRIAMULTISELECTNEXT (LEDGER SR998): a set's transitioned cuts carried across tracks (named tail block) ----
 // `move_many_track` hands the ONE matcher (`retarget_transitions`) this `before` instead of `self`: the picked clips laid on
-// the track `dtrack` away at their OWN ticks, and every transition / explicit audio crossfade whose cut's clips (those
+// the track `dtrack` away at their NEW ticks (SR9996), and every transition / explicit audio crossfade whose cut's clips (those
 // starting or ending at it) are ALL picked moved to that track with them. The matcher then finds the cut where the clips
 // went; a cut with an unpicked side stays behind and is refused `Transition`, as before. `validate` stays the one gate.
 impl Timeline {
     /// The reference state a cross-track set move retargets against (see the block comment). Picks are already checked by
     /// the caller; a pick whose track has no destination is left where it is.
-    fn carry_cuts(&self, picks: &[(usize, usize)], dtrack: isize) -> Timeline {
+    fn carry_cuts(&self, picks: &[(usize, usize)], dtrack: isize, delta: i64) -> Timeline {
         let to = |t: usize| t.checked_add_signed(dtrack).filter(|&u| u < self.tracks.len());
         let whole = |t: usize, at: i64| {
             let mut touch = self.tracks[t].clips.iter().enumerate().filter(|(_, c)| c.at == at || c.end() == at).map(|(i, _)| i).peekable();
@@ -3780,7 +3781,8 @@ impl Timeline {
         for (t, i) in order {
             let Some(u) = to(t) else { continue };
             if i < pre.tracks[t].clips.len() {
-                let c = pre.tracks[t].clips.remove(i);
+                let mut c = pre.tracks[t].clips.remove(i);
+                c.at = c.at.saturating_add(delta);
                 pre.tracks[u].clips.push(c);
             }
         }
@@ -3788,7 +3790,7 @@ impl Timeline {
         for (t, tr) in self.tracks.iter().enumerate() {
             let Some(u) = to(t) else { continue };
             pre.tracks[t].transitions = tr.transitions.iter().filter(|x| !whole(t, x.at)).copied().collect();
-            carried.extend(tr.transitions.iter().filter(|x| whole(t, x.at)).map(|x| (u, *x)));
+            carried.extend(tr.transitions.iter().filter(|x| whole(t, x.at)).map(|x| (u, Transition { at: x.at.saturating_add(delta), ..*x })));
         }
         for (u, x) in carried {
             pre.tracks[u].transitions.push(x);
@@ -3801,6 +3803,7 @@ impl Timeline {
             let (t, at) = (x.track, x.at);
             if let Some(u) = to(t).filter(|_| t < self.tracks.len() && whole(t, at)) {
                 x.track = u;
+                x.at = x.at.saturating_add(delta);
             }
         }
         pre.audio_xfades.sort_by_key(|x| (x.track, x.at));
@@ -8109,5 +8112,89 @@ impl Timeline {
         tr.extend(outer);
         tr.sort_by_key(|y| y.at);
         tl.validate_transitions(&tl.tracks[track]).map_err(|_| EditError::Swap)
+    }
+}
+// ---- STRIAMULTISELECTTRACKMOVEXFADEDEST (LEDGER SR9996): a carried cut against a busy destination (named tail block) ----
+// SR998's `carry_cuts` now lays the picked clips, their carried transitions and carried audio crossfades at their LANDED
+// ticks, so the one matcher (`moved_cut`) reads the carried clip, never a destination clip that started or ended at the
+// cut's OLD tick (which refused `Transition` a legal landing). A clip still sharing a tick with the landed set overlaps it
+// in the result too: `landing_clear` refuses that landing by its true name, `Overlap`, before the matcher runs (a landing
+// both negative and overlapping therefore reads `Overlap`, which is true). `validate` stays the one gate.
+impl Timeline {
+    /// `Err(Overlap)` when any track's (sorted) clips overlap; the caller has just sorted every track.
+    fn landing_clear(&self) -> Result<(), EditError> {
+        for t in &self.tracks {
+            if t.clips.windows(2).any(|w| w[0].end() > w[1].at) {
+                return Err(EditError::Overlap);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striamultiselecttrackmovexfadedest_tests {
+    use super::*;
+
+    /// V1 (track 0): A 0..10 at 0, B 0..10 at 10, a 4-tick dissolve on the cut at 10; A1 (track 1) empty; V2 (track 2)
+    /// holds `dest` (source C).
+    fn video(dest: Option<(i64, i64)>) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        let c = tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        if let Some((len, at)) = dest {
+            tl.tracks[2].clips = alloc::vec![Clip::new(c, 0, len, at)];
+        }
+        tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap()
+    }
+
+    fn ats(tl: &Timeline, k: usize) -> Vec<i64> {
+        tl.tracks[k].clips.iter().map(|c| c.at).collect()
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_dest_clip_at_old_cut_tick_carried() {
+        let moved = video(Some((20, 10))).move_many_track(&[(0, 0), (0, 1)], 2, 30).expect("D 10..30 starts at the old cut tick");
+        assert!(moved.tracks[0].clips.is_empty() && moved.tracks[0].transitions.is_empty());
+        assert_eq!(ats(&moved, 2), alloc::vec![10, 30, 40]);
+        let xs: Vec<(i64, i64)> = moved.tracks[2].transitions.iter().map(|x| (x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(40, 4)], "the dissolve rides to the landed cut");
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_dest_clip_ending_at_old_cut_tick_carried() {
+        let moved = video(Some((10, 0))).move_many_track(&[(0, 0), (0, 1)], 2, 30).expect("D 0..10 ends at the old cut tick");
+        assert_eq!(ats(&moved, 2), alloc::vec![0, 30, 40]);
+        let xs: Vec<(i64, i64)> = moved.tracks[2].transitions.iter().map(|x| (x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(40, 4)]);
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_audio_xfade_carried_past_dest_clip() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        let c = tl.add_source("C", 50);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[2].clips = alloc::vec![Clip::new(c, 0, 20, 10)];
+        let tl = tl.add_audio_xfade(0, 10, 4, Curve::EqualPower).unwrap();
+        let moved = tl.move_many_track(&[(0, 0), (0, 1)], 2, 30).expect("A2's clip at the old cut tick");
+        let xs: Vec<(usize, i64, i64)> = moved.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(2, 40, 4)]);
+        assert_eq!(ats(&moved, 2), alloc::vec![10, 30, 40]);
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_landing_on_dest_clip_is_overlap() {
+        assert_eq!(video(Some((10, 40))).move_many_track(&[(0, 0), (0, 1)], 2, 30), Err(EditError::Overlap), "B lands on D at 40");
+        assert_eq!(video(None).move_many_track(&[(0, 1)], 2, 5), Err(EditError::Transition), "half picked, no overlap: SR998 kept");
     }
 }
