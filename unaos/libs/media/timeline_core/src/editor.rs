@@ -1508,21 +1508,13 @@ impl EditorState {
     pub fn add_track(&mut self, kind: crate::Kind) -> Result<(), EditError> {
         let slot = self.timeline.track_slot(kind);
         let tl = self.timeline.insert_track(kind)?;
-        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
-        self.retrack(|t| Some(if t >= slot { t + 1 } else { t }));
-        self.commit_held(tl, Some(TrackMap::Insert(slot)), held)?; self.tag_map(TrackMap::Insert(slot)); // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the insert (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        self.commit_track_map(tl, TrackMap::Insert(slot))?; // STRIATRACKOPMAP (SR9853): hold, remap, commit, tag on one road (file tail); STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the insert (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
         Ok(())
     }
     /// Remove track `track` with its clips (one commit); its selected entries go, later ones move down one track.
     pub fn remove_track(&mut self, track: usize) -> Result<(), EditError> {
         let tl = self.timeline.remove_track(track)?;
-        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
-        self.retrack(|t| match t {
-            t if t == track => None,
-            t if t > track => Some(t - 1),
-            t => Some(t),
-        });
-        self.commit_held(tl, Some(TrackMap::Remove(track)), held)?; self.tag_map(TrackMap::Remove(track)); // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): a removed locked track is refused (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        self.commit_track_map(tl, TrackMap::Remove(track))?; // STRIATRACKOPMAP (SR9853): hold, remap, commit, tag on one road (file tail); STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): a removed locked track is refused (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
         Ok(())
     }
     /// The track `track-` words name: `Some(Ok(index))`, `Some(Err(NoTrack))` for none, `None` when `v` is no `track-` word.
@@ -1824,7 +1816,7 @@ fn pan_words(v: &str) -> Option<i8> {
 // same-kind neighbour (`Timeline::swap_track`; up = toward row 0 on screen = down in the video composite) as ONE `commit`
 // (undo-able, it dirties the document). The selection, the set and the selected transition carry track indices that
 // `settle` only bounds-checks, so `retrack_swap` remaps them BEFORE the commit: the selection follows its clip. FOLD NOTE:
-// SR856's `EditorState::retrack` remaps the same indices; `retrack_swap` and `retrack` MUST become ONE fn at the fold.
+// SR856's `EditorState::retrack` remaps the same indices; ONE fn since STRIATRACKOPMAP (SR9853): `retrack_swap` is gone.
 // Refused by name: no clip selected `EditError::NoClip`, no same-kind track that way `EditError::NoTrack`.
 impl EditorState {
     /// The selected clip's track swapped with its same-kind neighbour above (`up`) or below (one commit).
@@ -1832,20 +1824,8 @@ impl EditorState {
         let (track, _) = self.selection.ok_or(EditError::NoClip)?;
         let j = self.timeline.track_neighbour(track, up)?;
         let tl = self.timeline.swap_track(track, up)?;
-        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
-        self.retrack_swap(track, j);
-        self.commit_held(tl, Some(TrackMap::Swap(track, j)), held)?; // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the swap (file tail)
+        self.commit_track_map(tl, TrackMap::Swap(track, j))?; // STRIATRACKOPMAP (SR9853): hold, remap, commit, tag on one road (file tail); STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back; STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the swap (file tail)
         Ok(())
-    }
-    /// STRIATRACKREORDER: the selection, the set and the selected transition after tracks `a` and `b` swap.
-    fn retrack_swap(&mut self, a: usize, b: usize) {
-        let m = |t: usize| crate::track_swapped(t, a, b);
-        self.selection = self.selection.map(|(t, i)| (m(t), i));
-        for p in self.set.iter_mut() {
-            p.0 = m(p.0);
-        }
-        self.set.sort_unstable();
-        self.transition = self.transition.map(|(t, i)| (m(t), i));
     }
     /// The `track-up` / `track-down` words of [`EditorState::verb`]; `None` for any other word.
     fn track_order_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -10563,12 +10543,7 @@ impl EditorState {
     pub fn dup_track(&mut self) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::TrackDup)?;
         let tl = self.timeline.dup_track(track)?;
-        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
-        let up = |p: (usize, usize)| if p.0 > track { (p.0 + 1, p.1) } else { p };
-        self.selection = self.selection.map(up);
-        self.set = self.set.iter().map(|&p| up(p)).collect();
-        self.transition = self.transition.map(up);
-        self.commit_held(tl, Some(TrackMap::Insert(track + 1)), held)?; // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIACOMMITRESULT (SR9825): the lock refusal returned; STRIALOCKGUARDINDEX (SR9835): the copy is an insert after its original (file tail)
+        self.commit_track_map(tl, TrackMap::Insert(track + 1))?; // STRIATRACKOPMAP (SR9853): hold, remap, commit, tag on one road (file tail); STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back; STRIACOMMITRESULT (SR9825): the lock refusal returned; STRIALOCKGUARDINDEX (SR9835): the copy is an insert after its original (file tail)
         Ok(())
     }
     /// STRIATRACKDUP: the `track-dup` word of [`EditorState::verb`]; `None` for any other word.
@@ -13552,5 +13527,89 @@ mod striatrackoplockpicks_tests {
             assert_eq!((st.held_picks(), st.timeline.clone(), st.undo_depth()), before, "{m:?}: the picks go back");
         }
         println!("striatrackoplockpicks: a refused commit puts the picks back under all four track maps");
+    }
+}
+// ---- STRIATRACKOPMAP (LEDGER SR9853): one remap road for the four track-list ops (named tail block) ----
+// NLE-TRACKOP-TARGET and NLE-TRACKOP-UNDO-MAP. `add_track` and `remove_track` remapped the held picks through `retrack`
+// (selection, set, transition AND target) and tagged SR955's `TrackMap`; `move_track` (through `retrack_swap`) and
+// `dup_track` (a hand shift) left `target` on its index and tagged no map, so the insert target named the neighbour track
+// or the copy, and undo / redo of `track-up` / `track-down` / `track-dup` left the picks on another track's clip or out
+// of range. Each hand remap equalled its own map's `fwd`. Now all four call `commit_track_map` with the map they already
+// handed `commit_mapped` (SR9835): hold the picks (SR9847), remap them through `fwd` (`retrack`; `Remove`'s `None` drops
+// the removed track's picks), commit (a refusal puts the picks back), tag the map (so `map_step` remaps on undo / redo).
+// `retrack_swap` and the dup shift are gone. FOLD NOTE: SR9831's `clip_from` then needs no hand hunk in swap or dup,
+// only its line in `retrack`.
+impl EditorState {
+    /// STRIATRACKOPMAP: a track-list op's commit: hold the picks, remap them through `m`, commit `tl`, tag the entry.
+    fn commit_track_map(&mut self, tl: Timeline, m: TrackMap) -> Result<(), EditError> {
+        let held = self.held_picks();
+        self.retrack(|t| m.fwd(t));
+        self.commit_held(tl, Some(m), held)?;
+        self.tag_map(m);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striatrackopmap_tests {
+    use super::*;
+    use crate::{Clip, Kind};
+
+    /// Each of `kinds` a track with two clips at 0 and 10.
+    fn striatrackopmap_tl(kinds: &[Kind]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for &k in kinds {
+            let t = tl.add_track(k);
+            tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+        }
+        tl
+    }
+
+    /// V1 + A1, target A1, a V1 clip selected: `track-dup` puts the copy V2 at 1 and the target stays on A1 (now 2; before
+    /// SR9853 it stayed on index 1, the copy). V1, V2, A1, target V1, a V2 clip selected: `track-up` swaps them and the
+    /// target follows V1 to 1 (before: it stayed on 0, the old V2).
+    #[test]
+    fn striatrackopmap_target_follows_track_up_and_dup() {
+        let mut st = EditorState::new(striatrackopmap_tl(&[Kind::Video, Kind::Audio]));
+        st.select(0, 0).unwrap();
+        st.target = Some(1);
+        assert_eq!(st.verb("track-dup"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks.len(), st.target, st.target_label().as_deref()), (3, Some(2), Some("A1")));
+        assert_eq!(st.selection, Some((0, 0)), "the selection stays on the original");
+        let mut st = EditorState::new(striatrackopmap_tl(&[Kind::Video, Kind::Video, Kind::Audio]));
+        st.select(1, 0).unwrap();
+        st.target = Some(0);
+        assert_eq!(st.verb("track-up"), Some(Ok(())));
+        assert_eq!((st.selection, st.target, st.target_label().as_deref()), (Some((0, 0)), Some(1), Some("V2")));
+        println!("striatrackopmap: the target follows its track through track-dup (1 -> 2) and track-up (0 -> 1)");
+    }
+
+    /// V1 + A1, set V1 clip 0 and A1 clip 0 (primary V1): `track-dup` moves the A1 pick to 2; undo puts it back on 1
+    /// (before SR9853 no map was tagged and `settle` dropped (2, 0)), redo on 2. V1, V2, A1 after `track-up` of a V2 clip
+    /// with the target on V1: undo puts the selection back on (1, 0) and the target on 0 (before: (0, 0), V1's clip), redo
+    /// on (0, 0) and 1.
+    #[test]
+    fn striatrackopmap_undo_redo_remap_the_picks_of_up_and_dup() {
+        let mut st = EditorState::new(striatrackopmap_tl(&[Kind::Video, Kind::Audio]));
+        st.select(0, 0).unwrap();
+        st.set = vec![(0, 0), (1, 0)];
+        st.target = Some(1);
+        assert_eq!(st.verb("track-dup"), Some(Ok(())));
+        assert_eq!((st.selection, st.set.clone(), st.target), (Some((0, 0)), vec![(0, 0), (2, 0)], Some(2)));
+        assert!(st.undo());
+        assert_eq!((st.selection, st.set.clone(), st.target), (Some((0, 0)), vec![(0, 0), (1, 0)], Some(1)), "undo: the A1 pick back on 1");
+        assert!(st.redo());
+        assert_eq!((st.selection, st.set.clone(), st.target), (Some((0, 0)), vec![(0, 0), (2, 0)], Some(2)), "redo: on 2 again");
+        let mut st = EditorState::new(striatrackopmap_tl(&[Kind::Video, Kind::Video, Kind::Audio]));
+        st.select(1, 0).unwrap();
+        st.target = Some(0);
+        assert_eq!(st.verb("track-up"), Some(Ok(())));
+        assert_eq!((st.selection, st.set.clone(), st.target), (Some((0, 0)), vec![(0, 0)], Some(1)));
+        assert!(st.undo());
+        assert_eq!((st.selection, st.set.clone(), st.target), (Some((1, 0)), vec![(1, 0)], Some(0)), "undo: the picks swap back");
+        assert!(st.redo());
+        assert_eq!((st.selection, st.set.clone(), st.target), (Some((0, 0)), vec![(0, 0)], Some(1)), "redo: swapped again");
+        println!("striatrackopmap: undo / redo of track-dup and track-up remap the selection, the set and the target");
     }
 }
