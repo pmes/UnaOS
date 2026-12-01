@@ -4735,3 +4735,34 @@ fn striamarkerjoininfo_face_notes_what_all_does() {
     assert!(!VERBS.contains(&"marker-join-here all info"), "no button");
     println!("striamarkerjoininfo: refusal is the all word's; info notes A + 1 at 0 and C + 2 at 10, nothing changed; all then joins 5 into 2");
 }
+
+// ---- STRIAMARKERJOINMARKS (LEDGER SR9770): marker-join-here marks joins the runs inside the marks (named tail block) ----
+
+/// `marker-join-here marks` through `Face::verb`: unset marks refused by the chain's text; inside marks 2..16 the
+/// crossing Z and F are untouched while B + C and D + E join (one undo step, playhead kept); a second call has nothing
+/// left to join inside and is refused by name.
+#[test]
+fn striamarkerjoinmarks_face_joins_inside_the_marks() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(0, "Z").unwrap().range_marker(0, 4).unwrap().mark(4, "B").unwrap().range_marker(4, 2).unwrap().mark(6, "C").unwrap().range_marker(6, 2).unwrap().mark(10, "D").unwrap().range_marker(10, 2).unwrap().mark(12, "E").unwrap().range_marker(12, 2).unwrap().mark(14, "F").unwrap().range_marker(14, 4).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.seek(9);
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-join-here marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-join-here marks: no in or out mark is set"));
+    assert_eq!(f.state.undo_depth(), depth, "no refusal commits");
+    assert_eq!(f.state.set_marks((Some(2), Some(16))), Ok(()));
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-join-here marks"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-join-here marks: 4 markers into 2 markers"));
+    let cells: Vec<(i64, i64)> = f.state.timeline.markers.iter().map(|m| (m.at, m.len)).collect();
+    assert_eq!(cells, vec![(0, 4), (4, 4), (10, 4), (14, 4)], "Z and F cross a mark and are untouched");
+    assert_eq!(f.state.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(f.state.playhead, 9, "the playhead does not move");
+    assert!(f.verb("marker-join-here marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-join-here marks: no range markers butt inside the marks"));
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(!VERBS.contains(&"marker-join-here marks"), "no button");
+    println!("striamarkerjoinmarks: unset marks refused; inside 2..16 joins 4 into 2, Z and F untouched; then nothing left");
+}

@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marker_join_all_info_verb(v) { return r; } if let Some(r) = self.marker_join_all_verb(v) { return r; } if let Some(r) = self.marker_join_here_verb(v) { return r; } if let Some(r) = self.marker_split_here_verb(v) { return r; } if let Some(r) = self.marker_trim_here_verb(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERJOININFO (SR9761): `marker-join-here all info`, first (file tail); STRIAMARKERJOINALL (SR9743): `marker-join-here all` (file tail); STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marker_join_marks_verb(v) { return r; } if let Some(r) = self.marker_join_all_info_verb(v) { return r; } if let Some(r) = self.marker_join_all_verb(v) { return r; } if let Some(r) = self.marker_join_here_verb(v) { return r; } if let Some(r) = self.marker_split_here_verb(v) { return r; } if let Some(r) = self.marker_trim_here_verb(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERJOINMARKS (SR9770): `marker-join-here marks`, first (file tail); STRIAMARKERJOININFO (SR9761): `marker-join-here all info` (file tail); STRIAMARKERJOINALL (SR9743): `marker-join-here all` (file tail); STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3587,6 +3587,42 @@ impl Face {
         let runs: Vec<String> = timeline_core::editor::marker_join_all_runs(&self.state.timeline, &w).iter().map(|(name, n, at)| format!("{name} + {n} at {}", self.marker_tc(*at))).collect();
         let noun = |n: usize| if n == 1 { "marker" } else { "markers" };
         self.note = Some(format!("marker-join-here all info: {k} {} into {r} {}: {}", noun(k), noun(r), runs.join("; ")));
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERJOINMARKS (LEDGER SR9770): the marker-join-here marks word's note and refusals (named tail block) ----
+// `marker-join-here marks` (the `--do marker-join-here:marks` token) is timeline_core's `EditorState::verb` word (ONE
+// commit): only markers lying wholly inside the marks are joined; a marker that crosses a mark is never touched, and the
+// markers of its run that lie inside still join among themselves. The face runs THE walk
+// `timeline_core::editor::marker_join_span_walk` with the marks before the word to count: a success is the face `note`
+// (`marker-join-here marks: <k> markers into <r> markers`, each noun pluralised as the `all` word's), a refusal is
+// `last_error` (`no in or out mark is set` from `EditError::NoMarks`, [`MARKER_JOIN_MARKS_NONE`], `<e>`).
+
+/// STRIAMARKERJOINMARKS (SR9770): the nothing-to-join refusal of `marker-join-here marks`.
+const MARKER_JOIN_MARKS_NONE: &str = "marker-join-here marks: no range markers butt inside the marks";
+
+impl Face {
+    /// The `marker-join-here marks` word through the one dispatch, with its note or refusal; `None` for any other word.
+    fn marker_join_marks_verb(&mut self, v: &str) -> Option<bool> {
+        if !timeline_core::editor::marker_join_marks_word(v) {
+            return None;
+        }
+        let (k, r) = match self.state.timeline.marks {
+            (Some(a), Some(b)) => {
+                let (_, k, r) = timeline_core::editor::marker_join_span_walk(&self.state.timeline, Some((a, b)));
+                (k, r)
+            }
+            _ => (0, 0),
+        };
+        match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
+            Ok(()) => {
+                let noun = |n: usize| if n == 1 { "marker" } else { "markers" };
+                self.note = Some(format!("marker-join-here marks: {k} {} into {r} {}", noun(k), noun(r)));
+            }
+            Err(EditError::Marker) => self.last_error = Some(String::from(MARKER_JOIN_MARKS_NONE)),
+            Err(e) => self.last_error = Some(format!("marker-join-here marks: {e}")),
+        }
         Some(true)
     }
 }

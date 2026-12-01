@@ -188,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "marker-trim-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAMARKERTRIMHERESTART (SR9547): `marker-trim-here:start`
         ["marker-join-here", "all"] => SMessage::Input { target: SURFACE.into(), text: "marker-join-here all".into() }, // STRIAMARKERJOINALL (SR9743): `marker-join-here:all` joins every run of butting range markers
         ["marker-join-here", "all", "info"] => SMessage::Input { target: SURFACE.into(), text: "marker-join-here all info".into() }, // STRIAMARKERJOININFO (SR9761): `marker-join-here:all:info` notes the runs, changing nothing
+        ["marker-join-here", "marks"] => SMessage::Input { target: SURFACE.into(), text: "marker-join-here marks".into() }, // STRIAMARKERJOINMARKS (SR9770): `marker-join-here:marks` joins the runs of butting range markers lying wholly inside the marks
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
