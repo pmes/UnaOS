@@ -10302,14 +10302,14 @@ mod striabinlostrangewit_tests {
         let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
         let _ = face.last_error.take();
         let mut presses = Vec::new();
+        let click = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses); // fold3 r7: the click before the drag: after a `binpress` the bin sends buttons and drops a click as the release's twin (nle_face.rs `SMessage::BrowserClick(x, y, _) if !b.buttons => self.bin_click(x, y)`)
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0));
         let errors = drive_on(&mut face, "binpress:20:9,binmove:316:9,binrelease:316:9", Some((1, 0)), &mut presses);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].starts_with("SHOT: lost: "), "{errors:?}");
         assert!(errors[0].contains("gone"), "names the pattern: {errors:?}");
         assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&opened, 0, false), "no edit, no undo step, not dirty");
-        let click = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses);
         assert_eq!(click, errors, "the drag and the click refuse with one text");
-        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0));
         let _ = std::fs::remove_dir_all(&dir);
         println!("striabinlostrangewit witness: --split --bin --do binpress:20:9,binmove:316:9,binrelease:316:9 on a lost SEQPATH reel -> {}, no edit", errors[0]);
     }
