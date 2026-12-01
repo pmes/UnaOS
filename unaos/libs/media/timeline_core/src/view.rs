@@ -8020,7 +8020,7 @@ impl Drag {
         let i = pts.iter().position(|q| q.0 == s0)?;
         let lo = i.checked_sub(1).map_or(c.src_in, |j| (pts[j].0 + 1).max(c.src_in));
         let hi = pts.get(i + 1).map_or(c.src_out - 1, |q| (q.0 - 1).min(c.src_out - 1));
-        let s1 = c.key_tick(c.key_at(s0) + (self.layout.tick_at(self.at.0) - self.origin_tick)).clamp(lo, hi.max(lo)); // STRIAPANRATE (SR10008): the timeline delta at the clip's rate (tests/mix.rs tail)
+        let s1 = c.key_moved(s0, self.layout.tick_at(self.at.0) - self.origin_tick).clamp(lo, hi.max(lo)); // STRIAPANRATE (SR10008): the timeline delta at the clip's rate; STRIARATELANDINGZERO (SR10037): no travel, no move (lib.rs tail)
         let v = (self.at.1 - self.origin.1) * 127.0 / (self.layout.row_h as i64 / 2 - 6) as f64;
         let steps = if v >= 0.0 { (v + 0.5) as i64 } else { (v - 0.5) as i64 };
         Some((s0, s1, (p0 as i64 + steps).clamp(-127, 127) as i8))
@@ -8140,7 +8140,7 @@ impl Drag {
         let base = if existing { c.opacity_keys.without(s0).ok_or(EditError::OpacityKey)? } else { c.opacity_keys };
         let lo = base.iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
         let hi = base.iter().map(|p| p.0).filter(|&t| t > s0).min().map_or(c.src_out - 1, |t| (t - 1).min(c.src_out - 1));
-        let s1 = c.key_tick(c.key_at(s0) + self.delta).max(lo).min(hi); // STRIAOPACITYRATEFOLD (SR9972): the drag moves the point on the timeline, at the clip's rate and direction
+        let s1 = c.key_moved(s0, self.delta).max(lo).min(hi); // STRIAOPACITYRATEFOLD (SR9972): the drag moves the point on the timeline, at the clip's rate and direction; STRIARATELANDINGZERO (SR10037): no travel, no move (lib.rs tail)
         let pct = if dy == 0 { pct } else { self.snap_opacity_pct(y0, y1, &base, s0, pct) }; Ok((base.with(s1, pct).ok_or(EditError::OpacityKey)?, s1, pct)) // STRIAOPACITYDRAGDEL (SR9138): the percent snap (file tail)
     }
     /// STRIAOPACITYDRAGPT (SR9113): the opacity point drag's ONE commit: the clip `(track, idx)` selected, then
@@ -10983,5 +10983,46 @@ mod striaopacityratefold_tests {
         assert_eq!(d.opacity_key_note(&s, &note_ticks).as_deref(), Some(alloc::format!("opacity key: 20 % at {}", note_ticks(3)).as_str()));
         d.finish(&mut s).unwrap();
         assert_eq!(s.undo_depth(), 1, "ONE undo step");
+    }
+}
+// ---- STRIARATELANDINGZERO (LEDGER SR10037): an opacity point pressed with no travel stays put (named tail block) ----
+// `opacity_key_landing` reads `Clip::key_moved` (lib.rs tail): a press with no travel on a point on a source tick a fast
+// clip skips lands on the point itself, so the release commits nothing, as the SR9113 block comment says.
+
+#[cfg(test)]
+mod striaratelandingzero_tests {
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// 2x A 0..20 at 0 (ticks 0..10, tick t plays source 2t) with points (5, 20 %) and (16, 80 %): source 5 is skipped,
+    /// painted at `key_at(5)` = 3, which plays 6. A press there with no travel lands on 5 (before: `key_tick(3)` = 6) and
+    /// the release makes no undo step; a drag of +1 tick still lands on `key_tick(4)` = 8 (hand-worked; written, not run).
+    #[test]
+    fn striaratelandingzero_opacity_press_no_travel() {
+        let k = OpacityKeys::NONE.with(5, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k).at_rate(0x2_0000);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((c.key_at(5), c.key_tick(3), c.key_moved(5, 0)), (3, 6, 5), "the skipped point and its old landing");
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let (x, y) = (l.x_of(3) as f64 + 0.5, key_y(y0, y1, 20) as f64 + 0.5);
+        assert_eq!(key_grab(&l, 0, &c, x, y), Some((5, true)), "the painted square grabs its point");
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x, y);
+        assert_eq!(d.delta, 0);
+        let (keys, s1, p) = d.opacity_key_landing(&s).unwrap();
+        assert_eq!((s1, p), (5, 20), "no travel, no move");
+        assert_eq!(keys.iter().collect::<alloc::vec::Vec<_>>(), alloc::vec![(5, 20), (16, 80)]);
+        d.finish(&mut s).unwrap();
+        assert_eq!(s.undo_depth(), 0, "the same points commit nothing");
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        assert_eq!(d.opacity_key_landing(&s).unwrap().1, 8, "+1 tick at 2x is unchanged: key_tick(4) = 8");
     }
 }

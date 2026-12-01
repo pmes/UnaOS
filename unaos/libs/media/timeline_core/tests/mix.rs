@@ -1233,3 +1233,48 @@ fn striapanrateedge_point_nav_and_grab() {
     assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (6, 70)]);
     assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
 }
+// ---- STRIARATELANDINGZERO (LEDGER SR10037): a point dragged with no travel stays put (named tail block) ----
+
+/// `Clip::key_moved`: no travel keeps the point; any other travel is `key_tick(key_at(k) + dt)`. 2x B (source 0..10 at 10):
+/// source 5 is skipped (`key_at(5)` = 13 plays 6); reversed 2x source 4 (`key_at(4)` = 13 plays 3); at 1x the old landing
+/// is the identity (hand-worked numbers; written, not run).
+#[test]
+fn striaratelandingzero_key_moved() {
+    let c = striapanrate_b(0x2_0000, false).tracks[1].clips[0];
+    assert_eq!((c.key_at(5), c.key_tick(c.key_at(5)), c.key_moved(5, 0)), (13, 6, 5), "2x: the old landing moved 5 to 6");
+    assert_eq!((c.key_moved(5, 1), c.key_moved(5, -1)), (8, 4), "2x: travel is unchanged");
+    let c = striapanrate_b(0x2_0000, true).tracks[1].clips[0];
+    assert_eq!((c.key_at(4), c.key_tick(c.key_at(4)), c.key_moved(4, 0)), (13, 3, 4), "reversed 2x: the old landing moved 4 to 3");
+    let c = striapanrate_b(0x1_0000, false).tracks[1].clips[0];
+    for k in 0..10 {
+        assert_eq!((c.key_moved(k, 0), c.key_tick(c.key_at(k))), (k, k), "1x: source {k}");
+    }
+}
+
+/// 2x B with points (0, -90), (5, 40) and (8, 70): the (5, 40) point shows at 13; a press there with no travel is no drag
+/// (delta 0, not moved) and its release leaves the points and the undo depth; a drag one tick right lands on
+/// `key_moved(5, 1)` = 8, clamped below the (8, 70) neighbour to 7, ONE undo step (hand-worked numbers; written, not run).
+#[test]
+fn striaratelandingzero_pan_press_no_travel() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_curve_y};
+    let tl = striapanrate_b(0x2_0000, false).set_pan_key(1, 0, 5, 40).unwrap();
+    let pts = vec![(0i64, -90i8), (5, 40), (8, 70)];
+    assert_eq!(tl.tracks[1].clips[0].pan_keys.points().to_vec(), pts);
+    let mut st = EditorState::new(tl);
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(13) as f64, pan_curve_y(&l, 1, 40) as f64);
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::PanPoint);
+    d.update(&st, x, y);
+    assert_eq!((d.delta, d.moved()), (0, false), "2x: no travel, no move (before: delta 1, 5 to 6)");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!((st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), st.undo_depth()), (pts, d0));
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    d.update(&st, l.x_of(14) as f64, y);
+    assert_eq!(d.delta, 2, "key_moved(5, 1) = 8, clamped to 7 by the (8, 70) point");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (7, 40), (8, 70)]);
+    assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
+}
