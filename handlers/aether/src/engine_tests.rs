@@ -21020,14 +21020,124 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
     }
 
-    /// AETHERPARSERLINKLIVE (SR1241): KNOWN DEFECT (AETHER-SHEET-TREE-ORDER owed): a `<style>` after a conflicting `<link>` wins
-    /// in a browser (`#t` blue); every `<style>` still precedes every link sheet here, so the link wins (green). Pins today's result.
+    /// AETHERPARSERLINKLIVE (SR1241): a `<style>` after a conflicting `<link>` wins (`#t` blue), as in a browser (AETHERSHEETTREEORDER
+    /// SR1247 flipped the known defect: every `<style>` used to precede every link sheet); getComputedStyle agrees.
     #[test]
-    fn parser_link_live_link_then_style_known_defect() {
+    fn parser_link_live_link_then_style() {
         let (port, _) = script_inserted_stylesheet_server();
         let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style>#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
         live_loop_frames(&mut e, "-", 3);
-        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "browser: rgb(0, 0, 255)");
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255), "the later style wins");
+        assert_eq!(sto_cs(&mut e, "t"), "rgb(0, 0, 255)");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    // ---- AETHERSHEETTREEORDER (LEDGER SR1247): one author-sheet list in document tree order (named tail block) ----
+
+    /// AETHERSHEETTREEORDER (SR1247): `#id`'s getComputedStyle backgroundColor.
+    fn sto_cs(e: &mut crate::AetherEngine, id: &str) -> String {
+        js_page_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).backgroundColor"))
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): `#t` and `#u`'s painted pixels.
+    fn sto_px(e: &crate::AetherEngine) -> ((u8, u8, u8), (u8, u8, u8)) {
+        (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45))
+    }
+
+    const STO_BLUE: (u8, u8, u8) = (0, 0, 255);
+
+    /// AETHERSHEETTREEORDER (SR1247): style (`#t` red) / link (green) / style (`#u` blue): the link beats the first style, the second
+    /// style beats the link (armed: every style sheet preceded the link, `#u` green).
+    #[test]
+    fn sheet_tree_order_style_link_style() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/green.css\"><style>#u { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
+        assert_eq!((sto_cs(&mut e, "t"), sto_cs(&mut e, "u")), ("rgb(0, 128, 0)".to_string(), "rgb(0, 0, 255)".to_string()), "getComputedStyle reads the same order");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): a script-inserted link between two styles takes its tree place (armed: `#u` green).
+    #[test]
+    fn sheet_tree_order_script_link_between_styles() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><style id=\"s2\">#u { background-color: rgb(0, 0, 255) }</style>", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.insertBefore(mk('/green.css', 'a'), document.getElementById('s2'))"));
+        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
+        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): a DOM move that swaps a style and a link re-cascades in the new order, both ways (armed: the
+    /// link won throughout).
+    #[test]
+    fn sheet_tree_order_dom_move_recascades() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link id=\"k\" rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), STO_BLUE);
+        sis_eval(&mut e, "document.head.insertBefore(document.getElementById('s'), document.getElementById('k'))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (PLL_GREEN, "rgb(0, 128, 0)".to_string()), "the style moved before the link");
+        sis_eval(&mut e, "document.head.appendChild(document.getElementById('s'))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (STO_BLUE, "rgb(0, 0, 255)".to_string()), "moved back after it");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): the stale window: a style's text rewritten (same length, then another length) and read by
+    /// getComputedStyle in the same task (the collector re-records), then frames: paint and getComputedStyle keep tree order, with no
+    /// fallback to the appended order.
+    #[test]
+    fn sheet_tree_order_style_rewrite_same_task() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        for (text, want, px) in [("#t { background-color: rgb(0, 0, 254) }", "rgb(0, 0, 254)", (0, 0, 254)), ("#t { background-color: rgb(10, 20, 200) } #x { color: red }", "rgb(10, 20, 200)", (10, 20, 200))] {
+            let same = js_page_eval(&mut e, &format!("document.getElementById('s').textContent = '{text}'; getComputedStyle(document.getElementById('t')).backgroundColor"));
+            assert_eq!(same, want, "getComputedStyle in the same task");
+            live_loop_frames(&mut e, "-", 3);
+            assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (px, want.to_string()), "after the frame");
+        }
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): `sheet.disabled` on a style between two links (SR1243's overlay drops it inside the collector):
+    /// the recorded ids are the final list's, so the links keep their order; re-enabled, the style is back in its place.
+    #[test]
+    fn sheet_tree_order_disabled_style_between_links() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) } #u { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/blue.css\">", &[("/green.css", Some(SIS_GREEN)), ("/blue.css", Some(PLL_BLUE_U))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "the style beats the first link, the second link beats the style");
+        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = true");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE), "disabled: the links keep their order");
+        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
+        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = false");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "re-enabled in its place");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): the composed list every reader shares: a positional sheet (no element) stays right after the
+    /// last style-element sheet; a page whose styles all precede its links composes as before ([styles, positional, links]).
+    #[test]
+    fn sheet_tree_order_composed_list() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let (a, b, x) = ("#t { background-color: rgb(255, 0, 0) }", "#u { background-color: rgb(0, 0, 255) }", "#v { color: rgb(1, 2, 3) }");
+        let mut e = script_inserted_stylesheet_engine(port, &format!("<style>{a}</style><style id=\"s2\">{b}</style>"), &[x.to_string()]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; window.k = mk('/green.css', 'a'); document.head.insertBefore(k, document.getElementById('s2'))"));
+        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, SIS_GREEN, b, x]);
+        sis_eval(&mut e, "document.head.appendChild(k)");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, b, x, SIS_GREEN]);
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
     }
 
     // ---- AETHERTRANSITIONDISPLAYNONERUN (LEDGER SR1245): no transition on a hidden or just-shown element, and `transitionrun` (named tail block) ----
@@ -21137,6 +21247,142 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "run:opacity", 2), "run:opacity");
         animation_display_none_subtree_eval(&mut e, "t.classList.remove('on')");
         assert_eq!(live_loop_frames(&mut e, "-", 40), "run:opacity,cancel:opacity");
+    }
+
+    // ---- AETHERWAAPIFINISHSYNC (LEDGER SR1251): `finished` follows Web Animations 1 §4.4.12 update-finished-state in the call (named tail block) ----
+
+    const WAAPI_FINISH_SYNC_DIV: &str = "<div id=\"t\" style=\"height:10px\"></div>";
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): a `duration_ms` script animation `a` on #t (`t`), then `js`, in the setup task.
+    fn waapi_finish_sync_engine(duration_ms: u32, js: &str) -> crate::AetherEngine {
+        live_loop_engine("", WAAPI_FINISH_SYNC_DIV, &format!("var t = document.getElementById('t'); var a = t.animate([{{ opacity: 0 }}, {{ opacity: 1 }}], {{ duration: {duration_ms} }}); {js}"))
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): §4.4.15: `finish()` resolves `finished` inside the call: its reaction runs before a
+    /// microtask queued after it, in the same task (armed: `m`, and `f` a frame later); the `finish` event follows at a
+    /// frame, after the reaction, once.
+    #[test]
+    fn waapi_finish_sync_resolves_in_same_task() {
+        let mut e = waapi_finish_sync_engine(10000, "a.onfinish = function () { L('fin'); }; a.finish(); a.finished.then(function () { L('f'); }); Promise.resolve().then(function () { L('m'); })");
+        assert_eq!(live_loop_log(&e), "f,m", "resolved in the call, reactions in promise-job order at the task's checkpoint");
+        assert_eq!(live_loop_frames(&mut e, "f,m,fin", 20), "f,m,fin");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "f,m,fin", "the event once");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): `currentTime = end` (did seek, async notify) resolves at the task's checkpoint (armed: `s`).
+    #[test]
+    fn waapi_finish_sync_seek_to_end_resolves() {
+        let e = waapi_finish_sync_engine(10000, "a.currentTime = 10000; a.finished.then(function () { L('f'); }); L('s')");
+        assert_eq!(live_loop_log(&e), "s,f");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): seeking a finished animation back makes `finished` a NEW pending promise (armed:
+    /// `new:false`); the old one stays resolved, the new one does not resolve while it runs.
+    #[test]
+    fn waapi_finish_sync_seek_back_replaces_promise() {
+        let mut e = waapi_finish_sync_engine(10000, "a.finish(); var p = a.finished; a.currentTime = 0; L('new:' + (a.finished !== p)); a.finished.then(function () { L('bad'); }); p.then(function () { L('old'); })");
+        assert_eq!(live_loop_log(&e), "new:true,old");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "new:true,old", "the new promise stays pending");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): the seat's condition: seek back then forward in ONE task resolves the NEW promise,
+    /// once (the queued notify steps resolve the promise current when they were queued, never a stale one).
+    #[test]
+    fn waapi_finish_sync_seek_back_forward_one_task() {
+        let e = waapi_finish_sync_engine(10000, "a.finish(); var p = a.finished; a.currentTime = 0; var q = a.finished; a.currentTime = 10000; window.n = 0; q.then(function () { n++; L('q' + n); }); L('ne:' + (p !== q) + ':' + (a.finished === q))");
+        assert_eq!(live_loop_log(&e), "ne:true:true,q1");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): `reverse()` at the end and `playbackRate = -1` at the end leave finished: each makes a
+    /// new `finished` (armed: `pr:false`).
+    #[test]
+    fn waapi_finish_sync_reverse_and_rate_flip_replace_promise() {
+        let e = waapi_finish_sync_engine(
+            10000,
+            "var b = t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 10000 }); a.finish(); var p = a.finished; a.reverse(); L('rv:' + (a.finished !== p) + ':' + a.playState); \
+             b.finish(); var q = b.finished; b.playbackRate = -1; L('pr:' + (b.finished !== q) + ':' + b.playState)",
+        );
+        assert_eq!(live_loop_log(&e), "rv:true:running,pr:true:running");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): `finish()` on a paused animation runs it to its end and resolves in the same task (armed: `s`).
+    #[test]
+    fn waapi_finish_sync_paused_finish() {
+        let e = waapi_finish_sync_engine(10000, "a.pause(); a.finish(); a.finished.then(function () { L('f:' + a.playState); }); L('s')");
+        assert_eq!(live_loop_log(&e), "s,f:finished");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): §4.4.14: cancelling a FINISHED animation still replaces `finished` with a new pending
+    /// promise (the reject of the resolved one is a no-op; armed: `new:false`); the `cancel` event follows at a frame.
+    #[test]
+    fn waapi_finish_sync_cancel_after_finish() {
+        let mut e = waapi_finish_sync_engine(
+            10000,
+            "a.oncancel = function () { L('c'); }; a.finish(); var p = a.finished; p.then(function () { L('old'); }); a.cancel(); L('new:' + (a.finished !== p)); \
+             a.finished.then(function () { L('bad'); }, function () { L('rej'); })",
+        );
+        assert_eq!(live_loop_log(&e), "new:true,old");
+        assert_eq!(live_loop_frames(&mut e, "new:true,old,c", 20), "new:true,old,c");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): skip-all: three animations forced to finish, `Promise.all` of their `finished` resolves in
+    /// the same task (armed: `s`).
+    #[test]
+    fn waapi_finish_sync_promise_all_three() {
+        let e = waapi_finish_sync_engine(
+            10000,
+            "t.animate([{ opacity: 1 }, { opacity: 0 }], 5000); t.animate([{ opacity: 0.5 }, { opacity: 1 }], 7000); var as = t.getAnimations(); \
+             as.forEach(function (x) { x.finish(); }); Promise.all(as.map(function (x) { return x.finished; })).then(function () { L('all' + as.length); }); L('s')",
+        );
+        assert_eq!(live_loop_log(&e), "s,all3");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): the granted layout_core re-arm: a finished animation flipped to `playbackRate = -1` runs
+    /// back to 0 and finishes AGAIN: a second `finish` event and its new promise resolve (armed: `set_rate` kept
+    /// `finish_reported`, so neither came).
+    #[test]
+    fn waapi_finish_sync_refinish_after_rate_flip() {
+        let mut e = waapi_finish_sync_engine(30, "a.onfinish = function () { L('fin'); }; a.finished.then(function () { L('p1'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin", 120), "p1,fin");
+        animation_display_none_subtree_eval(&mut e, "var p = a.finished; a.playbackRate = -1; L('n:' + (a.finished !== p)); a.finished.then(function () { L('p2'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin,n:true,p2,fin", 200), "p1,fin,n:true,p2,fin");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "p1,fin,n:true,p2,fin", "once each");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): paused outranks finished at the sample: pausing a finished animation fires nothing while
+    /// paused (armed with the pause re-arm alone: a second `fin` while paused); `play()` restarts it and exactly one more
+    /// `finish` comes when it reaches its end.
+    #[test]
+    fn waapi_finish_sync_pause_at_end_then_play() {
+        let mut e = waapi_finish_sync_engine(30, "a.onfinish = function () { L('fin'); }; a.finished.then(function () { L('p1'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin", 120), "p1,fin");
+        animation_display_none_subtree_eval(&mut e, "a.pause(); L('ps:' + a.playState)");
+        assert_eq!(live_loop_frames(&mut e, "-", 15), "p1,fin,ps:paused", "nothing while paused");
+        animation_display_none_subtree_eval(&mut e, "a.play()");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin,ps:paused,fin", 120), "p1,fin,ps:paused,fin");
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "p1,fin,ps:paused,fin", "exactly one");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): a rate change that keeps a finished animation finished (1 -> 2 at the end) does not
+    /// re-arm the report: no second `finish` (armed with an unconditional reset: `p1,fin,fin`).
+    #[test]
+    fn waapi_finish_sync_rate_up_at_end_no_second_finish() {
+        let mut e = waapi_finish_sync_engine(30, "a.onfinish = function () { L('fin'); }; a.finished.then(function () { L('p1'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin", 120), "p1,fin");
+        animation_display_none_subtree_eval(&mut e, "a.playbackRate = 2");
+        assert_eq!(live_loop_frames(&mut e, "-", 15), "p1,fin");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): pin (the CSS path reads its phase, not the script `fin`): a CSS animation held by
+    /// `animation-play-state: paused` fires no `animationend` while paused (120 ms over a 60 ms animation) and one when it
+    /// runs again.
+    #[test]
+    fn waapi_finish_sync_css_paused_no_end_until_resumed() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 60ms linear } #t.p { animation-play-state: paused }", "<div id=\"t\" class=\"p\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "start:k", "start, no end while paused");
+        animation_display_none_subtree_eval(&mut e, "t.classList.remove('p')");
+        assert_eq!(live_loop_frames(&mut e, "start:k,end:k", 120), "start:k,end:k");
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "start:k,end:k", "one end");
     }
 
     // ---- AETHERSTYLESHEETIMPORT (LEDGER SR1244): @import loaded through SR1238's fetch, applied at its position, cycle / depth guarded (named tail block) ----
@@ -21839,6 +22085,105 @@ hello!</pre>
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
         panic!("the fetch never settled ({settled_at:?})");
+    }
+
+    // ---- AETHERLOADWAITSSTYLESHEETS (LEDGER SR1250): the window's load waits for blocking stylesheets and their @imports; a link's load waits for its imports (named tail block) ----
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): `bg()` = `#t`'s computed background; the window's `load` logs `wl:` + it.
+    const LWS_HEAD: &str = "<script>window.bg = function () { return getComputedStyle(document.getElementById('t')).backgroundColor; }; addEventListener('load', function () { L('wl:' + bg()); });</script>";
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a slow stylesheet link a parse-time script inserted holds the window's `load` until it
+    /// settled: its `load` first, then the window's, styled (armed: the window's load fired first, unstyled).
+    #[test]
+    fn load_waits_stylesheets_script_link_before_load() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<script>{SIS_LINK}; document.head.appendChild(mk('/slow-red.css', 'll'))</script>");
+        let mut e = script_inserted_stylesheet_engine(port, &head, &[]);
+        assert_eq!(live_loop_log(&e), "", "nothing before the sheet settles");
+        assert_eq!(live_loop_frames(&mut e, "ll,wl:rgb(255, 0, 0)", 500), "ll,wl:rgb(255, 0, 0)");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a parser link's `load` fires before the window's (armed: "wl:...,ll").
+    #[test]
+    fn load_waits_stylesheets_parser_link_before_window() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll')\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "ll,wl:rgb(0, 128, 0)", 100), "ll,wl:rgb(0, 128, 0)");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "ll,wl:rgb(0, 128, 0)", "once each");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a link whose sheet @imports a slow sheet fires `load` only after the import applied, and
+    /// the window's `load` after it (armed: the link's load fired at its own settle, unstyled).
+    #[test]
+    fn load_waits_stylesheets_link_waits_import() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll:' + bg())\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some("@import url(/slow-red.css);"))]);
+        let want = "ll:rgb(255, 0, 0),wl:rgb(255, 0, 0)";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+        assert_eq!(sis_hits(&hits, "/slow-red.css"), 1, "the import is asked once");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a failed import does not fail its link: `load` (never `error`), then the window's.
+    #[test]
+    fn load_waits_stylesheets_failed_import_still_loads() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll:' + bg())\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some("@import url(/missing.css); #t { background-color: rgb(0, 128, 0) }"))]);
+        let want = "ll:rgb(0, 128, 0),wl:rgb(0, 128, 0)";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a `media=print` link in flight and a `disabled` link never hold the window's `load` (it
+    /// fires inside the load, before any tick); the print link's own `load` follows, the disabled one is never fetched.
+    #[test]
+    fn load_waits_stylesheets_print_disabled_do_not_block() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<script>{SIS_LINK}; var p = mk('/slow-red.css', 'pl'); p.setAttribute('media', 'print'); document.head.appendChild(p); var d = mk('/green.css', 'dl'); d.setAttribute('disabled', ''); document.head.appendChild(d);</script>");
+        let mut e = script_inserted_stylesheet_engine(port, &head, &[]);
+        let first = live_loop_log(&e);
+        assert!(first.starts_with("wl:") && first.matches("wl:").count() == 1 && !first.contains("pl") && !first.contains("dl"), "the window's load fired inside the load: {first}");
+        let want = format!("{first},pl");
+        assert_eq!(live_loop_frames(&mut e, &want, 500), want);
+        assert_eq!((sis_hits(&hits, "/slow-red.css"), sis_hits(&hits, "/green.css")), (1, 0));
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a page with no stylesheet fires the window's `load` inside the load, once, as on trunk.
+    #[test]
+    fn load_waits_stylesheets_no_stylesheet_unchanged() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, LWS_HEAD, &[]);
+        let first = live_loop_log(&e);
+        assert!(first.starts_with("wl:") && first.matches("wl:").count() == 1, "fired inside the load: {first}");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), first, "once");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): the shell's parser links are taken by the load's seed even when none pairs with an
+    /// element (they stay positional), so the seed arm never holds the window's `load` past the first tick.
+    #[test]
+    fn load_waits_stylesheets_unpaired_shell_links_release() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, LWS_HEAD, &[("/green.css", Some(SIS_GREEN))]);
+        assert!(stylesheet_import_wait(&mut e, 20, |e| live_loop_log(e).starts_with("wl:")), "the window's load fired: {}", live_loop_log(&e));
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e).matches("wl:").count(), 1, "once: {}", live_loop_log(&e));
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a link removed while its load is held for a slow import never fires and never holds the
+    /// window's `load`, which fires once the import settled.
+    #[test]
+    fn load_waits_stylesheets_removed_while_held() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link id=\"k\" rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll')\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some("@import url(/slow-red.css);"))]);
+        sis_eval(&mut e, "document.getElementById('k').remove()");
+        assert!(stylesheet_import_wait(&mut e, 500, |e| live_loop_log(e).starts_with("wl:")), "the window's load fired: {}", live_loop_log(&e));
+        live_loop_frames(&mut e, "-", 100);
+        let log = live_loop_log(&e);
+        assert!(!log.contains("ll") && !log.contains("el") && log.matches("wl:").count() == 1, "no link event: {log}");
     }
 
     // ---- AETHERAUDITJSPATTERNS (LEDGER SR1256): everyday JS patterns probed against Chromium's answers (named tail block) ----
