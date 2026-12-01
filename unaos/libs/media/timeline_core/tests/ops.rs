@@ -9271,3 +9271,88 @@ fn striaopacityratefold_one_x_unchanged() {
         assert_eq!((c.key_tick(t), c.key_at(c.src_in + (t - c.at))), (c.src_in + (t - c.at), t), "tick {t}");
     }
 }
+// ---- STRIATOPTAILREVERSE (LEDGER SR10010): top / tail / extend move the timeline edge they name on a reversed clip (named tail block) ----
+
+/// The STRIATOPTAIL fixture with clip `idx` of V1 reversed (and played at `rate_q16`).
+fn striatoptailreverse_state(idx: usize, rate_q16: u32) -> timeline_core::editor::EditorState {
+    let mut st = striatoptail_state(false);
+    let c = st.timeline.tracks[0].clips[idx];
+    st.timeline.tracks[0].clips[idx] = c.at_rate(rate_q16).reversed(true);
+    timeline_core::editor::EditorState::new(st.timeline)
+}
+
+/// Reversed B[0,10)@10 selected, playhead 13 (shows 6): `top` keeps the part AFTER the playhead (`trim_out` at 7: B[0,7)@13,
+/// still 6 at 13), `tail` the part before (`trim_in` at 7: B[7,10)@10), the ripples close the gap; one undo step each.
+#[test]
+fn striatoptailreverse_top_tail() {
+    let tl0 = striatoptailreverse_state(1, 0x1_0000).timeline;
+    assert_eq!(tl0.tracks[0].clips[1].src_at(13), 6);
+    let want = [
+        ("top", tl0.trim_out(0, 1, 7).unwrap()),
+        ("tail", tl0.trim_in(0, 1, 7).unwrap()),
+        ("top-ripple", tl0.ripple_trim_out(0, 1, 7).unwrap()),
+        ("tail-ripple", tl0.ripple_trim_in(0, 1, 7).unwrap()),
+    ];
+    for (w, tl) in want {
+        let mut st = striatoptailreverse_state(1, 0x1_0000);
+        st.select(0, 1).unwrap();
+        st.seek(13);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, tl, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 13, Some((0, 1))), "{w}");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "{w}: one undo step");
+    }
+    let c = |w: &str, i: usize| {
+        let mut st = striatoptailreverse_state(1, 0x1_0000);
+        st.select(0, 1).unwrap();
+        st.seek(13);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        st.timeline.tracks[0].clips[i]
+    };
+    assert_eq!((c("top", 1).src_in, c("top", 1).src_out, c("top", 1).at, c("top", 1).src_at(13)), (0, 7, 13, 6));
+    assert_eq!((c("tail", 1).src_in, c("tail", 1).src_out, c("tail", 1).at, c("tail", 1).end()), (7, 10, 10, 13));
+    assert_eq!((c("top-ripple", 1).at, c("top-ripple", 1).src_at(10), c("top-ripple", 2).at), (10, 6, 22));
+    assert_eq!((c("tail-ripple", 1).end(), c("tail-ripple", 2).at), (13, 18));
+    println!("striatoptailreverse: reversed B at 13 -> top B[0,7)@13, tail B[7,10)@10, top-ripple A2@22, tail-ripple A2@18");
+}
+
+/// Reversed A[23,33)@25 selected: `extend-in` at 22 is `trim_out` at 36 (A[23,36)@22, 35 at 22; before: refused), and
+/// `extend-out` at 40 is `trim_in` at 18 (A[18,33)@25, 18 at 39, the old ticks keep their frames).
+#[test]
+fn striatoptailreverse_extend() {
+    let tl0 = striatoptailreverse_state(2, 0x1_0000).timeline;
+    for (w, ph, want) in [("extend-in", 22, tl0.trim_out(0, 2, 36).unwrap()), ("extend-out", 40, tl0.trim_in(0, 2, 18).unwrap())] {
+        let mut st = striatoptailreverse_state(2, 0x1_0000);
+        st.select(0, 2).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, ph, Some((0, 2))), "{w}");
+    }
+    let a = tl0.trim_out(0, 2, 36).unwrap().tracks[0].clips[2];
+    assert_eq!((a.at, a.end(), a.src_at(22), a.src_at(25)), (22, 35, 35, 32));
+    let b = tl0.trim_in(0, 2, 18).unwrap().tracks[0].clips[2];
+    assert_eq!((b.at, b.end(), b.src_at(34), b.src_at(39)), (25, 40, 23, 18));
+    println!("striatoptailreverse: reversed A2 -> extend-in at 22 A[23,36)@22, extend-out at 40 A[18,33)@25");
+}
+
+/// Reversed B at 2x (B[0,10)@10 spans 10..15), playhead 12 (shows 5): `top` is `trim_out` at 6 (starts at 12, still 5 there),
+/// `tail` is `trim_in` at 6 (10..12, 11 still shows 7).
+#[test]
+fn striatoptailreverse_rated() {
+    let tl0 = striatoptailreverse_state(1, 0x2_0000).timeline;
+    assert_eq!((tl0.tracks[0].clips[1].end(), tl0.tracks[0].clips[1].src_at(12)), (15, 5));
+    for (w, want) in [("top", tl0.trim_out(0, 1, 6).unwrap()), ("tail", tl0.trim_in(0, 1, 6).unwrap())] {
+        let mut st = striatoptailreverse_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+    }
+    let top = tl0.trim_out(0, 1, 6).unwrap().tracks[0].clips[1];
+    assert_eq!((top.at, top.end(), top.src_at(12)), (12, 15, 5));
+    let tail = tl0.trim_in(0, 1, 6).unwrap().tracks[0].clips[1];
+    assert_eq!((tail.at, tail.end(), tail.src_at(11)), (10, 12, 7));
+    println!("striatoptailreverse: reversed 2x B at 12 -> top B[0,6)@12, tail B[6,10)@10");
+}
