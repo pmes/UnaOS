@@ -36439,3 +36439,34 @@ fn face_export_zero_hold_before_first_frame() {
     let _ = std::fs::remove_dir_all(&dir);
     println!("face_export_zero: two-pass \"{two}\"");
 }
+
+// ---- KEEPER FOLD (LEDGER SR10233): export-again replays a two-pass plan (named tail block) ----
+
+/// A two-pass export (`bitrate 400 two-pass`, H264ENCTWOPASSQCOMPFACE SR1076) then `export-again`: the replay plans from a
+/// first pass again, byte-equal to the two-pass run and unlike one CBR pass at the same rate (the trunk trial replayed one pass).
+#[test]
+fn keeperexportagain_two_pass_replays_the_plan() {
+    let a = nlefaceexport_dir("keeperagain-twopass");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} bitrate 400", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the one-pass line");
+    assert!(line.starts_with("export: 35 frames, "), "{line}");
+    let one = std::fs::read(a.join("video.mp4")).unwrap();
+    let _ = std::fs::remove_dir_all(&a);
+    assert!(f.verb(&format!("export --all {} bitrate 400 two-pass", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let first = f.last_error.take().expect("the two-pass line");
+    assert!(first.starts_with("export: 35 frames, "), "{first}");
+    let two = std::fs::read(a.join("video.mp4")).unwrap();
+    assert_ne!(one, two, "a planned pass codes differently from one CBR pass at the same rate");
+    let _ = std::fs::remove_dir_all(&a);
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    let again = f.last_error.take().expect("the replay's line");
+    assert!(again.starts_with("export: 35 frames, "), "{again}");
+    assert_eq!(std::fs::read(a.join("video.mp4")).unwrap(), two, "export-again replayed the plan, both passes");
+    let _ = std::fs::remove_dir_all(&a);
+    println!("keeperexportagain: two-pass replayed, {} bytes", two.len());
+}
