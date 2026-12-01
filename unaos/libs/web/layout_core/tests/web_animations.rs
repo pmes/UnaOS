@@ -25,8 +25,9 @@ fn event_fields_and_script_animations() {
     assert!(tl.style_change::<TH>(&1, "width", "100px", "200px", Some(&spec), 0.0, &cx));
     let _ = tl.sample::<TH>(0.0, &|_, _| None, &cx);
     let ev = tl.take_timed_events();
-    assert_eq!(ev.len(), 1);
-    assert_eq!((ev[0].event.clone(), ev[0].elapsed), (AnimEvent::TransitionStart(1, "width".into()), 0.2));
+    assert_eq!(ev.len(), 2); // AETHERTRANSITIONDISPLAYNONERUN (SR1245): `transitionrun` at creation, then `transitionstart`
+    assert_eq!((ev[0].event.clone(), ev[0].elapsed), (AnimEvent::TransitionRun(1, "width".into()), 0.2));
+    assert_eq!((ev[1].event.clone(), ev[1].elapsed), (AnimEvent::TransitionStart(1, "width".into()), 0.2));
     assert_eq!((ev[0].event.interface(), ev[0].event.name()), ("TransitionEvent", "width"));
     let _ = tl.sample::<TH>(900.0, &|_, _| None, &cx);
     let ev = tl.take_timed_events();
