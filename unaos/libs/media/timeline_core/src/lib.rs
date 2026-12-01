@@ -8070,7 +8070,7 @@ impl Track {
 // top down, then audio from A1, ONE `Timeline::clip_at` per track; the picks `(track, clip)` in that order. Its callers:
 // editor.rs `EditorState::select_here` (SR9461) and the host face's `playhead_info_line` (SR9438). The schedule's own
 // `top` (and the kernel Player's `shown_clip`) pick only the top video clip and walk audio from the top: owed
-// NLE-CLIPS-AT-TOP.
+// NLE-CLIPS-AT-TOP, built by SR9830: schedule.rs `top` skips off clips; this listing keeps its order.
 impl Timeline {
     /// STRIACLIPSATWALK: every clip showing tick `t`, video tracks from the top down then audio from A1.
     pub fn clips_at(&self, t: i64) -> Vec<(usize, usize)> {

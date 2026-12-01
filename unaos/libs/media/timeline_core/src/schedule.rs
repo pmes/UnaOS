@@ -125,7 +125,7 @@ impl core::fmt::Display for ScheduleError {
 
 /// The winner at tick `t` for `kind`: (track index, clip index).
 pub fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STRIAFREEZEFRAME (SR880): pub(crate), `Timeline::freeze` reads the same winner; STRIAKMUTE (SR9017): pub, the kernel Player's shown clip (vplay.rs `shown_clip`); STRIAKPANKEYS (SR9189): public, the kernel Player aims its pan keys at the heard audio clip through it
-    tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind).find_map(|i| tl.clip_at(i, t).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins
+    tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind).find_map(|i| tl.clip_at(i, t).filter(|&c| !tl.tracks[i].clips[c].off).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins; STRIACLIPSATTOP (SR9830): an off clip is never the winner (file tail)
 }
 
 /// The schedule for output ticks `range` (see the module docs).
@@ -1459,3 +1459,12 @@ pub fn stack_step(tl: &Timeline, t: i64, idx: &dyn SourceIndex) -> Result<Option
 pub(crate) fn top_at(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> {
     top(tl, kind, t)
 }
+// ---- STRIACLIPSATTOP (LEDGER SR9830): the winner is the clip the picture shows (named tail block) ----
+// NLE-CLIPS-AT-TOP. [`top`] is THE one top-clip fn: `schedule` itself, `Timeline::freeze`, the editor's `match_clip` and
+// `mark_clip`, view.rs's crop / xform drag gates and the kernel Player's `shown_clip` / pan target all call it. Inside
+// `schedule` it reads `Timeline::playing` (no off clips); every other caller passes the raw timeline, so an off clip on a
+// higher track used to win although the picture shows the clip below it. [`top`] now skips an off clip on its own line;
+// in `schedule` nothing changes (the view has none). The audio winner keeps [`top`]'s order: the HIGHEST active audio
+// track whose clip at `t` is on. `Timeline::clips_at` stays a listing (video from the top, audio from A1, nothing
+// filtered) for the words that name every clip under the playhead. The kernel's own copies (vplay.rs `shown_clip`'s
+// second line L2778, `top_clip`) are owed NLE-CLIPS-AT-TOP-KERNEL.

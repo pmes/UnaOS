@@ -1010,3 +1010,34 @@ fn striakstackjob_two_slot_hand_on() {
     assert_eq!((live, mix), (None, Some(a)));
     println!("striakstackjob: two-slot hand_on");
 }
+// ---- STRIACLIPSATTOP (LEDGER SR9830): the winner skips off clips, as the picture does (named tail block) ----
+
+/// M3: `schedule::top` never picks an off clip: V2's off clip over V1's -> V1; V2 on -> V2; a gap on V1 under V2's off
+/// clip -> none; A2 off over A1 -> A1; at every tick the winner on the raw timeline is the winner on its playing view.
+#[test]
+fn striaclipsattop_top_skips_off_clips() {
+    use timeline_core::schedule::top;
+    let mut tl = Timeline::new(25);
+    let (a, b) = (tl.add_source("A", 50), tl.add_source("B", 50));
+    let (v1, v2) = (tl.add_track(Kind::Video), tl.add_track(Kind::Video));
+    let (a1, a2) = (tl.add_track(Kind::Audio), tl.add_track(Kind::Audio));
+    tl.tracks[v1].clips = vec![Clip::new(a, 0, 6, 0)];
+    tl.tracks[v2].clips = vec![Clip { off: true, ..Clip::new(b, 0, 10, 0) }];
+    tl.tracks[a1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[a2].clips = vec![Clip { off: true, ..Clip::new(b, 0, 10, 0) }];
+    assert_eq!(top(&tl, Kind::Video, 3), Some((v1, 0)), "V2 off: V1 is shown");
+    assert_eq!(top(&tl, Kind::Video, 8), None, "a gap on V1 under V2's off clip");
+    assert_eq!(top(&tl, Kind::Audio, 3), Some((a1, 0)), "A2 off: A1 wins");
+    let on = tl.playing();
+    for t in 0..12 {
+        for k in [Kind::Video, Kind::Audio] {
+            let raw = top(&tl, k, t).map(|(i, c)| (i, tl.tracks[i].clips[c]));
+            let played = top(&on, k, t).map(|(i, c)| (i, on.tracks[i].clips[c]));
+            assert_eq!(raw, played, "tick {t}: the winner is the clip the playing view shows");
+        }
+    }
+    let mut lit = tl.clone();
+    lit.tracks[v2].clips[0].off = false;
+    assert_eq!(top(&lit, Kind::Video, 3), Some((v2, 0)), "V2 on: V2 is shown");
+    println!("striaclipsattop: top skips off clips");
+}

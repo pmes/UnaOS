@@ -9209,3 +9209,24 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIACLIPSATTOP (LEDGER SR9830): the host words that take the shown clip skip an off clip (named tail block) ----
+
+/// M3: with V2's clip off over V1's at the playhead, `mark-clip`, `match_clip` and `Timeline::freeze` take V1's clip,
+/// the one the picture shows.
+#[test]
+fn striaclipsattop_host_words_take_the_shown_clip() {
+    let mut tl = Timeline::new(25);
+    let (a, b) = (tl.add_source("A", 50), tl.add_source("B", 50));
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 6, 2)];
+    tl.tracks[1].clips = vec![Clip { off: true, ..Clip::new(b, 0, 10, 0) }];
+    let (_, track) = tl.freeze(3, 2).unwrap();
+    assert_eq!(track, 0, "freeze holds V1's frame");
+    let mut st = EditorState::new(tl.clone());
+    st.seek(3);
+    assert_eq!(st.match_clip(), Some(tl.tracks[0].clips[0]), "match takes V1's clip");
+    assert_eq!(st.verb("mark-clip"), Some(Ok(())));
+    assert_eq!(st.timeline.marks, (Some(2), Some(8)), "mark-clip marks V1's clip");
+    println!("striaclipsattop: the host words take the shown clip");
+}
