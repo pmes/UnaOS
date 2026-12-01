@@ -2352,7 +2352,7 @@ mod striacropface_tests {
         assert_eq!(crops(&st), [l, Crop::NONE, l], "every selected video clip; the unselected B stays");
         assert_eq!(st.timeline.tracks[1].clips[0].crop, Crop::NONE, "the audio clip skipped");
         assert_eq!(st.undo_depth(), 1, "ONE commit for the whole set");
-        assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), alloc::vec![(0, 0), (0, 2), (1, 0)]));
+        assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), alloc::vec![(0, 0), (0, 2), (1, 0)])); // SR9837 round seven (d1): `select_add` makes the added clip the primary (L203, every era), so the fixture's primary is A1's clip (1, 0); the assert still says the crop moves neither the primary nor the set
         assert_eq!(st.verb("crop-l-"), Some(Ok(())));
         assert_eq!(st.verb("crop-l-"), Some(Ok(())));
         assert_eq!((crops(&st)[0], st.undo_depth()), (Crop::NONE, 2), "a minus stops at 0 and commits nothing more");
