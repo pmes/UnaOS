@@ -2491,10 +2491,11 @@ impl Seq {
 impl Sources {
     /// STRIASEQPATH: open source `s` from the document's pattern (`* UNA SEQPATH`) through [`Sources::add_sequence`]:
     /// `None` when the document names none; `Some(true)` opened; `Some(false)` refused, the refusal `<reel>: <why>` kept for
-    /// [`Sources::seq_lost`] and the reel left empty (the document still loads).
+    /// [`Sources::seq_lost`] and the reel left empty (the document still loads); files whose frame size is not the
+    /// document's `seq_size` are refused too ([`Sources::seq_doc_size`], STRIASEQSIZELOAD SR9953).
     pub fn add_doc_sequence(&mut self, s: &timeline_core::Source) -> Option<bool> {
         let p = s.seq_path.clone()?;
-        match self.add_sequence(s.id, &p) {
+        match self.add_sequence(s.id, &p).map_err(|e| e.to_string()).and_then(|()| self.seq_doc_size(s)) { // STRIASEQSIZELOAD (SR9953): the opened files against the document's size (file tail)
             Ok(()) => Some(true),
             Err(e) => {
                 log::warn!("[STRIA] :: nle seq reel={} lost: {e}", s.reel);
@@ -2716,7 +2717,7 @@ impl Sources {
                 if len != s.duration {
                     Some(format!("{len} ticks of files, the reel is {}", s.duration))
                 } else {
-                    old.as_ref().map(|o| (o.1.w, o.1.h)).or(s.seq_size).filter(|&o| o != (q.w, q.h)).map(|(ow, oh)| format!("{}x{} frames, the reel is {ow}x{oh}", q.w, q.h)) // STRIASEQRELINKUNDO (SR9196): a lost reel against the document's size
+                    old.as_ref().map(|o| (o.1.w, o.1.h)).or(s.seq_size).and_then(|o| seq_size_why((q.w, q.h), o)) // STRIASEQRELINKUNDO (SR9196): a lost reel against the document's size; STRIASEQSIZELOAD (SR9953): the one text (file tail)
                 }
             }
         };
@@ -2946,5 +2947,31 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
+    }
+}
+// ---- STRIASEQSIZELOAD (LEDGER SR9953): the document's frame size is checked at load (named tail block) ----
+// THE document open road ([`Sources::add_doc_sequence`]: the loaders and the undo / redo follow `seq_reopen`) compares the
+// opened files' frame size with the size the document's `* UNA SEQPATH` line recorded (`Source.seq_size`), as the relink
+// does; a mismatch drops the just-opened reel, so it reads lost (`seq_lost`, the message row) by the relink's own text
+// ([`seq_size_why`]). A line with no size (an older document, `--src`, the `seq` word) opens as before. Kernel: no line.
+
+/// STRIASEQSIZELOAD: files of frame size `open` against the reel's recorded size `reel`: `None` when equal, else
+/// `<w>x<h> frames, the reel is <ow>x<oh>` (THE one text: [`Sources::seq_relink`] and [`Sources::seq_doc_size`]).
+fn seq_size_why(open: (u32, u32), reel: (u32, u32)) -> Option<String> {
+    (open != reel).then(|| format!("{}x{} frames, the reel is {}x{}", open.0, open.1, reel.0, reel.1))
+}
+
+impl Sources {
+    /// STRIASEQSIZELOAD: source `s`'s opened sequence against the document's `seq_size`: `Ok` with no size on the line or
+    /// no open reel; a mismatch drops the open reel and returns [`seq_size_why`]'s text.
+    fn seq_doc_size(&mut self, s: &timeline_core::Source) -> Result<(), String> {
+        let why = self.seq(s.id).zip(s.seq_size).and_then(|(q, o)| seq_size_why((q.w, q.h), o));
+        match why {
+            None => Ok(()),
+            Some(why) => {
+                self.seqs.retain(|q| q.0 != s.id);
+                Err(why)
+            }
+        }
     }
 }
