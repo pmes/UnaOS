@@ -2363,7 +2363,7 @@ pub fn take_script_links_settled() -> usize {
         let ok = text.is_some();
         match text {
             Some(t) if preload => LINK_PRELOADED.with(|p| p.borrow_mut().push((w, url, t))),
-            Some(t) => LINKED.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| !(same_doc(&e.0, arena) && e.1 == el)); l.push((w, el, url, t)); }),
+            Some(t) => { let t = sheet_url_base(t, &url, true); LINKED.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| !(same_doc(&e.0, arena) && e.1 == el)); l.push((w, el, url, t)); }) } // AETHERSHEETURLBASE (SR1252): the sheet text's url()s absolute against the sheet, its images asked
             None if !preload => LINKED.with(|l| l.borrow_mut().retain(|e| !(same_doc(&e.0, arena) && e.1 == el))),
             None => {}
         }
@@ -2442,7 +2442,7 @@ pub fn seed_parser_links(external: &[String]) -> Vec<String> {
             let el = links[i];
             if let Some(t) = text {
                 let u = link_target(el).map_or(url, |t| t.0);
-                LINKED.with(|l| l.borrow_mut().push((std::rc::Rc::downgrade(&arena), el, u, t)));
+                let t = sheet_url_base(t, &u, false); LINKED.with(|l| l.borrow_mut().push((std::rc::Rc::downgrade(&arena), el, u, t))); // AETHERSHEETURLBASE (SR1252): absolute against the sheet; the shell already fetched its images
             }
             link_load_or_hold(el, ok); // AETHERLOADWAITSSTYLESHEETS (SR1250): load / error queued as before, or the load held while the sheet's @imports are in flight
             queued = true;
@@ -2575,7 +2575,7 @@ fn import_settled(id: u64, text: Option<String>) -> usize {
         m.retain(|e| e.1.strong_count() > 0);
         let e = m.iter_mut().find(|e| e.0 == id && e.3.is_none())?;
         let ok = text.is_some();
-        e.3 = Some(text);
+        e.3 = Some(text.map(|t| sheet_url_base(t, &e.2, true))); // AETHERSHEETURLBASE (SR1252): an imported sheet's url()s absolute against ITS url, its images asked
         Some(ok)
     });
     link_imports_release(); // AETHERLOADWAITSSTYLESHEETS (SR1250): an import's answer (arrived or failed) may release a link held for its imports
@@ -2735,4 +2735,24 @@ fn link_imports_release() {
     if fired {
         crate::js::touch();
     }
+}
+
+// ---- AETHERSHEETURLBASE (LEDGER SR1252): a link / imported sheet's url()s made absolute against THAT sheet's url once, at store time (named tail block) ----
+
+/// AETHERSHEETURLBASE (SR1252): css-values §4.3: `text` (a link or imported sheet fetched from `url`) with every relative url
+/// reference absolute against `url` (chrome/host.rs PAGESAVECSSURLS's one tokenizer walk; absolute, `data:` and `#…` refs, other
+/// strings and comments untouched), so every reader (cascade, painter, webfont, getComputedStyle) sees the sheet's base. With
+/// `fetch` (a sheet the shell never saw), each image ref the shell's own scanner would fetch is asked on the lazy image road.
+pub(crate) fn sheet_url_base(text: String, url: &str, fetch: bool) -> String {
+    let t = crate::chrome::host::css_urls_absolute(&text, url).unwrap_or(text);
+    if fetch {
+        let mut refs = Vec::new();
+        crate::net::collect_css_image_refs(url, &crate::images::page_base(), &t, &mut refs);
+        for (u, _) in refs {
+            if !crate::images::has(&u) && !crate::images::failed(&u) {
+                crate::images::request_lazy(&u);
+            }
+        }
+    }
+    t
 }
