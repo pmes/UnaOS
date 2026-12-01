@@ -28816,3 +28816,64 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIABINMONITOR (LEDGER SR9919): the bin's Shift-release load of a sequence reel and of a lost row (named tail block) ----
+// A Shift release on a bin row loads its reel into the source monitor (SR9045 `Face::bin_load`). An open image sequence
+// reel now feeds video (`Sources::feeds`), so an unused one loads with the video kind and its insert lays on V1; a lost
+// document sequence row is refused as `source: <reel>: lost: <why>` (SR9187's one text) and nothing loads. Written, not run.
+
+fn striabinmonitor_shift_release(face: &mut Face, row: usize) -> bool {
+    let (x, y) = timeline_core::view::bin_point(row);
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_SHIFT, surface: 2 })
+}
+
+#[test]
+fn striabinmonitor_shift_load_gives_a_sequence_reel_video() {
+    let (face, _, pat) = striaseqimport_face("binmonitor-seq");
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None);
+    face.state.timeline.tracks[0].clips.clear();
+    face.state.deselect();
+    let tl0 = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(striabinmonitor_shift_release(&mut face, 0));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let m = face.state.source.as_ref().expect("the reel loaded");
+    assert_eq!((m.src, m.kinds.clone()), (SourceId(0), vec![Kind::Video]), "a sequence reel feeds video");
+    assert_eq!(face.state.source_tracks(), vec![0], "its insert lays on V1");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, depth), "a load pushes nothing");
+    println!("striabinmonitor: Shift release on an unused sequence reel SHOT -> loaded with kinds [Video], lays on V1");
+}
+
+#[test]
+fn striabinmonitor_shift_load_refuses_a_lost_row() {
+    let d = common::fresh_dir("striabinmonitor", "lost");
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    let opened = edl::parse(&edl::write(&tl, "lost").unwrap(), 25).unwrap();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&opened.sources[0]), Some(false));
+    let why = src.seq_lost_of("SEQ").expect("the refusal").to_string();
+    assert!(!src.feeds(SourceId(0), Kind::Video), "a lost reel feeds nothing");
+    let mut face = Face::new(EditorState::new(opened.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    let _ = face.last_error.take();
+    assert!(striabinmonitor_shift_release(&mut face, 0));
+    assert_eq!(face.last_error.take(), Some(format!("source: SEQ: lost: {why}")));
+    assert!(face.state.source.is_none(), "nothing loaded");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
+    assert!(!face.dirty());
+    println!("striabinmonitor: Shift release on a lost SEQPATH row -> source: SEQ: lost: {why}; nothing loaded");
+}
+
+#[test]
+fn striabinmonitor_movie_reel_feeds_what_it_holds() {
+    let (_, src) = synth_fixture();
+    for id in [SourceId(0), SourceId(1), SourceId(9)] {
+        for k in [Kind::Video, Kind::Audio] {
+            assert_eq!(src.feeds(id, k), src.holds(id, k), "{id:?} {k:?}");
+        }
+    }
+    assert!(!src.feeds(SourceId(9), Kind::Video), "an unknown id feeds nothing");
+}

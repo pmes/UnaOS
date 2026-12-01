@@ -9979,11 +9979,17 @@ fn preview_shown(st: &EditorState, sources: &Sources) -> Result<Option<Still>, R
 impl Face {
     /// A Shift release on the bin at `(x, y)`: that row's reel loaded into the source monitor (the kinds its media holds;
     /// none opened: the kinds of the tracks it sits on); false under the last row. Pushes nothing.
+    /// STRIABINMONITOR (SR9919): an open image sequence reel feeds video (`Sources::feeds`); a lost sequence row is
+    /// refused as `source: <reel>: lost: <why>` (SR9187's one text, `Face::bin_lost_at`), nothing loaded.
     fn bin_load(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let Some(i) = view::bin_hit_from(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
+        if let Some(e) = self.bin_lost_at(x, y) { // STRIABINMONITOR (SR9919): a lost sequence row is refused, nothing loaded
+            self.last_error = Some(format!("source: {e}"));
+            return true;
+        }
         let Some(src) = self.state.timeline.sources.get(i).map(|s| s.id) else { return false };
-        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(src, *k)).collect();
+        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(src, *k)).collect(); // STRIABINMONITOR (SR9919): a sequence reel feeds video (nle.rs tail)
         if let Err(e) = self.state.load_source(src, &kinds).map(|()| self.forget_source_play()) { // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh (file tail)
             self.last_error = Some(format!("source: {e}"));
         }
@@ -14745,8 +14751,8 @@ mod striaentryhint_tests {
 // The bin's painter (`view::paint_bin`) takes the face's facts lookup: an image sequence reel's row names THE reel line
 // (`nle::Sources::bin_facts` -> `summary_in`: range, size, rate), a document sequence that failed to open names `lost: <why>`
 // instead of passing for an ordinary row. A click on a lost row is refused on the message row by name: no edit, no undo
-// step, the document not dirtied (a clip with no media would only fail at the preview). The source monitor a bin load
-// would fill lives on a sibling lineage (NLE-BIN-MONITOR owed).
+// step, the document not dirtied (a clip with no media would only fail at the preview). The Shift-release load into the
+// source monitor refuses a lost row by the same text (STRIABINMONITOR SR9919, `Face::bin_load`).
 
 impl Face {
     /// STRIASEQBIN: source `id`'s bin facts (`nle::Sources::bin_facts`): a sequence reel's line, a lost reel's
