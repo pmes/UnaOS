@@ -1958,10 +1958,14 @@ struct PlaySink<'a> {
     meters: &'a mut MixMeters,
     out: Option<&'a mut Box<dyn crate::media::AudioOut>>,
     still: Option<Still>,
+    blind: bool, // SR10226: a gap tick's second pass: no frame wanted, the sound still played
     pushed: u64, stretch: Option<&'a mut ShuttleStretch>, rev: Option<Vec<f32>>, // STRIAJKLTRANSPORT (SR873): the shuttle's stretch, None at 1x (file tail); STRIAJKLMORE (SR945): a reverse render's stereo, collected (file tail)
 }
 
 impl RenderSink for PlaySink<'_> {
+    fn frame_wanted(&mut self, _out_t: i64) -> bool {
+        !self.blind
+    }
     fn proxy(&self) -> bool { true } // STRIAPROXYMEDIA (SR882): the played still decodes a source's attached proxy too
     fn frame(&mut self, _out_t: i64, width: u32, height: u32, rgba: &[u8]) {
         if self.rev.is_none() || self.still.is_none() { self.still = Some(Still { width, height, rgba: rgba.to_vec() }); } // STRIAJKLMORE (SR945): a reverse render keeps its FIRST frame, the new playhead (file tail)
@@ -2056,8 +2060,12 @@ impl Face {
             }
         }
         self.sync_mark(ph); let out = if self.play.live { self.play.out.as_mut() } else { None }; // STRIAJKLNEXT (SR987): the shown tick against the AudioClock, before its push (file tail); STRIAJKLTRANSPORT (SR873): live is 1x / 2x / 4x forward
-        let mut sink = PlaySink { meters: &mut self.meters, out, still: None, pushed: 0, stretch: self.play.stretch.as_mut(), rev: None }; // STRIAJKLTRANSPORT (SR873); STRIAJKLMORE (SR945): forward pushes as it renders
-        let r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink); // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
+        let mut sink = PlaySink { meters: &mut self.meters, out, still: None, blind: false, pushed: 0, stretch: self.play.stretch.as_mut(), rev: None }; // STRIAJKLTRANSPORT (SR873); STRIAJKLMORE (SR945): forward pushes as it renders
+        let mut r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink); // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
+        if matches!(r, Err(RenderError::NoSize)) { // SR10226: a tick wholly in a video gap sizes no frame (refused before any push): it plays its sound with no still, the preview's gap
+            sink.blind = true;
+            r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink);
+        }
         let (still, pushed) = (sink.still, sink.pushed);
         self.play.renders += 1; self.pcache.played(&self.state.timeline, ph, end); // STRIAPERFMORE (SR974): a one-tick render may seed the preview key (file tail)
         self.play.pushed += pushed;
@@ -7110,8 +7118,12 @@ impl Face {
                 o.flush();
             }
         }
-        let mut sink = PlaySink { meters: &mut self.meters, out: None, still: None, pushed: 0, stretch: None, rev: Some(Vec::new()) };
-        let r = render(&self.state.timeline, lo..ph, &self.sources, &mut sink);
+        let mut sink = PlaySink { meters: &mut self.meters, out: None, still: None, blind: false, pushed: 0, stretch: None, rev: Some(Vec::new()) };
+        let mut r = render(&self.state.timeline, lo..ph, &self.sources, &mut sink);
+        if matches!(r, Err(RenderError::NoSize)) { // SR10226: a reverse tick wholly in a video gap: its sound, no still (the forward tick's rule)
+            sink.blind = true;
+            r = render(&self.state.timeline, lo..ph, &self.sources, &mut sink);
+        }
         let (still, back) = (sink.still, sink.rev.unwrap_or_default());
         self.play.renders += 1;
         if let Some(o) = self.play.out.as_mut() {
