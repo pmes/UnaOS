@@ -9209,3 +9209,42 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIAUNDOHISTNAMESSIBLINGS (LEDGER SR9899): the roll / gain / fade / pan step words name what they commit (named tail block) ----
+
+/// On V1's A (0..10, the playhead at 3) each step word names its amount; a form that already carries one is unchanged;
+/// the longest name fits `WORD_MAX`; the history line reads the names of the steps committed.
+#[test]
+fn striaundohistnamessiblings_step_words_name_amounts() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.seek(3);
+    let names = [
+        ("roll-", "roll -1"),
+        ("roll+", "roll +1"),
+        ("roll-10", "roll -10"),
+        ("roll+10", "roll +10"),
+        ("roll 5", "roll 5"),
+        ("gain-", "gain step -1.0 dB"),
+        ("gain+", "gain step +1.0 dB"),
+        ("gain", "gain 0.0"),
+        ("gain -3", "gain -3"),
+        ("fade-in", "fade-in 3"),
+        ("fade-out", "fade-out 7"),
+        ("fade-both", "fade-both 0"),
+        ("fade-in 12", "fade-in 12"),
+        ("pan+", "pan R 13"),
+        ("pan-", "pan L 13"),
+        ("pan", "pan centre"),
+        ("pan 0.5", "pan 0.5"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("gain step +1.0 dB".len() <= WORD_MAX, "the longest name reads whole");
+    assert_eq!(st.verb("roll-"), Some(Ok(())));
+    assert_eq!(st.verb("gain+"), Some(Ok(())));
+    assert_eq!(st.verb("fade-in"), Some(Ok(())));
+    assert_eq!(st.history_line(HISTORY_N), "history: 3 fade-in 3 | 2 gain step +1.0 dB | 1 roll -1");
+}

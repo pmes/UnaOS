@@ -28816,3 +28816,20 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIAUNDOHISTNAMESSIBLINGS (LEDGER SR9899): the face's gain / pan step words name what they commit (named tail block) ----
+
+/// On A1's first clip the face's `gain-` and `pan+` arm their names through the one name store: the history line reads
+/// `gain step -1.0 dB` and the pan reading `pan R 13`, not the bare words.
+#[test]
+fn striaundohistnamessiblings_face_history() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gain-"));
+    assert!(face.verb("pan+"));
+    assert_eq!(face.state.undo_depth(), 2, "two steps");
+    assert!(face.verb("history"));
+    let line = face.last_error.take();
+    assert_eq!(line.as_deref(), Some("history: 2 pan R 13 | 1 gain step -1.0 dB"));
+    println!("striaundohistnamessiblings: {line:?}");
+}

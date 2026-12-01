@@ -6122,7 +6122,7 @@ impl EditorState {
             "}" => trim("out", 1),
             "mark-in" if self.selected().is_some() => trim("in", self.playhead - self.selected().map_or(0, |c| c.at)),
             "mark-out" if self.selected().is_some() => trim("out", self.playhead - self.selected().map_or(0, |c| c.end())),
-            _ => Some(alloc::string::String::from(v)),
+            _ => Some(self.sibling_word(v).unwrap_or_else(|| alloc::string::String::from(v))), // STRIAUNDOHISTNAMESSIBLINGS (SR9899): the roll / gain / fade / pan step words name what they commit (file tail)
         }
     }
     /// Run `f` with `w` armed as the name of the commit it makes (an outer armed word wins, as in [`EditorState::verb`]).
@@ -13481,6 +13481,36 @@ impl EditorState {
         match v {
             "select-video" => Some(self.select_kind(crate::Kind::Video)),
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
+            _ => None,
+        }
+    }
+}
+// ---- STRIAUNDOHISTNAMESSIBLINGS (LEDGER SR9899): the roll / gain / fade / pan step words name what they commit (named tail block) ----
+// SR9106's [`EditorState::entry_word`] fell back to the bare word, so SR851's roll, SR838's gain / fade and SR861 / SR897's
+// pan step words named their undo entry with no amount (`roll-`, `gain+`, `fade-in`, `pan+`). Its fallback asks
+// `sibling_word`, which names what each commits from the fns that already compute it: `roll -1` / `roll +10`
+// (`slipslide_word`, `roll_words`), `gain step -1.0 dB` / `gain 0.0` (`GAIN_STEP_CDB`, `view::db_text`), `fade-in <ticks>` /
+// `fade-out <ticks>` (the primary's length at the playhead; off it the bare word), `fade-both 0`, and the pan reading
+// without its colon (`pan_step`, `pan_line`: `pan centre`, `pan R 13`). Typing a pan name back need not set the same
+// value: the reading rounds the value to a percent, and SR9158's percent maps back by its own rounding (16 reads R 13,
+// `pan R 13` sets 17). Forms that already carry their amount (`roll 5`, `gain -3`, `fade-in 12`, `pan 0.5`) are unchanged.
+impl EditorState {
+    /// The undo word of a roll / gain / fade / pan step word, with its amount; `None` for any other word.
+    fn sibling_word(&self, v: &str) -> Option<String> {
+        if v.starts_with("roll") && !v.contains(' ') {
+            let d = roll_words(&slipslide_word(v)?)?;
+            return Some(format!("roll {d:+}"));
+        }
+        let ph = self.playhead;
+        let on = self.selected().filter(|c| (c.at..=c.end()).contains(&ph));
+        match v {
+            "gain-" => Some(format!("gain step {} dB", crate::view::db_text(-GAIN_STEP_CDB))),
+            "gain+" => Some(format!("gain step {} dB", crate::view::db_text(GAIN_STEP_CDB))),
+            "gain" => Some(format!("gain {}", crate::view::db_text(0))),
+            "fade-in" => on.map(|c| format!("fade-in {}", ph - c.at)),
+            "fade-out" => on.map(|c| format!("fade-out {}", c.end() - ph)),
+            "fade-both" => Some(String::from("fade-both 0")),
+            "pan" | "pan-" | "pan+" => self.pan_step(v).map(|p| pan_line(p).replacen("pan: ", "pan ", 1)),
             _ => None,
         }
     }
