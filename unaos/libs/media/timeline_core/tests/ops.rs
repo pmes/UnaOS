@@ -14000,7 +14000,7 @@ fn striatrackclearlink_two_survivors_stay_linked() {
 }
 
 /// Hand-worked: with A1 locked, `clear_track(0)` leaves A1 byte-identical (its A keeps a lone group 1: owed
-/// NLE-TRACK-CLEAR-LINK-LOCKED), so the word passes the lock guard as one undo step.
+/// NLE-TRACK-CLEAR-LINK-LOCKED), so the word is let through by the lock guard as one undo step.
 #[test]
 fn striatrackclearlink_locked_partner_keeps_group() {
     let lk = striacliplink_linked().set_track_lock(1, true).unwrap();
@@ -14010,7 +14010,7 @@ fn striatrackclearlink_locked_partner_keeps_group() {
     assert_eq!(st.undo_depth(), 1);
     assert!(st.timeline.tracks[0].clips.is_empty());
     assert_eq!(st.timeline.tracks[1], lk.tracks[1]);
-    println!("striatrackclearlink: a locked partner keeps its group; the clear passes");
+    println!("striatrackclearlink: a locked partner keeps its group; the lock guard lets the clear through");
 }
 
 /// The word: the unlink rides the clear's one commit; undo puts group 1 back on both clips.

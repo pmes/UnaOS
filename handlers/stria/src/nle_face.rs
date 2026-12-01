@@ -20065,7 +20065,7 @@ impl Face {
 // line, an unknown name `source-select: no source named <name>`, a source no clip plays `source-select: <name> is unused`.
 // Not `used` / `used all`: those start from the selected clip and keep it as the primary; this starts from a name.
 // STRIASOURCESELECTBINID (SR10137): everything after the name lookup is `source_select_pick`, shared with the bin's
-// Ctrl / Cmd release, which passes its row's own SourceId (so a duplicated reel's later row selects its own clips).
+// Ctrl / Cmd release, which hands over its row's own SourceId (so a duplicated reel's later row selects its own clips).
 impl Face {
     /// STRIASOURCESELECT: the `source-select` word; `None` for any other word.
     fn source_select_word(&mut self, v: &str) -> Option<bool> {
@@ -20086,8 +20086,8 @@ impl Face {
         Some(self.source_select_pick(id, name))
     }
     /// STRIASOURCESELECTBINID (SR10137): THE pick by id: every clip of source `id` selected (not additive), the note
-    /// naming `name`; `source-select: <name> is unused` when no clip plays it, the selection kept. The word passes the id
-    /// `source_by_reel` found; the bin's Ctrl / Cmd release passes its row's own id.
+    /// naming `name`; `source-select: <name> is unused` when no clip plays it, the selection kept. The word hands over the id
+    /// `source_by_reel` found; the bin's Ctrl / Cmd release hands over its row's own id.
     fn source_select_pick(&mut self, id: timeline_core::SourceId, name: &str) -> bool {
         let tl = &self.state.timeline;
         let first = tl.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.src == id).map(|i| (t, i)));
@@ -24208,6 +24208,7 @@ impl Face {
 // ---- STRIABINLOSTRANGEMOVE (LEDGER SR10110): a move on a lost sequence row asks no repaint (named tail block) ----
 // No fn of its own: SR9025's `Face::bin_move` narrows its `changed` by `Face::bin_bar` (SR10150), the one bar rule SR10030's
 // `bin_range_paint` asks, so a range move on a lost row (whose bar never paints) stores its x and returns false.
+
 // ---- STRIAPROXYSAVEFRAME (LEDGER SR10142): a saved frame reads the original, never the proxy (named tail block) ----
 // SR882's rule: only the preview decodes a source's attached proxy (`RenderSink::proxy`), so an export reads the original.
 // A saved frame (`frame`, `nle frame`: SR830's "export frame") is an export: `save_frame` asks `preview_as` with the proxy

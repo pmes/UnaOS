@@ -16104,6 +16104,7 @@ fn replace_mates(tl: &Timeline, (track, idx): (usize, usize), c: &Clip, kinds: &
         .filter(|(_, o)| o.src == c.src)
         .collect()
 }
+
 // ---- STRIACOPYPASTETRANS (LEDGER SR10147): copy records the joins between copied neighbours, paste lays them (named tail block) ----
 // NLE-COPYPASTE-TRANSITIONS. SR854's clipboard held the clips only, so a pasted pair that had a transition or an explicit
 // audio crossfade on its cut landed with a hard cut. SR9230's join rule (a transition, not from or to black, or an explicit

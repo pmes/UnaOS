@@ -35251,7 +35251,7 @@ fn striatcntsc24new_from_media_ntsc() {
 
 /// Rule (NLE-NORMALIZE-LUFS-MUTE-FIELD-TEST): a clip on a track with `Track.muted` set is measured alone as if unmuted
 /// (`clip_alone` rebuilds tracks through `add_track`): the alone timeline's track is unmuted, the reading equals the
-/// unmuted one on both normalize passes, and `normalize lufs -20` sets the same gain, the track left muted. Hand-worked
+/// unmuted one in both normalize rounds, and `normalize lufs -20` sets the same gain, the track left muted. Hand-worked
 /// (range 0..20: `Clip::new(a, 13, 33, 0)` at tick 0; active tracks [0]); written, not run.
 #[test]
 fn strianormalizemutefield_muted_track_is_measured() {
