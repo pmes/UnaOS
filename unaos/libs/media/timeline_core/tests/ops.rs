@@ -10756,17 +10756,17 @@ fn striaclipboardstalepaste_paste_follows_track_add() {
     assert_eq!(st.verb("track+ video"), Some(Ok(())));
     let tl1 = st.timeline.clone();
     st.deselect();
-    st.seek(40);
+    st.seek(30); // the playhead clamps at the timeline end (30): `EditorState::seek`
     assert_eq!(st.verb("paste"), Some(Ok(())), "nothing selected: the lowest copied track as it stands now");
-    assert_eq!((st.timeline.tracks[0].clips[2], st.timeline.tracks[2].clips[2]), (Clip::new(a, 0, 10, 40), Clip::new(a, 0, 10, 40)));
+    assert_eq!((st.timeline.tracks[0].clips[2], st.timeline.tracks[2].clips[2]), (Clip::new(a, 0, 10, 30), Clip::new(a, 0, 10, 30)));
     assert!(st.timeline.tracks[1].clips.is_empty(), "V2 untouched");
     assert_eq!((st.set.clone(), st.undo_depth()), (vec![(0, 2), (2, 2)], 2));
     assert!(st.undo());
     assert_eq!(st.timeline, tl1, "one undo per paste");
     st.select(0, 0).unwrap();
-    st.seek(40);
+    st.seek(30); // the playhead clamps at the timeline end (30): `EditorState::seek`
     assert_eq!(st.verb("paste"), Some(Ok(())), "V1 selected: the same offsets as the tracks stand now");
-    assert_eq!((st.timeline.tracks[0].clips[2], st.timeline.tracks[2].clips[2]), (Clip::new(a, 0, 10, 40), Clip::new(a, 0, 10, 40)));
+    assert_eq!((st.timeline.tracks[0].clips[2], st.timeline.tracks[2].clips[2]), (Clip::new(a, 0, 10, 30), Clip::new(a, 0, 10, 30)));
     assert!(st.timeline.tracks[1].clips.is_empty());
 }
 
@@ -10847,13 +10847,13 @@ fn striaclipboardstalepaste_refused_paste_keeps_clipboard() {
     assert_eq!(st.verb("track+ video"), Some(Ok(())));
     let clip1 = st.clipboard.clone();
     st.select(0, 0).unwrap();
-    st.seek(40);
+    st.seek(30); // the playhead clamps at the timeline end (30): `EditorState::seek`
     assert_eq!(st.verb("paste"), Some(Err(EditError::Kind)), "V1 selected for an audio clip");
     assert_eq!(st.clipboard, clip1, "the clipboard intact");
     assert_eq!(st.clipboard_track_now(0), Some(2), "still followed");
     st.select(2, 1).unwrap();
     assert_eq!(st.verb("paste"), Some(Ok(())), "elsewhere, no re-copy");
-    assert_eq!(st.timeline.tracks[2].clips[2], Clip::new(a, 0, 10, 40));
+    assert_eq!(st.timeline.tracks[2].clips[2], Clip::new(a, 0, 10, 30));
 }
 
 /// SR9831's out-of-step fallback (a clipboard written without its reset) is the recorded index: paste lays exactly as
@@ -10866,11 +10866,11 @@ fn striaclipboardstalepaste_paste_out_of_step_recorded() {
     let c = st.clipboard[1].2;
     st.clipboard = vec![(1, Kind::Audio, c)];
     st.deselect();
-    st.seek(40);
+    st.seek(30); // the playhead clamps at the timeline end (30): `EditorState::seek`
     assert_eq!(st.verb("paste"), Some(Err(EditError::Kind)), "out of step: the recorded index 1 (V2)");
     st.clipboard = vec![(2, Kind::Audio, c)];
     assert_eq!(st.verb("paste"), Some(Ok(())), "out of step: the recorded index 2 (A1)");
-    assert_eq!(st.timeline.tracks[2].clips[2], Clip::new(a, 0, 10, 40));
+    assert_eq!(st.timeline.tracks[2].clips[2], Clip::new(a, 0, 10, 30));
 }
 
 /// With no track op since the copy every followed track is the recorded one: the paste is `Timeline::paste` of the
@@ -10881,9 +10881,9 @@ fn striaclipboardstalepaste_paste_no_track_op_unchanged() {
     let mut st = striaclipboardstalepaste_copied();
     let tl0 = st.timeline.clone();
     st.deselect();
-    st.seek(40);
+    st.seek(30); // the playhead clamps at the timeline end (30): `EditorState::seek`
     assert_eq!(st.verb("paste"), Some(Ok(())));
-    let want = tl0.paste(&[(0, Kind::Video, Clip::new(a, 0, 10, 40)), (1, Kind::Audio, Clip::new(a, 0, 10, 40))]).unwrap();
+    let want = tl0.paste(&[(0, Kind::Video, Clip::new(a, 0, 10, 30)), (1, Kind::Audio, Clip::new(a, 0, 10, 30))]).unwrap();
     assert_eq!(st.timeline, want);
 }
 // ---- STRIASPLITALLLINK (LEDGER SR9879): split-all / split-sel / split-marks cut a linked pair through the linked split (named tail block) ----
