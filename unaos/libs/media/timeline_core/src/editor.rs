@@ -7572,6 +7572,7 @@ impl EditorState {
         let base = self.dup_unblack(&picks, &items)?;
         let base = self.dup_unfade(base, &picks, &items, mode)?; // STRIACLIPDUPFROMBLACKBUTT (SR9959): a copy's tail on a picked clip's from-black head takes the fade where the copy's head stays open (file tail)
         let tl = self.dup_joins(base.paste_as(&items, mode)?, &picks, delta, re)?; // STRIACLIPDUPTOBLACKBUTT (SR9967): the walk starts from `base`, a picked clip's to-black edge taken off where its copy lands on it and the copy's tail stays open (file tail); STRIACLIPDUPMORE (SR9230): the joins between copied neighbours ride along (file tail)
+        let tl = self.dup_kept(&base, tl, &picks, delta, re)?; // STRIACLIPDUPTOBLACKINSERT (SR10025): a to-black taken off before the walk must be laid again on the copy's tail, else refused (file tail)
         self.commit(tl)?;
         self.set.clear();
         let mut lead = None;
@@ -13495,7 +13496,7 @@ impl EditorState {
 // `at == end`) AND that clip's copy has an open tail (`dup_tail_butted`, the one test SR9250's `dup_edges` also reads),
 // so `dup_edges` (unchanged) lays it again on the new run's end: a fade never vanishes. A butted copy tail leaves the
 // edge where it is and the paste refuses `Transition` as before. The test reads the value before the paste, so an
-// insert that would move a clip off the copy's tail still counts it as butted (a refusal, never a lost fade). A copy
+// insert that would move a clip off the copy's tail still counts it as butted (a refusal, never a lost fade); a clip an insert or carve moves ONTO it is caught after the walk by `dup_kept` (SR10025, file tail). A copy
 // starting INSIDE the black (NLE-CLIP-DUP-TOBLACK-INSIDE) is owed; the from-black mirror is STRIACLIPDUPFROMBLACKBUTT's (SR9959, file tail).
 
 /// Whether a clip of `tl`'s track `lane`, or one of the copies `items` landing on `lane`, starts at `tick`.
@@ -13718,5 +13719,84 @@ mod striaclipdupfromblackbutt_tests {
         st.playhead = 10;
         assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
         assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+}
+// ---- STRIACLIPDUPTOBLACKINSERT (LEDGER SR10025): a to-black taken off before the walk and not laid again refuses the word (named tail block) ----
+// SR9967's `dup_unblack` decides on the ticks BEFORE the paste walk, so a clip that an insert shifts (or an overwrite carve
+// cuts) ONTO the copy's tail is not seen there; SR9250's `dup_edges` then finds that tail butted and lays the fade nowhere,
+// and the word answered Ok with the to-black gone. `dup_kept` reads the value after the walk: every to-black on a picked
+// clip's end that `base` no longer carries must be on that clip's copy's tail (`end + delta`, its landing lane), else the
+// whole word is refused `EditError::Transition`, the state unchanged (`dup_to`'s ONE commit has not run). Carrying the fade
+// to an open end of the shifted layout (NLE-CLIP-DUP-TOBLACK-INSERT-CARRY) is owed.
+impl EditorState {
+    /// `tl` (the pasted value) when every to-black of `picks` that `base` took off is laid again on its copy's tail;
+    /// `EditError::Transition` otherwise.
+    fn dup_kept(&self, base: &Timeline, tl: Timeline, picks: &[(usize, usize)], delta: i64, re: (usize, usize)) -> Result<Timeline, EditError> {
+        for &(t, i) in picks {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let Some(c) = tr.clips.get(i) else { continue };
+            let e = c.end();
+            let black = tr.transitions.iter().any(|x| x.to_black && x.at == e);
+            let kept = base.tracks.get(t).is_some_and(|b| b.transitions.iter().any(|x| x.at == e));
+            let laid = tl.tracks.get(dup_lane(t, re)).is_some_and(|d| d.transitions.iter().any(|x| x.to_black && x.at == e + delta));
+            if black && !kept && !laid {
+                return Err(EditError::Transition);
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipduptoblackinsert_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// One video track holding `v1` (sources A and B, 50 ticks each), a to-black of 2 ticks on the clip ending at `black`.
+    fn state(v1: Vec<Clip>, black: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let _a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = v1;
+        let tl = tl.add_transition_to_black(0, black, TransitionKind::Dissolve, 2).unwrap();
+        EditorState::new(tl)
+    }
+
+    /// X 0..10, Y 15..20 (to-black at 20), Z 25..30: `dup-ripple` lays X' at 20 (Z to 35), Y' at 35 (Z to 40), so Z
+    /// butts Y''s tail at 40 and the fade has nowhere to go: refused, nothing changed.
+    #[test]
+    fn striaclipduptoblackinsert_insert_shift_onto_tail_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 15), Clip::new(a, 20, 25, 25)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup-ripple"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on Y");
+    }
+
+    /// Y 0..10 (to-black at 10), W 15..25: `copy-here` at 10 carves 10..20, W's remnant starts at 20, the copy's tail.
+    #[test]
+    fn striaclipduptoblackinsert_carve_onto_tail_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 10, 15)], 10);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on Y");
+    }
+
+    /// As the shift case but Z at 30: it lands at 45, the copy's tail at 40 stays open and the fade moves there.
+    #[test]
+    fn striaclipduptoblackinsert_insert_open_tail_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 15), Clip::new(a, 20, 25, 30)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup-ripple"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[4], Clip::new(a, 20, 25, 45), "Z rippled by both copies");
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 40, ..x }], "the fade on Y''s copy's tail, every field carried");
+        assert_eq!(st.undo_depth(), 1);
     }
 }
