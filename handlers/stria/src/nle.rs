@@ -106,7 +106,7 @@ pub enum RenderError {
     NoStream(SourceId, Kind),
     Demux(String),
     Decode(String),
-    /// A frame's size differs from the project's.
+    /// A frame's size differs from the project's (no longer raised by the render: SR9926 fits such a reel).
     Size { src: SourceId, width: u32, height: u32 },
     /// An audio stream's channel count differs from the project's (NLE4: a rate is resampled).
     Format { src: SourceId, rate: u32, channels: u16 },
@@ -902,7 +902,7 @@ fn src_rgba(sources: &Sources, src: SourceId, f: &Frame, run: Option<&Track>) ->
 /// the reel's first size, the size the project takes) is LETTERBOXED into the reel's size by the editor's ONE fit,
 /// `timeline_core::view::Canvas::blit_fit` (aspect kept, centred, over the preview band's black `FIELD`), with one
 /// `[STRIA] :: nle size switch reel=<id> <W>x<H>-><w>x<h> scaled` line each time the run `run` sees its frame size change to
-/// a size other than the reel's. A reel whose own size is not the project's stays [`RenderError::Size`].
+/// a size other than the reel's. A reel whose own size is not the project's is fitted into the project's size by the same fit (STRIAFITHOSTREEL SR9926, `timeline_core::reel_box`; line `nle size fit`).
 /// NLESIZEPOLICY (LEDGER SR394): `fit` is the reel's [`SizePolicy`] ([`reel_fit`]): Letterbox as above, Fill / Stretch
 /// through the same painter's `Canvas::blit_policy` (` fit=<name>` appended to the line), Adopt hands the frame on at its own
 /// size (`[STRIA] :: nle size switch reel=<id> <W>x<H> adopted`); returns the RGBA and its size.
@@ -914,25 +914,23 @@ fn reel_rgba(sources: &Sources, src: SourceId, f: &Frame, run: &mut Option<Vid>,
     if now == (w, h) {
         return Ok((graded(g, src_rgba(sources, src, f, rt)), w, h));
     }
-    if reel != (w, h) {
-        return Err(RenderError::Size { src, width: now.0, height: now.1 });
-    }
+    let bx = timeline_core::reel_box(reel, (w, h)); // STRIAFITHOSTREEL (SR9926): a reel whose first size is not the project's is placed in the project's box, not refused (file tail of timeline_core lib.rs)
     let rgba = graded(g, src_rgba(sources, src, f, rt)); let fit = proxy_fit(fit, rt, reel); // STRIAPROXYMORE (SR979): a proxied run's frame up-fits to the reel under Adopt (file tail)
     if fit == SizePolicy::Adopt {
         if last != Some(now) {
-            log::info!("[STRIA] :: nle size switch reel={} {}x{} adopted", src.0, now.0, now.1);
+            log::info!("[STRIA] :: nle size {} reel={} {}x{} adopted", if reel == bx { "switch" } else { "fit" }, src.0, now.0, now.1);
         }
         return Ok((rgba, now.0, now.1));
     }
     if last != Some(now) {
         let tok = if fit == SizePolicy::Letterbox { String::new() } else { format!(" fit={}", fit.name()) };
-        log::info!("[STRIA] :: nle size switch reel={} {}x{}->{}x{} scaled{}", src.0, now.0, now.1, reel.0, reel.1, tok);
+        log::info!("[STRIA] :: nle size {} reel={} {}x{}->{}x{} scaled{}", if reel == bx { "switch" } else { "fit" }, src.0, now.0, now.1, bx.0, bx.1, tok);
     }
     use timeline_core::view::{Canvas, FIELD, Order, Still};
-    let mut c = Canvas::new(reel.0, reel.1, Order::Rgba);
-    c.rect(0, 0, reel.0 as i64, reel.1 as i64, FIELD);
-    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, reel.0, reel.1, fit);
-    Ok((c.px, reel.0, reel.1))
+    let mut c = Canvas::new(bx.0, bx.1, Order::Rgba);
+    c.rect(0, 0, bx.0 as i64, bx.1 as i64, FIELD);
+    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, bx.0, bx.1, fit);
+    Ok((c.px, bx.0, bx.1))
 }
 
 /// NLESIZEPOLICY (LEDGER SR394): source `src`'s size policy on `tl` (absent: Letterbox). `alone` is false inside a

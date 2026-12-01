@@ -1268,3 +1268,12 @@ fn striamarksgoto_seek_no_commit() {
     assert_eq!(st.playhead, 15);
     println!("striamarksgoto: (5,15) goto-in 5, goto-out 15, +0 undo; out 50 -> 35; unset in MarkUnset");
 }
+// ---- STRIAFITHOSTREEL (LEDGER SR9926): the box a reel's frame is placed in (named tail block) ----
+
+#[test]
+fn striafithostreel_reel_box_is_the_project() {
+    assert_eq!(timeline_core::reel_box((64, 48), (64, 48)), (64, 48), "a reel of the project's size: its own box");
+    assert_eq!(timeline_core::reel_box((32, 24), (64, 48)), (64, 48), "a reel of another size: the project's box");
+    assert_eq!(timeline_core::reel_box((32, 24), (0, 0)), (32, 24), "an unsized project: the reel's own box");
+    println!("striafithostreel: reel_box 32x24 on 64x48 -> 64x48, on 0x0 -> 32x24");
+}

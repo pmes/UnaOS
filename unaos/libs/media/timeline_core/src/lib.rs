@@ -8079,3 +8079,14 @@ impl Timeline {
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
     }
 }
+// ---- STRIAFITHOSTREEL (LEDGER SR9926): the box a reel's frame is placed in (named tail block) ----
+// NLE-FIT-HOST-REEL (SR9117's owed rule): a reel whose first size is not the project's is fitted, not refused. The host's
+// one frame door (stria nle.rs `reel_rgba`) places a frame of another size into this box by the reel's `reel_fit`; the
+// kernel Player's call is owed (NLE-FIT-HOST-REEL-KERNEL: vplay.rs `crop_own` placing at `reel_box(reel, first size)`).
+
+/// The box a frame of a reel whose first size is `reel` is placed in on a project of size `project`: the project's size
+/// when both its sides are positive (a reel of the project's size gives the same box, so a mid-stream switch is unchanged),
+/// else the reel's own.
+pub fn reel_box(reel: (u32, u32), project: (u32, u32)) -> (u32, u32) {
+    if project.0 > 0 && project.1 > 0 { project } else { reel }
+}
