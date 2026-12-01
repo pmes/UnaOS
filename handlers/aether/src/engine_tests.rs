@@ -18243,6 +18243,129 @@ hello!</pre>
         }
         assert_eq!(live_loop_log(&e), "ready:loaded");
     }
+
+    // ---- AETHERIMGLOADEVENT (LEDGER SR1217): the img element's load / error events, driven by the live loop (and once by settle) (named tail block) ----
+
+    /// AETHERIMGLOADEVENT (SR1217): a 1x1 GIF as a data: URL.
+    const IMG_LOAD_GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+    /// AETHERIMGLOADEVENT (SR1217): `new Image()` (never inserted) with load / error handlers and `src = SRC`, logging `set`
+    /// right after the setter; the load handler logs `complete` and the natural size it reads.
+    const IMG_LOAD_NEW: &str = "var i = new Image(); i.onload = function () { L('load:' + i.complete + ':' + i.naturalWidth + 'x' + i.naturalHeight); }; i.onerror = function () { L('error'); }; i.src = SRC; L('set')";
+
+    /// A 3x2 PNG as a data: URL.
+    fn img_load_png_3x2() -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): `new Image().onload` with a data: GIF fires once, after the setter returned, with
+    /// `complete` true and the natural size 1x1, though the image is never in the document (armed: the log stayed `set`);
+    /// re-setting the same `src` is a relevant mutation (HTML §4.8.4.3): a second `load`.
+    #[test]
+    fn img_load_event_new_image_data_gif_fires_once() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", &format!("'{IMG_LOAD_GIF}'")));
+        assert_eq!(live_loop_log(&e), "set", "queued as a task, never sync inside the setter");
+        assert_eq!(live_loop_frames(&mut e, "set,load:true:1x1", 50), "set,load:true:1x1", "armed: the log stayed `set`");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "set,load:true:1x1", "one load per source set");
+        e.js_engine.as_mut().unwrap().eval_string("i.src = i.src; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "set,load:true:1x1,load:true:1x1", 50), "set,load:true:1x1,load:true:1x1", "the same src set again loads again");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): a parser-inserted `<img>`'s `load` reaches a listener added after the img was parsed
+    /// (before its task ran), does not bubble, and runs before the window's `load`.
+    #[test]
+    fn img_load_event_parser_img_listener_before_window_load() {
+        let e = live_loop_engine(
+            "<script>addEventListener('load', function () { L('wl'); });</script>",
+            &format!("<img id=\"p\" src=\"{IMG_LOAD_GIF}\"><script>document.getElementById('p').addEventListener('load', function (x) {{ L('pl:' + x.bubbles + ':' + this.naturalWidth); }});</script>"),
+            "",
+        );
+        assert_eq!(live_loop_log(&e), "pl:false:1,wl", "the img's load, then the window's");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): an undecodable data: URL fires `error`, never `load`.
+    #[test]
+    fn img_load_event_broken_data_url_fires_error() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", "'data:image/gif;base64,AAAA'"));
+        assert_eq!(live_loop_frames(&mut e, "set,error", 50), "set,error");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "set,error", "error, never load");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): `src` reassigned (from the load handler) is a new load with its own natural size.
+    #[test]
+    fn img_load_event_src_reassigned_fires_again() {
+        let png = img_load_png_3x2();
+        let mut e = live_loop_engine("", "", &format!("var i = new Image(); i.onload = function () {{ L('l' + i.naturalWidth + 'x' + i.naturalHeight); if (i.naturalWidth == 1) {{ i.src = '{png}'; }} }}; i.src = '{IMG_LOAD_GIF}'"));
+        assert_eq!(live_loop_frames(&mut e, "l1x1,l3x2", 50), "l1x1,l3x2");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): an img made by innerHTML loads; the listener added after the task was queued still fires.
+    #[test]
+    fn img_load_event_inner_html_img_loads() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"d\"></div>",
+            &format!("var d = document.getElementById('d'); d.innerHTML = '<img src=\"{IMG_LOAD_GIF}\">'; d.firstChild.addEventListener('load', function () {{ L('ih'); }})"),
+        );
+        assert_eq!(live_loop_frames(&mut e, "ih", 50), "ih");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): the settle driver delivers the same load.
+    #[test]
+    fn img_load_event_settle_driver() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", &format!("'{IMG_LOAD_GIF}'")));
+        crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        assert_eq!(live_loop_log(&e), "set,load:true:1x1");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): http images through the one off-thread road, from a 127.0.0.1 server (the GIF; 404 for
+    /// /missing.gif): a `loading=lazy` img 3000px down fires nothing for 30 frames and loads once scrolled near; a script
+    /// image never inserted loads; a 404 fires `error`.
+    #[test]
+    fn img_load_event_http_lazy_and_script_fetch() {
+        use base64::Engine as _;
+        use std::io::{BufRead, Write};
+        let gif = base64::engine::general_purpose::STANDARD.decode(&IMG_LOAD_GIF["data:image/gif;base64,".len()..]).unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = rd.read_line(&mut first);
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                if first.contains("/missing") {
+                    let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", gif.len()).as_bytes());
+                    let _ = c.write_all(&gif);
+                }
+            }
+        });
+        let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"><div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"/z.gif\"><script>document.getElementById('z').addEventListener('load', function () { L('lz'); }); document.getElementById('z').addEventListener('error', function () { L('lze'); });</script></body></html>";
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new()); // as the shell's load_page installs the page's store and base
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+        e.render_frame();
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(live_loop_log(&e), "", "a lazy image far below the viewport is not loaded");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "lz", 500), "lz", "the lazy image loads once scrolled near");
+        e.js_engine.as_mut().unwrap().eval_string("var n = new Image(); n.onload = function () { L('n'); }; n.onerror = function () { L('ne'); }; n.src = '/n.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "lz,n", 500), "lz,n", "an image outside the document is fetched and loads");
+        e.js_engine.as_mut().unwrap().eval_string("var m = new Image(); m.onload = function () { L('ml'); }; m.onerror = function () { L('m'); }; m.src = '/missing.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "lz,n,m", 500), "lz,n,m", "a 404 fires error");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
