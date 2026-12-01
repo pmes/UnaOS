@@ -6119,7 +6119,7 @@ impl Timeline {
         let (Some(e0), Some(e1), Some(l0), Some(l1)) = (t.clips.get(lo), t.clips.get(mid - 1), t.clips.get(mid), t.clips.get(hi - 1)) else { return false };
         let edges = [e0.at, e1.end(), l0.at, l1.end()];
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_black(track, lo, mid, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail); STRIACLIPSWAPEDGEGAP (SR10104): and a black fade of the gap between the runs (file tail)
+            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_carried(track, lo, mid, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail); STRIACLIPSWAPEDGEGAP (SR10104): and a black fade of the gap between the runs (file tail)
             Kind::Audio => {
                 [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some() && !(ci == mid && self.swap_mid_xfade(track, mid).is_some())) // STRIACLIPSWAPAUDIO (SR9265): an explicit record on the butted run-neighbour cut is carried, not a pin (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
@@ -6376,7 +6376,7 @@ impl Timeline {
             let d = if lo + i < mid { de } else { dl };
             tl = tl.place(track, Clip { at: c.at + d, ..*c }, Mode::Overwrite)?;
         }
-        self.swap_retarget_outer(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): the outer black transitions kept on the span's edges (file tail)
+        self.swap_retarget_outer(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): the outer transitions (black or plain) kept on the span's edges (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -8183,8 +8183,8 @@ mod striagainenvrate_tests {
 // an outer edge, butted to a clip outside the runs, is carried the same way (STRIACLIPSWAPEDGEPLAIN SR10162); a black one of the gap between the runs moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 impl Timeline {
     /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail,
-    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104). It takes PLAIN transitions too, despite its name: a plain one on clip `lo`'s head or clip `hi - 1`'s tail (STRIACLIPSWAPEDGEPLAIN SR10162; the rename is owed NLE-CLIP-SWAP-OUTER-NAME).
-    fn swap_outer_black(&self, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> bool {
+    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104), or a plain one on clip `lo`'s head or clip `hi - 1`'s tail (STRIACLIPSWAPEDGEPLAIN SR10162); named for what it does, an outer record the swap carries (STRIASWAPOUTERNAME SR10167; the old name said black only).
+    fn swap_outer_carried(&self, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
         let (Some(h), Some(e)) = (t.clips.get(lo), hi.checked_sub(1).and_then(|i| t.clips.get(i))) else { return false };
         let plain = !x.from_black && !x.to_black && (x.at == h.at || x.at == e.end()); // STRIACLIPSWAPEDGEPLAIN (SR10162): a plain transition on an outer edge, butted to a clip outside the runs
@@ -8194,7 +8194,7 @@ impl Timeline {
     /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer transitions on their ticks (see the block);
     /// a gap's black fade on the new gap's edge (STRIACLIPSWAPEDGEGAP SR10104).
     fn swap_retarget_outer(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
-        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, mid, hi, x)).copied().collect();
+        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_carried(track, lo, mid, hi, x)).copied().collect();
         if outer.is_empty() {
             return self.swap_retarget(tl, track, lo, mid, hi);
         }
@@ -10505,7 +10505,7 @@ impl Timeline {
 // a from-black at its end (SR9028's one predicate `gap_black`) stays with its gap, as SR9028's keep close and SR9844's
 // reverse keep it: the to-black lands on the new gap's start (the tail of L, now the earlier run), the from-black on its
 // end (the head of E); kind, length, ease and ask kept, so the fade now sits on a different clip. SR9983's carry
-// (`swap_outer_black` / `swap_retarget_outer`) takes it; the model's handle check is the one gate, a refusal `Swap`.
+// (`swap_outer_carried` / `swap_retarget_outer`) takes it; the model's handle check is the one gate, a refusal `Swap`.
 impl Timeline {
     /// STRIACLIPSWAPEDGEGAP: the gap `start..end` between clips `mid - 1` and `mid` of `track`; `None` when they butt.
     fn swap_gap(&self, track: usize, mid: usize) -> Option<(i64, i64)> {
