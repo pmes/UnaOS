@@ -1104,7 +1104,7 @@ mod exportstall_tests {
 /// The witness's `"frame"` field: the file the last `frame` verb wrote (`Face::frame_saved`); absent on a fresh face or after
 /// a refused `frame` (the default line unchanged).
 fn frame_json(face: &Face) -> String {
-    face.frame_saved().map(|p| format!(",\"frame\":\"{}\"", p.display().to_string().replace('"', "'"))).unwrap_or_default()
+    face.frame_saved().map(|p| format!(",\"frame\":\"{}\"", json_str(&p.display().to_string()))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -1545,7 +1545,7 @@ mod striacolorlift_tests {
 /// the bare help's line is unchanged.
 fn help_search_json(face: &Face) -> String {
     match face.help_query() {
-        Some(q) if face.help_shown() => format!(",\"help_query\":\"{}\",\"help_rows\":{}", q.replace('"', "'"), face.help_rows_shown().len()),
+        Some(q) if face.help_shown() => format!(",\"help_query\":\"{}\",\"help_rows\":{}", json_str(q), face.help_rows_shown().len()), // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
         _ => String::new(),
     }
 }
@@ -1579,7 +1579,7 @@ mod striahelpsearch_tests {
 // ---- STRIASOURCEINFO (LEDGER SR875): the witness's standing info line (named tail block) ----
 /// The witness's `"info"` field, only while an `info` line stands (`Face::info_text`); the default line is unchanged.
 fn info_json(face: &Face) -> String {
-    face.info_text().map(|s| format!(",\"info\":\"{}\"", s.replace('"', "'"))).unwrap_or_default()
+    face.info_text().map(|s| format!(",\"info\":\"{}\"", json_str(&s))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -1859,9 +1859,9 @@ fn recent_asked(script: Option<&str>) -> bool {
     script.unwrap_or("").split(',').any(|t| t == "recent")
 }
 
-/// STRIARECENTFILES (SR884): `,"recent":["<path>",...]` of a stored row, newest first (a `"` read as `'`, as `errors`).
+/// STRIARECENTFILES (SR884): `,"recent":["<path>",...]` of a stored row, newest first (JSON-escaped through `json_str`, as `errors`).
 fn recent_json_of(stored: Option<&str>) -> String {
-    let all: Vec<String> = nle_face::recent_docs(stored).iter().map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "'"))).collect();
+    let all: Vec<String> = nle_face::recent_docs(stored).iter().map(|p| format!("\"{}\"", json_str(p))).collect(); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     format!(",\"recent\":[{}]", all.join(","))
 }
 
@@ -1881,12 +1881,12 @@ mod striarecentfiles_tests {
         assert!(recent_token("recently").is_none());
     }
 
-    /// STRIARECENTFILES M3: the field's shapes: an unset row is an empty list, newest first, a quote read as `'`.
+    /// STRIARECENTFILES M3: the field's shapes: an unset row is an empty list, newest first, a quote JSON-escaped.
     #[test]
     fn striarecentfiles_json_shapes() {
         assert_eq!(recent_json_of(None), ",\"recent\":[]");
         assert_eq!(recent_json_of(Some("/p/b.edl\n/p/a.edl")), ",\"recent\":[\"/p/b.edl\",\"/p/a.edl\"]");
-        assert_eq!(recent_json_of(Some("/p/say \"hi\".edl")), ",\"recent\":[\"/p/say 'hi'.edl\"]");
+        assert_eq!(recent_json_of(Some("/p/say \"hi\".edl")), ",\"recent\":[\"/p/say \\\"hi\\\".edl\"]");
     }
 
     /// STRIARECENTFILES M3: a script without `recent` adds no field (and reads no store).
@@ -2070,7 +2070,7 @@ fn bin_json(c: &Cli, face: &Face) -> String {
     let fps = tl.fps().unwrap_or(25);
     let rows: Vec<String> = bin_shown_rows(face) // STRIABINSORT (SR9214): THE shown order (file tail)
         .iter()
-        .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"{}}}", r.reel.replace('"', "'"), edl::timecode(r.duration, fps), r.kind.name(), bin_facts_json(face, r.src))) // STRIASEQBIN (SR9187): `"facts"` when the reel has some (file tail)
+        .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"{}}}", json_str(&r.reel), edl::timecode(r.duration, fps), r.kind.name(), bin_facts_json(face, r.src))) // STRIASEQBIN (SR9187): `"facts"` when the reel has some (file tail); STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
         .collect();
     format!(",\"bin\":[{}]", rows.join(",")) + &bin_view_json(face) // STRIABINSORT (SR9214): the view, when not the default (file tail)
 }
@@ -3460,7 +3460,7 @@ fn source_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
 fn source_json(face: &Face) -> String {
     let Some(m) = face.state.source.as_ref() else { return String::new() };
     let tl = &face.state.timeline;
-    let reel = tl.source(m.src).map_or_else(|| m.src.0.to_string(), |s| s.reel.replace('"', "'"));
+    let reel = tl.source(m.src).map_or_else(|| m.src.0.to_string(), |s| json_str(&s.reel)); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     let mark = |t: Option<i64>| t.map_or_else(|| "null".to_string(), |t| t.to_string());
     format!(",\"source\":{{\"reel\":\"{reel}\",\"at\":{},\"in\":{},\"out\":{}{}}}", m.at, mark(m.marks.0), mark(m.marks.1), matched_json(m)) // STRIAMATCHREVERSE (SR9224): the matched tick only when set (file tail)
 }
@@ -3911,7 +3911,7 @@ fn watch_json(face: &Face) -> String {
     if !face.watching() {
         return String::new();
     }
-    let q = |s: &str| format!("\"{}\"", s.replace('"', "'"));
+    let q = |s: &str| format!("\"{}\"", json_str(s)); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     let reels: Vec<String> = face.watch_reels().iter().map(|r| q(r.as_str())).collect();
     let note = face.watch_note().map(q).unwrap_or_else(|| "null".into());
     let stale = match face.export_stale_reels() {
@@ -4092,7 +4092,7 @@ fn lost_json(face: &Face) -> String {
     if lost.is_empty() {
         return String::new();
     }
-    let reels: Vec<String> = lost.iter().map(|r| format!("\"{}\"", r.replace('"', "'"))).collect();
+    let reels: Vec<String> = lost.iter().map(|r| format!("\"{}\"", json_str(r))).collect(); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     format!(",\"lost\":[{}]", reels.join(","))
 }
 
@@ -4167,7 +4167,7 @@ mod striakeyslive_tests {
 /// STRIASEQBIN: a bin row's `,"facts":"<text>"` (`Face::bin_facts`: a sequence reel's line, a lost reel's `lost: <why>`);
 /// empty when the reel has none, so a movie reel's row is unchanged.
 fn bin_facts_json(face: &Face, id: timeline_core::SourceId) -> String {
-    face.bin_facts(id).map(|f| format!(",\"facts\":\"{}\"", f.replace('\\', "/").replace('"', "'"))).unwrap_or_default()
+    face.bin_facts(id).map(|f| format!(",\"facts\":\"{}\"", json_str(&f))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -4585,7 +4585,7 @@ fn bin_shown_rows(face: &Face) -> Vec<timeline_core::view::BinRow> {
 /// STRIABINSORT: `,"binview":"<header>"` (`sort: <order>` / `filter: <text>`) whenever the view is not the default, even
 /// when the canvas leaves no slot for the painted header; empty for the default view (the line unchanged).
 fn bin_view_json(face: &Face) -> String {
-    face.bin_view().header().map(|h| format!(",\"binview\":\"{}\"", h.replace('\\', "/").replace('"', "'"))).unwrap_or_default()
+    face.bin_view().header().map(|h| format!(",\"binview\":\"{}\"", json_str(&h))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -5060,7 +5060,7 @@ fn snapshots_json(face: &Face) -> String {
     if names.is_empty() {
         return String::new();
     }
-    let q: Vec<String> = names.iter().map(|n| format!("\"{}\"", n.replace('\\', "\\\\").replace('"', "\\\""))).collect();
+    let q: Vec<String> = names.iter().map(|n| format!("\"{}\"", json_str(n))).collect(); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     format!(",\"snapshots\":[{}]", q.join(","))
 }
 
@@ -8569,5 +8569,39 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIAWITNESSJSONESCREST (LEDGER SR9974): the rest of the witness's text fields through json_str (named tail block) ----
+// SR9234 owed NLE-WITNESS-JSONESC-REST for `"errors"` and `reel_json`; SR9283 had already routed both. Eleven later text
+// fields still swapped `"` for `'` or escaped by hand: `"frame"`, `"help_query"`, `"info"`, `"recent"`, the `--bin` rows'
+// `"reel"`, `"source"`'s reel, the `"watch"` object's reels / note / stale_reels, `"lost"`, `"facts"`, `"binview"` and
+// `"snapshots"`. Each now calls `json_str` on its own line; `"facts"` and `"binview"` print a backslash as an escaped
+// backslash where they printed `/`. Owed: NLE-WITNESS-JSONESC-FACE (the face's and timeline_core's JSON writers).
+#[cfg(test)]
+mod striawitnessjsonescrest_tests {
+    use super::*;
+
+    /// A stored recent path with a backslash and a quote prints as one valid JSON string.
+    #[test]
+    fn striawitnessjsonescrest_recent() {
+        assert_eq!(recent_json_of(Some("C:\\p\\say \"hi\".edl")), r#","recent":["C:\\p\\say \"hi\".edl"]"#);
+        assert_eq!(recent_json_of(Some("/p/a.edl")), r#","recent":["/p/a.edl"]"#, "plain text unchanged");
+    }
+
+    /// A snapshot name holding a tab prints `\t`, not the raw control character.
+    #[test]
+    fn striawitnessjsonescrest_snapshots_control() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.snapshot("a\tb").expect("a name with a tab");
+        assert_eq!(snapshots_json(&face), r#","snapshots":["a\tb"]"#);
+    }
+
+    /// No inline quote swap is left in the witness: every text field goes through `json_str`.
+    #[test]
+    fn striawitnessjsonescrest_no_swap_left() {
+        let swap = ["replace('", "\"', \"'\")"].concat();
+        assert!(!include_str!("main.rs").contains(&swap), "an inline quote swap is left");
     }
 }
