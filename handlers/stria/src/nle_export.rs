@@ -908,7 +908,7 @@ pub const DEFAULT_AAC_KBPS: u32 = timeline_core::export_presets::AAC_KBPS; // ST
 pub const AUDIO_NAMES: [&str; 4] = ["wav", "aac", "mp4", "none"];
 
 /// THE audio table by name (NLE5D-EXPORT-AUDIO-OPTIONS): `wav` [`AudioOut::Wav`], `mp4` [`AudioOut::Mp4`], `none`
-/// [`AudioOut::None`], `aac` [`AudioOut::Aac`] at [`DEFAULT_AAC_KBPS`], `aac:K` at K kb/s (K > 0). None for any other word
+/// [`AudioOut::None`], `aac` [`AudioOut::Aac`] at [`DEFAULT_AAC_KBPS`], `aac:K` at K kb/s (K in digits, > 0; a sign is refused). None for any other word
 /// (the encoder's own `Encoder::new` stays the authority on a rate it cannot code).
 pub fn audio_named(word: &str) -> Option<AudioOut> {
     Some(match word.split_once(':') {
@@ -919,7 +919,7 @@ pub fn audio_named(word: &str) -> Option<AudioOut> {
             "none" => AudioOut::None,
             _ => return None,
         },
-        Some(("aac", k)) => AudioOut::Aac(k.parse::<u32>().ok().filter(|&k| k > 0)?),
+        Some(("aac", k)) => AudioOut::Aac(timeline_core::aac_kbps_word(k)?), // STRIAAACRATEPLUS (SR9876): the core's one digits-only rule (`aac:+96` refused)
         Some(_) => return None,
     })
 }
