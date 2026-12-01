@@ -23874,14 +23874,12 @@ hello!</pre>
         e
     }
 
-    /// SR1255 (7a) KNOWN DEFECT: `object-fit: contain`, a red square in 200x100. Browser: the side bars empty (white at x 10).
-    /// Today: red (stretched to fill). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7a), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain`, a red square in 200x100: the side
+    /// bars are empty (white at x 10), as in the browser (the img painter fits through `paint_img_object_fit`).
     #[test]
-    fn audit_css_object_fit_contain_known_defect() {
+    fn audit_css_object_fit_contain() {
         let e = audit_css_fit_engine("object-fit:contain");
-        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (7b): `object-fit: cover` fills the box.
@@ -23891,15 +23889,13 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "browser: the image reaches the side");
     }
 
-    /// SR1255 (7c) KNOWN DEFECT: `object-fit: contain; object-position: left`. Browser: red at x 10, white at x 190. Today: red at
-    /// both (stretched). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7c), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain; object-position: left`: red at
+    /// x 10, white at x 190, as in the browser.
     #[test]
-    fn audit_css_object_position_known_defect() {
+    fn audit_css_object_position() {
         let e = audit_css_fit_engine("object-fit:contain;object-position:left");
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0));
-        assert_eq!(imgalt_px(&e, 190, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 190, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (8): `aspect-ratio: 16/9` with a width gives the height.
@@ -24293,19 +24289,17 @@ hello!</pre>
         assert!(r.2 > 200 && r.0 < 60, "right {r:?}");
     }
 
-    /// SR1255 (24b) KNOWN DEFECT: `linear-gradient(green, green) 0 0 / 50% 100% no-repeat, blue`. Browser: green on the left half,
-    /// blue on the right. Today: green on both. Cause: a gradient layer is painted over the whole box
-    /// (`effects::paint_gradient(g, box_sx, box_sy, bw, bh, ..)`, handlers/aether/src/render/mod.rs:2747) without its layer's
-    /// `background-size` / `-position` / `-repeat`, which only the url-image layer resolves (`resolve_bg_geometry`, :2754).
-    /// Owed AETHER-PAINT-GRADIENT-LAYER-GEOMETRY.
+    /// SR1255 (24b), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `linear-gradient(green, green) 0 0 / 50% 100%
+    /// no-repeat, blue`: green on the left half, blue on the right, as in the browser (the gradient layer goes through
+    /// `resolve_bg_geometry` in `paint_gradient_layer`).
     #[test]
-    fn audit_css_multiple_backgrounds_known_defect() {
+    fn audit_css_multiple_backgrounds() {
         let e = audit_css_engine(
             "#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 50% 100% no-repeat, rgb(0, 0, 255) }",
             r#"<div id="g"></div>"#,
         );
         assert_eq!(imgalt_px(&e, 50, 10), (0, 255, 0), "the top layer");
-        assert_eq!(imgalt_px(&e, 150, 10), (0, 255, 0), "today: the layer fills the box (browser: blue)");
+        assert_eq!(imgalt_px(&e, 150, 10), (0, 0, 255), "browser: blue");
     }
 
     /// SR1255 (24c): `background-size: cover` stretches a small image over the whole box.
@@ -25803,6 +25797,2974 @@ hello!</pre>
         assert_eq!(r, vec![(0.0, 0.0, 400.0, 20.0), (0.0, 20.0, 400.0, 20.0)]);
     }
 
+    // ---- AETHERAUDITFORMSPATTERNS (LEDGER SR1272): everyday form patterns probed against Chromium's answers (named tail block) ----
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): focus `#id` by a click at its centre (`click_id`), then type `s` as one `Text` event.
+    fn audit_forms_type(e: &mut crate::AetherEngine, id: &str, s: &str) {
+        click_id(e, id);
+        e.handle_event(crate::api::events::Event::Text(s.to_string()));
+    }
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): the staged navigation (`take_pending_nav`, what the shell would load) as
+    /// `<Method> <url> <content type|-> <body|->`, or `none`. The shell's actual send is not covered.
+    fn audit_forms_nav(e: &mut crate::AetherEngine) -> String {
+        match e.take_pending_nav() {
+            None => "none".to_string(),
+            Some(od) => format!("{:?} {} {} {}", od.method, od.url, od.content_type.as_deref().unwrap_or("-"), od.body.as_deref().unwrap_or("-")),
+        }
+    }
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): press each key in turn; after each, `document.activeElement.id` (comma-joined).
+    fn audit_forms_focus_walk(e: &mut crate::AetherEngine, keys: &[&str]) -> String {
+        let mut out = Vec::new();
+        for k in keys {
+            key(e, k);
+            out.push(audit_js_probe(e, "document.activeElement && document.activeElement.id"));
+        }
+        out.join(",")
+    }
+
+    // -- text input basics --
+
+    /// (1) Typing into a focused text input sets its value. Chromium: "abc".
+    #[test]
+    fn audit_forms_typing_sets_value() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abc");
+    }
+
+    /// (1) Each typed key fires one `input` event with the value so far. Chromium: "in:a,in:ab".
+    #[test]
+    fn audit_forms_typing_fires_input_per_key() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); xi.addEventListener('input', function () { L('in:' + xi.value); })");
+        audit_forms_type(&mut e, "i", "a");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!(live_loop_frames(&mut e, "in:a,in:ab", 200), "in:a,in:ab");
+    }
+
+    /// (1) KNOWN DEFECT: the typed `input` event's `inputType` / `data`. Browser: "insertText:a" (an InputEvent). Today:
+    /// "undefined:undefined". Cause: `after_edit` fires a plain Event (`js_engine.fire(node, "input", true)`,
+    /// handlers/aether/src/lib.rs:1208), never an InputEvent. Owed AETHER-INPUT-EVENT-INPUTEVENT.
+    #[test]
+    fn audit_forms_input_event_input_type_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "document.getElementById('i').addEventListener('input', function (ev) { L(ev.inputType + ':' + ev.data); })");
+        audit_forms_type(&mut e, "i", "a");
+        assert_eq!(live_loop_frames(&mut e, "undefined:undefined", 200), "undefined:undefined", "today: a plain Event (browser: insertText:a)");
+    }
+
+    /// (2) `maxlength=3` truncates typing at three characters. Chromium: "abc".
+    #[test]
+    fn audit_forms_maxlength_truncates_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" maxlength="3">"#, "");
+        audit_forms_type(&mut e, "i", "abcdef");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abc");
+    }
+
+    /// (3) Typing into a `readonly` input changes nothing. Chromium: "x".
+    #[test]
+    fn audit_forms_readonly_ignores_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" readonly value="x">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "x");
+    }
+
+    /// (3) A `readonly` input still takes focus on click. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_readonly_is_focusable() {
+        let mut e = audit_js_page("", r#"<input id="i" readonly value="x">"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (4) A click on a `disabled` input does not focus it. Chromium: activeElement stays the body.
+    #[test]
+    fn audit_forms_disabled_not_focused_by_click() {
+        let mut e = audit_js_page("", r#"<input id="i" disabled>"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement === document.body"), "true");
+    }
+
+    /// (4) A disabled control is not submitted. Chromium: `/go?a=1`.
+    #[test]
+    fn audit_forms_disabled_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="a" value="1"><input name="b" value="2" disabled><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=1 - -");
+    }
+
+    /// (4) Typing after a click on a disabled input reaches nothing. Chromium: "".
+    #[test]
+    fn audit_forms_disabled_ignores_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" disabled>"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "");
+    }
+
+    const AUDIT_FORMS_FLAT: &str = "input { border: 0; padding: 0; background: rgb(255, 255, 255); font: 16px sans-serif; width: 200px; height: 20px; display: block; margin: 0 0 4px 0; outline: none; caret-color: transparent }";
+
+    /// (5) An empty input paints its placeholder text. Chromium: grey ink in the box (#757575 placeholder ink).
+    #[test]
+    fn audit_forms_placeholder_painted_when_empty() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="i" placeholder="MMMMMM">"#, "");
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", |(r, _, _)| r < 200) > 20, "placeholder ink");
+    }
+
+    /// (5) Once the user types, the placeholder is gone: a typed "." paints far less ink than the placeholder.
+    /// Chromium: the placeholder is hidden as soon as the value is non-empty. (A click on blank page blurs the field first,
+    /// so the focus ring is not counted.)
+    #[test]
+    fn audit_forms_placeholder_hidden_after_typing() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="a" placeholder="MMMMMM"><input id="b" placeholder="MMMMMM">"#, "");
+        audit_forms_type(&mut e, "b", ".");
+        e.handle_event(crate::api::events::Event::MouseDown(390.0, 290.0));
+        e.handle_event(crate::api::events::Event::MouseUp(390.0, 290.0));
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 200), audit_css_count(&mut e, "b", |(r, _, _)| r < 200));
+        assert!(b * 2 < a, "typed field {b} vs placeholder field {a}");
+    }
+
+    /// (6) `autofocus` focuses the control on load. Chromium: activeElement "b". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_autofocus_on_load() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" autofocus>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "b");
+    }
+
+    /// (7) Typing changes `value`, never `defaultValue` (the attribute). Chromium: "xy|x".
+    #[test]
+    fn audit_forms_value_vs_default_value_after_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x" style="width:300px">"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + '|' + document.getElementById('i').defaultValue"), "xy|x");
+    }
+
+    /// (7) Setting `defaultValue` on a field the user edited (dirty) keeps the value. Chromium: "xy".
+    #[test]
+    fn audit_forms_default_value_set_on_dirty_keeps_value() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x" style="width:300px">"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        js_page_eval(&mut e, "document.getElementById('i').defaultValue = 'z'; ''");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "xy");
+    }
+
+    /// (7) Setting `defaultValue` on a clean field changes the value too. Chromium: "z".
+    #[test]
+    fn audit_forms_default_value_set_on_clean_changes_value() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x">"#, "document.getElementById('i').defaultValue = 'z'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "z");
+    }
+
+    /// (8) `select()` selects the whole value. Chromium: "0,5".
+    #[test]
+    fn audit_forms_select_selects_all() {
+        let mut e = audit_js_page("", r#"<input id="i" value="hello">"#, "document.getElementById('i').select()");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart + ',' + document.getElementById('i').selectionEnd"), "0,5");
+    }
+
+    /// (8) `setSelectionRange(1, 3)` reads back. Chromium: "1,3".
+    #[test]
+    fn audit_forms_set_selection_range() {
+        let mut e = audit_js_page("", r#"<input id="i" value="hello">"#, "document.getElementById('i').setSelectionRange(1, 3)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart + ',' + document.getElementById('i').selectionEnd"), "1,3");
+    }
+
+    /// (8) KNOWN DEFECT: `selectionStart` after typing "abc". Browser: "3". Today: "0". Cause: `insert_text`
+    /// (handlers/aether/src/lib.rs:1219-1248) moves only the engine's `self.edit` caret; `selectionStart` reads the realm's
+    /// selection store (`selection_of`, js/controls.rs:1200), which typing never writes. Owed AETHER-TYPING-SELECTION-SYNC.
+    #[test]
+    fn audit_forms_selection_start_after_typing_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart"), "0", "today: 0 (browser: 3)");
+    }
+
+    /// (8) A click at the field's left edge puts the caret at 0; typing lands there. Chromium: "Zabcdefghij".
+    #[test]
+    fn audit_forms_caret_at_click_position() {
+        let mut e = audit_js_page("", r#"<input id="i" value="abcdefghij" style="width:300px">"#, "");
+        let (l, t, _, h) = imgalt_rect(&mut e, "i");
+        e.handle_event(crate::api::events::Event::MouseDown(l + 3.0, t + h / 2.0));
+        e.handle_event(crate::api::events::Event::MouseUp(l + 3.0, t + h / 2.0));
+        e.handle_event(crate::api::events::Event::Text("Z".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "Zabcdefghij");
+    }
+
+    // -- labels --
+
+    /// (9) A click on `<label for>` focuses its text input. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_label_for_focuses_input() {
+        let mut e = audit_js_page("", r#"<label id="l" for="i">Name</label> <input id="i">"#, "");
+        click_id(&mut e, "l");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (9) A click on a wrapping label's text toggles its checkbox. Chromium: true.
+    #[test]
+    fn audit_forms_wrapping_label_toggles_checkbox() {
+        let mut e = audit_js_page("", r#"<label><input type="checkbox" id="c"> <span id="t">Remember me</span></label>"#, "");
+        click_id(&mut e, "t");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "true");
+    }
+
+    /// (9) A click on a wrapping label's text focuses its text input. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_wrapping_label_focuses_input() {
+        let mut e = audit_js_page("", r#"<label><span id="t">Email</span> <input id="i"></label>"#, "");
+        click_id(&mut e, "t");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (43) `label.control` and `input.labels` (a `for` label and a wrapping one). Chromium: "i,2".
+    #[test]
+    fn audit_forms_label_control_and_labels() {
+        let mut e = audit_js_page("", r#"<label id="l" for="i">A</label><label>B <input id="i"></label>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('l').control.id + ',' + document.getElementById('i').labels.length"), "i,2");
+    }
+
+    // -- checkbox / radio --
+
+    /// (10) A click changes `checked`, never `defaultChecked`. Chromium: "true,false".
+    #[test]
+    fn audit_forms_checkbox_checked_vs_default_checked() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked + ',' + document.getElementById('c').defaultChecked"), "true,false");
+    }
+
+    /// (10) A click clears `indeterminate` and checks. Chromium: "false,true".
+    #[test]
+    fn audit_forms_checkbox_click_clears_indeterminate() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "document.getElementById('c').indeterminate = true");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').indeterminate + ',' + document.getElementById('c').checked"), "false,true");
+    }
+
+    /// (10) Space on a focused checkbox toggles it (click checks, Space unchecks). Chromium: false.
+    #[test]
+    fn audit_forms_checkbox_space_toggles() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        key(&mut e, "Space");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "false");
+    }
+
+    /// (10) The checkbox's value defaults to "on". Chromium: "on".
+    #[test]
+    fn audit_forms_checkbox_default_value_on() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').value"), "on");
+    }
+
+    /// (12) A click on a checkbox fires click (already toggled), then input, then change. Chromium: "click:true,input,change".
+    #[test]
+    fn audit_forms_checkbox_click_input_change_order() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "var xc = document.getElementById('c'); xc.addEventListener('click', function () { L('click:' + xc.checked); }); xc.addEventListener('input', function () { L('input'); }); xc.addEventListener('change', function () { L('change'); })");
+        click_id(&mut e, "c");
+        assert_eq!(live_loop_frames(&mut e, "click:true,input,change", 200), "click:true,input,change");
+    }
+
+    /// (11) KNOWN DEFECT: radios of the same name in another form. Browser: "true,true" (a different group). Today: "false,true".
+    /// Cause: `set_checkedness` (handlers/aether/src/js/html.rs:963-976) unchecks every same-name radio in the tree with no
+    /// form-owner filter (the validity road's `radio_group`, js/controls.rs:1578-1590, does filter). Owed AETHER-RADIO-GROUP-FORM-OWNER.
+    #[test]
+    fn audit_forms_radio_group_scoped_to_form_known_defect() {
+        let mut e = audit_js_page("", r#"<form><input type="radio" name="r" id="a" checked></form><form><input type="radio" name="r" id="b"></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').checked + ',' + document.getElementById('b').checked"), "false,true", "today: a unchecked (browser: true,true)");
+    }
+
+    /// (11) ArrowDown in a radio group moves focus to the next radio and checks it. Chromium: "b,true".
+    #[test]
+    fn audit_forms_radio_arrow_down_moves_and_checks() {
+        let mut e = audit_js_page("", r#"<input type="radio" name="r" id="a"><input type="radio" name="r" id="b"><input type="radio" name="r" id="c">"#, "");
+        click_id(&mut e, "a");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('b').checked"), "b,true");
+    }
+
+    /// (11) ArrowDown on the last radio wraps to the first. Chromium: "a,true".
+    #[test]
+    fn audit_forms_radio_arrow_wraps() {
+        let mut e = audit_js_page("", r#"<input type="radio" name="r" id="a"><input type="radio" name="r" id="b"><input type="radio" name="r" id="c">"#, "");
+        click_id(&mut e, "c");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('a').checked"), "a,true");
+    }
+
+    /// (11) Tab enters a radio group once, at its checked radio. Chromium: "x,b,y".
+    #[test]
+    fn audit_forms_radio_group_one_tab_stop() {
+        let mut e = audit_js_page("", r#"<input id="x"><input type="radio" name="r" id="a"><input type="radio" name="r" id="b" checked><input type="radio" name="r" id="c"><input id="y">"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab", "Tab"]), "x,b,y");
+    }
+
+    // -- select --
+
+    /// (13) `value` / `selectedIndex` read the selected option. Chromium: "b,1".
+    #[test]
+    fn audit_forms_select_value_selected_index() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" selected>B</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value + ',' + document.getElementById('s').selectedIndex"), "b,1");
+    }
+
+    /// (13) Setting `value` by script selects that option. Chromium: "0".
+    #[test]
+    fn audit_forms_select_set_value() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" selected>B</option></select>"#, "document.getElementById('s').value = 'a'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedIndex"), "0");
+    }
+
+    /// (13) KNOWN DEFECT: ArrowDown on a focused closed select. Browser (Windows / Linux): picks B and fires change ("ch:b").
+    /// Today: nothing (""). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
+    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    #[test]
+    fn audit_forms_select_keyboard_change_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b">B</option></select>"#, "var xs = document.getElementById('s'); xs.addEventListener('change', function () { L('ch:' + xs.value); })");
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowDown");
+        assert_eq!((live_loop_frames(&mut e, "", 5), audit_js_probe(&mut e, "document.getElementById('s').value")), (String::new(), "a".to_string()), "today: no change (browser: ch:b)");
+    }
+
+    /// (13) KNOWN DEFECT: ArrowDown past a disabled option. Browser: "c". Today: "a" (the key does nothing). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
+    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    #[test]
+    fn audit_forms_select_keyboard_skips_disabled_option_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" disabled>B</option><option value="c">C</option></select>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "a", "today: unchanged (browser: c)");
+    }
+
+    /// (13) KNOWN DEFECT: a `multiple` select's `value`. Browser: "2,A" (the FIRST selected option). Today: "2,C". Cause:
+    /// `selected_option` (handlers/aether/src/js/html.rs:1103-1106) takes the LAST selected option, the single-select rule, for
+    /// a multiple select too. Owed AETHER-SELECT-MULTIPLE-VALUE.
+    #[test]
+    fn audit_forms_select_multiple_selected_options_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s" multiple><option selected>A</option><option>B</option><option selected>C</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedOptions.length + ',' + document.getElementById('s').value"), "2,C", "today: the last (browser: 2,A)");
+    }
+
+    /// (13) `options` flattens optgroups. Chromium: "3,C".
+    #[test]
+    fn audit_forms_select_optgroup_flattened() {
+        let mut e = audit_js_page("", r#"<select id="s"><optgroup label="G"><option>A</option><option>B</option></optgroup><option>C</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').options.length + ',' + document.getElementById('s').options[2].text"), "3,C");
+    }
+
+    /// (13) KNOWN DEFECT: a `size=4` select. Browser: a list box about four rows tall (about 70 px vs the dropdown's 19). Today:
+    /// 19 px, the dropdown's height. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:825-828)
+    /// is one line (`lh + 2`) whatever `size` / `multiple` say. Owed AETHER-SELECT-LISTBOX-SIZE.
+    #[test]
+    fn audit_forms_select_size_list_box_height_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="a"><option>A</option><option>B</option></select><br><select id="b" size="4"><option>A</option><option>B</option></select>"#, "");
+        let (ha, hb) = (imgalt_rect(&mut e, "a").3, imgalt_rect(&mut e, "b").3);
+        assert_eq!(hb, ha, "today: the same height (browser: about 4x)");
+    }
+
+    /// (13) The closed select paints the SELECTED option's text: a wide selected label inks more than a narrow one.
+    /// Chromium: the button shows the selected option's label.
+    #[test]
+    fn audit_forms_select_paints_selected_text() {
+        let css = "<style>select { width: 200px; display: block; margin-bottom: 4px }</style>";
+        let mut e = audit_js_page(css, r#"<select id="a"><option>i</option><option selected>MMMMMMMM</option></select><select id="b"><option selected>i</option><option>MMMMMMMM</option></select>"#, "");
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 100), audit_css_count(&mut e, "b", |(r, _, _)| r < 100));
+        assert!(a > b + 20, "wide selected {a} vs narrow selected {b}");
+    }
+
+    /// (13) KNOWN DEFECT: an auto-width select with a long second option. Browser: the width fits the LONGEST option (b far
+    /// wider than a). Today: both 33 px. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:826-827)
+    /// measures the SELECTED option's label only. Owed AETHER-SELECT-WIDTH-LONGEST.
+    #[test]
+    fn audit_forms_select_width_fits_longest_option_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="a"><option>x</option></select><br><select id="b"><option>x</option><option>a much longer option label</option></select>"#, "");
+        let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert_eq!(wb, wa, "today: the same width (browser: b fits the long label)");
+    }
+
+    // -- textarea --
+
+    /// (14) `rows` sizes the textarea's height. Chromium: rows=6 more than twice rows=2.
+    #[test]
+    fn audit_forms_textarea_rows_height() {
+        let mut e = audit_js_page("", r#"<textarea id="a" rows="2"></textarea><br><textarea id="b" rows="6"></textarea>"#, "");
+        let (ha, hb) = (imgalt_rect(&mut e, "a").3, imgalt_rect(&mut e, "b").3);
+        assert!(hb > ha * 2.0, "rows=6 {hb} vs rows=2 {ha}");
+    }
+
+    /// (14) KNOWN DEFECT: `cols` on a textarea. Browser: cols=40 more than twice cols=10 (about 323 vs 101 px). Today: both the
+    /// 400 px line width. Cause: `control_intrinsic`'s Textarea arm (unaos/libs/web/layout_core/src/tree.rs:829-834) computes
+    /// cols x the "0" advance + 17, yet the laid-out box is the containing width (not traced further; rows sizes the height:
+    /// `audit_forms_textarea_rows_height`). Owed AETHER-TEXTAREA-COLS-WIDTH.
+    #[test]
+    fn audit_forms_textarea_cols_width_known_defect() {
+        let mut e = audit_js_page("", r#"<textarea id="a" cols="10"></textarea><br><textarea id="b" cols="40"></textarea>"#, "");
+        let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert_eq!((wa, wb), (400.0, 400.0), "today: the line width (browser: cols-sized)");
+    }
+
+    /// (14) A script-set CRLF value reads back normalized to LF. Chromium: length 3.
+    #[test]
+    fn audit_forms_textarea_crlf_normalized() {
+        let mut e = audit_js_page("", r#"<textarea id="t"></textarea>"#, "document.getElementById('t').value = 'a\\r\\nb'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value.length"), "3");
+    }
+
+    /// (14) Enter in a textarea inserts a newline (it never submits). Chromium: "a\nb".
+    #[test]
+    fn audit_forms_textarea_enter_inserts_newline() {
+        let mut e = audit_js_page("", r#"<form action="/go"><textarea id="t" name="t"></textarea></form>"#, "");
+        audit_forms_type(&mut e, "t", "a");
+        key(&mut e, "Enter");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('t').value === 'a\\nb'"), audit_forms_nav(&mut e)), ("true".to_string(), "none".to_string()));
+    }
+
+    /// (14) `defaultValue` is the text content; a script `value` leaves it. Chromium: "hi,z".
+    #[test]
+    fn audit_forms_textarea_default_value_text_content() {
+        let mut e = audit_js_page("", r#"<textarea id="t">hi</textarea>"#, "document.getElementById('t').value = 'z'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').defaultValue + ',' + document.getElementById('t').value"), "hi,z");
+    }
+
+    /// (14) The parser drops a textarea's leading newline. Chromium: length 2.
+    #[test]
+    fn audit_forms_textarea_leading_newline_dropped() {
+        let mut e = audit_js_page("", "<textarea id=\"t\">\nhi</textarea>", "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value.length"), "2");
+    }
+
+    // -- buttons --
+
+    /// (15) A button's type defaults to "submit"; a bogus type is "submit" too. Chromium: "submit,submit".
+    #[test]
+    fn audit_forms_button_default_type_submit() {
+        let mut e = audit_js_page("", r#"<button id="a">A</button><button id="b" type="bogus">B</button>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').type + ',' + document.getElementById('b').type"), "submit,submit");
+    }
+
+    /// (15) A disabled submit button does not submit. Chromium: none.
+    #[test]
+    fn audit_forms_disabled_button_no_submit() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><button id="b" disabled>Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (15) KNOWN DEFECT: a click on a disabled button. Browser: no click event. Today: "click". Cause: the MouseUp road
+    /// dispatches the trusted click (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949) before its `forms::is_disabled`
+    /// check (lib.rs:986), and `user_click` has no disabled-control gate. Owed AETHER-DISABLED-CONTROL-CLICK.
+    #[test]
+    fn audit_forms_disabled_button_no_click_event_known_defect() {
+        let mut e = audit_js_page("", r#"<button id="b" disabled>Go</button>"#, "document.getElementById('b').addEventListener('click', function () { L('click'); })");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "click", 200), "click", "today: click fires (browser: none)");
+    }
+
+    /// (15) Enter on a focused submit button submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_button_enter_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (15) Space on a focused submit button submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_button_space_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Space");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (44) A click on a span inside a submit button still submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_nested_span_in_button_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button><span id="s">Go</span></button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (16) The submitter's `formaction` wins. Chromium: `/other?q=1`.
+    #[test]
+    fn audit_forms_formaction() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b" formaction="/other">Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/other?q=1 - -");
+    }
+
+    /// (16) `formmethod=post` on the submitter posts urlencoded. Chromium: POST body "q=1".
+    #[test]
+    fn audit_forms_formmethod_post() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b" formmethod="post">Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Post https://example.com/go application/x-www-form-urlencoded q=1");
+    }
+
+    /// (16) `formnovalidate` on the submitter skips validation. Chromium: `/go?q=`.
+    #[test]
+    fn audit_forms_formnovalidate() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" required><button id="b" formnovalidate>Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q= - -");
+    }
+
+    // -- implicit submission --
+
+    /// (17) Enter in a text field submits through the default button, which is the submitter. Chromium: `/go?q=x&act=go`.
+    #[test]
+    fn audit_forms_implicit_submit_with_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><button name="act" value="go">Go</button></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x&act=go - -");
+    }
+
+    /// (17) Enter in the only text field of a form with no button submits. Chromium: `/go?q=x`.
+    #[test]
+    fn audit_forms_implicit_submit_single_field() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -");
+    }
+
+    /// (17) Two text fields and no submit button: Enter does not submit (HTML §4.10.21.2). Chromium: none.
+    #[test]
+    fn audit_forms_implicit_submit_blocked_two_fields() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><input name="r" value="y"></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (17) A disabled default button blocks implicit submission. Chromium: none.
+    #[test]
+    fn audit_forms_implicit_submit_disabled_default_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><button disabled>Go</button></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (18) A `submit` listener's preventDefault cancels an Enter submission. Chromium: none, the listener ran.
+    #[test]
+    fn audit_forms_enter_submit_prevented() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q" value="x"></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('sub'); })");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!((live_loop_frames(&mut e, "sub", 200), audit_forms_nav(&mut e)), ("sub".to_string(), "none".to_string()));
+    }
+
+    // -- requestSubmit / submit / submitter --
+
+    /// (19) `requestSubmit()` fires `submit` and navigates. Chromium: "submit" then `/go?q=1`.
+    #[test]
+    fn audit_forms_request_submit_fires_submit() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" value="1"></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); xf.requestSubmit()");
+        assert_eq!((live_loop_frames(&mut e, "submit", 200), audit_forms_nav(&mut e)), ("submit".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+    }
+
+    /// (19) `requestSubmit()` validates: a required empty field fires `invalid`, no `submit`, no navigation. Chromium: "invalid", none.
+    #[test]
+    fn audit_forms_request_submit_validates() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q" required></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); document.getElementById('q').addEventListener('invalid', function () { L('invalid'); }); xf.requestSubmit()");
+        assert_eq!((live_loop_frames(&mut e, "invalid", 200), audit_forms_nav(&mut e)), ("invalid".to_string(), "none".to_string()));
+    }
+
+    /// (19) `submit()` fires no `submit` event and skips validation, yet navigates (the script navigation is staged at a
+    /// frame: polled). Chromium: "", `/go?q=`.
+    #[test]
+    fn audit_forms_submit_method_no_event_no_validation() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" required></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); xf.submit()");
+        let mut nav = audit_forms_nav(&mut e);
+        for _ in 0..250 {
+            if nav != "none" {
+                break;
+            }
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            nav = audit_forms_nav(&mut e);
+        }
+        assert_eq!((nav, live_loop_log(&e)), ("Get https://example.com/go?q= - -".to_string(), String::new()));
+    }
+
+    /// (20) KNOWN DEFECT: `SubmitEvent.submitter` on a click (the listener cancels). Browser: "by:b" (one event). Today:
+    /// "by:b,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
+    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
+    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    #[test]
+    fn audit_forms_submitter_clicked_button_known_defect() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "by:b,by:null", 200), "by:b,by:null", "today: two submit events (browser: by:b)");
+    }
+
+    /// (20) KNOWN DEFECT: the submitter on implicit submission (Enter; the listener cancels). Browser: "by:a" (one event). Today:
+    /// "by:a,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
+    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
+    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    #[test]
+    fn audit_forms_submitter_implicit_default_button_known_defect() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(live_loop_frames(&mut e, "by:a,by:null", 200), "by:a,by:null", "today: two submit events (browser: by:a)");
+    }
+
+    /// (19) `requestSubmit(button)` submits that button's name=value (staged at a frame: polled). Chromium: `/go?q=1&act=b`.
+    #[test]
+    fn audit_forms_request_submit_with_submitter() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" value="1"><button name="act" value="a">A</button><button id="b" name="act" value="b">B</button></form>"#, "document.getElementById('f').requestSubmit(document.getElementById('b'))");
+        let mut nav = audit_forms_nav(&mut e);
+        for _ in 0..250 {
+            if nav != "none" {
+                break;
+            }
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            nav = audit_forms_nav(&mut e);
+        }
+        assert_eq!(nav, "Get https://example.com/go?q=1&act=b - -");
+    }
+
+    // -- GET query building --
+
+    /// (21) Spaces encode as '+'. Chromium: `q=a+b`.
+    #[test]
+    fn audit_forms_get_space_plus() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="a b"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=a+b - -");
+    }
+
+    /// (21) Non-ASCII is UTF-8 percent-encoded; `&=+` are escaped. Chromium: `q=%C3%A9&r=%26%3D%2B`.
+    #[test]
+    fn audit_forms_get_utf8_and_reserved() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="é"><input name="r" value="&amp;=+"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=%C3%A9&r=%26%3D%2B - -");
+    }
+
+    /// (21) Repeated names and a multiple select give one entry per value, in tree order. Chromium: `t=1&t=2&s=A&s=C`.
+    #[test]
+    fn audit_forms_get_multiple_values() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="t" value="1"><input name="t" value="2"><select name="s" multiple><option selected>A</option><option>B</option><option selected>C</option></select><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?t=1&t=2&s=A&s=C - -");
+    }
+
+    /// (21) An unchecked checkbox is omitted; a hidden input is sent. Chromium: `h=x`.
+    #[test]
+    fn audit_forms_get_unchecked_omitted_hidden_sent() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="checkbox" name="c"><input type="hidden" name="h" value="x"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?h=x - -");
+    }
+
+    /// (21) Only the submitter's name=value is sent, never another named button's. Chromium: `q=1&b=two`.
+    #[test]
+    fn audit_forms_get_only_submitter_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><button name="b" value="one">1</button><button id="s" name="b" value="two">2</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1&b=two - -");
+    }
+
+    /// (21) A GET form replaces the action's own query. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_get_replaces_action_query() {
+        let mut e = audit_js_page("", r#"<form action="/go?x=1"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (21) A form with no action submits to the document's own URL. Chromium: `https://example.com/?q=1`.
+    #[test]
+    fn audit_forms_get_no_action_is_document_url() {
+        let mut e = audit_js_page("", r#"<form><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/?q=1 - -");
+    }
+
+    /// (32) An `<input type=image>` submitter sends its click coordinates as name.x / name.y. Chromium: `q=1&i.x=<n>&i.y=<n>`.
+    #[test]
+    fn audit_forms_get_image_button_coordinates() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><input type="image" id="i" name="i" alt="Go" style="width:40px;height:20px"></form>"#, "");
+        click_id(&mut e, "i");
+        let nav = audit_forms_nav(&mut e);
+        assert!(nav.starts_with("Get https://example.com/go?q=1&i.x=") && nav.contains("&i.y="), "{nav}");
+    }
+
+    // -- POST bodies, enctype --
+
+    /// (22) A POST form sends an urlencoded body. Chromium: `q=a+b&r=%C3%A9` under application/x-www-form-urlencoded.
+    #[test]
+    fn audit_forms_post_urlencoded_body() {
+        let mut e = audit_js_page("", r#"<form action="/go" method="post"><input name="q" value="a b"><input name="r" value="é"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Post https://example.com/go application/x-www-form-urlencoded q=a+b&r=%C3%A9");
+    }
+
+    /// (22) A multipart form sends a boundary-delimited body with one part per entry. Chromium: content type
+    /// `multipart/form-data; boundary=...`, a part `Content-Disposition: form-data; name="q"` CRLF CRLF `v`.
+    #[test]
+    fn audit_forms_post_multipart_body() {
+        let mut e = audit_js_page("", r#"<form action="/go" method="post" enctype="multipart/form-data"><input name="q" value="v"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        let od = e.take_pending_nav().expect("a submission");
+        let ct = od.content_type.clone().unwrap_or_default();
+        let body = od.body.clone().unwrap_or_default();
+        assert!(ct.starts_with("multipart/form-data; boundary="), "content type {ct}");
+        assert!(body.contains("Content-Disposition: form-data; name=\"q\"\r\n\r\nv\r\n"), "body {body:?}");
+    }
+
+    /// (22) `enctype` / `method` reflect as enumerated attributes (bogus -> default, case-folded). Chromium:
+    /// "application/x-www-form-urlencoded,post,get".
+    #[test]
+    fn audit_forms_enctype_method_reflect() {
+        let mut e = audit_js_page("", r#"<form id="f" enctype="bogus" method="POST"></form><form id="g" method="bogus"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').enctype + ',' + document.getElementById('f').method + ',' + document.getElementById('g').method"), "application/x-www-form-urlencoded,post,get");
+    }
+
+    /// (23) `target=_blank` reflects; the engine stages the submission (Chromium opens it in a new tab: the shell's call).
+    /// Chromium: "_blank" and a navigation to `/go?q=1` (in a new browsing context).
+    #[test]
+    fn audit_forms_target_blank_staged() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go" target="_blank"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').target"), audit_forms_nav(&mut e)), ("_blank".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+    }
+
+    /// (24) `novalidate` on the form skips validation. Chromium: `/go?q=`.
+    #[test]
+    fn audit_forms_novalidate_form() {
+        let mut e = audit_js_page("", r#"<form action="/go" novalidate><input name="q" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q= - -");
+    }
+
+    // -- FormData / URLSearchParams --
+
+    /// (25) `new FormData(form)` lists entries in tree order, skipping unnamed, disabled and unchecked. Chromium: "a,b,c".
+    #[test]
+    fn audit_forms_formdata_entries_order() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="a" value="1"><input value="u"><input type="checkbox" name="b" checked><input name="d" disabled><input type="checkbox" name="e"><select name="c"><option>x</option></select></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "Array.from(new FormData(document.getElementById('f')).keys()).join(',')"), "a,b,c");
+    }
+
+    /// (25) append / getAll / set. Chromium: "1,2|3".
+    #[test]
+    fn audit_forms_formdata_append_set_getall() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="a" value="1"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var fd = new FormData(document.getElementById('f')); fd.append('a', '2'); var x = fd.getAll('a').join(','); fd.set('a', '3'); return x + '|' + fd.getAll('a').join(','); })()"), "1,2|3");
+    }
+
+    /// (25) An empty file input contributes an empty File named "" of type application/octet-stream. Chromium: "true||application/octet-stream".
+    #[test]
+    fn audit_forms_formdata_empty_file_entry() {
+        let mut e = audit_js_page("", r#"<form id="f"><input type="file" name="up"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var v = new FormData(document.getElementById('f')).get('up'); return [v instanceof File, v.name, v.type].join('|'); })()"), "true||application/octet-stream");
+    }
+
+    /// (25) `new FormData(form, submitter)` includes the submitter's entry. Chromium: "save".
+    #[test]
+    fn audit_forms_formdata_submitter_argument() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="1"><button id="b" name="act" value="save">S</button></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "new FormData(document.getElementById('f'), document.getElementById('b')).get('act')"), "save");
+    }
+
+    /// (25) `new URLSearchParams(new FormData(form)).toString()` url-encodes. Chromium: "q=a+b&r=%C3%A9".
+    #[test]
+    fn audit_forms_urlsearchparams_from_formdata() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="a b"><input name="r" value="é"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "new URLSearchParams(new FormData(document.getElementById('f'))).toString()"), "q=a+b&r=%C3%A9");
+    }
+
+    /// (25) A FormData request body serializes as multipart with the field. Chromium: the text holds `name="q"` and `v`.
+    #[test]
+    fn audit_forms_formdata_request_body_multipart() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="v"></form>"#, "new Request('https://example.com/x', { method: 'POST', body: new FormData(document.getElementById('f')) }).text().then(function (t) { L('mp:' + (t.indexOf('name=\"q\"') >= 0) + ':' + (t.indexOf('\\r\\n\\r\\nv\\r\\n') >= 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "mp:true:true", 250), "mp:true:true");
+    }
+
+    // -- constraint validation --
+
+    /// (26) KNOWN DEFECT: a required empty field and a click on submit. Browser: no navigation. Today: `/go?a=` is staged.
+    /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
+    /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
+    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    #[test]
+    fn audit_forms_required_blocks_submit_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="a" name="a" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a= - -", "today: submitted (browser: none)");
+    }
+
+    /// (26) KNOWN DEFECT: a blocked submission focuses the first invalid field. Browser: activeElement "a" (and the
+    /// validation bubble). Today: "s" (the clicked submit button keeps focus). Cause: `submit_events` (handlers/aether/src/js/controls.rs:2466-2476) fires
+    /// `invalid` but has no focus step (HTML interactive validation: focus the first unhandled invalid control). Owed
+    /// AETHER-FORMS-INVALID-FOCUS.
+    #[test]
+    fn audit_forms_required_focuses_first_invalid_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="x" name="x" value="ok"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "s", "today: the submit button (browser: a)");
+    }
+
+    /// (26) The blocked click submission fires `invalid` on each invalid field. Chromium: "inv:a,inv:b".
+    #[test]
+    fn audit_forms_invalid_event_on_click_submit() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "['a', 'b'].forEach(function (k) { document.getElementById(k).addEventListener('invalid', function () { L('inv:' + k); }); })");
+        click_id(&mut e, "s");
+        assert_eq!(live_loop_frames(&mut e, "inv:a,inv:b", 200), "inv:a,inv:b");
+    }
+
+    /// (26) `setCustomValidity` sets the message and `customError`. Chromium: "nope,true,false".
+    #[test]
+    fn audit_forms_set_custom_validity() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x">"#, "document.getElementById('i').setCustomValidity('nope')");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('i').validationMessage, document.getElementById('i').validity.customError, document.getElementById('i').checkValidity()].join(',')"), "nope,true,false");
+    }
+
+    /// (26) KNOWN DEFECT: a custom validity error and a click on submit. Browser: no navigation. Today: `/go?q=x` is staged.
+    /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
+    /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
+    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    #[test]
+    fn audit_forms_custom_validity_blocks_submit_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="i" name="q" value="x"><button id="s">Go</button></form>"#, "document.getElementById('i').setCustomValidity('nope')");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -", "today: submitted (browser: none)");
+    }
+
+    /// (26) `reportValidity()` answers false and fires `invalid`. Chromium: "inv,false".
+    #[test]
+    fn audit_forms_report_validity() {
+        let mut e = audit_js_page("", r#"<input id="i" required>"#, "var xi = document.getElementById('i'); xi.addEventListener('invalid', function () { L('inv'); }); L(String(xi.reportValidity()))");
+        assert_eq!(live_loop_frames(&mut e, "inv,false", 200), "inv,false");
+    }
+
+    /// (26) `form.checkValidity()` is false with an invalid control. Chromium: "false".
+    #[test]
+    fn audit_forms_form_check_validity() {
+        let mut e = audit_js_page("", r#"<form id="f"><input required></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').checkValidity()"), "false");
+    }
+
+    /// (26) A required empty field: `validity.valueMissing`, and `validationMessage` non-empty. Chromium: "true,true".
+    #[test]
+    fn audit_forms_value_missing_message() {
+        let mut e = audit_js_page("", r#"<input id="i" required>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').validity.valueMissing + ',' + (document.getElementById('i').validationMessage.length > 0)"), "true,true");
+    }
+
+    /// (27) type=email: "foo" is a typeMismatch, "a@b.c" is not. Chromium: "true,false".
+    #[test]
+    fn audit_forms_email_type_mismatch() {
+        let mut e = audit_js_page("", r#"<input id="a" type="email" value="foo"><input id="b" type="email" value="a@b.c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.typeMismatch + ',' + document.getElementById('b').validity.typeMismatch"), "true,false");
+    }
+
+    /// (27) type=url: "foo" is a typeMismatch, "https://x.y/" is not. Chromium: "true,false".
+    #[test]
+    fn audit_forms_url_type_mismatch() {
+        let mut e = audit_js_page("", r#"<input id="a" type="url" value="foo"><input id="b" type="url" value="https://x.y/">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.typeMismatch + ',' + document.getElementById('b').validity.typeMismatch"), "true,false");
+    }
+
+    /// (27) number: under min, over max, off step (min=0 is the step base; with no min the value attribute is, HTML
+    /// §4.10.5.4 / Chromium `FindStepBase`). Chromium: "true,true,true".
+    #[test]
+    fn audit_forms_number_range_step_flags() {
+        let mut e = audit_js_page("", r#"<input id="a" type="number" min="10" value="5"><input id="b" type="number" max="3" value="5"><input id="c" type="number" min="0" step="2" value="3">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('a').validity.rangeUnderflow, document.getElementById('b').validity.rangeOverflow, document.getElementById('c').validity.stepMismatch].join(',')"), "true,true,true");
+    }
+
+    /// (27) `pattern` is anchored to the whole value. Chromium: "12a" mismatches, "12" matches: "true,false".
+    #[test]
+    fn audit_forms_pattern_anchored() {
+        let mut e = audit_js_page("", r#"<input id="a" pattern="[0-9]+" value="12a"><input id="b" pattern="[0-9]+" value="12">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.patternMismatch + ',' + document.getElementById('b').validity.patternMismatch"), "true,false");
+    }
+
+    /// (27) KNOWN DEFECT: `minlength=4` after the user typed "ab". Browser: script value false, typed true ("false,true").
+    /// Today: "false,false". Cause: the validity computation (handlers/aether/src/js/controls.rs:1715-1767) never sets
+    /// `too_short` (nor `too_long`): the Flags fields exist (controls.rs:1659) with no arm. Owed AETHER-VALIDITY-TOO-SHORT.
+    #[test]
+    fn audit_forms_minlength_after_user_edit_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="a" minlength="4" value="ab"><input id="b" minlength="4">"#, "");
+        audit_forms_type(&mut e, "b", "ab");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooShort + ',' + document.getElementById('b').validity.tooShort"), "false,false", "today: never tooShort (browser: false,true)");
+    }
+
+    /// (27) `willValidate` is false for disabled, hidden and readonly, true otherwise. Chromium: "false,false,false,true".
+    #[test]
+    fn audit_forms_will_validate() {
+        let mut e = audit_js_page("", r#"<input id="a" disabled><input id="b" type="hidden"><input id="c" readonly><input id="d">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c', 'd'].map(function (k) { return document.getElementById(k).willValidate; }).join(',')"), "false,false,false,true");
+    }
+
+    // -- input types --
+
+    /// (28) KNOWN DEFECT: ArrowUp in a focused number field (step 2). Browser: "3". Today: "1". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
+    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    #[test]
+    fn audit_forms_number_arrow_up_steps_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number" value="1" step="2">"#, "");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowUp");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "1", "today: unchanged (browser: 3)");
+    }
+
+    /// (28) KNOWN DEFECT: ArrowDown in a focused number field. Browser: "4". Today: "5". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
+    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    #[test]
+    fn audit_forms_number_arrow_down_steps_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number" value="5">"#, "");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "5", "today: unchanged (browser: 4)");
+    }
+
+    /// (28) `valueAsNumber` parses; empty is NaN. Chromium: "2.5,NaN".
+    #[test]
+    fn audit_forms_number_value_as_number() {
+        let mut e = audit_js_page("", r#"<input id="a" type="number" value="2.5"><input id="b" type="number">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').valueAsNumber + ',' + document.getElementById('b').valueAsNumber"), "2.5,NaN");
+    }
+
+    /// (28) A non-numeric script value sanitizes to "". Chromium: "".
+    #[test]
+    fn audit_forms_number_sanitizes_text() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number">"#, "document.getElementById('n').value = 'abc'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "");
+    }
+
+    /// (29) A range defaults to the midpoint of min / max. Chromium: "50,5".
+    #[test]
+    fn audit_forms_range_default_midpoint() {
+        let mut e = audit_js_page("", r#"<input id="a" type="range"><input id="b" type="range" min="0" max="10">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ',' + document.getElementById('b').value"), "50,5");
+    }
+
+    /// (29) A range clamps to max and snaps to step from min=0 (with no min the value attribute is the step base). Chromium: "100,20".
+    #[test]
+    fn audit_forms_range_clamp_and_step() {
+        let mut e = audit_js_page("", r#"<input id="a" type="range" value="200"><input id="b" type="range" min="0" step="10" value="23">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ',' + document.getElementById('b').value"), "100,20");
+    }
+
+    /// (30) A date input: an invalid date sanitizes to "", a valid one gives `valueAsDate` at UTC midnight.
+    /// Chromium: "|2024-03-05T00:00:00.000Z".
+    #[test]
+    fn audit_forms_date_value_and_value_as_date() {
+        let mut e = audit_js_page("", r#"<input id="a" type="date" value="2024-02-30"><input id="b" type="date" value="2024-03-05">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + '|' + document.getElementById('b').valueAsDate.toISOString()"), "|2024-03-05T00:00:00.000Z");
+    }
+
+    /// (30) A time input's `valueAsNumber` is milliseconds since midnight. Chromium: "13:45,49500000".
+    #[test]
+    fn audit_forms_time_value_as_number() {
+        let mut e = audit_js_page("", r#"<input id="t" type="time" value="13:45">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value + ',' + document.getElementById('t').valueAsNumber"), "13:45,49500000");
+    }
+
+    /// (31) KNOWN DEFECT: color value sanitization. Browser: "#ff0000,#000000,#000000" (a value that is not a valid simple colour
+    /// becomes #000000, HTML §4.10.5.1.15; Chromium `ColorInputType::SanitizeValue`). Today: "#ff0000,#000000,#ff0000" ("red"
+    /// accepted). Cause: `sanitize` falls back to `css_color_hex` (handlers/aether/src/js/controls.rs:489-494), parsing any CSS
+    /// colour. Owed AETHER-COLOR-VALUE-SANITIZE.
+    #[test]
+    fn audit_forms_color_normalization_known_defect() {
+        let mut e = audit_js_page("", r##"<input id="a" type="color" value="#FF0000"><input id="b" type="color"><input id="c" type="color" value="red">"##, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).value; }).join(',')"), "#ff0000,#000000,#ff0000", "today: red accepted (browser: #000000)");
+    }
+
+    /// (33) A password field paints masking discs, not the text: its ink differs from a text field holding the same
+    /// value, and is less (discs are smaller than M). Chromium: bullets.
+    #[test]
+    fn audit_forms_password_masked_paint() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="a" value="MMMMMM"><input id="b" type="password" value="MMMMMM">"#, "");
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 128), audit_css_count(&mut e, "b", |(r, _, _)| r < 128));
+        assert!(b > 0 && b < a, "password ink {b} vs text ink {a}");
+    }
+
+    /// (34) search / tel reflect their type; a bogus type is "text". Chromium: "search,tel,text".
+    #[test]
+    fn audit_forms_type_reflection() {
+        let mut e = audit_js_page("", r#"<input id="a" type="search"><input id="b" type="TEL"><input id="c" type="bogus">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).type; }).join(',')"), "search,tel,text");
+    }
+
+    /// (34) A file input's `files` is empty; a click on it neither crashes nor navigates. Chromium: "0", none.
+    #[test]
+    fn audit_forms_file_input_empty_and_click() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="f" type="file" name="up"></form>"#, "");
+        click_id(&mut e, "f");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').files.length"), audit_forms_nav(&mut e)), ("0".to_string(), "none".to_string()));
+    }
+
+    /// (35) autocomplete / inputMode / enterKeyHint reflect; a form's autocomplete defaults to "on". Chromium: "email,numeric,go,on".
+    #[test]
+    fn audit_forms_autocomplete_inputmode_enterkeyhint() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" autocomplete="email" inputmode="numeric" enterkeyhint="go"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('i').autocomplete, document.getElementById('i').inputMode, document.getElementById('i').enterKeyHint, document.getElementById('f').autocomplete].join(',')"), "email,numeric,go,on");
+    }
+
+    // -- form association --
+
+    /// (36) `form.elements.<name>`, `form.<name>` and `elements.length`. Chromium: "1,1,2".
+    #[test]
+    fn audit_forms_elements_named_access() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="1"><button>Go</button></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var f = document.getElementById('f'); return [f.elements.q.value, f.q.value, f.elements.length].join(','); })()"), "1,1,2");
+    }
+
+    /// (36) A radio group's named access is a RadioNodeList whose value is the checked radio's. Chromium: "2".
+    #[test]
+    fn audit_forms_radio_node_list_value() {
+        let mut e = audit_js_page("", r#"<form id="f"><input type="radio" name="r" value="1"><input type="radio" name="r" value="2" checked></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').elements.r.value"), "2");
+    }
+
+    /// (36) `control.form` and the `form=` attribute associate a control outside the form. Chromium: "f,f".
+    #[test]
+    fn audit_forms_form_attribute_association() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="a"></form><input id="x" name="x" value="1" form="f">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').form.id + ',' + document.getElementById('x').form.id"), "f,f");
+    }
+
+    /// (36) A `form=` control outside the form is submitted with it. Chromium: `/go?x=1`.
+    #[test]
+    fn audit_forms_form_attribute_submitted() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><button id="s">Go</button></form><input name="x" value="1" form="f">"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?x=1 - -");
+    }
+
+    /// (37) A disabled fieldset disables its descendants but not those in its first legend. Chromium: "true,false".
+    #[test]
+    fn audit_forms_fieldset_disabled_except_legend() {
+        let mut e = audit_js_page("", r#"<fieldset disabled><legend><input id="l"></legend><input id="i"></fieldset>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').matches(':disabled') + ',' + document.getElementById('l').matches(':disabled')"), "true,false");
+    }
+
+    /// (37) A control in a disabled fieldset is not submitted. Chromium: `/go?a=1`.
+    #[test]
+    fn audit_forms_fieldset_disabled_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="a" value="1"><fieldset disabled><input name="b" value="2"></fieldset><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=1 - -");
+    }
+
+    /// (37) Typing into a control of a disabled fieldset reaches nothing. Chromium: "".
+    #[test]
+    fn audit_forms_fieldset_disabled_ignores_typing() {
+        let mut e = audit_js_page("", r#"<fieldset disabled><input id="i"></fieldset>"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "");
+    }
+
+    // -- reset --
+
+    /// (38) `reset()` restores the default value and checkedness. Chromium: "x,false".
+    #[test]
+    fn audit_forms_reset_restores_defaults() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" value="x" style="width:300px"><input type="checkbox" id="c"></form>"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        click_id(&mut e, "c");
+        js_page_eval(&mut e, "document.getElementById('f').reset(); ''");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + ',' + document.getElementById('c').checked"), "x,false");
+    }
+
+    /// (38) `reset()` fires a `reset` event. Chromium: "reset".
+    #[test]
+    fn audit_forms_reset_event() {
+        let mut e = audit_js_page("", r#"<form id="f"><input></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('reset', function () { L('reset'); }); xf.reset()");
+        assert_eq!(live_loop_frames(&mut e, "reset", 200), "reset");
+    }
+
+    /// (38) A `type=reset` button click resets the form. Chromium: "x".
+    #[test]
+    fn audit_forms_reset_button_click() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" value="x" style="width:300px"><button type="reset" id="r">Reset</button></form>"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        click_id(&mut e, "r");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "x");
+    }
+
+    /// (38) A reset after a select pick restores the selected-by-default option. Chromium: "b".
+    #[test]
+    fn audit_forms_reset_restores_select() {
+        let mut e = audit_js_page("", r#"<form id="f"><select id="s"><option value="a">A</option><option value="b" selected>B</option></select></form>"#, "document.getElementById('s').value = 'a'; document.getElementById('f').reset()");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "b");
+    }
+
+    // -- output, datalist --
+
+    /// (39) `<output>`: value is its text, defaultValue stays after a value write, `form` associates. Chromium: "5|5,7,f".
+    #[test]
+    fn audit_forms_output_element() {
+        let mut e = audit_js_page("", r#"<form id="f"><output id="o" name="o">5</output></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var o = document.getElementById('o'); var v = o.value; o.value = '7'; return v + '|' + [o.defaultValue, o.textContent, o.form.id].join(','); })()"), "5|5,7,f");
+    }
+
+    /// (39) An `<output>` is not submitted. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_output_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><output name="o">5</output><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (40) A `list` datalist: `input.list` is the datalist, and typing still works. Chromium: "d,ab".
+    #[test]
+    fn audit_forms_datalist_input() {
+        let mut e = audit_js_page("", r#"<input id="i" list="d"><datalist id="d"><option value="x"></option></datalist>"#, "");
+        audit_forms_type(&mut e, "i", "ab");
+        assert_eq!(audit_js_probe(&mut e, "(document.getElementById('i').list && document.getElementById('i').list.id) + ',' + document.getElementById('i').value"), "d,ab");
+    }
+
+    // -- details / summary, dialog --
+
+    /// (41) A click on `<summary>` opens its details. Chromium: "true".
+    #[test]
+    fn audit_forms_details_summary_click() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary id="s">More</summary><p>Body</p></details>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('d').open"), "true");
+    }
+
+    /// (41) Enter on a focused summary toggles its details. Chromium: "s,true".
+    #[test]
+    fn audit_forms_details_summary_enter() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary id="s">More</summary><p>Body</p></details>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Enter");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('d').open"), "s,true");
+    }
+
+    /// (41) `open = true` sets the attribute and fires `toggle` asynchronously. Chromium: "attr:true,sync,toggle:open".
+    #[test]
+    fn audit_forms_details_toggle_event() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary>More</summary></details>"#, "var xd = document.getElementById('d'); xd.addEventListener('toggle', function (ev) { L('toggle:' + ev.newState); }); xd.open = true; L('attr:' + xd.hasAttribute('open')); L('sync')");
+        assert_eq!(live_loop_frames(&mut e, "attr:true,sync,toggle:open", 250), "attr:true,sync,toggle:open");
+    }
+
+    /// (42) KNOWN DEFECT: a `method=dialog` form's submit button. Browser: the dialog closes with returnValue "ok" ("false,ok"),
+    /// no navigation. Today: "true," (still open, no returnValue), no navigation. Cause: nothing closes the dialog: the
+    /// engine's builder returns None for method dialog (handlers/aether/src/forms/mod.rs:481-483) and the script road's
+    /// `navigate` (js/forms.rs:330) has no dialog arm (not traced further). Owed AETHER-FORMS-METHOD-DIALOG.
+    #[test]
+    fn audit_forms_dialog_method_closes_known_defect() {
+        let mut e = audit_js_page("", r#"<dialog id="d" open><form method="dialog"><button id="b" value="ok">OK</button></form></dialog>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('d').open + ',' + document.getElementById('d').returnValue"), audit_forms_nav(&mut e)), ("true,".to_string(), "none".to_string()), "today: still open (browser: false,ok)");
+    }
+
+    // -- focus order --
+
+    /// (45) Tab skips disabled and tabindex=-1; Shift+Tab goes back. Chromium: "a,d,e,d".
+    #[test]
+    fn audit_forms_tab_order_skips() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled><input id="c" tabindex="-1"><input id="d"><button id="e">Go</button>"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab", "Tab", "Shift+Tab"]), "a,d,e,d");
+    }
+
+    /// (45) A positive tabindex comes first. Chromium: "b,a".
+    #[test]
+    fn audit_forms_tab_order_positive_tabindex() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" tabindex="1">"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab"]), "b,a");
+    }
+
+    /// (45) Tab from a clicked field moves to the next one. Chromium: "b".
+    #[test]
+    fn audit_forms_tab_from_clicked_field() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b"><input id="c">"#, "");
+        click_id(&mut e, "a");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab"]), "b");
+    }
+
+    // -- form pseudo-classes --
+
+    const AUDIT_FORMS_GREEN: &str = "rgb(0, 128, 0)";
+
+    /// (45) `:focus` matches the clicked input. Chromium: green background. (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_pseudo_focus() {
+        let mut e = audit_js_page("<style>#i:focus { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i">"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) `:focus` paints: the clicked input's box shows the green background. Chromium: green pixels. (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_pseudo_focus_paints() {
+        let mut e = audit_js_page("<style>#i:focus { background: rgb(0, 200, 0) }</style>", r#"<input id="i">"#, "");
+        click_id(&mut e, "i");
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", |p| p == (0, 200, 0)) > 50, "focused field paints green");
+    }
+
+    /// (45) `:disabled` matches a disabled input. Chromium: green.
+    #[test]
+    fn audit_forms_pseudo_disabled() {
+        let mut e = audit_js_page("<style>#i:disabled { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i" disabled>"#, "");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) KNOWN DEFECT: `:checked` on a checkbox the user clicked (attribute absent). Browser: rgb(0, 128, 0). Today:
+    /// rgba(0, 0, 0, 0). Cause: css_core's `html_state` `S::Checked` (unaos/libs/web/css_core/src/matching.rs:110-113) reads the
+    /// `checked` ATTRIBUTE, never the dirty checkedness a click sets (the realm's `page.checked`, js/html.rs:962). Owed
+    /// AETHER-CSS-CHECKED-DIRTY.
+    #[test]
+    fn audit_forms_pseudo_checked_after_click_known_defect() {
+        let mut e = audit_js_page("<style>#c:checked { background-color: rgb(0, 128, 0) }</style>", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        assert_eq!(audit_css_cs(&mut e, "c", "background-color"), "rgba(0, 0, 0, 0)", "today: no match (browser: green)");
+    }
+
+    /// (45) `:required` matches a required input. Chromium: green.
+    #[test]
+    fn audit_forms_pseudo_required() {
+        let mut e = audit_js_page("<style>#i:required { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i" required>"#, "");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) `:read-only` matches a readonly input and a plain div, not an editable input. Chromium: "true,true,false".
+    #[test]
+    fn audit_forms_pseudo_read_only() {
+        let mut e = audit_js_page("", r#"<input id="a" readonly><div id="b">x</div><input id="c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':read-only'); }).join(',')"), "true,true,false");
+    }
+
+    /// (45) KNOWN DEFECT: `:default` on the form's default button. Browser: "true,false,true". Today: "false,false,true". Cause:
+    /// css_core's `html_state` `S::Default` (unaos/libs/web/css_core/src/matching.rs:114-117) has only the checkbox / radio /
+    /// option arms, no default-button arm. Owed AETHER-CSS-DEFAULT-BUTTON.
+    #[test]
+    fn audit_forms_pseudo_default_known_defect() {
+        let mut e = audit_js_page("", r#"<form><button id="a">A</button><button id="b">B</button><input type="checkbox" id="c" checked></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':default'); }).join(',')"), "false,false,true", "today: no button arm (browser: true,false,true)");
+    }
+
+    /// (45) KNOWN DEFECT: `:indeterminate` on a script-indeterminate checkbox and an unchecked radio group. Browser: "true,true".
+    /// Today: "false,false". Cause: css_core's `html_state` (unaos/libs/web/css_core/src/matching.rs:102-132) has no
+    /// `S::Indeterminate` arm (the `_ => false` fallback). Owed AETHER-CSS-INDETERMINATE.
+    #[test]
+    fn audit_forms_pseudo_indeterminate_known_defect() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c"><input type="radio" name="r" id="r">"#, "document.getElementById('c').indeterminate = true");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').matches(':indeterminate') + ',' + document.getElementById('r').matches(':indeterminate')"), "false,false", "today: no arm (browser: true,true)");
+    }
+
+    /// (45) `:placeholder-shown` is in flight (SR1263) and not probed; `:optional` matches a non-required input. Chromium: "true,false".
+    #[test]
+    fn audit_forms_pseudo_optional() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" required>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':optional') + ',' + document.getElementById('b').matches(':optional')"), "true,false");
+    }
+
+    /// (45) `:enabled` matches an enabled input, not a disabled one. Chromium: "true,false".
+    #[test]
+    fn audit_forms_pseudo_enabled() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':enabled') + ',' + document.getElementById('b').matches(':enabled')"), "true,false");
+    }
+
+    // ---- AETHERAUDITTEXTPATTERNS (LEDGER SR1273): everyday text / typography / inline-layout patterns probed against Chromium's answers (named tail block) ----
+    //
+    // Fonts the ranges assume (the host's Chromium-Linux generic table, text_host `LINUX_GENERICS`): sans-serif = Arial ->
+    // Liberation Sans (16px: space 4.45, `a` 8.9, `0` 8.9, x-height 8.3, ascent 14.5, normal line height about 18),
+    // serif = Liberation Serif, monospace -> DejaVu Sans Mono (0.602em), system-ui -> fontconfig `sans` (Inter here).
+
+    /// AETHERAUDITTEXTPATTERNS (SR1273): `#id`'s getBoundingClientRect (l, t, w, h) on a fresh `audit_css_engine` page.
+    fn audit_text_rect(css: &str, body: &str, id: &str) -> (f64, f64, f64, f64) {
+        let mut e = audit_css_engine(css, body);
+        imgalt_rect(&mut e, id)
+    }
+
+    /// AETHERAUDITTEXTPATTERNS (SR1273): the leftmost and rightmost columns of `x0..x1` holding dark ink in rows `y0..y1`.
+    fn audit_text_ink_x(e: &crate::AetherEngine, x0: usize, x1: usize, y0: usize, y1: usize) -> Option<(usize, usize)> {
+        let cols: Vec<usize> = (x0..x1).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        Some((*cols.first()?, *cols.last()?))
+    }
+
+    // (1) white-space: normal
+
+    /// (1) `white-space: normal` collapses a run of spaces: "a     b" is as wide as "a b".
+    #[test]
+    fn audit_text_ws_normal_collapses_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5 && b > 10.0, "browser: equal widths ({a} vs {b})");
+    }
+
+    /// (1) a source newline under `normal` is a space: "a\nb" stays on one 20px line.
+    #[test]
+    fn audit_text_ws_normal_newline_is_space() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"line-height:20px\">a\nb</div>", "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (1) a long sentence wraps in a 100px box under `normal` (several 20px lines).
+    #[test]
+    fn audit_text_ws_normal_wraps() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: three or more lines ({})", r.3);
+    }
+
+    // (2) nowrap
+
+    /// (2) `white-space: nowrap` keeps the sentence on one line in a 100px box.
+    #[test]
+    fn audit_text_ws_nowrap_one_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (2) KNOWN DEFECT: `scrollWidth` of a 100px nowrap box holding a ~300px line. Browser: about 300. Today: 100.
+    /// Cause: handlers/aether/src/js/cssom.rs:1351 answers `scrollWidth` as the border box minus borders (`w - bl -
+    /// br`), never the overflow extent. Owed AETHER-CSSOM-SCROLL-WIDTH-OVERFLOW.
+    #[test]
+    fn audit_text_ws_nowrap_scroll_width_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="width:100px;overflow:hidden;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#);
+        let sw = js_num(&mut e, "document.getElementById('d').scrollWidth");
+        assert_eq!(sw.round(), 100.0, "today: the client width (browser: about 300)");
+    }
+
+    // (3) pre
+
+    /// (3) `white-space: pre` keeps the four extra spaces: 4 x 4.45 = 17.8px wider than "a b" (Liberation Sans).
+    #[test]
+    fn audit_text_ws_pre_keeps_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    /// (3) a newline under `pre` breaks the line: two 20px lines.
+    #[test]
+    fn audit_text_ws_pre_newline_breaks() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"white-space:pre;line-height:20px\">a\nb</div>", "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    // (4) pre-wrap
+
+    /// (4) `pre-wrap` wraps a long sentence in a 100px box.
+    #[test]
+    fn audit_text_ws_pre_wrap_wraps() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;white-space:pre-wrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: several lines ({})", r.3);
+    }
+
+    /// (4) `pre-wrap` keeps the spaces (17.8 wider than "a b").
+    #[test]
+    fn audit_text_ws_pre_wrap_keeps_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre-wrap">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    // (5) pre-line
+
+    /// (5) `pre-line` keeps a newline: "a     b\nc" is two lines.
+    #[test]
+    fn audit_text_ws_pre_line_keeps_newline() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"white-space:pre-line;line-height:20px\">a     b\nc</div>", "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    /// (5) `pre-line` collapses spaces: "a     b" as wide as "a b".
+    #[test]
+    fn audit_text_ws_pre_line_collapses_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre-line">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    // (6) break-spaces / (7) trailing-space hang
+
+    /// (6) `break-spaces`: 30 trailing spaces after "ab" in a 60px box wrap onto further lines (Chrome: 3 or more lines).
+    #[test]
+    fn audit_text_ws_break_spaces_wraps_spaces() {
+        let body = format!("<div id=\"d\" style=\"width:60px;white-space:break-spaces;line-height:20px\">ab{}</div>", " ".repeat(30));
+        let r = audit_text_rect("", &body, "d");
+        assert!(r.3 >= 40.0, "browser: the spaces wrap ({})", r.3);
+    }
+
+    /// (7) KNOWN DEFECT: `pre-wrap` with 30 trailing spaces after "ab" in 60px. Browser: one line (preserved trailing
+    /// spaces hang, css-text-3 §4.1.3). Today: 60 (three lines). Cause: handlers/aether/src/fonts/lines.rs:150-158
+    /// places every space run through `place_word` as content, so trailing spaces wrap like `break-spaces`. Owed
+    /// AETHER-TEXT-PRE-WRAP-HANG.
+    #[test]
+    fn audit_text_ws_pre_wrap_trailing_spaces_hang_known_defect() {
+        let body = format!("<div id=\"d\" style=\"width:60px;white-space:pre-wrap;line-height:20px\">ab{}</div>", " ".repeat(30));
+        let r = audit_text_rect("", &body, "d");
+        assert_eq!(r.3.round(), 60.0, "today: the spaces wrap (browser: 20)");
+    }
+
+    // (8) tabs and tab-size
+
+    /// (8) a tab at the line start under `pre` advances to 8 spaces: "\tb" as wide as "        b".
+    #[test]
+    fn audit_text_tab_default_eight_spaces() {
+        let mut e = audit_css_engine("", "<div><span id=\"a\" style=\"white-space:pre\">\tb</span></div><div><span id=\"b\" style=\"white-space:pre\">        b</span></div>");
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.6, "browser: equal, 44.5 ({a} vs {b})");
+    }
+
+    /// (8) KNOWN DEFECT: `tab-size: 2` on "\tb". Browser: 26.7 wide. Today: 44.5 (the 8-space stop). Cause:
+    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
+    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    #[test]
+    fn audit_text_tab_size_two_known_defect() {
+        let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:2\">\tb</span>", "a");
+        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 26.7)", r.2);
+    }
+
+    /// (8) KNOWN DEFECT: `tab-size: 0` on "\tb". Browser: 8.9 wide. Today: 44.5 (the 8-space stop). Cause:
+    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
+    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    #[test]
+    fn audit_text_tab_size_zero_known_defect() {
+        let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:0\">\tb</span>", "a");
+        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 8.9)", r.2);
+    }
+
+    // (9) overflow-wrap
+
+    /// (9) by default a 178px word in a 50px box is not broken: one line (it overflows).
+    #[test]
+    fn audit_text_overflow_wrap_default_overflows() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one overflowing line");
+    }
+
+    /// (9) `overflow-wrap: break-word` breaks the word inside the box: 4 lines (178 / 50).
+    #[test]
+    fn audit_text_overflow_wrap_break_word() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;overflow-wrap:break-word">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    /// (9) `overflow-wrap: anywhere` breaks the word too.
+    #[test]
+    fn audit_text_overflow_wrap_anywhere() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;overflow-wrap:anywhere">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    /// (9) KNOWN DEFECT: a float with `overflow-wrap: anywhere` in a zero-width box. Browser: one glyph wide
+    /// (anywhere's opportunities count toward min-content). Today: 89 (the whole word). Cause:
+    /// unaos/libs/web/layout_core/src/tree.rs:1587 `min_content_width` measures the run at width 0 through
+    /// `measure_text_run`, which never takes anywhere's opportunities (not traced further). Owed AETHER-OVERFLOW-WRAP-
+    /// ANYWHERE-MIN.
+    #[test]
+    fn audit_text_overflow_wrap_anywhere_min_content_known_defect() {
+        let r = audit_text_rect("", r#"<div style="width:0"><div id="f" style="float:left;overflow-wrap:anywhere">aaaaaaaaaa</div></div>"#, "f");
+        assert!(r.2 > 80.0, "today: the whole word ({}; browser: under 12)", r.2);
+    }
+
+    /// (9) `break-word` does not shrink the min-content: the float keeps the whole word (89px).
+    #[test]
+    fn audit_text_overflow_wrap_break_word_min_content_keeps_word() {
+        let r = audit_text_rect("", r#"<div style="width:0"><div id="f" style="float:left;overflow-wrap:break-word">aaaaaaaaaa</div></div>"#, "f");
+        assert!(r.2 > 80.0, "browser: the whole word, 89 ({})", r.2);
+    }
+
+    // (10) word-break
+
+    /// (10) KNOWN DEFECT: "aaaa <span>bbbbbbbbbbbbbbbbbbbb</span>" in 100px. Browser: the long word moves to line 2
+    /// (top about 20). Today: it stays on line 1 (top 1) and overflows. Cause: a text run that follows an item ending
+    /// in a collapsible space starts `glued` (handlers/aether/src/fonts/lines.rs:115, `glued: prior && !mode.lead`), so
+    /// there is no break opportunity before it. Owed AETHER-LINE-BREAK-AFTER-ITEM-SPACE.
+    #[test]
+    fn audit_text_word_break_normal_moves_word_known_defect() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px">aaaa <span id="w">bbbbbbbbbbbbbbbbbbbb</span></div>"#, "w");
+        assert!(r.1 < 5.0, "today: on line 1 ({}; browser: about 20)", r.1);
+    }
+
+    /// (10) `word-break: break-all` fills line 1: the long word starts after "aaaa " on line 1.
+    #[test]
+    fn audit_text_word_break_break_all_fills_line() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px;word-break:break-all">aaaa <span id="w">bbbbbbbbbbbbbbbbbbbb</span></div>"#, "w");
+        assert!(r.1 < 5.0, "browser: starts on line 1 ({})", r.1);
+    }
+
+    /// (10) `word-break: keep-all` keeps a CJK run together: one line in a 50px box.
+    #[test]
+    fn audit_text_word_break_keep_all_cjk() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;word-break:keep-all">中文中文中文中文</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (10) the legacy `word-break: break-word` breaks a long word like `overflow-wrap: anywhere`.
+    #[test]
+    fn audit_text_word_break_break_word_legacy() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;word-break:break-word">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    // (11) long URL
+
+    /// (11) a long URL overflows a 100px box by default (its unbreakable tail is ~380px).
+    #[test]
+    fn audit_text_long_url_overflows() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px"><span id="u">https://example.com/averyveryverylongpathsegmentwithoutanybreaks</span></div>"#, "u");
+        assert!(r.2 > 100.0, "browser: wider than the box ({})", r.2);
+    }
+
+    /// (11) with `overflow-wrap: anywhere` every line of the URL fits the box.
+    #[test]
+    fn audit_text_long_url_breaks_anywhere() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px;overflow-wrap:anywhere"><span id="u">https://example.com/averyveryverylongpathsegmentwithoutanybreaks</span></div>"#, "u");
+        assert!(r.2 <= 100.5 && r.3 > 40.0, "browser: fits, several lines ({} x {})", r.2, r.3);
+    }
+
+    // (12) <wbr> / (13) soft hyphen / (14) hyphens
+
+    /// (12) KNOWN DEFECT: "aaaaaa<wbr>bbbbbb" in 60px. Browser: two lines. Today: one (20). Cause: `wbr` is an ordinary
+    /// empty inline (unaos/libs/web/layout_core/src/tree.rs:168) that adds no break opportunity, and the run after it
+    /// starts glued (handlers/aether/src/fonts/lines.rs:115). Owed AETHER-TEXT-WBR.
+    #[test]
+    fn audit_text_wbr_breaks_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa<wbr>bbbbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 40)");
+    }
+
+    /// (13) an unbroken soft hyphen is invisible: "aaa&shy;bbb" as wide as "aaabbb".
+    #[test]
+    fn audit_text_shy_invisible_unbroken() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">aaa&shy;bbb</span></div><div><span id="b">aaabbb</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (13) KNOWN DEFECT: a line broken at a soft hyphen. Browser: a hyphen glyph ends line 1 (ink to x 55+). Today: no
+    /// hyphen (ink ends at 52, the last a). Cause: handlers/aether/src/fonts/lines.rs:182 `soft_pieces` breaks at
+    /// U+00AD (font_core's UAX #14 opportunities) but nothing inserts the hyphen into the broken line (not traced
+    /// further). Owed AETHER-TEXT-SOFT-HYPHEN.
+    #[test]
+    fn audit_text_shy_break_shows_hyphen_known_defect() {
+        let e = audit_css_engine("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa&shy;bbbbbb</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r <= 53), "today: no hyphen ({ink:?})");
+    }
+
+    /// (14) KNOWN DEFECT: `hyphens: none` over "aaaaaa&shy;bbbbbb" in 60px. Browser: one line (soft hyphens are no
+    /// opportunity). Today: two (40). Cause: layout_core has no `hyphens` arm (unaos/libs/web/layout_core/src/css.rs
+    /// `apply_declaration` :427), so handlers/aether/src/fonts/lines.rs:182 `soft_pieces` keeps the U+00AD opportunity
+    /// whatever the value. Owed AETHER-CSS-HYPHENS.
+    #[test]
+    fn audit_text_hyphens_none_no_break_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px;hyphens:none">aaaaaa&shy;bbbbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "today: breaks at the soft hyphen (browser: 20)");
+    }
+
+    /// (14) KNOWN DEFECT: `hyphens: auto`, `lang=en`, "a internationalization" in 80px. Browser: "a inter-" on line 1
+    /// (Chrome with its hyphenation dictionary; unsure whether every Linux build ships it). Today: "a" alone (ink ends
+    /// at 8). Cause: no `hyphens` arm in layout_core and no hyphenation dictionary
+    /// (unaos/libs/web/layout_core/src/css.rs `apply_declaration` :427). Owed AETHER-CSS-HYPHENS.
+    #[test]
+    fn audit_text_hyphens_auto_known_defect() {
+        let e = audit_css_engine("", r#"<div id="d" lang="en" style="width:80px;line-height:20px;hyphens:auto">a internationalization</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 200, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r < 20), "today: no hyphenation ({ink:?})");
+    }
+
+    // (15) nbsp / (16) CJK / (17) punctuation / line-break
+
+    /// (15) KNOWN DEFECT: "aaaa&nbsp;bbbb" in 40px. Browser: one line (U+00A0 is no break opportunity). Today: two
+    /// (40). Cause: handlers/aether/src/fonts/lines.rs:120 splits collapsible text with `split_whitespace`, whose
+    /// Unicode White_Space set includes U+00A0. Owed AETHER-TEXT-NBSP-BREAK.
+    #[test]
+    fn audit_text_nbsp_no_break_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:40px;line-height:20px">aaaa&nbsp;bbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "today: breaks at the nbsp (browser: 20)");
+    }
+
+    /// (15) the same with an ordinary space breaks: two lines.
+    #[test]
+    fn audit_text_space_breaks() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:40px;line-height:20px">aaaa bbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    /// (16) CJK ideographs break between characters: eight 16px ideographs in 50px take 3 or more lines.
+    #[test]
+    fn audit_text_cjk_breaks_between_ideographs() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px">中文中文中文中文</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: wraps ({})", r.3);
+    }
+
+    /// (17) no break before a closing period: "bb aaaa." in 60px ("bb aaaa" fits, the period would not) moves
+    /// "aaaa." whole to line 2, so line 1 holds only "bb" (ink ends before x 25). Span-free: a span here meets
+    /// `audit_text_word_break_normal_moves_word_known_defect`'s cause instead.
+    #[test]
+    fn audit_text_no_break_before_period() {
+        let e = audit_css_engine("", r#"<div style="width:60px;line-height:20px">bb aaaa.</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r < 25), "browser: the word and its period on line 2 ({ink:?})");
+    }
+
+    /// (17) KNOWN DEFECT: `line-break: anywhere` on a 178px word in 50px. Browser: four lines. Today: one (20). Cause:
+    /// layout_core has no `line-break` arm (unaos/libs/web/layout_core/src/css.rs `apply_declaration` :427; only
+    /// js/typed_om.rs names it). Owed AETHER-CSS-LINE-BREAK.
+    #[test]
+    fn audit_text_line_break_anywhere_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;line-break:anywhere">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 80)");
+    }
+
+    // (18) text-align
+
+    /// (18) the initial alignment is left: ink starts at x < 3.
+    #[test]
+    fn audit_text_align_left() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "browser: at the left ({ink:?})");
+    }
+
+    /// (18) `text-align: right`: ink ends at the right edge (>= 394).
+    #[test]
+    fn audit_text_align_right() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:right">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| r >= 394 && l > 350), "browser: at the right ({ink:?})");
+    }
+
+    /// (18) `text-align: center`: the ink's middle is at x 200 +- 4.
+    #[test]
+    fn audit_text_align_center() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:center">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| (196..=204).contains(&((l + r) / 2))), "browser: centred ({ink:?})");
+    }
+
+    // (19) justify / text-align-last
+
+    /// (19) `justify`: a non-last line fills the 200px width (ink to >= 195).
+    #[test]
+    fn audit_text_justify_fills_line() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 195), "browser: line 1 justified ({ink:?})");
+    }
+
+    /// (19) `justify` leaves the last line start-aligned (four words end near 156).
+    #[test]
+    fn audit_text_justify_last_line_start() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 20, 40);
+        assert!(ink.is_some_and(|(_, r)| r < 165), "browser: not justified ({ink:?})");
+    }
+
+    /// (19) `text-align-last: justify` justifies a single (last) line.
+    #[test]
+    fn audit_text_align_last_justify() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify;text-align-last:justify">aa aa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 195), "browser: justified ({ink:?})");
+    }
+
+    /// (19) `text-align-last: center` centres the last line in 200px.
+    #[test]
+    fn audit_text_align_last_center() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align-last:center">aa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| (96..=104).contains(&((l + r) / 2))), "browser: centred ({ink:?})");
+    }
+
+    // (20) start / end with direction
+
+    /// (20) `direction: rtl` with the initial `start`: right-aligned.
+    #[test]
+    fn audit_text_align_start_rtl() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;direction:rtl">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (20) `text-align: end` in LTR is right.
+    #[test]
+    fn audit_text_align_end_ltr() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:end">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (20) `text-align: end` in RTL is left.
+    #[test]
+    fn audit_text_align_end_rtl() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;direction:rtl;text-align:end">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 6), "browser: at the left ({ink:?})");
+    }
+
+    // (21) text-indent
+
+    /// (21) KNOWN DEFECT: `text-indent: 40px`. Browser: line 1 ink from x 40. Today: from 1. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
+    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_first_line_known_defect() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+    }
+
+    /// (21) the indent is the first line's only: line 2 starts at x < 3.
+    #[test]
+    fn audit_text_indent_not_second_line() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 20, 40);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "browser: line 2 not indented ({ink:?})");
+    }
+
+    /// (21) KNOWN DEFECT: a hanging indent (`padding-left: 40px; text-indent: -40px`). Browser: line 1 at x < 3, line 2
+    /// at 40. Today: both at 41. Cause: unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the
+    /// image-replacement hide (<= -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_hanging_known_defect() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;padding-left:40px;text-indent:-40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let a = audit_text_ink_x(&e, 0, 300, 0, 20);
+        assert!(a.is_some_and(|(l, _)| (39..=43).contains(&l)), "today: line 1 at the padding edge ({a:?})");
+    }
+
+    /// (21) KNOWN DEFECT: `text-indent: 10%` of 400px. Browser: ink from 40. Today: from 1. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
+    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_percent_known_defect() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-indent:10%">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+    }
+
+    // (22) letter-spacing / (23) word-spacing
+
+    /// (22) `letter-spacing: 5px` adds 5px after each of four characters: +20 exactly.
+    #[test]
+    fn audit_text_letter_spacing_adds() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abcd</span></div><div><span id="b" style="letter-spacing:5px">abcd</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d - 20.0).abs() < 0.6, "browser: +20 ({d})");
+    }
+
+    /// (22) a negative `letter-spacing: -1px` narrows by 4.
+    #[test]
+    fn audit_text_letter_spacing_negative() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abcd</span></div><div><span id="b" style="letter-spacing:-1px">abcd</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d + 4.0).abs() < 0.6, "browser: -4 ({d})");
+    }
+
+    /// (23) `word-spacing: 10px` adds 10px per space: "a b c" +20.
+    #[test]
+    fn audit_text_word_spacing_adds() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">a b c</span></div><div><span id="b" style="word-spacing:10px">a b c</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d - 20.0).abs() < 0.6, "browser: +20 ({d})");
+    }
+
+    // (24) text-transform
+
+    /// (24) `text-transform: uppercase` leaves the DOM text alone: textContent "abc".
+    #[test]
+    fn audit_text_transform_dom_unchanged() {
+        let mut e = audit_css_engine("", r#"<span id="t" style="text-transform:uppercase">abc</span>"#);
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').textContent"), "abc");
+    }
+
+    /// (24) uppercase widens "abc" (ABC is about 33 vs 26).
+    #[test]
+    fn audit_text_transform_uppercase_widens() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abc</span></div><div><span id="b" style="text-transform:uppercase">abc</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(b > a + 4.0, "browser: wider ({a} vs {b})");
+    }
+
+    /// (24) `capitalize`: "hello world" as wide as "Hello World".
+    #[test]
+    fn audit_text_transform_capitalize() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="text-transform:capitalize">hello world</span></div><div><span id="b">Hello World</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (24) `lowercase`: "ABC" as wide as "abc".
+    #[test]
+    fn audit_text_transform_lowercase() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="text-transform:lowercase">ABC</span></div><div><span id="b">abc</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (24) the computed `text-transform` reads back "uppercase".
+    #[test]
+    fn audit_text_transform_computed() {
+        let mut e = audit_css_engine("#t { text-transform: uppercase }", r#"<span id="t">abc</span>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "text-transform"), "uppercase");
+    }
+
+    /// (24) KNOWN DEFECT: `innerText` of an uppercase-transformed "abc". Browser: "ABC" (the rendered text). Today:
+    /// "abc". Cause: handlers/aether/src/js/html.rs:498 `inner_text_of` walks the DOM text and never applies the
+    /// computed `text-transform` (not the hidden-text part, SR1263). Owed AETHER-INNERTEXT-TRANSFORM.
+    #[test]
+    fn audit_text_transform_inner_text_known_defect() {
+        let mut e = audit_css_engine("", r#"<span id="t" style="text-transform:uppercase">abc</span>"#);
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').innerText"), "abc", "today: untransformed (browser: ABC)");
+    }
+
+    // (25) small-caps
+
+    /// (25) `font-variant: small-caps` paints synthesized small capitals: narrower than "ABC", not the plain width.
+    #[test]
+    fn audit_text_small_caps_paints() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abc</span></div><div><span id="b" style="font-variant:small-caps">abc</span></div><div><span id="c">ABC</span></div>"#);
+        let (a, b, c) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2, imgalt_rect(&mut e, "c").2);
+        assert!(b < c - 3.0 && (b - a).abs() > 0.5, "browser: small capitals ({a} / {b} / {c})");
+    }
+
+    // (26) text-decoration
+
+    /// (26) `underline` (red): every red row is in the lower half of the 20px text's box.
+    #[test]
+    fn audit_text_decoration_underline_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.5), "browser: under the text ({rows:?}, h {h})");
+    }
+
+    /// (26) `line-through`: the red rows are in the middle band (0.3 .. 0.7 of the box).
+    #[test]
+    fn audit_text_decoration_line_through_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:line-through rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
+    }
+
+    /// (26) `overline`: the red rows are in the top 0.3 of the box.
+    #[test]
+    fn audit_text_decoration_overline_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "browser: over the text ({rows:?}, h {h})");
+    }
+
+    /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
+    #[test]
+    fn audit_text_decoration_color_longhand() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration-line:underline;text-decoration-color:rgb(0,0,255)">mmmm</span>"#);
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.2 > 200 && p.0 < 80 && p.1 < 80).0;
+        assert!(!rows.is_empty(), "browser: a blue underline");
+    }
+
+    /// (26) `text-decoration-thickness: 4px` paints at least 4 rows and 2 more than the auto thickness.
+    #[test]
+    fn audit_text_decoration_thickness() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline rgb(255,0,0);text-decoration-thickness:4px">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        assert!(b >= 4 && b >= a + 2, "browser: thicker ({a} vs {b} rows)");
+    }
+
+    /// (26) `text-underline-offset: 8px` moves the underline down (its first row more than 2px below the auto one).
+    #[test]
+    fn audit_text_decoration_underline_offset() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline rgb(255,0,0);text-underline-offset:8px">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!a.is_empty() && !b.is_empty() && b[0] > a[0] + 2, "browser: lower ({a:?} vs {b:?})");
+    }
+
+    /// (26) a `wavy` underline spans more rows than a solid one (the wave's amplitude).
+    #[test]
+    fn audit_text_decoration_wavy() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline wavy rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        assert!(b > a, "browser: a wave ({a} vs {b} rows)");
+    }
+
+    /// (26) a `dotted` underline paints some, but fewer, red pixels than a solid one.
+    #[test]
+    fn audit_text_decoration_dotted() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline dotted rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert!(b > 0 && b < a, "browser: dots ({a} vs {b} px)");
+    }
+
+    /// (26) a `dashed` underline paints some, but fewer, red pixels than a solid one.
+    #[test]
+    fn audit_text_decoration_dashed() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline dashed rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert!(b > 0 && b < a, "browser: dashes ({a} vs {b} px)");
+    }
+
+    /// (26) an ancestor's underline propagates under an inline child's text.
+    #[test]
+    fn audit_text_decoration_propagates_inline() {
+        let mut e = audit_css_engine("", r#"<span style="font-size:20px;text-decoration:underline rgb(255,0,0)">aa <b id="c">mmmm</b></span>"#);
+        let rows = deco_per_line_rows(&mut e, "c", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty(), "browser: underlined");
+    }
+
+    /// (26) an ancestor's underline does not propagate into an inline-block child: no red under it.
+    #[test]
+    fn audit_text_decoration_not_into_inline_block() {
+        let mut e = audit_css_engine("", r#"<span style="font-size:20px;text-decoration:underline rgb(255,0,0)">aa <span id="c" style="display:inline-block">mmmm</span></span>"#);
+        let n = deco_per_line_rows(&mut e, "c", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert_eq!(n, 0, "browser: no underline under the inline-block");
+    }
+
+    /// (26) `text-decoration: none` on a link removes the UA underline (no full-width blue row), which a plain link has.
+    #[test]
+    fn audit_text_decoration_none_on_link() {
+        fn underlined(e: &mut crate::AetherEngine, id: &str) -> bool {
+            let (l, t, w, h) = imgalt_rect(e, id);
+            let e: &crate::AetherEngine = e;
+            (t.max(0.0) as usize..((t + h) as usize + 8).min(199)).any(|y| {
+                (l.max(0.0) as usize..((l + w) as usize).min(399)).filter(|&x| { let p = imgalt_px(e, x, y); p.2 > 150 && p.0 < 100 && p.1 < 100 }).count() as f64 >= 0.8 * w
+            })
+        }
+        let mut e = audit_css_engine("", r##"<div><a id="a" href="#x" style="font-size:20px">mmmm</a></div><div><a id="b" href="#x" style="font-size:20px;text-decoration:none">mmmm</a></div>"##);
+        assert_eq!((underlined(&mut e, "a"), underlined(&mut e, "b")), (true, false), "browser: the plain link underlined, the none link not");
+    }
+
+    // (27) text-shadow
+
+    /// (27) `text-shadow: 6px 0 0 red` paints red ink 6px right of the glyph's ink (5..7).
+    #[test]
+    fn audit_text_shadow_offset() {
+        let mut e = audit_css_engine("", r#"<span id="s" style="font-size:40px;text-shadow:6px 0 0 rgb(255,0,0)">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "s");
+        let (x0, x1, y0, y1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399), t.max(0.0) as usize, ((t + h) as usize).min(199));
+        let first = |f: &dyn Fn((u8, u8, u8)) -> bool| (x0..x1).find(|&x| (y0..y1).any(|y| f(imgalt_px(&e, x, y))));
+        let (dark, red) = (first(&|p| p.0 < 128 && p.1 < 128 && p.2 < 128), first(&|p| p.0 > 200 && p.1 < 80 && p.2 < 80));
+        assert!(matches!((dark, red), (Some(d), Some(r)) if (5..=7).contains(&(r as i64 - d as i64))), "browser: shadow 6px right ({dark:?} / {red:?})");
+    }
+
+    // (28) line-height
+
+    /// (28) a unitless `line-height: 2` inherits as a factor: a 32px child's line is 64px.
+    #[test]
+    fn audit_text_line_height_unitless_inherits_factor() {
+        let r = audit_text_rect("", r#"<div style="line-height:2"><div id="c" style="font-size:32px">x</div></div>"#, "c");
+        assert_eq!(r.3.round(), 64.0, "browser: 64");
+    }
+
+    /// (28) a length `line-height: 30px` makes a 30px line.
+    #[test]
+    fn audit_text_line_height_length() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px">x</div>"#, "d");
+        assert_eq!(r.3.round(), 30.0, "browser: 30");
+    }
+
+    /// (28) a percentage inherits the computed px: 200% of 10px is 20px, kept by a 32px child.
+    #[test]
+    fn audit_text_line_height_percent_inherits_computed() {
+        let r = audit_text_rect("", r#"<div style="font-size:10px;line-height:200%"><div id="c" style="font-size:32px">x</div></div>"#, "c");
+        assert_eq!(r.3.round(), 20.0, "browser: 20");
+    }
+
+    /// (28) `line-height: normal` for 16px Liberation Sans is about 18px (17 .. 19.5).
+    #[test]
+    fn audit_text_line_height_normal() {
+        let r = audit_text_rect("", r#"<div id="d">x</div>"#, "d");
+        assert!((17.0..19.5).contains(&r.3), "browser: about 18 ({})", r.3);
+    }
+
+    /// (28) the computed `line-height: normal` reads back "normal".
+    #[test]
+    fn audit_text_line_height_normal_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "normal");
+    }
+
+    /// (28) the computed unitless `line-height: 2` at 16px reads back "32px".
+    #[test]
+    fn audit_text_line_height_unitless_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:2">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "32px");
+    }
+
+    // (29) half-leading / (30) tall inline
+
+    /// (29) half-leading: in a 40px line the capitals' ink is centred (its middle row 17 .. 23).
+    #[test]
+    fn audit_text_half_leading_centres() {
+        let e = audit_css_engine("", r#"<div style="line-height:40px">MMMM</div>"#);
+        let rows: Vec<usize> = (0..40).filter(|&y| imgalt_ink(&e, 0, 100, y, y + 1) > 0).collect();
+        let mid = rows.first().zip(rows.last()).map(|(a, b)| (a + b) / 2);
+        assert!(mid.is_some_and(|m| (17..=23).contains(&m)), "browser: centred ({rows:?})");
+    }
+
+    /// (30) a 32px span inside 16px text grows the line box (over 30px).
+    #[test]
+    fn audit_text_tall_span_grows_line() {
+        let r = audit_text_rect("", r#"<div id="d">aa <span style="font-size:32px">BB</span></div>"#, "d");
+        assert!(r.3 > 30.0, "browser: about 37 ({})", r.3);
+    }
+
+    /// (30) a 50px inline-block on the baseline grows a 20px line to 50 + the strut's descent (52 .. 57).
+    #[test]
+    fn audit_text_tall_inline_block_grows_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:20px">aa <span style="display:inline-block;width:10px;height:50px"></span></div>"#, "d");
+        assert!((52.0..57.0).contains(&r.3), "browser: about 54 ({})", r.3);
+    }
+
+    // (31) vertical-align
+
+    /// (31) two 10x10 inline-blocks in a 40px line: `#r` on the baseline, `#v` at `VALIGN`.
+    const AUDIT_TEXT_VALIGN: &str = r#"<div style="line-height:40px"><span id="r" style="display:inline-block;width:10px;height:10px"></span>x<span id="v" style="display:inline-block;width:10px;height:10px;vertical-align:VALIGN"></span></div>"#;
+
+    /// (31) `vertical-align: top` puts the box at the line box's top (0).
+    #[test]
+    fn audit_text_valign_top() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "top"));
+        let v = imgalt_rect(&mut e, "v").1;
+        assert!(v.abs() < 0.6, "browser: 0 ({v})");
+    }
+
+    /// (31) `vertical-align: bottom` puts the box's bottom at the line's bottom (top 30).
+    #[test]
+    fn audit_text_valign_bottom() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "bottom"));
+        let v = imgalt_rect(&mut e, "v").1;
+        assert!((v - 30.0).abs() < 0.6, "browser: 30 ({v})");
+    }
+
+    /// (31) `middle` centres the box on baseline + half the x-height: about 0.85 below the baseline box's top (-0.5 .. 2.5).
+    #[test]
+    fn audit_text_valign_middle() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "middle"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-0.5..2.5).contains(&d), "browser: about +0.85 ({d})");
+    }
+
+    /// (31) `vertical-align: 10px` raises the box exactly 10px.
+    #[test]
+    fn audit_text_valign_length() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "10px"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d + 10.0).abs() < 0.6, "browser: -10 ({d})");
+    }
+
+    /// (31) `vertical-align: -5px` lowers it exactly 5px.
+    #[test]
+    fn audit_text_valign_negative_length() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "-5px"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d - 5.0).abs() < 0.6, "browser: +5 ({d})");
+    }
+
+    /// (31) `vertical-align: 50%` raises by half the 40px line-height: 20px.
+    #[test]
+    fn audit_text_valign_percent() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "50%"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d + 20.0).abs() < 0.6, "browser: -20 ({d})");
+    }
+
+    /// (31) `sub` lowers the box (Chrome: font-size / 5 + 1, about 4.2).
+    #[test]
+    fn audit_text_valign_sub() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "sub"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((2.0..7.0).contains(&d), "browser: about +4 ({d})");
+    }
+
+    /// (31) `super` raises the box (Chrome: font-size / 3 + 1, about 6.3).
+    #[test]
+    fn audit_text_valign_super() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "super"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-10.0..-3.0).contains(&d), "browser: about -6 ({d})");
+    }
+
+    /// (31) `text-top` aligns the box with the parent's ascent (about 4.5 above the baseline box: -6 .. -3).
+    #[test]
+    fn audit_text_valign_text_top() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "text-top"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-6.0..-3.0).contains(&d), "browser: about -4.5 ({d})");
+    }
+
+    // (32) strut / font-size: 0
+
+    /// (32) an empty line box from a lone `<br>` has the strut's 30px line height.
+    #[test]
+    fn audit_text_strut_br_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px"><br></div>"#, "d");
+        assert_eq!(r.3.round(), 30.0, "browser: 30");
+    }
+
+    /// (32) an empty inline makes no line box: the block is 0 tall.
+    #[test]
+    fn audit_text_strut_empty_inline_no_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px"><span></span></div>"#, "d");
+        assert_eq!(r.3.round(), 0.0, "browser: 0");
+    }
+
+    /// (32) the space between two inline-blocks is a 4.45px gap (b at 23.5 .. 25).
+    #[test]
+    fn audit_text_inline_block_space_gap() {
+        let r = audit_text_rect("", r#"<div><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
+        assert!((23.5..25.0).contains(&r.0), "browser: 24.45 ({})", r.0);
+    }
+
+    /// (32) `font-size: 0` on the parent removes that gap: b at 20.
+    #[test]
+    fn audit_text_font_size_zero_collapses_gap() {
+        let r = audit_text_rect("", r#"<div style="font-size:0"><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
+        assert!((r.0 - 20.0).abs() < 0.5, "browser: 20 ({})", r.0);
+    }
+
+    // (33) font shorthand
+
+    /// (33) `font: italic bold 20px/30px serif` sets style, weight, size and line-height.
+    #[test]
+    fn audit_text_font_shorthand_longhands() {
+        let mut e = audit_css_engine("#d { font: italic bold 20px/30px serif }", r#"<div id="d">x</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var s = getComputedStyle(document.getElementById('d')); return [s.fontStyle, s.fontWeight, s.fontSize, s.lineHeight].join('|'); })()");
+        assert_eq!(got, "italic|700|20px|30px");
+    }
+
+    /// (33) the shorthand's family reads back "serif".
+    #[test]
+    fn audit_text_font_shorthand_family() {
+        let mut e = audit_css_engine("#d { font: italic bold 20px/30px serif }", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-family"), "serif");
+    }
+
+    /// (33) the shorthand resets `line-height` to normal when it names none.
+    #[test]
+    fn audit_text_font_shorthand_resets_line_height() {
+        let mut e = audit_css_engine("#d { line-height: 50px; font: 20px sans-serif }", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "normal");
+    }
+
+    /// (33) a system keyword `font: caption` is accepted: it overrides an earlier `font-size: 40px` (Chrome: the
+    /// system UI size, never 40px).
+    #[test]
+    fn audit_text_font_system_keyword() {
+        let mut e = audit_css_engine("#d { font-size: 40px; font: caption }", r#"<div id="d">x</div>"#);
+        let fs = audit_css_cs(&mut e, "d", "font-size");
+        assert!(fs != "40px" && !fs.is_empty(), "browser: the system size ({fs})");
+    }
+
+    // (34) font-family
+
+    /// (34) an unknown first family falls through to the next (monospace): "iii" as wide as "MMM".
+    #[test]
+    fn audit_text_font_family_fallback_order() {
+        let mut e = audit_css_engine("", r#"<div style="font-family:NoSuchFontXyz, monospace"><span id="a">iii</span><br><span id="b">MMM</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5 && a > 20.0, "browser: monospace ({a} vs {b})");
+    }
+
+    /// (34) `monospace` (DejaVu Sans Mono, 0.602em): ten M's are 90 .. 105 wide.
+    #[test]
+    fn audit_text_font_family_monospace_advance() {
+        let r = audit_text_rect("", r#"<span id="a" style="font-family:monospace">MMMMMMMMMM</span>"#, "a");
+        assert!((90.0..105.0).contains(&r.2), "browser: about 96 ({})", r.2);
+    }
+
+    /// (34) `serif` and `sans-serif` measure differently.
+    #[test]
+    fn audit_text_font_family_serif_differs() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:serif">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() > 1.0, "browser: different ({a} vs {b})");
+    }
+
+    /// (34) `system-ui` resolves to the desktop face (fontconfig `sans`, Inter here), not Arial's metrics.
+    #[test]
+    fn audit_text_font_family_system_ui() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:system-ui">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > 20.0 && (a - b).abs() > 0.5, "browser: a different face ({a} vs {b})");
+    }
+
+    // (35) font-weight
+
+    /// (35) `font-weight: 700` (Liberation Sans Bold) widens "Hello world" by more than 2px.
+    #[test]
+    fn audit_text_font_weight_bold_wider() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">Hello world</span></div><div><span id="b" style="font-weight:700">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(b > a + 2.0, "browser: wider ({a} vs {b})");
+    }
+
+    /// (35) `bolder` from 400 computes to 700; `lighter` from 700 to 400; `bolder` from 700 to 900 (css-fonts-4 table).
+    #[test]
+    fn audit_text_font_weight_relative() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-weight:bolder">x</span></div><div style="font-weight:700"><span id="b" style="font-weight:lighter">x</span><span id="c" style="font-weight:bolder">x</span></div>"#);
+        let got = [audit_css_cs(&mut e, "a", "font-weight"), audit_css_cs(&mut e, "b", "font-weight"), audit_css_cs(&mut e, "c", "font-weight")].join("|");
+        assert_eq!(got, "700|400|900");
+    }
+
+    /// (35) a numeric `font-weight: 550` reads back "550".
+    #[test]
+    fn audit_text_font_weight_numeric_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-weight:550">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-weight"), "550");
+    }
+
+    // (36) synthetic bold / italic, oblique
+
+    /// (36) synthetic bold: IPAGothic has no bold face, yet bold paints at least 10% more ink.
+    #[test]
+    fn audit_text_synthetic_bold() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font:20px IPAGothic">MMMM</span></div><div><span id="b" style="font:bold 20px IPAGothic">MMMM</span></div>"#);
+        let dark = |p: (u8, u8, u8)| p.0 < 128 && p.1 < 128 && p.2 < 128;
+        let (a, b) = (audit_css_count(&mut e, "a", dark), audit_css_count(&mut e, "b", dark));
+        assert!(a > 0 && b as f64 > a as f64 * 1.1, "browser: emboldened ({a} vs {b} px)");
+    }
+
+    /// (36) an upright "l" has no slant (pin of the measuring road).
+    #[test]
+    fn audit_text_upright_no_slant() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s.abs() <= 1), "browser: upright ({s:?})");
+    }
+
+    /// (36) `font-style: italic` slants the "l" (top ink more than 3px right of the bottom).
+    #[test]
+    fn audit_text_italic_slants() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px;font-style:italic">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    /// (36) `font-style: oblique` slants too.
+    #[test]
+    fn audit_text_oblique_slants() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px;font-style:oblique">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    /// (36) synthetic italic: IPAGothic has no italic face, yet italic slants its "l".
+    #[test]
+    fn audit_text_synthetic_italic() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font:italic 60px IPAGothic">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    // (37) font-stretch / (38) font-size
+
+    /// (37) KNOWN DEFECT: computed `font-stretch: condensed`. Browser: "75%" (Chrome serializes the percentage). Today:
+    /// "condensed". Cause: unaos/libs/web/layout_core/src/css.rs:1301-1303 stores the stretch, but getComputedStyle
+    /// answers the declared keyword (not traced further into js/cssom.rs). Owed AETHER-CSSOM-FONT-STRETCH-PERCENT.
+    #[test]
+    fn audit_text_font_stretch_computed_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-stretch:condensed">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-stretch"), "condensed", "today: the keyword (browser: 75%)");
+    }
+
+    /// (38) the absolute keywords: medium 16, small 13, x-large 24, xx-small 9.
+    #[test]
+    fn audit_text_font_size_keywords() {
+        let mut e = audit_css_engine("", r#"<div id="a" style="font-size:medium">x</div><div id="b" style="font-size:small">x</div><div id="c" style="font-size:x-large">x</div><div id="d" style="font-size:xx-small">x</div>"#);
+        let got = ["a", "b", "c", "d"].iter().map(|i| audit_css_cs(&mut e, i, "font-size")).collect::<Vec<_>>().join("|");
+        assert_eq!(got, "16px|13px|24px|9px");
+    }
+
+    /// (38) `larger` / `smaller` from 16px are 19.2 / 13.33 (the 1.2 ratio).
+    #[test]
+    fn audit_text_font_size_larger_smaller() {
+        let mut e = audit_css_engine("", r#"<div id="a" style="font-size:larger">x</div><div id="b" style="font-size:smaller">x</div>"#);
+        let got = audit_js_probe(&mut e, "['a', 'b'].map(function (i) { return Math.round(parseFloat(getComputedStyle(document.getElementById(i)).fontSize) * 100) / 100; }).join('|')");
+        assert_eq!(got, "19.2|13.33");
+    }
+
+    /// (38) `2rem` = 32px, `1.5em` of a 20px parent = 30px, `150%` of it = 30px.
+    #[test]
+    fn audit_text_font_size_rem_em_percent() {
+        let mut e = audit_css_engine("", r#"<div style="font-size:20px"><span id="a" style="font-size:2rem">x</span><span id="b" style="font-size:1.5em">x</span><span id="c" style="font-size:150%">x</span></div>"#);
+        let got = ["a", "b", "c"].iter().map(|i| audit_css_cs(&mut e, i, "font-size")).collect::<Vec<_>>().join("|");
+        assert_eq!(got, "32px|30px|30px");
+    }
+
+    // (39) font-kerning / font-feature-settings / font-variant-numeric
+
+    /// (39) `font-variant-numeric: tabular-nums`: "234" as wide as "000" (Liberation's digits share one advance; "111"
+    /// is avoided because the face kerns the 1-1 pair, in Chrome too).
+    #[test]
+    fn audit_text_tabular_nums_equal_widths() {
+        let mut e = audit_css_engine("", r#"<div style="font-variant-numeric:tabular-nums"><span id="a">234</span><br><span id="b">000</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (39) the computed `font-variant-numeric` reads back "tabular-nums".
+    #[test]
+    fn audit_text_font_variant_numeric_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-variant-numeric:tabular-nums">1</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-variant-numeric"), "tabular-nums");
+    }
+
+    /// (39) KNOWN DEFECT: `font-kerning: none` on "AVAVAVAV". Browser: about 8px wider than the kerned default
+    /// (Liberation Sans A-V about -1.2px; unsure of the exact pair value). Today: equal (77 vs 77, both kerned). Cause:
+    /// handlers/aether/src/fonts/shape.rs:64 shapes with `kerning: true` always and layout_core has no `font-kerning`
+    /// arm. Owed AETHER-FONT-KERNING.
+    #[test]
+    fn audit_text_font_kerning_none_wider_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">AVAVAVAV</span></div><div><span id="b" style="font-kerning:none">AVAVAVAV</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "today: kerned both ways ({a} vs {b})");
+    }
+
+    /// (39) the computed `font-kerning` reads back "none".
+    #[test]
+    fn audit_text_font_kerning_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-kerning:none">1</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-kerning"), "none");
+    }
+
+    /// (39) KNOWN DEFECT: `CSS.supports('font-feature-settings', '"tnum"')`. Browser: true. Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-feature-settings` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-FONT-FEATURE-SETTINGS.
+    #[test]
+    fn audit_text_font_feature_settings_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('font-feature-settings', '\"tnum\"')"), "false", "today: unsupported (browser: true)");
+    }
+
+    // (40) font-size-adjust
+
+    /// (40) KNOWN DEFECT: `CSS.supports('font-size-adjust', '0.5')`. Browser: true (Chrome 127+). Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-size-adjust` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-FONT-SIZE-ADJUST.
+    #[test]
+    fn audit_text_font_size_adjust_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('font-size-adjust', '0.5')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (40) KNOWN DEFECT: `font-size-adjust: 1` on "xxxx". Browser: about 1.93x as wide (x-height made 16px). Today:
+    /// equal (32 vs 32). Cause: handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-
+    /// size-adjust` is not a property Aether parses (`property_supported` / `declaration_parses`); the declaration is
+    /// dropped. Owed AETHER-FONT-SIZE-ADJUST.
+    #[test]
+    fn audit_text_font_size_adjust_scales_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">xxxx</span></div><div><span id="b" style="font-size-adjust:1">xxxx</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "today: unscaled ({a} vs {b})");
+    }
+
+    // (41) direction / unicode-bidi
+
+    /// (41) a `dir=rtl` Hebrew paragraph right-aligns.
+    #[test]
+    fn audit_text_rtl_paragraph_right() {
+        let e = audit_css_engine("", r#"<p dir="rtl" style="margin:0;line-height:20px">שלום</p>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (41) KNOWN DEFECT: two Hebrew words in separate spans in an LTR paragraph. Browser: the first word right of the
+    /// second (the RTL run reorders). Today: left of it (0 vs 31). Cause: layout_core places a line's items in logical
+    /// order: the only bidi-aware inline step is the plaintext paragraph direction
+    /// (unaos/libs/web/layout_core/src/inline.rs:362 and :1386); there is no UAX #9 L2 reordering across inline boxes
+    /// (not traced further). Owed AETHER-BIDI-REORDER-INLINES.
+    #[test]
+    fn audit_text_bidi_rtl_run_in_ltr_known_defect() {
+        let mut e = audit_css_engine("", r#"<div dir="ltr"><span id="a">אבג</span> <span id="b">דהו</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "today: logical order ({a} vs {b})");
+    }
+
+    /// (41) two Latin words in an RTL paragraph keep their LTR order: the first word is left of the second.
+    #[test]
+    fn audit_text_bidi_ltr_run_in_rtl() {
+        let mut e = audit_css_engine("", r#"<div dir="rtl"><span id="a">abc</span> <span id="b">def</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "browser: LTR order ({a} vs {b})");
+    }
+
+    /// (41) `dir=auto` picks RTL for Hebrew: right-aligned.
+    #[test]
+    fn audit_text_dir_auto_hebrew() {
+        let e = audit_css_engine("", r#"<div dir="auto" style="line-height:20px">שלום</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (41) KNOWN DEFECT: `<bdo dir=rtl>` over two spans "a" "b". Browser: "b" left of "a". Today: "a" left (0 vs 9).
+    /// Cause: layout_core places a line's items in logical order: the only bidi-aware inline step is the plaintext
+    /// paragraph direction (unaos/libs/web/layout_core/src/inline.rs:362 and :1386); there is no UAX #9 L2 reordering
+    /// across inline boxes (not traced further). Owed AETHER-BIDI-REORDER-INLINES.
+    #[test]
+    fn audit_text_bdo_reverses_known_defect() {
+        let mut e = audit_css_engine("", r#"<bdo dir="rtl"><span id="a">a</span><span id="b">b</span></bdo>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "today: not reversed ({a} vs {b})");
+    }
+
+    /// (41) a number in an RTL paragraph keeps its LTR digit order: "12" left of "34".
+    #[test]
+    fn audit_text_rtl_numbers_ltr() {
+        let mut e = audit_css_engine("", r#"<div dir="rtl"><span id="a">12</span><span id="b">34</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "browser: LTR digits ({a} vs {b})");
+    }
+
+    // (42) inline boxes across a line break
+
+    const AUDIT_TEXT_SPLIT: &str = r#"<div style="width:100px;line-height:30px">aaaa <span id="s" style="border-left:4px solid rgb(255,0,0);border-right:4px solid rgb(255,0,0)STYLE">bbbb cccc dddd</span></div>"#;
+
+    /// (42) a span split by a line break has two client rects.
+    #[test]
+    fn audit_text_inline_split_two_rects() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        assert_eq!(js_num(&mut e, "document.getElementById('s').getClientRects().length"), 2.0, "browser: two fragments");
+    }
+
+    /// (42) `box-decoration-break: slice` (initial): the first fragment carries the left border.
+    #[test]
+    fn audit_text_inline_slice_first_has_left_border() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[0].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(p.0 > 200 && p.1 < 80 && p.2 < 80, "browser: red ({p:?})");
+    }
+
+    /// (42) slice: the second fragment has no left border.
+    #[test]
+    fn audit_text_inline_slice_second_no_left_border() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[1].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "browser: not red ({p:?})");
+    }
+
+    /// (42) KNOWN DEFECT: `box-decoration-break: clone` on a split span. Browser: the second fragment gets its own red
+    /// left border. Today: no border there (the first glyph's black ink). Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1071-1073 stores `deco_clone`, but its only reader is
+    /// unaos/libs/web/layout_core/src/multicol.rs:467; inline fragments never read it. Owed AETHER-INLINE-DECO-CLONE.
+    #[test]
+    fn audit_text_inline_clone_second_left_border_known_defect() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ";box-decoration-break:clone;-webkit-box-decoration-break:clone"));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[1].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "today: not red ({p:?})");
+    }
+
+    /// (42) a split span's background paints under each fragment (green in both rects).
+    #[test]
+    fn audit_text_inline_background_per_fragment() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ";background:rgb(0,255,0)"));
+        let mut counts = Vec::new();
+        for k in 0..2 {
+            let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[{k}].{m}"));
+            let (l, t, w, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "width"), f(&mut e, "height"));
+            let e2: &crate::AetherEngine = &e;
+            let n = (t.max(0.0) as usize..((t + h) as usize).min(199))
+                .flat_map(|y| (l.max(0.0) as usize..((l + w) as usize).min(399)).map(move |x| (x, y)))
+                .filter(|&(x, y)| { let p = imgalt_px(e2, x, y); p.1 > 200 && p.0 < 80 && p.2 < 80 })
+                .count();
+            counts.push(n);
+        }
+        assert!(counts.iter().all(|&n| n > 20), "browser: green in both fragments ({counts:?})");
+    }
+
+    /// (42) an inline's vertical margin and padding do not move the line: still one 20px line.
+    #[test]
+    fn audit_text_inline_vertical_margin_no_effect() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:20px">aa <span style="margin:30px 0;padding:30px 0">bb</span> cc</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: 20");
+    }
+
+    // (43) inline-block baselines
+
+    /// (43) an inline-block's baseline is its LAST line box: the outside "x" sits on the second 20px line.
+    #[test]
+    fn audit_text_inline_block_last_line_baseline() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px">x<span style="display:inline-block;width:30px">a<br>b</span></div>"#);
+        let (top, bot) = (imgalt_ink(&e, 0, 8, 0, 20), imgalt_ink(&e, 0, 8, 20, 40));
+        assert!(top == 0 && bot > 0, "browser: x on line 2 ({top} / {bot} px)");
+    }
+
+    /// (43) an empty inline-block's baseline is its bottom margin edge: the block's bottom - (box bottom + 5) is the
+    /// strut's part below the baseline (3 .. 6).
+    #[test]
+    fn audit_text_inline_block_empty_baseline() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">x<span id="ib" style="display:inline-block;width:20px;height:30px;margin-bottom:5px"></span></div>"#);
+        let (d, ib) = (imgalt_rect(&mut e, "d"), imgalt_rect(&mut e, "ib"));
+        let below = d.1 + d.3 - (ib.1 + ib.3 + 5.0);
+        assert!((3.0..6.0).contains(&below), "browser: about 4.2 ({below})");
+    }
+
+    /// (43) an `overflow: hidden` inline-block with text also has its baseline at the bottom margin edge.
+    #[test]
+    fn audit_text_inline_block_overflow_hidden_baseline() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">x<span id="ib" style="display:inline-block;overflow:hidden;width:40px;height:30px">a</span></div>"#);
+        let (d, ib) = (imgalt_rect(&mut e, "d"), imgalt_rect(&mut e, "ib"));
+        let below = d.1 + d.3 - (ib.1 + ib.3);
+        assert!((3.0..6.0).contains(&below), "browser: about 4.2 ({below})");
+    }
+
+    // (44) ::first-line / ::first-letter / initial-letter
+
+    const AUDIT_TEXT_PARA: &str = r#"<div id="p" style="width:200px;line-height:20px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#;
+
+    /// (44) KNOWN DEFECT: `::first-line { color: red }`. Browser: a red first line. Today: no red. Cause: rules on this
+    /// pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-FIRST-LINE.
+    #[test]
+    fn audit_text_first_line_color_known_defect() {
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", AUDIT_TEXT_PARA);
+        let n = (0..20).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert_eq!(n, 0, "today: not red (browser: red line 1)");
+    }
+
+    /// (44) `::first-line` leaves line 2 in the element's colour (black ink, no red).
+    #[test]
+    fn audit_text_first_line_only_first() {
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", AUDIT_TEXT_PARA);
+        let red = (20..40).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert!(red == 0 && imgalt_ink(&e, 0, 200, 20, 40) > 0, "browser: line 2 black ({red} red px)");
+    }
+
+    /// (44) KNOWN DEFECT: `::first-line { font-size: 32px }`. Browser: a taller first line (paragraph over 50px).
+    /// Today: 40 (two 20px lines). Cause: rules on this pseudo-element are only ledgered
+    /// (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LINE.
+    #[test]
+    fn audit_text_first_line_font_size_known_defect() {
+        let mut e = audit_css_engine("#p::first-line { font-size: 32px; line-height: normal }", AUDIT_TEXT_PARA);
+        assert_eq!(imgalt_rect(&mut e, "p").3.round(), 40.0, "today: unchanged (browser: over 50)");
+    }
+
+    /// (44) KNOWN DEFECT: `::first-letter { font-size: 48px }`. Browser: the line about 55px. Today: 18. Cause: rules
+    /// on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never
+    /// styled. Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_size_known_defect() {
+        let r = audit_text_rect("#p::first-letter { font-size: 48px }", r#"<div id="p">Hello</div>"#, "p");
+        assert!(r.3 < 20.0, "today: unchanged ({}; browser: about 55)", r.3);
+    }
+
+    /// (44) KNOWN DEFECT: `::first-letter { color: red }`. Browser: a red H. Today: no red. Cause: rules on this
+    /// pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_color_known_defect() {
+        let e = audit_css_engine("#p::first-letter { color: rgb(255, 0, 0) }", r#"<div id="p" style="font-size:30px;line-height:40px">Hello</div>"#);
+        let n = (0..40).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert_eq!(n, 0, "today: not red (browser: a red H)");
+    }
+
+    /// (44) KNOWN DEFECT: a floated 48px `::first-letter` drop cap. Browser: line 2 starts right of the cap (x > 20).
+    /// Today: at x 1. Cause: rules on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in
+    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_drop_cap_known_defect() {
+        let e = audit_css_engine("#p::first-letter { float: left; font-size: 48px; line-height: 1 }", AUDIT_TEXT_PARA);
+        let ink = audit_text_ink_x(&e, 0, 260, 23, 37);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: no drop cap ({ink:?})");
+    }
+
+    /// (44) KNOWN DEFECT: `CSS.supports('initial-letter', '2')`. Browser: true (Chrome 110+). Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `initial-letter` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-CSS-INITIAL-LETTER.
+    #[test]
+    fn audit_text_initial_letter_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('initial-letter', '2')"), "false", "today: unsupported (browser: true)");
+    }
+
+    // (45) lists
+
+    /// (45) a `disc` marker paints ink left of the li (outside, in its 40px padding).
+    #[test]
+    fn audit_text_list_disc_marker() {
+        let e = audit_css_engine("", r#"<ul style="margin:0;padding-left:40px;line-height:20px"><li>x</li></ul>"#);
+        assert!(imgalt_ink(&e, 0, 39, 0, 20) > 0, "browser: a disc");
+    }
+
+    /// (45) `list-style-type: none` paints no marker.
+    #[test]
+    fn audit_text_list_none_marker() {
+        let e = audit_css_engine("", r#"<ul style="margin:0;padding-left:40px;line-height:20px;list-style-type:none"><li>x</li></ul>"#);
+        assert_eq!(imgalt_ink(&e, 0, 39, 0, 20), 0, "browser: no marker");
+    }
+
+    /// (45) `<ol start=100>`: the marker "100." reaches 8+px further left than "1.".
+    #[test]
+    fn audit_text_list_ol_start() {
+        let e = audit_css_engine("", r#"<ol style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol start="100" style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 8 < a && a < 9999, "browser: wider marker ({a} vs {b})");
+    }
+
+    /// (45) `upper-roman` item 8 ("VIII.") reaches 10+px further left than decimal "8.".
+    #[test]
+    fn audit_text_list_upper_roman() {
+        let e = audit_css_engine("", r#"<ol start="8" style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol start="8" style="margin:0;padding-left:60px;line-height:20px;list-style-type:upper-roman"><li>x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 10 < a && a < 9999, "browser: roman wider ({a} vs {b})");
+    }
+
+    /// (45) the computed `list-style-type: lower-alpha` reads back "lower-alpha".
+    #[test]
+    fn audit_text_list_lower_alpha_computed() {
+        let mut e = audit_css_engine("", r#"<ol id="o" style="list-style-type:lower-alpha"><li>x</li></ol>"#);
+        assert_eq!(audit_css_cs(&mut e, "o", "list-style-type"), "lower-alpha");
+    }
+
+    /// (45) an outside marker leaves the li's text at the content edge (x 40).
+    #[test]
+    fn audit_text_list_outside_text_at_edge() {
+        let r = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px"><li><span id="t">x</span></li></ul>"#, "t");
+        assert!((r.0 - 40.0).abs() < 0.6, "browser: 40 ({})", r.0);
+    }
+
+    /// (45) KNOWN DEFECT: `list-style-position: inside`. Browser: the text starts after the in-box marker (x > 50).
+    /// Today: at 40 (the marker stays outside). Cause: layout_core has no `list-style-position` arm (only js/cssom.rs /
+    /// js/typed_om.rs name it). Owed AETHER-LIST-STYLE-POSITION (SR1258's word).
+    #[test]
+    fn audit_text_list_inside_moves_text_known_defect() {
+        let r = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px;list-style-position:inside"><li><span id="t">x</span></li></ul>"#, "t");
+        assert!((r.0 - 40.0).abs() < 0.6, "today: 40 ({}; browser: past 50)", r.0);
+    }
+
+    /// (45) `<ol reversed>` of ten items: the first marker ("10.") reaches 5+px further left than the last ("1.").
+    #[test]
+    fn audit_text_list_reversed() {
+        let items = "<li>x</li>".repeat(10);
+        let e = audit_css_engine("", &format!(r#"<ol reversed style="margin:0;padding-left:60px;line-height:20px">{items}</ol>"#));
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 180, 200).map_or(9999, |v| v.0));
+        assert!(a + 5 < b && b < 9999, "browser: 10 first ({a} vs {b})");
+    }
+
+    /// (45) `<li value=100>`: its marker reaches 8+px further left than a plain first item's.
+    #[test]
+    fn audit_text_list_li_value() {
+        let e = audit_css_engine("", r#"<ol style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol style="margin:0;padding-left:60px;line-height:20px"><li value="100">x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 8 < a && a < 9999, "browser: wider marker ({a} vs {b})");
+    }
+
+    /// (45) nested `counters(item, ".")`: the inner "1.1 " prefix is 11 .. 16px wider than the outer "1 ".
+    #[test]
+    fn audit_text_list_nested_counters() {
+        let mut e = audit_css_engine(
+            "ol { counter-reset: item; list-style: none; margin: 0; padding: 0 } li::before { content: counters(item, \".\") \" \"; counter-increment: item }",
+            r#"<ol><li><span id="o">x</span><ol><li><span id="i">x</span></li></ol></li></ol>"#,
+        );
+        let d = imgalt_rect(&mut e, "i").0 - imgalt_rect(&mut e, "o").0;
+        assert!((11.0..16.0).contains(&d), "browser: about 13.35 ({d})");
+    }
+
+    /// (45) `li::marker { color: red }` paints a red marker.
+    #[test]
+    fn audit_text_list_marker_color() {
+        let e = audit_css_engine("li::marker { color: rgb(255, 0, 0) }", r#"<ul style="margin:0;padding-left:40px;line-height:20px"><li>x</li></ul>"#);
+        let n = (0..20).flat_map(|y| (0..39).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert!(n > 0, "browser: red marker");
+    }
+
+    /// (45) `li::marker { content: "MMMM" }` paints the string as the marker (ink from x < 60 in a 100px padding).
+    #[test]
+    fn audit_text_list_marker_content() {
+        let e = audit_css_engine("li::marker { content: \"MMMM\" }", r#"<ul style="margin:0;padding-left:100px;line-height:20px"><li>x</li></ul>"#);
+        let l = audit_text_ink_x(&e, 0, 99, 0, 20).map_or(9999, |v| v.0);
+        assert!(l < 60, "browser: the string ({l})");
+    }
+
+    // (46) quotes
+
+    /// (46) `<q>` paints its quotes: wider than its text by more than 5px.
+    #[test]
+    fn audit_text_q_quotes_paint() {
+        let mut e = audit_css_engine("", r#"<div><span id="a"><q>x</q></span></div><div><span id="b">x</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > b + 5.0, "browser: quoted ({a} vs {b})");
+    }
+
+    /// (46) a custom `quotes: "<<" ">>"` is used by open-quote / close-quote: over 15px wider than the default quotes.
+    #[test]
+    fn audit_text_custom_quotes() {
+        let mut e = audit_css_engine("#a q { quotes: \"<<\" \">>\" }", r#"<div><span id="a"><q>x</q></span></div><div><span id="b"><q>x</q></span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > b + 15.0, "browser: the custom marks ({a} vs {b})");
+    }
+
+    // (47) accepted values: text-wrap, text-rendering, font smoothing, caret-color, white-space longhands
+
+    /// (47) KNOWN DEFECT: `text-wrap: balance`, eleven 35.6px words in 300px. Browser: 6 / 5, line 1 ending before x
+    /// 260. Today: greedy, line 1 to 275. Cause: unaos/libs/web/layout_core/src/css.rs:4469-4470 records `balance` as
+    /// `text-wrap-style:` and drops it. Owed AETHER-CSS-TEXT-WRAP-STYLE.
+    #[test]
+    fn audit_text_wrap_balance_known_defect() {
+        let words = vec!["aaaa"; 11].join(" ");
+        let e = audit_css_engine("", &format!(r#"<div style="width:300px;line-height:20px;text-wrap:balance">{words}</div>"#));
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 265), "today: greedy ({ink:?})");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('text-wrap', 'pretty')`. Browser: true (Chrome 117+). Today: false. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:4469-4470 records `pretty` as `text-wrap-style:` and drops it, so the
+    /// @supports oracle (handlers/aether/src/css/mod.rs:1919-1922) answers false. Owed AETHER-CSS-TEXT-WRAP-STYLE.
+    #[test]
+    fn audit_text_wrap_pretty_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('text-wrap', 'pretty')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('text-rendering', 'optimizeLegibility')`. Browser: true. Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `text-rendering` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-CSS-TEXT-RENDERING-HINTS.
+    #[test]
+    fn audit_text_rendering_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('text-rendering', 'optimizeLegibility')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('-webkit-font-smoothing', 'antialiased')`. Browser: true (fairly sure Blink
+    /// parses it everywhere). Today: false. Cause: handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported`
+    /// answers false: `-webkit-font-smoothing` is not a property Aether parses (`property_supported` /
+    /// `declaration_parses`). Owed AETHER-CSS-TEXT-RENDERING-HINTS.
+    #[test]
+    fn audit_text_font_smoothing_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('-webkit-font-smoothing', 'antialiased')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) the computed `caret-color` reads back "rgb(255, 0, 0)".
+    #[test]
+    fn audit_text_caret_color_computed() {
+        let mut e = audit_css_engine("", r#"<input id="i" style="caret-color:rgb(255,0,0)">"#);
+        assert_eq!(audit_css_cs(&mut e, "i", "caret-color"), "rgb(255, 0, 0)");
+    }
+
+    /// (47) the longhand `white-space-collapse: preserve` keeps spaces (17.8 wider than "a b").
+    #[test]
+    fn audit_text_white_space_collapse_preserve() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space-collapse:preserve">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    /// (47) the longhand `text-wrap-mode: nowrap` keeps one line.
+    #[test]
+    fn audit_text_wrap_mode_nowrap() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;line-height:20px;text-wrap-mode:nowrap">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    // (48) <br> and clear; <pre> in flex
+
+    /// (48) `<br clear="all">` moves the next line below a 50px float.
+    #[test]
+    fn audit_text_br_clear_attribute() {
+        let r = audit_text_rect("", r#"<div style="float:left;width:50px;height:50px"></div>aa<br clear="all"><span id="s">bb</span>"#, "s");
+        assert!(r.1 >= 49.5, "browser: below the float ({})", r.1);
+    }
+
+    /// (48) `<br style="clear: both">` does the same.
+    #[test]
+    fn audit_text_br_clear_style() {
+        let r = audit_text_rect("", r#"<div style="float:left;width:50px;height:50px"></div>aa<br style="clear:both"><span id="s">bb</span>"#, "s");
+        assert!(r.1 >= 49.5, "browser: below the float ({})", r.1);
+    }
+
+    /// (48) a `<pre>` flex item keeps its newline: two 20px lines.
+    #[test]
+    fn audit_text_pre_in_flex() {
+        let r = audit_text_rect("", "<div style=\"display:flex\"><pre id=\"p\" style=\"margin:0;line-height:20px\">a\nb</pre></div>", "p");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    // (49) intrinsic widths
+
+    /// (49) KNOWN DEFECT: a float in a zero-width box. Browser: its min-content, the longest word (53). Today: 107, its
+    /// max-content. Cause: the shrink-to-fit road excludes floats
+    /// (unaos/libs/web/layout_core/src/blockwidth.rs:211-219); the float's width comes from taffy's fit and answers
+    /// max-content (not traced further). Owed AETHER-LAYOUT-FLOAT-SHRINK-MIN.
+    #[test]
+    fn audit_text_min_content_longest_word_float_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aaaaaa</span></div><div style="width:0"><div id="f" style="float:left">aa aaaaaa aaa</div></div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!(f > w + 40.0, "today: max-content ({w} vs {f})");
+    }
+
+    /// (49) `width: min-content` is the longest word.
+    #[test]
+    fn audit_text_min_content_keyword() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aaaaaa</span></div><div id="f" style="width:min-content">aa aaaaaa aaa</div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!((w - f).abs() < 1.0, "browser: equal ({w} vs {f})");
+    }
+
+    /// (49) `width: max-content` is the unbroken line.
+    #[test]
+    fn audit_text_max_content_keyword() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aa aaaaaa aaa</span></div><div id="f" style="width:max-content">aa aaaaaa aaa</div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!((w - f).abs() < 1.0, "browser: equal ({w} vs {f})");
+    }
+
+    // (50) ch / ex / lh units
+
+    /// (50) `10ch` is ten advances of "0": 89 (88 .. 90).
+    #[test]
+    fn audit_text_unit_ch() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:10ch;height:1px"></div>"#, "d");
+        assert!((88.0..90.0).contains(&r.2), "browser: 89 ({})", r.2);
+    }
+
+    /// (50) `10ex` is ten x-heights: about 83 (75 .. 92).
+    #[test]
+    fn audit_text_unit_ex() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:10ex;height:1px"></div>"#, "d");
+        assert!((75.0..92.0).contains(&r.2), "browser: about 83 ({})", r.2);
+    }
+
+    /// (50) KNOWN DEFECT: `height: 2lh` under `line-height: 25px`. Browser: 50. Today: 0 (dropped). Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:2703-2711 `font_unit_px` has no `lh` / `rlh` arm. Owed AETHER-CSS-LH-UNIT.
+    #[test]
+    fn audit_text_unit_lh_known_defect() {
+        let r = audit_text_rect("", r#"<div style="line-height:25px"><div id="d" style="height:2lh"></div></div>"#, "d");
+        assert_eq!(r.3.round(), 0.0, "today: dropped (browser: 50)");
+    }
+
+    // (51) DOM text geometry, selection, innerText
+
+    const AUDIT_TEXT_TWO_LINES: &str = r#"<div id="d" style="width:100px;line-height:20px">aaaa bbbb cccc dddd</div>"#;
+
+    /// (51) KNOWN DEFECT: `Range.getClientRects()` over a text node on two lines. Browser: 2. Today: throws (not a
+    /// function). Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
+    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    #[test]
+    fn audit_text_range_client_rects_known_defect() {
+        let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getClientRects().length; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 2)");
+    }
+
+    /// (51) KNOWN DEFECT: `Range.getBoundingClientRect()` over the same text. Browser: height about 38.4. Today:
+    /// throws. Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
+    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    #[test]
+    fn audit_text_range_bounding_rect_known_defect() {
+        let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getBoundingClientRect().height; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: about 38.4)");
+    }
+
+    /// (51) KNOWN DEFECT: `document.caretPositionFromPoint(10, 10)` over "aaaa". Browser: "3:1" (the text node, offset
+    /// 1; Chrome 128+). Today: throws. Cause: no `caretPositionFromPoint` anywhere in handlers/aether/src/js/ (grep).
+    /// Owed AETHER-CARET-FROM-POINT.
+    #[test]
+    fn audit_text_caret_position_from_point_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var p = document.caretPositionFromPoint(10, 10); return p.offsetNode.nodeType + ':' + p.offset; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+    }
+
+    /// (51) KNOWN DEFECT: `document.caretRangeFromPoint(10, 10)`. Browser: "3:1". Today: throws. Cause: no
+    /// `caretRangeFromPoint` anywhere in handlers/aether/src/js/ (grep). Owed AETHER-CARET-FROM-POINT.
+    #[test]
+    fn audit_text_caret_range_from_point_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.caretRangeFromPoint(10, 10); return r.startContainer.nodeType + ':' + r.startOffset; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+    }
+
+    /// (51) `Selection.toString()` across two blocks puts a newline between them: "one\ntwo".
+    #[test]
+    fn audit_text_selection_to_string_blocks() {
+        let mut e = audit_css_engine("", r#"<div id="a">one</div><div id="b">two</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var s = getSelection(); s.setBaseAndExtent(document.getElementById('a').firstChild, 0, document.getElementById('b').firstChild, 3); return JSON.stringify(s.toString()); })()");
+        assert_eq!(got, r#""one\ntwo""#);
+    }
+
+    /// (51) `innerText` breaks between blocks: "one\ntwo".
+    #[test]
+    fn audit_text_inner_text_blocks() {
+        let mut e = audit_css_engine("", r#"<div id="w"><div>one</div><div>two</div></div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""one\ntwo""#);
+    }
+
+    /// (51) `innerText` turns `<br>` into a newline: "a\nb".
+    #[test]
+    fn audit_text_inner_text_br() {
+        let mut e = audit_css_engine("", r#"<p id="p">a<br>b</p>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('p').innerText)"), r#""a\nb""#);
+    }
+
+    /// (51) `innerText` puts two required line breaks between paragraphs: "a\n\nb".
+    #[test]
+    fn audit_text_inner_text_paragraphs() {
+        let mut e = audit_css_engine("", r#"<div id="w"><p>a</p><p>b</p></div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""a\n\nb""#);
+    }
+
+    /// (51) `textContent` keeps the source whitespace "  a   b  ".
+    #[test]
+    fn audit_text_text_content_keeps_whitespace() {
+        let mut e = audit_css_engine("", r#"<div id="w">  a   b  </div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').textContent)"), r#""  a   b  ""#);
+    }
+
+    /// (51) `innerText` collapses it as rendered: "a b".
+    #[test]
+    fn audit_text_inner_text_collapses_whitespace() {
+        let mut e = audit_css_engine("", r#"<div id="w">  a   b  </div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""a b""#);
+    }
+
+    /// (51) KNOWN DEFECT: `offsetWidth` of an inline wrapped over two lines. Browser: its fragments' bounding width
+    /// (about 75.6). Today: 36, the first fragment's. Cause: handlers/aether/src/js/cssom.rs:1325 takes the box metrics
+    /// from the first fragment (`offset_held_first`) and :1349 answers its width. Owed AETHER-CSSOM-OFFSET-INLINE-
+    /// BOUNDS.
+    #[test]
+    fn audit_text_offset_width_wrapped_inline_known_defect() {
+        let mut e = audit_css_engine("", r#"<div style="width:100px;line-height:20px">aaaa <span id="s">bbbb cccc dddd</span></div>"#);
+        let w = js_num(&mut e, "document.getElementById('s').offsetWidth");
+        assert!((30.0..40.0).contains(&w), "today: the first fragment ({w}; browser: about 75.6)");
+    }
+
     // ---- AETHERAUDITPLATFORMAPIS (LEDGER SR1276): the platform-API audit (named tail block) ----
 
     /// AETHERAUDITPLATFORMAPIS (SR1276): one RFC 6455 echo loop for `audit_api_server`'s `/ws`: each (unfragmented)
@@ -27112,6 +30074,180 @@ hello!</pre>
     fn audit_api_window_onerror_arguments() {
         let mut e = audit_js_page("", "", "window.onerror = function (m, s, l, c, err) { L('oe:' + arguments.length + ':' + (err instanceof Error) + ':' + typeof l); return true; }; setTimeout(function () { throw new Error('q'); }, 0)");
         assert_eq!(live_loop_frames(&mut e, "oe:5:true:number", 200), "oe:5:true:number");
+    }
+
+    // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit / object-position; gradient layer size / position / repeat (named tail block) ----
+
+    /// SR1265: a 200x100 svg, the left half red, the right half blue.
+    const FIT_WIDE_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='100' height='100' fill='red'/><rect x='100' width='100' height='100' fill='blue'/></svg>";
+    /// SR1265: a 40x40 green svg.
+    const FIT_SMALL_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='lime'/></svg>";
+    /// SR1265: a 400x400 red svg.
+    const FIT_BIG_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='400'><rect width='400' height='400' fill='red'/></svg>";
+    const FIT_W: (u8, u8, u8) = (255, 255, 255);
+    const FIT_R: (u8, u8, u8) = (255, 0, 0);
+    const FIT_G: (u8, u8, u8) = (0, 255, 0);
+    const FIT_B: (u8, u8, u8) = (0, 0, 255);
+
+    /// SR1265: an img `src` with inline `style` (display:block) at the page origin, ticked and painted.
+    fn img_fit_engine(style: &str, src: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine("", &format!(r#"<img id="i" style="display:block;{style}" src="{src}">"#));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1265: `contain` letterboxes a red square in 200x100: image pixels exactly x 50..150, the bars the backdrop.
+    #[test]
+    fn img_object_fit_contain_letterboxes() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let row: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(row, vec![FIT_W, FIT_R, FIT_R, FIT_W]);
+    }
+
+    /// SR1265: `cover` scales a 200x100 red|blue image into 100x100 keeping its aspect (200x100, centred): only the centre band
+    /// shows (x 0..50 red, 50..100 blue); nothing paints outside the box.
+    #[test]
+    fn img_object_fit_cover_crops_keeps_aspect() {
+        let e = img_fit_engine("width:100px;height:100px;object-fit:cover", FIT_WIDE_SVG);
+        let got: Vec<_> = [(0, 50), (49, 50), (50, 50), (99, 99), (100, 50), (50, 100)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_B, FIT_B, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `none` paints a 40x40 image at its natural size, centred in 200x100 (x 80..120, y 30..70).
+    #[test]
+    fn img_object_fit_none_natural_centred() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none", FIT_SMALL_SVG);
+        let got: Vec<_> = [(80, 30), (119, 69), (79, 50), (120, 50), (100, 29), (100, 70)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `scale-down`: a 400x400 image shrinks as `contain` (100x100 at x 50); a 40x40 one stays natural (as `none`).
+    #[test]
+    fn img_object_fit_scale_down_both() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_BIG_SVG);
+        let got: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W], "large: contain");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_SMALL_SVG);
+        let got: Vec<_> = [79, 80, 119, 120].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_G, FIT_G, FIT_W], "small: natural");
+    }
+
+    /// SR1265: `object-position` `0 0` / `100% 100%` (percentages of the free space) and `10px 20px` (lengths, which the media
+    /// parser ignores: the img road goes through `resolve_bg_geometry`).
+    #[test]
+    fn img_object_position_corners_and_lengths() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:0 0", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_R, FIT_W), "0 0");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:100% 100%", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R), "100% 100%");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none;object-position:10px 20px", FIT_SMALL_SVG);
+        let got: Vec<_> = [(10, 20), (49, 59), (9, 30), (50, 30), (30, 19), (30, 60)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W], "10px 20px");
+    }
+
+    /// SR1265: a fitted image sits in the CONTENT box: 180x80 content inside 10px padding, `contain` -> 80x80 at x 60..140,
+    /// y 10..90; the padding stays the backdrop.
+    #[test]
+    fn img_object_fit_content_box() {
+        let e = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let got: Vec<_> = [(60, 10), (139, 89), (59, 50), (140, 50), (100, 9), (100, 90)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: a `cover` img inside a rounded `overflow: hidden` box keeps the rounded clip (the corner stays the backdrop).
+    #[test]
+    fn img_object_fit_radius_clip() {
+        let mut e = audit_css_engine(
+            "",
+            &format!(r#"<div style="width:200px;height:100px;overflow:hidden;border-radius:50px"><img style="display:block;width:200px;height:100px;object-fit:cover" src="{AUDIT_CSS_RED_SVG}"></div>"#),
+        );
+        e.tick();
+        e.render_frame();
+        assert_eq!((imgalt_px(&e, 1, 1), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R));
+    }
+
+    /// SR1265: `fill` is today's blit, byte-identical to no `object-fit`, and still over the BORDER box (the padding is
+    /// painted: browsers paint `fill` in the content box; owed AETHER-IMG-FILL-CONTENT-BOX).
+    #[test]
+    fn img_object_fit_fill_identical() {
+        let a = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:fill", FIT_WIDE_SVG);
+        let b = img_fit_engine("width:180px;height:80px;padding:10px", FIT_WIDE_SVG);
+        assert!(a.surface()[..] == b.surface()[..], "fill == unset");
+        assert_eq!((imgalt_px(&a, 2, 2), imgalt_px(&a, 197, 97)), (FIT_R, FIT_B), "today: the padding is painted");
+    }
+
+    /// SR1265: `0 100% / 100% 2px no-repeat` is an underline: rows 18..20 of a 200x20 box red, row 17 the backdrop.
+    #[test]
+    fn gradient_layer_geom_underline() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) no-repeat 0 100% / 100% 2px }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(100, 17), (100, 18), (199, 19), (200, 19), (0, 0)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `background-size: 20px 20px` tiles a hard-stop gradient: period 20 on both axes, red 0..10 blue 10..20.
+    #[test]
+    fn gradient_layer_geom_stripes_tile() {
+        let e = audit_css_engine(
+            "#g { width: 200px; height: 40px; background-image: linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%); background-size: 20px 20px }",
+            r#"<div id="g"></div>"#,
+        );
+        for x in 0..200 {
+            let want = if x % 20 < 10 { FIT_R } else { FIT_B };
+            assert_eq!((imgalt_px(&e, x, 5), imgalt_px(&e, x, 25)), (want, want), "x {x}");
+        }
+    }
+
+    /// SR1265: a single-value `background-size: 50%` on a gradient (no natural ratio) is `50% 100%`: the left half, full height.
+    #[test]
+    fn gradient_layer_geom_single_value_size() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) no-repeat; background-size: 50% }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(50, 0), (99, 19), (100, 10), (150, 10)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: two sized gradient layers over a url layer stack in order (first on top).
+    #[test]
+    fn gradient_layer_geom_layers_stack() {
+        let blue = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='blue'/></svg>";
+        let mut e = audit_css_engine(
+            &format!(r#"#g {{ width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) 0 0 / 50px 100% no-repeat, linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 100px 100% no-repeat, url("{blue}") 0 0 / 150px 100% no-repeat }}"#),
+            r#"<div id="g"></div>"#,
+        );
+        e.tick();
+        e.render_frame();
+        let got: Vec<_> = [25, 75, 125, 175].iter().map(|&x| imgalt_px(&e, x, 10)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_G, FIT_B, FIT_W]);
+    }
+
+    /// SR1265: a gradient with every default is today's one call: the frame equals an explicit `0 0 / auto repeat`.
+    #[test]
+    fn gradient_layer_geom_default_identical() {
+        let g = "linear-gradient(to right, rgb(255, 0, 0), rgb(0, 0, 255))";
+        let a = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} }}"), r#"<div id="g"></div>"#);
+        let b = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} 0 0 / auto repeat }}"), r#"<div id="g"></div>"#);
+        assert!(a.surface()[..] == b.surface()[..]);
+    }
+
+    /// SR1265 (the seat's condition): a 4px dot-grid over an 800x600 box rasterises ONE tile per paint (the buffer road, not
+    /// 30000 per-tile calls) and keeps the period.
+    #[test]
+    fn gradient_layer_geom_small_tiles_one_raster() {
+        crate::render::gradient_layer_rasters(true);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html(
+            "file:///grid.html",
+            "<!doctype html><html><body style=\"margin:0\"><div style=\"width:800px;height:600px;background-image:linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%);background-size:4px 4px\"></div></body></html>",
+            true,
+        );
+        e.render_frame();
+        let calls = crate::render::gradient_layer_rasters(false);
+        assert!((1..=4).contains(&calls), "rasters per load+frame: {calls}");
+        for &(x, y) in &[(0, 0), (1, 300), (2, 7), (3, 599), (797, 1), (798, 598)] {
+            let want = if x % 4 < 2 { FIT_R } else { FIT_B };
+            assert_eq!(imgalt_px(&e, x, y), want, "({x}, {y})");
+        }
     }
 
     // ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): CORS by the spec (asserted on what the server saw), the platform denials, inline module URLs, CompressionStream ----
