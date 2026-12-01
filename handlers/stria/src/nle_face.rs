@@ -579,6 +579,7 @@ impl Face {
     fn press(&mut self, x: f64, y: f64, mods: u8) -> bool {
         self.buttons = true;
         self.pointer = Some((x, y)); if self.snap_off && view::snap_badge_hit(&self.layout(), x, y) { self.drag = None; return self.verb("snap"); } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no scrub (timeline_core view.rs tail)
+        self.state.magnets = if view::press_nosnap(mods & bandy::MOD_ALT != 0, self.snap_off) { Vec::new() } else { view::magnets_of(&self.state, &self.peaks) }; // STRIASNAPMAGNETAUDIO (SR9989): a snapping press finds the audio onsets, a no-snap press clears them (timeline_core view.rs tail)
         if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } if let Some(r) = self.press_gain_env(x, y, mods) { return r; } if let Some(r) = self.press_opacity_key(x, y, mods) { return r; } // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail); STRIAGAINENVDRAG (SR9082): the selected audio clip's envelope point or line (file tail); STRIAOPACITYDRAGPT (SR9113): the selected video clip's opacity point or curve (file tail)
         if let Some(r) = self.press_grab(x, y, mods) { return r; } // STRIAKGAINENV (SR9111): timeline_core's ONE press order before begin_with: the transition edge, the widget pick, the envelope (file tail)
         let l = self.layout();
@@ -20363,5 +20364,60 @@ mod striarulerpresssnap_tests {
         assert_eq!(f.state.playhead, 25);
         assert!(f.on(&btn(false, x2, y, 0)));
         assert_eq!((f.state.playhead, f.state.undo_depth()), (25, 0));
+    }
+}
+// ---- STRIASNAPMAGNETAUDIO (LEDGER SR9989): a snapping press finds the audio onsets (named tail block) ----
+// `press` (one line, in place) fills `state.magnets` through timeline_core's `view::magnets_of` over the face's peak
+// tables when the press snaps (its own `view::press_nosnap` answer is off) and clears it when it does not, so a
+// no-snap press scans nothing and a stale list never serves a later drag. The snap itself is timeline_core's
+// (`view::snap_targets`); no word, key, button or witness field changes.
+
+#[cfg(test)]
+mod striasnapmagnetaudio_tests {
+    use super::*;
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    /// NLE1's fixture; with `hit`, source A's table holds one onset at source tick 16 (bucket 64), on A1's first clip
+    /// (A[13,23)@0) at tick 3.
+    fn face(hit: bool) -> Face {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        if hit {
+            let mut b = vec![0u8; 200];
+            b[64] = 200;
+            let a = f.state.timeline.tracks[1].clips[0].src;
+            f.peaks.map.insert(a, Some(view::Peaks { per_sec: view::PEAKS_PER_SEC, buckets: b, chans: Vec::new(), lod: Vec::new() }));
+        }
+        f
+    }
+
+    /// M3: a snapping press on V1's B[0,10)@10 fills the onsets; moved 59 px left (raw 8 ticks) its in edge lands 3 px
+    /// from the onset at 3 and snaps to it (delta -7, the guide at 3). An Alt press clears the field and does not snap;
+    /// with no table the raw delta stands.
+    #[test]
+    fn striasnapmagnetaudio_face_press_fills_and_drag_snaps() {
+        let mut f = face(true);
+        let l = f.layout();
+        let (x, y) = (l.x_of(15) as f64 + 1.0, l.row_y(0) as f64 + l.row_h as f64 / 2.0);
+        let to = x - 59.0;
+        f.on(&btn(true, x, y, 0));
+        assert_eq!(f.state.magnets, vec![(1, 0, 3)]);
+        f.on(&SMessage::BrowserMouseMove(to, y, 0));
+        assert_eq!(f.dragging().map(|d| (d.kind, d.idx, d.delta, d.guide)), Some((DragKind::Move, 1, -7, Some(3))));
+        f.on(&btn(false, to, y, 0));
+        let mut f = face(true);
+        f.state.magnets = vec![(1, 0, 3)];
+        f.on(&btn(true, x, y, bandy::MOD_ALT));
+        assert!(f.state.magnets.is_empty(), "a no-snap press clears the onsets");
+        f.on(&SMessage::BrowserMouseMove(to, y, bandy::MOD_ALT));
+        assert_eq!(f.dragging().map(|d| (d.delta, d.guide)), Some((-8, None)));
+        let mut f = face(false);
+        f.on(&btn(true, x, y, 0));
+        assert!(f.state.magnets.is_empty(), "no table: no onsets");
+        f.on(&SMessage::BrowserMouseMove(to, y, 0));
+        assert_eq!(f.dragging().map(|d| (d.delta, d.guide)), Some((-8, None)));
     }
 }
