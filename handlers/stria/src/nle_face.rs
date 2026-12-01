@@ -17491,18 +17491,15 @@ impl Face {
 }
 
 /// STRIASELECTIONNOTE: the track's channel name, its kind letter and [`Timeline::track_number`] (`V1`, `A2`); `"-"` for
-/// no such track. The fold swaps this body for `Timeline::track_label` (STRIATRACKLABEL, a sibling branch) once it lands.
+/// no such track. STRIASELECTIONNOTELABEL (SR9843): the body is THE label fn `Timeline::track_label` (the same rule).
 fn selection_label(tl: &Timeline, track: usize) -> String {
-    match (tl.tracks.get(track), tl.track_number(track)) {
-        (Some(tr), Some(n)) => format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
-        _ => String::from("-"),
-    }
+    tl.track_label(track) // STRIASELECTIONNOTELABEL (SR9843): the fold swap done, THE label rule (timeline_core lib.rs)
 }
 
 /// STRIASELECTIONNOTE: tick `t` as the message row words it: `HH:MM:SS:FF` when the time base is an integer fps, the bare
 /// tick otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a sibling branch).
 fn selection_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAMARKERSELECTION (LEDGER SR9418): the marker-selection word's note and refusals (named tail block) ----
 // `marker-selection` (the Mark Selected button) is timeline_core's `EditorState::verb` word (ONE commit); the face words
@@ -18048,12 +18045,9 @@ fn playhead_info_time(tl: &Timeline, t: i64) -> String {
 }
 
 /// STRIAPLAYHEADINFO: track `track` as `V<n>` / `A<n>` through `Timeline::track_number` (`-` when out of range). Fold
-/// swap: `Timeline::track_label` (the same rule).
+/// swap done by STRIASELECTIONNOTELABEL (SR9843): THE label fn `Timeline::track_label` (the same rule).
 fn playhead_info_track(tl: &Timeline, track: usize) -> String {
-    match (tl.tracks.get(track), tl.track_number(track)) {
-        (Some(tr), Some(n)) => format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
-        _ => String::from("-"),
-    }
+    tl.track_label(track) // STRIASELECTIONNOTELABEL (SR9843): the fold swap done, THE label rule (timeline_core lib.rs)
 }
 // ---- STRIASOURCESINFO (LEDGER SR9441): `sources-info`, the source bin's count, unused count and length (named tail block) ----
 // A view word (no undo step, not dirty, the playhead, the selection and the marks untouched): the face note

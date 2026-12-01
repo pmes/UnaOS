@@ -28816,3 +28816,26 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIASELECTIONNOTELABEL (LEDGER SR9843): the swapped label fns ride THE track_label (named tail block) ----
+// `selection_label` (the `selection` and `selection-list` notes) and `playhead_info_track` (the `playhead-info` note) are
+// one-line delegates of `Timeline::track_label`, and `selection_tc` of `timeline_core::editor::jump_tc`: each note's
+// label and time equal those fns' text. The multi-clip `selection` form keeps its track COUNT (`on <k> tracks`).
+#[test]
+fn striaselectionnotelabel_notes_ride_the_one_label_and_tc() {
+    use timeline_core::editor::jump_tc;
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(1, 2).unwrap();
+    let tl = face.state.timeline.clone();
+    let c = tl.tracks[1].clips[2];
+    let reel = tl.source(c.src).map_or("?", |s| s.reel.as_str()).to_string();
+    assert!(face.verb("selection"));
+    assert_eq!(face.note, Some(format!("selection: 1 clip on {}, {} .. {}", tl.track_label(1), jump_tc(&tl, c.at), jump_tc(&tl, c.end()))), "selection_label / selection_tc");
+    assert!(face.verb("selection-list"));
+    assert!(face.note.as_deref().is_some_and(|n| n.contains(&format!("{reel} on {} at {}", tl.track_label(1), jump_tc(&tl, c.at)))), "selection-list rides selection_label: {:?}", face.note);
+    face.state.seek(0);
+    assert!(face.verb("playhead-info"));
+    assert_eq!(face.note.as_deref(), Some(format!("playhead-info: {}, 2 clips: A on {}, A on {}", jump_tc(&tl, 0), tl.track_label(0), tl.track_label(1)).as_str()), "playhead_info_track");
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false), "view words only");
+    println!("striaselectionnotelabel: {} / {} by track_label", tl.track_label(0), tl.track_label(1));
+}
