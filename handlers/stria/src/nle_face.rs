@@ -4438,7 +4438,7 @@ mod striaviewends_tests {
 // kinds list) DROPS it (a same-kind reorder is not seen without a track identity; no op on this cut reorders a track).
 
 /// STRIATRACKHEIGHTPERTRACK: the word's usage.
-const TRACK_HEIGHT_USAGE: &str = "track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"; // STRIATRACKHEIGHTKIND (SR9647): the usage names the kind and bare forms; STRIATRACKHEIGHTRESET (SR9663): and the reset form
+const TRACK_HEIGHT_USAGE: &str = "track-height <track|video|audio> <24|40|64|0|+|->, track-height reset, or track-height alone for the table"; // STRIATRACKHEIGHTKIND (SR9647): the usage names the kind and bare forms; STRIATRACKHEIGHTRESET (SR9663): and the reset form; STRIATRACKHEIGHTSTEP (SR9693): and the + / - steps
 
 impl Face {
     /// STRIATRACKHEIGHTPERTRACK: `track-height <track> <n>` sets (or with `0` drops) one track's own row height (true:
@@ -4453,10 +4453,10 @@ impl Face {
             self.last_error = Some(format!("track-height: usage: {TRACK_HEIGHT_USAGE}"));
             return Some(true);
         };
-        let px = match n.parse::<u32>() {
+        if let Some(up) = track_height_dir(n) { return Some(self.track_height_step_word(w, up)); } let px = match n.parse::<u32>() { // STRIATRACKHEIGHTSTEP (SR9693): `+` / `-` step the track or kind one rung on the ladder (file tail)
             Ok(p) if p == 0 || view::ROW_LADDER.contains(&p) => p,
             _ => {
-                self.last_error = Some(format!("track-height: {n} is not a row height (24, 40, 64, or 0 for the default)"));
+                self.last_error = Some(format!("track-height: {n} is not a row height (24, 40, 64, 0 for the default, or + / - for one rung)"));
                 return Some(true);
             }
         };
@@ -4542,10 +4542,10 @@ mod striatrackheightpertrack_tests {
     fn striatrackheightpertrack_refusals() {
         let mut f = face();
         for (w, text) in [
-            ("track-height V1 64 40", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"),
-            ("track-height V1", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"),
-            ("track-height V1 50", "track-height: 50 is not a row height (24, 40, 64, or 0 for the default)"),
-            ("track-height V1 x", "track-height: x is not a row height (24, 40, 64, or 0 for the default)"),
+            ("track-height V1 64 40", "track-height: usage: track-height <track|video|audio> <24|40|64|0|+|->, track-height reset, or track-height alone for the table"),
+            ("track-height V1", "track-height: usage: track-height <track|video|audio> <24|40|64|0|+|->, track-height reset, or track-height alone for the table"),
+            ("track-height V1 50", "track-height: 50 is not a row height (24, 40, 64, 0 for the default, or + / - for one rung)"),
+            ("track-height V1 x", "track-height: x is not a row height (24, 40, 64, 0 for the default, or + / - for one rung)"),
             ("track-height V2 64", "track-height: no track V2"),
             ("track-height B1 64", "track-height: no track B1"),
         ] {
@@ -4699,8 +4699,8 @@ mod striatrackheightkind_tests {
         assert!(f.verb("track-height"));
         assert_eq!(f.note.take().as_deref(), Some("track-height: V1 64"));
         for (w, text) in [
-            ("track-height video", "track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"),
-            ("track-height audio 50", "track-height: 50 is not a row height (24, 40, 64, or 0 for the default)"),
+            ("track-height video", "track-height: usage: track-height <track|video|audio> <24|40|64|0|+|->, track-height reset, or track-height alone for the table"),
+            ("track-height audio 50", "track-height: 50 is not a row height (24, 40, 64, 0 for the default, or + / - for one rung)"),
         ] {
             assert!(f.verb(w), "{w}");
             assert_eq!(f.last_error.take().as_deref(), Some(text), "{w}");
@@ -4784,9 +4784,186 @@ mod striatrackheightreset_tests {
         assert!(f.verb("track-height V1 64"));
         for w in ["track-height reset 64", "track-height reset V1"] {
             assert!(f.verb(w), "{w}");
-            assert_eq!(f.last_error.take().as_deref(), Some("track-height: usage: track-height <track|video|audio> <24|40|64|0>, track-height reset, or track-height alone for the table"), "{w}");
+            assert_eq!(f.last_error.take().as_deref(), Some("track-height: usage: track-height <track|video|audio> <24|40|64|0|+|->, track-height reset, or track-height alone for the table"), "{w}");
         }
         assert_eq!(f.track_heights(), vec![(0, 64)]);
         println!("striatrackheightreset: two refusals by the usage, table kept");
+    }
+}
+
+// ---- STRIATRACKHEIGHTSTEP (LEDGER SR9693): one rung up or down the row ladder (named tail block) ----
+// NLE-TRACK-HEIGHT-STEP. `track-height <track> +` / `-` step THAT track one rung along timeline_core view's `ROW_LADDER`
+// (24 / 40 / 64) from its current height (its own table height, else the face's `row_h`), through `view::row_step` (the
+// one ladder clamp) and the one setter `Face::track_height_set`; a clamped step is refused by name and the table is
+// unchanged. `track-height video|audio +|-` steps every track of the kind, each from its own height, and counts the
+// moved and the already-at-the-end. A step stores the height explicitly, as `track-height V1 40` does (a track stepped
+// onto the default no longer follows `rows+`). View only: no undo step, not dirty.
+
+/// STRIATRACKHEIGHTSTEP: the step direction a height argument names (`+` up: true, `-` down: false); `None` otherwise.
+fn track_height_dir(n: &str) -> Option<bool> {
+    match n {
+        "+" => Some(true),
+        "-" => Some(false),
+        _ => None,
+    }
+}
+
+impl Face {
+    /// STRIATRACKHEIGHTSTEP: track row `row`'s next rung (`up` or down) from its current height (its own, else
+    /// `row_h`): `Ok(px)` the new height, `Err(px)` the current height when `view::row_step` clamps at the end.
+    fn track_height_rung(&self, row: usize, up: bool) -> Result<u32, u32> {
+        let cur = self.track_heights().iter().find(|&&(r, _)| r == row).map_or(self.row_h(), |&(_, p)| p);
+        let i = view::ROW_LADDER.iter().position(|&p| p == cur).unwrap_or(view::ROW_DEFAULT);
+        match view::row_step(i, if up { "rows+" } else { "rows-" }) {
+            Some(j) if j != i => Ok(view::ROW_LADDER[j]),
+            _ => Err(cur),
+        }
+    }
+    /// STRIATRACKHEIGHTSTEP: `track-height <track|video|audio> +|-` (true: taken, a refusal on the message row). The
+    /// label refusals re-state the parent's texts byte-identically; fold swap: one label resolver shared with
+    /// `track_height_word`'s label lines (STRIATRACKHEIGHTPERTRACK).
+    fn track_height_step_word(&mut self, w: &str, up: bool) -> bool {
+        if let Some(k) = track_height_kind(w) {
+            return self.track_height_step_kind(k, up);
+        }
+        let Some(row) = self.track_height_track(w) else {
+            self.last_error = Some(format!("track-height: no track {w}"));
+            return true;
+        };
+        if row >= view::ROW_TABLE {
+            self.last_error = Some(format!("track-height: {w} is past the per-track rows ({})", view::ROW_TABLE));
+            return true;
+        }
+        let label = self.track_height_label(row);
+        match self.track_height_rung(row, up) {
+            Ok(px) => {
+                self.track_height_set(row, px);
+                self.note = Some(format!("track-height: {label} at {px}"));
+            }
+            Err(px) => self.last_error = Some(format!("track-height: {label} is already at {px}")),
+        }
+        true
+    }
+    /// STRIATRACKHEIGHTSTEP: `track-height video|audio +|-`: every track of kind `k` one rung from its own height through
+    /// the one setter (rows past the table skipped and counted); the note counts the moved and the already-at-the-end,
+    /// and nothing to move is refused by name (true: taken).
+    fn track_height_step_kind(&mut self, k: Kind, up: bool) -> bool {
+        let name = if k == Kind::Video { "video" } else { "audio" };
+        let rows: Vec<usize> = (0..self.state.timeline.tracks.len()).filter(|&t| self.state.timeline.tracks[t].kind == k).collect();
+        if rows.is_empty() {
+            self.last_error = Some(format!("track-height: no {name} track"));
+            return true;
+        }
+        let (mut moved, mut at_end, mut past) = (0usize, 0usize, 0usize);
+        for row in rows {
+            if row >= view::ROW_TABLE {
+                past += 1;
+                continue;
+            }
+            match self.track_height_rung(row, up) {
+                Ok(px) => {
+                    self.track_height_set(row, px);
+                    moved += 1;
+                }
+                Err(_) => at_end += 1,
+            }
+        }
+        if moved == 0 && at_end > 0 && past == 0 {
+            let end = if up { view::ROW_LADDER[view::ROW_LADDER.len() - 1] } else { view::ROW_LADDER[0] };
+            self.last_error = Some(format!("track-height: every {name} track is already at {end}"));
+            return true;
+        }
+        let mut note = format!("track-height: {moved} {name} track{} {} a rung", if moved == 1 { "" } else { "s" }, if up { "up" } else { "down" });
+        if at_end > 0 {
+            note.push_str(&format!(", {at_end} already at the end"));
+        }
+        if past > 0 {
+            note.push_str(&format!(", {past} track{} past the table", if past == 1 { "" } else { "s" }));
+        }
+        self.note = Some(note);
+        true
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightstep_tests {
+    use super::*;
+
+    fn face() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// V1 steps 40 -> 64, refuses at 64, steps down to 24 and refuses there; A1 is untouched and, after `rows+`, refuses
+    /// at 64 from the default; view only (no undo step, not dirty).
+    #[test]
+    fn striatrackheightstep_one_track() {
+        let mut f = face();
+        assert!(f.verb("track-height V1 +"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: V1 at 64"));
+        assert_eq!(f.track_heights(), vec![(0, 64)]);
+        assert!(f.verb("track-height V1 +"));
+        assert_eq!(f.last_error.take().as_deref(), Some("track-height: V1 is already at 64"));
+        assert_eq!(f.track_heights(), vec![(0, 64)]);
+        assert!(f.verb("track-height V1 -"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: V1 at 40"));
+        assert!(f.verb("track-height V1 -"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: V1 at 24"));
+        assert!(f.verb("track-height V1 -"));
+        assert_eq!(f.last_error.take().as_deref(), Some("track-height: V1 is already at 24"));
+        assert_eq!((f.track_heights(), f.track_height(1)), (vec![(0, 24)], ROW_H));
+        assert!(f.verb("rows+"));
+        assert!(f.verb("track-height A1 +"));
+        assert_eq!(f.last_error.take().as_deref(), Some("track-height: A1 is already at 64"));
+        assert_eq!(f.track_heights(), vec![(0, 24)]);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striatrackheightstep: V1 up 1, down 2, 3 ends refused");
+    }
+
+    /// `video +` steps both video tracks, then counts one already at the end, then refuses; `audio -` steps A1.
+    #[test]
+    fn striatrackheightstep_kind() {
+        let (mut tl, src) = synth_fixture();
+        tl.add_track(Kind::Video);
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("track-height video +"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 2 video tracks up a rung"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (2, 64)]);
+        assert!(f.verb("track-height V1 40"));
+        assert!(f.verb("track-height video +"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 1 video track up a rung, 1 already at the end"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (2, 64)]);
+        assert!(f.verb("track-height video +"));
+        assert_eq!(f.last_error.take().as_deref(), Some("track-height: every video track is already at 64"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (2, 64)]);
+        assert!(f.verb("track-height audio -"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 1 audio track down a rung"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (1, 24), (2, 64)]);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striatrackheightstep: video 2 up, 1 up 1 at end, refused, audio 1 down");
+    }
+
+    /// Each refusal names itself on the message row and changes nothing.
+    #[test]
+    fn striatrackheightstep_refusals() {
+        let mut f = face();
+        for (w, text) in [
+            ("track-height V2 +", "track-height: no track V2"),
+            ("track-height B1 -", "track-height: no track B1"),
+            ("track-height V1 + 40", "track-height: usage: track-height <track|video|audio> <24|40|64|0|+|->, track-height reset, or track-height alone for the table"),
+            ("track-height V1 *", "track-height: * is not a row height (24, 40, 64, 0 for the default, or + / - for one rung)"),
+        ] {
+            assert!(f.verb(w), "{w}");
+            assert_eq!(f.last_error.take().as_deref(), Some(text), "{w}");
+        }
+        assert_eq!(f.track_heights(), Vec::new());
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let src = Sources::new(&tl);
+        let mut v = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(v.verb("track-height audio +"));
+        assert_eq!(v.last_error.take().as_deref(), Some("track-height: no audio track"));
+        assert_eq!(v.track_heights(), Vec::new());
+        println!("striatrackheightstep: five refusals named");
     }
 }

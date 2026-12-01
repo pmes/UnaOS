@@ -1325,7 +1325,7 @@ mod striatrackheightpertrack_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(track_rows_json(&face), "");
         let errors = drive(&mut face, "track-height:A1:50");
-        assert_eq!(errors, vec!["track-height: 50 is not a row height (24, 40, 64, or 0 for the default)".to_string()]);
+        assert_eq!(errors, vec!["track-height: 50 is not a row height (24, 40, 64, 0 for the default, or + / - for one rung)".to_string()]);
         println!("striatrackheightpertrack: witness track_rows round trip");
     }
 }
@@ -1370,5 +1370,26 @@ mod striatrackheightreset_tests {
         assert_eq!(face.note.as_deref(), Some("track-height reset: 1 track back to the default 40"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
         println!("striatrackheightreset: reset token empties the rows");
+    }
+}
+
+// ---- STRIATRACKHEIGHTSTEP (LEDGER SR9693): the step track-height token rides the three-part arm (named tail block) ----
+#[cfg(test)]
+mod striatrackheightstep_tests {
+    use super::*;
+
+    /// `--do track-height:V1:+` steps V1 to 64 through the existing three-part arm; a second `+` is refused by name.
+    #[test]
+    fn striatrackheightstep_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "track-height:V1:+");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(track_rows_json(&face), ",\"track_rows\":[[0,64]]");
+        assert_eq!(face.note.as_deref(), Some("track-height: V1 at 64"));
+        let errors = drive(&mut face, "track-height:V1:+");
+        assert_eq!(errors, vec!["track-height: V1 is already at 64".to_string()]);
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        println!("striatrackheightstep: step token up, then refused at the end");
     }
 }
