@@ -2225,7 +2225,7 @@ pub struct ExportJob {
     shown: u64,
     /// NLE5DEXPORTRANGE (SR717): the marked range exported (`None`: the whole timeline), named in the result line.
     range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f64, rate_at: (std::time::Instant, u64), chapters: String, named: bool, marker: Option<String>, // NLE5DEXPORTMESSAGEAUDIO (SR756): the video word and the audio the result line and the witness name; STRIAEXPORTRANGEBAND (SR9099): the entry is named on the running row (a queued start or a marker word, file tail); STRIAEXPORTNAMES (SR9124): the marker entry's real name, on the result line (file tail)
-    sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIAPROXYWORKERSCAN (SR9132): the sources the exported range reads (None: unknown, every reel) (file tail); STRIAPROXYSCAN (SR9116): the sources generation the export cloned (file tail)
+    sgen: u64, used: Option<Vec<timeline_core::SourceId>>, timeline: Timeline, // STRIAEXPORTAGAINSNAPSHOT (SR9887): the timeline this job renders, kept for `export-again as-exported` (file tail); STRIAPROXYWORKERSCAN (SR9132): the sources the exported range reads (None: unknown, every reel) (file tail); STRIAPROXYSCAN (SR9116): the sources generation the export cloned (file tail)
 }
 
 impl Face {
@@ -2283,7 +2283,7 @@ impl Face {
                 export_as_with(&tl, span, &sources, &path, video, audio, Container::Mp4, &mut progress)
             })
             .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, chapters: self.export_chapters(&range), range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false, sgen: self.sources_gen, marker: None, used: range_sources(&self.state.timeline, &span_used, &*self.sources, audio) }); // STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail); STRIAPROXYWORKERSCAN (SR9132): the range's reels, for the stale clause (file tail)
+        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, chapters: self.export_chapters(&range), range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false, sgen: self.sources_gen, marker: None, used: range_sources(&self.state.timeline, &span_used, &*self.sources, audio), timeline: self.state.timeline.clone() }); // STRIAEXPORTAGAINSNAPSHOT (SR9887): the clone the thread renders, the queued snapshot under SR914's swap (file tail); STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail); STRIAPROXYWORKERSCAN (SR9132): the range's reels, for the stale clause (file tail)
         Ok(())
     }
     /// The deterministic seam: start an export of `fmt` into `dir` that holds after frame `k` until it is cancelled (Esc,
@@ -14080,7 +14080,7 @@ impl Face {
 // as `export marker` does). Refused by name: nothing ended yet, busy (running and `EXPORT_QUEUE_MAX` waiting), the marks
 // cleared, no ranged marker of that name. The LIVE timeline is exported, as a fresh `export`. A view word: no commit, no
 // undo step, no dirty document. Face thread only, no lock (the export thread never sees it).
-// Owed: NLE-EXPORT-AGAIN-KEY, NLE-EXPORT-AGAIN-SNAPSHOT, NLE-EXPORT-AGAIN-KERNEL.
+// Owed: NLE-EXPORT-AGAIN-KEY, NLE-EXPORT-AGAIN-KERNEL (NLE-EXPORT-AGAIN-SNAPSHOT BUILT by SR9887: `export-again as-exported`, file tail).
 
 /// STRIAEXPORTAGAIN (SR9183): where an ended export's range came from, re-read when `export-again` replays it.
 #[derive(Debug, Clone, PartialEq)]
@@ -14100,6 +14100,7 @@ pub struct ExportAgain {
     fmt: String,
     range: AgainRange,
     audio: AudioOut,
+    timeline: Option<Timeline>, // STRIAEXPORTAGAINSNAPSHOT (SR9887): the timeline the job rendered (`None`: a preset run keeps none) (file tail)
 }
 
 impl Face {
@@ -14110,7 +14111,7 @@ impl Face {
             (None, Some(r)) => AgainRange::Marks(r.clone()),
             (None, None) => AgainRange::Whole,
         };
-        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio });
+        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio, timeline: Some(j.timeline.clone()) }); // STRIAEXPORTAGAINSNAPSHOT (SR9887): the rendered timeline kept (file tail)
     }
     /// The directory `export-again` would export into; `None` before any export has ended.
     pub fn last_export_dir(&self) -> Option<&std::path::Path> {
@@ -14121,7 +14122,7 @@ impl Face {
     /// ticks a..b)`, `export-again: no ranged marker named <name>`, `export-again: <e>`) or `export_or_queue`'s own line.
     fn export_again_verb(&mut self, v: &str) -> Option<bool> {
         if v != "export-again" {
-            return None;
+            return self.export_again_snapshot_verb(v); // STRIAEXPORTAGAINSNAPSHOT (SR9887): `export-again as-exported` and the usage (file tail)
         }
         let Some(a) = self.last_export.clone() else {
             self.last_error = Some("export-again: nothing finished yet".to_string());
@@ -14262,7 +14263,7 @@ impl Face {
             timeline_core::PresetRange::Marks(a, b) => AgainRange::Marks(a..b),
             timeline_core::PresetRange::Marker(m) => AgainRange::Marker(m),
         };
-        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio }); // STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
+        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, timeline: None }); // STRIAEXPORTAGAINSNAPSHOT (SR9887): a preset keeps no timeline (file tail); STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
     }
 }
 
@@ -20110,5 +20111,58 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAEXPORTAGAINSNAPSHOT (LEDGER SR9887): export-again as-exported replays the timeline the last export rendered (named tail block) ----
+// SR9183 owed NLE-EXPORT-AGAIN-SNAPSHOT (replay the timeline as exported). Every job keeps the timeline `start_export`
+// rendered (`ExportJob.timeline`, the clone the thread takes; under SR914's `start_request` swap that is the queued
+// snapshot) and `remember_export` keeps it in `ExportAgain.timeline`. `export-again as-exported` swaps that timeline into
+// `self.state.timeline` around SR9198's ONE replay `replay_export` (SR914's swap, the same road a queued start takes), so
+// the range is re-read off the snapshot's own marks / markers (the range as exported), an idle face starts over the
+// snapshot and a running job queues it (`export_or_queue`'s `ExportRequest.timeline` clone is then the snapshot). The live
+// timeline is swapped back on every road out of the replay. Bare `export-again` is unchanged (the live timeline). A view
+// word: no commit, no undo step, no dirty document. Face thread only, no lock. The replay reads the live `sources`.
+// Owed: NLE-EXPORT-AGAIN-SNAPSHOT-SOURCES.
+
+/// STRIAEXPORTAGAINSNAPSHOT (SR9887): the one argument `export-again` takes: replay the timeline the last export rendered.
+const AGAIN_AS_EXPORTED: &str = "as-exported";
+/// STRIAEXPORTAGAINSNAPSHOT (SR9887): the message for any other `export-again <form>`.
+const EXPORT_AGAIN_USAGE: &str = "export-again: usage: export-again [as-exported]";
+/// STRIAEXPORTAGAINSNAPSHOT (SR9887): `export-again as-exported` before any export has ended.
+const AGAIN_AS_EXPORTED_NONE: &str = "export-again as-exported: nothing finished yet";
+/// STRIAEXPORTAGAINSNAPSHOT (SR9887): `export-again as-exported` over a remembered request that kept no timeline.
+const AGAIN_AS_EXPORTED_NO_TIMELINE: &str = "export-again as-exported: the last export kept no timeline";
+
+impl Face {
+    /// `export-again <form>`; `None` for any other word and for bare `export-again` with spaces (unchanged). `as-exported`
+    /// replays the last ended request over the timeline that job rendered through [`Face::replay_export`]; any other form
+    /// is [`EXPORT_AGAIN_USAGE`]. Every outcome is the message row.
+    fn export_again_snapshot_verb(&mut self, v: &str) -> Option<bool> {
+        let mut words = v.split_whitespace();
+        if words.next() != Some("export-again") {
+            return None;
+        }
+        let form: Vec<&str> = words.collect();
+        if form.is_empty() {
+            return None;
+        }
+        if form != [AGAIN_AS_EXPORTED] {
+            self.last_error = Some(EXPORT_AGAIN_USAGE.to_string());
+            return Some(true);
+        }
+        let Some(mut a) = self.last_export.clone() else {
+            self.last_error = Some(AGAIN_AS_EXPORTED_NONE.to_string());
+            return Some(true);
+        };
+        let Some(mut tl) = a.timeline.take() else {
+            self.last_error = Some(AGAIN_AS_EXPORTED_NO_TIMELINE.to_string());
+            return Some(true);
+        };
+        let word = format!("export-again {AGAIN_AS_EXPORTED}");
+        std::mem::swap(&mut self.state.timeline, &mut tl);
+        let taken = self.replay_export(&word, a);
+        std::mem::swap(&mut self.state.timeline, &mut tl);
+        Some(taken)
     }
 }

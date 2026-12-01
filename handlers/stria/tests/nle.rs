@@ -28816,3 +28816,139 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAEXPORTAGAINSNAPSHOT (LEDGER SR9887): export-again as-exported replays the timeline the last export rendered (named tail block) ----
+
+/// Any other `export-again <form>` is the usage line; `as-exported` before any export has ended refuses by name; neither
+/// starts a job, pushes an undo step or dirties the document. Bare `export-again` keeps its own refusal.
+#[test]
+fn striaexportagainsnapshot_usage_and_refused_before_any_finish() {
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    let depth = f.state.undo_depth();
+    assert!(f.verb("export-again now"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again: usage: export-again [as-exported]"));
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again as-exported: nothing finished yet"));
+    assert!(f.verb("export-again"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again: nothing finished yet"));
+    assert!(!f.exporting() && f.last_export_dir().is_none());
+    assert_eq!(f.state.undo_depth(), depth);
+    assert!(!f.dirty());
+    println!("striaexportagainsnapshot: usage and nothing finished yet");
+}
+
+/// A marked export, then the out mark moved: `as-exported` replays the range as exported (5..15) and leaves the live
+/// timeline as it was; bare `export-again` takes the live marks (5..20); with the out mark then cleared `as-exported`
+/// replays that last export over its own marks (5..20), not refused.
+#[test]
+fn striaexportagainsnapshot_replays_the_marks_as_exported() {
+    let a = nlefaceexport_dir("again-snap-marks");
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb(&format!("export {} png", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    f.state.seek(20);
+    assert!(f.verb("out"));
+    let _ = f.last_error.take();
+    let live = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.state.timeline, live, "the live timeline is back in place");
+    assert_eq!(f.marks(), (Some(5), Some(20)));
+    assert_eq!(f.wait_exports(), 1);
+    let snap = f.last_error.take().expect("the snapshot replay's line");
+    assert!(snap.contains(" ticks 5..15, "), "{snap}");
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    let fresh = f.last_error.take().expect("the live replay's line");
+    assert!(fresh.contains(" ticks 5..20, "), "{fresh}");
+    assert!(f.verb("out"), "the same tick again clears the out mark");
+    let _ = f.last_error.take();
+    let live = f.state.timeline.clone();
+    assert!(f.verb("export-again as-exported"), "the last export (5..20) is replayed over its own marks");
+    assert_eq!(f.state.timeline, live);
+    assert_eq!(f.wait_exports(), 1);
+    let again = f.last_error.take().expect("the snapshot replay's line");
+    assert!(again.contains(" ticks 5..20, "), "{again}");
+    assert_eq!(f.state.undo_depth(), depth);
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportagainsnapshot: \"{snap}\" then live \"{fresh}\"");
+}
+
+/// A marker entry's marker removed live: `as-exported` finds it on the snapshot by name and replays its range.
+#[test]
+fn striaexportagainsnapshot_marker_gone_live() {
+    let base = striaexportrange_dir("again-snap");
+    let mut f = striaexportrange_face("Take");
+    f.state.seek(25);
+    assert!(f.verb(&format!("export marker {} png", base.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = (f.last_error.take(), f.note.take());
+    f.state.seek(24);
+    assert!(f.verb("unmark"));
+    let _ = (f.last_error.take(), f.note.take());
+    let live = f.state.timeline.clone();
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.state.timeline, live, "the marker stays gone on the live timeline");
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the replay's line");
+    assert!(line.starts_with("export: Take: 6 frames ticks 24..30, "), "{line}");
+    let _ = std::fs::remove_dir_all(&base);
+    println!("striaexportagainsnapshot: marker gone live, \"{line}\"");
+}
+
+/// With a job running the snapshot queues behind it (the queue line), and the queued request renders the snapshot's
+/// range even after the live marks move.
+#[test]
+fn striaexportagainsnapshot_queues_the_snapshot() {
+    let (a, b) = (nlefaceexport_dir("again-snap-run-a"), nlefaceexport_dir("again-snap-run-b"));
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb(&format!("export {} png", b.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    f.export_paused_at(&a, "png", 3).unwrap();
+    nlefaceexport_until(&f, (3, 10));
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export: queued (1 waiting)"));
+    assert_eq!(f.export_queued(), 1);
+    f.state.seek(20);
+    assert!(f.verb("out"));
+    let _ = f.last_error.take();
+    assert!(f.export_skip());
+    assert_eq!(f.wait_exports(), 2);
+    let line = f.last_error.take().expect("the replay's line");
+    assert!(line.contains(" ticks 5..15, ") && line.ends_with(&format!(" -> {}", b.display())), "{line}");
+    assert_eq!(f.marks(), (Some(5), Some(20)));
+    let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
+    println!("striaexportagainsnapshot: queued snapshot, then \"{line}\"");
+}
+
+/// The replay refusing (busy: a job running and `EXPORT_QUEUE_MAX` waiting) still swaps the live timeline back.
+#[test]
+fn striaexportagainsnapshot_refusal_keeps_the_live_timeline() {
+    let (a, b) = (nlefaceexport_dir("again-snap-busy-a"), nlefaceexport_dir("again-snap-busy-b"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} png", b.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    f.state.seek(5);
+    assert!(f.verb("in"));
+    let _ = f.last_error.take();
+    f.export_paused_at(&a, "png", 3).unwrap();
+    nlefaceexport_until(&f, (3, 35)); // only the in mark set: the whole timeline
+    for n in 0..stria::nle_face::EXPORT_QUEUE_MAX {
+        assert!(f.verb(&format!("export --all {} png", nlefaceexport_dir(&format!("again-snap-busy-{n}")).display())));
+        assert_eq!(f.last_error.take(), Some(format!("export: queued ({} waiting)", n + 1)));
+    }
+    let live = f.state.timeline.clone();
+    assert!(f.verb("export-again as-exported"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export-again as-exported: busy (3/35)"));
+    assert_eq!(f.state.timeline, live, "the live timeline is back after the refusal");
+    assert_eq!(f.marks(), (Some(5), None));
+    assert_eq!(f.export_queued(), stria::nle_face::EXPORT_QUEUE_MAX);
+    assert!(f.cancel_export() && f.wait_export());
+    let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
+    println!("striaexportagainsnapshot: busy refusal, live timeline kept");
+}
