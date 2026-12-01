@@ -2461,3 +2461,6 @@ fn rewire_ctor(vm: &mut Vm, i: idl::Iface, c: Obj, name: &str) {
     vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(c), WC));
     root(vm, Value::Object(c));
 }
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the isTrusted getter, the clock floor and the queued details toggles follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&IS_TRUSTED_GETTER, &mut r.is_trusted_getter); super::swap_cell(&LAST_HR, &mut r.last_hr); super::swap_ref(&TOGGLE_PENDING, &mut r.toggle_pending); }

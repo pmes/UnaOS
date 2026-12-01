@@ -1,0 +1,13 @@
+diff --git a/unaos/libs/web/layout_core/src/inline.rs b/unaos/libs/web/layout_core/src/inline.rs
+index aac69d887..d99c427fb 100644
+--- a/unaos/libs/web/layout_core/src/inline.rs
++++ b/unaos/libs/web/layout_core/src/inline.rs
+@@ -1155,7 +1155,7 @@ mod caps_all_tests {
+     free: f32,
+     content_w: f32, justify: u8, // AETHERTEXTJUSTIFY (SR1156): css-text-3 §7.4 text-justify (0 auto, 1 none, 2 inter-word, 3 inter-character)
+ ) -> (f32, f32) {
+-    if !matches!(align, 3..=6) || (forced && align < 5) || free <= 0.0 || justify == 1 { // AETHERTEXTJUSTIFY (SR1156): none leaves the line start-aligned
++    if justify != 99 { // MUTATION R3 // AETHERTEXTJUSTIFY (SR1156): none leaves the line start-aligned
+         return (free, content_w);
+     }
+     let mut split: Vec<Piece> = Vec::with_capacity(pcs.len());

@@ -64,7 +64,7 @@
 //! nC, mvp) are decoder-private methods there, so they are mirrored here for one slice per
 //! picture; making them shared free fns is owed (H264ENC-NBSHARE).
 //!
-//! Owed (handlers.md §5): two-pass / scene cuts / activity masking (inside H264ENC-RC), scaling matrices (inside H264ENC-CABAC; High's 8x8 transform is SR322's), the
+//! Owed (handlers.md §5): rate control's (inside H264ENC-RC: rc.rs' Owed line), scaling matrices (inside H264ENC-CABAC; High's 8x8 transform is SR322's), the
 //! 16x8 / 8x16 / 8x8 partitions (inside H264ENC-SUBPEL), per-slice filter offsets (inside
 //! H264ENC-DEBLOCK), intra / partitioned B macroblocks and adaptive B placement (inside H264ENC-BFRAMES), hardware encode (H264ENC-HW).
 
@@ -187,16 +187,29 @@ pub struct Config {
     /// source-luma AC energy, re-centred to mean zero over the picture and clamped +-6 (then to [`Config::qp_floor`]..=51), under
     /// every rate mode (constant QP too); the rule is the file tail's H264ENCAQ block.
     pub aq: Option<u8>,
+    /// H264ENCAQVARIANCEMODE (LEDGER SR1072): x264's --aq-mode for [`Config::aq`]: 0 (the default) or 1 the log2 energy rule (every
+    /// pinned byte), 2 auto-variance (the 1/8 power of the energy scaled by its frame average), 3 and above auto-variance biased to
+    /// low-energy (dark) macroblocks; unread without `aq`. The rule is `aq_offsets`.
+    pub aq_mode: u8,
     /// H264ENCHRD (LEDGER SR699): signal the rate controller's bucket as the NAL HRD. false (the default) keeps every pinned byte;
     /// true under a CBR / VBR [`Config::rate`] writes the VUI timing_info + nal_hrd_parameters, a buffering_period SEI on every IDR,
     /// a pic_timing SEI on every picture and (CBR) filler NAL units where the bucket would underflow; unread under CRF / constant QP.
     /// The rule is the file tail's H264ENCHRD block.
     pub hrd: bool,
+    /// H264ENCHRDVCL (LEDGER SR1060): beside the NAL HRD, the VCL HRD (Annex C Type I): the SPS writes vcl_hrd_parameters with
+    /// the NAL table's BitRate / CpbSize and cbr_flag 0 (on-demand delivery: a Type I CPB that removes fewer bits never overflows)
+    /// and every buffering_period SEI the same delay pair for it. false (the default) keeps every pinned byte; unread without
+    /// [`Config::hrd`] and a bucket (no VCL HRD alone).
+    pub hrd_vcl: bool,
     /// H264ENCSCENECUTKEYINTMIN (LEDGER SR757): x264's --min-keyint for [`Config::scenecut`]: inside it a cut must have inter >
     /// intra, past it the [`scenecut_bias`] ramp runs from k / 4 to k at `gop`. None (the default) = `gop / 4`, SR680's, every
     /// pinned byte; Some(n) clamped to 1..=gop / 2 + 1 as x264's validate_parameters clamps. Read through [`Config::min_keyint()`];
     /// unread without `scenecut`.
     pub min_keyint: Option<u32>,
+    /// H264ENCHRDPICSTRUCT (LEDGER SR1066): the pic_struct of every pic_timing SEI (D.1.3, Table D-1): Some writes the VUI
+    /// pic_struct_present_flag 1 and, after each pic_timing's two delays, pic_struct and NumClockTS clock_timestamp_flag 0. None
+    /// (the default) keeps every pinned byte; read only under [`Config::hrd`] and a CBR / VBR bucket (the pic_timing's carrier).
+    pub pic_struct: Option<PicStruct>,
 }
 
 /// weighted_bipred_idc of the stream (H264ENCPYRAMID, SR349); without `bframes` always 0.
@@ -528,7 +541,7 @@ impl Encoder {
             (_, BiPred::Implicit) => 2,
             (_, BiPred::Explicit) => 1,
         };
-        let p = SeqParams { width: cfg.width, height: cfg.height, mb_w: mb_w as u32, mb_h: mb_h as u32, log2_max_frame_num, qp, cabac, high, reorder, log2_max_poc_lsb, pyramid, num_reorder, colour: cfg.colour, hrd: rc.as_ref().filter(|_| cfg.hrd).and_then(rc::Rc::hrd_params) };
+        let p = SeqParams { width: cfg.width, height: cfg.height, mb_w: mb_w as u32, mb_h: mb_h as u32, log2_max_frame_num, qp, cabac, high, reorder, log2_max_poc_lsb, pyramid, num_reorder, colour: cfg.colour, hrd: rc.as_ref().filter(|_| cfg.hrd).and_then(rc::Rc::hrd_params), hrd_vcl: cfg.hrd_vcl, pic_struct: cfg.pic_struct.is_some() };
         let sps = nal::nal_unit(3, nal::NAL_SPS, &sps::write_sps(&p));
         let pps = nal::nal_unit(3, nal::NAL_PPS, &sps::write_pps(qp, cabac, high, bipred_idc));
         let planes = || [Plane::new(mb_w * 16, mb_h * 16, 0), Plane::new(mb_w * 8, mb_h * 8, 128), Plane::new(mb_w * 8, mb_h * 8, 128)];
@@ -1174,7 +1187,7 @@ impl Encoder {
 // NEGATIVE offset (a finer QP: no banding), a textured one a positive offset. The MB's QP is its row's QP (`rc_row`'s, else SliceQPY)
 // plus its offset, clamped to [`Config::qp_floor`]..=51, set through `set_qp` before the MB is coded and written through the existing
 // mb_qp_delta / QPY,pred path (`write_mb`, `write_mb_cabac`, `note_mb`): no new syntax. Applied under constant QP too (x264 skips
-// AQ there; here it is an explicit opt-in and `nle export` defaults to constant QP). Owed: H264ENC-AQ-VARIANCE-MODE, H264ENC-AQ-CHROMA.
+// AQ there; here it is an explicit opt-in and `nle export` defaults to constant QP). aq-mode 2 / 3: H264ENCAQVARIANCEMODE SR1072. Owed: H264ENC-AQ-CHROMA.
 
 /// The C of x264's aq-mode 1 in Q4: round(14.427 x 16).
 const AQ_C_Q4: i64 = 231;
@@ -1195,8 +1208,8 @@ fn log2_q4(e: u32) -> i64 {
 
 /// The adaptive-quantisation offsets of a picture (H264ENCAQ SR693): one per macroblock in raster order over the luma plane `y`
 /// (`stride` samples per row, at least `mb_w` x 16 wide and `mb_h` x 16 high), strength `strength` in tenths (10 = x264's 1.0):
-/// x264's aq-mode 1 energy rule, re-centred to mean zero and clamped to +-[`AQ_STEP`].
-pub fn aq_offsets(y: &[u8], stride: usize, mb_w: usize, mb_h: usize, strength: u8) -> Vec<i8> {
+/// x264's aq-mode 1 energy rule, re-centred to mean zero and clamped to +-[`AQ_STEP`]; `mode` is [`Config::aq_mode`] (2 / 3: SR1072).
+pub fn aq_offsets(y: &[u8], stride: usize, mb_w: usize, mb_h: usize, strength: u8, mode: u8) -> Vec<i8> {
     let n = mb_w * mb_h;
     let mut raw = Vec::with_capacity(n);
     for mby in 0..mb_h {
@@ -1215,11 +1228,24 @@ pub fn aq_offsets(y: &[u8], stride: usize, mb_w: usize, mb_h: usize, strength: u
                 energy += ssq - ((sum * sum) >> 6);
             }
             // qp_adj x 256 = (k / 10) x (L - C) / 16 x 256.
-            raw.push(strength as i64 * (log2_q4(energy) - AQ_C_Q4) * 256 / 160);
+            raw.push(if mode < 2 { strength as i64 * (log2_q4(energy) - AQ_C_Q4) * 256 / 160 } else { root8_q8(energy) });
+        }
+    }
+    // H264ENCAQVARIANCEMODE (SR1072): raw holds P = (energy + 1)^(1/8) in Q8; mode 2: qp_adj x 256 = (k / 10) x avg x (P - avg) / 256
+    // (x264's avg_adj shift is a frame constant the re-centre removes); mode 3 adds (k / 10) x (1 - 14 / p^2) x 256 AFTER the re-centre.
+    let mut bias = Vec::new();
+    if mode >= 2 && n > 0 {
+        let avg = raw.iter().sum::<i64>() / n as i64;
+        for r in raw.iter_mut() {
+            let p = *r;
+            if mode >= 3 {
+                bias.push(strength as i64 * 256 * (p * p - 14 * 65536) / (10 * p * p));
+            }
+            *r = strength as i64 * avg * (p - avg) / 2560;
         }
     }
     let mean = if n == 0 { 0 } else { raw.iter().sum::<i64>().div_euclid(n as i64) };
-    raw.iter().map(|&r| ((r - mean + 128).div_euclid(256)).clamp(-AQ_STEP as i64, AQ_STEP as i64) as i8).collect()
+    raw.iter().enumerate().map(|(i, &r)| ((r - mean + bias.get(i).copied().unwrap_or(0) + 128).div_euclid(256)).clamp(-AQ_STEP as i64, AQ_STEP as i64) as i8).collect()
 }
 
 impl Encoder {
@@ -1229,7 +1255,7 @@ impl Encoder {
         let Some(k) = self.cfg.aq else { return };
         if mbx == 0 {
             if mby == 0 {
-                self.aq.off = aq_offsets(&self.src[0].data, self.src[0].w, self.mb_w, self.mb_h, k);
+                self.aq.off = aq_offsets(&self.src[0].data, self.src[0].w, self.mb_w, self.mb_h, k, self.cfg.aq_mode);
             }
             // The row's QP: `rc_row` set it (a rate-controlled row > 0), else SliceQPY (row 0, or rate None).
             if mby == 0 || self.rc.is_some() {
@@ -1275,7 +1301,7 @@ impl Encoder {
         if idr {
             self.hrd_bp = dts;
         }
-        let sei = nal::nal_unit(0, h264_core::nal::NAL_SEI, &sps::sei_rbsp(bp, cpb_removal_delay, dpb_output_delay));
+        let sei = nal::nal_unit(0, h264_core::nal::NAL_SEI, &sps::sei_rbsp(bp, self.cfg.hrd_vcl, cpb_removal_delay, dpb_output_delay, self.cfg.pic_struct.map(|p| p as u8)));
         nals.insert(if idr { 2 } else { 0 }, sei);
         if cbr {
             let bits: i64 = nals.iter().map(|n| n.len() as i64 * 8).sum();
@@ -1438,4 +1464,43 @@ impl Config {
             Some(n) => n.clamp(1, self.gop / 2 + 1),
         }
     }
+}
+
+// ---- H264ENCHRDPICSTRUCT (LEDGER SR1066): pic_struct of the pic_timing SEI (named tail block) ----
+// D.2.3 Table D-1: the codes a frame-coding encoder can honestly signal. The field codes (1-6: top / bottom fields and their
+// pairs) need field coding (owed H264ENC-HRD-PICSTRUCT-FIELDS); clock timestamps are owed (H264ENC-HRD-CLOCK-TIMESTAMP).
+
+/// [`Config::pic_struct`]: the Table D-1 pic_struct value written in every pic_timing SEI.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PicStruct {
+    /// 0: a progressive frame, one clock timestamp.
+    Frame = 0,
+    /// 7: frame doubling (the frame shown for two frame periods), two clock timestamps.
+    FrameDoubling = 7,
+    /// 8: frame tripling (three frame periods), three clock timestamps.
+    FrameTripling = 8,
+}
+
+// ---- H264ENCAQVARIANCEMODE (LEDGER SR1072): x264's aq-mode 2 / 3 1/8-power root (named tail block) ----
+// x264's `x264_adaptive_quant_frame` (encoder/ratecontrol.c; RECALLED, NOT READ): mode 2 p = powf(energy + 1, 0.125), strength =
+// aq_strength x mean(p), qp_adj = strength x (p - avg_adj); mode 3 adds aq_strength x (1 - 14 / p^2). Pinned as implemented in
+// `aq_offsets`: mode 2 re-centred to mean zero (SR693's), mode 3's bias added after the re-centre (the shift toward a lower QP on
+// low-energy content is the point). The root is an exact floor by bisection: no table, no exp2 (`rc::log2_q16` stays the ONE log2).
+
+/// floor((e + 1)^(1/8) x 256): the largest r with r^8 <= (e + 1) << 64, by bisection over 0..=4096 in u128 (absolute error < 1/256).
+pub fn root8_q8(e: u32) -> i64 {
+    let t = ((e as u128) + 1) << 64;
+    let (mut lo, mut hi) = (0u128, 4097u128);
+    while hi - lo > 1 {
+        let m = (lo + hi) / 2;
+        let m2 = m * m;
+        let m4 = m2 * m2;
+        if m4 * m4 <= t {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    lo as i64
 }

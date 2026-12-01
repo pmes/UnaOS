@@ -1,0 +1,164 @@
+r6b, NOT COUNTED (truncated, no verdict): this run carried mutation r6 (layout_core inline.rs justify_line per = free/(n+1) and user-aether find query "zzzz qq", mutation-r6.diff); excerpt of serial-r6b-panic-truncated.log, not diagnosed.
+-- banner (test-r6b-panic-truncated.log, first kernel features line, ANSI stripped) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- serial lines 5695..5754 (the 60 lines before the panic line 5755), then 5755..5840 (the panic through restart via=acpi-reset); awk NR numbering --
+5695: :: PREFS: path=/settings domains=7 loaded=3 saved=3 ns=system -> loaded ::
+5696: [prefs] set system.settings.tab=15 ok=1
+5697: [prefs] changed system.settings.tab
+5698: [prefs] saved settings/general keys=3 by=Settings
+5699: :: PREFS: path=/settings domains=7 loaded=3 saved=3 ns=system -> loaded ::
+5700: [prefs] set system.settings.tab=0 ok=1
+5701: [prefs] changed system.settings.tab
+5702: [wc-a] close win=2
+5703: [settings] closed win=2
+5704: :: SETTINGSMAP: tabs leg tab=Hardware switch=2 prefchanged=na -> PASS :: tab_scroll=ok probes_rule=live ::
+5705: [mirror] tste: 143 line(s) dropped, 0 truncated since boot (sink contended or full)
+5706: :: STORMFAULT: plan model=elf segs=3 bss=18512 stack=[0x41c0000,0x4200000) guard=true ::
+5707: :: RING3WIN: model=elf slot=0 segs=3 span=3961584 stack=262144 heap=[0x100005c8000,0x100041bf000) frames=1032 ::
+5708: [spawn] origin=system slot=0
+5709: :: SCHEDPLACE-X86: 'bg-user' -> c2 (ld=0 cred=0 load=0% from c4) ::
+5710: [wc-a] create win=2 asid=0x1 surf=288x288 stride=1152 scale=1x at (12,97) z=293
+5711: [wm] launch-name owner=1 path=/apps/AETHER.ELF name=aether via=appres armed=1
+5712: [wm] map owner=1 focus=held cause=unsolicited
+5713: [wm] pulse owner=1 for=map ms=600
+5714: :: wc-x86: SYS_WIN_CREATE slot=0 win=0 rslot=0 288x288 pages=81 wm_id=2 ::
+5715: [kfont] resident path=/system/fonts/DejaVuSans.ttf kib=741 -> served-from-memory
+5716: [kfont] resident path=/system/fonts/DejaVuSans-Bold.ttf kib=692 -> served-from-memory
+5717: [xhci] loan masked claim -> Busy who=block why=holder-preemptible waited_us=89 (PREEMPTOFFXHCILOAN Z62, first refusal, once)
+5718: :: AETHER: theme mode=light accent=crispy bus=0 ::
+5719: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 ::
+5720: [wc-w] rollup presents=441 requested_px=43137361 presented_px=71250064 amp=1.65x full_presents=61 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5721: :: AETHER: justify -> FAIL reason=ragged,off-rule lines=2 right=198.05 box=200.00 gaps=5 gap=2.88 spread=0.94 last_gaps=0 last_max=0.00 each=2.30,2.29,2.32,2.29,3.23 ::
+5722: [mirror] tste: 144 line(s) dropped, 0 truncated since boot (sink contended or full)
+5723: :: AETHER: justify-paint -> FAIL reason=no-find runs=6/6 ink_r=198 box_r=200 ul_holes=0 ul=0..197 find_holes=0 find=-1..-1 ::
+5724: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5725: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5726: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5727: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+5728: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+5729: [mirror] tste: 145 line(s) dropped, 0 truncated since boot (sink contended or full)
+5730: :: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=293 start_ms=375 heap_kib=4189 ::
+5731: [prefs] saved settings/display keys=2 by=Settings Display pane
+5732: :: PREFS: path=/settings domains=8 loaded=3 saved=2 ns=system -> loaded ::
+5733: [prefs] set system.display.font_size=20 ok=1
+5734: [prefs] changed system.display.font_size
+5735: [wpace] restore win=0 slot=0 repaced=1 via=sleep
+5736: [app] - exec->frame ms=402
+5737: [mirror] tste: 146 line(s) dropped, 0 truncated since boot (sink contended or full)
+5738: [kfont] restyle font=sans font_size=20 ppi=0 chrome=inter-16.25 ui=inter-20.00 console=jetbrains-mono-18.25 metrics=row:57 bar:33 cap=23 eff=20
+5739: [cursor11] compose-through scope=desk passes=229 bracketed=101 px_deferred=5904 px_installed=2520 px_redrawn=104 flicker_frames=0 px_absorbed=297 absorb_refused=0 overlay_withheld=97 -> THROUGH
+5740: [wedge9] sprite-claim scope=desk refused=333 masked=18 retried=0 owed=0 serviced=69 -> DEFERRED
+5741: [ptrpaint] sprite-nowait scope=desk nowait_ok=42 nowait_owed=2 owed_cashed=3 owed_cashed_us_max=970956 bounded_entries=0 owing=0 -> CASHED
+5742: [wc-d] verify win=2 surf=288x288 band=none scale=1x at (12,97) panel=1280x800 checked=82944 bad_cache=862 bad_ram=862 ram_indep=no moved=0 sprite_px=0 nonzero=82944 occluded=0 occ=0/0 cksum=0x9933993cca9f89cf first=(12,97) got=0xbcbec2 want=0xe9e9e9 fills=663->663 fact=0/0 desk=95->95 dact=0/0 -> FAIL
+5743: [kfont] regrid console cell=11x25 grid=101x25 was=160x39
+5744: [cursorghost] orphan scope=desk declined=88 restored_px=1948 restored_on_refuse=0 damaged=88 -> RESTORED
+5745: [wedge11] overlay-claim scope=desk refused=0 masked=0 waited=0 abandoned=0 owed=0 closed=0 -> QUIET
+5746: [wpace] win=0 pres=1 mode=free paced=0 slept=0ms rate=0.1/s frame_us=16667
+5747: [wpace] rollup wins=1 pres=1 paced=0 slept=0ms focus=0 resync=0 overrun=0 rate=0.1/s span=6055ms -> FREE
+5748: [mirror] tste: 147 line(s) dropped, 0 truncated since boot (sink contended or full)
+5749: [aether] restyle font_size=20 text_size=default chrome_px=17 chrome_h=70 status_h=21 menu_row=29 menu_vis=9 side_row=39 bar=110
+5750: [wc-a] close win=2
+5751: [stack] OVERFLOW stack=ap2 cpu=2 stack=0x3cc22000..0x3cc26000 fault=0x3cc21fe8 rip=0x3c35ea1e via=df -> panic (no task to halt)
+5752: [panel-owner] panel-ownership-handover from=owner-console-window to=owner-panic-screen site=fbcon::panic_screen
+5753: === KERNEL PANIC ===
+5754: panicked at crates/kernel/src/arch/x86_64/stackguard.rs:523:5:
+5755: stack overflow: ap2 on cpu 2
+5756: [panic] screen=plain reason=stack overflow: ap2 on cpu 2 at=crates/kernel/src/arch/x86_64/stackguard.rs:523 hold=0 nested=0
+5757: [panic] log not written reason=masked (a fault gate: the block pump needs interrupts)
+5758: [panic] restart in 10 s
+5759: [panel-owner] panel-write-refused term=owner-word-panic owner=owner-panic-screen site=wm::composite
+5760: [kfont] repaint epoch=8388617 console_rows=0 win=boot-log routed=0 windows=quarry,settings,activity,fileview,textedit face=noto16-aa
+5761: [panel-owner] panel-write-refused term=owner-word-panic owner=owner-panic-screen site=video::cursor
+5762: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:275,ring:0] -> PASS ::
+5763: [mirror] tste: 148 line(s) dropped, 0 truncated since boot (sink contended or full)
+5764: [wc-w] rollup presents=445 requested_px=43253201 presented_px=72274064 amp=1.67x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5765: [sertx] prints=729 masked_us_max=26 masked_us_mean=3 drain_us=149863 emit_us=0 spin_us=0 bytes=69145 masked_b=5450 fifo_b=16 taps_us=12660 taps_us_max=151 tap_max=fbcon:63,ftdi:148,tste:124,rec:64 tap_sum=fbcon:472,ftdi:3351,tste:3748,rec:2630 sink=uart hz=1996035311 masked_cy_max=52080 masked_cy_sum=5495059
+5766: :: [wcser] PASS OVERDUE holder=c2 age_ms=1000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5767: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:280,ring:0] -> PASS ::
+5768: [mirror] tste: 149 line(s) dropped, 0 truncated since boot (sink contended or full)
+5769: [wc-w] rollup presents=449 requested_px=43253201 presented_px=72274064 amp=1.67x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5770: [schedx86] depth sent=456 recv=456 inflight=0 (render core 1) fold=0
+5771: [schedx86] load c0=0% c1=0% c2=-- c3=97% c4=100% c5=2% sw=[403,2124,2142,36668,9142988,383217] q=[0,0,1,0,1,0] steal=6/591667 asgen=4363/1618
+5772: [spread] pack=0 spare=2 rqp=[0/0/0,1/0/0,0/1/1,1/0/0,0/1/1,0/0/0] steal=6/591668 m1=1 mh=3 remig=2 cool=5 byp=0 dcy=2 packseen=35244 cr3sw=67 decl=t:16713 e:519513 f:29592 p:38921 d:35 i:3601
+5773: :: STACK: render high=23808 of 32768 ::
+5774: :: SMPLOAD: t=116 cpus=6 busy=[0,0,--,97,100,2] runq=[0,0,1,0,0,0] stealable=[0,0,0,0,0,0] migr=0 streak=0 skewed=0 -> PASS ::
+5775: [mirror] tste: 150 line(s) dropped, 0 truncated since boot (sink contended or full)
+5776: :: [wcser] PASS OVERDUE holder=c2 age_ms=2000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5777: [prefs] saved settings/display keys=2 by=Settings Display pane
+5778: :: PREFS: path=/settings domains=8 loaded=3 saved=2 ns=system -> loaded ::
+5779: [prefs] set system.display.font_size=13 ok=1
+5780: [prefs] changed system.display.font_size
+5781: :: TEXTSCALE2: shell=skip(no-shell-window) cell=16->25 aether=ok set=1 -> SKIP ::
+5782: [wm] overlay open id=2 at=304,80 passes=0
+5783: [launcher] open win=2 672x760 at=304,80
+5784: [launcher] snapshot programs=24 files=116 truncated=0 ms=26 src=walk
+5785: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:298,ring:0] -> PASS ::
+5786: [mirror] tste: 151 line(s) dropped, 0 truncated since boot (sink contended or full)
+5787: [wc-w] rollup presents=453 requested_px=44274641 presented_px=73241744 amp=1.65x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5788: :: [wcser] PASS OVERDUE holder=c2 age_ms=3000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5789: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:302,ring:0] -> PASS ::
+5790: [mirror] tste: 152 line(s) dropped, 0 truncated since boot (sink contended or full)
+5791: [overlays] leg=launcher win=2 box=304,80,672x760 readback=432 leaks=432
+5792: [wc-w] rollup presents=457 requested_px=45806801 presented_px=74693264 amp=1.63x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5793: :: [wcser] PASS OVERDUE holder=c2 age_ms=4000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5794: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:307,ring:0] -> PASS ::
+5795: [mirror] tste: 153 line(s) dropped, 0 truncated since boot (sink contended or full)
+5796: [wc-w] rollup presents=461 requested_px=45806801 presented_px=74693264 amp=1.63x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5797: [cursor11] compose-through scope=desk passes=229 bracketed=101 px_deferred=5904 px_installed=2520 px_redrawn=104 flicker_frames=0 px_absorbed=297 absorb_refused=0 overlay_withheld=105 -> THROUGH
+5798: [wedge9] sprite-claim scope=desk refused=354 masked=18 retried=0 owed=1 serviced=70 -> DEFERRED
+5799: [ptrpaint] sprite-nowait scope=desk nowait_ok=42 nowait_owed=2 owed_cashed=3 owed_cashed_us_max=970956 bounded_entries=0 owing=1 -> CASHED
+5800: [cursorghost] orphan scope=desk declined=88 restored_px=1948 restored_on_refuse=0 damaged=88 -> RESTORED
+5801: [wedge11] overlay-claim scope=desk refused=0 masked=0 waited=0 abandoned=0 owed=0 closed=0 -> QUIET
+5802: :: [wcser] PASS OVERDUE holder=c2 age_ms=5000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5803: [lock] held-too-long name=wm.rs:30261 at=wm.rs:30272 by=0@cpu2 ms=5347 waiters=0
+5804: [lock] held-too-long name=wm.rs:30446 at=wm.rs:30464 by=0@cpu2 ms=5347 waiters=0
+5805: [lock] held-too-long name=wm.rs:30449 at=wm.rs:30464 by=0@cpu2 ms=5347 waiters=0
+5806: [lock] held-too-long name=wm.rs:30450 at=wm.rs:30464 by=0@cpu2 ms=5347 waiters=0
+5807: [lock] held-too-long name=wm.rs:30448 at=wm.rs:30464 by=0@cpu2 ms=5347 waiters=0
+5808: [lock] held-too-long name=wm.rs:19125 at=wm.rs:21049 by=0@cpu2 ms=5347 waiters=0
+5809: [lock] held-too-long name=desktop.rs:150 at=desktop.rs:1058 by=0@cpu2 ms=5346 waiters=0
+5810: [lock] held-too-long name=text.rs:458 at=text.rs:478 by=0@cpu2 ms=5345 waiters=0
+5811: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:324,ring:0] -> PASS ::
+5812: [mirror] tste: 154 line(s) dropped, 0 truncated since boot (sink contended or full)
+5813: [wc-w] rollup presents=465 requested_px=45806801 presented_px=74693264 amp=1.63x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5814: :: [wcser] PASS OVERDUE holder=c2 age_ms=6000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5815: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:328,ring:0] -> PASS ::
+5816: [mirror] tste: 155 line(s) dropped, 0 truncated since boot (sink contended or full)
+5817: [wc-w] rollup presents=469 requested_px=45806801 presented_px=74693264 amp=1.63x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5818: [schedx86] depth sent=476 recv=476 inflight=0 (render core 1) fold=0
+5819: [schedx86] load c0=0% c1=0% c2=-- c3=97% c4=100% c5=1% sw=[423,2154,2142,37947,9323355,398217] q=[0,0,1,0,0,0] steal=6/608668 asgen=4363/1618
+5820: [spread] pack=0 spare=2 rqp=[0/0/0,1/0/0,0/1/1,1/0/0,1/0/0,0/0/0] steal=6/608670 m1=1 mh=3 remig=2 cool=5 byp=0 dcy=2 packseen=35916 cr3sw=67 decl=t:16963 e:519513 f:45877 p:39625 d:35 i:3614
+5821: :: STACK: render high=23808 of 32768 ::
+5822: :: [wcser] PASS OVERDUE holder=c2 age_ms=7000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5823: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:336,ring:0] -> PASS ::
+5824: [mirror] tste: 156 line(s) dropped, 0 truncated since boot (sink contended or full)
+5825: [wc-w] rollup presents=473 requested_px=45806801 presented_px=74693264 amp=1.63x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5826: :: [wcser] PASS OVERDUE holder=c2 age_ms=8000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5827: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:340,ring:0] -> PASS ::
+5828: [mirror] tste: 157 line(s) dropped, 0 truncated since boot (sink contended or full)
+5829: [status] poll n=13 answered=0 src=none took_us=2
+5830: [wc-w] rollup presents=477 requested_px=45806801 presented_px=74693264 amp=1.63x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5831: :: [wcser] PASS OVERDUE holder=c2 age_ms=9000 pending=true win=1 phase=46 at=pw-caption row=11 blits_retired=582677 blit_aim=0x1e0030 blit_inflight=0 == tripwire ::
+5832: :: SERIAL: lines=5351 merged_fixed=221 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5320,user:31,raw:345,ring:0] -> PASS ::
+5833: [mirror] tste: 158 line(s) dropped, 0 truncated since boot (sink contended or full)
+5834: [hid] stall census holder=sched:idle n=15 worst_ms=255 session_n=100 session_worst_ms=994
+5835: [hid] stall census holder=xhci-poll n=1 worst_ms=7 session_n=2 session_worst_ms=14
+5836: [hid] stall census holder=hid-pump@mod.rs:18615 n=2 worst_ms=11 session_n=2 session_worst_ms=11
+5837: [hid] stall census holders=3 worst_ms=255 worst=sched:idle unnamed=0 overflow=0 pump_cpu=5 placed=3 over_ms=4 -> HELD
+5838: [hid] gap split worst_ms=6 pass_ms=3 wait_ms=3 pass_max_ms=3 wait_max_ms=5 over=0 bound_ms=16 pump_cpu=c5 who=- -> CLEAR (F39INPUTSTALL B1097: a HID gap = the previous pass's own length + the hid pump's wait to run again; F39HIDPLACESVC B1109: who= the task the pump core's tick found running while the pass was overdue)
+5839: [wc-w] rollup presents=481 requested_px=45806801 presented_px=74693264 amp=1.63x full_presents=62 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5840: [panic] restart via=acpi-reset
+-- sidecar serial-r6b-panic-truncated.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.9
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=581396c8-da0f5c3
+label=test
+completion=truncated
+complete_line=-
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=1145299
+log_sha256=bc0b79b97902c65c2b5ea0ff43a793a63d8bc5524a658e9fde058a14d1ff62d3

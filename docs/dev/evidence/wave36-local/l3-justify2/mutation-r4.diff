@@ -1,0 +1,13 @@
+diff --git a/unaos/crates/user-aether/src/paint.rs b/unaos/crates/user-aether/src/paint.rs
+index 9f76e0ead..70ced4061 100644
+--- a/unaos/crates/user-aether/src/paint.rs
++++ b/unaos/crates/user-aether/src/paint.rs
+@@ -393,7 +393,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
+                 }
+                 layout_core::inline::Frag::Text { node, text: s, x: fx, baseline, width } => {
+                     let base = oy + baseline;
+-                    if hidden || base < -40.0 || base > vh + 40.0 {
++                    if hidden || base < -40.0 || base > vh + 40.0 || fi == 1 { // MUTATION R4
+                         continue;
+                     }
+                     let tink = cx.inks.get(node).copied().unwrap_or(ink);

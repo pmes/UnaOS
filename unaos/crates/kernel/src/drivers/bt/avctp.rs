@@ -281,25 +281,25 @@ fn playing() -> bool {
 
 /// The master as an absolute volume (0..=127); 0 on an image with no audio seam (no master to read).
 fn master() -> u8 {
-    #[cfg(any(feature = "uvc", feature = "hda-tone"))]
+    #[cfg(all(feature = "wc", any(feature = "uvc", feature = "hda-tone")))] // L2: the master is `video::status` (x86 `wc`) through `audio::bt_master`; no desktop, no master
     return crate::audio::bt_master(None);
-    #[cfg(not(any(feature = "uvc", feature = "hda-tone")))]
+    #[cfg(not(all(feature = "wc", any(feature = "uvc", feature = "hda-tone"))))]
     0
 }
 
 /// The master is muted (AVRCPMUTE B790: the wire then carries 0, the level stays the master's); false with no audio seam.
 fn muted() -> bool {
-    #[cfg(any(feature = "uvc", feature = "hda-tone"))]
+    #[cfg(all(feature = "wc", any(feature = "uvc", feature = "hda-tone")))]
     return crate::video::status::volume().1;
-    #[cfg(not(any(feature = "uvc", feature = "hda-tone")))]
+    #[cfg(not(all(feature = "wc", any(feature = "uvc", feature = "hda-tone"))))]
     false
 }
 
 /// Set the master to `abs` (0..=127) through the one master fn; the absolute volume now in force.
 fn set_master(abs: u8) -> u8 {
-    #[cfg(any(feature = "uvc", feature = "hda-tone"))]
+    #[cfg(all(feature = "wc", any(feature = "uvc", feature = "hda-tone")))]
     return crate::audio::bt_master(Some(abs));
-    #[cfg(not(any(feature = "uvc", feature = "hda-tone")))]
+    #[cfg(not(all(feature = "wc", any(feature = "uvc", feature = "hda-tone"))))]
     {
         let _ = abs;
         0
@@ -402,7 +402,7 @@ pub fn legs() -> Result<(), &'static str> {
             return Err("transport");
         }
     }
-    #[cfg(any(feature = "uvc", feature = "hda-tone"))]
+    #[cfg(all(feature = "wc", any(feature = "uvc", feature = "hda-tone")))]
     {
         let before = master();
         let (_, v) = apply(Act::Volume(0x40));

@@ -1,0 +1,50 @@
+== run r8-lines ==
+-- banner (test-r8-lines.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- sidecar serial-r8-lines.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=581396c8-d6512a9
+label=test
+completion=complete
+complete_line=6015
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=972350
+log_sha256=17c4cac829e64686916226f6c370dabf46ea9120e17508fbbc7eb902dbc5ae81
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+5756: :: STACK: render high=23808 of 32768 ::
+5757: :: SMPLOAD: t=104 cpus=6 busy=[0,10,45,98,100,2] runq=[0,0,1,0,0,0] stealable=[0,0,1,0,0,0] migr=0 streak=0 skewed=0 -> PASS ::
+5758: :: [smpbal] steal 'bg-user' c2->c0 (m=1) ::
+5759: [mirror] tste: 131 line(s) dropped, 0 truncated since boot (sink contended or full)
+5760: :: [smpbal] steal 'bg-user' c0->c2 (m=2) ::
+5761: :: AETHER: justify -> FAIL reason=lines,no-stretch,ragged,last-line lines=1 right=0.00 box=400.00 gaps=0 gap=0.00 spread=0.00 last_gaps=0 last_max=0.00 each= ::
+5762: [mirror] tste: 132 line(s) dropped, 0 truncated since boot (sink contended or full)
+5763: :: AETHER: justify-paint -> FAIL reason=runs,ragged-ink runs=8/0 ink_r=239 box_r=400 ul_holes=0 ul=0..199 find_holes=0 find=28..92 ::
+5764: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5765: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5766: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5767: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+5768: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 6015 --
+6015: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+  ❌ FORBID hit @ line 5761: :: AETHER: justify -> FAIL reason=lines,no-stretch,ragged,last-line lines=1 right=0.00 box=400.00 gaps=0 gap=0.00 spread=0.00 last_gaps=0 last_max=0.00 each= ::
+  ❌ FORBID hit @ line 5763: :: AETHER: justify-paint -> FAIL reason=runs,ragged-ink runs=8/0 ink_r=239 box_r=400 ul_holes=0 ul=0..199 find_holes=0 find=28..92 ::
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-justify2/serial-r8-lines.log ════════════
+  ❌ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       0 hits — MISSING (pinned at x86-aether.spec:47)
+  ❌ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ ::
+       0 hits — MISSING (pinned at x86-aether.spec:49)
+  ❌ FORBID     :: AETHER: justify -> FAIL
+       1 hit(s), first @ line 5761: :: AETHER: justify -> FAIL reason=lines,no-stretch,ragged,last-line lines=1 right=0.00 box=400.00 gaps=0 gap=0.00 spread=0.00 last_gaps=0 last_max=0.00 each= ::
+  ❌ FORBID     :: AETHER: justify-paint -> FAIL
+       1 hit(s), first @ line 5763: :: AETHER: justify-paint -> FAIL reason=runs,ragged-ink runs=8/0 ink_r=239 box_r=400 ul_holes=0 ul=0..199 find_holes=0 find=28..92 ::
+  ─────
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

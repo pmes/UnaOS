@@ -164,3 +164,6 @@ pub fn element_bitmap(node: &crate::dom::NodeRef) -> Option<(usize, usize, std::
     })
     .flatten()
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the canvas surfaces, their elements and GL contexts follow the engine running script (named tail block) ----
+pub(crate) fn realm_swap(surfaces: &mut HashMap<u32, Canvas2D>, elements: &mut HashMap<usize, u32>, gl: &mut HashMap<u32, GlSurface>) { crate::js::swap_ref(&SURFACES, surfaces); crate::js::swap_ref(&ELEMENTS, elements); crate::js::swap_ref(&GL, gl); }

@@ -25,6 +25,6 @@ fn every_path_sits_under_the_process_root() {
     }
     let db = text_host::db::db();
     if !db.faces.is_empty() && db.discover_cache() == "miss" {
-        assert!(fonts.join(text_host::db_cache::INDEX_FILE).is_file(), "the font index was written under the root");
+        assert!(fonts.join(text_host::db_cache::index_file(&db.config.dirs)).is_file(), "the font index was written under the root"); // the index is named after the font directory list since SR767 (AETHERFONTDBCACHEKEYED); pin updated by the seat after the full-suite audit of 2026-12-01
     }
 }

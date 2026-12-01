@@ -75,7 +75,7 @@ struct Observer {
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     observers: Vec<Observer>,
     lists: HashMap<NodeId, Vec<Registration>>,
     serial: u64,
@@ -431,3 +431,6 @@ pub fn character_data(d: &Document, node: NodeId, old: String) {
         queue_record(s, d, rec, Some(old));
     });
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the observers and their registrations follow the engine running script (named tail block) ----
+pub(crate) fn realm_swap(s: &mut State) { crate::js::swap_ref(&STATE, s); }

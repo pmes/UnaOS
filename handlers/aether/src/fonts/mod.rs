@@ -118,19 +118,20 @@ pub fn parse_family_list(value: &str) -> Option<Vec<Family>> {
             out.push(Family::Named(unescape_css(inner)));
             continue;
         }
+        // css-fonts-4 §2.1: an unquoted name is a sequence of identifiers; a word that is not one (`12px`, `#x`, `2`)
+        // makes the whole declaration invalid (AETHERCSSOMFONTFAMILYUSED SR1024: it used to intern as a name)
+        let ident = |w: &str| {
+            let b = w.strip_prefix('-').unwrap_or(w);
+            !b.is_empty()
+                && !b.starts_with(|c: char| c.is_ascii_digit())
+                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '\\' || !c.is_ascii())
+        };
+        if !item.split_whitespace().all(ident) {
+            return None;
+        }
         let words: Vec<String> = item.split_whitespace().map(unescape_css).collect();
         if words.len() == 1 {
-            let g = match words[0].to_ascii_lowercase().as_str() {
-                "serif" => Some(Generic::Serif),
-                "sans-serif" => Some(Generic::SansSerif),
-                "monospace" => Some(Generic::Monospace),
-                "cursive" => Some(Generic::Cursive),
-                "fantasy" => Some(Generic::Fantasy),
-                "system-ui" => Some(Generic::SystemUi),
-                // CSS-wide keywords cannot be family names
-                "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "default" => return None,
-                _ => None,
-            };
+            let g = if reserved_family_word(&words[0]) { return None } else { generic_of(&words[0]) }; // AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): ONE table, Generic::keyword(); CSS-wide words and `default` cannot be family names
             if let Some(g) = g {
                 out.push(Family::Generic(g));
                 continue;
@@ -197,7 +198,7 @@ pub fn serialize_family_list(list: &[Family]) -> String {
         .map(|f| match f {
             Family::Generic(g) => g.keyword().to_string(),
             Family::Named(n) => {
-                let ident = !n.is_empty()
+                let ident = !needs_quotes(n) && !n.is_empty() // AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): a name read as a generic / CSS-wide word unquoted stays quoted
                     && !n.starts_with(|c: char| c.is_ascii_digit())
                     && !n.starts_with("--")
                     && !(n.starts_with('-') && n[1..].starts_with(|c: char| c.is_ascii_digit()))
@@ -305,7 +306,7 @@ pub fn stack(sel: &FontSel) -> std::rc::Rc<Vec<&'static Face>> {
                 // an author family contributes every face of its unicode-range subsets
                 let web = webfont::select_all(&n, want);
                 if web.is_empty() {
-                    push(&mut faces, named_face(&n, want));
+                    push(&mut faces, named_family_face(&n, want));
                 }
                 for f in web {
                     push(&mut faces, Some(f));
@@ -418,7 +419,7 @@ pub fn run_faces(sel: &FontSel, text: &str) -> Vec<&'static Face> {
 /// metrics sum.
 pub fn line_height(font: &Face, size: f32, mult: f32) -> f32 {
     if mult < 0.0 {
-        -mult
+        layout_core::paint::line_height_length_px(mult)
     } else if mult > 0.0 {
         size * mult
     } else {
@@ -441,6 +442,9 @@ pub fn baseline_offset(font: &Face, size: f32, mult: f32) -> f32 {
 pub struct DecoMetrics {
     pub underline_offset: f32,
     pub line_through_offset: f32,
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the overline's top above the baseline: the ascent in whole px (the top of
+    /// the inline box, as Blink paints it: recalled, not measured; AETHER-CSS-TEXT-DECORATION-OVERLINE-METRIC-CHROMIUM owed).
+    pub overline_offset: f32,
     pub thickness: f32,
 }
 
@@ -455,7 +459,7 @@ pub fn decoration_metrics(face: &Face, size: f32) -> DecoMetrics {
     let underline_offset = (th / 2.0).ceil().max(1.0);
     let (asc, _, _) = line_metrics(face, size);
     let lt_top = (-(asc / 3.0) - th / 2.0 + 0.5).floor();
-    DecoMetrics { underline_offset, line_through_offset: -lt_top, thickness }
+    DecoMetrics { underline_offset, line_through_offset: -lt_top, overline_offset: asc, thickness }
 }
 
 /// Advance of U+0020 in px (its advance in the face).
@@ -672,4 +676,146 @@ pub fn synthesis_gate(face: &'static Face, no_synth: u8) -> &'static Face {
         return face;
     }
     text_host::installed_twin(face, b, o).unwrap_or_else(|| webfont::synth_variant(face, b, o))
+}
+
+// ---- AETHERCSSOMFONTFAMILYQUOTEDGENERIC (LEDGER SR1107): a family name read as a keyword unquoted serializes quoted (named tail block) ----
+
+/// AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): the six css-fonts-4 §4.2 generics, matched through [`Generic::keyword`]
+/// (the ONE word table the parser and the serializer both read).
+const GENERICS: [Generic; 6] =
+    [Generic::Serif, Generic::SansSerif, Generic::Monospace, Generic::Cursive, Generic::Fantasy, Generic::SystemUi];
+
+/// The generic one unquoted word names (ASCII case-insensitive), if any.
+pub fn generic_of(word: &str) -> Option<Generic> {
+    GENERICS.iter().copied().find(|g| g.keyword().eq_ignore_ascii_case(word))
+}
+
+/// css-fonts-4 §2.1: the CSS-wide keywords and `default` are refused as unquoted family names.
+const RESERVED_FAMILY_WORDS: [&str; 6] = ["inherit", "initial", "unset", "revert", "revert-layer", "default"];
+
+fn reserved_family_word(word: &str) -> bool {
+    RESERVED_FAMILY_WORDS.iter().any(|w| w.eq_ignore_ascii_case(word))
+}
+
+/// A `Family::Named` that would re-parse as a keyword when written bare (Chromium / cssom serialize-a-string): quote it.
+fn needs_quotes(name: &str) -> bool {
+    generic_of(name).is_some() || reserved_family_word(name)
+}
+
+#[cfg(test)]
+mod font_family_quoted_generic_tests {
+    use super::*;
+
+    /// AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): a quoted generic is a NAME and serializes quoted (it printed bare).
+    #[test]
+    fn font_family_quoted_generic_serializes_quoted() {
+        let l = parse_family_list("'serif'").unwrap();
+        assert_eq!(l, vec![Family::Named("serif".into())]);
+        assert_eq!(serialize_family_list(&l), r#""serif""#);
+        let l = parse_family_list("'serif', serif").unwrap();
+        assert_eq!(serialize_family_list(&l), r#""serif", serif"#);
+        assert_eq!(serialize_family_list(&[Family::Named("Serif".into())]), r#""Serif""#);
+        assert_eq!(serialize_family_list(&[Family::Named("serif foo".into())]), r#""serif foo""#, "a multi-word name stays quoted (unchanged)");
+    }
+
+    /// AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): parse(serialize(x)) == x.
+    #[test]
+    fn font_family_quoted_generic_round_trip() {
+        for v in ["'serif'", "'sans-serif'", "'inherit'", "'default'", "Arial", r#""Times New Roman""#, "'serif', serif"] {
+            let l = parse_family_list(v).unwrap();
+            assert_eq!(parse_family_list(&serialize_family_list(&l)), Some(l), "{v} round-trips");
+        }
+    }
+
+    /// AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): every keyword the parser's literal match accepted still parses.
+    #[test]
+    fn font_family_quoted_generic_generic_of_covers_parser() {
+        for (k, g) in [
+            ("serif", Generic::Serif),
+            ("sans-serif", Generic::SansSerif),
+            ("monospace", Generic::Monospace),
+            ("cursive", Generic::Cursive),
+            ("fantasy", Generic::Fantasy),
+            ("system-ui", Generic::SystemUi),
+        ] {
+            assert_eq!(generic_of(k), Some(g));
+            assert_eq!(generic_of(&k.to_ascii_uppercase()), Some(g));
+            assert_eq!(parse_family_list(k), Some(vec![Family::Generic(g)]));
+            assert_eq!(serialize_family_list(&[Family::Generic(g)]), k);
+        }
+        for w in RESERVED_FAMILY_WORDS {
+            assert!(parse_family_list(w).is_none(), "{w} unquoted is refused");
+            assert!(parse_family_list(&w.to_ascii_uppercase()).is_none());
+            assert_eq!(parse_family_list(&format!("'{w}'")), Some(vec![Family::Named(w.into())]));
+        }
+    }
+}
+
+// ---- AETHERFONTSGENERICRESOLVENAMEDSERIF (LEDGER SR1120): a family NAMED like a generic resolves by installed name only (named tail block) ----
+
+/// AETHERFONTSGENERICRESOLVENAMEDSERIF (SR1120): the face a `Family::Named` gives in [`stack`]. A name that is a css-fonts-4
+/// §4.2 generic keyword (`'serif'`, `'monospace'`: quoted, so a NAME, §2.1) resolves by installed family name only (an
+/// `@font-face` family, then text_host's exact family match, [`db::FontDb::select`]), never through `resolve_family`'s
+/// fontconfig alias road, which maps the generic WORDS to faces; every other name keeps [`named_face`] (installed, then
+/// Skia's metric-compatible aliases: Arial → Liberation Sans, and the freely substituted `sans`).
+fn named_family_face(name: &str, want: Style) -> Option<&'static Face> {
+    if generic_of(name).is_none() {
+        return named_face(name, want);
+    }
+    if let Some(f) = webfont::select(name, want) {
+        return Some(f);
+    }
+    db_face(db::db().select(name, want)?, want)
+}
+
+#[cfg(test)]
+mod named_serif_tests {
+    use super::*;
+
+    fn first(list: Vec<Family>) -> Option<String> {
+        face(&FontSel::new(intern_family_list(list), 400, false)).map(|f| f.family.clone())
+    }
+
+    /// AETHERFONTSGENERICRESOLVENAMEDSERIF (SR1120): `'serif', monospace` is a family NAMED serif (none installed) then the
+    /// monospace generic: the stack starts at the monospace face (armed: it started at fontconfig's serif alias).
+    #[test]
+    fn named_serif_falls_through_to_next_family() {
+        if db::db().faces.is_empty() {
+            return;
+        }
+        let (mono, serif) = (first(vec![Family::Generic(Generic::Monospace)]), first(vec![Family::Generic(Generic::Serif)]));
+        if mono == serif || db::db().select("serif", db::Style::default()).is_some() {
+            return; // the host cannot tell the two apart, or installs a family literally named serif
+        }
+        assert_eq!(first(vec![Family::Named("serif".into()), Family::Generic(Generic::Monospace)]), mono, "armed: the named serif is skipped");
+        assert_eq!(first(vec![Family::Named("Serif".into()), Family::Generic(Generic::Monospace)]), mono, "any case");
+        assert_eq!(first(vec![Family::Named("monospace".into()), Family::Generic(Generic::Serif)]), serif, "a named monospace the same");
+    }
+
+    /// AETHERFONTSGENERICRESOLVENAMEDSERIF (SR1120): a list with no installed name ends at the standard font.
+    #[test]
+    fn named_serif_alone_is_the_standard_font() {
+        if db::db().faces.is_empty() || db::db().select("serif", db::Style::default()).is_some() {
+            return;
+        }
+        assert_eq!(first(vec![Family::Named("serif".into())]), face(&FontSel::new(STANDARD, 400, false)).map(|f| f.family.clone()));
+    }
+
+    /// AETHERFONTSGENERICRESOLVENAMEDSERIF (SR1120): names that are not generic keywords keep resolve_family's road (metric
+    /// aliases, the freely substituted `sans`), and the generics keep theirs.
+    #[test]
+    fn named_serif_keeps_aliases_and_generics() {
+        let d = db::db();
+        if d.faces.is_empty() {
+            return;
+        }
+        for n in ["Arial", "sans", "Times New Roman"] {
+            if let Some(fam) = d.resolve_family(n) {
+                assert_eq!(first(vec![Family::Named(n.into())]), Some(fam), "{n} kept");
+            }
+        }
+        if let Some(fam) = d.resolve_family(Generic::Serif.family_name()) {
+            assert_eq!(first(vec![Family::Generic(Generic::Serif)]), Some(fam), "the serif generic kept");
+        }
+    }
 }

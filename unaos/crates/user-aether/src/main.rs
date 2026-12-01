@@ -363,10 +363,11 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
 fn hit_at(p: &Page, fonts: &txt::Fonts, ptr: (i32, i32), scroll: f32) -> Option<layout_core::hit::Hit> {
     let tree = p.tree.as_ref()?;
     let (px, py) = (ptr.0 as f32, ptr.1 as f32 + scroll);
+    let held = held_pointer(tree, &p.boxes, (px, py), scroll); // AETHERELFFIXEDSTICKY (SR9728): the pointer in each box's own (flow) space
     layout_core::hit::hit(
         tree,
         &p.boxes,
-        |_| (px, py),
+        |i| held(i),
         |i, text, b| {
             if b == 0 {
                 return 0.0;
@@ -711,8 +712,9 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
     if let Some(link) = app.focus.and_then(|k| page.links.get(k).copied()) {
         for (i, b) in page.boxes.iter().enumerate() {
             if page.box_link[i] == Some(link) {
-                let y = (b.top - app.scroll) as i32;
-                paint::outline(cv, b.x as i32 - 1, y, b.w as i32 + 2, (b.bottom - b.top) as i32, theme::cur().focus);
+                let (dx, dy) = page.tree.as_ref().map_or((0.0, 0.0), |t| paint::held_shift(t, b.ifc, app.scroll)); // AETHERELFFIXEDSTICKY (SR9728): where the box is painted
+                let y = (b.top + dy - app.scroll) as i32;
+                paint::outline(cv, (b.x + dx) as i32 - 1, y, b.w as i32 + 2, (b.bottom - b.top) as i32, theme::cur().focus);
             }
         }
     }
@@ -831,7 +833,9 @@ pub extern "C" fn _start() -> ! {
     let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); image_inputs(&page); // AETHERIMAGEINPUTELF (SR683)
     drop(html);
     let mut fonts = txt::Fonts(RefCell::new(txt));
+    radius_witness(&mut fonts); // KERNELRADIUSTWIN (SR9679): the elliptical-corner witness, before the page's own layout
     lay(&mut page, &mut fonts, app.w, app.h);
+    justify_witness(&mut fonts); // AETHERJUSTIFYELF (SR9682): the justified-paragraph witness, once, after the page's own layout
     app.hist.push_document(&page.path);
     chrome::start(&mut app, &page); // SR109: the person's files, the first tab's title
     let mut cv = paint::Canvas::new(app.w, app.h);
@@ -990,7 +994,8 @@ pub extern "C" fn _start() -> ! {
                 },
                 INPUT_EV_WHEEL => {
                     let n = p as u8 as i8 as f32; // positive = toward the top (Lumen's sense)
-                    app.scroll_to(app.scroll - n * 3.0 * STEP, &page);
+                    let rest = wheel_panels(&mut app, &mut page, -n * 3.0 * STEP); // AETHERELFPANELSCROLL (SR9729): the panel under the pointer first
+                    app.scroll_to(app.scroll + rest, &page);
                 }
                 INPUT_EV_WIN_RESIZE => {
                     let w = (((p >> 16) & 0xffff) as i32).clamp(64, MAX_W);
@@ -1039,8 +1044,9 @@ pub extern "C" fn _start() -> ! {
             }
             if !reported {
                 reported = true;
-                report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0));
+                report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0)); fixed_selftest(&mut fonts); // AETHERELFFIXEDSTICKY (SR9728)
             }
+            wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
             overlay(&app, &page, &mut cv, &fonts);
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
             app.dirty = false;
@@ -1146,4 +1152,428 @@ fn image_inputs(page: &Page) {
     if n > 0 {
         Line::new(b":: AETHER: images -> n=").dec(n).put(b" decoded=").dec(ok).put(b" fail=").dec(n - ok).put(b" ::").wire();
     }
+}
+
+// ---- AETHERELFPANELSCROLL (LEDGER SR9729): a wheel over an overflow panel scrolls that panel first (named tail block) ----
+
+/// AETHERELFPANELSCROLL (SR9729): a wheel line is owed by the next repaint.
+static WHEEL_WIRE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// AETHERELFPANELSCROLL (SR9729): the host's `Event::Scroll` road (handlers/aether lib.rs) on this ring. The wheel's
+/// vertical delta `dy` (px, + = down) goes to the user-scrollable boxes under the pointer, innermost first
+/// (`layout_core::scroll::scrollers_at` at the pointer's document point, the viewport scroll as `vs`), through the shared
+/// `scroll::scroll_by` (its `set_offset` is the one clamp; what a panel at its end cannot take chains outward); the
+/// remainder is returned for the page. A panel that moved re-walks the hit boxes (`hit::text_boxes` bakes
+/// `content_shift`; the walk's order does not depend on the offset, so `Flat` and `box_link`, keyed by box index, stay
+/// valid; Flat's separators keep the offset-0 geometry) and repaints. Every wheel owes one `wheel_wire` line.
+fn wheel_panels(app: &mut App, page: &mut Page, dy: f32) -> f32 {
+    WHEEL_WIRE.store(true, core::sync::atomic::Ordering::Relaxed);
+    app.dirty = true;
+    let Some(tree) = page.tree.as_mut().filter(|_| page.pdf.is_none()) else { return dy };
+    let chain = layout_core::scroll::scrollers_at(tree, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, (0.0, app.scroll));
+    if chain.is_empty() {
+        return dy;
+    }
+    let (_, ry) = layout_core::scroll::scroll_by(tree, &chain, 0.0, dy);
+    if ry != dy {
+        page.boxes = layout_core::hit::text_boxes(tree);
+    }
+    ry
+}
+
+/// AETHERELFPANELSCROLL (SR9729): after the repaint a wheel owed, `:: AETHER: wheel -> PASS panel=<offset y of the innermost
+/// scroller under the pointer, -1 none> page=<page scroll> ink=<first canvas row of pure blue #0000ff in the pointer's
+/// column, -1 none> ptop=<that scroller's padding-box top on the canvas> leak=<pure red #ff0000 px above ptop> ::` — what
+/// `tests aether`'s panel drive (kernel aether.rs) reads against crates/user-aether/doc/panel.html.
+fn wheel_wire(app: &App, page: &Page, cv: &paint::Canvas) {
+    if !WHEEL_WIRE.swap(false, core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let vs = (0.0, app.scroll);
+    let s = page.tree.as_ref().and_then(|t| layout_core::scroll::scrollers_at(t, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, vs).first().map(|&s| (t, s)));
+    let panel = s.map_or(-1, |(t, s)| layout_core::scroll::offset(t, s).1 as i64);
+    let ptop = s
+        .and_then(|(t, s)| Some(layout_core::scroll::box_origin(t, s, vs)?.1 + t.taffy.layout(s).ok()?.border.top - app.scroll))
+        .map_or(-1, |v| v as i64);
+    let x = app.ptr.0.clamp(0, cv.w - 1);
+    let ink = (0..cv.h).find(|&y| cv.px[(y * cv.w + x) as usize] == 0x0000FF).map_or(-1, |y| y as i64);
+    let above = (ptop.clamp(0, cv.h as i64) * cv.w as i64) as usize;
+    let leak = cv.px[..above].iter().filter(|&&p| p == 0xFF0000).count() as i64;
+    let mut l = Line::new(b":: AETHER: wheel -> PASS panel=");
+    l.dec(panel).put(b" page=").dec(app.scroll as i64).put(b" ink=").dec(ink).put(b" ptop=").dec(ptop).put(b" leak=").dec(leak).put(b" ::");
+    l.wire();
+}
+
+// ---- AETHERELFFIXEDSTICKY (LEDGER SR9728): the hit test where fixed and sticky boxes are painted, and its self-test (named tail block) ----
+
+/// AETHERELFFIXEDSTICKY (SR9728): `hit_at`'s per-box pointer: the document pointer `doc` moved back by
+/// `paint::held_shift` of box `i`'s IFC root (the box paint moves), so `layout_core::hit::pick` compares it with the box's
+/// flow place and a fixed or held sticky box is hit where it is painted. A tree with no such box keeps the one pointer;
+/// the shift is cached per IFC root (the boxes of one IFC are consecutive).
+fn held_pointer<'a>(tree: &'a style::Tree, boxes: &'a [TextBox], doc: (f32, f32), scroll: f32) -> impl Fn(usize) -> (f32, f32) + 'a {
+    let any = paint::has_holders(tree);
+    let last: core::cell::Cell<Option<(layout_core::taffy::NodeId, (f32, f32))>> = core::cell::Cell::new(None);
+    move |i| {
+        if !any {
+            return doc;
+        }
+        let ifc = boxes[i].ifc;
+        let (dx, dy) = match last.get() {
+            Some((k, d)) if k == ifc => d,
+            _ => {
+                let d = paint::held_shift(tree, ifc, scroll);
+                last.set(Some((ifc, d)));
+                d
+            }
+        };
+        (doc.0 - dx, doc.1 - dy)
+    }
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): the gate, once per start after the page report. A const page laid out at its own
+/// 200 x 1000 viewport: a blue flow box at y 900, a green `position: sticky; top: 0` box at y 300 in a 600 px parent, and a
+/// red `position: fixed; top: 10px; left: 100px` box whose parent sits below the fold (y 2120). Painted at scroll 0 and
+/// at scroll 400, the first row of each colour at its box's column 35 px in; and `hit_at` at the red text (102, 15) and
+/// the green text (2, 5) at scroll 400. Wire `:: AETHER: fixed -> PASS|FAIL fixed=<y0>/<y400> flow=<y0>/<y400>
+/// sticky=<y0>/<y400> hit=<fixed 0|1><sticky 0|1> ::`. PASS = fixed 10/10, flow moved by the scroll, sticky at its flow
+/// place at 0 and held at row 0 at 400, both hits inside their own box.
+fn fixed_selftest(fonts: &mut txt::Fonts) {
+    const HTML: &str = "<html><body style=\"margin:0\"><div style=\"height:300px\"></div>\
+        <div style=\"height:600px\"><div style=\"position:sticky;top:0;height:20px;width:40px;background:#00ff00\">S</div></div>\
+        <div style=\"height:20px;width:40px;background:#0000ff\"></div><div style=\"height:1200px\"></div>\
+        <div><div style=\"position:fixed;top:10px;left:100px;width:40px;height:20px;background:#ff0000\">F</div></div></body></html>";
+    const S: f32 = 400.0;
+    let (w, h) = (200, 1000);
+    let mut p = Page::open(HTML, String::from("selftest:fixed"), w, h);
+    lay(&mut p, fonts, w, h);
+    let mut rows = [[-1i64; 2]; 3]; // fixed, flow, sticky x (scroll 0, scroll S)
+    let mut hit = (false, false);
+    if let Some(t) = p.tree.as_ref() {
+        let mut cv = paint::Canvas::new(w, h);
+        for (k, s) in [0.0, S].into_iter().enumerate() {
+            paint::paint(&mut cv, t, s, p.bg, fonts, &p.inks, &NodeMap::new());
+            for (r, (col, c)) in [(135, 0xff0000u32), (35, 0x0000ff), (35, 0x00ff00)].into_iter().enumerate() {
+                rows[r][k] = (0..h).find(|&y| cv.px[(y * w + col) as usize] == c).map_or(-1, |y| y as i64);
+            }
+        }
+        let inside = |pt: (i32, i32)| hit_at(&p, &*fonts, pt, S).filter(|x| x.inside).map(|x| p.boxes[x.index].x);
+        hit = (inside((102, 15)).is_some_and(|x| x >= 100.0), inside((2, 5)).is_some_and(|x| x < 100.0));
+    }
+    let pass = rows[0] == [10, 10] && rows[1][0] == 900 && rows[1][1] == 900 - S as i64 && rows[2] == [300, 0] && hit == (true, true);
+    let mut l = Line::new(b":: AETHER: fixed -> ");
+    l.put(if pass { b"PASS" as &[u8] } else { b"FAIL" });
+    for (name, r) in [(b" fixed=" as &[u8], rows[0]), (b" flow=", rows[1]), (b" sticky=", rows[2])] {
+        l.put(name).dec(r[0]).put(b"/").dec(r[1]);
+    }
+    l.put(b" hit=").dec(hit.0 as i64).dec(hit.1 as i64).put(b" ::").wire();
+    p.free();
+}
+
+// ---- KERNELRADIUSTWIN (LEDGER SR9679): the elliptical-corner witness (named tail block) ----
+
+/// The box the witness paints: 120x80, black, `border-radius: 40px / 10px`, at the canvas origin.
+const RADIUS_PAGE: &str = "<!doctype html><html><body style=\"margin:0\"><div style=\"width:120px;height:80px;background:#000;border-radius:40px / 10px\"></div></body></html>";
+
+/// Once at start: RADIUS_PAGE through this ring's whole road (html_core, the cascade, layout_core, paint.rs) on a
+/// 160x100 white canvas. Wire: `:: AETHER: radius -> PASS rx=40 ry=10 row0_x=<n> col0_y=<n> covered=<n> ::` — PASS
+/// when the cascade carried radius [40; 4] and radius_v [10; 4] and the painted corner is elliptical (column 0's first
+/// covered y above 0 and below row 0's first covered x: a square box gives 0 / 0, a 40px circle equal values); else
+/// `-> FAIL reason=<radii|shape> ...`. The spec pins the three numbers (layout_core tests/radius_calc.rs
+/// `kernel_radius_twin_witness_box` derives them through the shared painter alone).
+fn radius_witness(fonts: &mut txt::Fonts) {
+    let mut page = Page::open(RADIUS_PAGE, String::from("radius"), 160, 100);
+    lay(&mut page, fonts, 160, 100);
+    let mut cv = paint::Canvas::new(160, 100);
+    let probe = page.tree.as_ref().map(|t| paint::radius_probe(&mut cv, t, fonts, &page.inks));
+    page.free();
+    let Some((row0, col0, covered, radii)) = probe else {
+        Line::new(b":: AETHER: radius -> FAIL reason=no-tree ::").wire();
+        return;
+    };
+    let carried = radii == Some(([40.0; 4], [10.0; 4]));
+    let elliptical = col0 > 0 && col0 < row0;
+    let mut l = Line::new(b":: AETHER: radius -> ");
+    l.put(match (carried, elliptical) {
+        (true, true) => b"PASS".as_slice(),
+        (false, _) => b"FAIL reason=radii",
+        (true, false) => b"FAIL reason=shape",
+    });
+    l.put(b" rx=40 ry=10 row0_x=").dec(row0).put(b" col0_y=").dec(col0).put(b" covered=").dec(covered).put(b" ::");
+    l.wire();
+}
+
+// ---- AETHERJUSTIFYELF (LEDGER SR9682): the kernel-side witness of text-align: justify (named tail block) ----
+
+/// AETHERJUSTIFYELF (SR9682): the twin of SR1057 / SR1156 on this ring, read off the PAINTED pixels. Justification is
+/// placement, done once by layout_core's `justify_line`; paint.rs draws every `Frag::Text` at its own `x` and, since
+/// AETHERJUSTIFYDECO, spans its underline and its marks over the stretched gap to the next piece (`justify_span`). One
+/// page of three 200px / 16px justified two-line paragraphs of the same text (`#j` plain, `#u` inside `<u>`, `#f` with a
+/// find match "bbbb cc" marked through the chrome's own road: `text_boxes`, `ui::Flat`, `Flat::find`, `Flat::marks`)
+/// and one NOT justified line `#m` (`letter-spacing: 2px`, "bbbbb", a find mark over the whole fragment) is
+/// laid out and painted with the calls `lay` and the main loop make (`paint::inks`, `paint::canvas_bg`,
+/// `paint::Canvas::new`, `paint::paint` at scroll 0), and line 1 of each is read back: [`justify_paint`]. The layout
+/// clause stays as the second line, on `#j`: line 1's last glyph right edge within 0.51 px of the content box right
+/// edge, word k at an integral x (layout_core snaps every fragment's x, inline.rs) within 0.51 px of
+/// `natural_k + k * share` (`share = (box - natural) / gaps`, a word piece keeps its trailing space), line 2 (the last
+/// line) starting within 0.05 px of 0 with every gap at most 0.05 px. `spread` (largest minus smallest line-1 gap) is
+/// printed, not checked: those bounds hold it under 2.04 px (each gap is the difference of two snapped starts, each
+/// within 0.51 px of its share). Wire: `:: AETHER: justify -> PASS|FAIL [reason=<r>,..] lines=<n> right=<px>
+/// box=<px> gaps=<n> gap=<px> spread=<px> last_gaps=<n> last_max=<px> each=<px>,<px>,.. ::` (px to 0.01; `each` is
+/// line 1's gaps in order; every failing clause is named).
+fn justify_witness(fonts: &mut txt::Fonts) {
+    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"u\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\"><u>aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</u></p><p id=\"f\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"m\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;letter-spacing:2px\">bbbbb</p>";
+    const W: i32 = 240;
+    const H: i32 = 160;
+    let page = Page::open(HTML, String::from("justify-witness"), W, H);
+    let tree = layout_core::layout(&style::Doc(page.doc), &page.sty, fonts, (W as f32, H as f32));
+    let ifc = |want: &str| tree.inline.iter().find(|(id, _)| tree.node_map.get(id).and_then(|n| layout_core::DomNode::attr(n, "id")).as_deref() == Some(want));
+    let px = |l: &mut Line, v: f32| {
+        let c = (v * 100.0 + if v < 0.0 { -0.5 } else { 0.5 }) as i64;
+        if c < 0 {
+            l.put(b"-");
+        }
+        let c = c.unsigned_abs() as i64;
+        l.dec(c / 100).put(b".");
+        if c % 100 < 10 {
+            l.put(b"0");
+        }
+        l.dec(c % 100);
+    };
+    let Some((id, il)) = ifc(JUSTIFY_P) else {
+        Line::new(b":: AETHER: justify -> FAIL reason=no-ifc ::").wire(); // whole literals: the spec FORBID finds its text in the artifact
+        justify_paint(&tree, fonts, W, H, 0, 0.0);
+        drop(tree);
+        page.free();
+        return;
+    };
+    let bx = tree.taffy.layout(*id).map(|b| b.size.width - b.padding.left - b.padding.right - b.border.left - b.border.right).unwrap_or(0.0);
+    // Text fragments per line box, in x order.
+    let line_frags = |base: f32| {
+        let mut v: Vec<(f32, f32)> = il.frags.iter().filter_map(|f| match f {
+            layout_core::inline::Frag::Text { x, baseline, width, text, .. } if (*baseline - base).abs() < 0.01 && !text.is_empty() => Some((*x, *width)),
+            _ => None,
+        }).collect();
+        v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+        v
+    };
+    let stretch = |v: &[(f32, f32)]| v.windows(2).map(|w| w[1].0 - (w[0].0 + w[0].1)).collect::<Vec<f32>>();
+    let lines = il.lines.len();
+    let (one, two) = match (il.lines.first(), il.lines.get(1)) {
+        (Some(a), Some(b)) => (line_frags(a.2), line_frags(b.2)),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let right = one.last().map(|f| f.0 + f.1).unwrap_or(0.0);
+    let g1 = stretch(&one);
+    let natural: f32 = one.iter().map(|f| f.1).sum();
+    let share = if g1.is_empty() { 0.0 } else { (bx - natural) / g1.len() as f32 };
+    let (gmin, gmax) = g1.iter().fold((f32::MAX, f32::MIN), |(a, b), &g| (a.min(g), b.max(g)));
+    // layout_core snaps every text fragment's x to a whole px (inline.rs `(dx + x).round()`), so word k starts at
+    // round(natural_k + k * share): an integral x within half a px of it. A line laid out unjustified (k * share
+    // missing, share > 0.5 here) is off by more than that from the second word on.
+    let mut nat = 0.0f32;
+    let mut off_rule = false;
+    for (k, f) in one.iter().enumerate() {
+        let want = nat + k as f32 * share;
+        off_rule |= (f.0 - want).abs() > 0.51 || (f.0 - font_core::fmath::round(f.0)).abs() > 0.001;
+        nat += f.1;
+    }
+    let g2 = stretch(&two);
+    let last_max = g2.iter().fold(0.0f32, |a, &g| a.max(g.abs()));
+    let start2 = two.first().map(|f| f.0).unwrap_or(-1.0);
+    let mut why: Vec<&[u8]> = Vec::new();
+    if lines != 2 {
+        why.push(b"lines");
+    }
+    if g1.is_empty() || share <= 0.0 {
+        why.push(b"no-stretch");
+    }
+    if (right - bx).abs() > 0.51 {
+        why.push(b"ragged");
+    }
+    if off_rule {
+        why.push(b"off-rule");
+    }
+    if start2.abs() > 0.05 || last_max > 0.05 {
+        why.push(b"last-line");
+    }
+    let mut l = Line::new(if why.is_empty() { b":: AETHER: justify -> PASS" as &[u8] } else { b":: AETHER: justify -> FAIL" });
+    reasons(&mut l, &why);
+    l.put(b" lines=").dec(lines as i64).put(b" right=");
+    px(&mut l, right);
+    l.put(b" box=");
+    px(&mut l, bx);
+    l.put(b" gaps=").dec(g1.len() as i64).put(b" gap=");
+    px(&mut l, share);
+    l.put(b" spread=");
+    px(&mut l, if g1.is_empty() { 0.0 } else { gmax - gmin });
+    l.put(b" last_gaps=").dec(g2.len() as i64).put(b" last_max=");
+    px(&mut l, last_max);
+    l.put(b" each=");
+    for (k, g) in g1.iter().enumerate() {
+        if k > 0 {
+            l.put(b",");
+        }
+        px(&mut l, *g);
+    }
+    l.put(b" ::").wire();
+    justify_paint(&tree, fonts, W, H, one.len(), bx);
+    drop(tree);
+    page.free();
+}
+
+/// AETHERJUSTIFYELF (SR9682): the `id` of the witness's plain paragraph, read by both clauses.
+const JUSTIFY_P: &str = "j";
+
+/// AETHERJUSTIFYELF (SR9682): ` reason=a,b` for a FAIL line (nothing for a PASS).
+fn reasons(l: &mut Line, why: &[&[u8]]) {
+    for (k, w) in why.iter().enumerate() {
+        l.put(if k == 0 { b" reason=" as &[u8] } else { b"," });
+        l.put(w);
+    }
+}
+
+/// AETHERJUSTIFYELF (SR9682): the paint clause of [`justify_witness`]. The witness tree is painted into a `w` x `h`
+/// canvas exactly as the window paints a page, then line 1 of each paragraph is read (its band from `text_boxes`, which
+/// is canvas space at scroll 0; a column is ink when any pixel of the band differs from the canvas colour):
+/// - `runs`: `#j`'s ink columns, split wherever 4 or more blank columns run (DejaVu Sans 16px: line 1's letters leave
+///   at most 2, a word space at least 5; line 2's "ii" and "llll" leave 3, and line 2 is not read), must number `want`
+///   (line 1's word fragments). FAIL `runs`.
+/// - `ink_r`: `#j`'s rightmost ink column must lie in [box_r - 3, box_r + 1], `box_r` the content box's right edge
+///   column (a glyph's right bearing is under 1.5 px, the snap 0.5, the floor 1; unjustified it ends near 185 of 200).
+///   FAIL `ragged-ink`.
+/// - `ul`: `#u`'s underline row (the band row with the most ink columns) must have no canvas-colour column between its
+///   first and last ink column. FAIL `ul-hole`. Its last ink column must not pass `box_r` nor the glyphs' rightmost
+///   ink column (every band row but the underline row) + 1. FAIL `ul-over`.
+/// - `find`: on `#f`'s band top row (the mark fill's first row, above every glyph) the columns between the first and the
+///   last `find_bg` column must all be `find_bg`, from the "bbbb" fragment's x to at least the "cc" fragment's x. FAIL
+///   `find-hole`; no match or no mark there: FAIL `no-find`. Its last column must not pass the ink of "cc" + 1 (a band
+///   pixel neither canvas colour nor `find_bg`, in ["cc" x, "dddd" x)) and must lie left of "dddd". FAIL `find-over`.
+/// - `plain`: `#m` is not justified, so its whole-fragment highlight must end where the painter's glyphs end: its last
+///   `find_bg` column (band top row) within [ink - 3, ink + 1] of its rightmost glyph column. FAIL `plain-mark`.
+/// Wire: `:: AETHER: justify-paint -> PASS|FAIL [reason=<r>,..] runs=<got>/<want> ink_r=<col> box_r=<col>
+/// ul_holes=<n> ul=<col>..<col> find_holes=<n> find=<col>..<col> plain=<col>..<col> plain_ink=<col> ::`.
+/// `uink` (the glyphs' ink end behind `ul-over`) and `cink` (the ink end of "cc" behind `find-over`) are not printed.
+/// Not covered (owed, read in the code, not run): AETHER-JUSTIFY-SPACING (a justified line with letter- or
+/// word-spacing: the mark stops short of the next piece), AETHER-SPACING-PAINT (an unjustified spaced line: the
+/// underline runs past the ink), AETHER-JUSTIFY-VERTICAL (a justified vertical line keeps its holes).
+fn justify_paint(tree: &style::Tree, fonts: &txt::Fonts, w: i32, h: i32, want: usize, bx: f32) {
+    let ifc_of = |want: &str| tree.inline.iter().find(|(id, _)| tree.node_map.get(id).and_then(|n| layout_core::DomNode::attr(n, "id")).as_deref() == Some(want)).map(|(id, _)| *id);
+    let (Some(jid), Some(uid), Some(fid), Some(mid)) = (ifc_of(JUSTIFY_P), ifc_of("u"), ifc_of("f"), ifc_of("m")) else {
+        Line::new(b":: AETHER: justify-paint -> FAIL reason=no-ifc ::").wire();
+        return;
+    };
+    let inks = paint::inks(tree);
+    let bg = paint::canvas_bg(tree);
+    let boxes = layout_core::hit::text_boxes(tree);
+    let flat = ui::Flat::build(tree, &boxes);
+    let mut marks = NodeMap::new();
+    let hit = flat.find("bbbb cc").into_iter().find(|&(a, _)| flat.box_at(a).and_then(|i| boxes.get(i)).is_some_and(|b| b.ifc == fid));
+    if let Some((a, b)) = hit {
+        flat.marks(&boxes, a, b, paint::MarkKind::Find, &mut marks);
+    }
+    let mhit = flat.find("bbbbb").into_iter().find(|&(a, _)| flat.box_at(a).and_then(|i| boxes.get(i)).is_some_and(|b| b.ifc == mid));
+    if let Some((a, b)) = mhit {
+        flat.marks(&boxes, a, b, paint::MarkKind::Find, &mut marks);
+    }
+    let mut cv = paint::Canvas::new(w, h);
+    paint::paint(&mut cv, tree, 0.0, bg, fonts, &inks, &marks);
+    // Line 1 of an IFC: its band rows [y0, y1) and its boxes in x order.
+    let line1 = |id| {
+        let mine: Vec<&TextBox> = boxes.iter().filter(|b| b.ifc == id).collect();
+        let top = mine.iter().fold(f32::MAX, |a, b| a.min(b.top));
+        let mut v: Vec<&TextBox> = mine.into_iter().filter(|b| (b.top - top).abs() < 0.5).collect();
+        v.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(core::cmp::Ordering::Equal));
+        let (y0, y1) = v.first().map(|b| (font_core::fmath::floor(b.top) as i32, font_core::fmath::ceil(b.bottom) as i32)).unwrap_or((0, 0));
+        (y0.max(0), y1.min(h), v)
+    };
+    let at = |x: i32, y: i32| cv.px[(y * w + x) as usize];
+    let ink_col = |x: i32, y0: i32, y1: i32| (y0..y1).any(|y| at(x, y) != bg);
+    // runs and the right edge, #j
+    let (jy0, jy1, jboxes) = line1(jid);
+    let mut runs = 0usize;
+    let mut blank = i32::MAX;
+    let mut ink_r = -1i32;
+    for x in 0..w {
+        if ink_col(x, jy0, jy1) {
+            if blank >= 4 {
+                runs += 1;
+            }
+            blank = 0;
+            ink_r = x;
+        } else if blank != i32::MAX {
+            blank += 1;
+        }
+    }
+    let frag_x = |id: layout_core::taffy::NodeId, b: &TextBox| match tree.inline.get(&id).and_then(|il| il.frags.get(b.frag)) {
+        Some(layout_core::inline::Frag::Text { x, .. }) => *x,
+        _ => 0.0,
+    };
+    let left = jboxes.first().map(|b| b.x - frag_x(jid, b)).unwrap_or(0.0);
+    let box_r = font_core::fmath::floor(left + bx) as i32;
+    // the underline row, #u
+    let (uy0, uy1, _) = line1(uid);
+    let mut urow = (-1i32, 0usize);
+    for y in uy0..uy1 {
+        let n = (0..w).filter(|&x| at(x, y) != bg).count();
+        if n > urow.1 {
+            urow = (y, n);
+        }
+    }
+    let (mut ul0, mut ul1, mut ul_holes) = (-1i32, -1i32, 0usize);
+    if urow.0 >= 0 {
+        ul0 = (0..w).find(|&x| at(x, urow.0) != bg).unwrap_or(-1);
+        ul1 = (0..w).rev().find(|&x| at(x, urow.0) != bg).unwrap_or(-1);
+        if ul0 >= 0 {
+            ul_holes = (ul0..=ul1).filter(|&x| at(x, urow.0) == bg).count();
+        }
+    }
+    let uink = (0..w).rev().find(|&x| (uy0..uy1).any(|y| y != urow.0 && at(x, y) != bg)).unwrap_or(-1);
+    // the find highlight, #f
+    let (fy0, fy1, fboxes) = line1(fid);
+    let fbg = theme::cur().find_bg;
+    let f0 = (0..w).find(|&x| at(x, fy0) == fbg).unwrap_or(-1);
+    let f1 = (0..w).rev().find(|&x| at(x, fy0) == fbg).unwrap_or(-1);
+    let find_holes = if f0 >= 0 { (f0..=f1).filter(|&x| at(x, fy0) != fbg).count() } else { 0 };
+    let word_x = |k: usize| fboxes.get(k).map(|b| font_core::fmath::floor(b.x) as i32).unwrap_or(-1);
+    // a glyph pixel: neither the canvas colour nor the find fill (glyphs blend over the fill)
+    let glyph_col = |x: i32, y0: i32, y1: i32| (y0..y1).any(|y| at(x, y) != bg && at(x, y) != fbg);
+    let cc_end = if word_x(3) > 0 { word_x(3) } else { w };
+    let cink = (word_x(2).max(0)..cc_end).rev().find(|&x| glyph_col(x, fy0, fy1)).unwrap_or(-1);
+    // the plain (not justified, letter-spaced) whole-fragment highlight, #m
+    let (my0, my1, _) = line1(mid);
+    let m0 = (0..w).find(|&x| at(x, my0) == fbg).unwrap_or(-1);
+    let m1 = (0..w).rev().find(|&x| at(x, my0) == fbg).unwrap_or(-1);
+    let mink = (0..w).rev().find(|&x| glyph_col(x, my0, my1)).unwrap_or(-1);
+    let mut why: Vec<&[u8]> = Vec::new();
+    if runs != want || want == 0 {
+        why.push(b"runs");
+    }
+    if ink_r < box_r - 3 || ink_r > box_r + 1 {
+        why.push(b"ragged-ink");
+    }
+    if urow.0 < 0 || ul0 < 0 || ul_holes > 0 {
+        why.push(b"ul-hole");
+    }
+    if hit.is_none() || f0 < 0 {
+        why.push(b"no-find");
+    } else if find_holes > 0 || f0 > word_x(1) || f1 < word_x(2) {
+        why.push(b"find-hole");
+    }
+    if ul1 > box_r || ul1 > uink + 1 {
+        why.push(b"ul-over");
+    }
+    if f0 >= 0 && (cink < 0 || f1 > cink + 1 || (word_x(3) >= 0 && f1 >= word_x(3))) {
+        why.push(b"find-over");
+    }
+    if mhit.is_none() || m0 < 0 || mink < 0 || m1 > mink + 1 || m1 < mink - 3 {
+        why.push(b"plain-mark");
+    }
+    let mut l = Line::new(if why.is_empty() { b":: AETHER: justify-paint -> PASS" as &[u8] } else { b":: AETHER: justify-paint -> FAIL" });
+    reasons(&mut l, &why);
+    l.put(b" runs=").dec(runs as i64).put(b"/").dec(want as i64);
+    l.put(b" ink_r=").dec(ink_r as i64).put(b" box_r=").dec(box_r as i64);
+    l.put(b" ul_holes=").dec(ul_holes as i64).put(b" ul=").dec(ul0 as i64).put(b"..").dec(ul1 as i64);
+    l.put(b" find_holes=").dec(find_holes as i64).put(b" find=").dec(f0 as i64).put(b"..").dec(f1 as i64);
+    l.put(b" plain=").dec(m0 as i64).put(b"..").dec(m1 as i64).put(b" plain_ink=").dec(mink as i64);
+    l.put(b" ::").wire();
 }

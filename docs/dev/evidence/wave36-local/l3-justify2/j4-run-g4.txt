@@ -1,0 +1,70 @@
+== run g4 ==
+-- tree: HEAD 2d09b2e34c4ac8fb46eeb65d052b645abcd952bf; git diff during the run: 0 lines (j4-tree-g4.diff) --
+-- banner (test-g4.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- arroyo verdict lines (awk index "x86_64 test") --
+⚡ Headless x86_64 test (900s). Serial -> /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+-- sidecar j4-serial-g4.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=2d09b2e3
+label=test
+completion=complete
+complete_line=6208
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=994391
+log_sha256=3faaf75d5a93b13e36a5dde02e31927c0c257378559d5f3333a75bc231bc1ece
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+1831: [wc-h] rollup win=4 scope=window-band emit=2 age_ms=4811 pop=budgeted samples=4 budget=4 pop=all-presents torn=0 stalls=0 longpres=0 declines=0 decl_geom=0 decl_cap=0 decl_lock=0 decl_alloc=0 shrunk=0 blitnet=[0,1,0,0,0,0,0,0] beam=blind beamobs=0 beamwaits=0 beamwait_us=0 beammaxwait_us=0 beamgiveup=0 beamcross_ppk=14445 blitter=cpu blit_us=12254 gpu_fallback=0 fixture=0 whole=15 banded=4 lines=7 minspan=514 minspan_bytes=1891520 maxpresent_us=950 minpresent_us=495 presspread=1 presspop=19 pop=constant frame_us=16667 stallbound_us=33334 -> TEAR-FREE
+1832: [wc-w] rollup presents=20 requested_px=2812724 presented_px=4339092 amp=1.54x full_presents=2 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+1833: [quarry2] list cwd=/volumes/UNAOS SDHC4 rows=1 typed=1 trash=0 origins=0 sort=name desc=0
+1834: [quarryio] facts dir=/volumes/UNAOS SDHC4 rows=1 passes=1 ms=45 (read on the service pass, no Quarry lock held)
+1835: [wc-h] win=5 box=288x322 span=251 band=yes bytes=289152 compose_us=1882 present_us=137 rectscan_us=5229 beam=blind beamwait_us=0 torn=no -> BUFFERED
+1836: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+1837: :: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+1838: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+1839: [prefsbus] subscribe row=0 gen=3 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+1840: [prefsbus] subscribe row=0 gen=3 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+1841: [prefsbus] subscribe row=0 gen=3 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+1842: [prefsbus] subscribe row=0 gen=3 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+5870: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1760 faces=3 ::
+5871: :: SERIAL: lines=5471 merged_fixed=186 trunc=0 deferred=1 defer_lost=0 bypass=0 by_source=[emit:5408,user:63,raw:265,ring:0] -> PASS ::
+5872: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+5873: [wc-w] rollup presents=427 requested_px=35823247 presented_px=60356221 amp=1.68x full_presents=52 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+5874: [mirror] tste: 169 line(s) dropped, 0 truncated since boot (sink contended or full)
+5875: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+5876: :: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+5877: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5878: [mirror] tste: 171 line(s) dropped, 0 truncated since boot (sink contended or full)
+5879: [prefsbus] subscribe row=0 gen=35 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5880: [prefsbus] subscribe row=0 gen=35 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5881: [prefsbus] subscribe row=0 gen=35 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+-- the seat line's witnesses: awk index ":: AETHER: radius" / ":: AETHER: wheel" / ":: AETHER: fixed" / ":: AETHERPANEL:" --
+1824: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+1844: :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+1895: :: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+1898: :: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+1899: :: AETHERPANEL: w1=Some("PASS panel=60 page=0 ink=190 ptop=150 leak=0") w2=Some("PASS panel=60 page=60 ink=130 ptop=90 leak=0") -> PASS ::
+5872: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+5889: :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+-- completion line 6208 --
+6208: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+replay rc=1 (python3 unaos/scripts/mbench.py --replay <serial> --spec unaos/scripts/specs/x86-aether.spec; the whole spec, not only these rows)
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       2 hit(s), first @ line 1836
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+       2 hit(s), first @ line 1837
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+       0 hits
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

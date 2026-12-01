@@ -88,8 +88,8 @@ pub struct Dpb {
     pub conceal_misfit: u32,
     // ---- HEVCCONCEALFORWARD (LEDGER SR754): the concealed pictures awaiting their first referencer (named struct-tail block) ----
     /// HEVCCONCEALFORWARD (SR754): the PicOrderCntVal of every picture [`Dpb::conceal_from`] concealed, until
-    /// [`Dpb::conceal_forward`] drains it at the next picture end (refined from that picture's motion).
-    pub forward: Vec<i32>,
+    /// [`Dpb::conceal_forward`] refines it at each later picture end from that picture's motion; HEVCCONCEALFORWARDDEPTH (SR1073): with one refine count per 8x8 block, kept while it is in the DPB and some block's count < [`CONCEAL_FORWARD_DEPTH`].
+    pub forward: Vec<(i32, Vec<u8>)>,
 }
 
 impl Dpb {
@@ -379,7 +379,7 @@ impl Dpb {
             dst.data.copy_from_slice(&from.data);
         }
         let src_poc = s.poc;
-        let projected = self.conceal_motion(pic, src, None); let bidir_blocks = bidir_blocks(pic); self.concealed.push(Concealed { poc: pic.poc, src_poc, projected, bidir_blocks, forward_blocks: 0 }); self.forward.push(pic.poc);
+        let projected = self.conceal_motion(pic, src, None, &mut []); let bidir_blocks = bidir_blocks(pic); self.concealed.push(Concealed { poc: pic.poc, src_poc, projected, bidir_blocks, forward_blocks: 0 }); self.forward.push((pic.poc, depth_counts(pic)));
     }
 }
 
@@ -394,7 +394,7 @@ pub struct Concealed {
     pub projected: bool,
     /// HEVCCONCEALBIDIR (SR721): the 8x8 blocks projected along BOTH lists of a bi-predicted source block (averaged).
     pub bidir_blocks: u32,
-    /// HEVCCONCEALFORWARD (SR754): the 8x8 blocks re-projected from the first referencer's motion by [`Dpb::conceal_forward`].
+    /// HEVCCONCEALFORWARD (SR754): the 8x8 blocks re-projected from the first referencer's motion by [`Dpb::conceal_forward`]; HEVCCONCEALFORWARDDEPTH (SR1073): refined by at least one referencer.
     pub forward_blocks: u32,
 }
 
@@ -407,9 +407,10 @@ impl Dpb {
     /// top-left 4x4 motion. A block keeps the still copy when it is intra (pred 0), its list is long-term, or it is
     /// intra block copy (ref_poc == s); HEVCCONCEALBIDIR (SR721): each usable list projects (`project_lists`), two are averaged by
     /// 8-262 (`conceal_fetch`), one unusable list falls back to the other. A projected block's motion becomes mv' to S, so a
-    /// later picture's TMVP reads the projected vector. HEVCCONCEALWEIGHTED (SR741): a source coded with explicit weights (its kept
-    /// `Picture::weights`) weights each fetch by the source block's (w, o, log2WD) for that list and ref_idx. True when any block was projected.
-    fn conceal_motion(&self, pic: &mut Picture, src: usize, only: Option<i32>) -> bool {
+    /// later picture's TMVP reads the projected vector. HEVCCONCEALWEIGHTED (SR741): a source coded with explicit weights (its
+    /// slice's kept table, `Picture::slice_weights`, SR1067) weights each fetch by the source block's (w, o, log2WD) for that list and ref_idx. True when any block was projected.
+    /// HEVCCONCEALFORWARDDEPTH (SR1073): `depth` (empty: no count) holds one refine count per block: a block at [`CONCEAL_FORWARD_DEPTH`] is skipped, a block at 1 is averaged with its current samples ([`avg_with_current`]), each projected block counts one more.
+    fn conceal_motion(&self, pic: &mut Picture, src: usize, only: Option<i32>, depth: &mut [u8]) -> bool {
         let s = &self.pics[src].pic;
         if s.w4 != pic.w4 || s.h4 != pic.h4 || s.motion.len() != pic.motion.len() || s.width != pic.width || s.height != pic.height {
             return false;
@@ -421,14 +422,14 @@ impl Dpb {
         let (w, h) = (pic.width as i32, pic.height as i32);
         let mut projected = false;
         let mut out: Vec<i32> = Vec::new();
-        for y in (0..h).step_by(8) {
-            for x in (0..w).step_by(8) {
+        for y in (0..h).step_by(CONCEAL_BLOCK) {
+            for x in (0..w).step_by(CONCEAL_BLOCK) {
                 let m = s.motion[s.idx4(x as usize, y as usize)];
-                let cand = forward_only(project_lists(&m, s.poc, pic.poc), &m, only);
-                if cand == [None, None] {
+                let cand = forward_only(project_lists(&m, s.poc, pic.poc), &m, only); let slot = depth_slot(x, y, w); let seen = depth.get(slot).copied().unwrap_or(0);
+                if cand == [None, None] || seen >= CONCEAL_FORWARD_DEPTH {
                     continue;
                 }
-                let (bw, bh) = ((w - x).min(8), (h - y).min(8));
+                let (bw, bh) = ((w - x).min(CONCEAL_BLOCK as i32), (h - y).min(CONCEAL_BLOCK as i32));
                 for c in 0..3 {
                     let (cx, cy, cw, ch, bd) = if c == 0 {
                         (x, y, bw, bh, pic.bit_depth)
@@ -440,20 +441,20 @@ impl Dpb {
                     }
                     out.clear();
                     out.resize((cw * ch) as usize, 0);
-                    conceal_fetch(&s.planes[c], c, cx, cy, cw, ch, &cand, (sub_w, sub_h), bd, s.weights.as_ref().map(|(pw, high)| [0, 1].map(|l| crate::inter::explicit_weight_of(Some(pw), c, l, m.ref_idx[l], bd, *high))), only.is_some(), &mut out);
+                    conceal_fetch(&s.planes[c], c, cx, cy, cw, ch, &cand, (sub_w, sub_h), bd, s.slice_weights(x as usize, y as usize).map(|(pw, high)| [0, 1].map(|l| scale_weight(crate::inter::explicit_weight_of(Some(pw), c, l, m.ref_idx[l], bd, *high), if only.is_some() { (1, 1) } else { conceal_poc_pair(s.poc, m.ref_poc[l], pic.poc) }, bd, *high))), only.is_some(), &mut out);
                     let plane = &mut pic.planes[c];
                     for j in 0..ch {
                         for i in 0..cw {
                             let (px, py) = ((cx + i) as usize, (cy + j) as usize);
                             if px < plane.w && py < plane.h {
-                                plane.set(px, py, out[(j * cw + i) as usize] as u16);
+                                let v = avg_with_current(plane.at(px, py), out[(j * cw + i) as usize], seen); plane.set(px, py, v);
                             }
                         }
                     }
                 }
                 let pm = conceal_pu(s.poc, &cand);
                 pic.fill4(x as usize, y as usize, bw as usize, bh as usize, |p, i| p.motion[i] = pm);
-                projected = true;
+                projected = true; if let Some(n) = depth.get_mut(slot) { *n += 1; }
             }
         }
         projected
@@ -469,7 +470,7 @@ fn project_lists(m: &crate::picture::PuMotion, s_poc: i32, c_poc: i32) -> [Optio
     let mut cand = [None, None];
     for (l, slot) in cand.iter_mut().enumerate() {
         if m.uses(l) && !m.ref_lt[l] && m.ref_poc[l] != s_poc {
-            *slot = Some(crate::inter::scale_mv(m.mv[l], s_poc - m.ref_poc[l], c_poc - s_poc));
+            *slot = Some({ let (tb, td) = conceal_poc_pair(s_poc, m.ref_poc[l], c_poc); crate::inter::scale_mv(m.mv[l], td, tb) });
         }
     }
     cand
@@ -483,7 +484,7 @@ fn project_lists(m: &crate::picture::PuMotion, s_poc: i32, c_poc: i32) -> [Optio
 fn conceal_fetch(r: &crate::picture::Plane, c: usize, cx: i32, cy: i32, cw: i32, ch: i32, cand: &[Option<[i32; 2]>; 2], sub: (i32, i32), bd: u32, wp: Option<[(i32, i32, u32); 2]>, inv: bool, out: &mut [i32]) {
     let n = (cw * ch) as usize;
     let max = (1i32 << bd) - 1;
-    let mut second = [0i32; 64];
+    let mut second = [0i32; CONCEAL_BLOCK_SAMPLES];
     let mut got = 0;
     for mv in cand.iter().flatten() {
         let buf: &mut [i32] = if got == 0 { &mut out[..n] } else { &mut second[..n] };
@@ -521,8 +522,8 @@ fn conceal_pu(s_poc: i32, cand: &[Option<[i32; 2]>; 2]) -> crate::picture::PuMot
 /// (pred 3: written only by [`conceal_pu`]; a generated picture starts intra everywhere).
 fn bidir_blocks(pic: &Picture) -> u32 {
     let mut n = 0;
-    for y in (0..pic.height).step_by(8) {
-        for x in (0..pic.width).step_by(8) {
+    for y in (0..pic.height).step_by(CONCEAL_BLOCK) {
+        for x in (0..pic.width).step_by(CONCEAL_BLOCK) {
             if pic.motion[pic.idx4(x, y)].pred == 3 {
                 n += 1;
             }
@@ -558,14 +559,13 @@ mod hevcconcealbidir_tests {
 }
 
 // ---- HEVCCONCEALWEIGHTED (LEDGER SR741): the source picture's explicit weights kept for concealment (named tail block) ----
-/// HEVCCONCEALWEIGHTED (SR741): keep the pred_weight_table of picture `pic`'s first independent slice segment that carries
-/// one (slice.rs parses it only under weighted_pred_flag for P / weighted_bipred_flag for B, the gate `predict_pu` reads),
-/// with the SPS's high_precision_offsets_enabled_flag, so `conceal_motion` weights a projection from `pic` as its own PUs
-/// were weighted. A later segment's table does not replace it (HEVC-CONCEAL-WEIGHTED-SLICES, owed).
+/// HEVCCONCEALWEIGHTED (SR741): keep the pred_weight_table of each independent slice segment of picture `pic` (slice.rs
+/// parses it only under weighted_pred_flag for P / weighted_bipred_flag for B, the gate `predict_pu` reads; None without
+/// one), with the SPS's high_precision_offsets_enabled_flag, so `conceal_motion` weights a projection from `pic` as its own
+/// PUs were weighted. HEVCCONCEALWEIGHTEDSLICES (SR1067): one entry per independent segment, pushed beside its `slices`
+/// entry (decoder.rs `decode_segment`), read per block by `Picture::slice_weights`; a dependent segment inherits its slice's.
 pub(crate) fn keep_weights(pic: &mut Picture, sh: &SliceHeader, sps: &Sps) {
-    if pic.weights.is_none() {
-        pic.weights = sh.pred_weights.clone().map(|w| (w, sps.range_ext.high_precision_offsets_enabled_flag));
-    }
+    pic.weights.push(sh.pred_weights.clone().map(|w| (w, sps.range_ext.high_precision_offsets_enabled_flag)));
 }
 
 // ---- HEVCCONCEALFORWARD (LEDGER SR754): a concealed picture refined from its first referencer's motion (named tail block) ----
@@ -575,27 +575,28 @@ impl Dpb {
     /// whose list references L, [`Dpb::conceal_motion`] with `only` L fetches C's reconstructed planes at
     /// `scale_mv(mv, c - l, l - c)` = -mv (`project_lists`; distScaleFactor -256 for every td) and stores -mv to C as the
     /// block's motion; every other block of L keeps its projection from the source S. C is only read: its samples (which
-    /// read L's S-projection) never change, so only pictures decoded after C read the refined L. `forward` is drained, so
-    /// each L is refined once, by the first picture finished after its concealment (HEVC-CONCEAL-FORWARD-DEPTH owed). C's
+    /// read L's S-projection) never change, so only pictures decoded after C read the refined L. HEVCCONCEALFORWARDDEPTH (SR1073): `forward`
+    /// keeps L (one count per block) while L is in the DPB and a block is under [`CONCEAL_FORWARD_DEPTH`]: each later referencer refines the blocks it covers (the second averaged per block), a picture not referencing L leaves it waiting. C's
     /// explicit weights are inverted (they map L to C: HEVCCONCEALBIDIRECTFORWARD SR778, `conceal_fetch`'s `inv`). The untaken [`Concealed`]
-    /// note of L gets `forward_blocks` (a note taken before C's end keeps 0). Returns the blocks refined.
+    /// note of L gets `forward_blocks` (the blocks refined at least once; a note taken before C's end keeps 0). Returns the blocks refined.
     pub fn conceal_forward(&mut self) -> u32 {
         let Some(c) = self.pics.len().checked_sub(1) else {
             return 0;
         };
         let c_poc = self.pics[c].pic.poc;
         let mut total = 0;
-        for poc in core::mem::take(&mut self.forward) {
+        for (poc, mut counts) in core::mem::take(&mut self.forward) {
             let Some(l) = (0..c).find(|&i| self.pics[i].pic.poc == poc && self.pics[i].pic.slices.is_empty()) else {
                 continue;
             };
             let mut d = self.pics.remove(l);
-            let n = if self.conceal_motion(&mut d.pic, c - 1, Some(poc)) { forward_blocks(&d.pic, c_poc) } else { 0 };
+            let n = if self.conceal_motion(&mut d.pic, c - 1, Some(poc), &mut counts) { forward_blocks(&d.pic, c_poc) } else { 0 };
             self.pics.insert(l, d);
             if let Some(r) = self.concealed.iter_mut().rev().find(|r| r.poc == poc) {
-                r.forward_blocks = n;
+                r.forward_blocks = refined(&counts);
             }
             total += n;
+            if counts.iter().any(|&k| k < CONCEAL_FORWARD_DEPTH) { self.forward.push((poc, counts)); }
         }
         total
     }
@@ -618,8 +619,8 @@ fn forward_only(mut cand: [Option<[i32; 2]>; 2], m: &crate::picture::PuMotion, o
 /// ref_poc[0] the referencer's `c_poc` (written only by [`conceal_pu`] from [`Dpb::conceal_forward`]).
 fn forward_blocks(pic: &Picture, c_poc: i32) -> u32 {
     let mut n = 0;
-    for y in (0..pic.height).step_by(8) {
-        for x in (0..pic.width).step_by(8) {
+    for y in (0..pic.height).step_by(CONCEAL_BLOCK) {
+        for x in (0..pic.width).step_by(CONCEAL_BLOCK) {
             let m = pic.motion[pic.idx4(x, y)];
             if m.pred != 0 && m.ref_poc[0] == c_poc {
                 n += 1;
@@ -627,4 +628,127 @@ fn forward_blocks(pic: &Picture, c_poc: i32) -> u32 {
         }
     }
     n
+}
+
+// ---- HEVCCONCEALBI444 (LEDGER SR845): the concealment block's sample bound (named tail block) ----
+/// HEVCCONCEALBI444 (SR845): the most samples [`conceal_fetch`] fetches per plane per candidate, the size of its second
+/// candidate's stack buffer. [`Dpb::conceal_motion`] walks the picture in 8x8 blocks (`step_by(CONCEAL_BLOCK)`, `min(CONCEAL_BLOCK)`) on every
+/// chroma_format_idc, so a block is 8x8 = 64 luma samples and (8 / SubWidthC) x (8 / SubHeightC) chroma samples: 16 at
+/// 4:2:0, 32 at 4:2:2, 64 at 4:4:4 (idc 0 has no chroma plane). The bound is the decoder's block step, never a
+/// bitstream value (a CU's size does not enter), so a 4:4:4 bi-predicted block fills the whole buffer and no stream can
+/// exceed it. The step and this bound move together (HEVCCONCEALBLOCKSTEPCONST SR1003: both read [`CONCEAL_BLOCK`]).
+const CONCEAL_BLOCK_SAMPLES: usize = CONCEAL_BLOCK * CONCEAL_BLOCK;
+
+// ---- HEVCCONCEALBLOCKSTEPCONST (LEDGER SR1003): the concealment block's side (named tail block) ----
+/// HEVCCONCEALBLOCKSTEPCONST (SR1003): the side of the square block [`Dpb::conceal_motion`] walks and projects, and
+/// [`bidir_blocks`] / [`forward_blocks`] count, on every chroma_format_idc; [`CONCEAL_BLOCK_SAMPLES`] is its square, so
+/// the step and the stack buffer cannot drift (a 16x16 block is this one edit: HEVC-CONCEAL-BLOCK-16 owed).
+const CONCEAL_BLOCK: usize = 8;
+
+// ---- HEVCCONCEALWEIGHTEDDISTANCE (LEDGER SR1056): source weights scaled by the POC distance ratio (named tail block) ----
+/// HEVCCONCEALWEIGHTEDDISTANCE (SR1056): the ONE POC pair a concealment candidate is scaled by — (c - s, s - r) for lost
+/// picture `c_poc`, source `s_poc` and the source block's reference `ref_poc`: [`project_lists`] hands it to `scale_mv`
+/// (tb, td) and [`Dpb::conceal_motion`] to [`scale_weight`] (num, den), so the vector and the weights read one ratio.
+fn conceal_poc_pair(s_poc: i32, ref_poc: i32, c_poc: i32) -> (i32, i32) {
+    (c_poc - s_poc, s_poc - ref_poc)
+}
+
+/// HEVCCONCEALWEIGHTEDDISTANCE (SR1056): the source's explicit (w, o, log2WD) (inter.rs `explicit_weight_of`, coded for s
+/// predicted from r) rescaled to the lost picture's distance by the ratio num / den = (c - s) / (s - r) of
+/// [`conceal_poc_pair`]: a fade of constant per-picture gain f has g = w / 2^denom = f^(s - r) (denom = log2WD - shift1,
+/// shift1 = Max(2, 14 - bitDepth)), so the GAIN scales in the log domain, g' = 2^(log2(g) num / den) through
+/// [`log2_q16`] / [`exp2_q16`], w' = g' 2^denom rounded and clamped to 7.4.7.3's weight range [2^denom - 128,
+/// 2^denom + 127] (a non-positive weight is kept: it has no log); the OFFSET (already shifted by WpOffsetBdShift, so the
+/// shift stays exact) scales linearly, o' = o num / den rounded half away from zero, clamped to 7.4.7.3's half range in
+/// that shifted domain [-(half << sh), (half - 1) << sh] (half 1 << (bitDepth - 1) under high_precision_offsets_enabled_flag
+/// `high`, else 128; sh 0 or bitDepth - 8: HEVCWPOFFSETRANGE SR1043's bound; the rule is slice.rs `wp_half_range`, HEVCWPHALFRANGEONE SR1081). log2WD is kept.
+/// num == den and den == 0 return the triple unchanged; the forward road passes (1, 1) (its ratio is always -1 and
+/// `conceal_fetch`'s `inv` already undoes the coded weights at that distance). Chroma rides the same call (c = 1 / 2).
+/// Round trip of the Q16 gain against the true g^r (tests/inter.rs `conceal_weighted_distance_log_error_table`):
+///
+/// | g (Q16)       | r 1/2              | r 2                 | r 3                 |
+/// |---------------|--------------------|---------------------|---------------------|
+/// | 0.5 (32768)   | 46431 (+0.194%)    | 16384 (0)           | 8192 (0)            |
+/// | 0.8 (52429)   | 58530 (-0.149%)    | 41973 (+0.071%)     | 33571 (+0.048%)     |
+/// | 1.25 (81920)  | 73356 (+0.115%)    | 102234 (-0.162%)    | 127932 (-0.053%)    |
+/// | 2 (131072)    | 92862 (+0.194%)    | 262144 (0)          | 524288 (0)          |
+pub fn scale_weight((w, o, lwd): (i32, i32, u32), (num, den): (i32, i32), bd: u32, high: bool) -> (i32, i32, u32) {
+    if num == den || den == 0 {
+        return (w, o, lwd);
+    }
+    let round = |n: i64, d: i64| {
+        let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
+        if n >= 0 { (n + d / 2) / d } else { -((-n + d / 2) / d) }
+    };
+    let shift1 = (14 - bd as i32).max(2) as u32;
+    let base = 1i64 << lwd.saturating_sub(shift1);
+    let w2 = if w > 0 {
+        let x = (((w as i64) << 16) / base) as u32;
+        let g = exp2_q16(round(log2_q16(x) * num as i64, den as i64)) as i64;
+        ((g * base + 32768) >> 16).clamp(base - 128, base + 127) as i32
+    } else {
+        w
+    };
+    let (half, sh) = (crate::slice::wp_half_range(bd, high) as i64, if high { 0 } else { bd - 8 });
+    let o2 = round(o as i64 * num as i64, den as i64).clamp(-(half << sh), (half - 1) << sh) as i32;
+    (w2, o2, lwd)
+}
+
+/// HEVCCONCEALWEIGHTEDDISTANCE (SR1056): log2 of the Q16 value `x` (65536 = 1.0; 0 read as 1) in Q16, table-free: x =
+/// 2^n m with the mantissa m normalised to [sqrt(1/2), sqrt(2)), then log2 m = (2 / ln 2) atanh(s), s = (m - 1) / (m + 1)
+/// (|s| <= 0.172), to second order in s^2: (2 / ln 2)(s + s^3 / 3); 189098 is 2 / ln 2 in Q16. Error under 2e-4.
+pub fn log2_q16(x: u32) -> i64 {
+    let x = x.max(1) as i64;
+    let mut n = 63 - (x as u64).leading_zeros() as i64;
+    let mut m = if n >= 16 { x >> (n - 16) } else { x << (16 - n) };
+    if m >= 92682 {
+        m >>= 1;
+        n += 1;
+    }
+    let s = ((m - 65536) << 16) / (m + 65536);
+    ((n - 16) << 16) + 189098 * (s + s * s * s / (3i64 << 32)) / 65536
+}
+
+/// HEVCCONCEALWEIGHTEDDISTANCE (SR1056): 2^(y / 65536) in Q16, table-free: y = 65536 i + f with f in [-0.5, 0.5) (Q16),
+/// 2^f by the second-order minimax fit 1 + 0.70297 f + 0.23987 f^2 (46070, 15720 in Q16; relative error under 0.2%),
+/// shifted by i; saturates at u32::MAX, 0 below 2^-31.
+pub fn exp2_q16(y: i64) -> u32 {
+    let i = (y + 32768) >> 16;
+    let f = y - (i << 16);
+    let m = 65536 + (46070 * f + 15720 * f * f / 65536) / 65536;
+    if i >= 16 {
+        u32::MAX
+    } else if i >= 0 {
+        (m << i).min(u32::MAX as i64) as u32
+    } else if i > -32 {
+        (m >> -i) as u32
+    } else {
+        0
+    }
+}
+
+// ---- HEVCCONCEALFORWARDDEPTH (LEDGER SR1073): a concealed picture refined by up to two referencers (named tail block) ----
+/// HEVCCONCEALFORWARDDEPTH (SR1073): how many referencers refine one 8x8 block of a concealed picture ([`Dpb::conceal_forward`]):
+/// the first takes its projection outright, the second is averaged with it, a third does nothing.
+const CONCEAL_FORWARD_DEPTH: u8 = 2;
+
+/// HEVCCONCEALFORWARDDEPTH (SR1073): one zero refine count per [`CONCEAL_BLOCK`] block of `pic` (ceil(w / 8) x ceil(h / 8)).
+fn depth_counts(pic: &Picture) -> Vec<u8> {
+    alloc::vec![0; pic.width.div_ceil(CONCEAL_BLOCK) * pic.height.div_ceil(CONCEAL_BLOCK)]
+}
+
+/// HEVCCONCEALFORWARDDEPTH (SR1073): the count slot of the block at luma (x, y) in a picture `w` samples wide.
+fn depth_slot(x: i32, y: i32, w: i32) -> usize {
+    (y as usize / CONCEAL_BLOCK) * (w as usize).div_ceil(CONCEAL_BLOCK) + x as usize / CONCEAL_BLOCK
+}
+
+/// HEVCCONCEALFORWARDDEPTH (SR1073): the sample a projection `new` writes over the current sample `cur` of a block refined
+/// `seen` times: `new` outright when unrefined, else the equal-weight average (cur + new + 1) >> 1 (both already clipped).
+fn avg_with_current(cur: u16, new: i32, seen: u8) -> u16 {
+    if seen == 0 { new as u16 } else { ((cur as i32 + new + 1) >> 1) as u16 }
+}
+
+/// HEVCCONCEALFORWARDDEPTH (SR1073): the blocks refined at least once.
+fn refined(counts: &[u8]) -> u32 {
+    counts.iter().filter(|&&k| k > 0).count() as u32
 }

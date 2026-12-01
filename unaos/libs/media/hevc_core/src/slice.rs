@@ -143,7 +143,7 @@ pub fn peek_pps_id(rbsp: &[u8], nal: &NalHeader) -> Result<u32> {
 
 /// One list of pred_weight_table (7.3.6.3). HEVCSCCTAIL (SR365, HEVCREXT-SCC-WP): the flags of an entry `skip` marks (the
 /// current picture) are not present and infer 0 (7.4.7.3: LumaWeight 2^denom, offset 0).
-fn pred_weight_list(r: &mut BitReader, n: u32, chroma: bool, luma_denom: u32, chroma_denom: u32, skip: &[bool]) -> Result<WeightList> {
+fn pred_weight_list(r: &mut BitReader, n: u32, chroma: bool, luma_denom: u32, chroma_denom: u32, skip: &[bool], half: (i32, i32)) -> Result<WeightList> {
     let n = n as usize;
     let present = |i: usize| !skip.get(i).copied().unwrap_or(false);
     let mut lf = Vec::with_capacity(n);
@@ -164,7 +164,11 @@ fn pred_weight_list(r: &mut BitReader, n: u32, chroma: bool, luma_denom: u32, ch
             if !(-128..=127).contains(&d) {
                 return Err(Error::Invalid("delta_luma_weight"));
             }
-            lw = ((1 << luma_denom) + d, r.se());
+            let o = r.se();
+            if !(-half.0..half.0).contains(&o) {
+                return Err(Error::Invalid("luma_offset"));
+            }
+            lw = ((1 << luma_denom) + d, o);
         }
         w.luma.push(lw);
         let mut cw = [(1i32 << chroma_denom, 0i32); 2];
@@ -174,7 +178,11 @@ fn pred_weight_list(r: &mut BitReader, n: u32, chroma: bool, luma_denom: u32, ch
                 if !(-128..=127).contains(&d) {
                     return Err(Error::Invalid("delta_chroma_weight"));
                 }
-                *c = ((1 << chroma_denom) + d, r.se());
+                let o = r.se();
+                if !(-4 * half.1..4 * half.1).contains(&o) {
+                    return Err(Error::Invalid("delta_chroma_offset"));
+                }
+                *c = ((1 << chroma_denom) + d, o);
             }
         }
         w.chroma.push(cw);
@@ -326,9 +334,9 @@ pub fn parse_slice_header(rbsp: &[u8], nal: &NalHeader, sps: &Sps, pps: &Pps, pr
                     return Err(Error::Invalid("delta_chroma_log2_weight_denom"));
                 }
                 let mut w = PredWeights { luma_log2_weight_denom: ld, chroma_log2_weight_denom: cd as u32, ..Default::default() };
-                w.l0 = pred_weight_list(&mut r, h.num_ref_idx_l0_active, chroma, ld, cd as u32, &skip[0])?;
+                w.l0 = pred_weight_list(&mut r, h.num_ref_idx_l0_active, chroma, ld, cd as u32, &skip[0], wp_half_ranges(sps))?;
                 if h.slice_type == SliceType::B {
-                    w.l1 = pred_weight_list(&mut r, h.num_ref_idx_l1_active, chroma, ld, cd as u32, &skip[1])?;
+                    w.l1 = pred_weight_list(&mut r, h.num_ref_idx_l1_active, chroma, ld, cd as u32, &skip[1], wp_half_ranges(sps))?;
                 }
                 h.pred_weights = Some(w);
             }
@@ -442,4 +450,53 @@ fn curr_entries(h: &SliceHeader, sps: &Sps) -> Result<[Vec<bool>; 2]> {
     rps.lt_curr = h.long_term.iter().filter(|l| l.used).map(|_| 0).collect();
     let mask = |list0: bool| -> Result<Vec<bool>> { Ok(crate::dpb::list_entries(&rps, h, list0)?.iter().map(|e| e.2).collect()) };
     Ok([mask(true)?, if h.slice_type == SliceType::B { mask(false)? } else { Vec::new() }])
+}
+
+// ---- HEVCWPOFFSETRANGE (LEDGER SR1043): the pred_weight_table offset half ranges of 7.4.7.3 (named tail block) ----
+
+/// HEVCWPOFFSETRANGE (SR1043): (WpOffsetHalfRangeY, WpOffsetHalfRangeC) of the SPS (7.4.3.2.2): 1 << (BitDepth - 1)
+/// under high_precision_offsets_enabled_flag, else 1 << 7 whatever the depth. `pred_weight_list` refuses luma_offset_lX
+/// outside -WpOffsetHalfRangeY..WpOffsetHalfRangeY - 1 and delta_chroma_offset_lX outside -4 * WpOffsetHalfRangeC ..
+/// 4 * WpOffsetHalfRangeC - 1 (7.4.7.3).
+fn wp_half_ranges(sps: &Sps) -> (i32, i32) {
+    let half = |bd: u32| wp_half_range(bd, sps.range_ext.high_precision_offsets_enabled_flag);
+    (half(sps.bit_depth_luma), half(sps.bit_depth_chroma))
+}
+
+// ---- HEVCWPHALFRANGEONE (LEDGER SR1081): the ONE weighted-prediction offset half range (named tail block) ----
+
+/// HEVCWPHALFRANGEONE (SR1081): WpOffsetHalfRangeY / WpOffsetHalfRangeC of 7.4.3.2.2 for a plane of bit depth `bd`:
+/// 1 << (bd - 1) under high_precision_offsets_enabled_flag `high`, else 1 << 7 = 128 whatever the depth. The ONE rule
+/// 7.4.7.3's offset ranges and 7-56's chroma offset share: read by `wp_half_ranges` (pred_weight_list's refusals),
+/// inter.rs `explicit_weight_of` (7-56) and dpb.rs `scale_weight` (the concealment offset clamp).
+pub(crate) fn wp_half_range(bd: u32, high: bool) -> i32 {
+    if high { 1 << (bd - 1) } else { 1 << 7 }
+}
+
+#[cfg(test)]
+mod hevcwphalfrangeone_tests {
+    use super::{wp_half_range, wp_half_ranges};
+    use crate::ps::Sps;
+
+    /// 7.4.3.2.2: 128 without the flag at any depth; 1 << (bd - 1) with it.
+    #[test]
+    fn wp_half_range_values() {
+        assert_eq!(wp_half_range(8, false), 128);
+        assert_eq!(wp_half_range(10, false), 128);
+        assert_eq!(wp_half_range(8, true), 128);
+        assert_eq!(wp_half_range(10, true), 512);
+        assert_eq!(wp_half_range(12, true), 2048);
+        assert_eq!(wp_half_range(16, true), 32768);
+    }
+
+    /// SR1043's per-plane pair is the ONE rule applied to the SPS's luma and chroma depths, flag off and on.
+    #[test]
+    fn wp_half_range_is_wp_half_ranges() {
+        for (flag, want) in [(false, 128), (true, 512)] {
+            let mut sps = Sps { bit_depth_luma: 10, bit_depth_chroma: 10, ..Default::default() };
+            sps.range_ext.high_precision_offsets_enabled_flag = flag;
+            assert_eq!(wp_half_ranges(&sps), (wp_half_range(10, flag), wp_half_range(10, flag)), "flag {flag}");
+            assert_eq!(wp_half_ranges(&sps), (want, want), "flag {flag}");
+        }
+    }
 }

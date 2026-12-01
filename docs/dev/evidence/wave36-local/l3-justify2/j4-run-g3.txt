@@ -1,0 +1,70 @@
+== run g3 ==
+-- tree: HEAD 2d09b2e34c4ac8fb46eeb65d052b645abcd952bf; git diff during the run: 0 lines (j4-tree-g3.diff) --
+-- banner (test-g3.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- arroyo verdict lines (awk index "x86_64 test") --
+⚡ Headless x86_64 test (900s). Serial -> /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+-- sidecar j4-serial-g3.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=2d09b2e3
+label=test
+completion=complete
+complete_line=6113
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=985195
+log_sha256=4a197d6f91c25ece0fd1f238a42ac2c36ad3aa13e649b558102f83e4c3e212e6
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+1827: [wc-g] win=5 seq=0 own=no scale=1x app=0xcbf29ce484222325 blit=0x68e1f14f761f6325 civac=0x68e1f14f761f6325 after=0x68e1f14f761f6325 fbbad=607/82944 occluded=47430 occ=1/1 us=1986 rectscan_us=6000 slow=no -> BLIT
+1828: [wc-g] prof win=5 seq=0 surf_bytes=331776 cks_blit_us=560 civac_us=505 cks_after_us=542 probes=82944 readback_us=2925
+1829: [wc-g] rollup win=5 scope=window samples=4 coher=0 race=0 blit=4 clean=0 slow=0 maxus=1986 wit_us=14829 frame_us=16667 -> BLIT
+1830: [wcgseam] census win=5 armed=yes glyphs=0 locked=0 seam_win=0 routed=yes -> QUIET
+1831: [wc-h] win=5 box=288x322 span=251 band=yes bytes=289152 compose_us=1736 present_us=177 rectscan_us=5229 beam=blind beamwait_us=0 torn=no -> BUFFERED
+1832: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+1833: :: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+1834: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+1835: [prefsbus] subscribe row=0 gen=3 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+1836: [prefsbus] subscribe row=0 gen=3 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+1837: [prefsbus] subscribe row=0 gen=3 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+1838: [prefsbus] subscribe row=0 gen=3 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+5848: :: AETHER: theme mode=light accent=crispy bus=0 ::
+5849: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 ::
+5850: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+5851: [mirror] tste: 172 line(s) dropped, 0 truncated since boot (sink contended or full)
+5852: :: [smpbal] steal 'bg-user' c0->c2 (m=1) ::
+5853: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+5854: :: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+5855: [mirror] tste: 174 line(s) dropped, 0 truncated since boot (sink contended or full)
+5856: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5857: [prefsbus] subscribe row=0 gen=35 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5858: [prefsbus] subscribe row=0 gen=35 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5859: [prefsbus] subscribe row=0 gen=35 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+-- the seat line's witnesses: awk index ":: AETHER: radius" / ":: AETHER: wheel" / ":: AETHER: fixed" / ":: AETHERPANEL:" --
+1824: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+1840: :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+1890: :: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+1891: :: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+1900: :: AETHERPANEL: w1=Some("PASS panel=60 page=0 ink=190 ptop=150 leak=0") w2=Some("PASS panel=60 page=60 ink=130 ptop=90 leak=0") -> PASS ::
+5850: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+5867: :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+-- completion line 6113 --
+6113: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+replay rc=1 (python3 unaos/scripts/mbench.py --replay <serial> --spec unaos/scripts/specs/x86-aether.spec; the whole spec, not only these rows)
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       2 hit(s), first @ line 1832
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+       2 hit(s), first @ line 1833
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+       0 hits
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

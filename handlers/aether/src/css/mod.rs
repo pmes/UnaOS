@@ -467,12 +467,12 @@ pub(crate) struct QueryContainer {
 thread_local! {
     /// AETHERSTYLE3C (SR122): the page's viewport scroll, which `scroll-state(stuck)` measures sticky boxes
     /// against (set by the engine when it scrolls, `set_page_scroll`).
-    static PAGE_SCROLL: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    static PAGE_SCROLL: std::cell::RefCell<Vec<(usize, (f32, f32))>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERPAGESCROLLPERDOCUMENT (SR1190): by document
 }
 
 /// AETHERSTYLE3C (SR122): the engine's viewport scroll offset, for `scroll-state(stuck)` queries.
-pub fn set_page_scroll(x: f64, y: f64) {
-    PAGE_SCROLL.with(|p| p.set((x as f32, y as f32)));
+pub fn set_page_scroll(doc: Option<&crate::dom::NodeRef>, x: f64, y: f64) { // AETHERPAGESCROLLPERDOCUMENT (SR1190): the engine's document
+    let Some(d) = doc.and_then(crate::layout::doc_key) else { return }; PAGE_SCROLL.with(|p| { let mut p = p.borrow_mut(); p.retain(|e| e.0 != d); p.push((d, (x as f32, y as f32))) });
 }
 pub(crate) type ContainerSizes = std::collections::HashMap<html_core::NodeId, QueryContainer>;
 
@@ -497,7 +497,7 @@ fn container_sizes(tree: &LayoutTree) -> ContainerSizes {
             (_, false) => (Some(w), None),
             (_, true) => (None, Some(h)),
         };
-        let scroll = scrolls.then(|| layout_core::scroll::scroll_state(tree, *tid, PAGE_SCROLL.with(|p| p.get()), tree.viewport));
+        let scroll = scrolls.then(|| layout_core::scroll::scroll_state(tree, *tid, page_scroll_of(tree), tree.viewport));
         let fs = p.used_font_size.unwrap_or(16.0) as f64;
         out.insert(
             n.id(),
@@ -663,7 +663,7 @@ pub fn author_declarations(
     });
     let parsed: Vec<css_core::stylesheet::Stylesheet> = all.iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
     let env = media_environment(vw, vh);
-    let supports = |d: &css_core::parser::Declaration| property_supported(&d.name.to_ascii_lowercase());
+    let supports = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
     let import = |_: &str| -> Option<&css_core::stylesheet::Stylesheet> { None };
     let cond = css_core::cascade::Conditions { env: &env, supports: &supports, import: &import };
     let mut rules = css_core::cascade::RuleSet::new();
@@ -737,12 +737,12 @@ fn apply_stylesheets_with(
         crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
     }
     let env = media_environment(vw, vh);
-    let supports = |d: &css_core::parser::Declaration| property_supported(&d.name.to_ascii_lowercase());
+    let supports = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
     let import = |_: &str| -> Option<&css_core::stylesheet::Stylesheet> { None };
     let cond = css_core::cascade::Conditions { env: &env, supports: &supports, import: &import };
     // AETHERAPIS (SR145): the user-agent rules of the top layer (HTML §15.5.x rendering: a dialog without `open`
     // has no box), at the UA origin so an author rule still wins.
-    let ua = css_core::stylesheet::parse_stylesheet(UA_SHEET);
+    let ua = css_core::stylesheet::parse_stylesheet(&ua_sheet_meta(layout_tree));
     let mut rules = css_core::cascade::RuleSet::new();
     rules.add_sheet(&ua, css_core::cascade::Origin::UserAgent, &cond);
     for s in &parsed {
@@ -766,8 +766,8 @@ fn apply_stylesheets_with(
     }
     // AETHERPAINTPERF (SR130): the engine's restyle consumes the DOM changes recorded since its last cascade,
     // whatever it decides; a document without elements leaves nothing to reuse.
-    let changes = if hover.is_some() { CHANGES.with(|c| std::mem::take(&mut *c.borrow_mut())) } else { (Vec::new(), false) };
-    let prev = if hover.is_some() { STYLE_CACHE.with(|c| c.borrow_mut().take()) } else { None };
+    let dk = layout_tree.node_map.values().next().and_then(crate::layout::doc_key); let changes = if hover.is_some() { CHANGES.with(|c| { let mut c = c.borrow_mut(); let i = c.iter().position(|e| Some(e.0) == dk); i.map(|i| c.swap_remove(i).1) }).unwrap_or_default() } else { (Vec::new(), false) }; // AETHERENGINETHREADSTATEISOLATION (SR1198): this tree's document's changes and cache only
+    let prev = if hover.is_some() { STYLE_CACHE.with(|c| { let mut c = c.borrow_mut(); let i = c.iter().position(|e| Some(e.0) == dk); i.map(|i| c.swap_remove(i).1) }) } else { None };
     let Some(any) = any else {
         STYLE_TIMING.with(|t| t.set((t0.elapsed(), std::time::Duration::ZERO)));
         return Round::default();
@@ -839,7 +839,7 @@ fn apply_stylesheets_with(
     }
     if let (Some(els), Some(hover)) = (recorded, hover) {
         STYLE_CACHE.with(|c| {
-            *c.borrow_mut() = Some(StyleCache {
+            let Some(d) = dk else { return }; let mut c = c.borrow_mut(); c.retain(|e| e.0 != d); c.push((d, StyleCache { // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
                 sheets: sheets.to_vec(),
                 viewport: (vw, vh),
                 env: env.clone(),
@@ -849,7 +849,7 @@ fn apply_stylesheets_with(
                 pointer_focus: pf,
                 toplayer_gen: crate::js::toplayer::generation(),
                 els,
-            })
+            }))
         });
     }
     if std::env::var_os("AETHER_STYLE_PROFILE").is_some() {
@@ -872,8 +872,8 @@ fn apply_stylesheets_with(
 
     LAST_CURSORS.with(|c| {
         let mut c = c.borrow_mut();
-        c.clear();
-        c.extend(styles.iter().filter_map(|(id, s)| s.cursor.map(|k| (*id, k))));
+        c.retain(|e| Some(e.0) != dk); // AETHERENGINETHREADSTATEISOLATION (SR1198): the other documents' cursors stay
+        if let Some(d) = dk { c.push((d, styles.iter().filter_map(|(id, s)| s.cursor.map(|k| (*id, k))).collect())); }
     });
     let round_styles = styles.clone();
     // the last `@keyframes` of each name wins (css-animations-1 §3)
@@ -896,7 +896,7 @@ fn apply_stylesheets_with(
     // are layout_core's `apply_specs` (the same pass AETHER.ELF's cascade ends in).
     let specs: Vec<(taffy::NodeId, std::rc::Rc<SpecifiedStyle>)> = acc.iter().map(|(k, v)| (*k, v.clone())).collect();
     layout_core::apply_specs(layout_tree, &specs);
-    LAST_CASCADE.with(|l| *l.borrow_mut() = acc.clone());
+    LAST_CASCADE.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| Some(e.0) != dk); if let Some(d) = dk { l.push((d, acc.clone())); } }); // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
     let t1 = std::time::Instant::now();
     // set_style only marks nodes dirty; re-lay out with text measurement.
     crate::layout::remeasure(layout_tree);
@@ -916,7 +916,7 @@ fn apply_stylesheets_with(
 /// AETHERSTYLE3 (SR103): one animation frame (`anim::frame`) — the engine repaints or relayouts on its answer.
 ///
 /// AETHERSTYLE3B (SR115): the frame also advances programmatic scrolling (`layout::scroll_frame`: script
-/// scrolls start, smooth scrolls step) — a moved offset repaints.
+/// scrolls start, smooth scrolls step; the engine's `tick` runs it before the scroll flush, SR1215) — a moved offset repaints.
 ///
 /// AETHERPAINTPERF (SR130): with the scope of its damage — the elements whose animated values
 /// moved, when every value the timeline runs on them is one whose ink stays inside the boxes the last frame
@@ -924,8 +924,7 @@ fn apply_stylesheets_with(
 /// `background-position`. None when the frame scrolled, or something else animates (a transform, a filter, a
 /// clip-path, `visibility`, `z-index`, an outline colour — their ink or their stacking moves — or a layout
 /// property, which re-lays the tree out); the engine then damages the viewport.
-pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree) -> (anim::Frame, Option<Vec<html_core::NodeId>>) {
-    let scrolled = crate::layout::scroll_frame(tree);
+pub(crate) fn animation_frame_scoped(tree: &mut LayoutTree, scrolled: bool) -> (anim::Frame, Option<Vec<html_core::NodeId>>) { // AETHERSCROLLEVENTRAFTIMING (SR1215): `scrolled` is the engine's `layout::scroll_frame` answer, run before its one scroll flush
     match anim::frame(tree) {
         anim::Frame::Idle if scrolled => (anim::Frame::Repaint, None),
         anim::Frame::Repaint if !scrolled => (anim::Frame::Repaint, ink_bounded_animations()),
@@ -1033,14 +1032,14 @@ struct Scope<'c> {
 thread_local! {
     /// The changes since the last engine restyle (with the DOM version each one bumped to), and whether more
     /// than [`MAX_CHANGES`] came (the next restyle is whole).
-    static CHANGES: std::cell::RefCell<(Vec<(u64, Change)>, bool)> = const { std::cell::RefCell::new((Vec::new(), false)) };
-    static STYLE_CACHE: std::cell::RefCell<Option<StyleCache>> = const { std::cell::RefCell::new(None) };
+    static CHANGES: std::cell::RefCell<Vec<(usize, (Vec<(u64, Change)>, bool))>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERENGINETHREADSTATEISOLATION (SR1198): by document (layout::doc_key)
+    static STYLE_CACHE: std::cell::RefCell<Vec<(usize, StyleCache)>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
 }
 
 /// Records a DOM change the script lane just counted as DOM version `version`.
 pub(crate) fn note_change(version: u64, change: Change) {
-    CHANGES.with(|c| {
-        let mut c = c.borrow_mut();
+    let Some(d) = crate::js::page(|p| p.doc.clone()).as_ref().and_then(crate::layout::doc_key) else { return }; CHANGES.with(|c| { // AETHERENGINETHREADSTATEISOLATION (SR1198): the page's document's log
+        let mut c = c.borrow_mut(); let i = match c.iter().position(|e| e.0 == d) { Some(i) => i, None => { c.push((d, (Vec::new(), false))); c.len() - 1 } }; let c = &mut c[i].1;
         if c.1 {
             return;
         }
@@ -1055,8 +1054,8 @@ pub(crate) fn note_change(version: u64, change: Change) {
 
 /// A new document (or a DOM change the engine made itself): the next restyle cascades the whole document.
 pub(crate) fn forget_restyle() {
-    CHANGES.with(|c| *c.borrow_mut() = (Vec::new(), false));
-    STYLE_CACHE.with(|c| *c.borrow_mut() = None);
+    let d = crate::js::page(|p| p.doc.clone()).as_ref().and_then(crate::layout::doc_key); CHANGES.with(|c| c.borrow_mut().retain(|e| Some(e.0) != d)); // AETHERENGINETHREADSTATEISOLATION (SR1198): the page's document only
+    STYLE_CACHE.with(|c| c.borrow_mut().retain(|e| Some(e.0) != d));
 }
 
 /// Adds the elements a change of reach `r` at element `id` can re-match; false when that is beyond the document's
@@ -1224,8 +1223,8 @@ fn restyle_plan(
 thread_local! {
     /// The `cursor` keyword each element's own winning declarations chose, from the last
     /// `apply_stylesheets` (AETHERHOVER, SR67) — inheritance and `auto` are resolved by [`cursor_for`].
-    static LAST_CURSORS: std::cell::RefCell<std::collections::HashMap<html_core::NodeId, &'static str>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static LAST_CURSORS: std::cell::RefCell<Vec<(usize, std::collections::HashMap<html_core::NodeId, &'static str>)>> = // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
+        std::cell::RefCell::new(Vec::new());
 }
 
 /// The used cursor over `node` (AETHERHOVER, SR67): the nearest element, from `node` outward, whose own
@@ -1235,12 +1234,12 @@ thread_local! {
 /// editable text control), the arrow otherwise. The result is a css-ui-4 keyword, which is also the
 /// GTK/freedesktop cursor name the shell hands the platform.
 pub fn cursor_for(node: &crate::dom::NodeRef, over_text: bool) -> String {
-    let set = LAST_CURSORS.with(|c| {
-        let c = c.borrow();
+    let d = crate::layout::doc_key(node); let set = LAST_CURSORS.with(|c| { // AETHERENGINETHREADSTATEISOLATION (SR1198): node's document's cursors
+        let c = c.borrow(); let c = c.iter().find(|e| Some(e.0) == d).map(|e| &e.1);
         node.with_doc(|doc, id| {
             let mut cur = if doc.element(id).is_some() { Some(id) } else { doc.parent_element(id) };
             while let Some(e) = cur {
-                if let Some(k) = c.get(&e) {
+                if let Some(k) = c.and_then(|c| c.get(&e)) {
                     return Some(*k);
                 }
                 if let Some(el) = doc.element(e) {
@@ -1275,15 +1274,23 @@ thread_local! {
     /// The folded `SpecifiedStyle` of each box from the last `apply_stylesheets`, for
     /// [`computed_report`] (the facts the box tree no longer distinguishes: `display: flex` versus
     /// Aether's block-as-column-flex approximation, `position`, `flex-direction`).
-    static LAST_CASCADE: std::cell::RefCell<std::collections::HashMap<taffy::NodeId, std::rc::Rc<SpecifiedStyle>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static LAST_CASCADE: std::cell::RefCell<Vec<(usize, std::collections::HashMap<taffy::NodeId, std::rc::Rc<SpecifiedStyle>>)>> = // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
+        std::cell::RefCell::new(Vec::new());
 }
 
 /// The properties [`computed_report`] serializes, in css_core's oracle order (CSSCORE SR47).
-pub const REPORT_PROPS: [&str; 20] = [
+pub const REPORT_COLS: usize = 56; pub const REPORT_PROPS: [&str; REPORT_COLS] = [ // SR1181: row-gap / column-gap, 56
     "display", "position", "color", "background-color", "font-size", "font-weight", "font-style", "font-family", "line-height",
     "text-align", "text-decoration-line", "white-space", "visibility", "list-style-type", "border-top-width", "border-top-style",
-    "border-left-color", "padding-top", "margin-top", "flex-direction",
+    "border-left-color", "padding-top", "margin-top", "flex-direction", "direction", "unicode-bidi", "white-space-collapse", "text-wrap-mode", "text-decoration-color",
+    "margin-right", "margin-bottom", "margin-left", "padding-right", "padding-bottom", "padding-left", "border-right-width", "border-bottom-width", "border-left-width", // SR1096
+    "border-right-style", "border-bottom-style", "border-left-style", // SR1103
+    "border-top-color", "border-right-color", "border-bottom-color", // SR1104
+    "text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position", "caret-color", // SR1108
+    "outline-width", "outline-style", "outline-color", "outline-offset", // SR1124
+    "top", "right", "bottom", "left", // SR1127
+    "text-justify", // SR1179
+    "row-gap", "column-gap", // SR1181
 ];
 
 /// AETHERSTYLE (SR54) M5: AETHER's computed values — what its layout and paint actually consume after
@@ -1293,27 +1300,27 @@ pub const REPORT_PROPS: [&str; 20] = [
 /// propagation); box properties come from the taffy style; the values Aether does not model are
 /// reported as what it effectively uses (sans/serif/monospace classes, solid borders, no list markers,
 /// static for every non-absolute position). An element without a box reports `display: none`.
-pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core::NodeId, [String; 20]> {
+pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core::NodeId, [String; REPORT_COLS]> {
     use std::collections::HashMap;
     #[derive(Clone)]
     struct Inh {
-        color: (u8, u8, u8),
+        color: (u8, u8, u8), color_alpha: f32,
         font_size: f32,
         weight: u16,
         italic: bool,
         family: u16,
         line_height: f32,
-        text_align: u8,
+        text_align: u8, text_justify: u8, // SR1179
         underline: bool,
-        nowrap: bool,
-        hidden: bool,
+        nowrap: bool, white_space: u8, list_style: u8, rtl: bool,
+        hidden: bool, ul_pos: u8, caret: Option<(u8, u8, u8, u8)>, ul_offset: Option<f32>, scheme: Option<u8>,
     }
     fn num(v: f32) -> String {
-        let r = (v as f64 * 10000.0).round() / 10000.0;
+        let a = (v as f64).abs(); let d = if a > 0.0 && a.is_finite() { (5 - a.log10().floor() as i32).clamp(0, 15) } else { 0 }; let k = 10f64.powi(d); let r = (v as f64 * k).round() / k; // SR1023: 6 significant digits (Blink's CSS number serialization)
         if r == r.trunc() { format!("{}", r as i64) } else { format!("{r}") }
     }
     let px = |v: f32| format!("{}px", num(v));
-    let rgb = |c: (u8, u8, u8)| format!("rgb({}, {}, {})", c.0, c.1, c.2);
+    let rgb = |c: (u8, u8, u8)| rgba(c, 1.0); // AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): every report colour through ONE alpha-aware serializer
     let lp = |v: LengthPercentage| {
         use taffy::style::ExpandedLengthPercentage as E;
         match v.expand() {
@@ -1341,11 +1348,11 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             box_of.insert(n.id(), *tid);
         }
     }
-    let last = LAST_CASCADE.with(|l| l.borrow().clone());
+    let d = crate::layout::doc_key(any); let last = LAST_CASCADE.with(|l| l.borrow().iter().find(|e| Some(e.0) == d).map(|e| e.1.clone()).unwrap_or_default()); // AETHERENGINETHREADSTATEISOLATION (SR1198): the tree's document's cascade
     any.with_doc(|doc, _| {
         let root = Inh {
-            color: (0, 0, 0), font_size: 16.0, weight: 400, italic: false, family: crate::fonts::STANDARD, line_height: 0.0,
-            text_align: 0, underline: false, nowrap: false, hidden: false,
+            color: (0, 0, 0), color_alpha: 1.0, font_size: 16.0, weight: 400, italic: false, family: crate::fonts::STANDARD, line_height: 0.0,
+            text_align: 0, text_justify: 0, underline: false, nowrap: false, white_space: 0, list_style: 1, hidden: false, rtl: false, ul_pos: 0, caret: None, ul_offset: None, scheme: None,
         };
         let mut inh: HashMap<html_core::NodeId, Inh> = HashMap::new();
         for id in doc.descendants(html_core::Document::ROOT) {
@@ -1356,7 +1363,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             let paint = tid.and_then(|t| tree.paint_map.get(&t)).cloned().unwrap_or_default();
             let spec = tid.and_then(|t| last.get(&t)).cloned();
             let mut me = parent.clone();
-            me.font_size = paint.font_size.unwrap_or_else(|| layout_core::paint::or_tag(Some(&paint), layout_core::paint::INHERIT_FONT_SIZE, parent.font_size, |fs| crate::layout::default_font_size(tag, fs)));
+            me.font_size = paint.font_size.unwrap_or_else(|| layout_core::paint::or_tag(Some(&paint), layout_core::paint::INHERIT_FONT_SIZE, parent.font_size, |fs| crate::layout::default_font_size(tag, fs))); me.font_size = font_size_used(&paint, me.font_size);
             me.weight = paint
                 .weight
                 .map(|w| w.resolve(parent.weight))
@@ -1366,10 +1373,10 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             if let Some(lh) = paint.line_height {
                 me.line_height = lh;
             }
-            if let Some(a) = paint.text_align {
+            if let Some(j) = paint.text_justify { me.text_justify = j; } if let Some(a) = paint.text_align { // AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): text-justify inherits on the text_align road
                 me.text_align = a;
             }
-            if tag == "a" || tag == "u" {
+            me.underline = false; if layout_core::ua_underline_style(tag, &any.node_at(id)).is_some() { // SR1121: text-decoration-line is not inherited: the column reads the element's own line (the paint propagation is render's) (SR1203: the shared reader)
                 me.underline = true;
             }
             if let Some(u) = paint.underline {
@@ -1378,15 +1385,16 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             if let Some(nw) = paint.nowrap {
                 me.nowrap = nw;
             }
+            me.white_space = paint.white_space.unwrap_or_else(|| layout_core::css::white_space_halves(Some(&paint), layout_core::paint::or_tag(Some(&paint), layout_core::paint::INHERIT_WHITE_SPACE, parent.white_space, |w| crate::layout::default_white_space(tag, w)))); me.list_style = crate::render::list_style_of(tag, parent.list_style, &paint, &any.node_at(id)); me.rtl = paint.rtl.unwrap_or_else(|| layout_core::paint::or_tag(Some(&paint), layout_core::paint::INHERIT_DIRECTION, parent.rtl, |r| crate::layout::default_rtl(&any.node_at(id), r)));
             if let Some(h) = paint.hidden {
                 me.hidden = h;
             }
-            me.color = paint.color.unwrap_or_else(|| layout_core::paint::or_tag(Some(&paint), layout_core::paint::INHERIT_COLOR, parent.color, |c| if tag == "a" { (0, 0, 238) } else { c }));
+            me.scheme = crate::render::scheme_of(&paint, parent.scheme); me.color = paint.color.unwrap_or_else(|| layout_core::paint::or_tag(Some(&paint), layout_core::paint::INHERIT_COLOR, parent.color, |c| crate::render::ua_color(tag, c, me.scheme))); me.color_alpha = crate::render::color_alpha_of(&paint, tag, parent.color_alpha); if let Some(p) = paint.underline_position { me.ul_pos = p; } if let Some(c) = paint.caret_color { me.caret = c; } if let Some(o) = paint.underline_offset { me.ul_offset = o; } // SR1108: deco_ink's ul_pos and caret_inherit, verbatim
             let st = tid.and_then(|t| tree.taffy.style(t).ok()).cloned();
             let display = match (&st, &spec) {
                 (None, _) => "none",
                 (Some(s), _) if s.display == Display::None => "none",
-                (_, Some(sp)) if sp.flex_container == Some(true) => "flex",
+                _ if paint.flex_container == Some(true) || spec.as_ref().is_some_and(|sp| sp.flex_container == Some(true)) => "flex",
                 _ if crate::layout::is_inline(tag) => "inline",
                 _ => "block",
             };
@@ -1408,30 +1416,52 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
                 Some(FlexDirection::RowReverse) => "row-reverse",
                 _ => "row",
             };
-            let side = |i: usize| paint.border.and_then(|b| b[i]);
-            let bw_top = paint.border_width.and_then(|w| w[0]).or(side(0).map(|s| s.0)).unwrap_or(0.0);
+            let side = |i: usize| paint.border.map(|b| layout_core::paint::border_ink(b, paint.currentcolor, me.color)).and_then(|b| b[i]);
+            let sstyle = |i: usize| { let w = paint.border_width.and_then(|w| w[i]).or(side(i).map(|s| s.0)).unwrap_or(0.0); (if side(i).is_some() && w > 0.0 { layout_core::css::border_style_word(paint.border_style.map_or(0, |s| s[i])) } else { "none" }).to_string() }; // AETHERCSSOMBORDERSIDESTYLECOLUMNS (SR1103): the four border-style columns, the render's paint rule
+            let scolor = |i: usize| { let c = side(i).map(|s| s.1).unwrap_or(me.color); css_core::color::Rgba { r: c.0 as f64, g: c.1 as f64, b: c.2 as f64, a: (if side(i).is_some() { layout_core::css::border_side_alpha_ink(&paint, i, me.color_alpha) } else { me.color_alpha }) as f64 }.serialize() }; // AETHERCSSOMBORDERSIDECOLORCOLUMNS (SR1104): the four border-color columns, one rule (an unpainted side reads the element's color; SR1134's per-side alpha kept by the fold compose)
+            // AETHERCSSOMBOXSIDECOLUMNS (SR1096): the box-side columns, one expression per property for all four sides (i: top, right, bottom, left).
+            let mside = |i: usize| st.as_ref().map(|s| tid.and_then(|t| margin_used(tree, t, s, i)).map_or_else(|| lpa_s(rect_side(&s.margin, i)), px)).unwrap_or_else(|| px(0.0)); // AETHERCSSOMMARGINAUTORESOLVED (SR1180): a box's auto / percent margin reads its used px (margin_used); fixed, boxless and inline-level keep the specified value
+            let pside = |i: usize| st.as_ref().map(|s| tid.and_then(|t| padding_used(tree, t, s, i)).map_or_else(|| lp(rect_side(&s.padding, i)), px)).unwrap_or_else(|| px(0.0)); // AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a box's percent padding reads its used px (padding_used); fixed, boxless and inline-level keep the computed value
+            let bside = |i: usize| {
+                let w = paint.border_width.and_then(|w| w[i]).or(side(i).map(|s| s.0)).unwrap_or(0.0);
+                px(if side(i).is_some() || w > 0.0 { w } else { 0.0 })
+            };
             let lh = line_height_used(&paint, me.line_height, me.font_size, layout_core::FontSel { family: me.family, weight: me.weight, italic: me.italic, ..Default::default() }).map(px).unwrap_or_else(|| "normal".to_string());
+            let iside = |i: usize| { let ins = |k: usize| inset_font_rel(&paint, k, me.font_size, doc.document_element().and_then(|r| inh.get(&r)).map_or(me.font_size, |r| r.font_size)).or_else(|| spec.as_ref().and_then(|s| [s.inset_top, s.inset_right, s.inset_bottom, s.inset_left][k])); tid.and_then(|t| inset_used(tree, t, i, &ins)).map_or_else(|| ins(i).map_or_else(|| "auto".to_string(), |v| lpa_s(v)), px) }; // AETHERCSSOMINSETCOLUMNS (SR1127): the four inset columns from the cascade's SpecifiedStyle (the taffy inset is rewritten for table cells / fixed boxes and never written for sticky); AETHERCSSOMINSETFONTRELATIVE (SR1133): a font-relative inset re-resolved at the element font first; AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a positioned box's percent / auto inset reads its used px (inset_used)
+            let gside = |axis: usize| gap_column(spec.as_deref(), st.as_ref(), &paint, axis).map_or_else(|| "normal".to_string(), |v| lp(v)); // AETHERCSSOMGAPCOLUMNS (SR1181): row-gap (0) / column-gap (1) from the taffy gap, `normal` when undeclared or written by the keyword
             let values = [
                 display.to_string(),
                 position.to_string(),
-                rgb(me.color),
-                paint.background.map(rgb).unwrap_or_else(|| "rgba(0, 0, 0, 0)".to_string()),
+                css_core::color::Rgba { r: me.color.0 as f64, g: me.color.1 as f64, b: me.color.2 as f64, a: me.color_alpha as f64 }.serialize(),
+                paint.background.map(|c| { let c = layout_core::paint::bg_ink(c, paint.currentcolor, me.color); css_core::color::Rgba { r: c.0 as f64, g: c.1 as f64, b: c.2 as f64, a: layout_core::css::bg_alpha_ink(&paint, me.color_alpha) as f64 }.serialize() }).unwrap_or_else(|| "rgba(0, 0, 0, 0)".to_string()),
                 px(font_size_used(&paint, me.font_size)),
                 me.weight.to_string(),
                 if me.italic { "italic" } else { "normal" }.to_string(),
                 crate::fonts::serialize_family_list(&crate::fonts::family_list(me.family)),
                 lh,
-                match me.text_align { 1 => "center", 2 => "right", 3 => "end", 4 => "left", 5 => "-webkit-center", 6 => "-webkit-right", 7 => "-webkit-left", _ => "start" }.to_string(),
-                if me.underline { "underline" } else { "none" }.to_string(),
-                if me.nowrap { "nowrap" } else { "normal" }.to_string(),
+                match me.text_align { 1 => "center", 2 => "right", 3 => "end", 4 => "left", 5 => "-webkit-center", 6 => "-webkit-right", 7 => "-webkit-left", 8 => "justify", _ => "start" }.to_string(),
+                decoration_line_words(me.underline, paint.overline.unwrap_or(false), paint.line_through.unwrap_or_else(|| crate::layout::default_line_through(tag, false))), // SR1121
+                white_space_word(me.white_space).to_string(),
                 if me.hidden { "hidden" } else { "visible" }.to_string(),
-                "disc".to_string(),
-                px(if side(0).is_some() || bw_top > 0.0 { bw_top } else { 0.0 }),
-                if side(0).is_some() && bw_top > 0.0 { "solid" } else { "none" }.to_string(),
-                rgb(side(3).map(|s| s.1).unwrap_or(me.color)),
-                st.as_ref().map(|s| lp(s.padding.top)).unwrap_or_else(|| px(0.0)),
-                st.as_ref().map(|s| lpa_s(s.margin.top)).unwrap_or_else(|| px(0.0)),
-                flex_direction.to_string(),
+                list_style_word(me.list_style).to_string(),
+                bside(0),
+                sstyle(0),
+                scolor(3),
+                pside(0),
+                mside(0),
+                flex_direction.to_string(), if me.rtl { "rtl" } else { "ltr" }.to_string(), unicode_bidi_word(crate::render::unicode_bidi_of(tag, &paint, &any.node_at(id))).to_string(),
+                white_space_longhands(me.white_space).0.to_string(),
+                white_space_longhands(me.white_space).1.to_string(),
+                rgb(paint.decoration_color.flatten().unwrap_or(me.color)),
+                mside(1), mside(2), mside(3), pside(1), pside(2), pside(3), bside(1), bside(2), bside(3), // SR1096
+                sstyle(1), sstyle(2), sstyle(3), // SR1103
+                scolor(0), scolor(1), scolor(2), // SR1104
+                layout_core::css::text_decoration_style_word(paint.decoration_style.or(layout_core::ua_underline_style(tag, &any.node_at(id))).unwrap_or(0)).to_string(), paint.decoration_thickness.flatten().map(px).unwrap_or_else(|| "auto".to_string()),
+                me.ul_offset.map(px).unwrap_or_else(|| "auto".to_string()), layout_core::css::underline_position_word(me.ul_pos).to_string(), me.caret.map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), // SR1108
+                px(layout_core::paint::outline_of(&paint).map_or(0.0, |o| o.width)), layout_core::css::outline_style_word(paint.outline_style.unwrap_or(0)).to_string(), paint.outline_color.flatten().map_or_else(|| rgb(me.color), |c| rgba((c.0, c.1, c.2), c.3 as f32 / 255.0)), px(paint.outline_offset.unwrap_or(0.0)), // SR1124
+                iside(0), iside(1), iside(2), iside(3), // SR1127
+                layout_core::css::text_justify_word(me.text_justify).to_string(), // SR1179
+                gside(0), gside(1), // SR1181
             ];
             out.insert(id, values);
             inh.insert(id, me);
@@ -1440,65 +1470,34 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
     out
 }
 
-/// Properties this engine genuinely implements (the honest support set
-/// for @supports; extend when apply_declaration grows an arm).
+/// Properties this engine genuinely implements (the honest support set for @supports). AETHERCSSSUPPORTSLIST (SR1039):
+/// never hand-kept — the names layout_core's parser takes: every `apply_declaration` arm (SR1021's `ALL_LONGHANDS` +
+/// `ALL_SKIPPED`, which its scan pins to the arms), a vendor spelling through `vendor_alias_base` (the alias arm's
+/// own list), and [`ROAD_PROPS`]. The value is checked by `declaration_supported` (SR1048).
 fn property_supported(prop: &str) -> bool {
-    matches!(
-        prop,
-        "display" | "flex-direction" | "width" | "height" | "padding" | "margin"
-            | "padding-top" | "padding-right" | "padding-bottom" | "padding-left"
-            | "margin-top" | "margin-right" | "margin-bottom" | "margin-left"
-            | "position" | "top" | "left" | "right" | "bottom" | "text-align" | "justify-content"
-            | "font" | "align-items" | "align-content"
-            | "background-color" | "background" | "background-image" | "color"
-            | "background-size" | "background-position" | "background-repeat"
-            | "object-fit" | "object-position"
-            // Alpha-stencil masks really are implemented (render::draw_node),
-            // so the component idiom `@supports (mask-image: none)` must take
-            // the mask branch, not the background-image fallback branch.
-            | "mask" | "mask-image" | "mask-size" | "mask-position" | "mask-repeat"
-            | "-webkit-mask" | "-webkit-mask-image" | "-webkit-mask-size"
-            | "-webkit-mask-position" | "-webkit-mask-repeat"
-            | "font-size" | "font-weight" | "line-height" | "visibility"
-            | "max-width" | "max-height" | "min-width" | "min-height"
-            | "overflow" | "overflow-x" | "overflow-y"
-            | "border" | "outline" | "outline-width" | "outline-style" | "outline-color" | "outline-offset" | "border-color" | "border-width" | "border-style"
-            | "border-top" | "border-right" | "border-bottom" | "border-left"
-            | "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width"
-            | "text-decoration" | "text-decoration-line" | "text-transform" | "white-space" | "box-sizing"
-            | "font-family" | "font-style" | "font-stretch" | "letter-spacing" | "word-spacing" | "direction" | "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" | "font-variant" | "font-variant-caps"
-            | "text-shadow"
-            | "flex" | "flex-grow" | "flex-shrink" | "flex-basis" | "flex-wrap" | "flex-flow"
-            | "gap" | "row-gap" | "column-gap"
-            | "cursor"
-            | "content" | "counter-reset" | "counter-increment" | "counter-set" | "quotes"
-            // AETHERSTYLE2 (SR95)
-            | "inset" | "aspect-ratio" | "transform" | "transform-origin" | "translate" | "rotate" | "scale"
-            | "clip-path" | "inline-size" | "block-size" | "min-inline-size" | "min-block-size"
-            | "max-inline-size" | "max-block-size" | "margin-inline" | "margin-block" | "margin-inline-start"
-            | "margin-inline-end" | "margin-block-start" | "margin-block-end" | "padding-inline"
-            | "padding-block" | "padding-inline-start" | "padding-inline-end" | "padding-block-start"
-            | "padding-block-end" | "inset-inline" | "inset-block" | "inset-inline-start" | "inset-inline-end"
-            | "inset-block-start" | "inset-block-end"
-            // AETHERSTYLE3 (SR103)
-            | "filter" | "backdrop-filter" | "-webkit-filter" | "-webkit-backdrop-filter"
-            | "overflow-inline" | "overflow-block"
-            | "columns" | "column-count" | "column-width" | "column-fill" | "column-rule"
-            | "column-rule-width" | "column-rule-style" | "column-rule-color"
-            | "writing-mode" | "text-orientation"
-            | "container" | "container-type" | "container-name" | "contain"
-            | "transition" | "transition-property" | "transition-duration" | "transition-timing-function"
-            | "transition-delay" | "transition-behavior" | "animation" | "animation-name" | "animation-duration"
-            | "animation-timing-function" | "animation-delay" | "animation-iteration-count"
-            | "animation-direction" | "animation-fill-mode" | "animation-play-state"
-            // AETHERSTYLE3C (SR122)
-            | "column-span" | "box-decoration-break" | "-webkit-box-decoration-break"
-            | "text-combine-upright" | "-webkit-text-combine"
-            | "scroll-margin" | "scroll-margin-top" | "scroll-margin-right" | "scroll-margin-bottom"
-            | "scroll-margin-left" | "scroll-margin-block" | "scroll-margin-inline" | "scroll-margin-block-start"
-            | "scroll-margin-block-end" | "scroll-margin-inline-start" | "scroll-margin-inline-end"
-    )
+    let base = layout_core::css::vendor_alias_base(prop).unwrap_or(prop);
+    [layout_core::css::ALL_LONGHANDS, layout_core::css::ALL_SKIPPED, ROAD_PROPS].iter().any(|l| l.contains(&base))
 }
+
+/// AETHERCSSSUPPORTSLIST (SR1039): the names layout_core parses on its two roads that are not `apply_declaration` arms:
+/// the transition / animation road (`layout_core::anim::apply_declaration`, entered before the arm match) and the
+/// logical road (`apply_logical`, behind the `other =>` arm: the flow-relative sizes and the margin / padding / inset /
+/// border inline / block names).
+const ROAD_PROPS: &[&str] = &[
+    "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
+    "transition-behavior", "animation", "animation-name", "animation-duration", "animation-timing-function",
+    "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state",
+    "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
+    "margin-inline", "margin-inline-start", "margin-inline-end", "margin-block", "margin-block-start", "margin-block-end",
+    "padding-inline", "padding-inline-start", "padding-inline-end", "padding-block", "padding-block-start", "padding-block-end",
+    "inset-inline", "inset-inline-start", "inset-inline-end", "inset-block", "inset-block-start", "inset-block-end",
+    "border-inline", "border-inline-width", "border-inline-style",
+    "border-inline-start", "border-inline-start-width", "border-inline-start-style",
+    "border-inline-end", "border-inline-end-width", "border-inline-end-style",
+    "border-block", "border-block-width", "border-block-style",
+    "border-block-start", "border-block-start-width", "border-block-start-style",
+    "border-block-end", "border-block-end-width", "border-block-end-style",
+];
 
 
 thread_local! {
@@ -1734,12 +1733,477 @@ fn font_size_used(paint: &crate::layout::PaintStyle, specified: f32) -> f32 {
 
 /// AETHERCSSOMLINEHEIGHTUSED (SR824): the resolved `line-height` (CSSOM: `normal` if the computed value is `normal`,
 /// else the used value). `mult` is the inherited `PaintStyle::line_height` in layout_core's sign encoding (css.rs
-/// `line-height` arm: > 0 a <number>, < 0 -(px) for a length / %, 0 `normal`); em and % were already replayed against
+/// `line-height` arm: > 0 a <number>, < 0 -(px) for a length / %, 0 `normal`, LINE_HEIGHT_ZERO an author 0 that reads 0px, SR843); em and % were already replayed against
 /// the element's own used font by `reresolve_font_relative`. `None` is the keyword `normal`; otherwise the px the line
 /// box takes: the layout's own resolver `Fonts::line_height` over SR819's used font size.
 fn line_height_used(paint: &crate::layout::PaintStyle, mult: f32, specified: f32, sel: layout_core::FontSel) -> Option<f32> {
     if mult == 0.0 {
         return None;
     }
-    Some(layout_core::Fonts::line_height(&crate::layout::HostFonts, sel, font_size_used(paint, specified), mult))
+    Some(line_height_used_px(paint, mult, specified, sel))
+}
+
+// ---- AETHERCSSOMINHERITEDRESTREPORT (LEDGER SR842): the report's white-space / list-style-type keywords (named tail block) ----
+
+/// AETHERCSSOMINHERITEDRESTREPORT (SR842): a `PaintStyle::white_space` code as its keyword (the inverse of layout_core's
+/// `white-space` arm: 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line, 5 break-spaces).
+fn white_space_word(c: u8) -> &'static str {
+    match c {
+        1 => "nowrap",
+        2 => "pre",
+        3 => "pre-wrap",
+        4 => "pre-line",
+        5 => "break-spaces",
+        _ => "normal",
+    }
+}
+
+/// AETHERCSSOMINHERITEDRESTREPORT (SR842): a `PaintStyle::list_style` code as its keyword (the inverse of layout_core's
+/// `counter_style_code`; the `-latin` aliases serialize as their `-alpha` names).
+fn list_style_word(c: u8) -> &'static str {
+    match c {
+        0 => "none",
+        2 => "circle",
+        3 => "square",
+        4 => "decimal",
+        5 => "lower-alpha",
+        6 => "upper-alpha",
+        7 => "lower-roman",
+        8 => "upper-roman",
+        9 => "decimal-leading-zero",
+        10 => "lower-greek",
+        _ => "disc",
+    }
+}
+
+// ---- AETHERCOLORSCHEMEMETA (LEDGER SR1047): `<meta name="color-scheme">` as a UA-origin root declaration (named tail block) ----
+
+/// AETHERCOLORSCHEMEMETA (SR1047): the UA sheet of one cascade: [`UA_SHEET`], plus `:root { color-scheme: <v> }` when the
+/// document's head carries a valid `<meta name="color-scheme">` (HTML §4.2.5.5; css-color-adjust-1 §3.1). The rule sits at
+/// the UA origin, so an author `color-scheme` on the root still wins. `<v>` is rebuilt from the parsed bits, never the
+/// page's text, so the content cannot inject a rule.
+fn ua_sheet_meta(layout_tree: &LayoutTree) -> std::borrow::Cow<'static, str> {
+    let Some(bits) = meta_color_scheme(layout_tree) else { return std::borrow::Cow::Borrowed(UA_SHEET) };
+    let v = match bits & 3 {
+        0 => "normal",
+        1 => "light",
+        2 => "dark",
+        _ => "light dark",
+    };
+    std::borrow::Cow::Owned(format!("{UA_SHEET}\n:root {{ color-scheme: {v} }}\n"))
+}
+
+/// AETHERCOLORSCHEMEMETA (SR1047): the page's supported colour schemes: the first `<meta>` child of the document's
+/// `<head>` whose `name` is `color-scheme` (ASCII case-insensitive) and whose `content` SR1031's `parse_color_scheme`
+/// accepts, as its bits; read from the DOM at each cascade (no stored copy to go stale).
+fn meta_color_scheme(layout_tree: &LayoutTree) -> Option<u8> {
+    let (_, any) = layout_tree.node_map.iter().next()?;
+    any.with_doc(|d, _| {
+        let root = html_core::Document::ROOT;
+        let html = d.children(root).find(|c| d.element(*c).is_some_and(|e| e.is_html("html")))?;
+        let head = d.children(html).find(|c| d.element(*c).is_some_and(|e| e.is_html("head")))?;
+        d.children(head).find_map(|c| {
+            let e = d.element(c).filter(|e| e.is_html("meta"))?;
+            if !e.attr("name").is_some_and(|n| n.trim().eq_ignore_ascii_case("color-scheme")) {
+                return None;
+            }
+            layout_core::css::parse_color_scheme(e.attr("content")?)
+        })
+    })
+}
+
+// ---- AETHERCSSOMCOLUMNSREST (LEDGER SR1036): white-space's two css-text-4 longhands from the one code (named tail block) ----
+
+use layout_core::css::white_space_longhands; // SR1036's code -> (white-space-collapse, text-wrap-mode) table, lifted to layout_core by SR1044 (one table for the arms, the resolve and these columns)
+
+// ---- AETHERCSSOMUNICODEBIDI (LEDGER SR1008): the report's unicode-bidi keyword, the 22nd column (named tail block) ----
+
+/// AETHERCSSOMUNICODEBIDI (SR1008): a `PaintStyle::unicode_bidi` code as its keyword (the inverse of layout_core's
+/// `unicode_bidi_code`: 0 normal, 1 embed, 2 isolate, 3 bidi-override, 4 isolate-override, 5 plaintext).
+fn unicode_bidi_word(c: u8) -> &'static str {
+    match c {
+        1 => "embed",
+        2 => "isolate",
+        3 => "bidi-override",
+        4 => "isolate-override",
+        5 => "plaintext",
+        _ => "normal",
+    }
+}
+
+// ---- AETHERCSSSUPPORTSLIST (LEDGER SR1039): @supports reads layout_core's parse lists (named tail block) ----
+
+#[cfg(test)]
+mod supports_list_tests {
+    use super::{apply_declaration, property_supported, SpecifiedStyle, ROAD_PROPS};
+    use layout_core::css::{ALL_LONGHANDS, ALL_SKIPPED};
+
+    /// AETHERCSSSUPPORTSLIST (SR1039): names the hand-kept list lacked now answer true (SR1018, SR1014, SR1016, SR1021,
+    /// the logical border road, a vendor alias, the anim road).
+    #[test]
+    fn supports_gains() {
+        for p in [
+            "text-decoration-color", "border-top-color", "border-left-color", "align-content", "direction", "all",
+            "opacity", "z-index", "box-shadow", "float", "border-inline-start-width", "-webkit-transform",
+            "-webkit-filter", "-moz-box-sizing", "transition", "animation-name",
+        ] {
+            assert!(property_supported(p), "@supports ({p}: ..) answers true");
+        }
+    }
+
+    /// AETHERCSSSUPPORTSLIST (SR1039): an unknown name, a vendor spelling the alias arm does not take
+    /// (`-webkit-text-decoration-color`: AETHER-CSS-VENDOR-ALIAS-TEXT-DECORATION-COLOR owed), and the old
+    /// `-webkit-box-*` flexbox answer false.
+    #[test]
+    fn supports_rejects() {
+        for p in ["bogus-prop", "-webkit-text-decoration-color", "-webkit-box-flex", "text-decoration-thickness-x"] {
+            assert!(!property_supported(p), "@supports ({p}: ..) answers false");
+        }
+    }
+
+    /// AETHERCSSSUPPORTSLIST (SR1039): every name of SR1021's two lists (every arm) answers true.
+    #[test]
+    fn supports_list_reads_parse_lists() {
+        assert!(ALL_LONGHANDS.len() > 140 && ALL_SKIPPED.len() > 50, "the lists are SR1021's");
+        for p in ALL_LONGHANDS.iter().chain(ALL_SKIPPED.iter()).chain(ROAD_PROPS.iter()) {
+            assert!(property_supported(p), "listed {p:?} answers true");
+        }
+    }
+
+    /// AETHERCSSSUPPORTSLIST (SR1039): the drift pin through the parser itself: no name @supports answers true for
+    /// reaches layout_core's unknown-property record (`property:<name>`); armed by `bogus-prop`, which does.
+    #[test]
+    fn supports_never_lies() {
+        let unknown = |p: &str| -> bool {
+            crate::ledger::reset();
+            let mut s = SpecifiedStyle::default();
+            apply_declaration(p, "1px", &mut s);
+            crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, &format!("property:{p}"))
+        };
+        assert!(unknown("bogus-prop"), "armed: an unknown name records property:");
+        let aliases = ["-webkit-transform", "-webkit-filter", "-moz-box-sizing", "-webkit-box-decoration-break"];
+        for p in ALL_LONGHANDS.iter().chain(ALL_SKIPPED.iter()).chain(ROAD_PROPS.iter()).chain(aliases.iter()) {
+            assert!(property_supported(p), "{p:?} answers true");
+            assert!(!unknown(*p), "@supports answers true for {p:?} but the parser records it unknown");
+        }
+        crate::ledger::reset();
+    }
+}
+
+// ---- AETHERCSSSUPPORTSVALUE (LEDGER SR1048): @supports checks the whole declaration, the value through layout_core's parse road (named tail block) ----
+
+thread_local! {
+    /// AETHERCSSSUPPORTSVALUE (SR1048): set when a `@supports` probe's declaration recorded a coverage note (dropped).
+    static SUPPORTS_DROPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// AETHERCSSSUPPORTSVALUE (SR1048): the probe's sink: this thread's [`SUPPORTS_DROPPED`] (never the page's ledger).
+#[derive(Clone, Copy, Debug, Default)]
+struct SupportsProbe;
+
+impl layout_core::css::ProbeSink for SupportsProbe {
+    fn reset() {
+        SUPPORTS_DROPPED.with(|f| f.set(false));
+    }
+    fn mark() {
+        SUPPORTS_DROPPED.with(|f| f.set(true));
+    }
+    fn marked() -> bool {
+        SUPPORTS_DROPPED.with(|f| f.get())
+    }
+}
+
+/// AETHERCSSSUPPORTSVALUE (SR1048): css-conditional-3 §6.1 `@supports (name: value)` — the name is one this engine
+/// parses ([`property_supported`], SR1039) AND the value parses (`layout_core::css::declaration_parses` under the
+/// engine's own hooks): `(display: grid)` is false, so a page's `not (display: grid)` fallback applies.
+fn declaration_supported(name: &str, value: &[css_core::CV]) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("--") || property_supported(&name)
+        && layout_core::css::declaration_parses::<AetherHost, SupportsProbe>(&name, &value_text(value), &parse_cx())
+}
+
+#[cfg(test)]
+mod supports_value_tests {
+    use super::{apply_declaration, declaration_supported, SpecifiedStyle};
+
+    fn sup(name: &str, value: &str) -> bool {
+        declaration_supported(name, &css_core::parser::parse_component_values(value))
+    }
+
+    /// AETHERCSSSUPPORTSVALUE (SR1048): the values Aether parses answer true (Chromium: true).
+    #[test]
+    fn supports_value_parsed_true() {
+        for (n, v) in [
+            ("display", "flex"), ("color", "red"), ("width", "10px"), ("color", "inherit"), ("display", "inherit"),
+            ("text-decoration-color", "red"), ("clear", "left"), ("color", "var(--x)"), ("-moz-box-sizing", "border-box"),
+        ] {
+            assert!(sup(n, v), "@supports ({n}: {v}) answers true");
+        }
+    }
+
+    /// AETHERCSSSUPPORTSVALUE (SR1048): a value Aether drops answers false (`display: grid`: Chromium true, Aether
+    /// cannot lay it out), as does a bad colour and an unknown name.
+    #[test]
+    fn supports_value_dropped_false() {
+        for (n, v) in [("display", "grid"), ("color", "bogus"), ("bogus", "1"), ("DISPLAY", "grid")] {
+            assert!(!sup(n, v), "@supports ({n}: {v}) answers false");
+        }
+    }
+
+    /// AETHERCSSSUPPORTSVALUE (SR1048): `width: fit-content` as Aether parses it (AETHERFIT SR189: a sizing keyword).
+    #[test]
+    fn supports_value_fit_content_pin() {
+        assert!(sup("width", "fit-content"), "@supports (width: fit-content) answers true");
+    }
+
+    /// AETHERCSSSUPPORTSVALUE (SR1048): the probe never writes the page's ledger; armed: the engine's own
+    /// `apply_declaration` records `display:grid`.
+    #[test]
+    fn supports_value_probe_leaves_ledger() {
+        crate::ledger::reset();
+        assert!(!sup("display", "grid"));
+        assert!(!crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:grid"), "the probe recorded nothing");
+        let mut s = SpecifiedStyle::default();
+        apply_declaration("display", "grid", &mut s);
+        assert!(crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:grid"), "armed: the engine records it");
+        crate::ledger::reset();
+    }
+}
+
+// ---- AETHERCSSOMLINEHEIGHTNORMALPX (LEDGER SR1063): the used line-height px, `normal` included (named tail block) ----
+
+/// AETHERCSSOMLINEHEIGHTNORMALPX (SR1063): the px the line box takes for the element, `normal` included: the layout's
+/// own resolver `Fonts::line_height` over SR819's used font size (mult 0 = `normal` = the face's ascent + descent + line
+/// gap, `fonts::line_height`; no second metrics fn). THE resolver: [`line_height_used`] routes its non-`normal` road
+/// through it and only adds the keyword gate. Chromium note: `getComputedStyle(el).lineHeight` stays the keyword
+/// `normal` for a computed `normal` (CSSOM resolved values: line-height resolves to the used value only when it is not
+/// `normal`), so the report keeps calling `line_height_used`; this fn is for a reader that needs the number.
+pub(crate) fn line_height_used_px(paint: &crate::layout::PaintStyle, mult: f32, specified: f32, sel: layout_core::FontSel) -> f32 {
+    layout_core::Fonts::line_height(&crate::layout::HostFonts, sel, font_size_used(paint, specified), mult)
+}
+
+// ---- AETHERCSSOMBOXSIDECOLUMNS (LEDGER SR1096): one side of a taffy Rect by index, for computed_report's box-side columns (named tail block) ----
+
+/// AETHERCSSOMBOXSIDECOLUMNS (SR1096): side `i` of `r` in CSS order (0 top, 1 right, 2 bottom, 3 left), so
+/// [`computed_report`] reads margin / padding for every side through one expression.
+fn rect_side<T: Copy>(r: &taffy::geometry::Rect<T>, i: usize) -> T {
+    [r.top, r.right, r.bottom, r.left][i]
+}
+
+// ---- AETHERCSSOMBORDERSIDEALPHAREAD (LEDGER SR1115): the report's colour columns serialize alpha (named tail block) ----
+
+/// AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): [`computed_report`]'s ONE colour serializer: `c` at alpha `a` through
+/// css_core's [`css_core::color::Rgba::serialize`] (the tree's one: `rgb(r, g, b)` at a >= 1, else `rgba(r, g, b, a)` with
+/// a through 8 bits as the shortest round-tripping decimal), so a half-alpha border side reads `rgba(255, 0, 0, 0.5)`.
+fn rgba(c: (u8, u8, u8), a: f32) -> String {
+    css_core::color::Rgba { r: c.0 as f64, g: c.1 as f64, b: c.2 as f64, a: a as f64 }.serialize()
+}
+
+// ---- AETHERCSSOMINSETFONTRELATIVE (LEDGER SR1133): a font-relative inset re-resolved at the element's font for the report (named tail block) ----
+
+/// AETHERCSSOMINSETFONTRELATIVE (SR1133): the cascade parses `top: 1em` at the 16px basis, so [`computed_report`]'s inset
+/// column read `16px` under any font. This replays the node's LAST recorded declaration for `side` (the longhand or the
+/// `inset` shorthand, `PaintStyle::font_rel` in cascade order) through layout_core's own `reapply_declarations` (the
+/// replay `reresolve_font_relative` runs) at the element's used font `fs` and the root's `root_fs`; ex / ch at fs/2
+/// (owed AETHER-CSSOM-FONT-RELATIVE-EX-CH). `None` when that declaration is not font-relative: the spec road reads it.
+fn inset_font_rel(paint: &crate::layout::PaintStyle, side: usize, fs: f32, root_fs: f32) -> Option<LengthPercentageAuto> {
+    let last = paint.font_rel.as_ref()?.iter().rev().find(|(p, _)| p == ["top", "right", "bottom", "left"][side] || p == "inset")?;
+    if !layout_core::css::is_font_relative(&last.1) {
+        return None;
+    }
+    let cx = ParseCx { viewport: parse_cx().viewport, font: (fs, root_fs, fs * 0.5, fs * 0.5), container: (None, None) };
+    let s: SpecifiedStyle = layout_core::css::reapply_declarations(std::slice::from_ref(last), &cx);
+    [s.inset_top, s.inset_right, s.inset_bottom, s.inset_left][side]
+}
+
+// ---- AETHERCSSOMTEXTDECORATIONLINECOLUMNMULTI (LEDGER SR1121): the text-decoration-line column's words from the element's own line bools (named tail block) ----
+
+/// AETHERCSSOMTEXTDECORATIONLINECOLUMNMULTI (SR1121): the computed text-decoration-line in css-text-decor-3 §2.1 canonical
+/// order (`underline` then `line-through`, `none` when neither), from the element's OWN lines (not the propagated paint).
+/// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): Chromium's order `underline overline line-through` (the §2.1 grammar order).
+fn decoration_line_words(underline: bool, overline: bool, line_through: bool) -> String {
+    let w: Vec<&str> = [(underline, "underline"), (overline, "overline"), (line_through, "line-through")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
+    if w.is_empty() { "none".to_string() } else { w.join(" ") }
+}
+
+// ---- AETHERPAGESCROLLPERDOCUMENT (LEDGER SR1190): page scroll and script scrolls keyed by document (named tail block) ----
+
+/// AETHERPAGESCROLLPERDOCUMENT (SR1190): the page scroll of `tree`'s own document (its engine's last tick); a document no
+/// engine scrolls (an iframe snapshot's fresh arena) reads (0, 0).
+fn page_scroll_of(tree: &LayoutTree) -> (f32, f32) {
+    let Some(d) = tree.node_map.values().next().and_then(crate::layout::doc_key) else { return (0.0, 0.0) };
+    PAGE_SCROLL.with(|p| p.borrow().iter().find(|e| e.0 == d).map(|e| e.1)).unwrap_or((0.0, 0.0))
+}
+
+/// AETHERPAGESCROLLPERDOCUMENT (SR1190): dead documents' page scrolls go (`layout::doc_key`'s sweep).
+pub(crate) fn forget_page_scroll(dead: &[usize]) {
+    PAGE_SCROLL.with(|p| p.borrow_mut().retain(|e| !dead.contains(&e.0))); forget_dead_cascades(dead); // AETHERENGINETHREADSTATEISOLATION (SR1198): and the cascade's stores
+}
+
+// ---- AETHERENGINETHREADSTATEISOLATION (LEDGER SR1198): the cascade's per-thread stores keyed by document (named tail block) ----
+
+/// AETHERENGINETHREADSTATEISOLATION (SR1198): dead documents' change logs, style caches, cursor tables and box cascades go
+/// (`layout::doc_key`'s sweep, through [`forget_page_scroll`]).
+fn forget_dead_cascades(dead: &[usize]) {
+    CHANGES.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    STYLE_CACHE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    LAST_CURSORS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    LAST_CASCADE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+}
+
+/// AETHERENGINETHREADSTATEISOLATION (SR1198): the documents each store holds — [CHANGES, STYLE_CACHE, LAST_CURSORS,
+/// LAST_CASCADE] (the sweep test's reader).
+#[cfg(test)]
+pub(crate) fn thread_state_docs() -> [usize; 4] {
+    [
+        CHANGES.with(|c| c.borrow().len()),
+        STYLE_CACHE.with(|c| c.borrow().len()),
+        LAST_CURSORS.with(|c| c.borrow().len()),
+        LAST_CASCADE.with(|c| c.borrow().len()),
+    ]
+}
+
+// ---- AETHERCSSOMCSSSUPPORTS (LEDGER SR1170): CSS.supports' entry to the @supports oracle (named tail block) ----
+
+/// AETHERCSSOMCSSSUPPORTS (SR1170): css-conditional-3 §7 `CSS.supports()` over the ONE oracle @supports uses
+/// ([`declaration_supported`]; no second list). `value` Some: the two-argument form, `property: value` (a value ending
+/// `!important` is not the property's grammar: false). None: `property` is conditionText, parsed and evaluated as a
+/// `<supports-condition>` (css_core `supports_condition`, `selector()` included, the cascade's own closure), else the
+/// same text wrapped in parentheses (a bare declaration); an unparsable text is false.
+pub(crate) fn css_supports(property: &str, value: Option<&str>) -> bool {
+    let decl = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
+    let Some(value) = value else {
+        let ns = css_core::selectors::Namespaces::default();
+        let eval = |t: &str| {
+            css_core::stylesheet::supports_condition(&css_core::parser::parse_component_values(t)).is_some_and(|c| c.evaluate(&ns, &decl))
+        };
+        return eval(property) || eval(&format!("({property})"));
+    };
+    let cvs = css_core::parser::parse_component_values(value);
+    let w: Vec<&css_core::CV> = cvs.iter().filter(|c| !c.is_whitespace()).collect();
+    let important = w.len() >= 2
+        && w[w.len() - 2].is_delim('!')
+        && matches!(w[w.len() - 1].ident(), Some(i) if i.eq_ignore_ascii_case("important"));
+    !important && declaration_supported(property, &cvs)
+}
+
+// ---- AETHERCSSOMGAPCOLUMNS (LEDGER SR1181): row-gap / column-gap report columns (named tail block) ----
+
+/// AETHERCSSOMGAPCOLUMNS (SR1181): the box's taffy gap for `axis` (0 row-gap = `gap.height`, 1 column-gap = `gap.width`),
+/// or `None` for the computed keyword `normal` (css-align-3 §8.1; Chromium reads `normal` by default on every element).
+/// SR1077 stores a declared `normal` as an explicit 0, so the keyword fact is read where it lives: the row axis from
+/// `SpecifiedStyle::row_gap_normal`, the column axis from SR1016's `PaintStyle::col_gap` (`Some(None)` = an explicit
+/// `normal`; a zero LENGTH only, so a later `0%` reads its percent). Undeclared (`None` in the cascade) is `normal`.
+fn gap_column(spec: Option<&SpecifiedStyle>, st: Option<&taffy::Style>, paint: &crate::layout::PaintStyle, axis: usize) -> Option<LengthPercentage> {
+    let (spec, st) = (spec?, st?);
+    let v = if axis == 0 { st.gap.height } else { st.gap.width };
+    let zero_len = matches!(v.expand(), taffy::style::ExpandedLengthPercentage::Length(l) if l == 0.0);
+    let normal = if axis == 0 { spec.row_gap.is_none() || spec.row_gap_normal == Some(true) } else { spec.column_gap.is_none() || (zero_len && paint.col_gap == Some(None)) };
+    (!normal).then_some(v)
+}
+
+// ---- AETHERCSSOMMARGINAUTORESOLVED (LEDGER SR1180): margin columns read the used px from the box's layout (named tail block) ----
+
+/// AETHERCSSOMMARGINAUTORESOLVED (SR1180): cssom-1 §9: margin-* is a resolved-value-is-used-value property when the element
+/// has a box, so [`computed_report`]'s margin side `i` (0 top, 1 right, 2 bottom, 3 left) reads the used px. Blink's rule
+/// decides when: a fixed length, an element without a box (itself or a taffy ancestor `display: none`) and an inline-level
+/// box keep the specified value (`None`: `auto` / `10%`). taffy's `Layout.margin` holds the used margins (cross / main axis
+/// auto margins of Aether's flex columns, blockwidth's placeholder roads, abspos §10.3.7 / §10.6.4), so a horizontal side,
+/// an absolutely positioned box and a box whose parent is not block flow read it; a VERTICAL side in block flow does not,
+/// because layout_core's collapse pass rewrites it to the collapsed length for the run: there `auto` is 0 (CSS 2.2 §10.6.3)
+/// and a percentage resolves against the parent's content-box width (calc keeps the specified road).
+fn margin_used(tree: &LayoutTree, tid: taffy::NodeId, st: &taffy::style::Style, i: usize) -> Option<f32> {
+    use taffy::style::ExpandedLengthPercentageAuto as E;
+    let v = rect_side(&st.margin, i).expand();
+    if matches!(v, E::Length(_)) || !box_used(tree, tid) {
+        return None;
+    }
+    let parent = tree.taffy.parent(tid);
+    let block_flow = i % 2 == 0
+        && st.position != taffy::style::Position::Absolute
+        && parent.and_then(|p| tree.taffy.style(p).ok()).is_some_and(|p| p.display == Display::Flex && p.flex_direction == FlexDirection::Column)
+        && parent.and_then(|p| tree.paint_map.get(&p)).and_then(|p| p.flex_container) != Some(true);
+    if !block_flow {
+        return Some(rect_side(&tree.taffy.layout(tid).ok()?.margin, i));
+    }
+    match v {
+        E::Auto => Some(0.0),
+        E::Percent(p) => {
+            let l = tree.taffy.layout(parent?).ok()?;
+            Some(p * (l.size.width - l.padding.left - l.padding.right - l.border.left - l.border.right).max(0.0))
+        }
+        #[allow(unreachable_patterns)]
+        _ => None,
+    }
+}
+
+// ---- AETHERCSSOMPADDINGPERCENTRESOLVED (LEDGER SR1187): padding / inset columns read the used px from the box's layout (named tail block) ----
+
+/// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): Blink's "has a used value" gate, ONE for [`margin_used`], [`padding_used`]
+/// and [`inset_used`]: the box is block-level (an inline-level box keeps the computed value) and neither it nor a taffy
+/// ancestor is `display: none` (an element without a box keeps the computed value).
+pub(crate) fn box_used(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
+    if !layout_core::is_block_level(tree, tid) {
+        return false;
+    }
+    let mut a = Some(tid);
+    while let Some(n) = a {
+        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
+            return false;
+        }
+        a = tree.taffy.parent(n);
+    }
+    true
+}
+
+/// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): cssom-1 §9: padding-* is a resolved-value-is-used-value property, so
+/// [`computed_report`]'s padding side `i` of a box ([`box_used`]) reads taffy's `Layout.padding` (a percentage resolved
+/// against the containing block width); a fixed length keeps the specified road (`None`).
+fn padding_used(tree: &LayoutTree, tid: taffy::NodeId, st: &taffy::style::Style, i: usize) -> Option<f32> {
+    if matches!(rect_side(&st.padding, i).expand(), taffy::style::ExpandedLengthPercentage::Length(_)) || !box_used(tree, tid) {
+        return None;
+    }
+    Some(rect_side(&tree.taffy.layout(tid).ok()?.padding, i))
+}
+
+/// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): Blink's ValueForPositionOffset for inset side `i` (0 top, 1 right, 2 bottom,
+/// 3 left) of a POSITIONED box ([`box_used`], position_kind 1..=4); `ins(k)` is the computed side k (the SR1127 / SR1133
+/// road). A specified length keeps itself (`None`); a percentage resolves against the containing block (relative / sticky:
+/// the parent's content box; absolute: layout_core's [`layout_core::abs_containing_block`], or the parent's padding box
+/// when the parent is it; fixed: the viewport); `auto` on a relative box is 0, or the negated opposite side; `auto` on an
+/// absolute / fixed box is the used offset of its margin box from the containing block's padding edge
+/// ([`layout_core::chain_origin`]); a sticky `auto`, a calc and a static box keep the computed value.
+fn inset_used(tree: &LayoutTree, tid: taffy::NodeId, i: usize, ins: &dyn Fn(usize) -> Option<LengthPercentageAuto>) -> Option<f32> {
+    use taffy::style::ExpandedLengthPercentageAuto as E;
+    let kind = tree.paint_map.get(&tid).and_then(|p| p.position_kind).filter(|k| (1..=4).contains(k))?;
+    let parent = tree.taffy.parent(tid).filter(|_| box_used(tree, tid))?;
+    let (l, pl) = (tree.taffy.layout(tid).ok()?, tree.taffy.layout(parent).ok()?);
+    let abs = kind == 2 || kind == 3;
+    let (cx, cy, cw, ch) = if kind == 3 {
+        (0.0, 0.0, tree.viewport.0, tree.viewport.1)
+    } else if abs {
+        layout_core::abs_containing_block(tree, parent).unwrap_or_else(|| {
+            let (x, y) = layout_core::chain_origin(tree, parent);
+            (x + pl.border.left, y + pl.border.top, pl.size.width - pl.border.left - pl.border.right - pl.scrollbar_size.width, pl.size.height - pl.border.top - pl.border.bottom - pl.scrollbar_size.height)
+        })
+    } else {
+        (0.0, 0.0, pl.size.width - pl.padding.left - pl.padding.right - pl.border.left - pl.border.right, pl.size.height - pl.padding.top - pl.padding.bottom - pl.border.top - pl.border.bottom)
+    };
+    let basis = if i % 2 == 1 { cw } else { ch };
+    let opp = (i + 2) % 4;
+    match ins(i).map(|v| v.expand()).unwrap_or(E::Auto) {
+        E::Percent(p) => Some(p * basis),
+        E::Auto if kind == 1 => match ins(opp).map(|v| v.expand()).unwrap_or(E::Auto) {
+            E::Auto => Some(0.0),
+            E::Length(v) => Some(-v),
+            E::Percent(p) => Some(-p * basis),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        },
+        E::Auto if abs => {
+            let (x, y) = layout_core::chain_origin(tree, tid);
+            Some([y - l.margin.top - cy, cx + cw - x - l.size.width - l.margin.right, cy + ch - y - l.size.height - l.margin.bottom, x - l.margin.left - cx][i])
+        }
+        _ => None,
+    }
 }

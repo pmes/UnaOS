@@ -73,6 +73,7 @@ const REPORT: &str = ":: AETHER: page";
 pub fn ensure() {
     use core::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
+    if boot_held() { return; } // AETHERBOOTROOT (SR9781): under tests-at-boot, not before the root pass's verdict (tail block)
     if !DONE.swap(true, Ordering::AcqRel) {
         crate::tests::register("aether", selftest);
     }
@@ -333,6 +334,7 @@ fn chrome(slot: u64, d: &mut Drive) {
     evs.extend(b"/system/doc/fixture.pdf".iter().map(|&c| key(c)));
     evs.push(key(b'\n'));
     d.tails[12] = step(slot, ":: AETHER: pdf", &evs);
+    panel_drive(slot); // AETHERELFPANELSCROLL (SR9729): before the https step, which must stay last
     // AETHERMETAL5: LAST, because the fetch it starts holds the program until its deadline; the omnibox line is
     // written before the fetch, so the step reads it at once. Reported by `net_drive`, never in the verdict.
     let mut evs: alloc::vec::Vec<u64> = alloc::vec![key(0x0C)];
@@ -399,4 +401,61 @@ fn pdf_verdict(tail: Option<&str>, driven: bool) {
         _ => "FAIL",
     };
     serial_println!(":: AETHERPDF: tail={:?} -> {} ::", tail, v);
+}
+
+// ---- AETHERELFPANELSCROLL (LEDGER SR9729): a wheel over an overflow panel scrolls the panel, then the page (named tail block) ----
+
+/// AETHERELFPANELSCROLL (SR9729): the panel leg of `tests aether`, reported BESIDE the SR109 verdict (the PDF leg's shape).
+/// Ctrl+L /system/doc/panel.html (crates/user-aether/doc/panel.html: a 200px overflow:auto panel, content 260px, so the
+/// shared clamp's max offset is 60; a blue block at content y 100, a red block at 0..20), Tab (the page's only link is in
+/// the panel: `at=` in window px), then two steps of the pointer on it plus ONE wheel tick down (payload -1 = 0xFF; the
+/// program scrolls 3 x 20 px). The program's line after each repaint: `panel= page= ink= ptop= leak=` (user-aether main.rs
+/// `wheel_wire`). PASS = wheel 1 moved the panel and not the page (panel=60 page=0), wheel 2 found the panel at its end and
+/// scrolled the page (panel=60 page=60), the blue block painted at the panel's top + 100 - 60 both times and 60 rows higher
+/// after the page scroll, and no red pixel above the panel (the scrolled-out block is clipped).
+/// `:: AETHERPANEL: w1=<tail> w2=<tail> -> PASS|FAIL|SKIP ::` (SKIP: the page or the focus line never came).
+fn panel_drive(slot: u64) {
+    let mut evs: alloc::vec::Vec<u64> = alloc::vec![key(0x0C)];
+    evs.extend(b"/system/doc/panel.html".iter().map(|&c| key(c)));
+    evs.push(key(b'\n'));
+    let nav = step(slot, ":: AETHER: nav", &evs);
+    let focus = if nav.as_deref().is_some_and(|t| t.starts_with("PASS")) { step(slot, ":: AETHER: focus", &[key(b'\t')]) } else { None };
+    let at = focus.as_deref().filter(|t| t.starts_with("PASS")).map(|t| ints(t, "at=")).unwrap_or_default();
+    let [x0, y, _] = at[..] else {
+        serial_println!(":: AETHERPANEL: nav={:?} focus={:?} -> SKIP ::", nav.as_deref(), focus.as_deref());
+        return;
+    };
+    let wheel = una_abi::input_ev_pack(una_abi::INPUT_EV_WHEEL, 0xFF);
+    let w1 = step(slot, ":: AETHER: wheel", &[abs(x0 + 2, y), wheel]);
+    let w2 = step(slot, ":: AETHER: wheel", &[wheel]);
+    let f = |t: &Option<alloc::string::String>, k: &str| t.as_deref().filter(|t| t.starts_with("PASS")).and_then(|t| ints(t, k).first().copied());
+    let (p1, g1, i1, t1, l1) = (f(&w1, "panel="), f(&w1, "page="), f(&w1, "ink="), f(&w1, "ptop="), f(&w1, "leak="));
+    let (p2, g2, i2, t2, l2) = (f(&w2, "panel="), f(&w2, "page="), f(&w2, "ink="), f(&w2, "ptop="), f(&w2, "leak="));
+    let ok = p1 == Some(60) && g1 == Some(0) && l1 == Some(0) && i1.is_some() && i1 == t1.map(|t| t + 40)
+        && p2 == Some(60) && g2 == Some(60) && l2 == Some(0) && i2 == t2.map(|t| t + 40) && i2 == i1.map(|i| i - 60);
+    serial_println!(":: AETHERPANEL: w1={:?} w2={:?} -> {} ::", w1.as_deref(), w2.as_deref(), if ok { "PASS" } else { "FAIL" });
+}
+
+// ---- AETHERBOOTROOT (LEDGER SR9781): under tests-at-boot `tests aether` waits for the root pass's verdict (named tail block) ----
+
+/// AETHERBOOTROOT (SR9781): `tests-at-boot` runs a fixture at its registration (tests.rs `register`), and the first
+/// `ensure_shellux` call came at ~8 s, before the root pass bound the volume `/apps` is mounted from (`[vfs] root-pass
+/// HOLD … at=8023ms`, then `[vfs] apps mount /apps` after the resurvey at ~11.2 s), so `check` read no AETHER.ELF and the
+/// fixture SKIPped `AETHER.ELF-not-on-the-volume` on every such boot. The probes that do not serve the root (hda, the
+/// Bluetooth campaign, bthid's store) ask `fs::bootdisk::root_pass_open` on each service pass; `ensure` asks it the same
+/// way and returns unregistered while it is closed, and main.rs's P_ROOT step calls `ensure` again after
+/// `root_pass_service` on every pass, so the fixture runs on the first pass after the verdict (bound, or settled without
+/// a root after `ROOT_PASS_SETTLE_MS`, when it SKIPs honestly). x86 only: the root pass is x86's (`root_pass_service`
+/// is x86-gated at its call sites); every other configuration registers at once, as before.
+/// Only the P_ROOT step of main.rs's desktop loop (the one `root_pass_fixture` runs in) calls `ensure`: a tests-at-boot
+/// build that never reaches that loop prints no AETHERAPP line at all, which x86-aether.spec's REQUIRE reds.
+fn boot_held() -> bool {
+    #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+    {
+        !crate::fs::bootdisk::root_pass_open("tests-aether")
+    }
+    #[cfg(not(all(feature = "tests-at-boot", target_arch = "x86_64")))]
+    {
+        false
+    }
 }

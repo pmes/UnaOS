@@ -1,0 +1,23 @@
+# run4 — UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 on 96a372673 + SR9814 (uncommitted at the run), rc=1; host load average 16-22 on 20 cores (other executors' kernel builds)
+# sidecar:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=303.1
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/scripts/specs/x86-test.spec
+#   sha=96a37267-d336d86
+#   label=test
+#   completion=truncated
+#   complete_line=-
+#   artifact=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/target/x86_64_esp
+#   log_bytes=121513
+#   log_sha256=218115218f4b4c8e3b766d8002f43f668f75507cc77ce5fadd6544064157a5dd
+# serial.log 1413 lines; [serial] dropped lines: 215; AETHER lines: 0
+# last 6 lines:
+[serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+[serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+[serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+[serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+[serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+[serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)

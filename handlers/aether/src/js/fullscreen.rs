@@ -138,3 +138,6 @@ const PRELUDE: &str = r#"
     }
 })();
 "#;
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the fullscreen element follows the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&ELEMENT, &mut r.fullscreen); }

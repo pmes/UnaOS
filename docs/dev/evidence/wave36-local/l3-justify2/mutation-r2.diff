@@ -1,0 +1,13 @@
+diff --git a/unaos/crates/user-aether/src/paint.rs b/unaos/crates/user-aether/src/paint.rs
+index 9f76e0ead..1c9aa8f4e 100644
+--- a/unaos/crates/user-aether/src/paint.rs
++++ b/unaos/crates/user-aether/src/paint.rs
+@@ -397,7 +397,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
+                         continue;
+                     }
+                     let tink = cx.inks.get(node).copied().unwrap_or(ink);
+-                    let span = justify_span(il, fi, *node, *fx, *baseline, *width);
++                    let span = { let _ = justify_span(il, fi, *node, *fx, *baseline, *width); *width }; // MUTATION R2
+                     let mut white: Option<(f32, &str)> = None;
+                     for m in marks.into_iter().flatten().filter(|m| m.frag == fi && m.e > m.s && m.e <= s.len()) {
+                         let caret = |b: usize| if b == 0 { 0.0 } else { cx.fonts.0.borrow_mut().measure(&s[..b], tink.sel, tink.size) };

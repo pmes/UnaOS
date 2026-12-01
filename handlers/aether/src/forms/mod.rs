@@ -319,11 +319,9 @@ pub fn construct_entry_list(form: &NodeRef, submitter: Option<&NodeRef>, coords:
         } else {
             list.push(text_entry(name.clone(), control_value(&field)));
         }
-        // dirname: the directionality of a text field or textarea (Aether lays text out LTR).
-        if t == "textarea" || matches!(ty.as_str(), "text" | "search") {
-            if let Some(d) = attr(&field, "dirname").filter(|d| !d.is_empty()) {
-                list.push(text_entry(d, "ltr"));
-            }
+        // dirname: the element's resolved directionality (AETHERDIRNAMESUBMIT SR1226, [`dirname_entry`]).
+        if let Some((d, dir)) = dirname_entry(&t, &ty, attr(&field, "dirname"), &field) {
+            list.push(text_entry(d, dir));
         }
     }
     list
@@ -527,4 +525,27 @@ pub fn plan_navigation(doc_url: &str, form: &NodeRef, submitter: Option<&NodeRef
 /// `button_label`, the same one its `control_intrinsic` sizes the box with.
 pub fn button_label(node: &NodeRef) -> String {
     layout_core::button_label(&input_type(node), attr(node, "value").as_deref()).into_owned()
+}
+
+// ---- AETHERDIRNAMESUBMIT (LEDGER SR1226): the dirname entry from the element's resolved directionality (named tail block) ----
+
+/// AETHERDIRNAMESUBMIT (SR1226): HTML §4.10.21.4's dirname step, shared by both entry-list builders
+/// ([`construct_entry_list`] and `js::forms::raw_entries`, so a submission and `new FormData(form)` agree): a non-empty
+/// `dirname` on an auto-directionality form-associated element (a textarea, or an input in the Hidden, Text, Search,
+/// Telephone, URL, Email, Password, Submit Button, Reset Button or Button state; `ty` is the normalised type) yields the
+/// entry (`dirname`, "ltr" | "rtl"). The direction is the element's directionality (HTML §3.2.6.4, attribute-only, not
+/// CSS `direction`): layout_core's ONE per-element resolver `default_rtl` (the `dir` attribute; `dir=auto` from the live
+/// value) folded from the root down to `field`, ltr at the root. Reads the page's control values: never call it inside
+/// `js::page`.
+pub fn dirname_entry(tag: &str, ty: &str, dirname: Option<String>, field: &NodeRef) -> Option<(String, &'static str)> {
+    let d = dirname.filter(|d| !d.is_empty())?;
+    let applies = tag == "textarea"
+        || (tag == "input"
+            && matches!(ty, "hidden" | "text" | "search" | "tel" | "url" | "email" | "password" | "submit" | "reset" | "button"));
+    if !applies {
+        return None;
+    }
+    let chain: Vec<NodeRef> = std::iter::once(field.clone()).chain(field.ancestors()).collect();
+    let rtl = chain.iter().rev().fold(false, |r, n| crate::layout::default_rtl(n, r));
+    Some((d, if rtl { "rtl" } else { "ltr" }))
 }

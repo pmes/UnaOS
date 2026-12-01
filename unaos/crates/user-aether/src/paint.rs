@@ -37,16 +37,19 @@ pub struct Canvas {
     pub px: Vec<u32>,
     pub w: i32,
     pub h: i32,
+    /// AETHERELFPANELSCROLL (SR9729): the clip (x0, y0, x1, y1 exclusive) `fill` / `blend` / `image_blit` honour; the
+    /// canvas outside `paint`, narrowed to a clipping box's padding box while its content paints ([`clip_to`]).
+    pub clip: (i32, i32, i32, i32),
 }
 
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Canvas {
-        Canvas { px: alloc::vec![0; (w * h) as usize], w, h }
+        Canvas { px: alloc::vec![0; (w * h) as usize], w, h, clip: (0, 0, w, h) }
     }
 
     pub fn fill(&mut self, x0: i32, y0: i32, w: i32, h: i32, c: u32) {
-        let (xs, ys) = (x0.max(0), y0.max(0));
-        let (xe, ye) = ((x0 + w).min(self.w), (y0 + h).min(self.h));
+        let (xs, ys) = (x0.max(self.clip.0), y0.max(self.clip.1));
+        let (xe, ye) = ((x0 + w).min(self.clip.2), (y0 + h).min(self.clip.3));
         for y in ys..ye {
             let row = (y * self.w) as usize;
             for x in xs..xe {
@@ -56,7 +59,7 @@ impl Canvas {
     }
 
     fn blend(&mut self, x: i32, y: i32, ink: u32, a: u8) {
-        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+        if x >= self.clip.0 && y >= self.clip.1 && x < self.clip.2 && y < self.clip.3 {
             let i = (y * self.w + x) as usize;
             self.px[i] = font_core::ui::blend(self.px[i], ink, a);
         }
@@ -149,6 +152,7 @@ struct Cx<'a> {
     inks: &'a NodeMap<Ink>,
     fonts: &'a Fonts,
     marks: &'a NodeMap<Vec<Mark>>,
+    scroll: f32, cull: bool, // AETHERELFFIXEDSTICKY (SR9728): the page scroll `placed` holds against; cull below the fold only with no fixed box
 }
 
 /// What a mark paints: the selection, a find match, the current find match.
@@ -172,13 +176,16 @@ pub struct Mark {
 /// `marks` the selection and find highlights by IFC root.
 pub fn paint(cv: &mut Canvas, tree: &Tree, scroll: f32, bg: u32, fonts: &Fonts, inks: &NodeMap<Ink>, marks: &NodeMap<Vec<Mark>>) {
     cv.fill(0, 0, cv.w, cv.h, bg);
-    let cx = Cx { tree, inks, fonts, marks };
+    let cx = Cx { tree, inks, fonts, marks, scroll, cull: tree.fixed_at.is_empty() };
     let root = tree.root_node;
     let (x, y) = tree.taffy.layout(root).map(|l| (l.location.x, l.location.y)).unwrap_or((0.0, 0.0));
-    paint_box(cv, &cx, root, x, y - scroll);
+    cv.clip = (0, 0, cv.w, cv.h); // AETHERELFPANELSCROLL (SR9729)
+    paint_kid(cv, &cx, root, x, y - scroll);
 }
 
 fn text(cv: &mut Canvas, cx: &Cx, ink: &Ink, x: f32, baseline: f32, s: &str, w: f32) {
+    // AETHER-SPACING-PAINT (owed, read in the code, not run): `draw` places glyphs with no letter- or word-spacing while
+    // a fragment's layout width `w` includes it, so the underline on an unjustified spaced line runs past the glyph ink.
     let base = font_core::fmath::round(baseline);
     cx.fonts.0.borrow_mut().draw(x, base, s, ink.sel, ink.size, ink.color, &mut |gx, gy, a| cv.blend(gx, gy, ink.color, a));
     if ink.underline {
@@ -223,7 +230,7 @@ fn first_baseline(tree: &Tree, id: NodeId) -> Option<f32> {
 /// result composites source-over onto the snapshot — the host's `render::filter_group` shape. A filter the canvas
 /// cannot afford (the snapshot or the layer not allocatable) leaves the box unfiltered.
 fn paint_box(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
-    let tree = cx.tree;
+    let tree = cx.tree; let (x, y) = placed(tree, id, x, y, cx.scroll); // AETHERELFFIXEDSTICKY (SR9728)
     let filter = tree
         .paint_map
         .get(&id)
@@ -235,7 +242,7 @@ fn paint_box(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         return;
     };
     let (w, h) = (l.size.width, l.size.height);
-    if y > cv.h as f32 || tree.taffy.style(id).is_ok_and(|s| s.display == taffy::style::Display::None) {
+    if (cx.cull && y > cv.h as f32) || tree.taffy.style(id).is_ok_and(|s| s.display == taffy::style::Display::None) {
         return;
     }
     let mut snap: Vec<u32> = Vec::new();
@@ -325,7 +332,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         return;
     }
     let vh = cv.h as f32;
-    if y > vh {
+    if cx.cull && y > vh { // AETHERELFFIXEDSTICKY (SR9728)
         return;
     }
     let p = tree.paint_map.get(&id);
@@ -334,7 +341,9 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
     let node = tree.node_map.get(&id);
     let (w, h) = (l.size.width, l.size.height);
     if !hidden && y + h >= 0.0 {
-        if let Some(c) = p.and_then(|p| p.background).filter(|_| p.and_then(|p| p.bg_alpha).unwrap_or(1.0) >= 0.5).filter(|c| !(*c == layout_core::BUTTON_FACE && node.is_some_and(|n| layout_core::is_image_input(n)))) { // AETHERIMAGEINPUTELF (SR683): html.css gives an image input no background, so the UA face is not filled
+        let bgc = p.and_then(|p| p.background).filter(|_| p.and_then(|p| p.bg_alpha).unwrap_or(1.0) >= 0.5).filter(|c| !(*c == layout_core::BUTTON_FACE && node.is_some_and(|n| layout_core::is_image_input(n)))); // AETHERIMAGEINPUTELF (SR683): html.css gives an image input no background, so the UA face is not filled
+        if !rounded_deco(cv, p, bgc, x, y, w, h) { // KERNELRADIUSTWIN (SR9679): a rounded box is painted by layout_core's box painter (the host's); a square one keeps this rectangle road
+        if let Some(c) = bgc {
             cv.fill(fl(x), fl(y), fl(x + w) - fl(x), fl(y + h) - fl(y), rgb(c));
         }
         let sides = p.and_then(|p| p.border).unwrap_or([None; 4]);
@@ -352,6 +361,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         }
         if br > 0.0 && sides[1].is_some() {
             cv.fill(xi + wi - br as i32, yi, br as i32, hi, col(1));
+        }
         }
         // The list marker, outside the content box at the first line's baseline.
         let is_item = p.and_then(|p| p.list_item) == Some(true) || node.and_then(|n| n.tag()).as_deref() == Some("li");
@@ -378,8 +388,10 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
             }
         }
     }
-    // Content origin.
-    let (ox, oy) = (x + l.border.left + l.padding.left, y + l.border.top + l.padding.top);
+    // Content origin. AETHERELFPANELSCROLL (SR9729): a scroll container's content moves by its offset (hit.rs `walk`'s
+    // shift) and a clipping box's content clips to its padding box.
+    let (shx, shy) = clip_to(cv, tree, id, x, y);
+    let (ox, oy) = (x + shx + l.border.left + l.padding.left, y + shy + l.border.top + l.padding.top);
     if let Some(il) = tree.inline.get(&id) {
         let marks = cx.marks.get(&id);
         for (fi, f) in il.frags.iter().enumerate() {
@@ -397,10 +409,14 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
                         continue;
                     }
                     let tink = cx.inks.get(node).copied().unwrap_or(ink);
+                    let span = justify_span(il, fi, *node, *fx, *baseline, *width);
+                    // AETHER-JUSTIFY-SPACING (owed): a mark's end edge below is `caret` + `span - width`; `caret` measures no
+                    // letter- or word-spacing and `width` does, so on a justified spaced line it stops short of the next piece.
                     let mut white: Option<(f32, &str)> = None;
                     for m in marks.into_iter().flatten().filter(|m| m.frag == fi && m.e > m.s && m.e <= s.len()) {
                         let caret = |b: usize| if b == 0 { 0.0 } else { cx.fonts.0.borrow_mut().measure(&s[..b], tink.sel, tink.size) };
-                        let (x0, x1) = (ox + fx + caret(m.s), ox + fx + caret(m.e));
+                        let x1 = if m.e == s.len() { ox + fx + caret(m.e) + (span - *width) } else { ox + fx + caret(m.e) };
+                        let (x0, x1) = (ox + fx + caret(m.s), x1);
                         let (top, lh) = layout_core::hit::line_of(il, *baseline).map(|(_, t, h)| (t, h)).unwrap_or((baseline - tink.size, tink.size * 1.25));
                         let th = crate::theme::cur();
                         let c = match m.kind {
@@ -413,14 +429,14 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
                             white = Some((x0, &s[m.s..m.e]));
                         }
                     }
-                    text(cv, cx, &tink, ox + fx, base, s, *width);
+                    text(cv, cx, &tink, ox + fx, base, s, span);
                     if let Some((x0, part)) = white {
                         let wink = Ink { color: crate::theme::cur().sel_ink, underline: false, ..tink };
                         text(cv, cx, &wink, x0, base, part, 0.0);
                     }
                 }
                 layout_core::inline::Frag::Atomic { node, x: fx, y: fy } => {
-                    paint_box(cv, cx, *node, ox + fx, oy + fy);
+                    paint_kid(cv, cx, *node, ox + fx, oy + fy);
                 }
             }
         }
@@ -439,7 +455,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
     if !hidden && y + h >= 0.0 { caption(cv, cx, id, &ink, x, y); } // AETHER-ELFCAPTION (SR434)
     for k in tree.taffy.children(id).unwrap_or_default() {
         let Ok(kl) = tree.taffy.layout(k) else { continue };
-        paint_box(cv, cx, k, x + kl.location.x, y + kl.location.y);
+        paint_kid(cv, cx, k, x + shx + kl.location.x, y + shy + kl.location.y);
     }
 }
 
@@ -590,9 +606,9 @@ fn image_blit(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) -> bool {
             return;
         }
         let (iw, ih) = (img.width as i64, img.height as i64);
-        for dy in y0.max(0)..y1.min(cv.h) {
+        for dy in y0.max(cv.clip.1)..y1.min(cv.clip.3) { // AETHERELFPANELSCROLL (SR9729): the clip, not only the canvas
             let sy = (((dy - y0) as i64 * ih) / dh).min(ih - 1);
-            for dx in x0.max(0)..x1.min(cv.w) {
+            for dx in x0.max(cv.clip.0)..x1.min(cv.clip.2) {
                 let sx = (((dx - x0) as i64 * iw) / dw).min(iw - 1);
                 let o = ((sy * iw + sx) * 4) as usize;
                 let (r, g, b, a) = (img.rgba[o], img.rgba[o + 1], img.rgba[o + 2], img.rgba[o + 3]);
@@ -706,5 +722,147 @@ fn image_alt_lines(cv: &mut Canvas, cx: &Cx, id: NodeId, ink: &Ink, alt: &str, b
                 cv.blend(gx, gy, color, cov);
             }
         });
+    }
+}
+
+// ---- AETHERELFPANELSCROLL (LEDGER SR9729): a scroll container's content shifted by its offset and clipped to its padding box (named tail block) ----
+
+/// AETHERELFPANELSCROLL (SR9729): paint child box `id` at (`x`, `y`) and give the caller back its clip, so a child's
+/// narrowing ([`clip_to`]) never reaches its siblings, its parent, or the overlay painted after the page.
+fn paint_kid(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
+    let saved = cv.clip;
+    paint_box(cv, cx, id, x, y);
+    cv.clip = saved;
+}
+
+/// AETHERELFPANELSCROLL (SR9729): at box `id`'s content origin (its border box's top-left at `x`, `y`): when the box clips
+/// (`PaintStyle::clip`, overflow != visible, the flag the host painter clips children by) the canvas clip narrows to its
+/// padding box (`layout_core::scroll::client_rect`, unshifted); returns the shared `layout_core::scroll::content_shift`
+/// (minus the offset `scroll::set_offset` stored, zero for a box that is not a scroll container).
+fn clip_to(cv: &mut Canvas, tree: &Tree, id: NodeId, x: f32, y: f32) -> (f32, f32) {
+    if tree.paint_map.get(&id).and_then(|p| p.clip).unwrap_or(false) {
+        let (px, py, pw, ph) = layout_core::scroll::client_rect(tree, id);
+        let (x0, y0, x1, y1) = (fl(x + px), fl(y + py), fl(x + px + pw), fl(y + py + ph));
+        cv.clip = (cv.clip.0.max(x0), cv.clip.1.max(y0), cv.clip.2.min(x1), cv.clip.3.min(y1));
+    }
+    layout_core::scroll::content_shift(tree, id)
+}
+
+// ---- AETHERELFFIXEDSTICKY (LEDGER SR9728): position fixed and sticky boxes placed (named tail block) ----
+
+/// AETHERELFFIXEDSTICKY (SR9728): the canvas origin of box `id` whose parent-chain origin is (`x`, `y`) at page scroll
+/// `scroll`. `position: fixed` with a `LayoutTree::fixed_at` record: that viewport origin per pinned axis (the canvas is
+/// the viewport, so the box ignores the scroll; the record `layout_core::scroll::box_origin` re-bases on). `position:
+/// sticky`: plus its OWN hold, layout_core's one rule `scroll::sticky_hold` against its nearest scrollport (the ancestors'
+/// holds are already in (`x`, `y`) through the recursion). l3-join (SR9870): since SR9729 a panel scrolls on this ring
+/// (`wheel_panels` -> `scroll::scroll_by` -> `set_offset`), so that port is `scroll::sticky_scroller`'s panel when there
+/// is one, else the page; `sticky_hold` reads the panel's offset through `box_origin` / `content_shift`, the same shift
+/// `paint_box_plain` already added to (`x`, `y`) through `clip_to`. Every other box is where it was.
+fn placed(tree: &Tree, id: NodeId, x: f32, y: f32, scroll: f32) -> (f32, f32) {
+    match tree.paint_map.get(&id).and_then(|p| p.position_kind) {
+        Some(3) => tree.fixed_at.get(&id).map_or((x, y), |&(fx, fy)| (fx.unwrap_or(x), fy.unwrap_or(y))),
+        Some(4) => {
+            let (hx, hy) = layout_core::scroll::sticky_hold(tree, id, (0.0, scroll), tree.viewport);
+            (x + hx, y + hy)
+        }
+        _ => (x, y),
+    }
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): how far [`paint`] moves box `id` from its flow place (the place
+/// `layout_core::hit::text_boxes` records) at page scroll `scroll`, in document space: layout_core's painted origin
+/// (`box_origin_painted`: every sticky hold, the fixed re-base at the scroll) minus its origin at scroll 0. A hit or an
+/// outline over a text box subtracts / adds this for the box's IFC root so it lands where the box is painted.
+pub fn held_shift(tree: &Tree, id: NodeId, scroll: f32) -> (f32, f32) {
+    let (Some((px, py)), Some((fx, fy))) = (layout_core::scroll::box_origin_painted(tree, id, (0.0, scroll), tree.viewport), layout_core::scroll::box_origin(tree, id, (0.0, 0.0))) else {
+        return (0.0, 0.0);
+    };
+    (px - fx, py - fy)
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): the tree has a box [`placed`] can move (a recorded fixed box or a sticky one).
+pub fn has_holders(tree: &Tree) -> bool {
+    !tree.fixed_at.is_empty() || tree.paint_map.values().any(|p| p.position_kind == Some(4))
+}
+
+// ---- KERNELRADIUSTWIN (LEDGER SR9679): rounded boxes through layout_core's box painter (named tail block) ----
+
+/// The background and borders of a box with any nonzero corner radius, painted by `layout_core::boxpaint::paint` —
+/// the host renderer's painter, fed the SAME `PaintStyle` values the host passes (render/mod.rs's background and
+/// border calls): `(radius, radius_v)`, so circular and elliptical corners (SR1195) both reach this ring. The host's
+/// order: the background with no sides, then the sides with no background; the sides from `PaintStyle.border` (width
+/// above 0) and `border_style`, alpha 1 (this ring reads no colour alpha). `bg` is the caller's filtered background.
+/// The blend is the host's: alpha >= 0.999 writes the pixel, above 0 it blends at round(alpha * 255). Returns false
+/// (nothing painted) for a box with square corners, which keeps the rectangle road.
+fn rounded_deco(cv: &mut Canvas, p: Option<&layout_core::PaintStyle<crate::style::ImgHost>>, bg: Option<(u8, u8, u8)>, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let Some(p) = p else { return false };
+    let r = p.radius.unwrap_or([0.0; 4]);
+    if r.iter().chain(p.radius_v.iter().flatten()).all(|v| *v == 0.0) {
+        return false;
+    }
+    let (cw, ch) = (cv.w.max(0) as u32, cv.h.max(0) as u32);
+    let mut put = |px: u32, py: u32, c: (u8, u8, u8), a: f32| {
+        let (px, py) = (px as i32, py as i32);
+        if a >= 0.999 {
+            // l3-join (SR9870): the direct write honours SR9729's clip as `Canvas::blend` does, so a rounded box inside a
+            // scrolled panel stays inside the panel's padding box (the clip is always inside the canvas).
+            if px >= cv.clip.0 && py >= cv.clip.1 && px < cv.clip.2 && py < cv.clip.3 {
+                cv.px[(py * cv.w + px) as usize] = rgb(c);
+            }
+        } else if a > 0.0 {
+            cv.blend(px, py, rgb(c), layout_core::fmath::round(a * 255.0) as u8);
+        }
+    };
+    if bg.is_some() {
+        layout_core::boxpaint::paint(x, y, w, h, (r, p.radius_v), [None; 4], bg, cw, ch, &mut put);
+    }
+    if let Some(sides) = p.border {
+        let styles = p.border_style.unwrap_or([0; 4]);
+        let mut bs: [layout_core::boxpaint::Side; 4] = [None; 4];
+        for i in 0..4 {
+            bs[i] = sides[i].filter(|(sw, _)| *sw > 0.0).map(|(sw, c)| (sw, c, styles[i], 1.0));
+        }
+        layout_core::boxpaint::paint(x, y, w, h, (r, p.radius_v), bs, None, cw, ch, &mut put);
+    }
+    true
+}
+
+/// The gate's measurement (x86-aether.spec `:: AETHER: radius`): `tree` painted on a white `cv` from its top, then row
+/// 0's first non-white x, column 0's first non-white y (-1 when none) and the non-white count; with the first box's
+/// cascaded `(radius, radius_v)` that carries a vertical radius.
+pub fn radius_probe(cv: &mut Canvas, tree: &Tree, fonts: &Fonts, inks: &NodeMap<Ink>) -> (i64, i64, i64, Option<([f32; 4], [f32; 4])>) {
+    let white = rgb((255, 255, 255));
+    paint(cv, tree, 0.0, white, fonts, inks, &NodeMap::new());
+    let row0 = (0..cv.w).find(|&x| cv.px[x as usize] != white).map_or(-1, |x| x as i64);
+    let col0 = (0..cv.h).find(|&y| cv.px[(y * cv.w) as usize] != white).map_or(-1, |y| y as i64);
+    let radii = tree.paint_map.iter().find_map(|(_, p)| Some((p.radius?, p.radius_v?)));
+    (row0, col0, cv.count_not(white) as i64, radii)
+}
+
+// ---- AETHERJUSTIFYDECO (LEDGER SR10083): a justified fragment's decoration and marks span its stretched gap (named tail block) ----
+
+/// AETHERJUSTIFYDECO (SR10083): the width text fragment `fi` of `il` (`node`, at `x` on `baseline`, natural `width`)
+/// occupies up to the next fragment on its line. layout_core's `justify_line` splits one node's line chunk into word
+/// (or, inter-character, cluster) pieces and moves every piece after a gap by the gap's share, so the stretch lands
+/// between this fragment's natural end and the next piece of the SAME node on the SAME line: Chromium adds it to the
+/// space's (or the character's) advance, and its underline and selection / find rect paint over it. Here the
+/// underline is drawn to `span`, so it reaches the next piece; a mark ending at the fragment's end is drawn to the
+/// painter's caret plus `span - width`, and the caret measures no letter- or word-spacing while `width` includes it,
+/// so under letter- or word-spacing that mark stops short of the next piece by the spacing it leaves out
+/// (AETHER-JUSTIFY-SPACING owed, read in the code, not run). Any other
+/// neighbour (another node: its Open's margin-left sits in that gap too, inline.rs; a new line; a box or an atomic)
+/// leaves the natural width (AETHER-JUSTIFY-DECO-XNODE owed: the cross-node stretch needs layout_core to carry it).
+/// A vertical-rl / vertical-lr IFC also leaves the natural width: its `text-orientation: upright` cells are separate
+/// same-node fragments whose centring offset sits in the same gap on an unjustified line, so a vertical line paints as
+/// before; a JUSTIFIED vertical line therefore keeps its holes at every stretched gap (AETHER-JUSTIFY-VERTICAL owed,
+/// read in the code, not run). A mark ending at the fragment's end adds only `span - width` (0.0 when nothing is
+/// stretched) to the painter's own caret, so an unjustified line under letter- or word-spacing keeps its highlight on
+/// the glyphs.
+fn justify_span(il: &layout_core::inline::InlineLayout, fi: usize, node: NodeId, x: f32, baseline: f32, width: f32) -> f32 {
+    // AETHER-JUSTIFY-VERTICAL (owed): a justified vertical-rl / vertical-lr line keeps its holes; this returns its natural width.
+    if matches!(il.vertical, layout_core::writing::VERTICAL_RL | layout_core::writing::VERTICAL_LR) { return width; }
+    match il.frags.get(fi + 1) {
+        Some(layout_core::inline::Frag::Text { node: n, x: nx, baseline: nb, .. }) if *n == node && (*nb - baseline).abs() < 0.01 && *nx > x + width => *nx - x,
+        _ => width,
     }
 }

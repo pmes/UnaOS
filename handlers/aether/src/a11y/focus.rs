@@ -278,10 +278,10 @@ pub fn focus(engine: &mut AetherEngine, node: Option<NodeRef>, keyboard: bool) {
 /// Scrolls the viewport the least distance that shows `n`'s border box (CSSOM View "scroll an element
 /// into view", block `nearest`).
 pub fn scroll_into_view(engine: &mut AetherEngine, n: &NodeRef) {
-    let Some((_, y, _, h)) = engine.box_of(n) else { return };
+    let Some((_, y, _, h)) = engine.box_of_flow(n) else { return };
     let (y, h, vh) = (y as f64, h as f64, engine.height as f64);
     let top = engine.scroll_y;
-    let to = if y < top {
+    let to = if engine.box_in_view(n) { top } else if y < top { // AETHERENGINEBOXOFPAINTED (SR1191): a painted box already in view stays; else the flow rect is the target (css-position-3 §3.4)
         y
     } else if y + h > top + vh {
         (y + h - vh).min(y)

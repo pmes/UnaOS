@@ -734,7 +734,7 @@ fn r3_deliver(ns: &str, k: &str, frame: &[u8]) {
         }
     }
     for (row, rgen) in to {
-        let st = crate::arch::syscall::prefs_changed_push(row, rgen, Box::from(frame));
+        #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))] let st = crate::arch::syscall::prefs_changed_push(row, rgen, Box::from(frame)); #[cfg(not(any(target_arch = "x86_64", feature = "aarch64_el0")))] let st = { let _ = (row, rgen, frame); una_abi::ESRCH }; // SR9707: no EL0, no ring-3 owner: the other-status arm
         if st == 0 {
             R3_DELIVERED.fetch_add(1, Ordering::Relaxed);
         } else if st == una_abi::EAGAIN {

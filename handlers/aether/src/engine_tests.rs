@@ -1610,7 +1610,7 @@ mod tests {
     }
 
     /// A later, more specific `opacity: 1` un-hides what `opacity: 0` hid,
-    /// and `border-color: transparent` drops the UA control stroke.
+    /// and `border-color: transparent` drops the UA control stroke (SR1112: the sides kept at alpha 0, painting nothing).
     #[test]
     fn test_opacity_and_transparent_border_override() {
         let html = r#"<html><body class="on"><button class="b" id="q">go</button></body></html>"#;
@@ -1630,7 +1630,8 @@ mod tests {
             })
             .expect("button has a paint entry");
         assert_eq!(p.hidden, Some(false), "opacity:1 must win over an earlier opacity:0");
-        assert_eq!(p.border, Some([None; 4]), "transparent border-color = no stroke");
+        assert_eq!(p.border, Some([Some((1.0, (0, 0, 0))); 4]), "SR1112 (flipped in place; was Some([None; 4])): the sides are kept, black RGB");
+        assert_eq!(p.border_alpha, Some([Some(0.0); 4]), "SR1112: transparent border-color = alpha 0 on every side, no stroke (the UA frame stays off: spec.border is Some)");
     }
 
     /// float:left/right sizes to content and hugs its edge (approximation).
@@ -2604,7 +2605,7 @@ mod tests {
         );
         let (f, g, c) = (rect_by_id(&t, "f").unwrap(), rect_by_id(&t, "g").unwrap(), rect_by_id(&t, "c").unwrap());
         let lh = crate::fonts::face(&crate::fonts::FontSel::new(crate::layout::control_family(), 400, false))
-            .map(|x| crate::fonts::line_height(x, 13.333, 0.0))
+            .map(|x| crate::fonts::line_height(x, crate::layout::CONTROL_FONT_PX, 0.0)) // SR1023: the const
             .unwrap_or(15.0);
         assert_eq!(f.3, lh + 2.0 + 4.0, "field: line + padding + border");
         assert_eq!((g.2, g.3), (200.0, lh + 12.0 + 4.0), "border-box width, padding 6");
@@ -4175,8 +4176,8 @@ mod tests {
                 (el.attributes.borrow().get("id") == Some("h")).then(|| t.paint_map.get(id))?
             })
             .expect("the box has a paint entry");
-        assert_eq!(p.bg_position, None, "no position from the colour's inner slash");
-        assert_eq!(p.bg_size, None, "no size from the colour's inner slash");
+        assert_eq!(p.bg_position.as_deref(), Some("0% 0%"), "no position from the colour's inner slash (SR1061: the reset's initial)");
+        assert_eq!(p.bg_size.as_deref(), Some("auto"), "no size from the colour's inner slash (SR1061: the reset's initial)");
         let (w, h) = (100u32, 100u32);
         let mut surface = vec![0u8; (w * h * 4) as usize];
         crate::render::render_frame(&t, &mut surface, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
@@ -5109,14 +5110,14 @@ mod tests {
     #[test]
     fn font_synthesis_smallcaps_parse() {
         use layout_core::css::parse_font_synthesis as p;
-        assert_eq!(p("font-synthesis", "small-caps"), Some((Some(false), Some(false), Some(true))));
-        assert_eq!(p("font-synthesis", "weight style"), Some((Some(true), Some(true), Some(false))));
-        assert_eq!(p("font-synthesis", "initial"), Some((Some(true), Some(true), Some(true))));
-        assert_eq!(p("font-synthesis", "none"), Some((Some(false), Some(false), Some(false))));
-        assert_eq!(p("font-synthesis-small-caps", "none"), Some((None, None, Some(false))));
-        assert_eq!(p("font-synthesis-small-caps", "auto"), Some((None, None, Some(true))));
+        assert_eq!(p("font-synthesis", "small-caps"), Some((Some(false), Some(false), Some(true), Some(false))));
+        assert_eq!(p("font-synthesis", "weight style"), Some((Some(true), Some(true), Some(false), Some(false))));
+        assert_eq!(p("font-synthesis", "initial"), Some((Some(true), Some(true), Some(true), Some(false))));
+        assert_eq!(p("font-synthesis", "none"), Some((Some(false), Some(false), Some(false), Some(false))));
+        assert_eq!(p("font-synthesis-small-caps", "none"), Some((None, None, Some(false), None)));
+        assert_eq!(p("font-synthesis-small-caps", "auto"), Some((None, None, Some(true), None)));
         assert_eq!(p("font-synthesis-small-caps", "bogus"), None);
-        assert_eq!(p("font-synthesis-weight", "none"), Some((Some(false), None, None)));
+        assert_eq!(p("font-synthesis-weight", "none"), Some((Some(false), None, None, None)));
     }
 
     /// AETHERFONTSYNTHESISSMALLCAPS (SR772): `el.style.fontSynthesis` expands into three longhands and serializes in
@@ -5720,77 +5721,91 @@ mod tests {
         assert_eq!(font_shorthand_cs(&mut e, "pct", "fontSize"), "24px", "150% of 16px");
     }
 
-    /// AETHERCSSOMFONTSIZEREL (SR819): `smaller` / `larger` under 10px read layout_core's /1.2 and x1.2, in the report's
-    /// 4-decimal grammar.
-    #[test]
-    fn font_size_rel_cssom_smaller_larger() {
-        let mut e = font_size_rel_engine();
-        assert_eq!(font_shorthand_cs(&mut e, "sm", "fontSize"), "8.3333px", "smaller: 10 / 1.2");
-        assert_eq!(font_shorthand_cs(&mut e, "lg", "fontSize"), "12px", "larger: 10 x 1.2");
-    }
+    // ---- AETHERCSSCONTROLUAFONT (LEDGER SR1009): a form control takes the UA weight 400 and upright style, not the parent's (named tail block) ----
 
-    /// AETHERCSSOMFONTSIZEREL (SR819): a `font: inherit` button under 20px reads 20px (it painted 20px and read the
-    /// 13.333px control default before), a plain button reads 13.333px (CONTROL_FONT_PX: Chromium's 13.3333px is
-    /// AETHER-CONTROL-FONT-PX-THIRD owed), a `font-size: 2em` button under 10px reads 20px.
-    #[test]
-    fn font_size_rel_cssom_font_inherit_button() {
-        let mut e = font_size_rel_engine();
-        assert_eq!(font_shorthand_cs(&mut e, "fib", "fontSize"), "20px", "font: inherit takes the parent's 20px");
-        assert_eq!(font_shorthand_cs(&mut e, "plain", "fontSize"), "13.333px", "the control default");
-        assert_eq!(font_shorthand_cs(&mut e, "emb", "fontSize"), "20px", "2em of 10px on a control");
-    }
-
-    /// AETHERCSSOMFONTSIZEREL (SR819): `1.5em` inside `2em` under 10px reads 30px: the em chain is the layout's.
-    #[test]
-    fn font_size_rel_cssom_nested_em() {
-        let mut e = font_size_rel_engine();
-        assert_eq!(font_shorthand_cs(&mut e, "nest", "fontSize"), "30px", "1.5 x 2 x 10px");
-    }
-
-    // ---- AETHERRTLMARGINAUTO (LEDGER SR781): an rtl column's over-constrained margins bind margin-right (named tail block) ----
-
-    /// AETHERRTLMARGINAUTO (SR781, AETHER-RTL-MARGIN-AUTO): in a 300px `dir=rtl` column a 100px block with margin-left 10
-    /// and margin-right 20 sits 20 from the right edge (CSS 2.2 §10.3.3: margin-left is the over-constrained one; SR711's
-    /// END), `margin-left: auto` takes the slack to the same place, `margin: 0 auto` centres, an ltr column keeps
-    /// margin-left; `style.direction` flips re-derive it.
-    #[test]
-    fn rtl_margin_over_constrained_ends_at_margin_right() {
-        let html = r#"<html><head><style>
-            body { margin: 0; }
-            .col { width: 300px; }
-            .col div { width: 100px; height: 10px; }
-        </style></head><body>
-        <div class="col" id="rc" dir="rtl">
-            <div id="a" style="margin-left: 10px; margin-right: 20px"></div>
-            <div id="b" style="margin-left: auto; margin-right: 20px"></div>
-            <div id="c" style="margin: 0 auto"></div>
-        </div>
-        <div class="col" id="lc"><div id="d" style="margin-left: 10px; margin-right: 20px"></div></div>
+    /// AETHERCSSCONTROLUAFONT (SR1009): one row per probe under `body { font: 24px serif }`, the rules in a sheet, every
+    /// button label red so its ink is countable. A text span; a plain button; a button under `<b>` and under `<i>`; an
+    /// author `font-weight: bold` button (the armed heavy ink); `.h { font: inherit }` button / input / select / textarea
+    /// under a bold italic row; plain input / select / textarea under `<b><i>`; an author `font-size: 20px` button.
+    /// Rows 12px apart, so one probe's rect does not take a neighbour's ink.
+    fn control_ua_font_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            button { color: rgb(255, 0, 0) }
+            .h { font: inherit }
+            </style></head><body style="margin:0;font:24px serif">
+            <div><span id="txt">Hello</span></div>
+            <div><button id="bp">Hello</button></div>
+            <div><b><button id="bb">Hello</button></b></div>
+            <div><i><button id="bi">Hello</button></i></div>
+            <div><button id="bw" style="font-weight:bold">Hello</button></div>
+            <div style="font-weight:bold;font-style:italic"><button id="bh" class="h">Hello</button></div>
+            <div style="font-weight:bold;font-style:italic"><input id="ih" class="h" value="Hello"></div>
+            <div style="font-weight:bold;font-style:italic"><select id="sh" class="h"><option>Hello</option></select></div>
+            <div style="font-weight:bold;font-style:italic"><textarea id="th" class="h">Hello</textarea></div>
+            <div><b><i><input id="ip" value="Hello"></i></b></div>
+            <div><b><i><select id="sp"><option>Hello</option></select></i></b></div>
+            <div><b><i><textarea id="tp">Hello</textarea></i></b></div>
+            <div><button id="bs" style="font-size:20px">Hello</button></div>
         </body></html>"#;
         let mut engine = crate::AetherEngine::new();
-        engine.handle_event(crate::api::events::Event::Resize(800, 600));
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
         engine.load_html("https://example.com/", html, true);
         engine.render_frame();
-        let off = |e: &mut crate::AetherEngine, col: &str, id: &str| {
-            js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().left - document.getElementById('{col}').getBoundingClientRect().left"))
-        };
-        assert_eq!(off(&mut engine, "rc", "a"), 180.0, "rtl 10 / 20: margin-right binds");
-        assert_eq!(off(&mut engine, "rc", "b"), 180.0, "rtl auto / 20: the auto margin takes the slack");
-        assert_eq!(off(&mut engine, "rc", "c"), 100.0, "rtl 0 auto: centred");
-        assert_eq!(off(&mut engine, "lc", "d"), 10.0, "ltr 10 / 20: margin-left binds");
-        for (dir, want) in [("ltr", 10.0), ("rtl", 180.0)] {
-            js_num(&mut engine, &format!("document.getElementById('rc').style.direction = '{dir}'; 0"));
-            engine.render_frame();
-            assert_eq!(off(&mut engine, "rc", "a"), want, "style.direction = {dir}: the 10 / 20 block's offset");
+        engine
+    }
+
+    /// AETHERCSSCONTROLUAFONT (SR1009): the size and family were already the UA control font's (layout_core's
+    /// `default_font_size` / `default_family` control arms): an unset button reads 13.333px Arial under the 24px serif
+    /// body, a textarea monospace, and `font: inherit` takes the body's 24px serif (a taller box).
+    #[test]
+    fn control_ua_font_size_family() {
+        let mut e = control_ua_font_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "txt", "fontSize"), "24px", "the body text is 24px");
+        let bp = font_shorthand_cs(&mut e, "bp", "fontSize");
+        assert!(bp.starts_with("13.3333"), "an unset button reads the control size, got {bp}");
+        assert_eq!(font_shorthand_cs(&mut e, "bp", "fontFamily"), "Arial", "the control family");
+        assert_eq!(font_shorthand_cs(&mut e, "tp", "fontFamily"), "monospace", "Chromium's textarea monospace");
+        assert_eq!(font_shorthand_cs(&mut e, "bh", "fontSize"), "24px", "font: inherit takes the body's size");
+        assert_eq!(font_shorthand_cs(&mut e, "bh", "fontFamily"), "serif", "font: inherit takes the body's family");
+        let (_, _, _, h) = imgalt_rect(&mut e, "bp");
+        let (_, _, _, hh) = imgalt_rect(&mut e, "bh");
+        assert!(h < hh, "the 13.3333px button {h} is shorter than the 24px font: inherit twin {hh}");
+    }
+
+    /// AETHERCSSCONTROLUAFONT (SR1009): `font: -webkit-small-control` resets the weight and style, so a control under
+    /// `<b>` / `<i>` is 400 upright (it was 700 / italic: `default_weight` / `default_italic` fell to the parent): the
+    /// report reads it, and the painter draws it: the `<b>` button's red label ink is the plain button's, the author-bold
+    /// button's is heavier (armed).
+    #[test]
+    fn control_ua_font_weight_style() {
+        let mut e = control_ua_font_engine();
+        for id in ["bb", "ip", "sp", "tp"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "fontWeight"), "400", "{id} under <b> takes the UA weight");
+        }
+        for id in ["bi", "ip", "sp", "tp"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "fontStyle"), "normal", "{id} under <i> is upright");
+        }
+        let plain = css_wide_color_ink(&mut e, "bp", css_wide_red);
+        let under_b = css_wide_color_ink(&mut e, "bb", css_wide_red);
+        let bold = css_wide_color_ink(&mut e, "bw", css_wide_red);
+        assert!(plain > 3, "the plain button paints its red label ({plain})");
+        assert!(under_b.abs_diff(plain) * 10 <= plain, "the <b> button's ink {under_b} is the plain button's {plain}");
+        assert!(bold * 100 > plain * 115, "the author-bold button's ink {bold} is heavier than {plain} (armed)");
+    }
+
+    /// AETHERCSSCONTROLUAFONT (SR1009): `font: inherit` (the INHERIT_FONT bits) beats the UA arm: the controls under the
+    /// bold italic row read 700 italic.
+    #[test]
+    fn control_ua_font_inherit() {
+        let mut e = control_ua_font_engine();
+        for id in ["bh", "ih", "sh", "th"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "fontWeight"), "700", "{id} font: inherit takes the parent's bold");
+            assert_eq!(font_shorthand_cs(&mut e, id, "fontStyle"), "italic", "{id} font: inherit takes the parent's italic");
         }
     }
 
-
-    // ---- AETHERCENTERRESTYLEITEMS (LEDGER SR782): a removed align=center lets the cell's narrow block go back to the start (named tail block) ----
-
-    /// AETHERCENTERRESTYLEITEMS (SR782): a `td align=center` centres its 200px block (-webkit-center, SR436); a script
-    /// that removes the attribute leaves the block at the cell's content start, as Chromium re-derives the placement on
-    /// the style recalc: neither the rule's align-self (SR686) nor the cell's align-items the rule wrote is kept.
+    /// AETHERCSSCONTROLUAFONT (SR1009): an author value on the control wins over the UA font as before.
     #[test]
     fn center_restyle_items_follow_removed_align() {
         let html = r#"<!doctype html><html><body style="margin: 0"><table style="width: 600px; border-spacing: 0"><tr><td id="cell" align="center"><div id="d" style="width: 200px">ab</div></td></tr></table></body></html>"#;
@@ -6059,5 +6074,13709 @@ mod tests {
             assert_eq!(css_wide_color_ink(&mut e, id, css_wide_blue), 0, "#{id} paints no blue");
             assert_eq!(font_shorthand_cs(&mut e, id, "color"), "rgb(0, 160, 0)", "#{id}: cssom");
         }
+    }
+
+    // ---- AETHERCSSWIDEINHERITEDREST (LEDGER SR831): an explicit inherit beats the white-space / direction / list-style tag roads (named tail block) ----
+
+    /// AETHERCSSWIDEINHERITEDREST (SR831): one probe per row at 20px serif in a 400px viewport, the rules in a sheet: three
+    /// pre with one 100-character line (plain, `white-space: inherit`, `inherit` then `pre`), three `Hello` blocks (`dir=rtl`,
+    /// `dir=rtl` with `direction: inherit`, plain ltr), and lists nested one level inside a `ul` item: an ol with
+    /// `list-style-type: inherit`, one with `unset`, a disc-styled twin and a plain ol; a ul with `inherit`, a disc-styled
+    /// twin and a plain ul. Rows 12px apart, so one probe's ink window (its rect +- 2px) does not take a neighbour's.
+    fn css_wide_rest_engine() -> crate::AetherEngine {
+        let line = "the quick brown fox jumps over the lazy dog and keeps on running far past the edge of the box again";
+        let html = format!(
+            r#"<!doctype html><html><head><style>
+            div, pre, ul, ol {{ margin: 0 0 12px }}
+            pre.w {{ white-space: inherit }}
+            pre.v {{ white-space: inherit; white-space: pre }}
+            div.d {{ direction: inherit }}
+            ol.i {{ list-style-type: inherit }}
+            ol.u {{ list-style-type: unset }}
+            ul ul.i {{ list-style-type: inherit }}
+            </style></head><body style="margin:0;font:20px serif">
+            <pre id="pp">{line}</pre>
+            <pre id="pw" class="w">{line}</pre>
+            <pre id="pv" class="v">{line}</pre>
+            <div id="rref" dir="rtl">Hello</div>
+            <div id="rd" dir="rtl" class="d">Hello</div>
+            <div id="lref">Hello</div>
+            <ul><li><ol class="i"><li id="oli">Hello</li></ol></li></ul>
+            <ul><li><ol class="u"><li id="olu">Hello</li></ol></li></ul>
+            <ul><li><ol style="list-style-type:disc"><li id="old">Hello</li></ol></li></ul>
+            <ul><li><ol><li id="olp">Hello</li></ol></li></ul>
+            <ul><li><ul class="i"><li id="uli">Hello</li></ul></li></ul>
+            <ul><li><ul style="list-style-type:disc"><li id="uld">Hello</li></ul></li></ul>
+            <ul><li><ul><li id="ulp">Hello</li></ul></li></ul>
+        </body></html>"#
+        );
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDEINHERITEDREST (SR831): the dark-pixel count of each column in [x0, x1) across element `id`'s rows (its
+    /// rect, 2 px of margin above and below).
+    fn css_wide_rest_columns(e: &mut crate::AetherEngine, id: &str, x0: usize, x1: usize) -> Vec<usize> {
+        let (_, t, _, h) = imgalt_rect(e, id);
+        let (y0, y1) = ((t - 2.0).max(0.0) as usize, (t + h + 2.0).ceil() as usize);
+        (x0..x1).map(|x| imgalt_ink(e, x, x + 1, y0, y1)).collect()
+    }
+
+    /// AETHERCSSWIDEINHERITEDREST (SR831): the marker columns of list item `id`: the 36 px left of its box.
+    fn css_wide_rest_marker(e: &mut crate::AetherEngine, id: &str) -> Vec<usize> {
+        let l = imgalt_rect(e, id).0.max(0.0) as usize;
+        css_wide_rest_columns(e, id, l.saturating_sub(36), l)
+    }
+
+    /// AETHERCSSWIDEINHERITEDREST (SR831): `pre.w { white-space: inherit }` under a `normal` body wraps its long line (more
+    /// than 1.5 x the plain pre's one-line height; the plain pre does not wrap, armed); a later `white-space: pre` in the
+    /// same block beats the inherit (one line, the plain pre's height).
+    #[test]
+    fn css_wide_rest_pre_wraps() {
+        let mut e = css_wide_rest_engine();
+        let h = |e: &mut crate::AetherEngine, id: &str| imgalt_rect(e, id).3;
+        let (pp, pw, pv) = (h(&mut e, "pp"), h(&mut e, "pw"), h(&mut e, "pv"));
+        assert!(pp > 5.0 && pp < 40.0, "the plain pre is one line ({pp})");
+        assert!(pw > 1.5 * pp, "pre.w wraps like its normal parent ({pw} vs one line {pp})");
+        assert!((pv - pp).abs() <= 0.5, "the later pre beats the inherit ({pv} vs {pp})");
+    }
+
+    /// AETHERCSSWIDEINHERITEDREST (SR831): `div.d { direction: inherit }` on a `dir=rtl` block under an ltr body lays out
+    /// ltr: its ink is the plain ltr block's, starting in the left half; the plain `dir=rtl` block's starts in the right
+    /// half (armed).
+    #[test]
+    fn css_wide_rest_direction_ltr() {
+        let mut e = css_wide_rest_engine();
+        let first = |c: &[usize]| c.iter().position(|&n| n > 0).unwrap_or(usize::MAX);
+        let lref = css_wide_rest_columns(&mut e, "lref", 0, 400);
+        let rref = css_wide_rest_columns(&mut e, "rref", 0, 400);
+        let rd = css_wide_rest_columns(&mut e, "rd", 0, 400);
+        assert!(lref.iter().sum::<usize>() > 20, "the reference run paints");
+        assert!(first(&rref) > 200 && first(&rref) != usize::MAX, "the plain dir=rtl block starts right (armed)");
+        assert!(first(&rd) < 200, "the inheriting block starts left");
+        assert_eq!(rd, lref, "the inheriting block lays out as the ltr reference");
+    }
+
+    /// AETHERCSSWIDEINHERITEDREST (SR831): `ol.i { list-style-type: inherit }` and `ol.u { list-style-type: unset }` inside
+    /// a `ul` item take the ul's disc past the ol's decimal tag road: their item's marker ink is the disc-styled ol twin's,
+    /// and the plain ol's "1." differs (armed).
+    #[test]
+    fn css_wide_rest_list_ol_takes_disc() {
+        let mut e = css_wide_rest_engine();
+        let disc = css_wide_rest_marker(&mut e, "old");
+        assert!(disc.iter().sum::<usize>() > 3, "the disc twin paints a marker");
+        assert_ne!(css_wide_rest_marker(&mut e, "olp"), disc, "the plain ol's decimal is not the disc (armed)");
+        for id in ["oli", "olu"] {
+            assert_eq!(css_wide_rest_marker(&mut e, id), disc, "#{id}: the parent's disc");
+        }
+    }
+
+    /// AETHERCSSWIDEINHERITEDREST (SR831): `ul ul.i { list-style-type: inherit }` takes the outer ul's disc past the depth
+    /// match's circle: the disc-styled twin's marker ink, not the plain nested ul's (armed).
+    #[test]
+    fn css_wide_rest_list_nested_ul_takes_disc() {
+        let mut e = css_wide_rest_engine();
+        let disc = css_wide_rest_marker(&mut e, "uld");
+        assert!(disc.iter().sum::<usize>() > 3, "the disc twin paints a marker");
+        assert_ne!(css_wide_rest_marker(&mut e, "ulp"), disc, "the plain nested ul's circle is not the disc (armed)");
+        assert_eq!(css_wide_rest_marker(&mut e, "uli"), disc, "the inheriting ul takes the outer disc");
+    }
+
+    // ---- AETHERCSSWIDENONINHERITEDINITIAL (LEDGER SR832): initial / unset on a non-inherited property beat an earlier rule (named tail block) ----
+
+    /// AETHERCSSWIDENONINHERITEDINITIAL (SR832): one probe pair per row at 400 px wide, the rules in a sheet, each `.r`
+    /// twin resetting what its class's rule set: margin-left (initial), padding (unset), a red background (initial), a
+    /// 100px width (unset) and a 4px red border (initial); plus a `display: initial` div after a span beside a plain
+    /// div after a span. Rows 12px apart.
+    fn css_wide_initial_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            div, section { margin: 0 0 12px }
+            .m { margin-left: 20px }
+            .m.r { margin-left: initial }
+            .p { padding: 10px }
+            .p.r { padding: unset }
+            div.di { display: initial }
+            .bg { background-color: rgb(255, 0, 0); height: 20px }
+            .bg.r { background-color: initial }
+            .w { width: 100px }
+            .w.r { width: unset }
+            .b { border: 4px solid rgb(255, 0, 0); height: 20px }
+            .b.r { border: initial }
+            </style></head><body style="margin:0;font:20px serif">
+            <div id="m" class="m">Hello</div>
+            <div id="mr" class="m r">Hello</div>
+            <div id="p" class="p"><span id="pin">Hello</span></div>
+            <div id="pr" class="p r"><span id="prin">Hello</span></div>
+            <section><span id="dbsib">Hello</span><div id="db">World</div></section>
+            <section><span id="disib">Hello</span><div id="di" class="di">World</div></section>
+            <div id="bg" class="bg"></div>
+            <div id="bgr" class="bg r"></div>
+            <div id="w" class="w">Hi</div>
+            <div id="wr" class="w r">Hi</div>
+            <div id="b" class="b"></div>
+            <div id="br" class="b r"></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINITIAL (SR832): `.m.r { margin-left: initial }` after `.m { margin-left: 20px }` puts
+    /// the box at x 0 (the `.m` twin at 20, armed); `.p.r { padding: unset }` puts the span at the box's edge (the `.p`
+    /// twin's span 10px in, armed).
+    #[test]
+    fn css_wide_initial_margin_padding() {
+        let mut e = css_wide_initial_engine();
+        let (ml, ..) = imgalt_rect(&mut e, "m");
+        let (mrl, ..) = imgalt_rect(&mut e, "mr");
+        assert!((ml - 20.0).abs() <= 0.5, "the .m box at 20 (armed): {ml}");
+        assert!(mrl.abs() <= 0.5, "margin-left: initial is 0: {mrl}");
+        let (pl, ..) = imgalt_rect(&mut e, "p");
+        let (pinl, ..) = imgalt_rect(&mut e, "pin");
+        let (prl, ..) = imgalt_rect(&mut e, "pr");
+        let (prinl, ..) = imgalt_rect(&mut e, "prin");
+        assert!((pinl - pl - 10.0).abs() <= 0.5, "the .p span 10px in (armed): {pinl} vs {pl}");
+        assert!((prinl - prl).abs() <= 0.5, "padding: unset is 0: {prinl} vs {prl}");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINITIAL (SR832): `div { display: initial }` is inline (css-display-3: the initial value),
+    /// not the tag's block: it sits on its sibling span's line, right of it, and paints; a plain div after a span starts
+    /// a new line below it (armed).
+    #[test]
+    fn css_wide_initial_display_inline() {
+        let mut e = css_wide_initial_engine();
+        let (_, st, ..) = imgalt_rect(&mut e, "dbsib");
+        let (_, bt, ..) = imgalt_rect(&mut e, "db");
+        assert!(bt > st + 5.0, "a plain div after a span is on a new line (armed): {bt} vs {st}");
+        let (il, it, iw, _) = imgalt_rect(&mut e, "disib");
+        let (dl, dt, dw, dh) = imgalt_rect(&mut e, "di");
+        assert!((dt - it).abs() <= 2.0, "display: initial sits on the span's line: {dt} vs {it}");
+        assert!(dl >= il + iw - 1.0, "right of the span: {dl} vs {il} + {iw}");
+        let x0 = dl.floor().max(0.0) as usize;
+        let (x1, y0, y1) = ((dl + dw).ceil() as usize, dt.floor().max(0.0) as usize, (dt + dh).ceil() as usize);
+        assert!(imgalt_ink(&e, x0, x1.min(e.width as usize), y0, y1.min(e.height as usize)) > 20, "the inline div paints");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINITIAL (SR832): `background-color: initial` after a red rule is transparent (no red
+    /// ink; the `.bg` twin is red, armed); `border: initial` after a 4px red border paints no border (the `.b` twin's
+    /// border is red, armed).
+    #[test]
+    fn css_wide_initial_background_border() {
+        let mut e = css_wide_initial_engine();
+        assert!(css_wide_color_ink(&mut e, "bg", css_wide_red) > 100, "the .bg box is red (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "bgr", css_wide_red), 0, "background-color: initial is transparent");
+        assert!(css_wide_color_ink(&mut e, "b", css_wide_red) > 20, "the .b border is red (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "br", css_wide_red), 0, "border: initial paints no border");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINITIAL (SR832): `width: unset` after `width: 100px` is auto: the block fills its 400px
+    /// container (the `.w` twin is 100, armed).
+    #[test]
+    fn css_wide_initial_width_auto() {
+        let mut e = css_wide_initial_engine();
+        let (_, _, w, _) = imgalt_rect(&mut e, "w");
+        let (_, _, wr, _) = imgalt_rect(&mut e, "wr");
+        assert!((w - 100.0).abs() <= 0.5, "the .w box is 100 (armed): {w}");
+        assert!((wr - 400.0).abs() <= 0.5, "width: unset fills the container: {wr}");
+    }
+
+    // ---- AETHERCSSOMINHERITEDRESTREPORT (LEDGER SR842): getComputedStyle reads the resolved white-space / list-style-type (named tail block) ----
+
+    /// AETHERCSSOMINHERITEDRESTREPORT (SR842): one probe per row; the rules in a sheet so SR831's inherit bits reach the
+    /// paint map the report reads.
+    fn cssom_inherited_rest_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            pre.w { white-space: inherit }
+            ul ol.i { list-style-type: inherit }
+            li.sq { list-style-type: square }
+            </style></head><body style="margin:0;font:16px serif">
+            <pre id="pre">a  b</pre>
+            <div><pre id="prew" class="w">a  b</pre></div>
+            <div id="nw" style="white-space:nowrap">a b</div>
+            <div id="prex" style="white-space:pre">a  b</div>
+            <div id="pw" style="white-space:pre-wrap">a b</div>
+            <div id="pl" style="white-space:pre-line">a b</div>
+            <div id="bs" style="white-space:break-spaces">a b</div>
+            <textarea id="ta">a</textarea>
+            <nobr id="nb">a b</nobr>
+            <ol id="ol"><li id="olli">a</li></ol>
+            <ul id="ul1"><li><ul id="ul2"><li><ul id="ul3"><li id="ul3li">a</li></ul></li></ul></li></ul>
+            <ul><li><ol id="oli" class="i"><li id="olili">a</li></ol></li></ul>
+            <ul><li id="sq" class="sq">a</li></ul>
+            <ul id="none" style="list-style-type:none"><li>a</li></ul>
+            <ol id="lr" style="list-style-type:lower-roman"><li>a</li></ol>
+            <div id="plain">a</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn cssom_inherited_rest_cs(e: &mut crate::AetherEngine, id: &str, p: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).{p}")).unwrap()
+    }
+
+    /// AETHERCSSOMINHERITEDRESTREPORT (SR842): white-space reads the paint code the renderer resolves (render/mod.rs's
+    /// or_tag + `default_white_space`): `pre` is `pre` (was `normal`), an explicit `pre` is `pre` (was `nowrap`), SR831's
+    /// `pre { white-space: inherit }` under a normal div reads `normal`, `textarea` pre-wrap, `nobr` nowrap.
+    #[test]
+    fn cssom_inherited_rest_white_space() {
+        let mut e = cssom_inherited_rest_engine();
+        for (id, want) in [
+            ("pre", "pre"), ("prew", "normal"), ("nw", "nowrap"), ("prex", "pre"), ("pw", "pre-wrap"), ("pl", "pre-line"),
+            ("bs", "break-spaces"), ("ta", "pre-wrap"), ("nb", "nowrap"), ("plain", "normal"),
+        ] {
+            assert_eq!(cssom_inherited_rest_cs(&mut e, id, "whiteSpace"), want, "#{id}: computed white-space");
+        }
+    }
+
+    /// AETHERCSSOMINHERITEDRESTREPORT (SR842): list-style-type reads `render::list_style_of` (the code the marker paints):
+    /// `ol` and its item decimal (was disc), `ul ul` circle, `ul ul ul` square, SR831's `ul ol { list-style-type: inherit }`
+    /// the outer ul's disc, a declared square / none / lower-roman, a plain div the initial disc.
+    #[test]
+    fn cssom_inherited_rest_list_style() {
+        let mut e = cssom_inherited_rest_engine();
+        for (id, want) in [
+            ("ol", "decimal"), ("olli", "decimal"), ("ul1", "disc"), ("ul2", "circle"), ("ul3", "square"), ("ul3li", "square"),
+            ("oli", "disc"), ("olili", "disc"), ("sq", "square"), ("none", "none"), ("lr", "lower-roman"), ("plain", "disc"),
+        ] {
+            assert_eq!(cssom_inherited_rest_cs(&mut e, id, "listStyleType"), want, "#{id}: computed list-style-type");
+        }
+    }
+
+    /// AETHERCSSOMINHERITEDRESTREPORT (SR842): the other columns of a plain div read as before the two emits changed.
+    #[test]
+    fn cssom_inherited_rest_other_columns_unchanged() {
+        let mut e = cssom_inherited_rest_engine();
+        for (p, want) in [
+            ("display", "block"), ("position", "static"), ("color", "rgb(0, 0, 0)"), ("backgroundColor", "rgba(0, 0, 0, 0)"),
+            ("fontSize", "16px"), ("fontWeight", "400"), ("fontStyle", "normal"), ("lineHeight", "normal"), ("textAlign", "start"),
+            ("textDecorationLine", "none"), ("visibility", "visible"), ("borderTopWidth", "0px"), ("borderTopStyle", "none"),
+            ("paddingTop", "0px"), ("marginTop", "0px"), ("flexDirection", "row"), ("direction", "ltr"),
+        ] {
+            assert_eq!(cssom_inherited_rest_cs(&mut e, "plain", p), want, "#plain: computed {p}");
+        }
+    }
+
+    // ---- AETHERLINEHEIGHTZERO (LEDGER SR843): line-height 0 / 0px / 0% is a zero line box, apart from normal (named tail block) ----
+
+    /// AETHERLINEHEIGHTZERO (SR843): two-line divs ("Hello Hello" in 60px) at line-height 0 / 0px / 0% and normal, a span
+    /// under a zero and under a normal parent, and two paint probes in 100px wrappers (40px top padding): `p2` the two-line
+    /// div at 0, `p1` a one-line "Hello" at 0.
+    fn line_height_zero_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0;font:16px serif">
+            <div id="z0" style="width:60px;line-height:0">Hello Hello</div>
+            <div id="zpx" style="width:60px;line-height:0px">Hello Hello</div>
+            <div id="zpct" style="width:60px;line-height:0%">Hello Hello</div>
+            <div id="nrm" style="width:60px;line-height:normal">Hello Hello</div>
+            <div style="line-height:0"><span id="i0">Hello</span></div>
+            <div style="line-height:normal"><span id="inrm">Hello</span></div>
+            <div id="w2" style="height:100px"><div id="p2" style="width:60px;padding-top:40px;line-height:0">Hello Hello</div></div>
+            <div id="w1" style="height:100px"><div id="p1" style="width:60px;padding-top:40px;line-height:0">Hello</div></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERLINEHEIGHTZERO (SR843): a zero line-height gives zero line boxes, so the two-line block is 0 px tall
+    /// (Chromium); the `normal` twin is two lines tall (armed).
+    #[test]
+    fn line_height_zero_box_height() {
+        let mut e = line_height_zero_engine();
+        for id in ["z0", "zpx", "zpct"] {
+            let h = imgalt_rect(&mut e, id).3;
+            assert_eq!(h, 0.0, "#{id}: two zero line boxes");
+        }
+        let h = imgalt_rect(&mut e, "nrm").3;
+        assert!(h > 20.0, "#nrm: two normal lines ({h})");
+    }
+
+    /// AETHERLINEHEIGHTZERO (SR843): getComputedStyle reads `0px` for 0 / 0px / 0% (it read `normal`), `normal` stays.
+    #[test]
+    fn line_height_zero_cssom() {
+        let mut e = line_height_zero_engine();
+        for id in ["z0", "zpx", "zpct"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "lineHeight"), "0px", "#{id}");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "nrm", "lineHeight"), "normal");
+    }
+
+    /// AETHERLINEHEIGHTZERO (SR843): a zero inherits as the zero (`0px`), `normal` as `normal`.
+    #[test]
+    fn line_height_zero_inherit() {
+        let mut e = line_height_zero_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "i0", "lineHeight"), "0px");
+        assert_eq!(font_shorthand_cs(&mut e, "inrm", "lineHeight"), "normal");
+    }
+
+    /// AETHERLINEHEIGHTZERO (SR843): the two lines of `p2` paint at one y: row by row, its inked rows are the one-line
+    /// twin `p1`'s (the same "Hello" twice on top of itself), and some rows are inked (armed).
+    #[test]
+    fn line_height_zero_lines_overlap() {
+        let mut e = line_height_zero_engine();
+        let t2 = imgalt_rect(&mut e, "w2").1.round() as usize;
+        let t1 = imgalt_rect(&mut e, "w1").1.round() as usize;
+        let mut inked = 0;
+        for k in 0..100 {
+            let a = imgalt_ink(&e, 0, 60, t2 + k, t2 + k + 1) > 0;
+            let b = imgalt_ink(&e, 0, 60, t1 + k, t1 + k + 1) > 0;
+            assert_eq!(a, b, "row {k}: the two-line probe inks where the one-line twin does");
+            inked += a as usize;
+        }
+        assert!(inked > 0, "the probes paint");
+    }
+
+    // ---- AETHERCSSWIDECOLORCONTROLS (LEDGER SR840): the form-control ink roads take color: inherit / unset (named tail block) ----
+
+    /// AETHERCSSWIDECOLORCONTROLS (SR840): one control per row under a red parent: `.i { color: inherit }` on an input
+    /// value, a textarea, a select, a file input, a placeholder-only input and a `<button>`; `.u { color: unset }` on an
+    /// input; and the unstyled input / textarea / select / file twins (the UA black). Rows 12px apart.
+    fn css_wide_controls_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            .i { color: inherit }
+            .u { color: unset }
+            </style></head><body style="margin:0;font:20px serif">
+            <div style="color:rgb(255, 0, 0)"><input id="inp" class="i" value="Hello"></div>
+            <div style="color:rgb(255, 0, 0)"><input id="inpu" class="u" value="Hello"></div>
+            <div style="color:rgb(255, 0, 0)"><textarea id="ta" class="i">Hello</textarea></div>
+            <div style="color:rgb(255, 0, 0)"><select id="sel" class="i"><option>Hello</option></select></div>
+            <div style="color:rgb(255, 0, 0)"><input id="fi" class="i" type="file"></div>
+            <div style="color:rgb(255, 0, 0)"><input id="ph" class="i" placeholder="Hello"></div>
+            <div style="color:rgb(255, 0, 0)"><button id="btn" class="i">Hello</button></div>
+            <div style="color:rgb(255, 0, 0)"><input id="inp0" value="Hello"></div>
+            <div style="color:rgb(255, 0, 0)"><textarea id="ta0">Hello</textarea></div>
+            <div style="color:rgb(255, 0, 0)"><select id="sel0"><option>Hello</option></select></div>
+            <div style="color:rgb(255, 0, 0)"><input id="fi0" type="file"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 700));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn css_wide_controls_black(c: (u8, u8, u8)) -> bool {
+        c.0 < 90 && c.1 < 90 && c.2 < 90
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLS (SR840): `color: inherit` on an input value, a textarea, a select (label and arrow) and
+    /// a file input's caption / status paints the red parent; the input's cssom reads rgb(255, 0, 0).
+    #[test]
+    fn css_wide_controls_inherit_red() {
+        let mut e = css_wide_controls_engine();
+        for id in ["inp", "ta", "sel", "fi"] {
+            assert!(css_wide_color_ink(&mut e, id, css_wide_red) > 3, "#{id} takes the red parent");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "inp", "color"), "rgb(255, 0, 0)", "cssom reads the parent's colour");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLS (SR840): `color: unset` on a control is inherit (css-cascade-4 §7.3.3): red.
+    #[test]
+    fn css_wide_controls_unset_red() {
+        let mut e = css_wide_controls_engine();
+        assert!(css_wide_color_ink(&mut e, "inpu", css_wide_red) > 3, "the unset input takes the red parent");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLS (SR840): with no colour rule a control keeps the UA FieldText / ButtonText black under
+    /// the red parent (Chromium's light scheme): black ink, no red.
+    #[test]
+    fn css_wide_controls_unstyled_black() {
+        let mut e = css_wide_controls_engine();
+        for id in ["inp0", "ta0", "sel0", "fi0"] {
+            assert!(css_wide_color_ink(&mut e, id, css_wide_controls_black) > 3, "#{id} paints black (armed)");
+            assert_eq!(css_wide_color_ink(&mut e, id, css_wide_red), 0, "#{id} paints no red");
+        }
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLS (SR840): a placeholder stays the placeholder's grey under `color: inherit`: no red.
+    #[test]
+    fn css_wide_controls_placeholder_grey() {
+        let mut e = css_wide_controls_engine();
+        assert_eq!(css_wide_color_ink(&mut e, "ph", css_wide_red), 0, "the placeholder paints no red");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLS (SR840): `<button class=i>`'s label (child text on `inherit_element`'s road) is red.
+    #[test]
+    fn css_wide_controls_button_inherit_red() {
+        let mut e = css_wide_controls_engine();
+        assert!(css_wide_color_ink(&mut e, "btn", css_wide_red) > 3, "the button label takes the red parent");
+    }
+
+    // ---- AETHERCSSCOLORCURRENTCOLOR (LEDGER SR841): color: currentcolor is inherit; outline's currentColor pinned (named tail block) ----
+
+    /// AETHERCSSCOLORCURRENTCOLOR (SR841): one row per probe at 20px serif under a red parent, the rules in a sheet:
+    /// `.a { color: blue }` (`#ca`, the armed twin) and its `.a.b { color: currentcolor }` (`#cb`), a same-block
+    /// `color: blue; color: currentColor` (`#cs`), a link `a.b2 { color: currentcolor }` (`#cl`, past the UA link blue),
+    /// and an empty 40x20 box with `outline: 2px solid currentcolor` (`#co`). Rows 12px apart.
+    fn currentcolor_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            .a { color: blue }
+            .a.b { color: currentcolor }
+            a.b2 { color: currentcolor }
+            </style></head><body style="margin:0;font:20px serif">
+            <div style="color:rgb(255, 0, 0)"><span id="ca" class="a">Hello</span></div>
+            <div style="color:rgb(255, 0, 0)"><span id="cb" class="a b">Hello</span></div>
+            <div style="color:rgb(255, 0, 0)"><span id="cs" style="color:blue;color:currentColor">Hello</span></div>
+            <div style="color:rgb(255, 0, 0)"><a id="cl" class="b2" href="#">Hello</a></div>
+            <div style="color:rgb(255, 0, 0);padding:8px"><div id="co" style="width:40px;height:20px;margin:0;outline:2px solid currentcolor"></div></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSCOLORCURRENTCOLOR (SR841): css-color-4 §6.2: `color: currentcolor` is `inherit`: after `.a { color:
+    /// blue }`, in one block after `color: blue`, and on a link, each paints the red parent's ink (no blue) and cssom
+    /// reads rgb(255, 0, 0); the `.a` twin paints blue (armed).
+    #[test]
+    fn currentcolor_color_is_inherit() {
+        let mut e = currentcolor_engine();
+        assert!(css_wide_color_ink(&mut e, "ca", css_wide_blue) > 3, "#ca paints blue (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "ca", css_wide_red), 0, "#ca paints no red (armed)");
+        for id in ["cb", "cs", "cl"] {
+            assert!(css_wide_color_ink(&mut e, id, css_wide_red) > 3, "#{id} paints the red parent's ink");
+            assert_eq!(css_wide_color_ink(&mut e, id, css_wide_blue), 0, "#{id} paints no blue");
+            assert_eq!(font_shorthand_cs(&mut e, id, "color"), "rgb(255, 0, 0)", "#{id}: cssom");
+        }
+    }
+
+    /// AETHERCSSCOLORCURRENTCOLOR (SR841): pinned: `outline: 2px solid currentcolor` on an empty box under a red parent
+    /// paints red outline ink around it (outline_color Some(None) -> focusring's `current_color`), no blue.
+    #[test]
+    fn currentcolor_outline_pinned() {
+        let mut e = currentcolor_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "co");
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (((l - 3.0).floor().max(0.0)) as usize, ((l + w + 3.0).ceil() as usize).min(sw));
+        let (y0, y1) = (((t - 3.0).floor().max(0.0)) as usize, ((t + h + 3.0).ceil() as usize).min(sh));
+        let (mut red, mut blue) = (0, 0);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let c = imgalt_px(&e, x, y);
+                red += css_wide_red(c) as usize;
+                blue += css_wide_blue(c) as usize;
+            }
+        }
+        assert!(red > 40, "the outline paints the element's red ({red} px)");
+        assert_eq!(blue, 0, "no blue");
+    }
+
+    // ---- AETHERCSSOMDIRECTIONCOLUMN (LEDGER SR1000): getComputedStyle direction reads the render's rtl as the 21st report column (named tail block) ----
+
+    /// AETHERCSSOMDIRECTIONCOLUMN (SR1000): a `dir=rtl` div and its children (a plain p, an inline `direction: ltr`, an
+    /// earlier `p.e { direction: ltr }` beaten by `p.e.i { direction: inherit }`, a `dir=ltr` child), an inline
+    /// `direction: rtl` div and its child, and a plain div.
+    fn cssom_direction_column_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            p.e { direction: ltr }
+            p.e.i { direction: inherit }
+            </style></head><body style="margin:0;font:16px serif">
+            <div id="r" dir="rtl"><p id="rc">a</p><p id="rl" style="direction:ltr">a</p><p id="re" class="e">a</p><p id="ri" class="e i">a</p><p id="rd" dir="ltr">a</p></div>
+            <div id="c" style="direction:rtl"><p id="cc">a</p></div>
+            <div id="plain">a</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOMDIRECTIONCOLUMN (SR1000): `getComputedStyle(el).direction` for element `id`.
+    fn cssom_direction_column_cs(e: &mut crate::AetherEngine, id: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).direction")).unwrap()
+    }
+
+    /// AETHERCSSOMDIRECTIONCOLUMN (SR1000): the `dir` attribute maps onto direction and inherits (was ltr everywhere); an
+    /// author `direction: ltr` and a `dir=ltr` child read ltr; SR831's `direction: inherit` beats the earlier ltr rule.
+    #[test]
+    fn cssom_direction_column_dir_attr() {
+        let mut e = cssom_direction_column_engine();
+        for (id, want) in [("r", "rtl"), ("rc", "rtl"), ("rl", "ltr"), ("re", "ltr"), ("ri", "rtl"), ("rd", "ltr"), ("plain", "ltr")] {
+            assert_eq!(cssom_direction_column_cs(&mut e, id), want, "#{id}: computed direction");
+        }
+    }
+
+    /// AETHERCSSOMDIRECTIONCOLUMN (SR1000): an author `direction: rtl` reads rtl and its child inherits it.
+    #[test]
+    fn cssom_direction_column_css() {
+        let mut e = cssom_direction_column_engine();
+        for (id, want) in [("c", "rtl"), ("cc", "rtl")] {
+            assert_eq!(cssom_direction_column_cs(&mut e, id), want, "#{id}: computed direction");
+        }
+    }
+
+    /// AETHERCSSOMDIRECTIONCOLUMN (SR1000): direction is the 21st column, appended at the END, so the twenty positions
+    /// the a11y tree indexes (display 0, visibility 12) and the style oracle's fixture prefix do not move.
+    #[test]
+    fn cssom_direction_column_report_width() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1036 fold: unicode-bidi (SR1008) is column 21, SR1036 appends white-space-collapse / text-wrap-mode / text-decoration-color as 22-24 (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns appended, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(crate::css::REPORT_PROPS[20], "direction");
+        assert_eq!((crate::css::REPORT_PROPS[0], crate::css::REPORT_PROPS[12]), ("display", "visibility"));
+    }
+
+    // ---- AETHERCSSCONTROLUACOLOR (LEDGER SR1001): an unset control paints the UA ButtonText / FieldText black, not the parent's colour (named tail block) ----
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): one control per row under a red parent, rows 12px apart: an unstyled `<button>`,
+    /// `button.i { color: inherit }`, `button.u { color: unset }`, an unstyled `<select>` and `<input type=submit>`, a
+    /// `<button>` inside `a.ai { color: inherit }`, and a `<button>` with an author green.
+    fn control_ua_color_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            button.i { color: inherit }
+            button.u { color: unset }
+            a.ai { color: inherit }
+            </style></head><body style="margin:0;font:20px serif">
+            <div style="color:rgb(255, 0, 0)"><button id="b0">Hello</button></div>
+            <div style="color:rgb(255, 0, 0)"><button id="bi" class="i">Hello</button></div>
+            <div style="color:rgb(255, 0, 0)"><button id="bu" class="u">Hello</button></div>
+            <div style="color:rgb(255, 0, 0)"><select id="s0"><option>Hello</option></select></div>
+            <div style="color:rgb(255, 0, 0)"><input id="sub0" type="submit" value="Go"></div>
+            <div style="color:rgb(255, 0, 0)"><a class="ai" href="#"><button id="ba">Hello</button></a></div>
+            <div style="color:rgb(255, 0, 0)"><button id="bg" style="color:rgb(0, 160, 0)">Hello</button></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): an unstyled `<button>` under a red parent paints its label black (Chromium's
+    /// ButtonText), no red.
+    #[test]
+    fn control_ua_color_button_black() {
+        let mut e = control_ua_color_engine();
+        assert!(css_wide_color_ink(&mut e, "b0", css_wide_controls_black) > 3, "the unstyled button paints black (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "b0", css_wide_red), 0, "the unstyled button paints no red");
+    }
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): `button { color: inherit }` opts back into the parent: red.
+    #[test]
+    fn control_ua_color_button_inherit_red() {
+        let mut e = control_ua_color_engine();
+        assert!(css_wide_color_ink(&mut e, "bi", css_wide_red) > 3, "the inherit button takes the red parent");
+    }
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): `button { color: unset }` is inherit for an inherited property: red.
+    #[test]
+    fn control_ua_color_button_unset_red() {
+        let mut e = control_ua_color_engine();
+        assert!(css_wide_color_ink(&mut e, "bu", css_wide_red) > 3, "the unset button takes the red parent");
+    }
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): an unstyled `<select>`'s label and `<input type=submit>`'s caption (SR840's
+    /// reads) stay black under the red parent: no red.
+    #[test]
+    fn control_ua_color_select_submit_black() {
+        let mut e = control_ua_color_engine();
+        for id in ["s0", "sub0"] {
+            assert!(css_wide_color_ink(&mut e, id, css_wide_controls_black) > 3, "#{id} paints black (armed)");
+            assert_eq!(css_wide_color_ink(&mut e, id, css_wide_red), 0, "#{id} paints no red");
+        }
+    }
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): getComputedStyle reads the UA black on the unstyled button and submit input
+    /// (Chromium: rgb(0, 0, 0)), and the parent's red on the inherit button.
+    #[test]
+    fn control_ua_color_cssom() {
+        let mut e = control_ua_color_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "b0", "color"), "rgb(0, 0, 0)", "the unstyled button reads black");
+        assert_eq!(font_shorthand_cs(&mut e, "sub0", "color"), "rgb(0, 0, 0)", "the unstyled submit input reads black");
+        assert_eq!(font_shorthand_cs(&mut e, "bi", "color"), "rgb(255, 0, 0)", "the inherit button reads the parent's red");
+    }
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): a `<button>` inside `a { color: inherit }` under red: the link takes red, the
+    /// button's own UA default beats it: black, no red.
+    #[test]
+    fn control_ua_color_in_inherit_link_black() {
+        let mut e = control_ua_color_engine();
+        assert!(css_wide_color_ink(&mut e, "ba", css_wide_controls_black) > 3, "the button in the link paints black (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "ba", css_wide_red), 0, "the button in the link paints no red");
+    }
+
+    /// AETHERCSSCONTROLUACOLOR (SR1001): an author colour on the control wins as before: green, no red.
+    #[test]
+    fn control_ua_color_author_wins() {
+        let mut e = control_ua_color_engine();
+        assert!(css_wide_color_ink(&mut e, "bg", css_wide_green) > 3, "the author green wins");
+        assert_eq!(css_wide_color_ink(&mut e, "bg", css_wide_red), 0, "the author-green button paints no red");
+    }
+
+    // ---- AETHERCSSCURRENTCOLORREST (LEDGER SR849): border / background currentColor through the element's ink (named tail block) ----
+
+    /// AETHERCSSCURRENTCOLORREST (SR849): one 40x20 box per row under a red parent, rows 12px apart: `#bb` `border: 2px
+    /// solid currentcolor`; `#bl` `border: 2px solid blue; border-left: 2px solid currentcolor`; `#bg` `color: blue;
+    /// background-color: currentcolor`; `#bc` `.x { border: 2px solid currentcolor } .x.y { color: rgb(0, 160, 0) }`;
+    /// `#bu` `border: 2px solid` (no colour: the initial currentcolor).
+    fn currentcolorrest_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            .x { border: 2px solid currentcolor }
+            .x.y { color: rgb(0, 160, 0) }
+            </style></head><body style="margin:0;font:20px serif">
+            <div style="color:rgb(255, 0, 0)"><div id="bb" style="width:40px;height:20px;margin:0;border:2px solid currentcolor"></div></div>
+            <div style="color:rgb(255, 0, 0)"><div id="bl" style="width:40px;height:20px;margin:0;border:2px solid blue;border-left:2px solid currentcolor"></div></div>
+            <div style="color:rgb(255, 0, 0)"><div id="bg" style="width:40px;height:20px;margin:0;color:blue;background-color:currentcolor"></div></div>
+            <div style="color:rgb(255, 0, 0)"><div id="bc" class="x y" style="width:40px;height:20px;margin:0"></div></div>
+            <div style="color:rgb(255, 0, 0)"><div id="bu" style="width:40px;height:20px;margin:0;border:2px solid"></div></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn currentcolorrest_grey(c: (u8, u8, u8)) -> bool {
+        c == (128, 128, 128)
+    }
+
+    /// AETHERCSSCURRENTCOLORREST (SR849): `border: 2px solid currentcolor` paints the red parent's ink (no grey), and so
+    /// does an uncoloured `border: 2px solid` (the initial currentcolor, as Chromium); cssom reads rgb(255, 0, 0).
+    #[test]
+    fn currentcolorrest_border_paints_ink() {
+        let mut e = currentcolorrest_engine();
+        for id in ["bb", "bu"] {
+            assert!(css_wide_color_ink(&mut e, id, css_wide_red) > 40, "#{id} paints a red border");
+            assert_eq!(css_wide_color_ink(&mut e, id, currentcolorrest_grey), 0, "#{id} paints no grey");
+            assert_eq!(font_shorthand_cs(&mut e, id, "borderLeftColor"), "rgb(255, 0, 0)", "#{id}: cssom");
+        }
+    }
+
+    /// AETHERCSSCURRENTCOLORREST (SR849): `border-left: 2px solid currentcolor` after `border: 2px solid blue`: the left
+    /// edge is red, the top edge stays blue; cssom borderLeftColor rgb(255, 0, 0).
+    #[test]
+    fn currentcolorrest_border_one_side() {
+        let mut e = currentcolorrest_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "bl");
+        let left = imgalt_px(&e, (l + 1.0) as usize, (t + h / 2.0) as usize);
+        let top = imgalt_px(&e, (l + w / 2.0) as usize, (t + 1.0) as usize);
+        assert!(css_wide_red(left), "the left edge is the element's red ink: {left:?}");
+        assert!(css_wide_blue(top), "the top edge stays blue: {top:?}");
+        assert_eq!(font_shorthand_cs(&mut e, "bl", "borderLeftColor"), "rgb(255, 0, 0)", "#bl: cssom");
+    }
+
+    /// AETHERCSSCURRENTCOLORREST (SR849): `color: blue; background-color: currentcolor` fills blue (the fill is the
+    /// element's own text ink, css-color-4 §6.2), no red; cssom backgroundColor rgb(0, 0, 255).
+    #[test]
+    fn currentcolorrest_background_fill() {
+        let mut e = currentcolorrest_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "bg");
+        let mid = imgalt_px(&e, (l + w / 2.0) as usize, (t + h / 2.0) as usize);
+        assert!(css_wide_blue(mid), "the fill is blue: {mid:?}");
+        assert!(css_wide_color_ink(&mut e, "bg", css_wide_blue) > 400, "the box fills blue");
+        assert_eq!(css_wide_color_ink(&mut e, "bg", css_wide_red), 0, "no red");
+        assert_eq!(font_shorthand_cs(&mut e, "bg", "backgroundColor"), "rgb(0, 0, 255)", "#bg: cssom");
+    }
+
+    /// AETHERCSSCURRENTCOLORREST (SR849): paint-time resolution: `.x { border: 2px solid currentcolor }` with a later
+    /// `.x.y { color: rgb(0, 160, 0) }` paints a green border, no red; cssom borderLeftColor rgb(0, 160, 0).
+    #[test]
+    fn currentcolorrest_later_color_rule() {
+        let mut e = currentcolorrest_engine();
+        assert!(css_wide_color_ink(&mut e, "bc", css_wide_green) > 40, "#bc paints a green border");
+        assert_eq!(css_wide_color_ink(&mut e, "bc", css_wide_red), 0, "#bc paints no red");
+        assert_eq!(font_shorthand_cs(&mut e, "bc", "borderLeftColor"), "rgb(0, 160, 0)", "#bc: cssom");
+    }
+
+    /// AETHERCSSCURRENTCOLORREST (SR849): the canvas: `html { color: rgb(0, 160, 0); background-color: currentcolor }`
+    /// paints the canvas green far from the content (canvas_background through focusring's `current_color`).
+    #[test]
+    fn currentcolorrest_canvas() {
+        let html = r##"<!doctype html><html style="color:rgb(0, 160, 0);background-color:currentcolor"><body style="margin:0"><p>hi</p></body></html>"##;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let c = imgalt_px(&e, 390, 590);
+        assert!(css_wide_green(c), "the canvas is the root's green ink: {c:?}");
+    }
+
+    // ---- AETHERCSSWIDENONINHERITEDREST (LEDGER SR848): initial / unset on the rest of the non-inherited arms beat an earlier rule (named tail block) ---- // SR848 fold: helper renamed css_wide_noninherited_rest_engine (SR831 owns css_wide_rest_engine), as SR1014/SR1015/SR1016 did
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): one armed / reset pair per row at 400 px wide, each `.r` twin resetting
+    /// what its class's rule set: position absolute (initial), float left (unset), opacity 0.5 on red (initial), a
+    /// 100px translate (initial), overflow hidden on a 10px box with a 40px red child (initial), a column flexbox
+    /// (initial), and a relative box 30px down (top: initial).
+    fn css_wide_noninherited_rest_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            div, section { margin: 0 0 12px }
+            .pa { position: absolute; top: 0; left: 200px; width: 50px; height: 30px }
+            .pa.r { position: initial }
+            .fl { float: left; width: 50px; height: 40px }
+            .fl.r { float: unset }
+            .op { opacity: 0.5; background-color: rgb(255, 0, 0); height: 20px }
+            .op.r { opacity: initial }
+            .tr { transform: translateX(100px); width: 50px; height: 20px; background-color: rgb(255, 0, 0) }
+            .tr.r { transform: initial }
+            .ov { overflow: hidden; height: 10px; margin-bottom: 50px }
+            .ov.r { overflow: initial }
+            .fd { display: flex; flex-direction: column }
+            .fd.r { flex-direction: initial }
+            .tp { position: relative; top: 30px }
+            .tp.r { top: initial }
+            </style></head><body style="margin:0;font:20px serif">
+            <section id="pasec"><div id="pa" class="pa"></div><div id="pas">B</div></section>
+            <section id="parsec"><div id="par" class="pa r"></div><div id="pars">B</div></section>
+            <section><div id="fl" class="fl"></div><span id="fls">Hi</span></section>
+            <section style="clear:both"><div id="flr" class="fl r"></div><span id="flrs">Hi</span></section>
+            <div id="op" class="op"></div>
+            <div id="opr" class="op r"></div>
+            <div id="tr" class="tr"></div>
+            <div id="trr" class="tr r"></div>
+            <div id="ov" class="ov"><div style="height:40px;background-color:rgb(255,0,0)"></div></div>
+            <div id="ovr" class="ov r"><div style="height:40px;background-color:rgb(255,0,0)"></div></div>
+            <div class="fd"><span id="fd1">A</span><span id="fd2">B</span></div>
+            <div class="fd r"><span id="fdr1">A</span><span id="fdr2">B</span></div>
+            <section><div id="tps">A</div><div id="tp" class="tp">B</div></section>
+            <section><div id="tprs">A</div><div id="tpr" class="tp r">B</div></section>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 1000));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): the red pixels in a surface rect (clamped).
+    fn css_wide_rest_red(e: &crate::AetherEngine, x0: usize, x1: usize, y0: usize, y1: usize) -> usize {
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let mut n = 0;
+        for y in y0.min(sh)..y1.min(sh) {
+            for x in x0.min(sw)..x1.min(sw) {
+                if css_wide_red(imgalt_px(e, x, y)) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): `position: initial` after `absolute` lays the box in flow: its sibling
+    /// sits below it; the absolute twin (inset, so not tree.rs's static-position fallback) takes no space, so its
+    /// sibling is at the section's top (armed).
+    #[test]
+    fn css_wide_rest_position_in_flow() {
+        let mut e = css_wide_noninherited_rest_engine();
+        let (_, st, ..) = imgalt_rect(&mut e, "pasec");
+        let (_, sbt, ..) = imgalt_rect(&mut e, "pas");
+        assert!((sbt - st).abs() <= 1.0, "the absolute box takes no space (armed): {sbt} vs {st}");
+        let (_, rt, ..) = imgalt_rect(&mut e, "par");
+        let (_, rbt, ..) = imgalt_rect(&mut e, "pars");
+        assert!(rbt >= rt + 29.0, "position: initial is static: the sibling below the 30px box: {rbt} vs {rt}");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): `float: unset` after `left`: the text no longer wraps beside the 50px box
+    /// but sits below it (the floated twin's text starts right of it, armed).
+    #[test]
+    fn css_wide_rest_float_unset() {
+        let mut e = css_wide_noninherited_rest_engine();
+        let (sl, ..) = imgalt_rect(&mut e, "fls");
+        assert!(sl >= 49.0, "the float's text beside it (armed): {sl}");
+        let (_, ft, ..) = imgalt_rect(&mut e, "flr");
+        let (rl, rt, ..) = imgalt_rect(&mut e, "flrs");
+        assert!(rl < 5.0, "float: unset: the text at the line start: {rl}");
+        assert!(rt >= ft + 39.0, "float: unset: the text below the 40px box: {rt} vs {ft}");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): `opacity: initial` after 0.5 paints full red (the 0.5 twin is pink, armed).
+    #[test]
+    fn css_wide_rest_opacity_full_ink() {
+        let mut e = css_wide_noninherited_rest_engine();
+        assert_eq!(css_wide_color_ink(&mut e, "op", css_wide_red), 0, "opacity 0.5 red is pink (armed)");
+        assert!(css_wide_color_ink(&mut e, "opr", css_wide_red) > 100, "opacity: initial paints full red");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): `transform: initial` after `translateX(100px)` paints the 50px box at its
+    /// untransformed x (red at 0..50, none at 100..150; the translated twin the reverse, armed).
+    #[test]
+    fn css_wide_rest_transform_untransformed() {
+        let mut e = css_wide_noninherited_rest_engine();
+        let (_, t, _, h) = imgalt_rect(&mut e, "tr");
+        let (y0, y1) = (t.ceil() as usize + 2, (t + h).floor() as usize - 2);
+        assert!(css_wide_rest_red(&e, 102, 148, y0, y1) > 100, "the translated box at 100 (armed)");
+        assert_eq!(css_wide_rest_red(&e, 2, 48, y0, y1), 0, "nothing at 0 (armed)");
+        let (_, t, _, h) = imgalt_rect(&mut e, "trr");
+        let (y0, y1) = (t.ceil() as usize + 2, (t + h).floor() as usize - 2);
+        assert!(css_wide_rest_red(&e, 2, 48, y0, y1) > 100, "transform: initial: the box at 0");
+        assert_eq!(css_wide_rest_red(&e, 102, 148, y0, y1), 0, "transform: initial: nothing at 100");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): `overflow: initial` after `hidden`: the 40px red child paints below its
+    /// 10px parent (the hidden twin clips it, armed).
+    #[test]
+    fn css_wide_rest_overflow_paints() {
+        let mut e = css_wide_noninherited_rest_engine();
+        let (_, t, ..) = imgalt_rect(&mut e, "ov");
+        let t = t.ceil() as usize;
+        assert_eq!(css_wide_rest_red(&e, 0, 400, t + 14, t + 36), 0, "overflow: hidden clips the child (armed)");
+        let (_, t, ..) = imgalt_rect(&mut e, "ovr");
+        let t = t.ceil() as usize;
+        assert!(css_wide_rest_red(&e, 0, 400, t + 14, t + 36) > 1000, "overflow: initial: the child paints below");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): `flex-direction: initial` after `column` puts the items in a row (the
+    /// column twin stacks them, armed).
+    #[test]
+    fn css_wide_rest_flex_direction_row() {
+        let mut e = css_wide_noninherited_rest_engine();
+        let (_, t1, ..) = imgalt_rect(&mut e, "fd1");
+        let (_, t2, ..) = imgalt_rect(&mut e, "fd2");
+        assert!(t2 >= t1 + 10.0, "the column twin stacks (armed): {t2} vs {t1}");
+        let (l1, t1, w1, _) = imgalt_rect(&mut e, "fdr1");
+        let (l2, t2, ..) = imgalt_rect(&mut e, "fdr2");
+        assert!((t2 - t1).abs() <= 2.0, "flex-direction: initial: one row: {t2} vs {t1}");
+        assert!(l2 >= l1 + w1 - 1.0, "flex-direction: initial: the second item right of the first: {l2} vs {l1} + {w1}");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDREST (SR848): `top: initial` on a relative box is auto: no offset (the twin is 30px
+    /// further down from its sibling, armed).
+    #[test]
+    fn css_wide_rest_top_no_offset() {
+        let mut e = css_wide_noninherited_rest_engine();
+        let (_, s, ..) = imgalt_rect(&mut e, "tps");
+        let (_, b, ..) = imgalt_rect(&mut e, "tp");
+        let (_, rs, ..) = imgalt_rect(&mut e, "tprs");
+        let (_, rb, ..) = imgalt_rect(&mut e, "tpr");
+        assert!(((b - s) - (rb - rs) - 30.0).abs() <= 1.0, "top: initial drops the 30px offset: {} vs {}", b - s, rb - rs);
+    }
+
+    // ---- AETHERCSSWIDEBACKGROUNDIMAGENONE (LEDGER SR1015): an explicit background-image none clears an earlier rule's image (named tail block) ----
+
+    /// AETHERCSSWIDEBACKGROUNDIMAGENONE (SR1015): one 20px row per probe at 400 px wide, rows 12px apart, the image a
+    /// 2x2 opaque red PNG data: URL (decoded synchronously, tiled): `.im` and its `.im.r { background-image: none }`
+    /// twin, `.ii.r { background-image: initial }`, a green-plus-image `.bi` and its `.bi.r { background: initial }`
+    /// twin, `.bn.r { background: none }`, `.im.r.u` (a later url after none), and a green-plus-image `.ic` whose
+    /// `.ic.r { background-image: none }` twin keeps the green.
+    fn css_wide_bgnone_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            div { margin: 0 0 12px; height: 20px }
+            .im, .ii, .bn { background-image: url(PNG) }
+            .im.r { background-image: none }
+            .ii.r { background-image: initial }
+            .bn.r { background: none }
+            .im.r.u { background-image: url(PNG) }
+            .bi { background: rgb(0, 160, 0) url(PNG) }
+            .bi.r { background: initial }
+            .ic { background: rgb(0, 160, 0) url(PNG) }
+            .ic.r { background-image: none }
+            </style></head><body style="margin:0">
+            <div id="im" class="im"></div>
+            <div id="imr" class="im r"></div>
+            <div id="iir" class="ii r"></div>
+            <div id="bi" class="bi"></div>
+            <div id="bir" class="bi r"></div>
+            <div id="bnr" class="bn r"></div>
+            <div id="imu" class="im r u"></div>
+            <div id="ic" class="ic"></div>
+            <div id="icr" class="ic r"></div>
+        </body></html>"#
+            .replace("PNG", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDEBACKGROUNDIMAGENONE (SR1015): `background-image: none` / `initial` and `background: none` after an
+    /// image rule paint no image ink (the `.im` twin paints red, armed).
+    #[test]
+    fn css_wide_bgnone_image_cleared() {
+        let mut e = css_wide_bgnone_engine();
+        assert!(css_wide_color_ink(&mut e, "im", css_wide_red) > 100, "the .im image paints red (armed)");
+        for id in ["imr", "iir", "bnr"] {
+            assert_eq!(css_wide_color_ink(&mut e, id, css_wide_red), 0, "#{id} paints no image");
+        }
+    }
+
+    /// AETHERCSSWIDEBACKGROUNDIMAGENONE (SR1015): `background: initial` after a green colour plus an image resets both:
+    /// no red, no green (the `.bi` twin paints the image, armed).
+    #[test]
+    fn css_wide_bgnone_shorthand_initial() {
+        let mut e = css_wide_bgnone_engine();
+        assert!(css_wide_color_ink(&mut e, "bi", css_wide_red) > 100, "the .bi image paints (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "bir", css_wide_red), 0, "background: initial: no image");
+        assert_eq!(css_wide_color_ink(&mut e, "bir", css_wide_green), 0, "background: initial: transparent");
+    }
+
+    /// AETHERCSSWIDEBACKGROUNDIMAGENONE (SR1015): a later url after none paints; `background-image: none` over a green
+    /// colour plus an image keeps the green (the `.ic` twin paints red over it, armed).
+    #[test]
+    fn css_wide_bgnone_later_url_and_colour() {
+        let mut e = css_wide_bgnone_engine();
+        assert!(css_wide_color_ink(&mut e, "imu", css_wide_red) > 100, "a later url after none paints");
+        assert!(css_wide_color_ink(&mut e, "ic", css_wide_red) > 100, "the .ic image covers the green (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "icr", css_wide_red), 0, "background-image: none: no image");
+        assert!(css_wide_color_ink(&mut e, "icr", css_wide_green) > 100, "the green colour stays");
+    }
+
+    // ---- AETHERCSSALIGNCONTENTFIELD (LEDGER SR1016): align-content its own field; column-gap an explicit normal (named tail block) ----
+
+    /// AETHERCSSALIGNCONTENTFIELD (SR1016): wrapping 100 x 200 flex containers, the rules in a sheet. `.sb` two 100 x 20
+    /// lines with `align-content: space-between`, `.sb.r` the same with a later `align-content: initial` (normal =
+    /// stretch: two 100px lines), `.ie` align-items center + align-content flex-end ([a 50x20, b 50x10] then [c 100x20]).
+    fn align_content_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            .f { display: flex; flex-wrap: wrap; width: 100px; height: 200px; margin: 0 0 10px }
+            .sb { align-content: space-between }
+            .sb.r { align-content: initial }
+            .ie { align-items: center; align-content: flex-end }
+            </style></head><body style="margin:0">
+            <div id="sb" class="f sb"><div id="sb1" style="width:100px;height:20px"></div><div id="sb2" style="width:100px;height:20px"></div></div>
+            <div id="sbr" class="f sb r"><div id="sbr1" style="width:100px;height:20px"></div><div id="sbr2" style="width:100px;height:20px"></div></div>
+            <div id="ie" class="f ie"><div id="iea" style="width:50px;height:20px"></div><div id="ieb" style="width:50px;height:10px"></div><div id="iec" style="width:100px;height:20px"></div></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSALIGNCONTENTFIELD (SR1016): space-between puts the second line at the container's bottom (180), a later
+    /// `align-content: initial` gives normal's stretched lines (100), and align-items center beside align-content
+    /// flex-end both apply (160 / 165 / 180): the shared arm wrote align-items for both.
+    #[test]
+    fn align_content_space_between_engine() {
+        let mut e = align_content_engine();
+        let top = |e: &mut crate::AetherEngine, id: &str, c: &str| imgalt_rect(e, id).1 - imgalt_rect(e, c).1;
+        assert!((top(&mut e, "sb1", "sb") - 0.0).abs() <= 0.5, "space-between: the first line at the top");
+        assert!((top(&mut e, "sb2", "sb") - 180.0).abs() <= 0.5, "space-between: the second line at the bottom: {}", top(&mut e, "sb2", "sb"));
+        assert!((top(&mut e, "sbr2", "sbr") - 100.0).abs() <= 0.5, "initial = normal = stretch: {}", top(&mut e, "sbr2", "sbr"));
+        assert!((top(&mut e, "iea", "ie") - 160.0).abs() <= 0.5, "flex-end packs the lines at the bottom: {}", top(&mut e, "iea", "ie"));
+        assert!((top(&mut e, "ieb", "ie") - 165.0).abs() <= 0.5, "align-items center inside its line: {}", top(&mut e, "ieb", "ie"));
+        assert!((top(&mut e, "iec", "ie") - 180.0).abs() <= 0.5, "the second line: {}", top(&mut e, "iec", "ie"));
+    }
+
+    /// AETHERCSSALIGNCONTENTFIELD (SR1016): a two-column 410px div at 20px with red blocks: `column-gap: 40px` leaves
+    /// x 220 in the gutter (185..225, white), a later rule's `column-gap: normal` is 1em (gutter 195..215), so x 220 is
+    /// the second column's red; `initial` the same. Before, normal kept 40px.
+    #[test]
+    fn column_gap_normal_engine() {
+        let html = r#"<!doctype html><html><head><style>
+            .mc { width: 410px; column-count: 2; column-gap: 40px; font-size: 20px; margin: 0 0 20px }
+            .mc div { height: 20px; background-color: rgb(255, 0, 0) }
+            .mc.n { column-gap: normal }
+            .mc.i { column-gap: initial }
+            </style></head><body style="margin:0">
+            <div class="mc"><div></div><div></div></div>
+            <div class="mc n"><div></div><div></div></div>
+            <div class="mc i"><div></div><div></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(500, 200));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 100, 10), (255, 0, 0), "the first column paints red (armed)");
+        assert_ne!(imgalt_px(&e, 220, 10), (255, 0, 0), "column-gap: 40px: x 220 is gutter (armed)");
+        assert_eq!(imgalt_px(&e, 220, 50), (255, 0, 0), "column-gap: normal after 40px: 1em gutter, x 220 is column two");
+        assert_eq!(imgalt_px(&e, 220, 90), (255, 0, 0), "column-gap: initial after 40px: 1em gutter");
+    }
+
+    // ---- AETHERCSSBORDERSIDECOLOR (LEDGER SR1014): the border-*-color longhands paint one side (named tail block) ----
+
+    /// AETHERCSSBORDERSIDECOLOR (SR1014): one 40x20 box per row, rows 12px apart, under a green parent: `#sl` `border: 2px
+    /// solid blue; border-left-color: red`; `#st` / `#sr` / `#sb` the same with the top / right / bottom longhand; `#sc`
+    /// `border-left-color: currentcolor` on a blue border; `#sn` `border-top-color: red` alone (no border); `#si` the sheet's
+    /// `.i { border: 2px solid blue; border-left-color: red } .i.j { border-left-color: initial }`.
+    fn border_side_color_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            .i { border: 2px solid blue; border-left-color: red }
+            .i.j { border-left-color: initial }
+            </style></head><body style="margin:0;font:20px serif;color:rgb(0, 160, 0)">
+            <div id="sl" style="width:40px;height:20px;border:2px solid blue;border-left-color:red"></div>
+            <div id="st" style="width:40px;height:20px;border:2px solid blue;border-top-color:red"></div>
+            <div id="sr" style="width:40px;height:20px;border:2px solid blue;border-right-color:red"></div>
+            <div id="sb" style="width:40px;height:20px;border:2px solid blue;border-bottom-color:red"></div>
+            <div id="sc" style="width:40px;height:20px;border:2px solid blue;border-left-color:currentcolor"></div>
+            <div id="sn" style="width:40px;height:20px;border-top-color:red"></div>
+            <div id="si" class="i j" style="width:40px;height:20px"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBORDERSIDECOLOR (SR1014): the four edge midpoints of `id`'s border box, 1px inside: [top, right, bottom, left].
+    fn border_side_color_edges(e: &mut crate::AetherEngine, id: &str) -> [(u8, u8, u8); 4] {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        [
+            imgalt_px(e, (l + w / 2.0) as usize, (t + 1.0) as usize),
+            imgalt_px(e, (l + w - 1.0) as usize, (t + h / 2.0) as usize),
+            imgalt_px(e, (l + w / 2.0) as usize, (t + h - 1.0) as usize),
+            imgalt_px(e, (l + 1.0) as usize, (t + h / 2.0) as usize),
+        ]
+    }
+
+    /// AETHERCSSBORDERSIDECOLOR (SR1014): each longhand paints its own side red, the other three stay blue; cssom
+    /// borderLeftColor reads rgb(255, 0, 0) for `#sl` and the blue for the others.
+    #[test]
+    fn border_side_color_paints_one_side() {
+        let mut e = border_side_color_engine();
+        for (id, side) in [("st", 0), ("sr", 1), ("sb", 2), ("sl", 3)] {
+            let edges = border_side_color_edges(&mut e, id);
+            for (i, c) in edges.iter().enumerate() {
+                if i == side {
+                    assert!(css_wide_red(*c), "#{id}: side {i} is red: {c:?}");
+                } else {
+                    assert!(css_wide_blue(*c), "#{id}: side {i} stays blue: {c:?}");
+                }
+            }
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "sl", "borderLeftColor"), "rgb(255, 0, 0)", "#sl: cssom");
+        assert_eq!(font_shorthand_cs(&mut e, "st", "borderLeftColor"), "rgb(0, 0, 255)", "#st: the left stays blue");
+    }
+
+    /// AETHERCSSBORDERSIDECOLOR (SR1014): `border-left-color: currentcolor` paints the element's green ink (SR849's bit);
+    /// `initial` after red is the initial currentcolor (SR832's table): green, no red.
+    #[test]
+    fn border_side_color_currentcolor_and_initial() {
+        let mut e = border_side_color_engine();
+        for id in ["sc", "si"] {
+            let edges = border_side_color_edges(&mut e, id);
+            assert!(css_wide_green(edges[3]), "#{id}: the left edge is the green ink: {:?}", edges[3]);
+            assert!(css_wide_blue(edges[0]), "#{id}: the top stays blue: {:?}", edges[0]);
+            assert_eq!(css_wide_color_ink(&mut e, id, css_wide_red), 0, "#{id}: no red");
+            assert_eq!(font_shorthand_cs(&mut e, id, "borderLeftColor"), "rgb(0, 160, 0)", "#{id}: cssom");
+        }
+    }
+
+    /// AETHERCSSBORDERSIDECOLOR (SR1014): `border-top-color: red` on a borderless box paints no ink (its style is none,
+    /// as Chromium); armed: `#st` paints red.
+    #[test]
+    fn border_side_color_alone_paints_nothing() {
+        let mut e = border_side_color_engine();
+        assert_eq!(css_wide_color_ink(&mut e, "sn", css_wide_red), 0, "#sn paints no red");
+        assert!(css_wide_color_ink(&mut e, "st", css_wide_red) > 40, "armed: #st paints a red top");
+    }
+
+    // ---- AETHERCSSWIDEALL (LEDGER SR1021): css-cascade-4 §3.1 the all shorthand over ONE longhand list (named tail block) ----
+
+    /// AETHERCSSWIDEALL (SR1021): a blue parent holding `.x` (red, margin-left 20px, bold, block) and its `.x.r` twin
+    /// (`all: unset`), each alone in a section and each after a span; a red parent holding an `all: initial` div and a
+    /// plain one; an `all: unset; color: green` div. 400 px wide, rows 12px apart.
+    fn css_wide_all_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            section { display: block; margin: 0 0 12px }
+            .x { color: rgb(255, 0, 0); margin-left: 20px; font-weight: bold; display: block }
+            .x.r { all: unset }
+            .i { all: initial }
+            .g { all: unset; color: green }
+            </style></head><body style="margin:0;font:20px serif">
+            <div style="color:rgb(0, 0, 255)">
+              <section><div id="ax" class="x">Hello</div></section>
+              <section><div id="axr" class="x r">Hello</div></section>
+              <section><span id="sx">Hi</span><div id="bx" class="x">World</div></section>
+              <section><span id="sxr">Hi</span><div id="bxr" class="x r">World</div></section>
+            </div>
+            <div style="color:rgb(255, 0, 0)"><div id="ai" class="i">Hello</div><div id="ai0">Hello</div></div>
+            <section><div id="ag" class="g">Hello</div></section>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDEALL (SR1021): `.x.r { all: unset }` after `.x`: color reads the blue parent, weight 400, the box at
+    /// x 0, and it is inline (on its sibling span's line); the `.x` twin reads red / 700, sits at 20 and starts a new line
+    /// (armed).
+    #[test]
+    fn css_wide_all_unset_resets() {
+        let mut e = css_wide_all_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ax", "color"), "rgb(255, 0, 0)", "the .x twin is red (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "ax", "fontWeight"), "700", "the .x twin is bold (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "axr", "color"), "rgb(0, 0, 255)", "all: unset: color inherits the parent");
+        assert_eq!(font_shorthand_cs(&mut e, "axr", "fontWeight"), "400", "all: unset: weight inherits normal");
+        let (axl, ..) = imgalt_rect(&mut e, "ax");
+        let (axrl, ..) = imgalt_rect(&mut e, "axr");
+        assert!((axl - 20.0).abs() <= 0.5, "the .x box at 20 (armed): {axl}");
+        assert!(axrl.abs() <= 0.5, "all: unset: margin-left 0: {axrl}");
+        let (_, st, ..) = imgalt_rect(&mut e, "sx");
+        let (_, bt, ..) = imgalt_rect(&mut e, "bx");
+        assert!(bt > st + 5.0, "the block .x after a span is on a new line (armed): {bt} vs {st}");
+        let (_, srt, ..) = imgalt_rect(&mut e, "sxr");
+        let (_, brt, ..) = imgalt_rect(&mut e, "bxr");
+        assert!((brt - srt).abs() <= 5.0, "all: unset: display inline, on the span's line: {brt} vs {srt}");
+        assert!(css_wide_color_ink(&mut e, "axr", css_wide_blue) > 3, "the unset box paints the blue parent");
+        assert_eq!(css_wide_color_ink(&mut e, "axr", css_wide_red), 0, "no red");
+    }
+
+    /// AETHERCSSWIDEALL (SR1021): `all: initial` under a red parent paints CanvasText black (initial, not inherit); the
+    /// plain div beside it paints red (armed).
+    #[test]
+    fn css_wide_all_initial_black() {
+        let mut e = css_wide_all_engine();
+        assert!(css_wide_color_ink(&mut e, "ai0", css_wide_red) > 3, "the plain div is red (armed)");
+        assert!(css_wide_color_ink(&mut e, "ai", css_wide_controls_black) > 3, "all: initial paints black");
+        assert_eq!(css_wide_color_ink(&mut e, "ai", css_wide_red), 0, "all: initial paints no red");
+        assert_eq!(font_shorthand_cs(&mut e, "ai", "color"), "rgb(0, 0, 0)", "cssom reads black");
+    }
+
+    /// AETHERCSSWIDEALL (SR1021): `all: unset; color: green`: the later colour wins.
+    #[test]
+    fn css_wide_all_later_color_wins() {
+        let mut e = css_wide_all_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ag", "color"), "rgb(0, 128, 0)", "the later green wins");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONCOLOR (LEDGER SR1018): text-decoration-color paints the decoration (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): one 20px serif row per probe, black text, rows 12px apart: `#tl`
+    /// `text-decoration: underline; text-decoration-color: red`; `#ts` `text-decoration: underline red`; `#tc` `color:
+    /// blue; text-decoration: underline red; text-decoration-color: currentcolor`; `#tp` a blue span under a parent with a
+    /// red underline; `#ti` `text-decoration: underline red; text-decoration-color: initial`; `#tg` `.d { text-decoration:
+    /// underline currentcolor } .d.g { color: rgb(0, 160, 0) }`; `#tn` a plain `text-decoration: underline` (control).
+    fn text_decoration_color_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            .d { text-decoration: underline currentcolor }
+            .d.g { color: rgb(0, 160, 0) }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="tl" style="text-decoration:underline;text-decoration-color:red">Hgjx Hgjx</div>
+            <div id="ts" style="text-decoration:underline red">Hgjx Hgjx</div>
+            <div id="tc" style="color:blue;text-decoration:underline red;text-decoration-color:currentcolor">Hgjx Hgjx</div>
+            <div style="text-decoration:underline;text-decoration-color:red"><span id="tp" style="color:blue">Hgjx Hgjx</span></div>
+            <div id="ti" style="text-decoration:underline red;text-decoration-color:initial">Hgjx Hgjx</div>
+            <div id="tg" class="d g">Hgjx Hgjx</div>
+            <div id="tn" style="text-decoration:underline">Hgjx Hgjx</div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): the count of pixels passing `hue` in element `id`'s rect extended 4px down
+    /// (the underline sits at the line box's foot).
+    fn text_decoration_ink(e: &mut crate::AetherEngine, id: &str, hue: fn((u8, u8, u8)) -> bool) -> usize {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = (t.floor().max(0.0) as usize, ((t + h).ceil() as usize + 4).min(sh));
+        let mut n = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if hue(imgalt_px(e, x, y)) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    fn text_decoration_black(c: (u8, u8, u8)) -> bool {
+        c.0 < 90 && c.1 < 90 && c.2 < 90
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): `text-decoration: underline; text-decoration-color: red` under black text
+    /// paints a red underline (a run of red pixels) and black glyphs; the plain underline control paints no red.
+    #[test]
+    fn text_decoration_color_longhand_paints_red() {
+        let mut e = text_decoration_color_engine();
+        assert!(text_decoration_ink(&mut e, "tl", css_wide_red) > 40, "#tl paints a red underline");
+        assert!(text_decoration_ink(&mut e, "tl", text_decoration_black) > 40, "#tl's glyphs stay black");
+        assert_eq!(text_decoration_ink(&mut e, "tn", css_wide_red), 0, "the plain underline paints no red (armed)");
+        assert!(text_decoration_ink(&mut e, "tn", text_decoration_black) > 40, "the plain underline paints");
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): the shorthand's colour word `text-decoration: underline red` the same.
+    #[test]
+    fn text_decoration_color_shorthand_paints_red() {
+        let mut e = text_decoration_color_engine();
+        assert!(text_decoration_ink(&mut e, "ts", css_wide_red) > 40, "#ts paints a red underline");
+        assert!(text_decoration_ink(&mut e, "ts", text_decoration_black) > 40, "#ts's glyphs stay black");
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): a later `text-decoration-color: currentcolor` paints the line in the text's
+    /// blue: no red.
+    #[test]
+    fn text_decoration_color_currentcolor() {
+        let mut e = text_decoration_color_engine();
+        assert!(text_decoration_ink(&mut e, "tc", css_wide_blue) > 40, "#tc paints blue");
+        assert_eq!(text_decoration_ink(&mut e, "tc", css_wide_red), 0, "#tc paints no red");
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): a blue span under a parent whose underline is red paints the parent's red
+    /// underline through its own text, its glyphs blue (the colour rides the inherited underline road).
+    #[test]
+    fn text_decoration_color_child_span() {
+        let mut e = text_decoration_color_engine();
+        assert!(text_decoration_ink(&mut e, "tp", css_wide_red) > 40, "#tp paints the parent's red underline");
+        assert!(text_decoration_ink(&mut e, "tp", css_wide_blue) > 40, "#tp's glyphs are blue");
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): `text-decoration-color: initial` is currentcolor: the shorthand's red goes,
+    /// the line paints black.
+    #[test]
+    fn text_decoration_color_initial() {
+        let mut e = text_decoration_color_engine();
+        assert_eq!(text_decoration_ink(&mut e, "ti", css_wide_red), 0, "#ti paints no red");
+        assert!(text_decoration_ink(&mut e, "ti", text_decoration_black) > 40, "#ti paints black");
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): `.d { text-decoration: underline currentcolor }` with a later `.d.g { color:
+    /// rgb(0, 160, 0) }` paints the line green with the text: no black, no red.
+    #[test]
+    fn text_decoration_color_later_color() {
+        let mut e = text_decoration_color_engine();
+        assert!(text_decoration_ink(&mut e, "tg", css_wide_green) > 40, "#tg paints green");
+        assert_eq!(text_decoration_ink(&mut e, "tg", css_wide_red), 0, "#tg paints no red");
+        assert_eq!(text_decoration_ink(&mut e, "tg", text_decoration_black), 0, "#tg paints no black");
+    }
+
+    // ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1007): inherit on a non-inherited property takes the parent's resolved value (named tail block) ----
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): one parent per family at 400 px wide, each with a plain child (its own
+    /// earlier value, the armed twin) and an `.i` child whose later rule says `inherit`: padding 20px over 5px, display
+    /// flex over block (two 30px kids), width 120px over 50px, margin-left 15px, a 4px red border, a red background over
+    /// the children's blue.
+    fn inherit_box_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            .p { padding: 20px }
+            .p > .c { padding: 5px }
+            .p > .c.i { padding: inherit }
+            .f { display: flex }
+            .f > .c { display: block }
+            .f > .c.i { display: inherit }
+            .k { width: 30px; height: 10px }
+            .w { width: 120px }
+            .w > .c { width: 50px; height: 10px }
+            .w > .c.i { width: inherit }
+            .m { margin-left: 15px }
+            .m > .c { height: 10px }
+            .m > .c.i { margin: inherit }
+            .b { border: 4px solid rgb(255, 0, 0); padding: 4px }
+            .b > .c { height: 20px }
+            .b > .c.i { border: inherit }
+            .bg { background-color: rgb(255, 0, 0); padding: 4px }
+            .bg > .c { background-color: rgb(0, 0, 255); height: 20px }
+            .bg > .c.i { background-color: inherit }
+            </style></head><body style="margin:0;font:20px serif">
+            <div class="p"><div id="pc" class="c"><span id="pcs">Hi</span></div></div>
+            <div class="p"><div id="pi" class="c i"><span id="pis">Hi</span></div></div>
+            <div class="f"><div id="fc" class="c"><div id="fc1" class="k"></div><div id="fc2" class="k"></div></div></div>
+            <div class="f"><div id="fi" class="c i"><div id="fi1" class="k"></div><div id="fi2" class="k"></div></div></div>
+            <div class="w"><div id="wc" class="c"></div></div>
+            <div class="w"><div id="wi" class="c i"></div></div>
+            <div class="m"><div id="mc" class="c"></div></div>
+            <div class="m"><div id="mi" class="c i"></div></div>
+            <div class="b"><div id="bc" class="c"></div></div>
+            <div class="b"><div id="bi" class="c i"></div></div>
+            <div class="bg"><div id="gc" class="c"></div></div>
+            <div class="bg"><div id="gi" class="c i"></div></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): `padding: inherit` puts the span 20px in and reads `paddingTop` 20px
+    /// (the 5px twin, armed); `width: inherit` is the parent's 120 (the 50 twin); `margin: inherit` is the parent's 15.
+    #[test]
+    fn inherit_box_engine_padding_width_margin() {
+        let mut e = inherit_box_engine();
+        let ((cl, ..), (sl, ..)) = (imgalt_rect(&mut e, "pc"), imgalt_rect(&mut e, "pcs"));
+        assert!((sl - cl - 5.0).abs() <= 0.5, "the plain child's own 5px (armed): {sl} vs {cl}");
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "paddingTop"), "5px", "armed");
+        let ((cl, ..), (sl, ..)) = (imgalt_rect(&mut e, "pi"), imgalt_rect(&mut e, "pis"));
+        assert!((sl - cl - 20.0).abs() <= 0.5, "padding: inherit is the parent's 20px: {sl} vs {cl}");
+        assert_eq!(font_shorthand_cs(&mut e, "pi", "paddingTop"), "20px", "getComputedStyle reads the parent's 20px");
+        let (_, _, wc, _) = imgalt_rect(&mut e, "wc");
+        let (_, _, wi, _) = imgalt_rect(&mut e, "wi");
+        assert!((wc - 50.0).abs() <= 0.5, "the plain child is 50 (armed): {wc}");
+        assert!((wi - 120.0).abs() <= 0.5, "width: inherit is the parent's 120: {wi}");
+        let (mcl, ..) = imgalt_rect(&mut e, "mc");
+        let (mil, ..) = imgalt_rect(&mut e, "mi");
+        assert!((mcl - 15.0).abs() <= 0.5, "the plain child sits at the parent's 15 (armed): {mcl}");
+        assert!((mil - 30.0).abs() <= 0.5, "margin: inherit adds the parent's 15: {mil}");
+    }
+
+    // ---- AETHERCSSTEXTUNDERLINEOFFSET (LEDGER SR1045): text-underline-offset / -position place the underline (named tail block) ----
+
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): 20px serif rows of "gyp gyp" (black text, red decorations, 20px apart): `#ua`
+    /// the auto underline (the twin), `#uo` `text-underline-offset: 4px`, `#uu` `text-underline-position: under`; `#pu` a
+    /// `text-underline-position: under` parent and `#po` a `text-underline-offset: 6px` parent, each holding an underlined
+    /// span (`#pus` / `#pos`) that sets neither.
+    fn text_underline_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            div, span { text-decoration-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="ua" style="text-decoration-line:underline">gyp gyp</div>
+            <div id="uo" style="text-decoration-line:underline;text-underline-offset:4px">gyp gyp</div>
+            <div id="uu" style="text-decoration-line:underline;text-underline-position:under">gyp gyp</div>
+            <div id="pu" style="text-underline-position:under"><span id="pus" style="text-decoration-line:underline">gyp gyp</span></div>
+            <div id="po" style="text-underline-offset:6px"><span id="pos" style="text-decoration-line:underline">gyp gyp</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): the sorted distinct rows of element `id`'s rect, extended 8px down, holding a
+    /// pixel `hue` accepts.
+    fn text_underline_rows(e: &mut crate::AetherEngine, id: &str, hue: fn((u8, u8, u8)) -> bool) -> Vec<usize> {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = (t.floor().max(0.0) as usize, ((t + h).ceil() as usize + 8).min(sh));
+        let mut rows: Vec<usize> = (y0..y1).filter(|&y| (x0..x1).any(|x| hue(imgalt_px(e, x, y)))).collect();
+        rows.dedup();
+        rows
+    }
+
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-offset: 4px` paints the same band 4 rows lower than the auto
+    /// twin (each measured from its own box top).
+    #[test]
+    fn text_underline_offset_four_rows_lower() {
+        let mut e = text_underline_engine();
+        let auto = text_underline_rows(&mut e, "ua", css_wide_red);
+        let off = text_underline_rows(&mut e, "uo", css_wide_red);
+        assert!(!auto.is_empty() && !off.is_empty(), "both paint red: {auto:?} {off:?}");
+        let (ta, to) = (imgalt_rect(&mut e, "ua").1.floor() as i64, imgalt_rect(&mut e, "uo").1.floor() as i64);
+        assert_eq!(off[0] as i64 - to, auto[0] as i64 - ta + 4, "4 rows lower: {off:?} vs {auto:?}");
+        assert_eq!(off.len(), auto.len(), "the same band height");
+    }
+
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-position: under` paints below every row of the "gyp" glyph
+    /// ink; the auto twin's band runs through the descenders (armed).
+    #[test]
+    fn text_underline_position_under_clears_descenders() {
+        let mut e = text_underline_engine();
+        let (ink, red) = (text_underline_rows(&mut e, "ua", text_decoration_black), text_underline_rows(&mut e, "ua", css_wide_red));
+        assert!(!ink.is_empty() && !red.is_empty(), "armed: #ua paints text and an underline");
+        assert!(red[0] <= *ink.last().unwrap(), "armed: the auto underline cuts the descenders: red {red:?} ink to {}", ink.last().unwrap());
+        let (ink, red) = (text_underline_rows(&mut e, "uu", text_decoration_black), text_underline_rows(&mut e, "uu", css_wide_red));
+        assert!(!ink.is_empty() && !red.is_empty(), "#uu paints text and an underline");
+        assert!(red[0] > *ink.last().unwrap(), "under is below the descenders: red {red:?} ink to {}", ink.last().unwrap());
+    }
+
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): text-underline-position is inherited: the span under the `under` parent paints
+    /// below its descenders. AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (SR1116): so is text-underline-offset (css-text-decor-4
+    /// §2.6; SR1045 pinned it as not inherited): the span under the 6px parent paints 6px lower, below its descenders.
+    #[test]
+    fn text_underline_position_inherits_offset_not() {
+        let mut e = text_underline_engine();
+        let (ink, red) = (text_underline_rows(&mut e, "pus", text_decoration_black), text_underline_rows(&mut e, "pus", css_wide_red));
+        assert!(!ink.is_empty() && !red.is_empty(), "#pus paints text and an underline");
+        assert!(red[0] > *ink.last().unwrap(), "the inherited under: red {red:?} ink to {}", ink.last().unwrap());
+        let (ink, red) = (text_underline_rows(&mut e, "pos", text_decoration_black), text_underline_rows(&mut e, "pos", css_wide_red));
+        assert!(!ink.is_empty() && !red.is_empty(), "#pos paints text and an underline");
+        assert!(red[0] > *ink.last().unwrap(), "SR1116: the parent's 6px reaches the span: red {red:?} ink to {}", ink.last().unwrap());
+    }
+
+    // ---- AETHERCSSWIDECOLORCONTROLSDARK (LEDGER SR1031): the UA control colours and the canvas under color-scheme: dark (named tail block) ----
+
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): one row per control, 12px apart, under `:root { color-scheme: <scheme> }`:
+    /// an unstyled `<button>` (#b0), a text field (#f0), a `<button>` with an author red background (#br), a `<button>`
+    /// inside `div { color-scheme: normal }` (#bn), and a paragraph (#t, the root's CanvasText).
+    fn color_scheme_engine(scheme: &str) -> crate::AetherEngine {
+        let html = format!(r##"<!doctype html><html><head><style>
+            :root {{ color-scheme: {scheme} }}
+            div {{ margin: 0 0 12px }}
+            </style></head><body style="margin:0;font:20px serif">
+            <div><button id="b0">Hello</button></div>
+            <div><input id="f0" type="text" style="width:120px"></div>
+            <div><button id="br" style="background:rgb(255, 0, 0)">Hello</button></div>
+            <div style="color-scheme:normal"><button id="bn">Hello</button></div>
+            <p id="t">Text</p>
+        </body></html>"##);
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn color_scheme_dark_face(c: (u8, u8, u8)) -> bool {
+        c == (107, 107, 107)
+    }
+
+    fn color_scheme_light_face(c: (u8, u8, u8)) -> bool {
+        c == (239, 239, 239)
+    }
+
+    fn color_scheme_dark_field(c: (u8, u8, u8)) -> bool {
+        c == (59, 59, 59)
+    }
+
+    fn color_scheme_white_ink(c: (u8, u8, u8)) -> bool {
+        c.0 > 200 && c.1 > 200 && c.2 > 200
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): under a dark root an unstyled button paints Chromium's dark ButtonFace
+    /// (#6b6b6b) with a white label, and no light face.
+    #[test]
+    fn color_scheme_dark_button_face_and_label() {
+        let mut e = color_scheme_engine("dark");
+        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) > 20, "the dark face fills the button");
+        assert_eq!(css_wide_color_ink(&mut e, "b0", color_scheme_light_face), 0, "no light face under dark");
+        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_white_ink) > 3, "the label paints white ButtonText");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): the dark root's canvas is #121212 and its text white (CanvasText).
+    #[test]
+    fn color_scheme_dark_canvas_and_text() {
+        let mut e = color_scheme_engine("dark");
+        assert_eq!(imgalt_px(&e, 395, 595), (18, 18, 18), "the dark canvas");
+        assert!(css_wide_color_ink(&mut e, "t", color_scheme_white_ink) > 3, "the paragraph paints white CanvasText");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): a text field under dark fills the dark Field (#3b3b3b).
+    #[test]
+    fn color_scheme_dark_field_fill() {
+        let mut e = color_scheme_engine("dark");
+        assert!(css_wide_color_ink(&mut e, "f0", color_scheme_dark_field) > 20, "the dark field fill");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): an author background on a dark button wins: red, no dark face.
+    #[test]
+    fn color_scheme_dark_author_background_wins() {
+        let mut e = color_scheme_engine("dark");
+        assert!(css_wide_color_ink(&mut e, "br", css_wide_red) > 20, "the author red wins");
+        assert_eq!(css_wide_color_ink(&mut e, "br", color_scheme_dark_face), 0, "no dark face under the author red");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): `color-scheme: normal` under the dark root resets (Some(0), not the
+    /// inherit road): the light face and a black label.
+    #[test]
+    fn color_scheme_normal_resets_under_dark() {
+        let mut e = color_scheme_engine("dark");
+        assert!(css_wide_color_ink(&mut e, "bn", color_scheme_light_face) > 20, "the normal button paints the light face");
+        assert!(css_wide_color_ink(&mut e, "bn", color_scheme_dark_face) <= 2, "no dark face under normal (a black label glyph's antialias can land on (107, 107, 107) over the light face)");
+        assert!(css_wide_color_ink(&mut e, "bn", css_wide_controls_black) > 3, "the normal button's label is black");
+    }
+
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): ARMED twins: `light dark` is light (the host prefers light) and `normal`
+    /// is today's light road: the light face, no dark face or field, a white canvas, black text.
+    #[test]
+    fn color_scheme_light_twins() {
+        for scheme in ["light dark", "normal"] {
+            let mut e = color_scheme_engine(scheme);
+            assert!(css_wide_color_ink(&mut e, "b0", color_scheme_light_face) > 20, "{scheme}: the light face");
+            assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) <= 2, "{scheme}: no dark face (a label glyph's antialias pixel may hit (107, 107, 107))");
+            assert_eq!(css_wide_color_ink(&mut e, "f0", color_scheme_dark_field), 0, "{scheme}: no dark field");
+            assert_eq!(imgalt_px(&e, 395, 595), (255, 255, 255), "{scheme}: the white canvas");
+            assert!(css_wide_color_ink(&mut e, "t", css_wide_controls_black) > 3, "{scheme}: black text");
+        }
+    }
+
+    // ---- AETHERCOLORSCHEMEMETA (LEDGER SR1047): `<meta name="color-scheme">` sets the root's scheme at the UA origin (named tail block) ----
+
+    /// AETHERCOLORSCHEMEMETA (SR1047): a page whose head holds `meta` (the tag's text, raw) and `style` (author CSS), a
+    /// button `#b0` and a paragraph `#t`, on a 400x600 viewport.
+    fn color_scheme_meta_engine(meta: &str, style: &str) -> crate::AetherEngine {
+        let html = format!(r##"<!doctype html><html><head>{meta}<style>{style} div {{ margin: 0 0 12px }}</style></head>
+            <body style="margin:0;font:20px serif"><div><button id="b0">Hello</button></div><p id="t">Text</p></body></html>"##);
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCOLORSCHEMEMETA (SR1047): `<meta name="color-scheme" content="dark">` with no CSS paints the dark canvas
+    /// (#121212) and the dark button face, as `:root { color-scheme: dark }` does.
+    #[test]
+    fn color_scheme_meta_dark_paints_dark() {
+        let mut e = color_scheme_meta_engine(r#"<meta name="color-scheme" content="dark">"#, "");
+        assert_eq!(imgalt_px(&e, 395, 595), (18, 18, 18), "the meta's dark canvas");
+        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) > 20, "the dark face fills the button");
+        assert_eq!(css_wide_color_ink(&mut e, "b0", color_scheme_light_face), 0, "no light face");
+        let mut e = color_scheme_meta_engine(r#"<meta name="COLOR-SCHEME" content=" only dark ">"#, "");
+        assert_eq!(imgalt_px(&e, 395, 595), (18, 18, 18), "the name is ASCII case-insensitive; only is accepted");
+        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) > 20, "and the button is dark");
+    }
+
+    /// AETHERCOLORSCHEMEMETA (SR1047): the meta is a UA-origin declaration: an author `:root { color-scheme: light }`
+    /// beats it (the white canvas and the light face).
+    #[test]
+    fn color_scheme_meta_author_root_wins() {
+        let mut e = color_scheme_meta_engine(r#"<meta name="color-scheme" content="dark">"#, ":root { color-scheme: light }");
+        assert_eq!(imgalt_px(&e, 395, 595), (255, 255, 255), "the author's light canvas");
+        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_light_face) > 20, "the light face");
+        assert!(css_wide_color_ink(&mut e, "b0", color_scheme_dark_face) <= 2, "no dark face (a label antialias pixel may hit it)");
+    }
+
+    /// AETHERCOLORSCHEMEMETA (SR1047): ARMED twins of the meta: `light dark` follows the host preference (light by
+    /// default: this test binary never records a dark preference), an invalid content (`dark;x`, `normal dark`) and a
+    /// meta outside the head are ignored, and no meta is today's light road.
+    #[test]
+    fn color_scheme_meta_light_twins() {
+        let cases: [(&str, &str); 4] = [
+            ("light dark", r#"<meta name="color-scheme" content="light dark">"#),
+            ("invalid", r#"<meta name="color-scheme" content="dark;x">"#),
+            ("normal beside", r#"<meta name="color-scheme" content="normal dark">"#),
+            ("none", ""),
+        ];
+        for (what, meta) in cases {
+            let mut e = color_scheme_meta_engine(meta, "");
+            assert_eq!(imgalt_px(&e, 395, 595), (255, 255, 255), "{what}: the white canvas");
+            assert!(css_wide_color_ink(&mut e, "b0", color_scheme_light_face) > 20, "{what}: the light face");
+        }
+        let html = r##"<!doctype html><html><head></head><body style="margin:0"><meta name="color-scheme" content="dark"><p>x</p></body></html>"##;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 395, 595), (255, 255, 255), "a body meta is not the head's: the white canvas");
+    }
+
+    // ---- AETHERCSSOMWHITESPACELONGHANDSWRITE (LEDGER SR1044): white-space-collapse / text-wrap-mode / text-wrap write the one white-space code (named tail block) ----
+
+    /// AETHERCSSOMWHITESPACELONGHANDSWRITE (SR1044): one div per longhand case at 400 px wide: pre + wrap in one block and
+    /// across two rules, a nowrap child of a pre parent, preserve alone, the shorthand after a longhand, a `<pre>` with
+    /// wrap; a 60px four-word pair (plain / `text-wrap-mode: nowrap`) and a two-line text pair (plain / `white-space-collapse:
+    /// preserve`), each beside a one-line reference.
+    fn white_space_longhands_write_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            .a { white-space: pre }
+            .a.w { text-wrap-mode: wrap }
+            .n { width: 60px }
+            .n.x { text-wrap-mode: nowrap }
+            .c.p { white-space-collapse: preserve }
+            </style></head><body style="margin:0;font:16px serif">
+            <div id="pw" style="white-space:pre; text-wrap-mode:wrap">a</div>
+            <div id="ar" class="a w">a</div>
+            <div id="ap" class="a">a</div>
+            <div style="white-space:pre"><div id="np" style="text-wrap-mode:nowrap">a</div></div>
+            <div style="white-space:pre-wrap"><div id="nr" style="text-wrap:nowrap balance">a</div></div>
+            <div id="pv" style="white-space-collapse:preserve">a</div>
+            <div id="sw" style="text-wrap-mode:nowrap; white-space:normal">a</div>
+            <pre id="pt" style="text-wrap-mode:wrap">a</pre>
+            <div id="ref">a</div>
+            <div id="n0" class="n">aaa bbb ccc ddd</div>
+            <div id="n1" class="n x">aaa bbb ccc ddd</div>
+            <div id="c0" class="c">a
+b</div>
+            <div id="c1" class="c p">a
+b</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOMWHITESPACELONGHANDSWRITE (SR1044): getComputedStyle reads the combined code: `pre` + `text-wrap-mode:
+    /// wrap` is pre-wrap (one block and across rules; the plain `.a` twin is pre, armed), nowrap under pre is pre,
+    /// `text-wrap: nowrap balance` under pre-wrap is pre, preserve alone is pre-wrap, the later shorthand wins, a `<pre>`
+    /// with wrap is pre-wrap; SR1036's columns read the same code.
+    #[test]
+    fn white_space_longhands_write_cssom() {
+        let mut e = white_space_longhands_write_engine();
+        for (id, ws, collapse, wrap) in [
+            ("pw", "pre-wrap", "preserve", "wrap"),
+            ("ar", "pre-wrap", "preserve", "wrap"),
+            ("ap", "pre", "preserve", "nowrap"),
+            ("np", "pre", "preserve", "nowrap"),
+            ("nr", "pre", "preserve", "nowrap"),
+            ("pv", "pre-wrap", "preserve", "wrap"),
+            ("sw", "normal", "collapse", "wrap"),
+            ("pt", "pre-wrap", "preserve", "wrap"),
+            ("ref", "normal", "collapse", "wrap"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "getPropertyValue('white-space')"), ws, "#{id}: white-space");
+            assert_eq!(font_shorthand_cs(&mut e, id, "getPropertyValue('white-space-collapse')"), collapse, "#{id}: white-space-collapse");
+            assert_eq!(font_shorthand_cs(&mut e, id, "getPropertyValue('text-wrap-mode')"), wrap, "#{id}: text-wrap-mode");
+        }
+    }
+
+    /// AETHERCSSOMWHITESPACELONGHANDSWRITE (SR1044): layout reads the longhands: the 60px four-word div wraps (armed) and
+    /// its `text-wrap-mode: nowrap` twin is one line; the two-line text collapses to one line (armed) and its
+    /// `white-space-collapse: preserve` twin keeps the break.
+    #[test]
+    fn white_space_longhands_write_layout() {
+        let mut e = white_space_longhands_write_engine();
+        let (.., one) = imgalt_rect(&mut e, "ref");
+        let (.., h0) = imgalt_rect(&mut e, "n0");
+        let (.., h1) = imgalt_rect(&mut e, "n1");
+        assert!(h0 > one + 5.0, "the plain 60px div wraps (armed): {h0} vs {one}");
+        assert!((h1 - one).abs() <= 1.0, "text-wrap-mode: nowrap is one line: {h1} vs {one}");
+        let (.., c0) = imgalt_rect(&mut e, "c0");
+        let (.., c1) = imgalt_rect(&mut e, "c1");
+        assert!((c0 - one).abs() <= 1.0, "the newline collapses (armed): {c0} vs {one}");
+        assert!(c1 > one + 5.0, "white-space-collapse: preserve keeps the newline: {c1} vs {one}");
+    }
+
+    // ---- AETHERCSSOMUNICODEBIDI (LEDGER SR1008): unicode-bidi end to end: the override paints, the 22nd column reads (named tail block) ----
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): 20px serif rows 12px apart: a `bdo dir=rtl` (the UA's isolate-override), an author
+    /// `unicode-bidi: bidi-override; direction: rtl` span, the visual reference `cba`, the armed control `span dir=rtl`
+    /// (isolate, no override: paints abc), a bdo whose author `unicode-bidi: normal` beats the tag, and the cssom probes.
+    fn unicode_bidi_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0;font:20px serif">
+            <div style="margin:0 0 12px"><bdo id="bdo" dir="rtl">abc</bdo></div>
+            <div style="margin:0 0 12px"><span id="ovr" style="unicode-bidi: bidi-override; direction: rtl">abc</span></div>
+            <div style="margin:0 0 12px"><span id="cba">cba</span></div>
+            <div style="margin:0 0 12px"><span id="ctl" dir="rtl">abc</span></div>
+            <div style="margin:0 0 12px"><bdo id="bdon" dir="rtl" style="unicode-bidi: normal">abc</bdo></div>
+            <div style="margin:0 0 12px"><span id="abc">abc</span></div>
+            <div id="plain" style="margin:0 0 12px"><bdi id="bdi">abc</bdi> <output id="out">1</output> <span id="sp">x</span>
+                <span id="spd" dir="ltr">x</span> <span id="up" style="unicode-bidi: BIDI-OVERRIDE">x</span>
+                <bdo id="bdo2" dir="ltr"><span id="kid">x</span></bdo> <span id="emb" style="unicode-bidi: embed">x</span></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): element `id`'s rect as a dark-pixel mask (rows x columns from its top-left).
+    fn unicode_bidi_mask(e: &mut crate::AetherEngine, id: &str) -> Vec<Vec<bool>> {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let e: &crate::AetherEngine = e;
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, y0) = (l.floor().max(0.0) as usize, t.floor().max(0.0) as usize);
+        let (x1, y1) = (((l + w).ceil() as usize).min(sw), ((t + h).ceil() as usize).min(sh));
+        (y0..y1).map(|y| (x0..x1).map(|x| { let (r, g, b) = imgalt_px(e, x, y); (r as u32 + g as u32 + b as u32) < 384 }).collect()).collect()
+    }
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): the count of pixels two masks disagree on over their common area (plus the area
+    /// only one covers).
+    fn unicode_bidi_diff(a: &[Vec<bool>], b: &[Vec<bool>]) -> usize {
+        let mut n = 0;
+        for y in 0..a.len().max(b.len()) {
+            let (ra, rb) = (a.get(y).map(|r| r.as_slice()).unwrap_or(&[]), b.get(y).map(|r| r.as_slice()).unwrap_or(&[]));
+            for x in 0..ra.len().max(rb.len()) {
+                if ra.get(x).copied().unwrap_or(false) != rb.get(x).copied().unwrap_or(false) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): `<bdo dir=rtl>abc</bdo>` paints c-b-a left to right (the UA's isolate-override: the
+    /// run between RLO and PDF, no reordering), the ink of a plain `cba`; the armed control `<span dir=rtl>abc</span>`
+    /// (rtl paragraph, L letters at level 2) still paints a-b-c, far from `cba`.
+    #[test]
+    fn unicode_bidi_bdo_paints_override() {
+        let mut e = unicode_bidi_engine();
+        let (bdo, cba, ctl, abc) = (unicode_bidi_mask(&mut e, "bdo"), unicode_bidi_mask(&mut e, "cba"), unicode_bidi_mask(&mut e, "ctl"), unicode_bidi_mask(&mut e, "abc"));
+        let ink: usize = cba.iter().flatten().filter(|&&p| p).count();
+        assert!(ink > 20, "the cba reference painted ({ink} dark px)");
+        let (d_bdo, d_ctl) = (unicode_bidi_diff(&bdo, &cba), unicode_bidi_diff(&ctl, &cba));
+        assert!(d_ctl > 0 && unicode_bidi_diff(&ctl, &abc) * 4 < d_ctl, "armed: dir=rtl alone paints abc (vs abc {}, vs cba {d_ctl})", unicode_bidi_diff(&ctl, &abc));
+        assert!(d_bdo * 4 < d_ctl, "bdo dir=rtl paints cba: {d_bdo} px off cba, the control {d_ctl}");
+    }
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): an author `unicode-bidi: bidi-override; direction: rtl` span paints like the bdo; a
+    /// bdo whose author `unicode-bidi: normal` beats the tag default loses the override (paints abc).
+    #[test]
+    fn unicode_bidi_css_override_and_author_normal() {
+        let mut e = unicode_bidi_engine();
+        let (ovr, cba, bdon, abc) = (unicode_bidi_mask(&mut e, "ovr"), unicode_bidi_mask(&mut e, "cba"), unicode_bidi_mask(&mut e, "bdon"), unicode_bidi_mask(&mut e, "abc"));
+        let d_far = unicode_bidi_diff(&abc, &cba);
+        assert!(d_far > 0, "abc and cba differ");
+        assert!(unicode_bidi_diff(&ovr, &cba) * 4 < d_far, "bidi-override + rtl paints cba");
+        assert!(unicode_bidi_diff(&bdon, &abc) * 4 < d_far, "unicode-bidi: normal on a bdo paints abc");
+    }
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): `unicode-bidi` is NOT inherited and isolate is by construction (every run is its own
+    /// paragraph; AETHER-BIDI-ISOLATE owed): `<bdi>` paints its text as a plain span would, pinned as today.
+    #[test]
+    fn unicode_bidi_bdi_pinned_as_today() {
+        let mut e = unicode_bidi_engine();
+        assert!(unicode_bidi_mask(&mut e, "bdi").iter().flatten().any(|&p| p), "the bdi's text paints");
+    }
+
+    fn cssom_unicode_bidi_cs(e: &mut crate::AetherEngine, id: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).unicodeBidi")).unwrap()
+    }
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): getComputedStyle(el).unicodeBidi reads the 22nd report column: the UA's
+    /// isolate-override on bdo, isolate on bdi / output / any dir= element, the author keyword (case-folded), normal on a
+    /// plain span and div, and normal on a bdo's child (not inherited).
+    #[test]
+    fn cssom_unicode_bidi_reads() {
+        let mut e = unicode_bidi_engine();
+        for (id, want) in [
+            ("bdo", "isolate-override"), ("bdo2", "isolate-override"), ("bdi", "isolate"), ("out", "isolate"), ("ctl", "isolate"),
+            ("spd", "isolate"), ("ovr", "bidi-override"), ("up", "bidi-override"), ("bdon", "normal"), ("emb", "embed"),
+            ("sp", "normal"), ("cba", "normal"), ("plain", "normal"), ("kid", "normal"),
+        ] {
+            assert_eq!(cssom_unicode_bidi_cs(&mut e, id), want, "#{id}: computed unicode-bidi");
+        }
+    }
+
+    /// AETHERCSSOMUNICODEBIDI (SR1008): unicode-bidi is the 22nd column, appended after SR1000's direction.
+    #[test]
+    fn cssom_unicode_bidi_report_width() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1036 fold: three columns after unicode-bidi (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(crate::css::REPORT_PROPS[21], "unicode-bidi");
+        assert_eq!(crate::css::REPORT_PROPS[20], "direction");
+    }
+
+    // ---- AETHERFONTRELINVALIDSUPERSEDES (LEDGER SR1055): font_rel records only the length declarations an arm accepted (named tail block) ----
+
+    /// AETHERFONTRELINVALIDSUPERSEDES (SR1055): a child with `width: 2em; width: bogus` follows its font through the
+    /// font-relative replay: 20px under a 10px parent, 40px under a 20px one, as the plain `width: 2em` control does.
+    /// Before: the replay list held `bogus` (not font-relative), so the element left the replay and kept the first pass's
+    /// refused None width: auto, the 400px viewport.
+    #[test]
+    fn font_rel_invalid_replay_follows_font() {
+        let html = r#"<!doctype html><html><body style="margin:0;font:16px serif">
+            <div style="font-size:10px"><div id="b10" style="width:2em;width:bogus">x</div><div id="c10" style="width:2em">x</div></div>
+            <div style="font-size:20px"><div id="b20" style="width:2em;width:bogus">x</div><div id="c20" style="width:2em">x</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 400));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let w = |e: &mut crate::AetherEngine, id: &str| js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().width"));
+        assert_eq!(w(&mut e, "c10"), 20.0, "control: 2em of 10px");
+        assert_eq!(w(&mut e, "c20"), 40.0, "control: 2em of 20px");
+        assert_eq!(w(&mut e, "b10"), 20.0, "2em; bogus: 2em of 10px through the replay (before: 400, auto)");
+        assert_eq!(w(&mut e, "b20"), 40.0, "2em; bogus: 2em of 20px through the replay (before: 400, auto)");
+    }
+
+    // ---- AETHERCSSOMFONTFAMILYUSED (LEDGER SR1024): getComputedStyle fontFamily is the specified list, pinned (named tail block) ----
+
+    fn cssom_font_family_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="root">Hello</div>
+            <div id="list" style='font-family: Arial, "Times New Roman", serif'>Hello</div>
+            <pre id="pre">Hello</pre>
+            <button id="btn">Hello</button>
+            <div style="font-family: Georgia, serif"><pre id="inh" style="font-family: inherit">Hello</pre></div>
+            <div style="font-family: Georgia, serif"><span id="bad" style="font-family: 12px">Hello</span></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 400));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOMFONTFAMILYUSED (SR1024): an author list reads back as written (Chromium: generics bare, a one-ident
+    /// name bare, other names quoted); no family at all reads the standard font.
+    #[test]
+    fn cssom_font_family_specified_list() {
+        let mut e = cssom_font_family_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "list", "fontFamily"), r#"Arial, "Times New Roman", serif"#);
+        assert_eq!(font_shorthand_cs(&mut e, "root", "fontFamily"), r#""Times New Roman""#);
+    }
+
+    /// AETHERCSSOMFONTFAMILYUSED (SR1024): the UA tag defaults: `pre` reads `monospace`; a button reads Aether's control
+    /// family word (`Arial`; Chromium's per-platform word is owed AETHER-CSSOM-FONT-FAMILY-UA-CONTROL).
+    #[test]
+    fn cssom_font_family_tag_defaults() {
+        let mut e = cssom_font_family_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pre", "fontFamily"), "monospace");
+        assert_eq!(font_shorthand_cs(&mut e, "btn", "fontFamily"), "Arial");
+    }
+
+    /// AETHERCSSOMFONTFAMILYUSED (SR1024): `font-family: inherit` on a `pre` takes the parent's list, not the tag's monospace.
+    #[test]
+    fn cssom_font_family_inherit() {
+        let mut e = cssom_font_family_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "inh", "fontFamily"), "Georgia, serif");
+    }
+
+    /// AETHERCSSOMFONTFAMILYUSED (SR1024): an unquoted word that is not an identifier (`12px`) makes the declaration
+    /// invalid: it is dropped and the child reads the inherited list (it used to read `"12px"`).
+    #[test]
+    fn cssom_font_family_bogus_dropped() {
+        let mut e = cssom_font_family_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "bad", "fontFamily"), "Georgia, serif");
+        for bad in ["12px", "Font 2", "#x", "a/b", "-1x", "Arial, 12px"] {
+            assert!(crate::fonts::parse_family_list(bad).is_none(), "{bad} is not a family list");
+        }
+        for good in ["-x", "_a", "Times   New Roman", "Font2, sans-serif", "--x"] {
+            assert!(crate::fonts::parse_family_list(good).is_some(), "{good} is a family list");
+        }
+    }
+
+    // ---- AETHERCSSWIDEREVERT (LEDGER SR1028): css-cascade-4 §7.3.2 revert rolls an inherit-bit field back to the tag road (named tail block) ----
+
+    /// AETHERCSSWIDEREVERT (SR1028): each `.r` twin reverts what its armed twin's earlier rule set: a red link, a red div
+    /// under a green parent, a `white-space: normal` pre, a 10px h1, a serif button, an `all: revert` div under a blue
+    /// parent, and a margin-left (owed: stays). Body 16px serif, 400 px wide.
+    fn css_wide_revert_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            section { display: block; margin: 0 0 12px }
+            a.k { color: rgb(255, 0, 0) }
+            a.k.r { color: revert }
+            .c { color: rgb(255, 0, 0) }
+            .c.r { color: revert }
+            pre.n { white-space: normal }
+            pre.n.r { white-space: revert }
+            h1.f { font-size: 10px }
+            h1.f.r { font-size: revert }
+            button.s { font-family: serif }
+            button.s.r { font-family: revert }
+            .x { color: rgb(255, 0, 0); font-weight: bold }
+            .x.r { all: revert }
+            .m { margin-left: 20px }
+            .m.r { margin-left: revert }
+            </style></head><body style="margin:0;font:16px serif">
+            <section><a id="ak" class="k" href="x">Hello</a></section>
+            <section><a id="akr" class="k r" href="x">Hello</a></section>
+            <div style="color:rgb(0, 128, 0)">
+              <section><div id="dc" class="c">Hello</div></section>
+              <section><div id="dcr" class="c r">Hello</div></section>
+            </div>
+            <pre id="pn" class="n">a  b</pre>
+            <pre id="pnr" class="n r">a  b</pre>
+            <h1 id="hf" class="f">H</h1>
+            <h1 id="hfr" class="f r">H</h1>
+            <button id="b0">B</button><button id="bs" class="s">B</button><button id="bsr" class="s r">B</button>
+            <div style="color:rgb(0, 0, 255)"><section><div id="xr" class="x r">Hello</div></section></div>
+            <section><div id="mr" class="m r">Hello</div></section>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDEREVERT (SR1028): `a.r { color: revert }` after `a { color: red }` is the UA link blue (cssom and ink);
+    /// the armed twin is red.
+    #[test]
+    fn css_wide_revert_link_blue() {
+        let mut e = css_wide_revert_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ak", "color"), "rgb(255, 0, 0)", "the armed link is red");
+        assert_eq!(font_shorthand_cs(&mut e, "akr", "color"), "rgb(0, 0, 238)", "color: revert is the UA link blue");
+        assert!(css_wide_color_ink(&mut e, "akr", css_wide_blue) > 3, "the reverted link paints blue");
+        assert_eq!(css_wide_color_ink(&mut e, "akr", css_wide_red), 0, "no red");
+    }
+
+    /// AETHERCSSWIDEREVERT (SR1028): a div has no UA colour, so `color: revert` inherits the green parent (armed red).
+    #[test]
+    fn css_wide_revert_div_inherits() {
+        let mut e = css_wide_revert_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "dc", "color"), "rgb(255, 0, 0)", "armed red");
+        assert_eq!(font_shorthand_cs(&mut e, "dcr", "color"), "rgb(0, 128, 0)", "revert: the parent's green");
+        assert!(css_wide_color_ink(&mut e, "dcr", css_wide_green) > 3, "paints green");
+        assert_eq!(css_wide_color_ink(&mut e, "dcr", css_wide_red), 0, "no red");
+    }
+
+    /// AETHERCSSWIDEREVERT (SR1028): white-space / font-size / font-family revert to the tag roads: pre `pre`, h1 2em
+    /// (32px), the button's control family; each armed twin keeps the author value.
+    #[test]
+    fn css_wide_revert_tag_roads() {
+        let mut e = css_wide_revert_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pn", "whiteSpace"), "normal", "armed: the author normal");
+        assert_eq!(font_shorthand_cs(&mut e, "pnr", "whiteSpace"), "pre", "white-space: revert is pre's UA pre");
+        assert_eq!(font_shorthand_cs(&mut e, "hf", "fontSize"), "10px", "armed: 10px");
+        assert_eq!(font_shorthand_cs(&mut e, "hfr", "fontSize"), "32px", "font-size: revert is h1's 2em");
+        let plain = font_shorthand_cs(&mut e, "b0", "fontFamily");
+        assert_ne!(font_shorthand_cs(&mut e, "bs", "fontFamily"), plain, "armed: the serif button differs");
+        assert_eq!(font_shorthand_cs(&mut e, "bsr", "fontFamily"), plain, "font-family: revert is the control family");
+    }
+
+    /// AETHERCSSWIDEREVERT (SR1028): `all: revert` on a div under a blue parent: colour blue (no UA colour), weight 400;
+    /// margin-left: revert stays 20px (AETHER-CSS-WIDE-REVERT-NONINHERITED owed).
+    #[test]
+    fn css_wide_revert_all_and_owed_margin() {
+        let mut e = css_wide_revert_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "xr", "color"), "rgb(0, 0, 255)", "all: revert: the parent's blue");
+        assert_eq!(font_shorthand_cs(&mut e, "xr", "fontWeight"), "400", "all: revert: weight 400");
+        let (ml, ..) = imgalt_rect(&mut e, "mr");
+        assert!(ml.abs() <= 0.5, "margin-left: revert is the div's UA 0: {ml}"); /* SR1037 */
+    }
+
+    // ---- AETHERCSSWIDEREVERTNONINHERITED (LEDGER SR1037): revert on display / margin / padding / border / background erases to the tag road (named tail block) ----
+
+    /// AETHERCSSWIDEREVERTNONINHERITED (SR1037): each `.r` twin reverts its armed twin's earlier rule: a `margin: 0` p, an
+    /// inline div, a block span, a red button, and a revert followed by `margin: 20px`. Each sits in a 1px-padded section
+    /// (no margin collapses through), body 16px serif, 400 px wide.
+    fn css_wide_revert_noninherited_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            section { display: block; margin: 0; padding: 1px 0 }
+            p.z { margin: 0 }
+            p.z.r { margin: revert }
+            div.n { display: inline }
+            div.n.r { display: revert }
+            span.b { display: block }
+            span.b.r { display: revert }
+            button.g { background: rgb(255, 0, 0) }
+            button.g.r { background: revert }
+            div.w { margin: revert }
+            div.w.r { margin-left: 20px }
+            </style></head><body style="margin:0;font:16px serif">
+            <section id="sz"><p id="pz" class="z">A</p></section>
+            <section id="szr"><p id="pzr" class="z r">A</p></section>
+            <section><div id="dn" class="n">Hi</div></section>
+            <section><div id="dnr" class="n r">Hi</div></section>
+            <section><span id="sb" class="b">Hi</span></section>
+            <section><span id="sbr" class="b r">Hi</span></section>
+            <section><button id="bg" class="g">Go</button> <button id="bgr" class="g r">Go</button></section>
+            <section><div id="dw" class="w r">Hi</div></section>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDEREVERTNONINHERITED (SR1037): `p { margin: 0 } p.r { margin: revert }` is the UA 1em top margin (the p
+    /// sits 16px lower in its section than the armed twin).
+    #[test]
+    fn css_wide_revert_noninherited_p_margin() {
+        let mut e = css_wide_revert_noninherited_engine();
+        let off = |e: &mut crate::AetherEngine, p: &str, s: &str| imgalt_rect(e, p).1 - imgalt_rect(e, s).1;
+        let zero = off(&mut e, "pz", "sz");
+        let rev = off(&mut e, "pzr", "szr");
+        assert!((rev - zero - 16.0).abs() <= 1.0, "margin: revert is p's 1em: armed {zero}, reverted {rev}");
+    }
+
+    /// AETHERCSSWIDEREVERTNONINHERITED (SR1037): `display: revert` is the tag road: the div a 400px block, the span as
+    /// narrow as its text; each armed twin differs.
+    #[test]
+    fn css_wide_revert_noninherited_display() {
+        let mut e = css_wide_revert_noninherited_engine();
+        let (_, _, dnr, _) = imgalt_rect(&mut e, "dnr");
+        assert!((dnr - 400.0).abs() <= 0.5, "div display: revert is a block: {dnr}");
+        let (_, _, sbr, _) = imgalt_rect(&mut e, "sbr");
+        let (_, _, sb, _) = imgalt_rect(&mut e, "sb");
+        assert!(sbr < 100.0 && sb > sbr, "span display: revert is inline ({sbr}), the armed block wider ({sb})");
+    }
+
+    /// AETHERCSSWIDEREVERTNONINHERITED (SR1037): `button { background: red } button.r { background: revert }` paints
+    /// ButtonFace (239, 239, 239), no red; the armed twin paints red.
+    #[test]
+    fn css_wide_revert_noninherited_button_face() {
+        let mut e = css_wide_revert_noninherited_engine();
+        assert!(css_wide_color_ink(&mut e, "bg", css_wide_red) > 20, "armed: the button paints red");
+        assert_eq!(css_wide_color_ink(&mut e, "bgr", css_wide_red), 0, "background: revert paints no red");
+        assert!(css_wide_color_ink(&mut e, "bgr", css_wide_revert_noninherited_face) > 20, "background: revert paints ButtonFace");
+    }
+
+    fn css_wide_revert_noninherited_face(c: (u8, u8, u8)) -> bool {
+        (c.0 as i32 - 239).abs() <= 2 && (c.1 as i32 - 239).abs() <= 2 && (c.2 as i32 - 239).abs() <= 2
+    }
+
+    /// AETHERCSSWIDEREVERTNONINHERITED (SR1037): a later `margin-left: 20px` beats an earlier rule's `margin: revert`.
+    #[test]
+    fn css_wide_revert_noninherited_later_value_wins() {
+        let mut e = css_wide_revert_noninherited_engine();
+        let (ml, ..) = imgalt_rect(&mut e, "dw");
+        assert!((ml - 20.0).abs() <= 0.5, "the later margin-left: 20px wins: {ml}");
+    }
+
+    // ---- AETHERFONTSHORTHANDSYSTEM (LEDGER SR1022): font: caption / icon / menu / message-box / small-caption / status-bar (named tail block) ----
+
+    /// AETHERFONTSHORTHANDSYSTEM (SR1022): under a 30px serif parent: a `font: menu` div with a child span, a
+    /// `font: italic bold 20px serif; font: status-bar` span, a plain button (the control-font reference) and a plain span
+    /// (the armed parent reference).
+    fn system_font_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0;font:16px serif">
+            <div style="font:30px serif"><span id="par">Hello</span></div>
+            <div style="font:30px serif"><div id="sys" style="font:menu">Hello <span id="kid">World</span></div></div>
+            <div style="font:30px serif"><span id="sb" style="font:italic bold 20px serif;font:status-bar">Hello</span></div>
+            <div style="font:30px serif"><button id="pbtn">Go</button></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 400));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERFONTSHORTHANDSYSTEM (SR1022): `font: menu` reads the plain button's used size (CONTROL_FONT_PX, 13.333px)
+    /// and its child span inherits it, not the 30px parent (armed: the parent reference reads 30px).
+    #[test]
+    fn system_font_used_size() {
+        let mut e = system_font_engine();
+        let control = font_shorthand_cs(&mut e, "pbtn", "fontSize");
+        assert!(control.starts_with("13.3333"), "the control size: {control}");
+        assert_eq!(font_shorthand_cs(&mut e, "par", "fontSize"), "30px", "armed: the parent is 30px");
+        assert_eq!(font_shorthand_cs(&mut e, "sys", "fontSize"), control, "font: menu is the control size");
+        assert_eq!(font_shorthand_cs(&mut e, "kid", "fontSize"), control, "the child inherits the control size, not 30px");
+        assert_eq!(font_shorthand_cs(&mut e, "sb", "fontSize"), control, "font: status-bar is the same font");
+    }
+
+    /// AETHERFONTSHORTHANDSYSTEM (SR1022): the system font resets weight and style (the initial road) and takes the
+    /// control family: the family word Aether reports for a plain button.
+    #[test]
+    fn system_font_weight_style_family() {
+        let mut e = system_font_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sb", "fontWeight"), "400", "bold reset");
+        assert_eq!(font_shorthand_cs(&mut e, "sb", "fontStyle"), "normal", "italic reset");
+        let family = font_shorthand_cs(&mut e, "pbtn", "fontFamily");
+        assert_eq!(font_shorthand_cs(&mut e, "sys", "fontFamily"), family, "the control family");
+        assert_eq!(font_shorthand_cs(&mut e, "sb", "fontFamily"), family, "the control family");
+        assert_ne!(font_shorthand_cs(&mut e, "par", "fontFamily"), family, "armed: the parent is serif");
+    }
+
+    // ---- AETHERCONTROLFONTPXTHIRD (LEDGER SR1023): Chromium's 40/3 px control font, six-significant-digit px (named tail block) ----
+
+    /// AETHERCONTROLFONTPXTHIRD (SR1023): a plain button and six divs whose font-size exercises the report's serializer.
+    fn control_font_px_third_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0;font:16px serif">
+            <button id="btn">Go</button>
+            <div id="a" style="font-size:13.333333px">Hello</div>
+            <div id="b" style="font-size:16px">Hello</div>
+            <div id="c" style="font-size:0.5px">Hello</div>
+            <div id="d" style="font-size:12.5px">Hello</div>
+            <div id="e" style="font-size:1.23456789px">Hello</div>
+            <div id="f" style="font-size:123.456789px">Hello</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 400));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCONTROLFONTPXTHIRD (SR1023): the control font is Chromium's `-webkit-small-control` 40/3 px, and a plain
+    /// button's getComputedStyle fontSize reads Chromium's `13.3333px`.
+    #[test]
+    fn control_font_px_third_const() {
+        assert_eq!(crate::layout::CONTROL_FONT_PX, 40.0f32 / 3.0, "the one source is 40/3");
+        let mut e = control_font_px_third_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "btn", "fontSize"), "13.3333px", "the control default");
+    }
+
+    /// AETHERCONTROLFONTPXTHIRD (SR1023): the report's px serializer keeps Chromium's six significant digits; a whole
+    /// number stays an integer.
+    #[test]
+    fn control_font_px_third_cssom_six_digits() {
+        let mut e = control_font_px_third_engine();
+        for (id, want) in [("a", "13.3333px"), ("b", "16px"), ("c", "0.5px"), ("d", "12.5px"), ("e", "1.23457px"), ("f", "123.457px")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "fontSize"), want, "#{id}");
+        }
+    }
+
+    /// AETHERCONTROLFONTPXTHIRD (SR1023): the 1/3000 px the control font gained does not move the control's line box
+    /// (measured: the line height at 40/3 and at the old size round to the same px).
+    #[test]
+    fn control_font_px_third_line_box() {
+        let Some(x) = crate::fonts::face(&crate::fonts::FontSel::new(crate::layout::control_family(), 400, false)) else { return };
+        let new = crate::fonts::line_height(x, crate::layout::CONTROL_FONT_PX, 0.0);
+        let old = crate::fonts::line_height(x, crate::layout::CONTROL_FONT_PX - 1.0 / 3000.0, 0.0);
+        assert!((new - old).abs() < 0.01, "line height {new} vs {old}");
+        assert_eq!(new.round(), old.round(), "the rounded line box holds: {new} vs {old}");
+    }
+
+    /// AETHERCONTROLFONTPXTHIRD (SR1023): CONTROL_FONT_PX is the one source: no code line (before its first `//`) in
+    /// aether's src or layout_core's src / tests holds the old three-decimal literal as a number token.
+    #[test]
+    fn control_font_px_third_scan() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+            for ent in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = ent.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let needle = ["13", "333"].join(".");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        for d in ["src", "../../unaos/libs/web/layout_core/src", "../../unaos/libs/web/layout_core/tests"] {
+            walk(&root.join(d), &mut files);
+        }
+        assert!(files.len() > 10, "the scan saw the trees: {}", files.len());
+        let mut hits = Vec::new();
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                let b = code.as_bytes();
+                let mut at = 0;
+                while let Some(i) = code[at..].find(&needle) {
+                    let s = at + i;
+                    let e = s + needle.len();
+                    let before = s > 0 && b[s - 1].is_ascii_digit();
+                    let after = e < b.len() && b[e].is_ascii_digit();
+                    if !before && !after {
+                        hits.push(format!("{}:{}", f.display(), n + 1));
+                    }
+                    at = e;
+                }
+            }
+        }
+        assert!(hits.is_empty(), "literal control font size outside CONTROL_FONT_PX: {hits:?}");
+    }
+
+    // ---- AETHERCSSOMFONTSIZEBOXLESS (LEDGER SR1029): a box-less node reads its parent's computed font-size (named tail block) ----
+
+    /// AETHERCSSOMFONTSIZEBOXLESS (SR1029): author `display: none` subtrees (they keep a taffy node, so the prepass writes
+    /// their used size) beside laid-out twins, and the build-skipped nodes (`hidden`, `aria-hidden`, a `hidden` subtree)
+    /// under a `2em` parent of 10px, whose report chain used to carry the parent's 16px-base parse (32px).
+    fn font_size_boxless_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0;font:16px serif">
+            <div style="font-size:20px"><div id="h" style="display:none;font-size:1.5em"><span id="hk" style="font-size:50%">x</span></div></div>
+            <div style="font-size:20px"><div id="t" style="font-size:1.5em"><span id="tk" style="font-size:50%">x</span></div></div>
+            <div style="font-size:24px"><div id="hs" style="display:none;font-size:smaller">x</div></div>
+            <div style="font-size:24px"><div id="ts" style="font-size:smaller">x</div></div>
+            <div style="font-size:20px"><div id="ha" style="display:none;font-size:12px">x</div></div>
+            <div style="font-size:20px"><div id="ta" style="font-size:12px">x</div></div>
+            <div style="font-size:10px"><div style="font-size:2em"><span id="hid" hidden>x</span><span id="ah" aria-hidden="true">x</span><div id="hp" hidden><span id="hpk">x</span></div><span id="vis">x</span></div></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 400));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOMFONTSIZEBOXLESS (SR1029): a `display: none` element reads the computed size (font-size needs no layout):
+    /// 1.5em of 20px = 30px, its 50% child 15px, `smaller` of 24px 20px, an absolute 12px 12px; the laid-out twins agree.
+    #[test]
+    fn font_size_boxless_display_none_parity() {
+        let mut e = font_size_boxless_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "h", "fontSize"), "30px", "1.5em of 20px under display:none");
+        assert_eq!(font_shorthand_cs(&mut e, "hk", "fontSize"), "15px", "50% of the hidden 30px");
+        assert_eq!(font_shorthand_cs(&mut e, "hs", "fontSize"), "20px", "smaller: 24 / 1.2 under display:none");
+        assert_eq!(font_shorthand_cs(&mut e, "ha", "fontSize"), "12px", "an absolute size under display:none");
+        assert_eq!(font_shorthand_cs(&mut e, "t", "fontSize"), "30px", "the laid-out twin");
+        assert_eq!(font_shorthand_cs(&mut e, "tk", "fontSize"), "15px", "the laid-out twin's child");
+        assert_eq!(font_shorthand_cs(&mut e, "ts", "fontSize"), "20px", "the laid-out smaller twin");
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "fontSize"), "12px", "the laid-out absolute twin");
+    }
+
+    /// AETHERCSSOMFONTSIZEBOXLESS (SR1029): a `hidden` / `aria-hidden` node and a `hidden` subtree's child under `2em` of
+    /// 10px read 20px, the same as their laid-out sibling (they read 32px: the parent's specified size parsed at 16px).
+    #[test]
+    fn font_size_boxless_hidden_reads_parent_computed() {
+        let mut e = font_size_boxless_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "vis", "fontSize"), "20px", "the laid-out sibling (reference)");
+        assert_eq!(font_shorthand_cs(&mut e, "hid", "fontSize"), "20px", "a hidden span inherits the parent's computed px");
+        assert_eq!(font_shorthand_cs(&mut e, "ah", "fontSize"), "20px", "an aria-hidden span the same");
+        assert_eq!(font_shorthand_cs(&mut e, "hp", "fontSize"), "20px", "a hidden div the same");
+        assert_eq!(font_shorthand_cs(&mut e, "hpk", "fontSize"), "20px", "the hidden div's child chains it");
+    }
+
+    // ---- AETHERCSSALIGNSELFARM (LEDGER SR1068): css-align-3 §6.2 align-self on a flex item (named tail block) ----
+
+    /// AETHERCSSALIGNSELFARM (SR1068): 200px-tall flex rows, one 50 x 50 item each, the rules in a sheet: `align-self:
+    /// center` sits at y 75 and `flex-end` at y 150 (before, the declaration was dropped and every item sat at y 0, the
+    /// control row's place); `auto` under `align-items: center` follows the container (75); `-webkit-align-self: center`
+    /// is the same arm (75); a later rule's `auto` beats an earlier `center` under `flex-start` (0); `bogus` is recorded.
+    #[test]
+    fn align_self_engine() {
+        crate::ledger::reset();
+        let html = r#"<!doctype html><html><head><style>
+            .f { display: flex; width: 200px; height: 200px }
+            .k { width: 50px; height: 50px }
+            .c { align-self: center }
+            .e { align-self: flex-end }
+            .ai { align-items: center }
+            .au { align-self: auto }
+            .w { -webkit-align-self: center }
+            .fs { align-items: flex-start }
+            .c.au2 { align-self: auto }
+            .b { align-self: bogus }
+            </style></head><body style="margin:0">
+            <div id="n" class="f"><div id="nk" class="k"></div></div>
+            <div id="c" class="f"><div id="ck" class="k c"></div></div>
+            <div id="e" class="f"><div id="ek" class="k e"></div></div>
+            <div id="a" class="f ai"><div id="ak" class="k au"></div></div>
+            <div id="w" class="f"><div id="wk" class="k w"></div></div>
+            <div id="x" class="f fs"><div id="xk" class="k c au2"></div></div>
+            <div id="b" class="f"><div id="bk" class="k b"></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 1600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let top = |e: &mut crate::AetherEngine, k: &str, row: &str| imgalt_rect(e, k).1 - imgalt_rect(e, row).1;
+        let near = |v: f64, want: f64| (v - want).abs() <= 0.5;
+        let n = top(&mut e, "nk", "n");
+        assert!(near(n, 0.0), "control: no align-self sits at the top: {n}");
+        let c = top(&mut e, "ck", "c");
+        assert!(near(c, 75.0), "armed: align-self: center at y 75: {c}");
+        let f = top(&mut e, "ek", "e");
+        assert!(near(f, 150.0), "align-self: flex-end at y 150: {f}");
+        let a = top(&mut e, "ak", "a");
+        assert!(near(a, 75.0), "auto follows align-items: center: {a}");
+        let w = top(&mut e, "wk", "w");
+        assert!(near(w, 75.0), "-webkit-align-self: center: {w}");
+        let x = top(&mut e, "xk", "x");
+        assert!(near(x, 0.0), "a later rule's auto beats center under flex-start: {x}");
+        let snap = crate::ledger::snapshot();
+        assert!(snap.contains(crate::ledger::ApiCategory::Css, "align-self-value:bogus"), "the refused value is recorded");
+    }
+
+
+    // ---- AETHERCOLORSCHEMESYSTEMCOLORS (LEDGER SR1046): the system colour keywords paint and read under the element's color-scheme (named tail block) ----
+
+    /// AETHERCOLORSCHEMESYSTEMCOLORS (SR1046): a red body (red ink, red ground, so black / white / #121212 all stand out)
+    /// under `:root { color-scheme: <scheme> }`: `#t` CanvasText text, `#bg` a Canvas box, `#bb` a 4px ButtonBorder frame,
+    /// `#lk` LinkText text, `#ch` a span with no colour of its own inside a CanvasText `#cp`.
+    fn system_color_engine(scheme: &str) -> crate::AetherEngine {
+        let html = format!(r##"<!doctype html><html><head><style>
+            :root {{ color-scheme: {scheme} }}
+            body {{ margin: 0; font: 20px serif; color: rgb(255, 0, 0); background: rgb(255, 0, 0) }}
+            div {{ margin: 0 0 12px }}
+            #t {{ color: CanvasText }}
+            #bg {{ background: Canvas; height: 20px }}
+            #bb {{ border: 4px solid; border-color: ButtonBorder; width: 100px; height: 20px }}
+            #lk {{ color: LinkText }}
+            #cp {{ color: CanvasText }}
+            </style></head><body>
+            <div id="t">Text</div>
+            <div id="bg"></div>
+            <div id="bb"></div>
+            <div id="lk">Link</div>
+            <div id="cp"><span id="ch">Kid</span></div>
+        </body></html>"##);
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn system_color_white(c: (u8, u8, u8)) -> bool {
+        c.0 > 200 && c.1 > 200 && c.2 > 200
+    }
+
+    fn system_color_black(c: (u8, u8, u8)) -> bool {
+        c.0 < 60 && c.1 < 60 && c.2 < 60
+    }
+
+    fn system_color_dark_canvas(c: (u8, u8, u8)) -> bool {
+        c == (18, 18, 18)
+    }
+
+    fn system_color_dark_frame(c: (u8, u8, u8)) -> bool {
+        c == (133, 133, 133)
+    }
+
+    fn system_color_dark_link(c: (u8, u8, u8)) -> bool {
+        c.2 > 230 && (140..176).contains(&c.0) && (140..176).contains(&c.1)
+    }
+
+    /// AETHERCOLORSCHEMESYSTEMCOLORS (SR1046): `color: CanvasText` under dark paints white text and getComputedStyle
+    /// reads `rgb(255, 255, 255)`; a child with no colour of its own inherits the white.
+    #[test]
+    fn system_color_dark_canvastext_ink() {
+        let mut e = system_color_engine("dark");
+        assert!(css_wide_color_ink(&mut e, "t", system_color_white) > 3, "CanvasText is white under dark");
+        assert_eq!(css_wide_color_ink(&mut e, "t", system_color_black), 0, "no black text");
+        assert_eq!(font_shorthand_cs(&mut e, "t", "color"), "rgb(255, 255, 255)", "the CSSOM reads the resolved white");
+        assert!(css_wide_color_ink(&mut e, "ch", system_color_white) > 3, "the child inherits the white");
+    }
+
+    /// AETHERCOLORSCHEMESYSTEMCOLORS (SR1046): Canvas paints #121212, ButtonBorder the dark frame #858585, LinkText
+    /// #9e9eff under dark.
+    #[test]
+    fn system_color_dark_background_border_link() {
+        let mut e = system_color_engine("dark");
+        assert!(css_wide_color_ink(&mut e, "bg", system_color_dark_canvas) > 100, "Canvas is #121212 under dark");
+        assert!(css_wide_color_ink(&mut e, "bb", system_color_dark_frame) > 100, "ButtonBorder is #858585 under dark");
+        assert!(css_wide_color_ink(&mut e, "lk", system_color_dark_link) > 3, "LinkText is #9e9eff under dark");
+    }
+
+    /// AETHERCOLORSCHEMESYSTEMCOLORS (SR1046): the light twins (armed): css_core's light values, as before this arc.
+    #[test]
+    fn system_color_light_twins() {
+        for scheme in ["light", "normal", "light dark"] {
+            let mut e = system_color_engine(scheme);
+            assert!(css_wide_color_ink(&mut e, "t", system_color_black) > 3, "{scheme}: CanvasText is black");
+            assert_eq!(css_wide_color_ink(&mut e, "t", system_color_white), 0, "{scheme}: no white text");
+            assert_eq!(font_shorthand_cs(&mut e, "t", "color"), "rgb(0, 0, 0)", "{scheme}: the CSSOM reads black");
+            assert!(css_wide_color_ink(&mut e, "bg", system_color_white) > 100, "{scheme}: Canvas is white");
+            assert_eq!(css_wide_color_ink(&mut e, "bg", system_color_dark_canvas), 0, "{scheme}: no #121212");
+            assert_eq!(css_wide_color_ink(&mut e, "bb", system_color_dark_frame), 0, "{scheme}: no dark frame");
+            assert_eq!(css_wide_color_ink(&mut e, "lk", system_color_dark_link), 0, "{scheme}: no dark link blue");
+        }
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONSTYLETHICKNESS (LEDGER SR1038): text-decoration-style / -thickness paint (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): one 20px serif row per probe (the face's thickness 2px), black
+    /// text, red decorations, rows 20px apart: `#ds` solid underline (the twin), `#dw` wavy, `#dd` double, `#do` dotted,
+    /// `#dk` `text-decoration-thickness: 4px`, `#dh` the shorthand `underline wavy red 2px`; `#ls` / `#lw` line-through
+    /// solid / wavy.
+    fn text_decoration_style_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px; text-decoration-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="ds" style="text-decoration-line:underline">Hgjx Hgjx</div>
+            <div id="dw" style="text-decoration-line:underline;text-decoration-style:wavy">Hgjx Hgjx</div>
+            <div id="dd" style="text-decoration-line:underline;text-decoration-style:double">Hgjx Hgjx</div>
+            <div id="do" style="text-decoration-line:underline;text-decoration-style:dotted">Hgjx Hgjx</div>
+            <div id="dk" style="text-decoration-line:underline;text-decoration-thickness:4px">Hgjx Hgjx</div>
+            <div id="dh" style="text-decoration:underline wavy red 2px">Hgjx Hgjx</div>
+            <div id="ls" style="text-decoration-line:line-through">Hgjx Hgjx</div>
+            <div id="lw" style="text-decoration-line:line-through;text-decoration-style:wavy">Hgjx Hgjx</div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): the red pixels of element `id`'s rect extended 8px down, as
+    /// (the sorted distinct rows holding red, the sorted distinct columns holding red).
+    fn text_decoration_style_red(e: &mut crate::AetherEngine, id: &str) -> (Vec<usize>, Vec<usize>) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = (t.floor().max(0.0) as usize, ((t + h).ceil() as usize + 8).min(sh));
+        let (mut rows, mut cols) = (Vec::new(), Vec::new());
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if css_wide_red(imgalt_px(e, x, y)) {
+                    rows.push(y);
+                    cols.push(x);
+                }
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        cols.sort_unstable();
+        cols.dedup();
+        (rows, cols)
+    }
+
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): a wavy underline paints red above AND below the rows the solid
+    /// twin paints (the twin: one band of the face's thickness, 2 rows); the shorthand `underline wavy red 2px` the same.
+    #[test]
+    fn text_decoration_style_wavy_above_and_below() {
+        let mut e = text_decoration_style_engine();
+        let (solid, _) = text_decoration_style_red(&mut e, "ds");
+        assert_eq!(solid.len(), 2, "armed: the solid twin paints one 2-row band, got {solid:?}");
+        let solid_top = solid[0] as i64 - imgalt_rect(&mut e, "ds").1.floor() as i64;
+        let solid_bot = *solid.last().unwrap() as i64 - imgalt_rect(&mut e, "ds").1.floor() as i64;
+        for id in ["dw", "dh"] {
+            let (wavy, _) = text_decoration_style_red(&mut e, id);
+            assert!(!wavy.is_empty(), "#{id} paints red");
+            let top = imgalt_rect(&mut e, id).1.floor() as i64;
+            assert!((wavy[0] as i64 - top) < solid_top, "#{id} has red above the solid rows: {wavy:?} vs {solid:?}");
+            assert!((*wavy.last().unwrap() as i64 - top) > solid_bot, "#{id} has red below the solid rows: {wavy:?} vs {solid:?}");
+        }
+    }
+
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): a double underline paints two bands with a red-free row between;
+    /// the solid twin's rows are contiguous.
+    #[test]
+    fn text_decoration_style_double_two_rows() {
+        let mut e = text_decoration_style_engine();
+        let gap = |r: &[usize]| r.windows(2).any(|w| w[1] > w[0] + 1);
+        let (double, _) = text_decoration_style_red(&mut e, "dd");
+        assert!(double.len() >= 4 && gap(&double), "#dd paints two separated bands: {double:?}");
+        let (solid, _) = text_decoration_style_red(&mut e, "ds");
+        assert!(!gap(&solid), "armed: the solid twin is one band: {solid:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): a dotted underline leaves red-free columns between its dots; the
+    /// solid twin's columns are contiguous.
+    #[test]
+    fn text_decoration_style_dotted_gaps() {
+        let mut e = text_decoration_style_engine();
+        let gap = |c: &[usize]| c.windows(2).filter(|w| w[1] > w[0] + 1).count();
+        let (_, dotted) = text_decoration_style_red(&mut e, "do");
+        assert!(dotted.len() > 10 && gap(&dotted) > 5, "#do leaves gaps between dots: {} gaps", gap(&dotted));
+        let (_, solid) = text_decoration_style_red(&mut e, "ds");
+        assert!(solid.len() > 40 && gap(&solid) == 0, "armed: the solid twin has no gap column");
+    }
+
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): `text-decoration-thickness: 4px` paints a 4-row band (the solid
+    /// twin at the face's thickness: 2 rows).
+    #[test]
+    fn text_decoration_style_thickness_band() {
+        let mut e = text_decoration_style_engine();
+        let (thick, _) = text_decoration_style_red(&mut e, "dk");
+        assert_eq!(thick.len(), 4, "#dk paints 4 rows: {thick:?}");
+        let (solid, _) = text_decoration_style_red(&mut e, "ds");
+        assert_eq!(solid.len(), 2, "armed: the twin paints 2 rows: {solid:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): a line-through takes the style the same way: wavy spans more rows
+    /// than the solid line-through, above and below it.
+    #[test]
+    fn text_decoration_style_line_through_wavy() {
+        let mut e = text_decoration_style_engine();
+        let (solid, _) = text_decoration_style_red(&mut e, "ls");
+        let (wavy, _) = text_decoration_style_red(&mut e, "lw");
+        assert_eq!(solid.len(), 2, "armed: the solid line-through is one 2-row band: {solid:?}");
+        let (ts, tw) = (imgalt_rect(&mut e, "ls").1.floor() as i64, imgalt_rect(&mut e, "lw").1.floor() as i64);
+        assert!(!wavy.is_empty(), "#lw paints red");
+        assert!((wavy[0] as i64 - tw) < (solid[0] as i64 - ts), "#lw reaches above: {wavy:?} vs {solid:?}");
+        assert!((*wavy.last().unwrap() as i64 - tw) > (*solid.last().unwrap() as i64 - ts), "#lw reaches below");
+    }
+
+
+    // ---- AETHERCSSTEXTDECORATIONPROPAGATEINK (LEDGER SR1053): currentcolor resolves at the decorating box, not the run (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): 20px serif rows of black text 12px apart, each probe a child span of a
+    /// decorating parent: `#pu` blue under a red `u`; `#pc` blue with its own underline under a red `u`; `#pg` blue under a
+    /// red parent whose line is an explicit green; `#pa` red under a link (UA link blue (0, 0, 238)); `#pn` an uncoloured
+    /// span under a plain underlined div (the control).
+    fn text_decoration_propagate_ink_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div><u style="color:red"><span id="pu" style="color:blue">Hgjx Hgjx</span></u></div>
+            <div><u style="color:red"><span id="pc" style="color:blue;text-decoration:underline">Hgjx Hgjx</span></u></div>
+            <div style="color:red;text-decoration:underline green"><span id="pg" style="color:blue">Hgjx Hgjx</span></div>
+            <div><a href="#x"><span id="pa" style="color:red">Hgjx Hgjx</span></a></div>
+            <div style="text-decoration:underline"><span id="pn">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): `<u style="color:red"><span style="color:blue">` underlines in the
+    /// decorating box's RED under blue glyphs (Chromium); before SR1053 the line took the run's blue.
+    #[test]
+    fn text_decoration_propagate_ink_u_red_child_blue() {
+        let mut e = text_decoration_propagate_ink_engine();
+        assert!(text_decoration_ink(&mut e, "pu", css_wide_red) > 40, "#pu paints the u's red underline");
+        assert!(text_decoration_ink(&mut e, "pu", css_wide_blue) > 40, "armed: #pu's glyphs are blue");
+    }
+
+    /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): a child with its own `text-decoration: underline` is its own decorating
+    /// box: its line is its own blue, no red.
+    #[test]
+    fn text_decoration_propagate_ink_child_own_line() {
+        let mut e = text_decoration_propagate_ink_engine();
+        assert!(text_decoration_ink(&mut e, "pc", css_wide_blue) > 40, "#pc paints blue");
+        assert_eq!(text_decoration_ink(&mut e, "pc", css_wide_red), 0, "#pc's own line is blue, not the u's red");
+    }
+
+    /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): an explicit `text-decoration-color` (green) on the decorating parent
+    /// wins over both its red colour and the child's blue.
+    #[test]
+    fn text_decoration_propagate_ink_explicit_parent_wins() {
+        let mut e = text_decoration_propagate_ink_engine();
+        assert!(text_decoration_ink(&mut e, "pg", css_wide_green) > 40, "#pg paints the parent's green line");
+        assert_eq!(text_decoration_ink(&mut e, "pg", css_wide_red), 0, "#pg paints no red");
+    }
+
+    /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): a link's underline is the link colour (the UA (0, 0, 238), Chromium's
+    /// -webkit-link) under a red child.
+    #[test]
+    fn text_decoration_propagate_ink_link_colour() {
+        let mut e = text_decoration_propagate_ink_engine();
+        assert!(text_decoration_ink(&mut e, "pa", css_wide_blue) > 40, "#pa paints the link-blue underline");
+        assert!(text_decoration_ink(&mut e, "pa", css_wide_red) > 40, "armed: #pa's glyphs are red");
+    }
+
+    /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): the control: an uncoloured child of a plain underlined div paints its
+    /// line black, no red.
+    #[test]
+    fn text_decoration_propagate_ink_plain_control() {
+        let mut e = text_decoration_propagate_ink_engine();
+        assert!(text_decoration_ink(&mut e, "pn", text_decoration_black) > 40, "#pn paints black");
+        assert_eq!(text_decoration_ink(&mut e, "pn", css_wide_red), 0, "#pn paints no red");
+    }
+
+    // ---- AETHERCSSOMCOLUMNSREST (LEDGER SR1036): white-space's longhands and text-decoration-color as report columns (named tail block) ----
+
+    /// AETHERCSSOMCOLUMNSREST (SR1036): one div per white-space value (and a child of the pre div), and one div per
+    /// text-decoration-color case: an author red, unset on green text, `currentcolor` on green text, the
+    /// `text-decoration` shorthand's reset on green text, and a `color: inherit` child of a blue parent.
+    fn cssom_columns_rest_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            #dg, #dc, #ds { color: green }
+            #dc { text-decoration-color: currentcolor }
+            #ds { text-decoration: underline }
+            </style></head><body style="margin:0;font:16px serif">
+            <div id="wn">a</div>
+            <div id="wp" style="white-space:pre"><div id="wpc">a</div></div>
+            <div id="ww" style="white-space:nowrap">a</div>
+            <div id="wr" style="white-space:pre-wrap">a</div>
+            <div id="wl" style="white-space:pre-line">a</div>
+            <div id="wb" style="white-space:break-spaces">a</div>
+            <div id="dr" style="text-decoration-color:red">a</div>
+            <div id="dg">a</div>
+            <div id="dc">a</div>
+            <div id="ds">a</div>
+            <div style="color:blue"><div id="di" style="color:inherit">a</div></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOMCOLUMNSREST (SR1036): white-space-collapse / text-wrap-mode read the css-text-4 pair of the one
+    /// white-space code (Chromium: normal is collapse / wrap); the pre div's child inherits preserve / nowrap.
+    #[test]
+    fn cssom_columns_rest_white_space_longhands() {
+        let mut e = cssom_columns_rest_engine();
+        for (id, collapse, wrap) in [
+            ("wn", "collapse", "wrap"),
+            ("wp", "preserve", "nowrap"),
+            ("wpc", "preserve", "nowrap"),
+            ("ww", "collapse", "nowrap"),
+            ("wr", "preserve", "wrap"),
+            ("wl", "preserve-breaks", "wrap"),
+            ("wb", "break-spaces", "wrap"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "getPropertyValue('white-space-collapse')"), collapse, "#{id}: white-space-collapse");
+            assert_eq!(font_shorthand_cs(&mut e, id, "getPropertyValue('text-wrap-mode')"), wrap, "#{id}: text-wrap-mode");
+        }
+    }
+
+    /// AETHERCSSOMCOLUMNSREST (SR1036): text-decoration-color reads SR1018's field, currentcolor (and unset) resolved
+    /// to the element's colour as Chromium reports it.
+    #[test]
+    fn cssom_columns_rest_decoration_color() {
+        let mut e = cssom_columns_rest_engine();
+        for (id, want) in [
+            ("dr", "rgb(255, 0, 0)"),
+            ("dg", "rgb(0, 128, 0)"),
+            ("dc", "rgb(0, 128, 0)"),
+            ("ds", "rgb(0, 128, 0)"),
+            ("di", "rgb(0, 0, 255)"),
+            ("wn", "rgb(0, 0, 0)"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "getPropertyValue('text-decoration-color')"), want, "#{id}: text-decoration-color");
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationColor"), want, "#{id}: textDecorationColor");
+        }
+    }
+
+    /// AETHERCSSOMCOLUMNSREST (SR1036): the three columns sit after direction (no earlier index moves) and the
+    /// computed declaration enumerates all 24.
+    #[test]
+    fn cssom_columns_rest_report_width() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1036 fold: unicode-bidi (SR1008) sits at 21 before the three (SR1096: nine box-side columns appended, 34; SR1103: three border side style columns, 37; SR1104: three border side colour columns, 40); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(crate::css::REPORT_PROPS[20], "direction");
+        assert_eq!(&crate::css::REPORT_PROPS[22..25], &["white-space-collapse", "text-wrap-mode", "text-decoration-color"]); // SR1096: the nine box-side columns follow at 25..34
+        let mut e = cssom_columns_rest_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('wn')).length)"), "56"); // SR1036 fold: 25 columns with unicode-bidi (SR1096: 34 with the nine box-side columns; SR1103: 37 with the three border side style columns); SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('wn')).item(24)"), "text-decoration-color"); // SR1096: still column 24 (the box-side columns append after it)
+    }
+
+    // ---- AETHERCSSPLACESHORTHANDS (LEDGER SR1074): css-align-3 §6.4 / §7.4 / §8.3 place-content / place-items / place-self (named tail block) ----
+
+    /// AETHERCSSPLACESHORTHANDS (SR1074): 200 x 200 flex containers, one 50 x 50 child each, the rules in a sheet:
+    /// `place-content: center` on a wrapping container centres the child on both axes (75, 75; before, the declaration
+    /// was dropped and the child sat at 0, 0, the control's place); on a nowrap (single-line) container align-content
+    /// has no effect (css-flexbox §9.4), so only the justify half moves it (75, 0); `bogus` is refused by both arms.
+    #[test]
+    fn place_content_center_engine() {
+        crate::ledger::reset();
+        let html = r#"<!doctype html><html><head><style>
+            .f { display: flex; width: 200px; height: 200px }
+            .w { flex-wrap: wrap }
+            .k { width: 50px; height: 50px }
+            .pc { place-content: center }
+            .b { place-content: bogus }
+            </style></head><body style="margin:0">
+            <div id="n" class="f w"><div id="nk" class="k"></div></div>
+            <div id="c" class="f w pc"><div id="ck" class="k"></div></div>
+            <div id="s" class="f pc"><div id="sk" class="k"></div></div>
+            <div id="b" class="f w b"><div id="bk" class="k"></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 1000));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let at = |e: &mut crate::AetherEngine, k: &str, row: &str| {
+            let (a, b) = (imgalt_rect(e, k), imgalt_rect(e, row));
+            (a.0 - b.0, a.1 - b.1)
+        };
+        let near = |v: (f64, f64), want: (f64, f64)| (v.0 - want.0).abs() <= 0.5 && (v.1 - want.1).abs() <= 0.5;
+        let n = at(&mut e, "nk", "n");
+        assert!(near(n, (0.0, 0.0)), "control: no place-content sits at the start: {n:?}");
+        let c = at(&mut e, "ck", "c");
+        assert!(near(c, (75.0, 75.0)), "armed: place-content: center on a wrapping row at (75, 75): {c:?}");
+        let s = at(&mut e, "sk", "s");
+        assert!(near(s, (75.0, 0.0)), "single-line: the justify half only: {s:?}");
+        let b = at(&mut e, "bk", "b");
+        assert!(near(b, (0.0, 0.0)), "bogus: nothing written: {b:?}");
+        let snap = crate::ledger::snapshot();
+        assert!(snap.contains(crate::ledger::ApiCategory::Css, "align-content-value:bogus"), "the align half's refusal is recorded");
+    }
+
+    /// AETHERCSSPLACESHORTHANDS (SR1074): `place-items: center` on a 200px-tall flex row puts its 50 x 50 child at
+    /// y 75 (x stays 0: SR1088 applies the justify-items half, which flex layout ignores, css-align-3 §6.1; the
+    /// `place-justify-dropped:` record is retired); `place-self: center` on an item the same.
+    #[test]
+    fn place_items_center_engine() {
+        crate::ledger::reset();
+        let html = r#"<!doctype html><html><head><style>
+            .f { display: flex; width: 200px; height: 200px }
+            .k { width: 50px; height: 50px }
+            .pi { place-items: center }
+            .ps { place-self: center }
+            </style></head><body style="margin:0">
+            <div id="n" class="f"><div id="nk" class="k"></div></div>
+            <div id="i" class="f pi"><div id="ik" class="k"></div></div>
+            <div id="p" class="f"><div id="pk" class="k ps"></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 1000));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let at = |e: &mut crate::AetherEngine, k: &str, row: &str| {
+            let (a, b) = (imgalt_rect(e, k), imgalt_rect(e, row));
+            (a.0 - b.0, a.1 - b.1)
+        };
+        let near = |v: (f64, f64), want: (f64, f64)| (v.0 - want.0).abs() <= 0.5 && (v.1 - want.1).abs() <= 0.5;
+        let n = at(&mut e, "nk", "n");
+        assert!(near(n, (0.0, 0.0)), "control: the child sits at the top: {n:?}");
+        let i = at(&mut e, "ik", "i");
+        assert!(near(i, (0.0, 75.0)), "armed: place-items: center at y 75, x 0: {i:?}");
+        let p = at(&mut e, "pk", "p");
+        assert!(near(p, (0.0, 75.0)), "place-self: center at y 75: {p:?}");
+        let snap = crate::ledger::snapshot();
+        assert!(!snap.contains(crate::ledger::ApiCategory::Css, "place-justify-dropped:center"), "SR1088: the justify half is applied, not recorded");
+    }
+
+    // ---- AETHERCSSJUSTIFYITEMSSELF (LEDGER SR1088): css-align-3 §6.2 / §6.3 justify-items / justify-self (named tail block) ----
+
+    /// AETHERCSSJUSTIFYITEMSSELF (SR1088): (a) `justify-items: center` / `justify-self: end` on a 200 x 200 flex row are
+    /// parsed (no `property:` unhandled record) and ignored by flex layout (css-align-3 §6.1): the 50 x 50 child stays
+    /// at x 0; a bogus value is refused and recorded. (b) an abspos 50 x 50 box with `left: 0; right: 0` in a 200px
+    /// relative box is aligned by `justify-self: center` in its inset-modified containing block: x 75 (control: 0).
+    #[test]
+    fn justify_items_self_engine() {
+        crate::ledger::reset();
+        let html = r#"<!doctype html><html><head><style>
+            .f { display: flex; width: 200px; height: 200px }
+            .k { width: 50px; height: 50px }
+            .ji { justify-items: center }
+            .js { justify-self: end }
+            .jb { justify-items: bogus }
+            .r { position: relative; width: 200px; height: 100px }
+            .a { position: absolute; left: 0; right: 0; top: 0; width: 50px; height: 50px }
+            .jc { justify-self: center }
+            </style></head><body style="margin:0">
+            <div id="i" class="f ji"><div id="ik" class="k"></div></div>
+            <div id="s" class="f"><div id="sk" class="k js"></div></div>
+            <div id="b" class="f jb"><div id="bk" class="k"></div></div>
+            <div id="r" class="r"><div id="rk" class="a jc"></div></div>
+            <div id="c" class="r"><div id="ck" class="a"></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 1000));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let at = |e: &mut crate::AetherEngine, k: &str, row: &str| {
+            let (a, b) = (imgalt_rect(e, k), imgalt_rect(e, row));
+            (a.0 - b.0, a.1 - b.1)
+        };
+        let near = |v: (f64, f64), want: (f64, f64)| (v.0 - want.0).abs() <= 0.5 && (v.1 - want.1).abs() <= 0.5;
+        for (k, row) in [("ik", "i"), ("sk", "s"), ("bk", "b")] {
+            let v = at(&mut e, k, row);
+            assert!(near(v, (0.0, 0.0)), "{k}: flex ignores justify-items / justify-self: {v:?}");
+        }
+        let c = at(&mut e, "ck", "c");
+        assert!(near(c, (0.0, 0.0)), "control: the abspos box without justify-self sits at x 0: {c:?}");
+        let r = at(&mut e, "rk", "r");
+        assert!(near(r, (75.0, 0.0)), "armed: justify-self: center centres the abspos box at x 75: {r:?}");
+        let snap = crate::ledger::snapshot();
+        assert!(!snap.contains(crate::ledger::ApiCategory::Css, "property:justify-items"), "justify-items has an arm");
+        assert!(!snap.contains(crate::ledger::ApiCategory::Css, "property:justify-self"), "justify-self has an arm");
+        assert!(snap.contains(crate::ledger::ApiCategory::Css, "justify-items-value:bogus"), "the bogus value is refused and recorded");
+    }
+
+    // ---- AETHERCSSCARETCOLOR (LEDGER SR1040): caret-color paints the focused text control's caret (named tail block) ----
+
+    /// AETHERCSSCARETCOLOR (SR1040): `body` holds one `autofocus` control `#f` (the `focused_field_paints_caret_and_ring`
+    /// shape: margin 10px, empty value); the engine after its first frame, with the caret in its visible phase.
+    fn caret_color_engine(body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<html><body style="margin:0">{body}</body></html>"#);
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 120));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSCARETCOLOR (SR1040): the columns of `#f`'s mid-height row inside its 2px edges whose pixel passes `hue`.
+    fn caret_color_cols(e: &crate::AetherEngine, hue: fn((u8, u8, u8)) -> bool) -> Vec<u32> {
+        let f = dom_by_id(e, "f");
+        let (x, y, w, h) = e.box_of(&f).unwrap();
+        let mid = (y + h / 2.0) as u32;
+        ((x as u32 + 2)..((x + w) as u32 - 2)).filter(|&cx| hue(imgalt_px(e, cx as usize, mid as usize))).collect()
+    }
+
+    fn caret_color_dark(c: (u8, u8, u8)) -> bool {
+        c.0 < 60
+    }
+
+    /// AETHERCSSCARETCOLOR (SR1040): `caret-color: red` paints the caret one red column (the field text stays FieldText);
+    /// armed: the plain field's caret is one dark column and no red.
+    #[test]
+    fn caret_color_red_paints_red() {
+        let e = caret_color_engine(r#"<input id="f" autofocus style="margin:10px;caret-color:red" value="">"#);
+        assert_eq!(caret_color_cols(&e, css_wide_red).len(), 1, "one red caret column");
+        assert!(caret_color_cols(&e, caret_color_dark).is_empty(), "no dark caret");
+        let plain = caret_color_engine(r#"<input id="f" autofocus style="margin:10px" value="">"#);
+        assert_eq!(caret_color_cols(&plain, caret_color_dark).len(), 1, "armed: the plain caret is the ink");
+        assert!(caret_color_cols(&plain, css_wide_red).is_empty(), "armed: the plain caret is not red");
+    }
+
+    /// AETHERCSSCARETCOLOR (SR1040): caret-color is inherited: an input under `caret-color: red` paints a red caret, and
+    /// so does one that says `caret-color: inherit`.
+    #[test]
+    fn caret_color_inherits_to_input() {
+        let e = caret_color_engine(r#"<div style="caret-color:red"><input id="f" autofocus style="margin:10px" value=""></div>"#);
+        assert_eq!(caret_color_cols(&e, css_wide_red).len(), 1, "the parent's red caret");
+        let e = caret_color_engine(r#"<div style="caret-color:red"><input id="f" autofocus style="margin:10px;caret-color:inherit" value=""></div>"#);
+        assert_eq!(caret_color_cols(&e, css_wide_red).len(), 1, "caret-color: inherit takes the parent's red");
+    }
+
+    /// AETHERCSSCARETCOLOR (SR1040): `caret-color: auto` is the control's currentcolor: under `color: blue` (and a parent's
+    /// red caret-color it resets) the caret is blue.
+    #[test]
+    fn caret_color_auto_is_currentcolor() {
+        let e = caret_color_engine(r#"<div style="caret-color:red"><input id="f" autofocus style="margin:10px;color:blue;caret-color:auto" value=""></div>"#);
+        assert_eq!(caret_color_cols(&e, css_wide_blue).len(), 1, "one blue caret column");
+        assert!(caret_color_cols(&e, css_wide_red).is_empty(), "auto drops the parent's red");
+    }
+
+    /// AETHERCSSCARETCOLOR (SR1040): `caret-color: transparent` (the hide-the-caret idiom) paints no caret.
+    #[test]
+    fn caret_color_transparent_hides_caret() {
+        let e = caret_color_engine(r#"<input id="f" autofocus style="margin:10px;caret-color:transparent" value="">"#);
+        assert!(caret_color_cols(&e, caret_color_dark).is_empty(), "no dark caret");
+        assert!(caret_color_cols(&e, css_wide_red).is_empty(), "no red");
+    }
+
+    /// AETHERCSSCARETCOLOR (SR1040): a focused textarea's caret reads caret-color too: red pixels inside its 2px edges;
+    /// armed: a plain textarea paints none.
+    #[test]
+    fn caret_color_textarea() {
+        let red_px = |e: &crate::AetherEngine| {
+            let f = dom_by_id(e, "f");
+            let (x, y, w, h) = e.box_of(&f).unwrap();
+            let mut n = 0;
+            for py in (y as u32 + 2)..((y + h) as u32 - 2) {
+                for px in (x as u32 + 2)..((x + w) as u32 - 2) {
+                    if css_wide_red(imgalt_px(e, px as usize, py as usize)) {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        let e = caret_color_engine(r#"<textarea id="f" autofocus style="margin:10px;caret-color:red"></textarea>"#);
+        assert!(red_px(&e) >= 8, "a red caret in the textarea");
+        let plain = caret_color_engine(r#"<textarea id="f" autofocus style="margin:10px"></textarea>"#);
+        assert_eq!(red_px(&plain), 0, "armed: the plain textarea caret is not red");
+    }
+
+    // ---- AETHERCSSSUPPORTSVALUE (LEDGER SR1048): @supports checks the whole declaration, the value through layout_core's parse road (named tail block) ----
+
+    /// AETHERCSSSUPPORTSVALUE (SR1048): a grid-or-fallback page: `@supports (display: grid)` makes `.x` red,
+    /// `@supports not (display: grid)` makes it green; Aether cannot lay grid out, so the fallback applies (before SR1048
+    /// the name-only check answered true and `.x` painted red). `@supports (display: flex)` makes `.y` red (armed: a
+    /// supported condition still applies its block).
+    #[test]
+    fn supports_value_engine_grid_fallback() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (display: grid) { .x { color: rgb(255, 0, 0) } }
+            @supports not (display: grid) { .x { color: green } }
+            @supports (display: flex) { .y { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0;font:20px serif">
+            <div id="x" class="x">Hello</div>
+            <div id="y" class="y">Hello</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "y", "color"), "rgb(255, 0, 0)", "armed: @supports (display: flex) applies");
+        assert!(css_wide_color_ink(&mut e, "y", css_wide_red) > 3, "armed: #y paints red");
+        assert_eq!(font_shorthand_cs(&mut e, "x", "color"), "rgb(0, 128, 0)", "the not (display: grid) fallback wins");
+        assert!(css_wide_color_ink(&mut e, "x", css_wide_green) > 3, "#x paints green");
+        assert_eq!(css_wide_color_ink(&mut e, "x", css_wide_red), 0, "#x paints no red");
+    }
+
+    // ---- AETHERLINEHEIGHTCALCNEGATIVECLAMP (LEDGER SR1054): a negative calc() line-height is a zero line box (named tail block) ----
+
+    /// AETHERLINEHEIGHTCALCNEGATIVECLAMP (SR1054): two-line divs ("Hello Hello" in 60px) at `calc(-4px)`,
+    /// `calc(0px - 5px)` and the `normal` twin.
+    fn line_height_calc_negative_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0;font:16px serif">
+            <div id="c4" style="width:60px;line-height:calc(-4px)">Hello Hello</div>
+            <div id="c5" style="width:60px;line-height:calc(0px - 5px)">Hello Hello</div>
+            <div id="cn" style="width:60px;line-height:normal">Hello Hello</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERLINEHEIGHTCALCNEGATIVECLAMP (SR1054): css-values-4 §10.9 clamps a negative calc() to 0, so the two-line block
+    /// is 0 px tall (it laid out as `normal`); the `normal` twin is two lines tall (armed).
+    #[test]
+    fn line_height_calc_negative_box_height() {
+        let mut e = line_height_calc_negative_engine();
+        for id in ["c4", "c5"] {
+            let h = imgalt_rect(&mut e, id).3;
+            assert_eq!(h, 0.0, "#{id}: two zero line boxes");
+        }
+        let h = imgalt_rect(&mut e, "cn").3;
+        assert!(h > 20.0, "#cn: two normal lines ({h})");
+    }
+
+    /// AETHERLINEHEIGHTCALCNEGATIVECLAMP (SR1054): getComputedStyle reads `0px` for a negative calc() (it read `normal`).
+    #[test]
+    fn line_height_calc_negative_cssom() {
+        let mut e = line_height_calc_negative_engine();
+        for id in ["c4", "c5"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "lineHeight"), "0px", "#{id}");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "cn", "lineHeight"), "normal");
+    }
+
+    // ---- AETHERCSSBORDERCOLORONEROAD (LEDGER SR1098): border-color takes ONE road; a colour creates no side (named tail block) ----
+
+    /// AETHERCSSBORDERCOLORONEROAD (SR1098): two 40x20 boxes, rows 12px apart, under a green body ink: `#oa` `border: 2px
+    /// solid; border-top-style: none; border-color: red`; `#ob` `border-top-style: solid; border-color: red`.
+    fn border_color_one_road_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            </style></head><body style="margin:0;font:20px serif;color:rgb(0, 160, 0)">
+            <div id="oa" style="width:40px;height:20px;border:2px solid;border-top-style:none;border-color:red"></div>
+            <div id="ob" style="width:40px;height:20px;border-top-style:solid;border-color:red"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBORDERCOLORONEROAD (SR1098): css-backgrounds-3 §4.3 a colour creates no side: `#oa` paints no top edge
+    /// (before SR1098 the one-value road re-created a 2px red top), its left edge red (armed); `#ob` paints its top red
+    /// (armed) and no other edge (before SR1098 a fabricated 3px red frame on the three styleless sides).
+    #[test]
+    fn border_color_one_road_paints() {
+        let mut e = border_color_one_road_engine();
+        let a = border_side_color_edges(&mut e, "oa");
+        assert!(!css_wide_red(a[0]), "#oa: no top edge: {:?}", a[0]);
+        assert!(css_wide_red(a[3]), "armed: #oa's left edge is red: {:?}", a[3]);
+        let b = border_side_color_edges(&mut e, "ob");
+        assert!(css_wide_red(b[0]), "armed: #ob's top is red: {:?}", b[0]);
+        for (i, c) in b.iter().enumerate().skip(1) {
+            assert!(!css_wide_red(*c), "#ob: side {i} paints no red: {c:?}");
+        }
+    }
+
+    // ---- AETHERCSSBACKGROUNDMULTILAYER (LEDGER SR1052): background-image is a comma layer list, painted bottom-up (named tail block) ----
+
+    /// AETHERCSSBACKGROUNDMULTILAYER (SR1052): one 20px row per probe at 400 px wide, rows 12px apart. The image is a
+    /// 2x2 checkerboard PNG data: URL (two opaque red pixels, two transparent: tiled, half the box red, the rest a hole),
+    /// the gradient solid blue. `.ug` url over gradient, `.u` / `.g` its one-layer twins, `.gu` gradient over url,
+    /// `.rp.g2` a url rule then a later gradient rule, `.sh` the shorthand's url over gradient.
+    fn background_multi_layer_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            div { margin: 0 0 12px; height: 20px }
+            .ug { background-image: url(PNG), linear-gradient(rgb(0, 0, 255), rgb(0, 0, 255)) }
+            .u { background-image: url(PNG) }
+            .g { background-image: linear-gradient(rgb(0, 0, 255), rgb(0, 0, 255)) }
+            .gu { background-image: linear-gradient(rgb(0, 0, 255), rgb(0, 0, 255)), url(PNG) }
+            .rp { background-image: url(PNG) }
+            .rp.g2 { background-image: linear-gradient(rgb(0, 0, 255), rgb(0, 0, 255)) }
+            .sh { background: url(PNG), linear-gradient(rgb(0, 0, 255), rgb(0, 0, 255)) }
+            </style></head><body style="margin:0">
+            <div id="ug" class="ug"></div>
+            <div id="u" class="u"></div>
+            <div id="g" class="g"></div>
+            <div id="gu" class="gu"></div>
+            <div id="rp" class="rp g2"></div>
+            <div id="sh" class="sh"></div>
+        </body></html>"#
+            .replace("PNG", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8AARFAA4gAAI+4D/QU7+oQAAAAASUVORK5CYII=");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBACKGROUNDMULTILAYER (SR1052): `url(PNG), linear-gradient(..)` paints the image's opaque pixels on top and
+    /// the gradient through its holes; the url-only twin shows no blue and the gradient-only twin no red (armed).
+    #[test]
+    fn background_multi_layer_url_over_gradient() {
+        let mut e = background_multi_layer_engine();
+        assert!(css_wide_color_ink(&mut e, "u", css_wide_red) > 100, "the url-only twin paints red (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "u", css_wide_blue), 0, "the url-only twin has no blue (armed)");
+        assert!(css_wide_color_ink(&mut e, "g", css_wide_blue) > 100, "the gradient-only twin paints blue (armed)");
+        assert_eq!(css_wide_color_ink(&mut e, "g", css_wide_red), 0, "the gradient-only twin has no red (armed)");
+        assert!(css_wide_color_ink(&mut e, "ug", css_wide_red) > 100, "the top image's opaque pixels");
+        assert!(css_wide_color_ink(&mut e, "ug", css_wide_blue) > 100, "the gradient through the image's holes");
+    }
+
+    /// AETHERCSSBACKGROUNDMULTILAYER (SR1052): the first layer is on top: an opaque gradient listed before the url covers
+    /// it (no red); a later rule's gradient replaces an earlier rule's url (no red); the shorthand's two layers both paint.
+    #[test]
+    fn background_multi_layer_order_replace_shorthand() {
+        let mut e = background_multi_layer_engine();
+        assert!(css_wide_color_ink(&mut e, "gu", css_wide_blue) > 100, "the top gradient paints");
+        assert_eq!(css_wide_color_ink(&mut e, "gu", css_wide_red), 0, "the url under an opaque gradient is covered");
+        assert!(css_wide_color_ink(&mut e, "rp", css_wide_blue) > 100, "the later rule's gradient paints");
+        assert_eq!(css_wide_color_ink(&mut e, "rp", css_wide_red), 0, "the earlier rule's url is replaced");
+        assert!(css_wide_color_ink(&mut e, "sh", css_wide_red) > 100, "shorthand: the url layer");
+        assert!(css_wide_color_ink(&mut e, "sh", css_wide_blue) > 100, "shorthand: the gradient layer");
+    }
+
+    // ---- AETHERCSSBACKGROUNDSHORTHANDRESET (LEDGER SR1061): the background shorthand resets every omitted longhand (named tail block) ----
+
+    /// AETHERCSSBACKGROUNDSHORTHANDRESET (SR1061): SR1052's 2x2 red checker PNG; `.k` the image alone, `.r` the image then
+    /// `background: rgb(0, 128, 0)` in one block, `.x.y` the image rule then a later shorthand rule. css-backgrounds-3
+    /// §3.10: the shorthand resets the image, so `.r` and `.x.y` paint only green (Chromium: plain green).
+    #[test]
+    fn background_shorthand_reset_paints_colour_only() {
+        let html = r#"<!doctype html><html><head><style>
+            div { margin: 0 0 12px; height: 20px }
+            .k { background-image: url(PNG) }
+            .r { background-image: url(PNG); background: rgb(0, 128, 0) }
+            .x { background-image: url(PNG) }
+            .x.y { background: rgb(0, 128, 0) }
+            </style></head><body style="margin:0">
+            <div id="k" class="k"></div>
+            <div id="r" class="r"></div>
+            <div id="xy" class="x y"></div>
+        </body></html>"#
+            .replace("PNG", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8AARFAA4gAAI+4D/QU7+oQAAAAASUVORK5CYII=");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        assert!(css_wide_color_ink(&mut e, "k", css_wide_red) > 100, "the image alone paints its checker (armed)");
+        assert!(css_wide_color_ink(&mut e, "r", css_wide_green) > 100, "one block: the shorthand's green");
+        assert_eq!(css_wide_color_ink(&mut e, "r", css_wide_red), 0, "one block: no checker pixel");
+        assert!(css_wide_color_ink(&mut e, "xy", css_wide_green) > 100, "a later rule: the shorthand's green");
+        assert_eq!(css_wide_color_ink(&mut e, "xy", css_wide_red), 0, "a later rule: the earlier image is reset");
+    }
+
+    // ---- AETHERCSSBACKGROUNDLAYERPROPS (LEDGER SR1070): background-repeat / -position / -size are per-layer lists (named tail block) ----
+
+    /// AETHERCSSBACKGROUNDLAYERPROPS (SR1070): 400x20 rows 12px apart; G is a 1x1 opaque green PNG, B a 1x1 opaque blue
+    /// one. `.lh` the longhand lists, `.sh` the shorthand (a logo over a texture), `.one` G alone repeating (control).
+    fn background_layer_props_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            div { margin: 0 0 12px; height: 20px }
+            .lh { background-image: url(G), url(B); background-repeat: no-repeat, repeat; background-position: center, 0 0;
+                  background-size: 2px 2px, auto }
+            .sh { background: url(G) no-repeat center / 2px 2px, url(B) repeat }
+            .one { background: url(G) }
+            </style></head><body style="margin:0">
+            <div id="lh" class="lh"></div>
+            <div id="sh" class="sh"></div>
+            <div id="one" class="one"></div>
+        </body></html>"#
+            .replace("url(G)", "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgOMHwHwADXAHInah2ygAAAABJRU5ErkJggg==)")
+            .replace("url(B)", "url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/5ncLrgAAAABJRU5ErkJggg==)");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBACKGROUNDLAYERPROPS (SR1070): the top layer `no-repeat` at `center / 2px 2px` paints its green ONCE at
+    /// the box centre and the repeating bottom layer tiles blue everywhere else, for the longhand lists and the
+    /// shorthand alike (before: the repeat list was dropped / the last repeat word won, so green tiled the whole box and
+    /// hid the blue); the one-layer repeating twin paints green across the box (armed control).
+    #[test]
+    fn background_layer_props_top_once_bottom_tiles() {
+        let mut e = background_layer_props_engine();
+        assert!(css_wide_color_ink(&mut e, "one", css_wide_green) > 1000, "a repeating G tiles the whole box (armed)");
+        for id in ["lh", "sh"] {
+            let green = css_wide_color_ink(&mut e, id, css_wide_green);
+            assert!((1..=9).contains(&green), "{id}: the top layer paints once, about 2x2 px, got {green} green px");
+            assert!(css_wide_color_ink(&mut e, id, css_wide_blue) > 1000, "{id}: the bottom layer tiles the box");
+            let (l, t, w, h) = imgalt_rect(&mut e, id);
+            let (cx, cy) = ((l + w / 2.0) as usize, (t + h / 2.0) as usize);
+            assert!(css_wide_green(imgalt_px(&e, cx, cy)), "{id}: the centre pixel is the top layer's green");
+            assert!(css_wide_blue(imgalt_px(&e, l as usize + 2, t as usize + 2)), "{id}: a corner pixel is the bottom layer's blue");
+        }
+    }
+
+
+    // ---- AETHERTEXTALIGNJUSTIFY (LEDGER SR1057): css-text-3 §7.1 text-align: justify (named tail block) ----
+
+    /// AETHERTEXTALIGNJUSTIFY (SR1057): getComputedStyle reads `justify` back (its own code, not start); the start twin
+    /// reads `start`.
+    #[test]
+    fn text_align_justify_reads_back() {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <p id="j" style="text-align: justify">a b</p><p id="s" style="text-align: start">a b</p>
+            <div style="text-align: justify"><p id="i">a b</p></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "j", "textAlign"), "justify", "text-align: justify reads back");
+        assert_eq!(font_shorthand_cs(&mut e, "s", "textAlign"), "start", "the start twin");
+        assert_eq!(font_shorthand_cs(&mut e, "i", "textAlign"), "justify", "justify is inherited");
+    }
+
+    /// AETHERTEXTALIGNJUSTIFY (SR1057): a justified monospace paragraph over three lines: every line but the last ends
+    /// flush at the 100px box (± 0.5), the last is start (ragged); the start twin's first line is ragged.
+    #[test]
+    fn text_align_justify_monospace_flush() {
+        use crate::layout::inline::Frag;
+        if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            return;
+        }
+        let css = "body{margin:0} p{margin:0;font:10px monospace;line-height:2;width:100px}";
+        let edges = |ta: &str| -> Vec<f32> {
+            let t = laid_out(&format!(r#"<html><body><p id=p style="text-align:{ta}">ab cd ef gh ij kl mn op qr st uv wx</p></body></html>"#), css);
+            let il = &t.inline[&node_by_id(&t, "p").unwrap()];
+            il.lines
+                .iter()
+                .map(|l| il.frags.iter().filter_map(|f| match f { Frag::Text { x, width, baseline, .. } if *baseline == l.2 => Some(x + width), _ => None }).fold(0.0f32, f32::max))
+                .collect()
+        };
+        let j = edges("justify");
+        assert!(j.len() >= 2, "the paragraph wraps: {j:?}");
+        for e in &j[..j.len() - 1] {
+            assert!((e - 100.0).abs() <= 0.5, "a justified line ends flush at 100: {j:?}");
+        }
+        assert!(*j.last().unwrap() < 99.0, "the last line is start: {j:?}");
+        let s = edges("start");
+        assert!(s[0] < 99.5, "the start twin is ragged: {s:?}");
+    }
+
+    // ---- AETHERTEXTALIGNLAST (LEDGER SR1062): css-text-3 §7.2 text-align-last (named tail block) ----
+
+    /// AETHERTEXTALIGNLAST (SR1062): getComputedStyle reads text-align-last back: `center` on the element, `center`
+    /// inherited by a child that does not declare it, `justify` on a justify element.
+    #[test]
+    fn text_align_last_reads_back() {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <p id="c" style="text-align: justify; text-align-last: center">a b</p>
+            <div style="text-align-last: center"><p id="i">a b</p></div>
+            <p id="j" style="text-align-last: justify">a b</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "textAlignLast"), "center", "text-align-last: center reads back");
+        assert_eq!(font_shorthand_cs(&mut e, "i", "textAlignLast"), "center", "text-align-last is inherited");
+        assert_eq!(font_shorthand_cs(&mut e, "j", "textAlignLast"), "justify", "justify reads back");
+    }
+
+    // ---- AETHERCSSBORDERCOLORSTORED (LEDGER SR1058): a pending border colour paints only where a side exists (named tail block) ----
+
+    /// AETHERCSSBORDERCOLORSTORED (SR1058): one 40x20 box per row, rows 12px apart, under a green parent: `#ca`
+    /// `border-color: red` alone; `#cb` `border: 2px solid blue; border-color: red`; `#cc` the sheet's `.p { border: 2px
+    /// solid blue } .p.q { border-top-color: red }`; `#cd` `.p.r { border-color: red }` over `.p`; `#ce` `border-color: red;
+    /// border-width: 2px`; `#cf` a button with `border-color: red`; `#cg` a plain button (control).
+    fn border_color_stored_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            .p { border: 2px solid blue }
+            .p.q { border-top-color: red }
+            .p.r { border-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:rgb(0, 160, 0)">
+            <div id="ca" style="width:40px;height:20px;border-color:red"></div>
+            <div id="cb" style="width:40px;height:20px;border:2px solid blue;border-color:red"></div>
+            <div id="cc" class="p q" style="width:40px;height:20px"></div>
+            <div id="cd" class="p r" style="width:40px;height:20px"></div>
+            <div id="ce" style="width:40px;height:20px;border-color:red;border-width:2px"></div>
+            <div><button id="cf" style="width:60px;height:24px;border-color:red"></button></div>
+            <div><button id="cg" style="width:60px;height:24px"></button></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBORDERCOLORSTORED (SR1058): `border-color: red` alone paints no red (style none, as Chromium; before SR1058
+    /// a 1px red frame); armed: `#cb` paints red and `#ce` (`border-width` creates the sides from the pending red) too.
+    /// SR1069 (flipped in place): `#ce` declares no style, so it paints nothing (Chromium; `border-width` stores only).
+    #[test]
+    fn border_color_stored_alone_paints_nothing() {
+        let mut e = border_color_stored_engine();
+        assert_eq!(css_wide_color_ink(&mut e, "ca", css_wide_red), 0, "#ca paints no red");
+        assert!(css_wide_color_ink(&mut e, "cb", css_wide_red) > 40, "armed: #cb paints a red frame");
+        assert_eq!(css_wide_color_ink(&mut e, "ce", css_wide_red), 0, "SR1069: #ce has no style, no red (was a 2px red frame)");
+    }
+
+    /// AETHERCSSBORDERCOLORSTORED (SR1058): the merge road: a later rule's `border-top-color` reaches the earlier rule's top
+    /// (before: dropped, the top stayed blue), the other edges stay blue; a later `border-color` recolours all four.
+    #[test]
+    fn border_color_stored_merge_paints() {
+        let mut e = border_color_stored_engine();
+        let edges = border_side_color_edges(&mut e, "cc");
+        assert!(css_wide_red(edges[0]), "#cc: the top is red: {:?}", edges[0]);
+        for (i, c) in edges.iter().enumerate().skip(1) {
+            assert!(css_wide_blue(*c), "#cc: side {i} stays blue: {c:?}");
+        }
+        for (i, c) in border_side_color_edges(&mut e, "cd").iter().enumerate() {
+            assert!(css_wide_red(*c), "#cd: side {i} is red: {c:?}");
+        }
+    }
+
+    /// AETHERCSSBORDERCOLORSTORED (SR1058): a control's theme frame takes the pending colour (`pending_frame`): `#cf`
+    /// paints red; armed: the plain `#cg` paints none.
+    #[test]
+    fn border_color_stored_button_frame() {
+        let mut e = border_color_stored_engine();
+        assert!(css_wide_color_ink(&mut e, "cf", css_wide_red) > 20, "#cf: a red frame");
+        assert_eq!(css_wide_color_ink(&mut e, "cg", css_wide_red), 0, "armed: #cg paints no red");
+    }
+
+    // ---- AETHERCSSOMFONTFAMILYQUOTEDGENERIC (LEDGER SR1107): a quoted generic name reads back quoted (named tail block) ----
+
+    /// AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): `font-family: 'serif'` is a family NAMED serif (css-fonts-4 §2.1):
+    /// getComputedStyle reads `"serif"` (it read bare `serif`, which re-parses as the generic); the generic twin reads
+    /// `serif`; el.style already quoted it (cssom's token serializer) and stays pinned.
+    #[test]
+    fn cssom_font_family_quoted_generic() {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="q" style="font-family: 'serif'">Hello</div>
+            <div id="g" style="font-family: serif">Hello</div>
+            <div id="m" style="font-family: 'serif', serif">Hello</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 400));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "q", "fontFamily"), r#""serif""#, "a quoted generic is a name");
+        assert_eq!(font_shorthand_cs(&mut e, "g", "fontFamily"), "serif", "the generic twin");
+        assert_eq!(font_shorthand_cs(&mut e, "m", "fontFamily"), r#""serif", serif"#, "the name, then the generic");
+        assert_eq!(font_synth_eval(&mut e, "document.getElementById('q').style.fontFamily"), r#""serif""#, "el.style (kept)");
+    }
+
+    // ---- AETHERCSSBORDERSIDESTYLEWIDTH (LEDGER SR1069): a style alone paints a medium frame; a width alone paints nothing (named tail block) ----
+
+    /// AETHERCSSBORDERSIDESTYLEWIDTH (SR1069): under a green body colour, `#sa` a 40x20 box with `border-style: solid`
+    /// alone, `#sb` the armed twin with `border-width: 3px` alone, and `#pp` an open `dialog` popover (displayed by the UA
+    /// sheet's `:not(dialog[open])`) whose border is the UA `[popover] { border: solid }`.
+    fn border_side_style_width_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            </style></head><body style="margin:0;font:20px serif;color:rgb(0, 160, 0)">
+            <div id="sa" style="width:40px;height:20px;border-style:solid"></div>
+            <div id="sb" style="width:40px;height:20px;border-width:3px"></div>
+            <dialog popover open id="pp" style="width:40px;height:20px;padding:0"></dialog>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBORDERSIDESTYLEWIDTH (SR1069): `#sa` (style alone) is a 46x26 border box with a 3px frame in the ink colour
+    /// (rows 0-2 at mid-x green, row 3 not; before SR1069 no frame and 40x20); armed: `#sb` (width alone) is 40x20 and
+    /// paints no green (before SR1069 a 3px frame).
+    #[test]
+    fn border_side_style_width_paints_medium() {
+        let mut e = border_side_style_width_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "sa");
+        assert_eq!((w, h), (46.0, 26.0), "#sa: the 3px sides size the box");
+        let x = (l + w / 2.0) as usize;
+        for dy in 0..3 {
+            let c = imgalt_px(&mut e, x, t as usize + dy);
+            assert!(css_wide_green(c), "#sa: row {dy} is the ink: {c:?}");
+        }
+        let c = imgalt_px(&mut e, x, t as usize + 3);
+        assert!(!css_wide_green(c), "#sa: row 3 is inside the frame: {c:?}");
+        let (_, _, w, h) = imgalt_rect(&mut e, "sb");
+        assert_eq!((w, h), (40.0, 20.0), "#sb: a width alone makes no border box");
+        assert_eq!(css_wide_color_ink(&mut e, "sb", css_wide_green), 0, "#sb: paints nothing");
+    }
+
+    /// AETHERCSSBORDERSIDESTYLEWIDTH (SR1069): the UA `[popover] { border: solid }` is Chromium's medium 3px (the shorthand
+    /// without a width part; before SR1069 1px): the 40x20 popover's border box is 46x26.
+    #[test]
+    fn border_side_style_width_popover_medium() {
+        let mut e = border_side_style_width_engine();
+        let (_, _, w, h) = imgalt_rect(&mut e, "pp");
+        assert_eq!((w, h), (46.0, 26.0), "#pp: the popover's medium border");
+    }
+
+    // ---- AETHERCSSOMLINEHEIGHTNORMALPX (LEDGER SR1063): the used line-height px, `normal` included (named tail block) ----
+
+    /// AETHERCSSOMLINEHEIGHTNORMALPX (SR1063): Chromium pin: `getComputedStyle(el).lineHeight` for `line-height: normal`
+    /// is the keyword `normal` (CSSOM resolved values: line-height resolves to the used value only when it is not
+    /// `normal`); the px road `css::line_height_used_px` does not change the string.
+    #[test]
+    fn line_height_normal_px_cssom_pin() {
+        let mut e = line_height_used_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "nrm", "lineHeight"), "normal", "Chromium keeps the keyword");
+    }
+
+    /// AETHERCSSOMLINEHEIGHTNORMALPX (SR1063): `normal` (mult 0) is the serif face's ascent + descent + line gap at the used
+    /// size, at 16px and at the control font's 40/3 px (no face on the host: the size, HostFonts' fallback).
+    #[test]
+    fn line_height_normal_px_metrics() {
+        let sel = layout_core::FontSel { family: crate::fonts::SERIF, ..Default::default() };
+        let face = crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::SERIF, 400, false));
+        for size in [16.0f32, layout_core::CONTROL_FONT_PX] {
+            let want = face.map(|f| {
+                let (a, d, g) = crate::fonts::line_metrics(f, size);
+                a + d + g
+            }).unwrap_or(size);
+            let got = crate::css::line_height_used_px(&crate::layout::PaintStyle::default(), 0.0, size, sel);
+            assert_eq!(got, want, "normal at {size}px is the metrics sum");
+            assert!(got > 0.0, "normal at {size}px is a positive px");
+        }
+    }
+
+    /// AETHERCSSOMLINEHEIGHTNORMALPX (SR1063): the non-`normal` roads: `1.5` at 16px is 24, a 20px length (mult -20) is 20,
+    /// the used font size (20px) wins over the specified 16px (1.5 x 20 = 30); and `line_height_used` routes through the
+    /// px fn: the report's string for `num` (1.5 under 20px) and `len` (24px) is the px fn's value.
+    #[test]
+    fn line_height_used_px_roads() {
+        let sel = layout_core::FontSel { family: crate::fonts::SERIF, ..Default::default() };
+        let plain = crate::layout::PaintStyle::default();
+        assert_eq!(crate::css::line_height_used_px(&plain, 1.5, 16.0, sel), 24.0, "1.5 x 16px");
+        assert_eq!(crate::css::line_height_used_px(&plain, -20.0, 16.0, sel), 20.0, "a 20px length");
+        let used = crate::layout::PaintStyle { used_font_size: Some(20.0), ..Default::default() };
+        assert_eq!(crate::css::line_height_used_px(&used, 1.5, 16.0, sel), 30.0, "1.5 x the used 20px");
+        let mut e = line_height_used_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "num", "lineHeight"), format!("{}px", crate::css::line_height_used_px(&used, 1.5, 16.0, sel)));
+        assert_eq!(font_shorthand_cs(&mut e, "len", "lineHeight"), format!("{}px", crate::css::line_height_used_px(&plain, -24.0, 16.0, sel)));
+    }
+
+    // ---- AETHERCSSALIGNCONTENTSAFE (LEDGER SR1064): safe / unsafe / first|last baseline on the alignment arms (named tail block) ----
+
+    /// AETHERCSSALIGNCONTENTSAFE (SR1064): two 200 x 20 flex rows, one 50 x 20 child each, the rules in a sheet:
+    /// `justify-content: safe center` centres its child like the plain `center` twin (x 75; before, the declaration was
+    /// dropped and the child sat at 0), and the `safe` it could not honour is on the CSS ledger (`align-overflow:safe`).
+    #[test]
+    fn align_safe_center_engine() {
+        crate::ledger::reset();
+        let html = r#"<!doctype html><html><head><style>
+            .f { display: flex; width: 200px; height: 20px }
+            .c { justify-content: center }
+            .s { justify-content: safe center }
+            </style></head><body style="margin:0">
+            <div id="c" class="f c"><div id="ck" style="width:50px;height:20px"></div></div>
+            <div id="s" class="f s"><div id="sk" style="width:50px;height:20px"></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 400));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let left = |e: &mut crate::AetherEngine, id: &str, c: &str| imgalt_rect(e, id).0 - imgalt_rect(e, c).0;
+        let (c, s) = (left(&mut e, "ck", "c"), left(&mut e, "sk", "s"));
+        assert!((c - 75.0).abs() <= 0.5, "armed: center puts the child at 75: {c}");
+        assert!((s - c).abs() <= 0.5, "safe center centres like center: {s} vs {c}");
+        let snap = crate::ledger::snapshot();
+        assert!(snap.contains(crate::ledger::ApiCategory::Css, "align-overflow:safe"), "the safe modifier is recorded");
+    }
+
+    // ---- AETHERMARGINAUTOOVERFLOW (LEDGER SR1065): an over-constrained auto margin is 0, the box overflows to the end side (named tail block) ----
+
+    /// AETHERMARGINAUTOOVERFLOW (SR1065): CSS 2.2 §10.3.3 through the host engine: a 600px `margin: 0 auto` block in a
+    /// 400px parent sits at x 0 and is 600 wide (taffy gave it x -100 before); in an rtl parent its right edge stays at
+    /// 400 (x -200: it overflows to the left); a 200px twin still centres at x 100.
+    #[test]
+    fn test_margin_auto_overflow_kat() {
+        let t = laid_out(
+            r#"<html><body><div style="width:400px"><div id=a style="width:600px;margin:0 auto">a</div><div id=b style="width:200px;margin:0 auto">b</div></div><div style="width:400px;direction:rtl"><div id=c style="width:600px;margin:0 auto">c</div></div></body></html>"#,
+            "body{margin:0}",
+        );
+        let (a, b, c) = (rect_by_id(&t, "a").unwrap(), rect_by_id(&t, "b").unwrap(), rect_by_id(&t, "c").unwrap());
+        assert_eq!((a.0, a.2), (0.0, 600.0), "ltr over-constrained: the auto margins are 0 {a:?}");
+        assert_eq!((b.0, b.2), (100.0, 200.0), "a box that fits still centres {b:?}");
+        assert_eq!((c.0, c.2), (-200.0, 600.0), "rtl over-constrained: the right edge at 400 {c:?}");
+    }
+
+    // ---- AETHERTABLEALIGN (LEDGER SR1071): a table's align= is auto margins / float, never text-align (named tail block) ----
+
+    /// AETHERTABLEALIGN (SR1071): `<table align=center>` centres the table BOX (HTML rendering §15.3.11: the two auto
+    /// margins) and leaves its cells' text alone: getBoundingClientRect left 100 in a 400px body (it was 0) and the
+    /// cell's computed text-align `start` (it was `-webkit-center`).
+    #[test]
+    fn table_align_center_box_not_text() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><table id="t" align="center" style="width: 200px; border-spacing: 0"><tr><td id="c">cell</td></tr></table></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        let left = js_num(&mut engine, "document.getElementById('t').getBoundingClientRect().left");
+        let width = js_num(&mut engine, "document.getElementById('t').getBoundingClientRect().width");
+        assert_eq!((left, width), (100.0, 200.0), "align=center: the 200px table box is centred in the 400px body");
+        let ta = engine.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('c')).textAlign").unwrap();
+        assert_eq!(ta, "start", "align=center sets no text-align on the table's cells");
+    }
+
+    // ---- AETHERFONTSGENERICRESOLVENAMEDSERIF (LEDGER SR1120): a family NAMED serif falls through to the next family (named tail block) ----
+
+    /// AETHERFONTSGENERICRESOLVENAMEDSERIF (SR1120): `font-family: 'serif', monospace` paints at the monospace advance (no
+    /// installed family is named serif; it painted with fontconfig's serif alias), and getComputedStyle reads the list kept.
+    #[test]
+    fn named_serif_paints_monospace_engine() {
+        if crate::fonts::db::db().faces.is_empty() {
+            return;
+        }
+        let html = r#"<!doctype html><html><body style="margin:0;font-size:20px">
+            <div><span id="n" style="font-family: 'serif', monospace">iiiiiiiiii</span></div>
+            <div><span id="m" style="font-family: monospace">iiiiiiiiii</span></div>
+            <div><span id="s" style="font-family: serif">iiiiiiiiii</span></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 400));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let (n, m, s) = (imgalt_rect(&mut e, "n").2, imgalt_rect(&mut e, "m").2, imgalt_rect(&mut e, "s").2);
+        assert_eq!(font_shorthand_cs(&mut e, "n", "fontFamily"), r#""serif", monospace"#, "the list reads back kept");
+        if (m - s).abs() <= 0.5 {
+            return; // the host's monospace and serif faces share an advance: nothing to tell apart
+        }
+        assert!((n - m).abs() <= 0.5, "armed: the named serif paints at the monospace advance {m}, not the serif {s}: {n}");
+    }
+
+    // ---- AETHERCSSWIDECOLUMNGAPNORMALFLEX (LEDGER SR1077): `normal` on the flex / grid gaps writes an explicit zero (named tail block) ----
+
+    /// AETHERCSSWIDECOLUMNGAPNORMALFLEX (SR1077): two flex rows of two 50px items under `column-gap: 10px`; the second
+    /// row's later rule `column-gap: normal` is the flex gap's 0 (css-align-3 §8.1), so its second item sits at x 50,
+    /// not 60. The first row (no normal) keeps the 10px gap (armed).
+    #[test]
+    fn gap_normal_flex_column_gap_engine() {
+        let html = r#"<!doctype html><html><head><style>
+            .r { display: flex; column-gap: 10px; width: 300px; height: 20px }
+            .r.t { column-gap: normal }
+            .r div { width: 50px; height: 20px; flex: none }
+            </style></head><body style="margin:0">
+            <div id="g" class="r"><div id="g1"></div><div id="g2"></div></div>
+            <div id="t" class="r t"><div id="t1"></div><div id="t2"></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let left = |e: &mut crate::AetherEngine, id: &str, c: &str| imgalt_rect(e, id).0 - imgalt_rect(e, c).0;
+        assert!((left(&mut e, "g2", "g") - 60.0).abs() <= 0.5, "column-gap: 10px: x 60 (armed): {}", left(&mut e, "g2", "g"));
+        assert!((left(&mut e, "t2", "t") - 50.0).abs() <= 0.5, "a later column-gap: normal is 0: x 50: {}", left(&mut e, "t2", "t"));
+    }
+
+    // ---- AETHERCSSGAPSHORTHANDMULTICOL (LEDGER SR1079): the gap shorthand writes the multicol gutter (named tail block) ----
+
+    /// AETHERCSSGAPSHORTHANDMULTICOL (SR1079): SR1016's shape, a two-column 410px div at 20px with red blocks: alone
+    /// the gutter is 1em (195..215) so x 220 is column two's red; `gap: 40px`, `grid-gap: 40px` and `gap: 0px 40px`
+    /// each set the 40px gutter (185..225), so x 220 is gutter. Before, the shorthand left the 1em gutter.
+    #[test]
+    fn gap_shorthand_multicol_engine() {
+        let html = r#"<!doctype html><html><head><style>
+            .mc { width: 410px; column-count: 2; font-size: 20px; margin: 0 0 20px }
+            .mc div { height: 20px; background-color: rgb(255, 0, 0) }
+            .mc.g { gap: 40px }
+            .mc.gg { grid-gap: 40px }
+            .mc.g2 { gap: 0px 40px }
+            </style></head><body style="margin:0">
+            <div class="mc"><div></div><div></div></div>
+            <div class="mc g"><div></div><div></div></div>
+            <div class="mc gg"><div></div><div></div></div>
+            <div class="mc g2"><div></div><div></div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(500, 200));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        for y in [10, 50, 90, 130] {
+            assert_eq!(imgalt_px(&e, 100, y), (255, 0, 0), "y {y}: the first column paints red");
+        }
+        assert_eq!(imgalt_px(&e, 220, 10), (255, 0, 0), "no gap: 1em gutter, x 220 is column two (armed)");
+        assert_ne!(imgalt_px(&e, 220, 50), (255, 0, 0), "gap: 40px: x 220 is gutter");
+        assert_ne!(imgalt_px(&e, 220, 90), (255, 0, 0), "grid-gap: 40px: x 220 is gutter");
+        assert_ne!(imgalt_px(&e, 220, 130), (255, 0, 0), "gap: 0px 40px: the column token, x 220 is gutter");
+    }
+
+    // ---- AETHERCSSOMINSETCOLUMNS (LEDGER SR1127): top / right / bottom / left report columns from the cascade's SpecifiedStyle (named tail block) ----
+
+    fn inset_columns_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="i1" style="position:relative;top:10px;left:-5px">a</div>
+            <div id="i2" style="position:relative;top:1em">b</div>
+            <div id="i3" style="position:relative;inset:1px 2px">c</div>
+            <div id="i4">d</div>
+            <div id="i5" style="top:10%">e</div>
+            <div id="i6" style="position:sticky;top:7px">f</div>
+            <table><tr><td id="i7">g</td><td id="i8">h</td></tr></table>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn inset_columns_of(e: &mut crate::AetherEngine, id: &str) -> [String; 4] {
+        ["top", "right", "bottom", "left"].map(|p| font_synth_eval(&mut *e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{p}')")))
+    }
+
+    /// AETHERCSSOMINSETCOLUMNS (SR1127): a relative box's declared sides read their computed px (a negative length kept),
+    /// the undeclared ones `auto`.
+    #[test]
+    fn inset_columns_relative() {
+        let mut e = inset_columns_engine();
+        assert_eq!(inset_columns_of(&mut e, "i1"), ["10px", "5px", "-10px", "-5px"], "#i1: top 10px, left -5px; the auto sides read the negated opposite"); // SR1187: Blink resolves a relative box's auto inset (was auto / auto)
+    }
+
+    /// AETHERCSSOMINSETCOLUMNS (SR1127): `top: 1em` reads the px the cascade resolved at its 16px basis (Chromium `16px` at the
+    /// default font); a non-16px font is owed AETHER-CSSOM-INSET-FONT-RELATIVE.
+    #[test]
+    fn inset_columns_em() {
+        let mut e = inset_columns_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "i2", "top"), "16px", "armed: #i2 read the cascaded text `1em` before");
+    }
+
+    /// AETHERCSSOMINSETCOLUMNS (SR1127): the `inset` shorthand's two values reach the four columns.
+    #[test]
+    fn inset_columns_shorthand() {
+        let mut e = inset_columns_engine();
+        assert_eq!(inset_columns_of(&mut e, "i3"), ["1px", "2px", "1px", "2px"], "#i3: inset 1px 2px");
+    }
+
+    /// AETHERCSSOMINSETCOLUMNS (SR1127): a plain div reads the four initial `auto`s.
+    #[test]
+    fn inset_columns_unset() {
+        let mut e = inset_columns_engine();
+        assert_eq!(inset_columns_of(&mut e, "i4"), ["auto", "auto", "auto", "auto"], "#i4: unset");
+    }
+
+    /// AETHERCSSOMINSETCOLUMNS (SR1127): a percentage reads `<p>%` (Chromium's computed value for a non-positioned box; a
+    /// positioned box's used px is owed AETHER-CSSOM-INSET-USED-VALUE).
+    #[test]
+    fn inset_columns_percent() {
+        let mut e = inset_columns_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "i5", "top"), "10%", "#i5: top 10%");
+    }
+
+    /// AETHERCSSOMINSETCOLUMNS (SR1127): the handle is the cascade's SpecifiedStyle, not the taffy inset: a sticky box's sides
+    /// (never folded into taffy) read their px, and a table cell (whose taffy inset carries its column x) reads `auto`.
+    #[test]
+    fn inset_columns_sticky_and_cell() {
+        let mut e = inset_columns_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "i6", "top"), "7px", "#i6: sticky top 7px");
+        assert_eq!(font_shorthand_cs(&mut e, "i8", "left"), "auto", "#i8: the second cell's placement is not its left");
+        assert_eq!(font_shorthand_cs(&mut e, "i7", "top"), "auto", "#i7: the cell's placement top is not its top");
+    }
+
+    /// AETHERCSSOMINSETCOLUMNS (SR1127): the four columns sit at 49..53, after SR1124's.
+    #[test]
+    fn inset_columns_layout() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // (SR1179)
+        assert_eq!(&crate::css::REPORT_PROPS[49..53], &["top", "right", "bottom", "left"]); // (SR1179)
+        let mut e = inset_columns_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('i4')).length)"), "56"); // (SR1179)
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('i4')).item(52)"), "left");
+    }
+
+    // ---- AETHERCSSBORDERTHINTHICK (LEDGER SR1075): `thin` / `thick` paint 1px / 5px frames; border-width takes 1-4 values (named tail block) ----
+
+    /// AETHERCSSBORDERTHINTHICK (SR1075): 40x20 boxes in green ink, rows 12px apart: `#tn` `border: thin solid`, `#tk`
+    /// `border: thick solid`, `#tz` `border-width: 1px 0; border-style: solid`.
+    fn border_thin_thick_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            </style></head><body style="margin:0;font:20px serif;color:rgb(0, 160, 0)">
+            <div id="tn" style="width:40px;height:20px;border:thin solid"></div>
+            <div id="tk" style="width:40px;height:20px;border:thick solid"></div>
+            <div id="tz" style="width:40px;height:20px;border-width:1px 0;border-style:solid"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBORDERTHINTHICK (SR1075): `#tn` is a 42x22 border box whose row 0 (mid-x) is the ink and row 1 not; `#tk`
+    /// is 50x30 with rows 0-4 inked and row 5 not (before SR1075 both were medium 3px, 46x26); `#tz` is 40x22 (top / bottom
+    /// 1px, left / right 0; before SR1075 the two-value declaration was dropped). getComputedStyle reads 1px / 5px.
+    #[test]
+    fn border_thin_thick_paints() {
+        let mut e = border_thin_thick_engine();
+        for (id, bw, size) in [("tn", 1usize, (42.0, 22.0)), ("tk", 5, (50.0, 30.0))] {
+            let (l, t, w, h) = imgalt_rect(&mut e, id);
+            assert_eq!((w, h), size, "#{id}: the border box");
+            let x = (l + w / 2.0) as usize;
+            for dy in 0..bw {
+                let c = imgalt_px(&mut e, x, t as usize + dy);
+                assert!(css_wide_green(c), "#{id}: row {dy} is the ink: {c:?}");
+            }
+            let c = imgalt_px(&mut e, x, t as usize + bw);
+            assert!(!css_wide_green(c), "#{id}: row {bw} is inside the frame: {c:?}");
+            assert_eq!(font_shorthand_cs(&mut e, id, "borderTopWidth"), format!("{bw}px"), "#{id}: getComputedStyle");
+        }
+        let (_, _, w, h) = imgalt_rect(&mut e, "tz");
+        assert_eq!((w, h), (40.0, 22.0), "#tz: border-width: 1px 0");
+    }
+
+    // ---- AETHERCSSBORDERCOLORSIDES (LEDGER SR1085): border-color takes 1-4 colours through the per-side road (named tail block) ----
+
+    /// AETHERCSSBORDERCOLORSIDES (SR1085): under a green body ink, `#bs` a 40x20 box with `border: 2px solid;
+    /// border-color: red blue` (top / bottom red, left / right blue; before SR1085 the value was dropped and the frame
+    /// took the ink).
+    fn border_color_sides_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 12px }
+            </style></head><body style="margin:0;font:20px serif;color:rgb(0, 160, 0)">
+            <div id="bs" style="width:40px;height:20px;border:2px solid;border-color:red blue"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSBORDERCOLORSIDES (SR1085): `border-color: red blue` paints the top and bottom edges red and the left and
+    /// right edges blue; getComputedStyle reads borderLeftColor rgb(0, 0, 255) (border-top-color is no report column:
+    /// AETHER-CSSOM-BORDER-SIDE-COLOR-COLUMNS owed).
+    #[test]
+    fn border_color_sides_paints_two_colours() {
+        let mut e = border_color_sides_engine();
+        let edges = border_side_color_edges(&mut e, "bs");
+        for (i, c) in edges.iter().enumerate() {
+            if i % 2 == 0 {
+                assert!(css_wide_red(*c), "#bs: side {i} is red: {c:?}");
+            } else {
+                assert!(css_wide_blue(*c), "#bs: side {i} is blue: {c:?}");
+            }
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "bs", "borderLeftColor"), "rgb(0, 0, 255)");
+    }
+
+    // ---- AETHERCSSSTICKYEMINSETRELATIVE (LEDGER SR1130): a sticky box's font-relative inset stays the sticky constraint on the re-resolution (named tail block) ----
+
+    /// AETHERCSSSTICKYEMINSETRELATIVE (SR1130): 400x300, 20px-tall boxes in flow from y 0: `#c` a control, `#a` sticky
+    /// `top: 1em`, `#b` sticky `top: 16px`, a 20px-font wrapper holding `#r` relative `top: 1em`, `#d` a red 20px-font
+    /// sticky `top: 1em`, then a 2000px spacer.
+    fn sticky_em_inset_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            .h { height: 20px }
+            </style></head><body style="margin:0">
+            <div id="c" class="h"></div>
+            <div id="a" class="h" style="position:sticky;top:1em"></div>
+            <div id="b" class="h" style="position:sticky;top:16px"></div>
+            <div style="font-size:20px"><div id="r" class="h" style="position:relative;top:1em"></div></div>
+            <div id="d" class="h" style="font-size:20px;position:sticky;top:1em;background-color:rgb(255, 0, 0)"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSSTICKYEMINSETRELATIVE (SR1130): unscrolled, each sticky box sits at its normal-flow y (css-position-3
+    /// §3.4): `#a` at 20 like the px-inset `#b` at 40 and the control `#c` at 0; `#d` at 80. Before SR1130 the
+    /// font-relative re-resolution folded `top: 1em` into taffy as a relative offset (`#a` 36, `#d` 100).
+    #[test]
+    fn sticky_em_inset_normal_flow() {
+        let mut e = sticky_em_inset_engine();
+        let top = |e: &mut crate::AetherEngine, id: &str| imgalt_rect(e, id).1;
+        assert_eq!(top(&mut e, "c"), 0.0, "#c: the control");
+        assert_eq!(top(&mut e, "a"), 20.0, "#a: sticky top: 1em sits at its normal-flow y (armed: 36 before SR1130)");
+        assert_eq!(top(&mut e, "b"), 40.0, "#b: sticky top: 16px sits at its normal-flow y");
+        assert_eq!(top(&mut e, "d"), 80.0, "#d: sticky top: 1em at 20px sits at its normal-flow y (armed: 100 before SR1130)");
+    }
+
+    /// AETHERCSSSTICKYEMINSETRELATIVE (SR1130): a relative box's font-relative inset still offsets it, at its own
+    /// font: `#r` normal y 60 + 1em at 20px = 80 (the re-resolution's fold for a kind that is not sticky, unchanged).
+    #[test]
+    fn sticky_em_inset_relative_unchanged() {
+        let mut e = sticky_em_inset_engine();
+        assert_eq!(imgalt_rect(&mut e, "r").1, 80.0, "#r: relative top: 1em at 20px offsets 20");
+    }
+
+    /// AETHERCSSSTICKYEMINSETRELATIVE (SR1130): scrolled 400px, the red `#d` (document y 80) holds at its inset, 1em of
+    /// its own 20px font: rows 20..39 red, rows 19 and 40 not (`inset_px` is re-resolved inside the re-application). The
+    /// scroll is a full viewport or more so the frame repaints whole: a shorter scroll blits the surface and repaints
+    /// only the exposed strip, leaving a stuck box unpainted (owed AETHER-CSS-STICKY-SCROLL-BLIT-DAMAGE).
+    #[test]
+    fn sticky_em_inset_sticks_at_own_font() {
+        let mut e = sticky_em_inset_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_eq!(imgalt_px(&e, 10, 20), (255, 0, 0), "#d: row 20 is its first row (stuck at 1em = 20px)");
+        assert_eq!(imgalt_px(&e, 10, 39), (255, 0, 0), "#d: row 39 is its last row");
+        assert_ne!(imgalt_px(&e, 10, 19), (255, 0, 0), "row 19 is above the stuck box");
+        assert_ne!(imgalt_px(&e, 10, 40), (255, 0, 0), "row 40 is below the stuck box");
+    }
+
+    // ---- AETHERCSSBORDERPENDINGTRANSPARENT (LEDGER SR1112): a transparent border colour keeps the side at alpha 0 (named tail block) ----
+
+    /// AETHERCSSBORDERPENDINGTRANSPARENT (SR1112): one 40x20 box per row under a green parent: `#ta` `border: 2px solid
+    /// transparent`, `#tb` its borderless twin, `#td` `border: 2px solid red; border-color: transparent`, and `#th` the
+    /// reserve-space idiom: a transparent frame that `:hover` colours red.
+    fn border_transparent_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div div { width: 40px; height: 20px; margin: 0 0 12px }
+            .f { border: 2px solid; border-color: transparent }
+            .f:hover { border-color: red }
+            </style></head><body style="margin:0">
+            <div style="background:rgb(0, 160, 0);padding:8px">
+            <div id="ta" style="border:2px solid transparent"></div>
+            <div id="tb"></div>
+            <div id="td" style="border:2px solid red;border-color:transparent"></div>
+            <div id="th" class="f"></div>
+            </div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 400));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn border_transparent_not_green(c: (u8, u8, u8)) -> bool {
+        !css_wide_green(c)
+    }
+
+    /// AETHERCSSBORDERPENDINGTRANSPARENT (SR1112): `border: 2px solid transparent` reserves its 2px (a 44x24 border box)
+    /// and paints nothing over the green parent (before SR1112 a grey 2px frame: the shorthand read no colour); the
+    /// borderless twin is 40x20.
+    #[test]
+    fn border_transparent_shorthand_reserves_and_paints_nothing() {
+        let mut e = border_transparent_engine();
+        let (_, _, w, h) = imgalt_rect(&mut e, "ta");
+        assert_eq!((w, h), (44.0, 24.0), "#ta: the transparent 2px sides size the box");
+        assert_eq!(css_wide_color_ink(&mut e, "ta", border_transparent_not_green), 0, "#ta: no ink over the green parent");
+        let (_, _, w, h) = imgalt_rect(&mut e, "tb");
+        assert_eq!((w, h), (40.0, 20.0), "#tb: the borderless twin");
+    }
+
+    /// AETHERCSSBORDERPENDINGTRANSPARENT (SR1112): `border-color: transparent` over `border: 2px solid red` keeps the
+    /// sides (44x24; before SR1112 the sides were dropped and the box was 40x20) and paints no red.
+    #[test]
+    fn border_transparent_color_keeps_box() {
+        let mut e = border_transparent_engine();
+        let (_, _, w, h) = imgalt_rect(&mut e, "td");
+        assert_eq!((w, h), (44.0, 24.0), "#td: border-color: transparent keeps the 2px sides");
+        assert_eq!(css_wide_color_ink(&mut e, "td", css_wide_red), 0, "#td: paints no red");
+        assert_eq!(css_wide_color_ink(&mut e, "td", border_transparent_not_green), 0, "#td: paints nothing");
+    }
+
+    /// AETHERCSSBORDERPENDINGTRANSPARENT (SR1112): the reserve-space idiom: `#th`'s transparent frame is 44x24 before and
+    /// under the pointer, so `:hover { border-color: red }` paints red without a layout shift (before SR1112 the frame
+    /// was dropped: 40x20 and no red on hover).
+    #[test]
+    fn border_transparent_hover_no_shift() {
+        let mut e = border_transparent_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "th");
+        assert_eq!((w, h), (44.0, 24.0), "#th: the transparent frame reserves its space");
+        assert_eq!(css_wide_color_ink(&mut e, "th", css_wide_red), 0, "#th: no red before hover");
+        e.handle_event(crate::api::events::Event::MouseMove(l + w / 2.0, t + h / 2.0));
+        e.render_frame();
+        let (_, _, w2, h2) = imgalt_rect(&mut e, "th");
+        assert_eq!((w2, h2), (44.0, 24.0), "#th: hover does not shift the box");
+        assert!(css_wide_color_ink(&mut e, "th", css_wide_red) > 0, "#th: the hover colour paints the reserved frame");
+    }
+
+    // ---- AETHERCSSOUTLINETRANSPARENT (LEDGER SR1119): an alpha-0 outline-color paints nothing and reads its cascaded text (named tail block) ----
+
+    /// AETHERCSSOUTLINETRANSPARENT (SR1119): three 40x20 boxes 12px apart, each outline pulled inside its box by
+    /// `outline-offset: -6px` (so the box's own rect holds the band): `#or` `2px solid red` (the reference), `#oa` the same
+    /// then `outline-color: rgba(255, 0, 0, 0)`, `#ob` `outline: 2px solid rgba(255, 0, 0, 0)`.
+    fn outline_transparent_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { width: 40px; height: 20px; margin: 0 0 12px; outline-offset: -6px }
+            </style></head><body style="margin:0">
+            <div id="or" style="outline:2px solid red"></div>
+            <div id="oa" style="outline:2px solid red;outline-color:rgba(255, 0, 0, 0)"></div>
+            <div id="ob" style="outline:2px solid rgba(255, 0, 0, 0)"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOUTLINETRANSPARENT (SR1119): an alpha-0 outline colour paints no ink (focusring's `paint_outlines` skips
+    /// alpha 0): `#oa` (red before SR1119: the alpha-0 longhand was dropped and the red stayed) and `#ob` paint no red
+    /// while `#or` does; getComputedStyle(#oa).outlineColor reads the cascaded `rgba(255, 0, 0, 0)` (no outline column:
+    /// AETHER-CSSOM-OUTLINE-COLUMNS owed).
+    #[test]
+    fn outline_transparent_paints_nothing() {
+        let mut e = outline_transparent_engine();
+        assert!(css_wide_color_ink(&mut e, "or", css_wide_red) > 20, "#or: the reference paints its red outline");
+        assert_eq!(css_wide_color_ink(&mut e, "oa", css_wide_red), 0, "armed: #oa's alpha-0 outline-color paints no red");
+        assert_eq!(css_wide_color_ink(&mut e, "ob", css_wide_red), 0, "#ob: the alpha-0 shorthand paints no red");
+        assert_eq!(font_shorthand_cs(&mut e, "oa", "outlineColor"), "rgba(255, 0, 0, 0)", "#oa: cssom");
+    }
+
+    // ---- AETHERCSSOMOUTLINECOLUMNS (LEDGER SR1124): four outline report columns and the computed `outline` (named tail block) ----
+
+    /// AETHERCSSOMOUTLINECOLUMNS (SR1124): one div per case: `#o1` `outline: 2px solid red`, `#o2` `thick double
+    /// transparent` offset 3px, `#o3` plain, `#o4` `outline-style: dotted` alone, `#o5` `outline: 0px solid`, `#o6`
+    /// `outline-width: 4px` alone, `#o7` `color: blue; outline: 1px solid`, `#o8` colour and style without a width.
+    fn outline_columns_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="o1" style="outline:2px solid red">a</div>
+            <div id="o2" style="outline:thick double transparent;outline-offset:3px">b</div>
+            <div id="o3">c</div>
+            <div id="o4" style="outline-style:dotted">d</div>
+            <div id="o5" style="outline:0px solid">e</div>
+            <div id="o6" style="outline-width:4px">f</div>
+            <div id="o7" style="color:blue;outline:1px solid">g</div>
+            <div id="o8" style="outline-color:red;outline-style:solid">h</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn outline_columns_of(e: &mut crate::AetherEngine, id: &str) -> [String; 4] {
+        ["outlineWidth", "outlineStyle", "outlineColor", "outlineOffset"].map(|p| font_shorthand_cs(&mut *e, id, p))
+    }
+
+    /// AETHERCSSOMOUTLINECOLUMNS (SR1124): the four columns read the box's own paint as the painter does (width 0px when
+    /// the style is none or the width 0, medium 3px; colour through SR1115's rgba, currentcolor the color column).
+    #[test]
+    fn outline_columns_read_paint() {
+        let mut e = outline_columns_engine();
+        assert_eq!(outline_columns_of(&mut e, "o1"), ["2px", "solid", "rgb(255, 0, 0)", "0px"], "armed: #o1 (cascaded text and \"\" before)");
+        assert_eq!(outline_columns_of(&mut e, "o2"), ["5px", "double", "rgba(0, 0, 0, 0)", "3px"], "#o2: thick, transparent, offset");
+        assert_eq!(outline_columns_of(&mut e, "o3"), ["0px", "none", "rgb(0, 0, 0)", "0px"], "armed: #o3 unset (\"\" before)");
+        assert_eq!(outline_columns_of(&mut e, "o4")[..2], ["3px", "dotted"], "#o4: medium");
+        assert_eq!(outline_columns_of(&mut e, "o5")[..2], ["0px", "solid"], "#o5: a zero width keeps its style");
+        assert_eq!(outline_columns_of(&mut e, "o6")[..2], ["0px", "none"], "#o6: a width alone computes to 0px");
+        assert_eq!(font_shorthand_cs(&mut e, "o7", "outlineColor"), "rgb(0, 0, 255)", "#o7: currentcolor is the color column");
+    }
+
+    /// AETHERCSSOMOUTLINECOLUMNS (SR1124): the computed `outline` composes color style width, all three written
+    /// (Chromium's form); a fully declared shorthand keeps its cascaded text (owed AETHER-CSSOM-OUTLINE-SHORTHAND-CASCADED).
+    #[test]
+    fn outline_columns_shorthand_computed() {
+        let mut e = outline_columns_engine();
+        let get = |e: &mut crate::AetherEngine, id: &str| font_synth_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('outline')"));
+        assert_eq!(get(&mut e, "o3"), "rgb(0, 0, 0) none 0px", "armed: #o3 unset (\"\" before)");
+        assert_eq!(get(&mut e, "o8"), "rgb(255, 0, 0) solid 3px", "#o8: the width composes from its column");
+        assert_eq!(get(&mut e, "o1"), "rgb(255, 0, 0) solid 2px", "#o1: SR1100 (fold compose): a report-covered shorthand composes before the cascaded road, Chromium's form");
+    }
+
+    /// AETHERCSSOMOUTLINECOLUMNS (SR1124): the four columns sit at 45..49, after SR1108's.
+    #[test]
+    fn outline_columns_layout() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(&crate::css::REPORT_PROPS[45..49], &["outline-width", "outline-style", "outline-color", "outline-offset"]); // SR1127: four inset columns, 53
+        let mut e = outline_columns_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('o3')).length)"), "56"); // SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('o3')).item(48)"), "outline-offset");
+    }
+
+    // ---- AETHERCSSSTICKYSCROLLBLITDAMAGE (LEDGER SR1135): a short scroll repaints the whole viewport when a box holds its place (named tail block) ----
+
+    /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): scrolled 200px (shorter than the 300px viewport), the stuck red `#d` holds
+    /// at 1em = 20px: rows 20..39 red, rows 19 and 40 not. Before SR1135 the blit carried `#d`'s old rows 80..99 off-screen
+    /// and repainted only the exposed strip 100..300, so row 20 stayed white.
+    #[test]
+    fn sticky_scroll_blit_short_scroll_paints_stuck_box() {
+        let mut e = sticky_em_inset_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 200.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 200.0, "the page scrolled 200px");
+        assert_eq!(imgalt_px(&e, 10, 20), (255, 0, 0), "#d: row 20 is its first row (armed: white before SR1135)");
+        assert_eq!(imgalt_px(&e, 10, 39), (255, 0, 0), "#d: row 39 is its last row");
+        assert_ne!(imgalt_px(&e, 10, 19), (255, 0, 0), "row 19 is above the stuck box");
+        assert_ne!(imgalt_px(&e, 10, 40), (255, 0, 0), "row 40 is below the stuck box");
+    }
+
+    /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): after a full repaint at 400px, a +50 scroll keeps `#d` at rows 20..39
+    /// (before SR1135 the blit moved its rows off the top and left old document rows there), and a -50 scroll keeps it
+    /// there with no ghost at rows 70..89 (before SR1135 the blit shifted the stuck rows down by 50).
+    #[test]
+    fn sticky_scroll_blit_follow_on_scrolls() {
+        let mut e = sticky_em_inset_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 450.0, "the page scrolled to 450px");
+        assert_eq!(imgalt_px(&e, 10, 20), (255, 0, 0), "+50: row 20 is still #d's first row (armed)");
+        assert_eq!(imgalt_px(&e, 10, 39), (255, 0, 0), "+50: row 39 is still #d's last row");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, -50.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled back to 400px");
+        assert_eq!(imgalt_px(&e, 10, 20), (255, 0, 0), "-50: row 20 is #d's first row");
+        assert_eq!(imgalt_px(&e, 10, 39), (255, 0, 0), "-50: row 39 is #d's last row");
+        assert_ne!(imgalt_px(&e, 10, 70), (255, 0, 0), "-50: no ghost at row 70 (armed: the blit shifted row 20 here)");
+        assert_ne!(imgalt_px(&e, 10, 89), (255, 0, 0), "-50: no ghost at row 89 (armed: the blit shifted row 39 here)");
+    }
+
+    /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a page with no fixed or sticky box keeps the blit: a 50px scroll damages
+    /// only the exposed 50px strip (unchanged); the sticky fixture's 50px scroll damages the strip and each stuck box (SR1162).
+    #[test]
+    fn sticky_scroll_blit_plain_page_damage_is_strip() {
+        let html = r#"<!doctype html><html><body style="margin:0"><div style="height:2000px"></div></body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "plain page: the exposed strip only");
+        let mut s = sticky_em_inset_engine();
+        s.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(s.damage_rects, vec![(0, 250, 400, 50), (0, 14, 400, 24), (0, 0, 400, 12), (0, 14, 400, 24)], "sticky page: the strip and each stuck box exact (SR1162)");
+    }
+
+    /// AETHERCSSSTICKYSCROLLBLITDAMAGE (SR1135): a `position: fixed` box (top 10px, 20px tall) stays at rows 10..29 under
+    /// a 50px scroll; before SR1135 the blit moved its rows to -40..-21 and the strip repaint never revisited 10..29.
+    #[test]
+    fn sticky_scroll_blit_fixed_box_stays_put() {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div style="position:fixed;top:10px;left:0;width:100px;height:20px;background-color:rgb(255, 0, 0)"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 50.0, "the page scrolled 50px");
+        assert_eq!(imgalt_px(&e, 10, 10), (255, 0, 0), "row 10 is the fixed box's first row (armed)");
+        assert_eq!(imgalt_px(&e, 10, 29), (255, 0, 0), "row 29 is its last row");
+        assert_ne!(imgalt_px(&e, 10, 9), (255, 0, 0), "row 9 is above it");
+        assert_ne!(imgalt_px(&e, 10, 30), (255, 0, 0), "row 30 is below it");
+    }
+
+    // ---- AETHERCSSSTICKYSCROLLDAMAGERECTS (LEDGER SR1139): a blitted scroll damages each fixed / sticky box's old and new place (named tail block) ----
+
+    /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): a 400x300 page of `body` (margin 0) with the paint index armed the way
+    /// the host runs it (`perf::scoped()`, on unless AETHER_NO_SCOPE=1) by one first frame.
+    fn damage_rects_engine(body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    const DAMAGE_RECTS_FIXED: &str = r#"<div style="position:fixed;top:0;left:0;width:100px;height:20px;background-color:rgb(255, 0, 0)"></div>
+        <div style="height:2000px"></div>"#;
+
+    /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): one unstuck 300x20 sticky box (`top: 30px`, flow y 120): a 50px scroll
+    /// keeps the blit and damages the strip alone — the box is unstuck at both scrolls, so the blit moved it right
+    /// (SR1162; SR1139 took the hull (0, 68, 302, 74)) — not the viewport (armed: SR1135 damaged the viewport).
+    #[test]
+    fn sticky_scroll_damage_rects_one_sticky() {
+        let mut e = damage_rects_engine(
+            r#"<div style="height:120px"></div><div style="position:sticky;top:30px;width:300px;height:20px;background-color:rgb(0, 128, 0)"></div><div style="height:2000px"></div>"#,
+        );
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "the strip alone: the unstuck box moved with the blit (SR1162)");
+    }
+
+    /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): a fixed 100x20 header at the top: a +50 scroll damages the strip and the
+    /// header's rect (its ghost moved off-screen); at 100 a -50 scroll damages the strip, the header and its ghost 50 rows
+    /// lower (apart: two rects); each total under a quarter of the viewport (armed: SR1135 damaged the viewport).
+    #[test]
+    fn sticky_scroll_damage_rects_fixed_header() {
+        let mut e = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 0, 102, 22)], "+50: the strip and the header (armed)");
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, -50.0));
+        assert_eq!(e.damage_rects, vec![(0, 0, 400, 50), (0, 0, 102, 22), (0, 48, 102, 24)], "-50: the strip, the header, its ghost");
+        let area: u32 = e.damage_rects.iter().map(|r| r.2 * r.3).sum();
+        assert!(area * 4 < 400 * 300, "the damage is under a quarter of the viewport ({area})");
+    }
+
+    /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): THE correctness pin: a translucent fixed header, a sticky bar and coloured
+    /// rows; +50 (the bar unstuck), +50 (it sticks at 30), -30 (it unsticks): after each blitted frame the whole surface
+    /// equals a control engine scrolled to the same offset and repainted whole, and the damage was not the viewport.
+    #[test]
+    fn sticky_scroll_damage_rects_pixels_match_full_repaint() {
+        let mut body = String::from(
+            r#"<div style="position:fixed;top:0;left:0;width:200px;height:20px;background-color:rgba(0, 0, 255, 0.5)"></div>
+            <div style="height:120px;background-color:rgb(250, 200, 0)"></div>
+            <div style="position:sticky;top:30px;width:300px;height:20px;background-color:rgb(0, 128, 0)"></div>"#,
+        );
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:40px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let mut e = damage_rects_engine(&body);
+        for (dy, at) in [(50.0, 50), (50.0, 100), (-30.0, 70)] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "scroll to {at}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            c.handle_event(crate::api::events::Event::Scroll(0.0, at as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, at as f64, "scrolled to {at}");
+            assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): a fixed box over 80% of the viewport: the holders' damage would pass half
+    /// of it, so the viewport is damaged (SR1135's net).
+    #[test]
+    fn sticky_scroll_damage_rects_big_holder_falls_back() {
+        let mut e = damage_rects_engine(
+            r#"<div style="position:fixed;top:0;left:0;width:400px;height:240px;background-color:rgb(255, 0, 0)"></div><div style="height:2000px"></div>"#,
+        );
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 0, 400, 300)], "the viewport alone (SR1135's damage)");
+    }
+
+    /// AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): the holders are walked once per layout, pinned by the cache field: after
+    /// the first scroll it holds this epoch and the header; with its list emptied (the epoch kept) the second scroll's
+    /// damage is the strip alone, so that event read the cache and walked no paint map.
+    #[test]
+    fn sticky_scroll_damage_rects_cache_walks_once() {
+        let mut e = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.holders.0, e.layout_epoch, "the cache holds this layout's epoch");
+        assert_eq!(e.holders.1.len(), 1, "one holder: the header");
+        e.render_frame();
+        e.holders.1.clear();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "the cached (emptied) list: no walk, the strip only");
+    }
+
+    // ---- AETHERCSSCOLORALPHAZEROONEROAD (LEDGER SR1126): the text colour's alpha reaches the glyph ink and the cssom (named tail block) ----
+
+    /// AETHERCSSCOLORALPHAZEROONEROAD (SR1126): one 20px line per row on white: `#op` opaque black (the control), `#hf`
+    /// `rgba(0, 0, 0, 0.5)` with an inheriting span `#hfs`, `#tr` `transparent`, `#pr` a half-alpha parent of a
+    /// `color: red` span `#prc`, `#bd` half-alpha text in a `4px solid currentcolor` frame, `#sh` transparent text with
+    /// a red `text-shadow`.
+    fn color_alpha_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            body { margin: 0; background: #fff }
+            div { font-size: 20px; line-height: 30px; margin: 0 0 10px; width: 300px }
+            </style></head><body>
+            <div id="op" style="color:#000"><span id="ops">MMMM</span></div>
+            <div id="hf" style="color:rgba(0, 0, 0, 0.5)"><span id="hfs">MMMM</span></div>
+            <div id="tr" style="color:transparent"><span id="trs">MMMM</span></div>
+            <div id="pr" style="color:rgba(0, 0, 0, 0.5)"><span id="prc" style="color:red">MMMM</span></div>
+            <div id="bd" style="color:rgba(0, 0, 0, 0.5);border:4px solid currentcolor"><span>MMMM</span></div>
+            <div id="sh" style="color:transparent;text-shadow:2px 2px 0 red"><span id="shs">MMMM</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSCOLORALPHAZEROONEROAD (SR1126): the darkest channel of any pixel in element `id`'s rect, and the count of
+    /// pixels in it that are not white.
+    fn color_alpha_ink(e: &mut crate::AetherEngine, id: &str) -> (u8, usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = (t.floor().max(0.0) as usize, ((t + h).ceil() as usize).min(sh));
+        let (mut dark, mut n) = (255u8, 0usize);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (r, g, b) = imgalt_px(e, x, y);
+                dark = dark.min(r.min(g).min(b));
+                if (r, g, b) != (255, 255, 255) {
+                    n += 1;
+                }
+            }
+        }
+        (dark, n)
+    }
+
+    /// AETHERCSSCOLORALPHAZEROONEROAD (SR1126): half-alpha text paints at half ink (its darkest pixel ~127 where the opaque
+    /// control's is ~0; before SR1126 both were opaque), and transparent text paints no ink while its span keeps the
+    /// control's box (the run is measured and laid out; only the glyph pixels are skipped).
+    #[test]
+    fn color_alpha_paints_half_and_none() {
+        let mut e = color_alpha_engine();
+        let (op_dark, op_n) = color_alpha_ink(&mut e, "ops");
+        assert!(op_n > 20 && op_dark < 30, "the opaque control paints black ink: darkest {op_dark}, {op_n} px");
+        let (hf_dark, hf_n) = color_alpha_ink(&mut e, "hfs");
+        assert!(hf_n > 20, "the half-alpha text paints ink: {hf_n} px");
+        assert!((110..=150).contains(&hf_dark), "armed: the half-alpha text's darkest pixel is half ink: {hf_dark}");
+        assert_eq!(color_alpha_ink(&mut e, "trs").1, 0, "armed: transparent text paints no ink");
+        let (ow, oh) = (imgalt_rect(&mut e, "ops").2, imgalt_rect(&mut e, "ops").3);
+        let (tw, th) = (imgalt_rect(&mut e, "trs").2, imgalt_rect(&mut e, "trs").3);
+        assert_eq!((tw, th), (ow, oh), "transparent text keeps its laid-out box");
+    }
+
+    /// AETHERCSSCOLORALPHAZEROONEROAD (SR1126): `color: red` under a half-alpha parent is opaque red (the alpha is part of
+    /// the colour value, so the child's own colour resets it), and transparent text keeps its text-shadow (the shadow
+    /// paints from its own mask in its own colour, as Chromium's blur-text idiom).
+    #[test]
+    fn color_alpha_child_reset_and_shadow() {
+        let mut e = color_alpha_engine();
+        assert!(css_wide_color_ink(&mut e, "prc", css_wide_red) > 10, "the red child paints opaque red");
+        assert!(css_wide_color_ink(&mut e, "shs", css_wide_red) > 10, "transparent text keeps its red shadow");
+    }
+
+    /// AETHERCSSCOLORALPHAZEROONEROAD (SR1126): the `color` column reads the alpha (Chromium's strings): `rgba(0, 0, 0,
+    /// 0.5)`, the inheriting span the same, `rgba(0, 0, 0, 0)` for transparent, `rgb(255, 0, 0)` for the reset child
+    /// (before SR1126 `rgb(0, 0, 0)` for the first three).
+    #[test]
+    fn color_alpha_cssom_column() {
+        let mut e = color_alpha_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "op", "color"), "rgb(0, 0, 0)", "the opaque control");
+        assert_eq!(font_shorthand_cs(&mut e, "hf", "color"), "rgba(0, 0, 0, 0.5)", "armed: the half alpha");
+        assert_eq!(font_shorthand_cs(&mut e, "hfs", "color"), "rgba(0, 0, 0, 0.5)", "armed: the span inherits the alpha");
+        assert_eq!(font_shorthand_cs(&mut e, "tr", "color"), "rgba(0, 0, 0, 0)", "armed: transparent");
+        assert_eq!(font_shorthand_cs(&mut e, "prc", "color"), "rgb(255, 0, 0)", "the child's own colour is opaque");
+    }
+
+    /// AETHERCSSCOLORALPHAZEROONEROAD (SR1126): a `currentcolor` border under half-alpha text paints at the text's half
+    /// alpha at the top edge's mid-x, as Chromium (flipped by AETHERCSSCURRENTCOLORALPHA SR1134: before, the opaque RGB (0, 0, 0)).
+    #[test]
+    fn color_alpha_currentcolor_border_half() {
+        let mut e = color_alpha_engine();
+        let (l, t, w, _) = imgalt_rect(&mut e, "bd");
+        let c = imgalt_px(&e, (l + w / 2.0) as usize, t as usize + 1);
+        assert!([c.0, c.1, c.2].iter().all(|v| (110..=150).contains(v)), "SR1134: the currentcolor frame is half-alpha grey: {c:?}");
+    }
+
+    // ---- AETHERCSSCURRENTCOLORALPHA (LEDGER SR1134): currentcolor carries the text colour's alpha to the border and background (named tail block) ----
+
+    /// AETHERCSSCURRENTCOLORALPHA (SR1134): 40x20 empty boxes on white, rows 12px apart: `#hb` half-alpha text in a
+    /// `4px solid` (currentcolor) frame, `#tb` transparent text in the same frame, `#rb` half-alpha text in a
+    /// `4px solid red` frame, `#cb` half-alpha text over `background-color: currentcolor`.
+    fn currentcolor_alpha_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            body { margin: 0; background: #fff }
+            div { width: 40px; height: 20px; margin: 0 0 12px }
+            </style></head><body>
+            <div id="hb" style="color:rgba(0, 0, 0, 0.5);border:4px solid"></div>
+            <div id="tb" style="color:transparent;border:4px solid"></div>
+            <div id="rb" style="color:rgba(0, 0, 0, 0.5);border:4px solid red"></div>
+            <div id="cb" style="color:rgba(0, 0, 0, 0.5);background-color:currentcolor"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSCURRENTCOLORALPHA (SR1134): the currentcolor frame under half-alpha text composites at 0.5 at the top edge's
+    /// mid-x (~127 grey on white; before SR1134 opaque black; a corner pixel takes the top and left strokes twice:
+    /// AETHER-CSS-BORDER-ALPHA-CORNER-OVERLAP owed) and cssom `borderLeftColor` reads `rgba(0, 0, 0, 0.5)` (before: `rgb(0, 0, 0)`);
+    /// a declared red frame under the same text stays opaque red.
+    #[test]
+    fn currentcolor_alpha_border_half() {
+        let mut e = currentcolor_alpha_engine();
+        let (l, t, w, _) = imgalt_rect(&mut e, "hb");
+        let c = imgalt_px(&e, (l + w / 2.0) as usize, t as usize + 1);
+        assert!([c.0, c.1, c.2].iter().all(|v| (110..=150).contains(v)), "armed: the currentcolor frame is half-alpha grey: {c:?}");
+        assert_eq!(font_shorthand_cs(&mut e, "hb", "borderLeftColor"), "rgba(0, 0, 0, 0.5)", "armed: the column reads the ink alpha");
+        let (l, t, _, _) = imgalt_rect(&mut e, "rb");
+        assert_eq!(imgalt_px(&e, l as usize + 1, t as usize + 1), (255, 0, 0), "a declared red frame stays opaque");
+        assert_eq!(font_shorthand_cs(&mut e, "rb", "borderLeftColor"), "rgb(255, 0, 0)", "the declared colour's column");
+    }
+
+    /// AETHERCSSCURRENTCOLORALPHA (SR1134): `color: transparent; border: 4px solid` paints no border (the currentcolor
+    /// sides drop at ink alpha 0) while the border still sizes the box: 48x28 (SR1112's width rule).
+    #[test]
+    fn currentcolor_alpha_transparent_no_border() {
+        let mut e = currentcolor_alpha_engine();
+        assert_eq!(color_alpha_ink(&mut e, "tb").1, 0, "armed: no border ink");
+        let (_, _, w, h) = imgalt_rect(&mut e, "tb");
+        assert_eq!((w, h), (48.0, 28.0), "the 4px border still sizes the box");
+    }
+
+    /// AETHERCSSCURRENTCOLORALPHA (SR1134): `background-color: currentcolor` under half-alpha text fills at 0.5 (~127 grey;
+    /// before SR1134 opaque black) and cssom `backgroundColor` reads `rgba(0, 0, 0, 0.5)`.
+    #[test]
+    fn currentcolor_alpha_background_half() {
+        let mut e = currentcolor_alpha_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "cb");
+        let c = imgalt_px(&e, (l + w / 2.0) as usize, (t + h / 2.0) as usize);
+        assert!([c.0, c.1, c.2].iter().all(|v| (110..=150).contains(v)), "armed: the currentcolor fill is half-alpha grey: {c:?}");
+        assert_eq!(font_shorthand_cs(&mut e, "cb", "backgroundColor"), "rgba(0, 0, 0, 0.5)", "armed: the column reads the ink alpha");
+    }
+
+    // ---- AETHERCSSCONTAINERUNITSREAPPLYKIND (LEDGER SR1136): ONE refold tail for both re-resolutions, seeded with the paint fields fold_into reads (named tail block) ----
+
+    /// AETHERCSSCONTAINERUNITSREAPPLYKIND (SR1136): 400x300, from y 0: `#q` a `container-type: size` 200px-tall
+    /// container holding a 20px control and `#s` sticky `top: 10cqh`; then three 100px-wide 50px-tall both-edges
+    /// gutter scrollers — `#g` `padding-left: 1em`, `#gp` `padding-left: 16px`, `#gn` no padding and `width: 10em`
+    /// (each holding a 20px child `#gc` / `#gpc` / `#gnc`); then `#iq` a `container-type: inline-size; width: 10em`
+    /// container whose child `#ic` is `width: 100cqw`; then a 2000px spacer.
+    fn reapply_kind_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            .sc { overflow: auto; scrollbar-gutter: stable both-edges; height: 50px }
+            .k { height: 20px }
+            </style></head><body style="margin:0">
+            <div id="q" style="container-type:size;height:200px"><div class="k"></div><div id="s" class="k" style="position:sticky;top:10cqh"></div></div>
+            <div id="g" class="sc" style="width:100px;padding-left:1em"><div id="gc" class="k"></div></div>
+            <div id="gp" class="sc" style="width:100px;padding-left:16px"><div id="gpc" class="k"></div></div>
+            <div id="gn" class="sc" style="width:10em"><div id="gnc" class="k"></div></div>
+            <div id="iq" style="container-type:inline-size;width:10em"><div id="ic" class="k" style="width:100cqw"></div></div>
+            <div style="height:2000px"></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSCONTAINERUNITSREAPPLYKIND (SR1136): unscrolled, the sticky `#s` with a container-unit inset sits at its
+    /// normal-flow y 20 (css-position-3 §3.4). Before SR1136 `reresolve_container_units` folded `top: 10cqh` (20px of
+    /// the 200px container) into taffy as a relative offset (40).
+    #[test]
+    fn reapply_kind_sticky_cqh_normal_flow() {
+        let mut e = reapply_kind_engine();
+        assert_eq!(imgalt_rect(&mut e, "q").1, 0.0, "#q: the container at the top");
+        assert_eq!(imgalt_rect(&mut e, "s").1, 20.0, "#s: sticky top: 10cqh sits at its normal-flow y (armed: 40 before SR1136)");
+    }
+
+    /// AETHERCSSCONTAINERUNITSREAPPLYKIND (SR1136): a both-edges gutter scroller with `padding-left: 1em` keeps its
+    /// start-edge gutter on the font-relative re-resolution: content x = 10 (gutter) + 16 (1em). Before SR1136 the
+    /// re-applied padding overwrote the first fold's 26 with 16 and the fresh spec had no overflow to re-add the gutter.
+    #[test]
+    fn reapply_kind_gutter_em_padding() {
+        let mut e = reapply_kind_engine();
+        let dx = imgalt_rect(&mut e, "gc").0 - imgalt_rect(&mut e, "g").0;
+        assert_eq!(dx, 26.0, "#gc: gutter 10 + padding 1em = 26 (armed: 16 before SR1136)");
+    }
+
+    /// AETHERCSSCONTAINERUNITSREAPPLYKIND (SR1136): the control — `padding-left: 16px` (no re-resolution of its own
+    /// padding) reads the same 26 as the em box.
+    #[test]
+    fn reapply_kind_gutter_px_padding_control() {
+        let mut e = reapply_kind_engine();
+        let dx = imgalt_rect(&mut e, "gpc").0 - imgalt_rect(&mut e, "gp").0;
+        assert_eq!(dx, 26.0, "#gpc: gutter 10 + padding 16px = 26");
+    }
+
+    /// AETHERCSSCONTAINERUNITSREAPPLYKIND (SR1136): a both-edges scroller re-resolved for `width: 10em` with NO
+    /// padding-left keeps ONE start gutter (10): the seed skips overflow / scrollbar-gutter there, since the first
+    /// fold's gutter is still the node's padding and a seeded fold would add it again (20).
+    #[test]
+    fn reapply_kind_gutter_no_padding_em_width() {
+        let mut e = reapply_kind_engine();
+        let dx = imgalt_rect(&mut e, "gnc").0 - imgalt_rect(&mut e, "gn").0;
+        assert_eq!(dx, 10.0, "#gnc: one start gutter, never two");
+    }
+
+    /// AETHERCSSCONTAINERUNITSREAPPLYKIND (SR1136): a `container-type: inline-size; width: 10em` container still
+    /// answers its child's `width: 100cqw` at 160px (container_type is read from the paint map by the query walk,
+    /// not seeded into the refold).
+    #[test]
+    fn reapply_kind_inline_size_cqw() {
+        let mut e = reapply_kind_engine();
+        assert_eq!(imgalt_rect(&mut e, "iq").2, 160.0, "#iq: 10em");
+        assert_eq!(imgalt_rect(&mut e, "ic").2, 160.0, "#ic: 100cqw of the 160px container");
+    }
+
+    // ---- AETHERCSSCONTAINSIZEMINHEIGHT (LEDGER SR1140): size containment keeps a declared min-height (named tail block) ----
+
+    /// AETHERCSSCONTAINSIZEMINHEIGHT (SR1140): the height of `#want` in a page with body margin 0 laid out by the cascade.
+    fn contain_size_min_height_of(body: &str) -> f32 {
+        let html = format!(r#"<html><body style="margin:0">{body}</body></html>"#);
+        let t = laid_out(&html, "");
+        rect_by_id(&t, "want").expect("#want is laid out").3
+    }
+
+    /// AETHERCSSCONTAINSIZEMINHEIGHT (SR1140): css-contain-2 §3.2 lays a size container out as if empty, and an empty box
+    /// still takes its min-height: `container-type: size; min-height: 32px` is 32px tall (before SR1140 the size-containment
+    /// fold reset the declared min-height to auto and the box was 0 tall).
+    #[test]
+    fn contain_size_min_height_px_is_kept() {
+        let h = contain_size_min_height_of(r#"<div id="want" style="container-type: size; min-height: 32px"><div style="height: 100px"></div></div>"#);
+        assert_eq!(h, 32.0, "a size container takes its px min-height (armed: 0 before SR1140)");
+    }
+
+    /// AETHERCSSCONTAINSIZEMINHEIGHT (SR1140): `min-height: 2em` at the 16px default is 32px; before SR1140 it survived only
+    /// because the font-relative re-application re-folded it after the clear; now the fold keeps it.
+    #[test]
+    fn contain_size_min_height_em_is_kept() {
+        let h = contain_size_min_height_of(r#"<div id="want" style="container-type: size; min-height: 2em"><div style="height: 100px"></div></div>"#);
+        assert_eq!(h, 32.0, "a size container takes its em min-height");
+    }
+
+    /// AETHERCSSCONTAINSIZEMINHEIGHT (SR1140): with no min-height a size container is the empty box: 0 content plus its
+    /// 10px padding top and bottom, whatever its child's height (unchanged).
+    #[test]
+    fn contain_size_min_height_none_is_empty_box() {
+        let h = contain_size_min_height_of(r#"<div id="want" style="container-type: size; padding: 10px"><div style="height: 100px"></div></div>"#);
+        assert_eq!(h, 20.0, "no min-height: 0 plus the padding");
+    }
+
+    /// AETHERCSSCONTAINSIZEMINHEIGHT (SR1140): `contain: size` runs through the same fold: `min-height: 40px` makes it 40px.
+    #[test]
+    fn contain_size_min_height_contain_size_is_kept() {
+        let h = contain_size_min_height_of(r#"<div id="want" style="contain: size; min-height: 40px"><div style="height: 100px"></div></div>"#);
+        assert_eq!(h, 40.0, "contain: size takes its min-height (armed: 0 before SR1140)");
+    }
+
+    /// AETHERCSSCONTAINSIZEMINHEIGHT (SR1140): a size-container flex item with no min-height stays 0 tall: the auto clear
+    /// keeps the automatic minimum from pulling its 100px child back in (the reason the clear stays for the auto case).
+    #[test]
+    fn contain_size_min_height_flex_item_auto_stays_empty() {
+        let h = contain_size_min_height_of(r#"<div style="display: flex; flex-direction: column; height: 300px"><div id="want" style="container-type: size"><div style="height: 100px"></div></div></div>"#);
+        assert_eq!(h, 0.0, "a size-container flex item with an auto min-height is the empty box");
+    }
+
+    /// AETHERCSSCONTAINSIZEMINHEIGHT (SR1140): a declared height skips the size-containment fold: `height: 50px` stays 50.
+    #[test]
+    fn contain_size_min_height_declared_height_wins() {
+        let h = contain_size_min_height_of(r#"<div id="want" style="container-type: size; height: 50px; min-height: 10px"><div style="height: 100px"></div></div>"#);
+        assert_eq!(h, 50.0, "a declared height is the box's height");
+    }
+
+    // ---- AETHERHITSTICKYORIGIN (LEDGER SR1141): the hit test places a box through the painter's one origin fn (named tail block) ----
+
+    /// AETHERHITSTICKYORIGIN (SR1141): the id of the element `hit_test_at` finds at viewport (`x`, `y`) ("" for none).
+    fn hit_sticky_origin_id(e: &crate::AetherEngine, x: f64, y: f64) -> String {
+        e.hit_test_at(x, y)
+            .and_then(|(n, _)| n.as_element().map(|el| el.attributes.borrow().get("id").unwrap_or("").to_string()))
+            .unwrap_or_default()
+    }
+
+    /// AETHERHITSTICKYORIGIN (SR1141): scrolled 400px, SR1130's red `#d` is painted stuck at rows 20..39; a hit at
+    /// (10, 25) finds it. Before SR1141 the hit test placed it at its normal-flow document y 80 (off-screen) and hit the
+    /// id-less spacer.
+    #[test]
+    fn hit_sticky_origin_stuck_box_is_hit() {
+        let mut e = sticky_em_inset_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 25.0), "d", "#d is hit where it is painted (armed: the spacer before SR1141)");
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 38.0), "d", "#d's last painted rows are hit too");
+    }
+
+    /// AETHERHITSTICKYORIGIN (SR1141): scrolled 400px, `#d`'s normal-flow place (document y 90, viewport y -310) no
+    /// longer hits it: the box is not there. Before SR1141 it did.
+    #[test]
+    fn hit_sticky_origin_flow_place_misses() {
+        let mut e = sticky_em_inset_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        assert_ne!(hit_sticky_origin_id(&e, 10.0, -310.0), "d", "#d's flow place is empty after the scroll (armed: #d before SR1141)");
+    }
+
+    /// AETHERHITSTICKYORIGIN (SR1141): unscrolled, each sticky box is hit at its normal-flow place: `#d` at y 90,
+    /// `#a` at y 25 (unchanged).
+    #[test]
+    fn hit_sticky_origin_unscrolled_is_flow_place() {
+        let e = sticky_em_inset_engine();
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 90.0), "d", "#d at its normal-flow y 80..99");
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 25.0), "a", "#a at its normal-flow y 20..39");
+    }
+
+    /// AETHERHITSTICKYORIGIN (SR1141): a `position: fixed` box is still hit at its viewport place after a scroll (its
+    /// arm is now the painter's; the deleted hit-test copy was the same formula): (10, 10) hits `#f`, (10, 50) does not.
+    #[test]
+    fn hit_sticky_origin_fixed_unchanged() {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="f" style="position:fixed;top:0;left:0;width:100px;height:30px"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 10.0), "f", "#f stays at the viewport's top-left");
+        assert_ne!(hit_sticky_origin_id(&e, 10.0, 50.0), "f", "below #f's 30px");
+    }
+
+    // ---- AETHERSCROLLDAMAGEUNBOUNDEDHOLDER (LEDGER SR1145): a box shadow's ink is its painted extent, not unbounded (named tail block) ----
+
+    /// AETHERSCROLLDAMAGEUNBOUNDEDHOLDER (SR1145): SR1139's fixed 100x20 header with `extra` in its style, on a 2000px page.
+    fn shadow_holder_body(extra: &str) -> String {
+        format!(
+            r#"<div style="position:fixed;top:0;left:0;width:100px;height:20px;background-color:rgb(255, 0, 0);{extra}"></div>
+        <div style="height:2000px"></div>"#
+        )
+    }
+
+    const SHADOW_HOLDER: &str = "box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5)";
+
+    /// AETHERSCROLLDAMAGEUNBOUNDEDHOLDER (SR1145): the shadowed header's ink is its border box grown by the shadow's
+    /// reach (blur 4 + 1 around the shape offset 2 down): (-5, -3, 105, 27). A +50 scroll damages the strip and that rect
+    /// (its ghost off-screen); at 100 a -50 scroll damages the strip, the header and its ghost 50 rows lower (apart) —
+    /// not the viewport (armed: the shadow made the ink unbounded and the damage the viewport).
+    #[test]
+    fn scroll_damage_shadow_holder_damage_is_header_plus_reach() {
+        let mut e = damage_rects_engine(&shadow_holder_body(SHADOW_HOLDER));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 0, 105, 27)], "+50: the strip and the shadowed header (armed)");
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, -50.0));
+        assert_eq!(e.damage_rects, vec![(0, 0, 400, 50), (0, 0, 105, 27), (0, 47, 105, 30)], "-50: the strip, the header, its ghost");
+    }
+
+    /// AETHERSCROLLDAMAGEUNBOUNDEDHOLDER (SR1145): THE pin: +50, +50, -30 with the shadowed header over coloured rows:
+    /// after each blitted frame the whole surface equals a control engine scrolled there and repainted whole (no
+    /// clipped shadow rows), and the damage was not the viewport.
+    #[test]
+    fn scroll_damage_shadow_holder_pixels_match_full_repaint() {
+        let mut body = shadow_holder_body(SHADOW_HOLDER);
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:40px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let mut e = damage_rects_engine(&body);
+        for (dy, at) in [(50.0, 50), (50.0, 100), (-30.0, 70)] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "scroll to {at}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            c.handle_event(crate::api::events::Event::Scroll(0.0, at as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, at as f64, "scrolled to {at}");
+            assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERSCROLLDAMAGEUNBOUNDEDHOLDER (SR1145): the shadowed header's subtree ink is finite and holds every pixel of a
+    /// full repaint that differs from the page background (header and shadow): the extent is the painter's.
+    #[test]
+    fn scroll_damage_shadow_holder_ink_contains_painted() {
+        let e = damage_rects_engine(&shadow_holder_body(SHADOW_HOLDER));
+        let holders = crate::scroll_holders(e.layout_tree.as_ref());
+        assert_eq!(holders.len(), 1, "one holder: the header");
+        let (ink, _) = crate::render::subtree_ink(&holders);
+        let ink = ink.expect("a box shadow alone leaves the ink finite");
+        let s = e.surface();
+        let px = |x: usize, y: usize| { let i = (y * 400 + x) * 4; (s[i], s[i + 1], s[i + 2]) };
+        let bg = px(399, 299);
+        let mut painted = 0;
+        for y in 0..300usize {
+            for x in 0..400usize {
+                if px(x, y) != bg {
+                    painted += 1;
+                    assert!(
+                        (x as f32) + 1.0 > ink.0 && (x as f32) < ink.2 && (y as f32) + 1.0 > ink.1 && (y as f32) < ink.3,
+                        "pixel ({x}, {y}) lies outside the ink {ink:?}"
+                    );
+                }
+            }
+        }
+        assert!(painted > 100 * 20, "the header and its shadow painted ({painted})");
+        assert!(px(50, 23) != bg, "the shadow shows below the header");
+    }
+
+    /// AETHERSCROLLDAMAGEUNBOUNDEDHOLDER (SR1145): a transformed shadowed fixed header: the transform group's ink stays
+    /// unbounded, so the scroll damages the viewport (SR1135's net).
+    #[test]
+    fn scroll_damage_shadow_holder_transform_falls_back() {
+        let mut e = damage_rects_engine(&shadow_holder_body(&format!("{SHADOW_HOLDER};transform:translateX(10px)")));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 0, 400, 300)], "the viewport alone (unbounded kept)");
+    }
+
+    /// AETHERSCROLLDAMAGEUNBOUNDEDHOLDER (SR1145): an inset shadow paints inside the padding box: the ink is the plain
+    /// element ink (-2, -2, 102, 22) and the +50 damage is SR1139's header rect.
+    #[test]
+    fn scroll_damage_shadow_holder_inset_adds_nothing() {
+        let mut e = damage_rects_engine(&shadow_holder_body("box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5)"));
+        let holders = crate::scroll_holders(e.layout_tree.as_ref());
+        assert_eq!(crate::render::subtree_ink(&holders).0, Some((-2.0, -2.0, 102.0, 22.0)), "the inset shadow adds nothing");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 0, 102, 22)], "+50: the strip and the header");
+    }
+
+    // ---- AETHERCSSBORDERALPHACORNEROVERLAP (LEDGER SR1143): each plain border pixel composites once, the corners stay the vertical side's (named tail block) ----
+
+    /// AETHERCSSBORDERALPHACORNEROVERLAP (SR1143): 40x20 boxes (48x28 with the frame) on white, rows 12px apart: `#ha` a
+    /// `4px solid rgba(0, 0, 0, 0.5)` frame, `#oc` an opaque frame with red top / bottom and blue left / right, `#cl` a
+    /// `box-sizing: border-box` 6px box under the same half-alpha frame (8x8: the borders floor the box), and a `<p>`
+    /// holding `#is`, an inline span with the half-alpha frame and white text.
+    fn border_alpha_corner_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            body { margin: 0; background: #fff }
+            div { width: 40px; height: 20px; margin: 0 0 12px }
+            p { margin: 0 0 12px; padding: 0 8px; font: 16px sans-serif }
+            </style></head><body>
+            <div id="ha" style="border:4px solid rgba(0, 0, 0, 0.5)"></div>
+            <div id="oc" style="border:4px solid red;border-left-color:blue;border-right-color:blue"></div>
+            <div id="cl" style="box-sizing:border-box;width:6px;height:6px;border:4px solid rgba(0, 0, 0, 0.5)"></div>
+            <p><span id="is" style="border:4px solid rgba(0, 0, 0, 0.5);color:#fff">x</span></p>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// The four corner pixels (one pixel in from each corner of the border box) and the top edge's mid pixel.
+    fn border_alpha_corner_px(e: &mut crate::AetherEngine, id: &str) -> ([(u8, u8, u8); 4], (u8, u8, u8)) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (l, t, w, h) = (l.round() as usize, t.round() as usize, w.round() as usize, h.round() as usize);
+        let c = [imgalt_px(e, l + 1, t + 1), imgalt_px(e, l + w - 2, t + 1), imgalt_px(e, l + 1, t + h - 2), imgalt_px(e, l + w - 2, t + h - 2)];
+        (c, imgalt_px(e, l + w / 2, t + 1))
+    }
+
+    fn border_alpha_half_grey(c: (u8, u8, u8)) -> bool {
+        [c.0, c.1, c.2].iter().all(|v| (110..=150).contains(v))
+    }
+
+    /// AETHERCSSBORDERALPHACORNEROVERLAP (SR1143): a half-alpha frame's four corner pixels equal its top edge (~127 grey on
+    /// white). Before SR1143 the top / bottom and left / right rects both covered each corner square: 63 grey (0.75).
+    #[test]
+    fn border_alpha_corner_half() {
+        let mut e = border_alpha_corner_engine();
+        let (corners, edge) = border_alpha_corner_px(&mut e, "ha");
+        assert!(border_alpha_half_grey(edge), "the top edge is half-alpha grey: {edge:?}");
+        for (i, c) in corners.iter().enumerate() {
+            assert_eq!(*c, edge, "armed: corner {i} composites once, like the edge (before: 63 grey)");
+        }
+    }
+
+    /// AETHERCSSBORDERALPHACORNEROVERLAP (SR1143): an opaque two-colour frame's corner owner. FLIPPED by
+    /// AETHERCSSBORDERCORNERDIAGONAL (SR1147): adjacent sides of different colours now take boxpaint's diagonal, so the
+    /// top-left corner square splits: (l+2, t) is the top's red, (l, t+2) the left's blue (before SR1147 the whole
+    /// square was the vertical side's blue). Sampled off the diagonal: an exact-diagonal pixel is a tie.
+    #[test]
+    fn border_alpha_corner_opaque_owner() {
+        let mut e = border_alpha_corner_engine();
+        let (_, edge) = border_alpha_corner_px(&mut e, "oc");
+        assert_eq!(edge, (255, 0, 0), "the top edge is red");
+        let (l, t, _, _) = imgalt_rect(&mut e, "oc");
+        let (l, t) = (l.round() as usize, t.round() as usize);
+        assert_eq!(imgalt_px(&e, l + 2, t), (255, 0, 0), "armed (SR1147): the corner's top half is the top's red");
+        assert_eq!(imgalt_px(&e, l, t + 2), (0, 0, 255), "the corner's left half is the left's blue");
+    }
+
+    /// AETHERCSSBORDERALPHACORNEROVERLAP (SR1143): SR1134's currentcolor frame under half-alpha text (`#hb`): the corner
+    /// equals the top edge (SR1134 sampled mid-x because the corner read 63).
+    #[test]
+    fn border_alpha_corner_currentcolor() {
+        let mut e = currentcolor_alpha_engine();
+        let (corners, edge) = border_alpha_corner_px(&mut e, "hb");
+        assert!(border_alpha_half_grey(edge), "the currentcolor top edge is half-alpha grey: {edge:?}");
+        assert_eq!(corners, [edge; 4], "armed: every corner composites once");
+    }
+
+    /// AETHERCSSBORDERALPHACORNEROVERLAP (SR1143): a box no wider than its side borders (8x8 under 4px sides): the inset
+    /// top / bottom rects are empty (no underflow, no panic) and the left / right rects tile the box, every pixel once.
+    #[test]
+    fn border_alpha_corner_collapse() {
+        let mut e = border_alpha_corner_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "cl");
+        assert_eq!((w, h), (8.0, 8.0), "the 4px sides floor the border-box 6px box at 8x8");
+        for y in t as usize..(t + h) as usize {
+            for x in l as usize..(l + w) as usize {
+                let c = imgalt_px(&e, x, y);
+                assert!(border_alpha_half_grey(c), "({x},{y}) composites once: {c:?}");
+            }
+        }
+    }
+
+    /// AETHERCSSBORDERALPHACORNEROVERLAP (SR1143): the inline road (a square solid span frame) has the same four-rect shape:
+    /// its corner pixel equals its top edge.
+    #[test]
+    fn border_alpha_corner_inline() {
+        let mut e = border_alpha_corner_engine();
+        let (corners, edge) = border_alpha_corner_px(&mut e, "is");
+        assert!(border_alpha_half_grey(edge), "the span's top edge is half-alpha grey: {edge:?}");
+        assert_eq!(corners[0], edge, "armed: the inline frame's top-left corner composites once");
+    }
+
+    // ---- AETHERFONTUNITSONEFN (LEDGER SR1142): ONE font_units for both re-resolutions (named tail block) ----
+
+    /// AETHERFONTUNITSONEFN (SR1142): a monospace 20px `width: 10ex` / `10ch` box on the font-relative road (#e, #c)
+    /// and the same declarations beside a `height: 1cqw` inside an inline-size container (#ke, #kc), so the
+    /// container-unit road re-applies them too.
+    fn font_units_tree() -> layout::LayoutTree {
+        laid_out(
+            r#"<html><body><div id=e class=m style="width:10ex"></div><div id=c class=m style="width:10ch"></div>
+            <div style="container-type:inline-size;width:400px"><div id=ke class=m style="width:10ex;height:1cqw"></div>
+            <div id=kc class=m style="width:10ch;height:1cqw"></div></div></body></html>"#,
+            "body{margin:0} .m{font-family:monospace;font-size:20px}",
+        )
+    }
+
+    /// The `layout_core::FontSel` of the test's monospace 400 normal 100% run.
+    fn font_units_mono_sel() -> layout_core::FontSel {
+        let family = crate::fonts::intern_family_list(crate::fonts::parse_family_list("monospace").expect("monospace parses"));
+        layout_core::FontSel { family, weight: 400, italic: false, stretch: 100 }
+    }
+
+    /// AETHERFONTUNITSONEFN (SR1142): `width: 10ex` under a 20px font lays out at 10 x the face's x-height (whole-px rounded), the value
+    /// `font_units` gives (the first inline copy's, unchanged: armed-neutral).
+    #[test]
+    fn font_units_ex_width_face() {
+        let t = font_units_tree();
+        let u = layout_core::font_units(&crate::layout::HostFonts, font_units_mono_sel(), 20.0, 16.0);
+        let w = rect_by_id(&t, "e").unwrap().2;
+        println!("[font_units] face: fs 20 ex {} ch {} -> #e {}", u.2, u.3, w);
+        assert_eq!((u.0, u.1), (20.0, 16.0), "the tuple carries fs and root_fs through");
+        assert_eq!(w, (10.0 * u.2).round(), "#e: 10ex = 10 x {}, at layout's whole-px rounding", u.2);
+    }
+
+    /// AETHERFONTUNITSONEFN (SR1142): `width: 10ch` under a 20px font lays out at 10 x the advance of "0".
+    #[test]
+    fn font_units_ch_width_face() {
+        let t = font_units_tree();
+        let u = layout_core::font_units(&crate::layout::HostFonts, font_units_mono_sel(), 20.0, 16.0);
+        let w = rect_by_id(&t, "c").unwrap().2;
+        assert_eq!(w, (10.0 * u.3).round(), "#c: 10ch = 10 x {}, at layout's whole-px rounding", u.3);
+    }
+
+    /// AETHERFONTUNITSONEFN (SR1142): the same declarations re-resolved by the container-unit road (a `1cqw` sibling
+    /// declaration on the box) give the SAME px as the font-relative road. Armed-neutral: the two inline copies were
+    /// measured behaviourally identical at the cut, so the before value is the same.
+    #[test]
+    fn font_units_container_road_same_px() {
+        let t = font_units_tree();
+        let (e, c) = (rect_by_id(&t, "e").unwrap().2, rect_by_id(&t, "c").unwrap().2);
+        assert_eq!(rect_by_id(&t, "ke").unwrap().2, e, "#ke (container road) = #e (font-relative road)");
+        assert_eq!(rect_by_id(&t, "kc").unwrap().2, c, "#kc (container road) = #c (font-relative road)");
+    }
+
+    /// AETHERFONTUNITSONEFN (SR1142): with no face (the Mac's empty database) ex and ch are both fs / 2 on both roads:
+    /// 10ex = 10ch = 100 at 20px. Armed against losing the has_face guard: `measure("0")` is 0 there.
+    #[test]
+    fn font_units_no_face_half_fs() {
+        let sel = layout_core::FontSel { family: 0, weight: 400, italic: false, stretch: 100 };
+        assert_eq!(layout_core::font_units(&HeaderBandNoFaces, sel, 20.0, 16.0), (20.0, 16.0, 10.0, 10.0));
+        let mut t = font_units_tree();
+        layout_core::remeasure(&mut t, &HeaderBandNoFaces);
+        for id in ["e", "c", "ke", "kc"] {
+            assert_eq!(rect_by_id(&t, id).unwrap().2, 100.0, "#{id}: 10 x 20 / 2 with no face");
+        }
+    }
+
+    // ---- AETHERCSSOMBOUNDINGSTICKY (LEDGER SR1144): a stuck sticky box's CSSOM rects read at its held place (named tail block) ----
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): scrolls `e` by `dy`, repaints, and syncs the page's scroll into the CSSOM (the
+    /// shell's per-turn `tick` hands it over through `set_viewport`).
+    fn bounding_sticky_scroll(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.render_frame();
+        e.tick();
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): the id of `document.elementFromPoint(x, y)` ("" for none or an id-less element).
+    fn bounding_sticky_from_point(e: &mut crate::AetherEngine, x: f64, y: f64) -> String {
+        let src = format!("(function(){{var el = document.elementFromPoint({x}, {y}); return el ? el.id : '';}})()");
+        e.js_engine.as_mut().unwrap().eval_string(&src).unwrap()
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): 400x300: a 100px spacer, `#s` sticky `top: 10px` 40px tall holding a 15px block
+    /// then `#k` 10px tall, then a 2000px spacer.
+    fn bounding_sticky_child_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div style="height:100px"></div>
+            <div id="s" style="position:sticky;top:10px;height:40px"><div style="height:15px"></div><div id="k" style="height:10px"></div></div>
+            <div style="height:2000px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): scrolled 400px, SR1130's red `#d` is painted stuck at rows 20..39; its
+    /// getBoundingClientRect() and getClientRects() read top 20, and elementFromPoint(10, 25) is `#d`. Before SR1144 the
+    /// rect read its normal-flow place (80 - 400 = -320) and the point hit what flowed beneath.
+    #[test]
+    fn bounding_sticky_stuck_box_reads_painted_place() {
+        let mut e = sticky_em_inset_engine();
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_eq!(imgalt_px(&e, 10, 20), (255, 0, 0), "#d is painted stuck at row 20");
+        assert_eq!(imgalt_rect(&mut e, "d").1, 20.0, "#d's bounding top is its painted top (armed: -320 before SR1144)");
+        assert_eq!(js_num(&mut e, "document.getElementById('d').getClientRects()[0].top"), 20.0, "getClientRects follows the same conversion");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 25.0), "d", "elementFromPoint at #d's painted pixels (armed before SR1144)");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): a child of a stuck box moves with its hold: scrolled 400px `#s` holds at 10
+    /// and `#k` (15px into it) reads 25 (armed: 115 - 400 = -285 before SR1144).
+    #[test]
+    fn bounding_sticky_child_moves_with_hold() {
+        let mut e = bounding_sticky_child_engine();
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(imgalt_rect(&mut e, "s").1, 10.0, "#s holds at top: 10px");
+        assert_eq!(imgalt_rect(&mut e, "k").1, 25.0, "#k moves with #s's hold (armed: -285 before SR1144)");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): unscrolled the rects are the flow rects (`#s` 100, `#k` 115; SR1130's `#a` 20,
+    /// `#b` 40, `#d` 80), and scrolled 50px `#s` is not yet stuck (flow 100 - 50 = 50 > its 10px inset).
+    #[test]
+    fn bounding_sticky_unstuck_is_flow_place() {
+        let mut e = bounding_sticky_child_engine();
+        assert_eq!(imgalt_rect(&mut e, "s").1, 100.0, "#s at its normal-flow y");
+        assert_eq!(imgalt_rect(&mut e, "k").1, 115.0, "#k at its normal-flow y");
+        bounding_sticky_scroll(&mut e, 50.0);
+        assert_eq!(imgalt_rect(&mut e, "s").1, 50.0, "#s scrolls with the page until it reaches its inset");
+        let mut d = sticky_em_inset_engine();
+        assert_eq!(imgalt_rect(&mut d, "a").1, 20.0, "#a unchanged");
+        assert_eq!(imgalt_rect(&mut d, "b").1, 40.0, "#b unchanged");
+        assert_eq!(imgalt_rect(&mut d, "d").1, 80.0, "#d unchanged");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): scrolled 120px, `#s`'s flow place is viewport y -20..19 but it is held at
+    /// 10..49: elementFromPoint(10, 5) is not `#s` (its flow place, empty now), (10, 45) is `#s` and (10, 30) is `#k`
+    /// (held 25..34). Before SR1144 the point at 5 found `#s` and the one at 45 did not.
+    #[test]
+    fn bounding_sticky_flow_place_misses() {
+        let mut e = bounding_sticky_child_engine();
+        bounding_sticky_scroll(&mut e, 120.0);
+        assert_eq!(e.scroll_y, 120.0, "the page scrolled 120px");
+        assert_ne!(bounding_sticky_from_point(&mut e, 10.0, 5.0), "s", "#s's flow place is not it (armed: #s before SR1144)");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 45.0), "s", "#s at its held place (armed before SR1144)");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 30.0), "k", "#k moves with the hold");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): the claim — scrolled 400px, the shell's hit test (SR1141, through the painter's
+    /// `placed_origin`) and the CSSOM's elementFromPoint (through `client_rect`, the same fn) name the same element at
+    /// three points: `#d`'s painted rows, `#b`'s stuck strip above them, and the spacer below.
+    #[test]
+    fn bounding_sticky_shell_and_cssom_agree() {
+        let mut e = sticky_em_inset_engine();
+        bounding_sticky_scroll(&mut e, 400.0);
+        for (x, y) in [(10.0, 25.0), (10.0, 17.0), (10.0, 100.0)] {
+            let shell = hit_sticky_origin_id(&e, x, y);
+            assert_eq!(bounding_sticky_from_point(&mut e, x, y), shell, "shell hit test and elementFromPoint agree at ({x}, {y})");
+        }
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 25.0), "d", "the sample at #d's painted rows is #d");
+    }
+
+    // ---- AETHERCSSOMOFFSETTOPSTICKY (LEDGER SR1149): offsetTop / offsetLeft read a stuck sticky box at its held place (named tail block) ----
+
+    /// AETHERCSSOMOFFSETTOPSTICKY (SR1149): scrolled 400px `#s` (sticky `top: 10px`, flow y 100, body its offsetParent) is
+    /// held at document y 410, and its offsetTop reads 410 (armed: 100, the flow place, before SR1149); the claim — the
+    /// two roads agree: getBoundingClientRect().top + scrollY == offsetTop.
+    #[test]
+    fn offset_top_sticky_stuck_reads_held_place() {
+        let mut e = bounding_sticky_child_engine();
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_eq!(js_num(&mut e, "document.getElementById('s').offsetTop"), 410.0, "#s's offsetTop is its held document y (armed: 100 before SR1149)");
+        let both = js_num(&mut e, "document.getElementById('s').getBoundingClientRect().top + window.scrollY");
+        assert_eq!(both, js_num(&mut e, "document.getElementById('s').offsetTop"), "getBoundingClientRect().top + scrollY == offsetTop");
+    }
+
+    /// AETHERCSSOMOFFSETTOPSTICKY (SR1149): unscrolled and scrolled 50px (flow 100 - 50 = 50 > its 10px inset: not stuck)
+    /// `#s`'s offsetTop is its normal-flow y, 100.
+    #[test]
+    fn offset_top_sticky_unstuck_is_flow_place() {
+        let mut e = bounding_sticky_child_engine();
+        assert_eq!(js_num(&mut e, "document.getElementById('s').offsetTop"), 100.0, "unscrolled: the flow place");
+        bounding_sticky_scroll(&mut e, 50.0);
+        assert_eq!(js_num(&mut e, "document.getElementById('s').offsetTop"), 100.0, "scrolled 50px, not yet stuck: the flow place");
+    }
+
+    /// AETHERCSSOMOFFSETTOPSTICKY (SR1149): `offset_parent` treats sticky as positioned, so `#k`'s offsetParent is `#s`;
+    /// both read through the same hold, so `#k`.offsetTop is 15 (its place inside `#s`) unscrolled and stuck alike — a
+    /// shift of `#k` alone would read 325.
+    #[test]
+    fn offset_top_sticky_child_offset_parent() {
+        let mut e = bounding_sticky_child_engine();
+        let parent = e.js_engine.as_mut().unwrap().eval_string("String(document.getElementById('k').offsetParent.id)").unwrap();
+        assert_eq!(parent, "s", "#k's offsetParent is the sticky #s");
+        assert_eq!(js_num(&mut e, "document.getElementById('k').offsetTop"), 15.0, "#k 15px into #s, unscrolled");
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(js_num(&mut e, "document.getElementById('k').offsetTop"), 15.0, "#k 15px into #s while #s is stuck");
+    }
+
+    /// AETHERCSSOMOFFSETTOPSTICKY (SR1149): a hold moves, it does not resize: `#s`'s offsetWidth 400, offsetHeight 40 and
+    /// offsetLeft 0 at scroll 0, 50 and 400.
+    #[test]
+    fn offset_top_sticky_sizes_unchanged() {
+        let mut e = bounding_sticky_child_engine();
+        for dy in [0.0, 50.0, 350.0] {
+            if dy > 0.0 {
+                bounding_sticky_scroll(&mut e, dy);
+            }
+            assert_eq!(js_num(&mut e, "document.getElementById('s').offsetWidth"), 400.0, "offsetWidth after +{dy}");
+            assert_eq!(js_num(&mut e, "document.getElementById('s').offsetHeight"), 40.0, "offsetHeight after +{dy}");
+            assert_eq!(js_num(&mut e, "document.getElementById('s').offsetLeft"), 0.0, "offsetLeft after +{dy}");
+        }
+        assert_eq!(e.scroll_y, 400.0, "the last state is scrolled 400px");
+    }
+
+    /// AETHERCSSOMOFFSETTOPSTICKY (SR1149): pin of the unchanged fixed road — `#f` (`position: fixed; top: 30px`) reads
+    /// its viewport origin as offsetTop, 30, unscrolled and scrolled 400px (no sticky hold applies to a fixed box).
+    #[test]
+    fn offset_top_sticky_fixed_unchanged() {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="f" style="position:fixed;top:30px;height:20px;width:50px"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(js_num(&mut e, "document.getElementById('f').offsetTop"), 30.0, "fixed #f unscrolled");
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_eq!(js_num(&mut e, "document.getElementById('f').offsetTop"), 30.0, "fixed #f scrolled 400px: unchanged");
+    }
+
+    // ---- AETHERCSSINLINEBORDERALPHABYCOLOUR (LEDGER SR1146): the inline road's fills carry their alpha, not a colour comparison (named tail block) ----
+
+    /// AETHERCSSINLINEBORDERALPHABYCOLOUR (SR1146): on white, three inline spans (`padding: 0 12px`, white text) and
+    /// their block-road twins (40x20 divs, 48x28 with the frame), under a 12px top padding (the first span's frame
+    /// rises above its line, so it would start above the viewport): `#sa` / `#da` `background: rgba(255, 0, 0, 0.2);
+    /// border: 4px solid red`, `#sb` / `#db` the same background under `4px solid rgba(255, 0, 0, 0.5)`, `#sc` / `#dc`
+    /// `background: red; border: 4px solid rgba(0, 0, 255, 0.5)`.
+    fn inline_border_alpha_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            body { margin: 0; padding: 12px 0 0; background: #fff }
+            div { width: 40px; height: 20px; margin: 0 0 12px }
+            p { margin: 0 0 12px; padding: 0 8px; font: 16px sans-serif }
+            span { padding: 0 12px; color: #fff }
+            .a { background: rgba(255, 0, 0, 0.2); border: 4px solid red }
+            .b { background: rgba(255, 0, 0, 0.2); border: 4px solid rgba(255, 0, 0, 0.5) }
+            .c { background: red; border: 4px solid rgba(0, 0, 255, 0.5) }
+            </style></head><body>
+            <p><span id="sa" class="a">x</span></p>
+            <p><span id="sb" class="b">x</span></p>
+            <p><span id="sc" class="c">x</span></p>
+            <div id="da" class="a"></div>
+            <div id="db" class="b"></div>
+            <div id="dc" class="c"></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// (top-border pixel, interior pixel) of `id`, both 7px in from the left edge: inside the left padding of a span
+    /// (clear of the text), on the top side (past the 4px left side) and at the vertical middle.
+    fn inline_border_alpha_px(e: &mut crate::AetherEngine, id: &str) -> ((u8, u8, u8), (u8, u8, u8)) {
+        let (l, t, _, h) = imgalt_rect(e, id);
+        let (x, t, h) = (l.round() as usize + 7, t.round() as usize, h.round() as usize);
+        (imgalt_px(e, x, t + 1), imgalt_px(e, x, t + h / 2))
+    }
+
+    fn inline_border_alpha_near(c: (u8, u8, u8), want: (u8, u8, u8)) -> bool {
+        [(c.0, want.0), (c.1, want.1), (c.2, want.2)].iter().all(|&(a, b)| a.abs_diff(b) <= 2)
+    }
+
+    /// AETHERCSSINLINEBORDERALPHABYCOLOUR (SR1146): an opaque red frame over a 0.2 red background paints opaque red on
+    /// the span, as on the div. Before SR1146 the inline road gave every pixel whose RGB equalled the background's the
+    /// background's alpha: the border composited at 0.2 over the fill (~(255, 163, 163)).
+    #[test]
+    fn inline_border_alpha_opaque_frame_over_translucent_fill() {
+        let mut e = inline_border_alpha_engine();
+        let (border, interior) = inline_border_alpha_px(&mut e, "sa");
+        assert_eq!(border, (255, 0, 0), "armed: the span's opaque red frame paints at its own alpha 1.0");
+        assert!(inline_border_alpha_near(interior, (255, 204, 204)), "the 0.2 fill: {interior:?}");
+        assert_eq!(inline_border_alpha_px(&mut e, "da"), (border, interior), "the block road paints the same pixels");
+    }
+
+    /// AETHERCSSINLINEBORDERALPHABYCOLOUR (SR1146): a 0.5 red frame over a 0.2 red background composites at 0.5 over
+    /// the fill (~(255, 101, 101)), on the span as on the div. Before SR1146 the span's frame took the fill's 0.2
+    /// (~(255, 163, 163)).
+    #[test]
+    fn inline_border_alpha_translucent_same_rgb() {
+        let mut e = inline_border_alpha_engine();
+        let (border, interior) = inline_border_alpha_px(&mut e, "sb");
+        assert!(inline_border_alpha_near(border, (255, 101, 101)), "armed: the frame composites at 0.5: {border:?}");
+        assert!(inline_border_alpha_near(interior, (255, 204, 204)), "the 0.2 fill: {interior:?}");
+        assert_eq!(inline_border_alpha_px(&mut e, "db"), (border, interior), "the block road paints the same pixels");
+    }
+
+    /// AETHERCSSINLINEBORDERALPHABYCOLOUR (SR1146): a 0.5 blue frame over an opaque red background (different RGBs: never
+    /// aliased) is unchanged: ~(127, 0, 128) on the frame, red inside, on the span as on the div.
+    #[test]
+    fn inline_border_alpha_distinct_colours_unchanged() {
+        let mut e = inline_border_alpha_engine();
+        let (border, interior) = inline_border_alpha_px(&mut e, "sc");
+        assert!(inline_border_alpha_near(border, (127, 0, 128)), "the blue 0.5 frame over red: {border:?}");
+        assert_eq!(interior, (255, 0, 0), "the opaque red fill");
+        assert_eq!(inline_border_alpha_px(&mut e, "dc"), (border, interior), "the block road paints the same pixels");
+    }
+
+    // ---- AETHERCSSBORDERCORNERDIAGONAL (LEDGER SR1147): two-colour frames take the shape painter's diagonal corners (named tail block) ----
+
+    /// AETHERCSSBORDERCORNERDIAGONAL (SR1147): one engine, white page, each box absolutely placed: `#tc` a 40x40 box
+    /// (20x20 + 10px sides) red top / bottom, blue left / right at (0,0); `#oc` the same box all red at (100,0); `#tr`
+    /// the CSS triangle (0x0, 20px transparent sides, red top) at (0,100); `#gb` a 40x40 box whose BACKGROUND is
+    /// rgb(1, 2, 3) (the first ghost candidate) under the triangle's frame at (100,100); a `<p>` at y 200 holding `#is`,
+    /// an inline span with a 4px red / blue frame.
+    fn border_corner_diagonal_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            body { margin: 0; background: #fff }
+            .a { position: absolute }
+            p { position: absolute; left: 0; top: 200px; margin: 0; padding: 0 8px; font: 16px sans-serif }
+            </style></head><body>
+            <div id="tc" class="a" style="left:0;top:0;width:20px;height:20px;border:10px solid;border-color:red blue"></div>
+            <div id="oc" class="a" style="left:100px;top:0;width:20px;height:20px;border:10px solid red"></div>
+            <div id="tr" class="a" style="left:0;top:100px;width:0;height:0;border:20px solid transparent;border-top-color:red"></div>
+            <div id="gb" class="a" style="left:100px;top:100px;width:0;height:0;border:20px solid transparent;border-top-color:red;background:rgb(1, 2, 3)"></div>
+            <p><span id="is" style="border:4px solid;border-color:red blue">x</span></p>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 400));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    const BCD_RED: (u8, u8, u8) = (255, 0, 0);
+    const BCD_BLUE: (u8, u8, u8) = (0, 0, 255);
+    const BCD_WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// AETHERCSSBORDERCORNERDIAGONAL (SR1147): `border-color: red blue` splits each corner on its diagonal, as Chromium:
+    /// the pixel on the horizontal side of the diagonal is red, on the vertical side blue, at all four corners. Before
+    /// SR1147 the plain rects gave every corner square to the vertical side (all eight samples' red ones read blue).
+    #[test]
+    fn border_corner_diagonal_two_colour() {
+        let e = border_corner_diagonal_engine();
+        for (x, y, c, what) in [
+            (8, 2, BCD_RED, "TL top half (armed: blue before)"),
+            (2, 8, BCD_BLUE, "TL left half"),
+            (31, 2, BCD_RED, "TR top half (armed)"),
+            (37, 8, BCD_BLUE, "TR right half"),
+            (8, 37, BCD_RED, "BL bottom half (armed)"),
+            (2, 31, BCD_BLUE, "BL left half"),
+            (31, 37, BCD_RED, "BR bottom half (armed)"),
+            (37, 31, BCD_BLUE, "BR right half"),
+        ] {
+            assert_eq!(imgalt_px(&e, x, y), c, "#tc ({x},{y}): {what}");
+        }
+        assert_eq!(imgalt_px(&e, 20, 20), BCD_WHITE, "#tc: the content box is unpainted");
+    }
+
+    /// AETHERCSSBORDERCORNERDIAGONAL (SR1147): a one-colour frame keeps the plain rects (sides_differ false): every pixel
+    /// of `#oc`'s 40x40 border box is red in the 10px ring, white inside, and the pixels just outside are white.
+    #[test]
+    fn border_corner_diagonal_one_colour_unchanged() {
+        let e = border_corner_diagonal_engine();
+        for y in 0..41usize {
+            for x in 99..141usize {
+                let (lx, ly) = (x as i32 - 100, y as i32);
+                let in_box = (0..40).contains(&lx) && (0..40).contains(&ly);
+                let in_ring = in_box && !((10..30).contains(&lx) && (10..30).contains(&ly));
+                let want = if in_ring { BCD_RED } else { BCD_WHITE };
+                assert_eq!(imgalt_px(&e, x, y), want, "#oc ({x},{y})");
+            }
+        }
+    }
+
+    /// AETHERCSSBORDERCORNERDIAGONAL (SR1147): the CSS triangle (`border: 20px solid transparent; border-top-color: red`
+    /// on a 0x0 box) is a downward red triangle: the spine (20,5) / (20,15) red, the left / right ghosts' halves (3,15) /
+    /// (36,15) and the bottom (20,30) the white page. Before SR1147 the transparent sides were dropped and the top took
+    /// a whole 40x20 band ((3,15) and (36,15) red).
+    #[test]
+    fn border_corner_diagonal_triangle() {
+        let e = border_corner_diagonal_engine();
+        let (ox, oy) = (0usize, 100usize);
+        assert_eq!(imgalt_px(&e, ox + 20, oy + 5), BCD_RED, "#tr: the top of the spine");
+        assert_eq!(imgalt_px(&e, ox + 20, oy + 15), BCD_RED, "#tr: the spine near the apex");
+        assert_eq!(imgalt_px(&e, ox + 3, oy + 15), BCD_WHITE, "armed: #tr left half is the transparent left side's");
+        assert_eq!(imgalt_px(&e, ox + 36, oy + 15), BCD_WHITE, "armed: #tr right half is the transparent right side's");
+        assert_eq!(imgalt_px(&e, ox + 20, oy + 30), BCD_WHITE, "#tr: the transparent bottom side");
+    }
+
+    /// AETHERCSSBORDERCORNERDIAGONAL (SR1147): the ghost RGB is contained to the sides-only boxpaint call: `#gb`'s
+    /// background IS the first ghost candidate rgb(1, 2, 3) and still paints its whole border box (under the
+    /// transparent sides too, background-clip: border-box), with the red triangle over it.
+    #[test]
+    fn border_corner_diagonal_ghost_background_paints() {
+        let e = border_corner_diagonal_engine();
+        let (ox, oy) = (100usize, 100usize);
+        for (x, y) in [(3, 15), (36, 15), (20, 30), (2, 37), (37, 37)] {
+            assert_eq!(imgalt_px(&e, ox + x, oy + y), (1, 2, 3), "#gb ({x},{y}): the ghost-coloured background paints");
+        }
+        assert_eq!(imgalt_px(&e, ox + 20, oy + 5), BCD_RED, "#gb: the red top side over it");
+    }
+
+    /// AETHERCSSBORDERCORNERDIAGONAL (SR1147): the inline road takes the same split: `#is`'s top-left corner is red on
+    /// the top side of the diagonal and blue on the left side (before SR1147 the pixel-snapped fills gave both to blue).
+    #[test]
+    fn border_corner_diagonal_inline() {
+        let mut e = border_corner_diagonal_engine();
+        let (l, t, _, _) = imgalt_rect(&mut e, "is");
+        let (l, t) = (l.round() as usize, t.round() as usize);
+        assert!(css_wide_red(imgalt_px(&e, l + 3, t + 1)), "armed: #is corner's top half is red: {:?}", imgalt_px(&e, l + 3, t + 1));
+        assert!(css_wide_blue(imgalt_px(&e, l + 1, t + 3)), "#is corner's left half is blue: {:?}", imgalt_px(&e, l + 1, t + 3));
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONCOLORALPHA (LEDGER SR1148): the decoration line composites at its colour's alpha (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONCOLORALPHA (SR1148): one 20px sans-serif row per probe on white, MMMM (no descenders, so the
+    /// underline row holds only line pixels): `#ua` a `<u>` with `color: rgba(0, 0, 0, 0.5)`; `#ut` `color: transparent;
+    /// text-decoration: underline`; `#ur` black text with `text-decoration: underline rgba(255, 0, 0, 0.5)`; `#pc` an opaque
+    /// black span inside a half-alpha underlined div; `#un` a plain opaque `text-decoration: underline` (the control).
+    fn text_decoration_alpha_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            body { margin: 0; background: #fff }
+            div { margin: 0 0 12px; font: 20px sans-serif; color: #000 }
+            </style></head><body>
+            <div><u id="ua" style="color:rgba(0, 0, 0, 0.5)">MMMM</u></div>
+            <div><span id="ut" style="color:transparent;text-decoration:underline">MMMM</span></div>
+            <div><span id="ur" style="text-decoration:underline rgba(255, 0, 0, 0.5)">MMMM</span></div>
+            <div style="text-decoration:underline;color:rgba(0, 0, 0, 0.5)"><span id="pc" style="color:#000">MMMM</span></div>
+            <div><span id="un" style="text-decoration:underline">MMMM</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLORALPHA (SR1148): the underline's pixel under element `id`: the row of its rect (extended
+    /// 4px down, as `text_decoration_ink`) with the most non-white pixels, read at the rect's mid x; and the rect's total
+    /// non-white count.
+    fn text_decoration_alpha_line(e: &mut crate::AetherEngine, id: &str) -> ((u8, u8, u8), usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = (t.floor().max(0.0) as usize, ((t + h).ceil() as usize + 4).min(sh));
+        let (mut best, mut best_n, mut total) = (y0, 0usize, 0usize);
+        for y in y0..y1 {
+            let n = (x0..x1).filter(|&x| imgalt_px(e, x, y) != (255, 255, 255)).count();
+            total += n;
+            if n > best_n {
+                (best, best_n) = (y, n);
+            }
+        }
+        (imgalt_px(e, (l + w / 2.0) as usize, best), total)
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLORALPHA (SR1148): a `<u>` in half-alpha black paints its underline at half ink (~127; before
+    /// SR1148 the line was opaque black over half-alpha glyphs), and the plain opaque underline stays black (the pin).
+    #[test]
+    fn text_decoration_alpha_currentcolor_half() {
+        let mut e = text_decoration_alpha_engine();
+        let ((r, g, b), _) = text_decoration_alpha_line(&mut e, "ua");
+        assert!([r, g, b].iter().all(|c| (110..=150).contains(c)), "armed: the half-alpha text's underline is half ink: {:?}", (r, g, b));
+        let ((r, g, b), n) = text_decoration_alpha_line(&mut e, "un");
+        assert!(n > 20 && r < 30 && g < 30 && b < 30, "the opaque underline stays black: {:?}, {n} px", (r, g, b));
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLORALPHA (SR1148): `color: transparent; text-decoration: underline` paints nothing: no
+    /// glyphs and no line (before SR1148 a bare opaque underline was left).
+    #[test]
+    fn text_decoration_alpha_transparent_no_line() {
+        let mut e = text_decoration_alpha_engine();
+        assert_eq!(text_decoration_alpha_line(&mut e, "ut").1, 0, "armed: transparent text keeps no underline");
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLORALPHA (SR1148): `text-decoration: underline rgba(255, 0, 0, 0.5)` on black text paints a
+    /// half-red line (~(255, 127, 127) on white; before SR1148 opaque red) while the glyphs stay black.
+    #[test]
+    fn text_decoration_alpha_declared_half_red() {
+        let mut e = text_decoration_alpha_engine();
+        let ((r, g, b), _) = text_decoration_alpha_line(&mut e, "ur");
+        assert!(r >= 245 && (110..=150).contains(&g) && (110..=150).contains(&b), "armed: the line is half red: {:?}", (r, g, b));
+        assert!(color_alpha_ink(&mut e, "ur").0 < 30, "the glyphs stay black");
+    }
+
+    /// AETHERCSSTEXTDECORATIONCOLORALPHA (SR1148): an opaque black span inside a half-alpha underlined div paints its glyphs
+    /// opaque and the div's propagated line at the div's half alpha (the line is the decorating box's, not the run's ink).
+    #[test]
+    fn text_decoration_alpha_propagated_keeps_parent() {
+        let mut e = text_decoration_alpha_engine();
+        let ((r, g, b), _) = text_decoration_alpha_line(&mut e, "pc");
+        assert!([r, g, b].iter().all(|c| (110..=150).contains(c)), "armed: the parent's line under the child is half ink: {:?}", (r, g, b));
+        assert!(color_alpha_ink(&mut e, "pc").0 < 30, "the child's glyphs are opaque black");
+    }
+
+    // ---- AETHERPAINTINDEXTEXTSHADOW (LEDGER SR1150): a text shadow's ink is the mask rect its painter allocates, not unbounded (named tail block) ----
+
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): a fixed 200x30 header (top-left, grey) holding the text "Header" with `shadow`
+    /// as its `text-shadow` and `extra` in its style, on a 2000px page.
+    fn text_shadow_holder_body(shadow: &str, extra: &str) -> String {
+        format!(
+            r#"<div style="position:fixed;top:0;left:0;width:200px;height:30px;background-color:rgb(200, 200, 200);font-size:16px;color:rgb(0, 0, 0);text-shadow:{shadow};{extra}">Header</div>
+        <div style="height:2000px"></div>"#
+        )
+    }
+
+    const TEXT_SHADOW_HOLDER: &str = "2px 2px 4px red";
+
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): the holder's subtree ink is finite, and every pixel of the full repaint that
+    /// differs from the page background lies inside it (the header, its text and every shadow pixel).
+    fn text_shadow_ink_holds_painted(e: &crate::AetherEngine) -> usize {
+        let holders = crate::scroll_holders(e.layout_tree.as_ref());
+        assert_eq!(holders.len(), 1, "one holder: the header");
+        let (ink, _) = crate::render::subtree_ink(&holders);
+        let ink = ink.expect("a text shadow leaves the ink finite (armed: unbounded before SR1150)");
+        let s = e.surface();
+        let px = |x: usize, y: usize| { let i = (y * 400 + x) * 4; (s[i], s[i + 1], s[i + 2]) };
+        let bg = px(399, 299);
+        let mut painted = 0;
+        for y in 0..300usize {
+            for x in 0..400usize {
+                if px(x, y) != bg {
+                    painted += 1;
+                    assert!(
+                        (x as f32) + 1.0 > ink.0 && (x as f32) < ink.2 && (y as f32) + 1.0 > ink.1 && (y as f32) < ink.3,
+                        "pixel ({x}, {y}) lies outside the ink {ink:?}"
+                    );
+                }
+            }
+        }
+        painted
+    }
+
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): the blurred red shadow: the ink is finite and holds every painted pixel; the
+    /// header painted and some pixel inside it carries the shadow's red over the grey (the surface is BGRA: red at +2).
+    #[test]
+    fn paint_index_text_shadow_ink_finite_contains_painted() {
+        let e = damage_rects_engine(&text_shadow_holder_body(TEXT_SHADOW_HOLDER, ""));
+        assert!(text_shadow_ink_holds_painted(&e) >= 200 * 30, "the header painted");
+        let s = e.surface();
+        let reddish = (0..30usize).any(|y| (0..200usize).any(|x| { let i = (y * 400 + x) * 4; s[i + 2] > s[i + 1].saturating_add(20) }));
+        assert!(reddish, "the red text shadow shows in the header");
+    }
+
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): blur 0 and two layers (one up-left, one down-right): the ink is the union of
+    /// both layers' rects and holds every painted pixel.
+    #[test]
+    fn paint_index_text_shadow_blur_zero_two_layers() {
+        let e = damage_rects_engine(&text_shadow_holder_body("3px 3px 0 red, -4px -2px 0 blue", ""));
+        assert!(text_shadow_ink_holds_painted(&e) >= 200 * 30, "the header painted");
+    }
+
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): a +50 scroll keeps the blit: the damage is the 50-row strip and then rects
+    /// inside the header's ink clipped to the viewport — not the viewport (armed: the text shadow made the ink unbounded).
+    #[test]
+    fn paint_index_text_shadow_scroll_damage_is_strip_plus_header() {
+        let mut e = damage_rects_engine(&text_shadow_holder_body(TEXT_SHADOW_HOLDER, ""));
+        let holders = crate::scroll_holders(e.layout_tree.as_ref());
+        let ink = crate::render::subtree_ink(&holders).0.expect("finite ink");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "the viewport is not the damage (armed)");
+        assert_eq!(e.damage_rects.first(), Some(&(0, 250, 400, 50)), "the strip first");
+        assert!(e.damage_rects.len() >= 2, "the header is damaged too: {:?}", e.damage_rects);
+        for &(x, y, w, h) in &e.damage_rects[1..] {
+            assert!(
+                x as f32 >= ink.0.floor().max(0.0) && y as f32 >= ink.1.floor().max(0.0) && (x + w) as f32 <= ink.2.ceil() && (y + h) as f32 <= ink.3.ceil(),
+                "damage ({x}, {y}, {w}, {h}) lies inside the header ink {ink:?}"
+            );
+        }
+    }
+
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): THE pin: +50, +50, -30 with the shadowed header over coloured rows: after each
+    /// blitted frame the whole surface equals a control engine scrolled there and repainted whole (the shadow intact).
+    #[test]
+    fn paint_index_text_shadow_pixels_match_full_repaint() {
+        let mut body = text_shadow_holder_body(TEXT_SHADOW_HOLDER, "");
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:40px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let mut e = damage_rects_engine(&body);
+        for (dy, at) in [(50.0, 50), (50.0, 100), (-30.0, 70)] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "scroll to {at}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            c.handle_event(crate::api::events::Event::Scroll(0.0, at as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, at as f64, "scrolled to {at}");
+            assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERPAINTINDEXTEXTSHADOW (SR1150): the same header under `filter: url(#f)`: the filter group stays unbounded,
+    /// so the scroll damages the viewport (AETHER-PAINT-INDEX-FILTER-URL-EXTENT owed).
+    #[test]
+    fn paint_index_text_shadow_filter_falls_back() {
+        let mut e = damage_rects_engine(&text_shadow_holder_body(TEXT_SHADOW_HOLDER, "filter:url(#f)"));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 0, 400, 300)], "the viewport alone (unbounded kept)");
+    }
+
+    // ---- AETHERBOXPAINTSIDEALPHA (LEDGER SR1151): boxpaint's Side carries its alpha, the ring blend multiplies by the owner's (named tail block) ----
+
+    /// AETHERBOXPAINTSIDEALPHA (SR1151): one engine, white page, each box absolutely placed (20x20 content, 10px sides):
+    /// `#mx` red 0.5 top / bottom and blue left / right at (0,0); `#ma` red 0.5 top / bottom and opaque red left / right
+    /// at (100,0); `#bg` an rgb(1, 2, 3) background (SR1147's first ghost candidate) under a red / blue frame at (200,0);
+    /// an unchecked checkbox at (300,0); a `<p>` at y 200 holding `#it`, an inline CSS triangle (transparent 10px sides,
+    /// red top) around one white glyph.
+    fn boxpaint_side_alpha_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            body { margin: 0; background: #fff }
+            .a { position: absolute; top: 0; width: 20px; height: 20px; margin: 0 }
+            p { position: absolute; left: 0; top: 200px; margin: 0; padding: 0 8px; font: 16px sans-serif }
+            </style></head><body>
+            <div id="mx" class="a" style="left:0;border:10px solid;border-color:rgba(255, 0, 0, 0.5) blue"></div>
+            <div id="ma" class="a" style="left:100px;border:10px solid;border-color:rgba(255, 0, 0, 0.5) red"></div>
+            <div id="bg" class="a" style="left:200px;border:10px solid;border-color:red blue;background:rgb(1, 2, 3)"></div>
+            <input id="cb" type="checkbox" style="position:absolute;left:300px;top:0;margin:0">
+            <p><span id="it" style="border:10px solid transparent;border-top-color:red;color:#fff">x</span></p>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 400));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERBOXPAINTSIDEALPHA (SR1151): `border-color: rgba(255, 0, 0, 0.5) blue` strokes each side at its own alpha: the
+    /// top edge composites red at 0.5 over white (~(255, 127, 127)), the left edge is opaque blue. Before SR1151 the frame
+    /// stroked at the max of its side alphas (1.0): the top read opaque red (AETHER-CSS-BORDER-SIDE-ALPHA-MIXED).
+    #[test]
+    fn boxpaint_side_alpha_mixed_colour() {
+        let e = boxpaint_side_alpha_engine();
+        let top = imgalt_px(&e, 20, 2);
+        assert!(inline_border_alpha_near(top, (255, 127, 127)), "armed: #mx top side at its own 0.5: {top:?}");
+        assert_eq!(imgalt_px(&e, 2, 20), (0, 0, 255), "#mx left side opaque blue");
+    }
+
+    /// AETHERBOXPAINTSIDEALPHA (SR1151): the same RGB at two alphas (`rgba(255, 0, 0, 0.5) red`) differs by alpha alone
+    /// (sides_differ takes it to boxpaint): the top at 0.5, the left opaque red (before SR1151 both opaque).
+    #[test]
+    fn boxpaint_side_alpha_mixed_alpha_same_rgb() {
+        let e = boxpaint_side_alpha_engine();
+        let top = imgalt_px(&e, 120, 2);
+        assert!(inline_border_alpha_near(top, (255, 127, 127)), "armed: #ma top side at its own 0.5: {top:?}");
+        assert_eq!(imgalt_px(&e, 102, 20), (255, 0, 0), "#ma left side opaque red");
+    }
+
+    /// AETHERBOXPAINTSIDEALPHA (SR1151): the inline road's CSS triangle: the transparent left / right sides own their
+    /// diagonal halves and paint nothing, so the top-centre is red and the left- and right-middle stay the white page.
+    /// Before SR1151 the inline road handed boxpaint only the visible top side and it owned a whole band
+    /// (AETHER-CSS-INLINE-BORDER-TRANSPARENT-SIDE). One white glyph inside: an EMPTY inline's box fragment is not
+    /// established (AETHER-INLINE-EMPTY-BOX-FRAG).
+    #[test]
+    fn boxpaint_side_alpha_inline_triangle() {
+        let mut e = boxpaint_side_alpha_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "it");
+        let (l, t, w, h) = (l.round() as usize, t.round() as usize, w.round() as usize, h.round() as usize);
+        assert!(css_wide_red(imgalt_px(&e, l + w / 2, t + 2)), "#it top-centre is red: {:?}", imgalt_px(&e, l + w / 2, t + 2));
+        assert_eq!(imgalt_px(&e, l + 2, t + h / 2), (255, 255, 255), "armed: #it left-middle is the transparent left side's");
+        assert_eq!(imgalt_px(&e, l + w - 3, t + h / 2), (255, 255, 255), "armed: #it right-middle is the transparent right side's");
+    }
+
+    /// AETHERBOXPAINTSIDEALPHA (SR1151): no colour sentinel exists any more: an rgb(1, 2, 3) background under a two-colour
+    /// frame paints its interior, with the red top and the blue left over it.
+    #[test]
+    fn boxpaint_side_alpha_background_123() {
+        let e = boxpaint_side_alpha_engine();
+        assert_eq!(imgalt_px(&e, 220, 20), (1, 2, 3), "#bg interior is its rgb(1, 2, 3) background");
+        assert_eq!(imgalt_px(&e, 220, 2), (255, 0, 0), "#bg top side red");
+        assert_eq!(imgalt_px(&e, 202, 20), (0, 0, 255), "#bg left side blue");
+    }
+
+    /// AETHERBOXPAINTSIDEALPHA (SR1151): the control glyphs pass alpha 1.0 (one token each): an unchecked checkbox keeps
+    /// its #767676 frame on its top row and its white centre.
+    #[test]
+    fn boxpaint_side_alpha_checkbox_frame() {
+        let mut e = boxpaint_side_alpha_engine();
+        let (l, t, w, h) = imgalt_rect(&mut e, "cb");
+        let (l, t, w, h) = (l.round() as usize, t.round() as usize, w.round() as usize, h.round() as usize);
+        let grey = |c: (u8, u8, u8)| c.0 == c.1 && c.1 == c.2 && (100..=140).contains(&c.0);
+        let rows: Vec<(u8, u8, u8)> = (t.saturating_sub(1)..=t + 1).map(|y| imgalt_px(&e, l + w / 2, y)).collect();
+        assert!(rows.iter().any(|&c| grey(c)), "#cb top row carries the grey frame: {rows:?}");
+        assert_eq!(imgalt_px(&e, l + w / 2, t + h / 2), (255, 255, 255), "#cb centre is white");
+    }
+
+    // ---- AETHERCSSOMWHITESPACELONGHANDSACCESSOR (LEDGER SR1109): the camelCase accessors for white-space's longhands (named tail block) ----
+
+    /// AETHERCSSOMWHITESPACELONGHANDSACCESSOR (SR1109): one div per case at 400 px wide.
+    fn cssom_white_space_longhands_accessor_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0;font:16px serif">
+            <div id="c">a b</div><div id="m">a b</div><div id="t">a b</div><div id="d">a b</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMWHITESPACELONGHANDSACCESSOR (SR1109): `whiteSpaceCollapse` writes the declaration (getPropertyValue
+    /// and cssText read it) and getComputedStyle reads `preserve` (without the accessor: '' / '' / `collapse`).
+    #[test]
+    fn cssom_white_space_longhands_accessor_collapse() {
+        let mut e = cssom_white_space_longhands_accessor_engine();
+        let got = font_synth_eval(&mut e, "var s = document.getElementById('c').style; s.whiteSpaceCollapse = 'preserve'; [s.whiteSpaceCollapse, s.getPropertyValue('white-space-collapse'), s.cssText].join('|')");
+        assert_eq!(got, "preserve|preserve|white-space-collapse: preserve;");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "whiteSpaceCollapse"), "preserve", "computed white-space-collapse");
+    }
+
+    /// AETHERCSSOMWHITESPACELONGHANDSACCESSOR (SR1109): `textWrapMode = 'nowrap'` reaches the declaration and the
+    /// computed column (without the accessor: `wrap`).
+    #[test]
+    fn cssom_white_space_longhands_accessor_wrap_mode() {
+        let mut e = cssom_white_space_longhands_accessor_engine();
+        let got = font_synth_eval(&mut e, "var s = document.getElementById('m').style; s.textWrapMode = 'nowrap'; [s.textWrapMode, s.getPropertyValue('text-wrap-mode')].join('|')");
+        assert_eq!(got, "nowrap|nowrap");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "m", "textWrapMode"), "nowrap", "computed text-wrap-mode");
+    }
+
+    /// AETHERCSSOMWHITESPACELONGHANDSACCESSOR (SR1109): `textWrap = 'nowrap'` is stored as text-wrap (no SHORTHANDS row:
+    /// owed) and SR1044's layout_core arm makes the computed text-wrap-mode `nowrap`.
+    #[test]
+    fn cssom_white_space_longhands_accessor_text_wrap() {
+        let mut e = cssom_white_space_longhands_accessor_engine();
+        let got = font_synth_eval(&mut e, "var s = document.getElementById('t').style; s.textWrap = 'nowrap'; [s.textWrap, s.getPropertyValue('text-wrap')].join('|')");
+        assert_eq!(got, "nowrap|nowrap");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "t", "textWrapMode"), "nowrap", "computed text-wrap-mode under text-wrap");
+    }
+
+    /// AETHERCSSOMWHITESPACELONGHANDSACCESSOR (SR1109): the same loop installs the dashed accessor.
+    #[test]
+    fn cssom_white_space_longhands_accessor_dashed() {
+        let mut e = cssom_white_space_longhands_accessor_engine();
+        let got = font_synth_eval(&mut e, "var s = document.getElementById('d').style; s['white-space-collapse'] = 'preserve-breaks'; [s['white-space-collapse'], s.whiteSpaceCollapse, s.getPropertyValue('white-space-collapse')].join('|')");
+        assert_eq!(got, "preserve-breaks|preserve-breaks|preserve-breaks");
+    }
+
+    // ---- AETHERPAINTINDEXNONIFCTEXT (LEDGER SR1153): a text run outside an IFC is bounded by the lines draw_lines breaks it into (named tail block) ----
+
+    /// AETHERPAINTINDEXNONIFCTEXT (SR1153): the fixed header as a flex container (`is_ifc_root` is false for a flex
+    /// container, so its bare text is a leaf painted by the non-IFC road), with `shadow` and `extra`.
+    fn non_ifc_text_engine(shadow: &str, extra: &str) -> crate::AetherEngine {
+        let e = damage_rects_engine(&text_shadow_holder_body(shadow, &format!("display:flex;{extra}")));
+        let lt = e.layout_tree.as_ref().expect("laid out");
+        let holders = crate::scroll_holders(Some(lt));
+        assert_eq!(holders.len(), 1, "one holder: the header");
+        // The road witness: neither the header nor any child of it is an IFC root, so its text paints outside an IFC.
+        assert!(lt.inline.get(&holders[0]).is_none(), "the flex header is not an IFC root");
+        for k in lt.taffy.children(holders[0]).unwrap_or_default() {
+            assert!(lt.inline.get(&k).is_none(), "no IFC under the flex header");
+        }
+        e
+    }
+
+    /// AETHERPAINTINDEXNONIFCTEXT (SR1153): a plain flex header's ink is finite (armed: the non-IFC text road recorded
+    /// INK_ALL, the only unbounded term in this subtree) and holds every pixel of the full repaint.
+    #[test]
+    fn paint_index_non_ifc_text_ink_finite_contains_painted() {
+        let e = non_ifc_text_engine("none", "");
+        assert!(text_shadow_ink_holds_painted(&e) >= 200 * 30, "the header painted");
+        let s = e.surface();
+        let dark = (0..30usize).any(|y| (0..200usize).any(|x| { let i = (y * 400 + x) * 4; s[i] < 100 && s[i + 1] < 100 && s[i + 2] < 100 }));
+        assert!(dark, "the header's black text painted");
+    }
+
+    /// AETHERPAINTINDEXNONIFCTEXT (SR1153): a 60px-wide flex header wraps its text onto several lines: glyph pixels lie
+    /// below the first line and every painted pixel lies inside the ink.
+    #[test]
+    fn paint_index_non_ifc_text_wrapped_two_lines() {
+        let e = damage_rects_engine(&r#"<div style="position:fixed;top:0;left:0;display:flex;width:60px;height:60px;background-color:rgb(200, 200, 200);font-size:16px;color:rgb(0, 0, 0)">Header text wraps here</div>
+        <div style="height:2000px"></div>"#.to_string());
+        text_shadow_ink_holds_painted(&e);
+        let s = e.surface();
+        let dark_at = |y0: usize, y1: usize| (y0..y1).any(|y| (0..120usize).any(|x| { let i = (y * 400 + x) * 4; s[i] < 100 && s[i + 1] < 100 && s[i + 2] < 100 }));
+        assert!(dark_at(0, 20), "the first line painted");
+        assert!(dark_at(24, 80), "a second line painted below the first");
+    }
+
+    /// AETHERPAINTINDEXNONIFCTEXT (SR1153): a +50 scroll keeps the blit: the strip first, then rects inside the flex
+    /// header's ink — not the viewport (armed: the non-IFC text made the ink unbounded).
+    #[test]
+    fn paint_index_non_ifc_text_scroll_damage_is_strip_plus_header() {
+        let mut e = non_ifc_text_engine("none", "");
+        let holders = crate::scroll_holders(e.layout_tree.as_ref());
+        let ink = crate::render::subtree_ink(&holders).0.expect("finite ink");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "the viewport is not the damage (armed)");
+        assert_eq!(e.damage_rects.first(), Some(&(0, 250, 400, 50)), "the strip first");
+        assert!(e.damage_rects.len() >= 2, "the header is damaged too: {:?}", e.damage_rects);
+        for &(x, y, w, h) in &e.damage_rects[1..] {
+            assert!(
+                x as f32 >= ink.0.floor().max(0.0) && y as f32 >= ink.1.floor().max(0.0) && (x + w) as f32 <= ink.2.ceil() && (y + h) as f32 <= ink.3.ceil(),
+                "damage ({x}, {y}, {w}, {h}) lies inside the header ink {ink:?}"
+            );
+        }
+    }
+
+    /// AETHERPAINTINDEXNONIFCTEXT (SR1153): +50, +50, -30 with the flex header over coloured rows: each blitted frame
+    /// equals a control engine scrolled there and repainted whole.
+    #[test]
+    fn paint_index_non_ifc_text_pixels_match_full_repaint() {
+        let mut body = text_shadow_holder_body("none", "display:flex");
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:40px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let mut e = damage_rects_engine(&body);
+        for (dy, at) in [(50.0, 50), (50.0, 100), (-30.0, 70)] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "scroll to {at}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            c.handle_event(crate::api::events::Event::Scroll(0.0, at as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, at as f64, "scrolled to {at}");
+            assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERPAINTINDEXNONIFCTEXT (SR1153): the flex header with a blurred red text-shadow: finite, holds every painted
+    /// pixel (the shadow's included), and the red shows.
+    #[test]
+    fn paint_index_non_ifc_text_shadow() {
+        let e = non_ifc_text_engine(TEXT_SHADOW_HOLDER, "");
+        assert!(text_shadow_ink_holds_painted(&e) >= 200 * 30, "the header painted");
+        let s = e.surface();
+        let reddish = (0..30usize).any(|y| (0..200usize).any(|x| { let i = (y * 400 + x) * 4; s[i + 2] > s[i + 1].saturating_add(20) }));
+        assert!(reddish, "the red text shadow shows in the header");
+    }
+
+    /// AETHERPAINTINDEXNONIFCTEXT (SR1153): the index walk now runs the non-IFC paint twin up to the draw; it writes no
+    /// pixel and draws no glyph. A frame damaging only a bottom strip: the header's pixels are untouched and the glyph
+    /// counters (bumped only by `draw_shaped`) stay at zero (armed: the INK_ALL header met the strip and drew its run).
+    #[test]
+    fn paint_index_non_ifc_text_index_walk_draws_nothing() {
+        crate::perf::set_scoped(true);
+        let mut e = non_ifc_text_engine("none", "");
+        let header = |e: &crate::AetherEngine| { let s = e.surface(); (0..30usize).flat_map(|y| (0..200usize).map(move |x| (y * 400 + x) * 4)).map(|i| (s[i], s[i + 1], s[i + 2])).collect::<Vec<_>>() };
+        let before = header(&e);
+        crate::perf::reset();
+        e.damage_rects.clear();
+        e.damage_rects.push((0, 250, 400, 50));
+        e.render_frame();
+        let c = crate::perf::counters();
+        assert_eq!(c.glyph_hits + c.glyph_misses, 0, "no glyph run drawn: the index walk ran the twin without drawing and the paint walk skipped the header");
+        assert!(header(&e) == before, "the header's pixels are untouched");
+    }
+
+    // ---- AETHERSTICKYNESTEDSCROLLER (LEDGER SR1152): a sticky box holds against its nearest scrollport (named tail block) ----
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): 400x300 with `body` (margin 0) holding `pre`, then a 200px `overflow: auto`
+    /// panel `#p` at y 50 holding `inner`, then a 2000px spacer.
+    fn sticky_nested_scroller_engine(pre: &str, panel: &str, inner: &str) -> crate::AetherEngine {
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0">{pre}<div id="p" style="{panel}">{inner}</div><div style="height:2000px"></div></body></html>"#
+        );
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): the panel's fixture: a 30px spacer, the red 20px `#h` (`position: sticky;
+    /// top: 0`) as a DIRECT child of the panel, then 1000px of content (flow: `#h` at document y 80..99).
+    fn sticky_nested_scroller_panel() -> crate::AetherEngine {
+        sticky_nested_scroller_engine(
+            r#"<div style="height:50px"></div>"#,
+            "overflow:auto;height:200px",
+            r#"<div style="height:30px"></div><div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div><div style="height:1000px"></div>"#,
+        )
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): a wheel of `dy` over the panel (pointer at (10, 100)): the panel takes it, the
+    /// page does not move, and the frame repaints whole (a nested scroller's scroll is full damage).
+    fn sticky_nested_scroller_wheel(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 100.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel, not the page");
+    }
+
+    const STICKY_NESTED_RED: (u8, u8, u8) = (255, 0, 0);
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): unscrolled, `#h` sits at its normal-flow place: rows 80..99 red, the panel's
+    /// top rows 50..79 and row 100 not.
+    #[test]
+    fn sticky_nested_scroller_unscrolled_flow_place() {
+        let e = sticky_nested_scroller_panel();
+        assert_eq!(imgalt_px(&e, 10, 80), STICKY_NESTED_RED, "#h's first row at its flow place");
+        assert_eq!(imgalt_px(&e, 10, 99), STICKY_NESTED_RED, "#h's last row at its flow place");
+        assert_ne!(imgalt_px(&e, 10, 60), STICKY_NESTED_RED, "the panel's top is the spacer");
+        assert_ne!(imgalt_px(&e, 10, 100), STICKY_NESTED_RED, "below #h");
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): the PANEL scrolled 300px, `#h` holds at the panel's padding-box top: rows
+    /// 50..69 red, rows 49 and 70 not. Before SR1152 it held against the (unscrolled) viewport and scrolled away with
+    /// the panel's content.
+    #[test]
+    fn sticky_nested_scroller_panel_scroll_sticks() {
+        let mut e = sticky_nested_scroller_panel();
+        sticky_nested_scroller_wheel(&mut e, 300.0);
+        assert_eq!(imgalt_px(&e, 10, 50), STICKY_NESTED_RED, "#h stuck at the panel's top (armed: scrolled away before SR1152)");
+        assert_eq!(imgalt_px(&e, 10, 69), STICKY_NESTED_RED, "#h's last stuck row");
+        assert_ne!(imgalt_px(&e, 10, 49), STICKY_NESTED_RED, "above the panel");
+        assert_ne!(imgalt_px(&e, 10, 70), STICKY_NESTED_RED, "below the stuck #h");
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): the direct-child header stays stuck after the panel scrolls 600px, three times
+    /// its 200px height: the containing block of a child of the scroller is the scroller's scrollable overflow (Chromium /
+    /// WebKit), not its client box moved by the scroll, which would have released it after one panel height.
+    #[test]
+    fn sticky_nested_scroller_direct_child_stays_past_panel_height() {
+        let mut e = sticky_nested_scroller_panel();
+        sticky_nested_scroller_wheel(&mut e, 600.0);
+        assert_eq!(imgalt_px(&e, 10, 50), STICKY_NESTED_RED, "#h still stuck at the panel's top after 600px");
+        assert_eq!(imgalt_px(&e, 10, 69), STICKY_NESTED_RED, "#h's last stuck row");
+        assert_ne!(imgalt_px(&e, 10, 70), STICKY_NESTED_RED, "below the stuck #h");
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): the shell hit test follows the one origin fn: after the panel scroll, (10, 55)
+    /// hits the stuck `#h` (before SR1152: the panel's content under it).
+    #[test]
+    fn sticky_nested_scroller_hit_stuck_header() {
+        let mut e = sticky_nested_scroller_panel();
+        sticky_nested_scroller_wheel(&mut e, 300.0);
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 55.0), "h", "#h is hit where it is painted (armed)");
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): `#h` inside a 400px wrapper in the panel keeps the wrapper as its containing
+    /// block: scrolled 390px, the wrapper's bottom is at y 60, so `#h` is pushed up to 40..59 and the panel clips it at 50:
+    /// rows 50..59 red, row 61 not (the clamp is kept when the parent is not the scroller).
+    #[test]
+    fn sticky_nested_scroller_cb_releases() {
+        let mut e = sticky_nested_scroller_engine(
+            r#"<div style="height:50px"></div>"#,
+            "overflow:auto;height:200px",
+            r#"<div style="height:400px"><div style="height:30px"></div><div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div></div><div style="height:1000px"></div>"#,
+        );
+        sticky_nested_scroller_wheel(&mut e, 390.0);
+        assert_eq!(imgalt_px(&e, 10, 50), STICKY_NESTED_RED, "#h's lower rows are still in the panel");
+        assert_eq!(imgalt_px(&e, 10, 59), STICKY_NESTED_RED, "#h ends at the wrapper's bottom, y 60");
+        assert_ne!(imgalt_px(&e, 10, 61), STICKY_NESTED_RED, "the containing block released #h");
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): `overflow: hidden` IS a scroll container (css-overflow-3 §3, as Chromium): a
+    /// sticky box inside a 600px hidden panel holds to the panel, so a 400px PAGE scroll does not pull it to the viewport's
+    /// top: row 10 is not red (before SR1152 it held at the viewport: rows 0..19 red).
+    #[test]
+    fn sticky_nested_scroller_overflow_hidden_holds_to_panel() {
+        let mut e = sticky_nested_scroller_engine(
+            r#"<div style="height:50px"></div>"#,
+            "overflow:hidden;height:600px",
+            r#"<div style="height:30px"></div><div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div><div style="height:1000px"></div>"#,
+        );
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_ne!(imgalt_px(&e, 10, 10), STICKY_NESTED_RED, "#h does not follow the viewport (armed: red before SR1152)");
+    }
+
+    /// AETHERSTICKYNESTEDSCROLLER (SR1152): `body { overflow-x: hidden }` propagates to the viewport (css-overflow-3 §3.3),
+    /// so the body is not the scrollport: a sticky `top: 0` red box at y 80 still holds at the viewport's top after a 400px
+    /// page scroll (rows 0..19 red, row 20 not).
+    #[test]
+    fn sticky_nested_scroller_body_overflow_x_hidden_viewport() {
+        let html = r#"<!doctype html><html><body style="margin:0;overflow-x:hidden">
+            <div style="height:80px"></div>
+            <div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert_eq!(imgalt_px(&e, 10, 0), STICKY_NESTED_RED, "#h holds at the viewport's top");
+        assert_eq!(imgalt_px(&e, 10, 19), STICKY_NESTED_RED, "#h's last row");
+        assert_ne!(imgalt_px(&e, 10, 20), STICKY_NESTED_RED, "below #h");
+    }
+
+    // ---- AETHERCSSOMBOXSIDECOLUMNS (LEDGER SR1096): report columns for the right / bottom / left sides of margin, padding and border width (named tail block) ----
+
+    /// AETHERCSSOMBOXSIDECOLUMNS (SR1096): the nine box-side columns append after text-decoration-color (no earlier
+    /// index moves) and the computed declaration enumerates all 34.
+    #[test]
+    fn box_side_columns_report_width() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1103: three border side style columns appended after the nine; SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(crate::css::REPORT_PROPS[24], "text-decoration-color");
+        assert_eq!(
+            &crate::css::REPORT_PROPS[25..34], // SR1103: the nine stay at 25..34
+            &["margin-right", "margin-bottom", "margin-left", "padding-right", "padding-bottom", "padding-left", "border-right-width", "border-bottom-width", "border-left-width"]
+        );
+        let mut e = box_side_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('d')).length)"), "56"); // SR1103; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('d')).item(33)"), "border-left-width");
+    }
+
+    fn box_side_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body id="bd">
+            <div id="d" style="margin: 1px 2px 3px 4px; padding: 5px 6px 7px 8px; border-top-width: 1px; border-right-width: 2px; border-bottom-width: 3px; border-left-width: 4px; border-style: solid">x</div>
+            <p id="p">p</p><h1 id="h">h</h1>
+            <div style="width: 300px"><div id="au" style="width: 100px; margin: 0 auto">a</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMBOXSIDECOLUMNS (SR1096): every side of margin / padding / border width reads its own px through
+    /// getComputedStyle (before SR1096 only the top side had a report column, so the UA body margin read `8px` on
+    /// top and `0px` on the other three, and SR1092's composed `margin` read `8px 0px 0px`).
+    #[test]
+    fn box_side_columns_reads() {
+        let mut e = box_side_engine();
+        for (prop, want) in [
+            ("margin-top", "1px"),
+            ("margin-right", "2px"),
+            ("margin-bottom", "3px"),
+            ("margin-left", "4px"),
+            ("padding-top", "5px"),
+            ("padding-right", "6px"),
+            ("padding-bottom", "7px"),
+            ("padding-left", "8px"),
+            ("border-top-width", "1px"),
+            ("border-right-width", "2px"),
+            ("border-bottom-width", "3px"),
+            ("border-left-width", "4px"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, "d", &format!("getPropertyValue('{prop}')")), want, "#d: {prop}");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "d", "marginRight"), "2px");
+        assert_eq!(font_shorthand_cs(&mut e, "d", "paddingLeft"), "8px");
+        assert_eq!(font_shorthand_cs(&mut e, "d", "borderBottomWidth"), "3px");
+        assert_eq!(font_shorthand_cs(&mut e, "d", "getPropertyValue('padding')"), "5px 6px 7px 8px");
+        // The four widths are declared as longhands: layout_core's `border-width` arm parses one length only, so the
+        // four-value shorthand drops (owed AETHER-CSS-BORDER-WIDTH-MULTI); the composed read is SR1092's from the columns.
+        assert_eq!(font_shorthand_cs(&mut e, "d", "getPropertyValue('border-width')"), "1px 2px 3px 4px");
+        // The UA margins (html.css): body 8px all round, p 1em 0, h1 0.67em 0 at 32px.
+        assert_eq!(font_shorthand_cs(&mut e, "bd", "marginRight"), "8px", "body: margin-right");
+        assert_eq!(font_shorthand_cs(&mut e, "bd", "getPropertyValue('margin')"), "8px", "body: SR1092's composed margin");
+        assert_eq!(font_shorthand_cs(&mut e, "p", "getPropertyValue('margin')"), "16px 0px", "p: composed margin");
+        assert_eq!(font_shorthand_cs(&mut e, "h", "getPropertyValue('margin')"), "21.44px 0px", "h1: composed margin");
+        // The side columns mirror the top column's source, the specified style: `auto` reads `auto` (Chromium reads the
+        // used 100px; SR1180: the used px from the box's layout, AETHERCSSOMMARGINAUTORESOLVED).
+        assert_eq!(font_shorthand_cs(&mut e, "au", "marginLeft"), "100px", "margin: 0 auto: margin-left"); // SR1180
+        assert_eq!(font_shorthand_cs(&mut e, "au", "marginRight"), "100px", "margin: 0 auto: margin-right"); // SR1180
+        assert_eq!(font_shorthand_cs(&mut e, "au", "marginTop"), "0px", "margin: 0 auto: margin-top");
+    }
+
+    // ---- AETHERPAINTINDEXFILTEREXTENT (LEDGER SR1158): a blur() / drop-shadow() filter group's ink is finite (named tail block) ----
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): a 150px spacer, then `#fx`, a 100x100 blue box with `filter` = `f`, then a
+    /// 2000px filler; 400x300, body margin 0. The plain box's ink is (-2, 148, 102, 252).
+    fn filter_extent_engine(f: &str) -> crate::AetherEngine {
+        damage_rects_engine(&format!(
+            r#"<div style="height:150px"></div><div id="fx" style="width:100px;height:100px;background-color:rgb(0, 0, 255);filter:{f}"></div>
+        <div style="height:2000px"></div>"#
+        ))
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `#fx`'s subtree ink from the last frame.
+    fn filter_extent_ink(e: &crate::AetherEngine) -> Option<(f32, f32, f32, f32)> {
+        let t = tid_of(e.layout_tree.as_ref().expect("laid out"), "fx");
+        crate::render::subtree_ink(&[t]).0
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `filter: blur(5px)`: the ink is finite and is the box's ink grown by the
+    /// blur's reach (3σ = 15) on each side (armed: the filter group's ink was unbounded).
+    #[test]
+    fn scroll_damage_filter_extent_blur_ink_finite() {
+        let e = filter_extent_engine("blur(5px)");
+        assert_eq!(filter_extent_ink(&e), Some((-17.0, 133.0, 117.0, 267.0)), "the box grown by 15 (armed)");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): a +10 scroll damages the exposed strip (0, 290, 400, 10), which misses the
+    /// blurred box's ink; the next frame's ink is finite and 10 rows up (armed), and the blitted frame equals a control
+    /// scrolled to 10 and repainted whole.
+    #[test]
+    fn scroll_damage_filter_extent_far_scroll_excludes() {
+        let mut e = filter_extent_engine("blur(5px)");
+        let ink = filter_extent_ink(&e).expect("finite ink (armed)");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 290, 400, 10)], "the strip alone");
+        assert!(ink.3 < 290.0, "the strip misses the box's ink {ink:?}");
+        e.render_frame();
+        assert_eq!(filter_extent_ink(&e), Some((-17.0, 123.0, 117.0, 257.0)), "the scrolled frame's ink, 10 rows up");
+        let mut c = filter_extent_engine("blur(5px)");
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert!(e.surface() == c.surface(), "the blitted frame equals a full repaint");
+    }
+
+    const FILTER_HOLDER: &str = "filter:blur(5px)";
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): SR1145's fixed 100x20 header under `filter: blur(5px)`: its ink is
+    /// (-17, -17, 117, 37), so a +50 scroll damages the strip and that rect clipped (its ghost off-screen) — not the
+    /// viewport (armed: the filter made the ink unbounded and the damage the viewport).
+    #[test]
+    fn scroll_damage_filter_extent_holder_damage() {
+        let mut e = damage_rects_engine(&shadow_holder_body(FILTER_HOLDER));
+        let holders = crate::scroll_holders(e.layout_tree.as_ref());
+        assert_eq!(crate::render::subtree_ink(&holders).0, Some((-17.0, -17.0, 117.0, 37.0)), "the header grown by 15");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50), (0, 0, 117, 37)], "+50: the strip and the blurred header (armed)");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): THE pin: +50, +50, -30 with the blurred header over coloured rows: after
+    /// each blitted frame the whole surface equals a control engine scrolled there and repainted whole (the painter is
+    /// untouched and the finite ink holds every pixel the group paints), and the damage was not the viewport.
+    #[test]
+    fn scroll_damage_filter_extent_holder_pixels_match_full_repaint() {
+        let mut body = shadow_holder_body(FILTER_HOLDER);
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:40px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let mut e = damage_rects_engine(&body);
+        for (dy, at) in [(50.0, 50), (50.0, 100), (-30.0, 70)] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "scroll to {at}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            c.handle_event(crate::api::events::Event::Scroll(0.0, at as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, at as f64, "scrolled to {at}");
+            assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `drop-shadow(20px 20px 0 red)`: the ink is the box's ink unioned with
+    /// itself shifted (20, 20): (-2, 148, 102, 252) ∪ (18, 168, 122, 272).
+    #[test]
+    fn scroll_damage_filter_extent_drop_shadow() {
+        let e = filter_extent_engine("drop-shadow(20px 20px 0 red)");
+        assert_eq!(filter_extent_ink(&e), Some((-2.0, 148.0, 122.0, 272.0)), "the box and its shifted shadow");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `blur(2px) drop-shadow(10px 0 3px red)` folds in order: the blur grows the
+    /// ink by 6 to (-8, 142, 108, 258), then the shadow unions it with itself shifted 10 right and grown by 9.
+    #[test]
+    fn scroll_damage_filter_extent_chain() {
+        let e = filter_extent_engine("blur(2px) drop-shadow(10px 0 3px red)");
+        assert_eq!(filter_extent_ink(&e), Some((-8.0, 133.0, 127.0, 267.0)), "blur, then the shadow");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `grayscale(1)` (a colour matrix) has no reach: the ink is the box's.
+    #[test]
+    fn scroll_damage_filter_extent_grayscale() {
+        let e = filter_extent_engine("grayscale(1)");
+        assert_eq!(filter_extent_ink(&e), Some((-2.0, 148.0, 102.0, 252.0)), "the plain box ink");
+    }
+
+    /// AETHERPAINTINDEXFILTEREXTENT (SR1158): `filter: url(#f)` (an SVG `<filter>`'s region) stays unbounded (pin;
+    /// AETHER-PAINT-INDEX-FILTER-URL-EXTENT owed).
+    #[test]
+    fn scroll_damage_filter_extent_url_unbounded() {
+        let e = filter_extent_engine("url(#f)");
+        assert_eq!(filter_extent_ink(&e), None, "url() keeps the ink unbounded");
+    }
+
+    // ---- AETHERCSSOMNESTEDSCROLLERRECTS (LEDGER SR1154): CSSOM rects inside a scrolled panel read where the painter places them (named tail block) ----
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): 400x300, body margin 0: a 50px spacer, `#p` (position: relative, 200px tall,
+    /// overflow: auto) holding twenty 50px rows `#r0..#r19` (row k at content y 50k, document y 50 + 50k) and a fixed `#fx`
+    /// (top 5, left 300, 10x10), then a 2000px spacer `#tail`.
+    fn cssom_nested_scroller_rects_engine() -> crate::AetherEngine {
+        let rows: String = (0..20).map(|k| format!(r#"<div id="r{k}" style="height:50px"></div>"#)).collect();
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0">
+            <div id="top" style="height:50px"></div>
+            <div id="p" style="position:relative;height:200px;overflow:auto">{rows}<div id="fx" style="position:fixed;top:5px;left:300px;width:10px;height:10px"></div></div>
+            <div id="tail" style="height:2000px"></div>
+        </body></html>"#
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): a wheel of `dy` with the pointer at viewport (`px`, `py`), then a repaint and
+    /// the shell's per-turn `tick` (the page scroll handed to the CSSOM).
+    fn cssom_nested_scroller_rects_wheel(e: &mut crate::AetherEngine, px: f64, py: f64, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(px, py));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.render_frame();
+        e.tick();
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): unscrolled every rect is its flow place: `#r8` top 450 (50 + 8 x 50).
+    #[test]
+    fn cssom_nested_scroller_rects_unscrolled_flow_place() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        assert_eq!(imgalt_rect(&mut e, "p").1, 50.0, "#p at document y 50");
+        assert_eq!(imgalt_rect(&mut e, "r8").1, 450.0, "#r8 at its flow place");
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): a wheel of 300 inside `#p` scrolls the panel (not the page); `#r8`'s
+    /// getBoundingClientRect() and getClientRects() read top 150 (Chromium: 50 + 400 - 300) and elementFromPoint(10, 160) is
+    /// `#r8` (armed: 450, and the point hit `#r2`'s old flow place, before SR1154).
+    #[test]
+    fn cssom_nested_scroller_rects_wheel_reads_painted_place() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        cssom_nested_scroller_rects_wheel(&mut e, 10.0, 100.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel, not the page");
+        assert_eq!(js_num(&mut e, "document.getElementById('p').scrollTop"), 300.0, "#p scrolled 300");
+        assert_eq!(imgalt_rect(&mut e, "r8").1, 150.0, "#r8's bounding top moves with the panel (armed: 450 before SR1154)");
+        assert_eq!(js_num(&mut e, "document.getElementById('r8').getClientRects()[0].top"), 150.0, "getClientRects follows the same conversion");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 160.0), "r8", "elementFromPoint at #r8's painted place (armed before SR1154)");
+        assert_eq!(imgalt_rect(&mut e, "p").1, 50.0, "the panel itself does not move");
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): the cache does not go stale on a SCRIPT scroll either: after
+    /// `p.scrollTop = 300` and one frame (the request lands in `scroll_frame`), `#r8` reads 150 (armed: 450 before SR1154).
+    #[test]
+    fn cssom_nested_scroller_rects_script_scroll_top() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        assert_eq!(imgalt_rect(&mut e, "r8").1, 450.0, "read once unscrolled: the cache is warm");
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('p').scrollTop = 300").unwrap();
+        e.tick();
+        assert_eq!(js_num(&mut e, "document.getElementById('p').scrollTop"), 300.0, "#p scrolled 300");
+        assert_eq!(imgalt_rect(&mut e, "r8").1, 150.0, "#r8 after a script scroll (armed: 450 before SR1154)");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 160.0), "r8", "elementFromPoint follows");
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): offsetTop is relative to the offsetParent (`#p`, positioned) in its content
+    /// space and does NOT take the scroll: `#r8`.offsetTop is 400 before and after the panel scrolls 300 (pin).
+    #[test]
+    fn cssom_nested_scroller_rects_offset_top_unchanged() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        let parent = e.js_engine.as_mut().unwrap().eval_string("String(document.getElementById('r8').offsetParent.id)").unwrap();
+        assert_eq!(parent, "p", "#r8's offsetParent is the positioned panel");
+        assert_eq!(js_num(&mut e, "document.getElementById('r8').offsetTop"), 400.0, "unscrolled");
+        cssom_nested_scroller_rects_wheel(&mut e, 10.0, 100.0, 300.0);
+        assert_eq!(js_num(&mut e, "document.getElementById('r8').offsetTop"), 400.0, "the panel scrolled 300: unchanged");
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): the panel shift and the page scroll compose: panel 300, then a wheel of 100
+    /// over `#tail` scrolls the page, and `#r8` reads 450 - 300 - 100 = 50.
+    #[test]
+    fn cssom_nested_scroller_rects_page_scroll_composes() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        cssom_nested_scroller_rects_wheel(&mut e, 10.0, 100.0, 300.0);
+        cssom_nested_scroller_rects_wheel(&mut e, 10.0, 280.0, 100.0);
+        assert_eq!(e.scroll_y, 100.0, "the page scrolled 100");
+        assert_eq!(imgalt_rect(&mut e, "r8").1, 50.0, "#r8: panel and page scroll both subtracted");
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): the claim — with `#p` scrolled 300, the shell's hit test (the painter's
+    /// `content_shift`) and elementFromPoint (through `client_rect`) name the same row at three points inside the panel.
+    #[test]
+    fn cssom_nested_scroller_rects_shell_and_cssom_agree() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        cssom_nested_scroller_rects_wheel(&mut e, 10.0, 100.0, 300.0);
+        for (x, y, want) in [(10.0, 60.0, "r6"), (10.0, 160.0, "r8"), (10.0, 240.0, "r9")] {
+            let shell = hit_sticky_origin_id(&e, x, y);
+            assert_eq!(shell, want, "the shell hits {want} at ({x}, {y})");
+            assert_eq!(bounding_sticky_from_point(&mut e, x, y), shell, "shell hit test and elementFromPoint agree at ({x}, {y})");
+        }
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): AETHER-CSSOM-HIT-SCROLLER-CLIP for the chain case — with `#p` scrolled 300, the
+    /// rows scrolled out of it have shifted rects outside its padding box (`#r5` over the spacer above at 0..50, `#r10` over
+    /// `#tail` below at 250..300, both in the positioned panel's layer above the flow): elementFromPoint there is NOT a row.
+    #[test]
+    fn cssom_nested_scroller_rects_hit_clipped_to_panel() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        cssom_nested_scroller_rects_wheel(&mut e, 10.0, 100.0, 300.0);
+        assert_eq!(imgalt_rect(&mut e, "r5").1, 0.0, "#r5's shifted rect lies over the spacer above the panel");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 20.0), "top", "above #p: the spacer, not the hidden #r5");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 270.0), "tail", "below #p: #tail, not the hidden #r10");
+    }
+
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): a fixed box inside the panel is placed against the viewport, so the panel's
+    /// shift does not move it: `#fx` reads top 5 before and after the panel scrolls 300 (the chain resets at a fixed box).
+    #[test]
+    fn cssom_nested_scroller_rects_fixed_inside_unchanged() {
+        let mut e = cssom_nested_scroller_rects_engine();
+        assert_eq!(imgalt_rect(&mut e, "fx").1, 5.0, "#fx at top: 5px");
+        cssom_nested_scroller_rects_wheel(&mut e, 10.0, 100.0, 300.0);
+        assert_eq!(imgalt_rect(&mut e, "fx").1, 5.0, "#fx ignores the panel's scroll");
+    }
+
+    // ---- AETHERSCROLLSTATESTUCKNESTED (LEDGER SR1155): the scroll-state query and the painter agree on stuck-ness (named tail block) ----
+
+    /// AETHERSCROLLSTATESTUCKNESTED (SR1155): `#h`'s layout id, its document-space flow y (`box_origin`, no sticky hold)
+    /// and layout_core's `sticky_stuck` bit at the engine's page scroll and viewport.
+    fn sticky_scroll_state_stuck_probe(e: &crate::AetherEngine) -> (f32, u8) {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        let id = t.node_map.iter().find(|(_, n)| layout_core::DomNode::attr(*n, "id").as_deref() == Some("h")).map(|(k, _)| *k).expect("#h has a box");
+        let vs = (e.scroll_x as f32, e.scroll_y as f32);
+        let flow = layout_core::scroll::box_origin(t, id, vs).expect("#h has an origin").1;
+        (flow, layout_core::scroll::sticky_stuck(t, id, vs, (e.width as f32, e.height as f32)))
+    }
+
+    /// AETHERSCROLLSTATESTUCKNESTED (SR1155): SR1152's panel fixture at panel offsets 0, 20 and 300: the painter's first red
+    /// row in column 10 against `#h`'s flow y says whether the painter holds it; the query's bit says the same (flow 80 /
+    /// painted 80; flow 60 / painted 60; flow -220 / painted 50 = `stuck: top`).
+    #[test]
+    fn sticky_scroll_state_stuck_nested_agrees_with_painter() {
+        for (to, want_painted, want_stuck) in [(0.0, 80usize, 0u8), (20.0, 60, 0), (300.0, 50, css_core::container::TOP)] {
+            let mut e = sticky_nested_scroller_panel();
+            if to > 0.0 {
+                sticky_nested_scroller_wheel(&mut e, to);
+            }
+            let painted = (0..e.height as usize).find(|&y| imgalt_px(&e, 10, y) == STICKY_NESTED_RED).expect("#h is painted");
+            let (flow, stuck) = sticky_scroll_state_stuck_probe(&e);
+            assert_eq!(painted, want_painted, "painter at panel offset {to}");
+            assert_eq!(stuck, want_stuck, "query at panel offset {to} (armed at 300 for the nested scrollport)");
+            assert_eq!(stuck != 0, (painted as f32 - flow).abs() > 0.5, "painter and query agree at panel offset {to}");
+        }
+    }
+
+    /// AETHERSCROLLSTATESTUCKNESTED (SR1155): SR1152's `overflow: hidden` panel, the PAGE scrolled 400px: the painter leaves
+    /// `#h` in the panel (rows 0..19 not red) and the query reads not stuck (armed: the viewport copy read `stuck: top`).
+    #[test]
+    fn sticky_scroll_state_stuck_nested_hidden_page_scroll() {
+        let mut e = sticky_nested_scroller_engine(
+            r#"<div style="height:50px"></div>"#,
+            "overflow:hidden;height:600px",
+            r#"<div style="height:30px"></div><div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div><div style="height:1000px"></div>"#,
+        );
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 400.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled 400px");
+        assert!((0..20usize).all(|y| imgalt_px(&e, 10, y) != STICKY_NESTED_RED), "the painter does not hold #h at the viewport");
+        assert_eq!(sticky_scroll_state_stuck_probe(&e).1, 0, "the query reads not stuck (armed: TOP before SR1155)");
+    }
+
+    // ---- AETHERCSSOMBORDERSIDESTYLECOLUMNS (LEDGER SR1103): four border-style report columns read through layout_core's border_style_word (named tail block) ----
+
+    fn border_side_style_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body>
+            <div id="dd" style="border: 1px dashed; border-left-style: dotted">a</div>
+            <div id="tn" style="border: 1px solid; border-top-style: none">b</div>
+            <div id="w0" style="border: 2px double; border-bottom-width: 0px">c</div>
+            <div id="pl">d</div>
+            <div id="bt" style="border-top: 1px dashed red">e</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMBORDERSIDESTYLECOLUMNS (SR1103): the three side style columns append after SR1096's nine (no earlier
+    /// index moves) and the computed declaration enumerates all 37.
+    #[test]
+    fn border_side_style_columns_report_width() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1104: three border side colour columns, 40; SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(crate::css::REPORT_PROPS[15], "border-top-style");
+        assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]); // SR1104: the three colour columns follow at 37..40
+        let mut e = border_side_style_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('dd')).length)"), "56"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('dd')).item(36)"), "border-left-style");
+    }
+
+    /// AETHERCSSOMBORDERSIDESTYLECOLUMNS (SR1103): each side reads its own style word (before SR1103 the top column read
+    /// `solid` for any painted side and the other three had no column, so a dashed card read back `solid`); a side with
+    /// no border or a 0 width reads `none` (the render's paint rule; owed AETHER-CSSOM-BORDER-STYLE-SPECIFIED).
+    #[test]
+    fn border_side_style_columns_words() {
+        let mut e = border_side_style_engine();
+        for (id, prop, want) in [
+            ("dd", "borderTopStyle", "dashed"),
+            ("dd", "borderRightStyle", "dashed"),
+            ("dd", "borderBottomStyle", "dashed"),
+            ("dd", "borderLeftStyle", "dotted"),
+            ("tn", "borderTopStyle", "none"),
+            ("tn", "borderBottomStyle", "solid"),
+            ("w0", "borderTopStyle", "double"),
+            ("w0", "borderBottomStyle", "none"),
+            ("pl", "borderTopStyle", "none"),
+            ("pl", "borderRightStyle", "none"),
+            ("pl", "borderBottomStyle", "none"),
+            ("pl", "borderLeftStyle", "none"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, prop), want, "{id} {prop}");
+        }
+        // A partly declared border-style composes from the four columns (SR1092's fallback): before SR1103 the top
+        // column read `solid`, so this read `solid none none`; four_serialize drops the left side equal to the right.
+        assert_eq!(font_shorthand_cs(&mut e, "bt", "borderStyle"), "dashed none none");
+    }
+
+    // ---- AETHERCSSOMBORDERSIDECOLORCOLUMNS (LEDGER SR1104): report columns for the top / right / bottom border colours (named tail block) ----
+
+    /// AETHERCSSOMBORDERSIDECOLORCOLUMNS (SR1104): `#bc` border: 1px solid red with a blue left; `#cc` a colourless top
+    /// border under color: green (currentcolor); `#ac` a half-alpha red top; `#nc` an unstyled div.
+    fn border_side_color_columns_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="bc" style="width:40px;height:20px;border:1px solid red;border-left-color:blue"></div>
+            <div id="cc" style="width:40px;height:20px;color:green;border-top:1px solid"></div>
+            <div id="ac" style="width:40px;height:20px;border-top:1px solid rgba(255, 0, 0, 0.5)"></div>
+            <div id="nc" style="width:40px;height:20px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMBORDERSIDECOLORCOLUMNS (SR1104): the three colour columns append after SR1103's three (no earlier index
+    /// moves; border-left-color stays column 16) and the computed declaration enumerates all 40.
+    #[test]
+    fn border_side_color_columns_layout() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(crate::css::REPORT_PROPS[16], "border-left-color");
+        assert_eq!(&crate::css::REPORT_PROPS[34..37], &["border-right-style", "border-bottom-style", "border-left-style"]);
+        assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]); // SR1108: five text-decoration / caret columns, 45
+        let mut e = border_side_color_columns_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nc')).length)"), "56"); // SR1108: five text-decoration / caret columns, 45; SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('nc')).item(39)"), "border-bottom-color");
+    }
+
+    /// AETHERCSSOMBORDERSIDECOLORCOLUMNS (SR1104): each side reads its own ink through `border_ink` (before SR1104 the top /
+    /// right / bottom colours had no column and read cssom's road); a colourless side reads currentcolor resolved; the
+    /// report serializes the side's alpha (SR1115: `rgba` over SR1112's `border_side_alpha`), so a half-alpha
+    /// red reads `rgba(255, 0, 0, 0.5)`; an undeclared side reads the element's color (Chromium's currentcolor).
+    #[test]
+    fn border_side_color_columns_read() {
+        let mut e = border_side_color_columns_engine();
+        for (id, prop, want) in [
+            ("bc", "borderTopColor", "rgb(255, 0, 0)"),
+            ("bc", "borderRightColor", "rgb(255, 0, 0)"),
+            ("bc", "borderBottomColor", "rgb(255, 0, 0)"),
+            ("bc", "borderLeftColor", "rgb(0, 0, 255)"),
+            ("cc", "borderTopColor", "rgb(0, 128, 0)"),
+            ("ac", "borderTopColor", "rgba(255, 0, 0, 0.5)"), // SR1104 (fold compose): trunk carries the per-side alpha (SR1134 / SR1151), so the half-alpha red reads its alpha
+            ("nc", "borderTopColor", "rgb(0, 0, 0)"),
+            ("nc", "borderRightColor", "rgb(0, 0, 0)"),
+            ("nc", "borderBottomColor", "rgb(0, 0, 0)"),
+            ("nc", "borderLeftColor", "rgb(0, 0, 0)"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, prop), want, "{id} {prop}");
+        }
+    }
+
+    // ---- AETHERCSSOMTEXTDECORATIONCOLUMNS (LEDGER SR1108): report columns for text-decoration-style / -thickness, text-underline-offset / -position and caret-color (named tail block) ----
+
+    /// AETHERCSSOMTEXTDECORATIONCOLUMNS (SR1108): `#td` a wavy red 3px underline, offset 2px, under; `#uc` a span inside an
+    /// `under` div and `#ui` a span there with `text-underline-position: inherit`; `#ff` a from-font thickness; `#pd` a plain
+    /// div; `#cr` an input with caret-color red, `#ca` an auto-caret input in blue, `#ci` an input inside a green-caret div.
+    fn text_decoration_columns_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="td" style="text-decoration: underline wavy red; text-decoration-thickness: 3px; text-underline-offset: 2px; text-underline-position: under">a</div>
+            <div style="text-underline-position: under"><span id="uc">b</span><span id="ui" style="text-underline-position: inherit">c</span></div>
+            <div id="ff" style="text-decoration: underline; text-decoration-thickness: from-font">d</div>
+            <div id="pd">e</div>
+            <input id="cr" style="caret-color: red">
+            <input id="ca" style="color: blue">
+            <div style="caret-color: rgb(0, 128, 0)"><input id="ci"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONCOLUMNS (SR1108): `getPropertyValue` on the computed declaration (text-underline-position has
+    /// no camel accessor: owed AETHER-CSSOM-TEXT-UNDERLINE-POSITION-ACCESSOR).
+    fn text_decoration_pv(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        font_synth_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{prop}')"))
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONCOLUMNS (SR1108): the five columns append after SR1104's three (no earlier index moves) and
+    /// the computed declaration enumerates all 45.
+    #[test]
+    fn text_decoration_columns_layout() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(&crate::css::REPORT_PROPS[37..40], &["border-top-color", "border-right-color", "border-bottom-color"]);
+        assert_eq!(
+            &crate::css::REPORT_PROPS[40..45], // SR1124: four outline columns follow at 45..49
+            &["text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position", "caret-color"]
+        );
+        let mut e = text_decoration_columns_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('pd')).length)"), "56"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('pd')).item(44)"), "caret-color");
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONCOLUMNS (SR1108): style / thickness / offset read the element's own paint (before SR1108 they
+    /// had no column, so a wavy underline never read `wavy` from the paint); the position reads the inherited value (a child
+    /// and an explicit `inherit` read the parent's `under`); from-font is stored as auto and reads `auto` (owed
+    /// AETHER-CSS-TEXT-DECORATION-FROM-FONT); a plain div reads the initials.
+    #[test]
+    fn text_decoration_columns_read() {
+        let mut e = text_decoration_columns_engine();
+        for (id, prop, want) in [
+            ("td", "text-decoration-style", "wavy"),
+            ("td", "text-decoration-thickness", "3px"),
+            ("td", "text-underline-offset", "2px"),
+            ("td", "text-underline-position", "under"),
+            ("uc", "text-underline-position", "under"),
+            ("ui", "text-underline-position", "under"),
+            ("ff", "text-decoration-thickness", "auto"),
+            ("pd", "text-decoration-style", "solid"),
+            ("pd", "text-decoration-thickness", "auto"),
+            ("pd", "text-underline-offset", "auto"),
+            ("pd", "text-underline-position", "auto"),
+        ] {
+            assert_eq!(text_decoration_pv(&mut e, id, prop), want, "{id} {prop}");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "td", "textDecorationStyle"), "wavy", "the camel accessor reads the column");
+        assert_eq!(font_shorthand_cs(&mut e, "td", "textDecorationThickness"), "3px");
+        assert_eq!(font_shorthand_cs(&mut e, "td", "textUnderlineOffset"), "2px");
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONCOLUMNS (SR1108): caret-color reads what `caret_ink` paints: a declared colour as rgb (SR1115:
+    /// its alpha byte reads as rgba, `border_side_alpha_read_caret`), auto the element's color, and the value inherits (`caret_inherit`).
+    #[test]
+    fn text_decoration_columns_caret() {
+        let mut e = text_decoration_columns_engine();
+        for (id, want) in [("cr", "rgb(255, 0, 0)"), ("ca", "rgb(0, 0, 255)"), ("ci", "rgb(0, 128, 0)"), ("pd", "rgb(0, 0, 0)")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "caretColor"), want, "{id} caretColor");
+        }
+    }
+
+    // ---- AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (LEDGER SR1116): text-underline-offset is inherited: the report and the paint (named tail block) ----
+
+    /// AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (SR1116): 20px serif rows of "gyp gyp" (black text, red decorations, 20px apart):
+    /// `#io` an underlined span under a `text-underline-offset: 3px` div and `#ia` its twin under a plain div; `#iu` a `<u>`
+    /// under a 3px div; under 3px divs, `#ii` a span with `text-underline-offset: inherit`, `#in` one with `initial`, `#iw`
+    /// one with its own 1px.
+    fn underline_offset_inherit_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            div, span, u { text-decoration-color: red }
+            .o { text-underline-offset: 3px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div class="o"><span id="io" style="text-decoration-line: underline">gyp gyp</span></div>
+            <div><span id="ia" style="text-decoration-line: underline">gyp gyp</span></div>
+            <div class="o"><u id="iu">gyp gyp</u></div>
+            <div class="o"><span id="ii" style="text-underline-offset: inherit">gyp</span><span id="in" style="text-underline-offset: initial">gyp</span><span id="iw" style="text-underline-offset: 1px">gyp</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (SR1116): getComputedStyle reads the inherited offset (Chromium: `3px` under a
+    /// 3px div; armed: before SR1116 the column read the span's own paint, `auto`); `inherit` 3px, `initial` auto, own 1px.
+    #[test]
+    fn underline_offset_inherit_computed_style() {
+        let mut e = underline_offset_inherit_engine();
+        for (id, want) in [("io", "3px"), ("ia", "auto"), ("iu", "3px"), ("ii", "3px"), ("in", "auto"), ("iw", "1px")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textUnderlineOffset"), want, "{id} textUnderlineOffset");
+        }
+    }
+
+    /// AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (SR1116): a span that decorates on its own under a 3px div paints its underline
+    /// 3 rows lower than its twin under a plain div (each from its own box top; armed: before SR1116 deco_ink reset the
+    /// offset at the decorating span and both painted at auto), and so does a `<u>` under a 3px div.
+    #[test]
+    fn underline_offset_inherit_paints_lower() {
+        let mut e = underline_offset_inherit_engine();
+        let auto = text_underline_rows(&mut e, "ia", css_wide_red);
+        let ta = imgalt_rect(&mut e, "ia").1.floor() as i64;
+        assert!(!auto.is_empty(), "the auto twin paints red: {auto:?}");
+        for id in ["io", "iu"] {
+            let off = text_underline_rows(&mut e, id, css_wide_red);
+            assert!(!off.is_empty(), "{id} paints red");
+            let t = imgalt_rect(&mut e, id).1.floor() as i64;
+            assert_eq!(off[0] as i64 - t, auto[0] as i64 - ta + 3, "{id} 3 rows lower: {off:?} vs {auto:?}");
+            assert_eq!(off.len(), auto.len(), "{id} the same band height");
+        }
+    }
+
+    // ---- AETHERCSSOMBORDERSIDEALPHAREAD (LEDGER SR1115): the report's colour columns serialize alpha (named tail block) ----
+
+    /// AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): `#ha` a half-alpha red frame; `#tr` a transparent 2px frame; `#tz` a
+    /// zero-alpha red frame; `#ps` a red frame with a quarter-alpha blue left; `#ta` an alpha of 0.502 (128/255 in 8 bits);
+    /// `#nb` a plain div; `#ch` an input with a half-alpha green caret, `#ct` one with a transparent caret.
+    fn border_side_alpha_read_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="ha" style="width:40px;height:20px;border:1px solid rgba(255, 0, 0, 0.5)"></div>
+            <div id="tr" style="width:40px;height:20px;border:2px solid transparent"></div>
+            <div id="tz" style="width:40px;height:20px;border:2px solid rgba(255, 0, 0, 0)"></div>
+            <div id="ps" style="width:40px;height:20px;border:1px solid red;border-left-color:rgba(0, 0, 255, 0.25)"></div>
+            <div id="ta" style="width:40px;height:20px;border:1px solid rgba(255, 0, 0, 0.502)"></div>
+            <div id="nb" style="width:40px;height:20px"></div>
+            <input id="ch" style="caret-color: rgba(0, 128, 0, 0.5)">
+            <input id="ct" style="caret-color: transparent">
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): a half-alpha side reads `rgba(255, 0, 0, 0.5)` on all four sides (before
+    /// SR1115 `rgb(255, 0, 0)`: the report's helper dropped the alpha SR1112 stores).
+    #[test]
+    fn border_side_alpha_read_half() {
+        let mut e = border_side_alpha_read_engine();
+        for prop in ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"] {
+            assert_eq!(font_shorthand_cs(&mut e, "ha", prop), "rgba(255, 0, 0, 0.5)", "armed: #ha {prop}");
+        }
+    }
+
+    /// AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): `transparent` (SR1112: black at alpha 0) reads `rgba(0, 0, 0, 0)` on four
+    /// sides, as Chromium; a zero-alpha rgba keeps its stored RGB: `rgba(255, 0, 0, 0)`.
+    #[test]
+    fn border_side_alpha_read_transparent() {
+        let mut e = border_side_alpha_read_engine();
+        for prop in ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"] {
+            assert_eq!(font_shorthand_cs(&mut e, "tr", prop), "rgba(0, 0, 0, 0)", "#tr {prop}");
+            assert_eq!(font_shorthand_cs(&mut e, "tz", prop), "rgba(255, 0, 0, 0)", "#tz {prop}");
+        }
+    }
+
+    /// AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): the alpha is per side: the quarter-alpha blue left reads
+    /// `rgba(0, 0, 255, 0.25)` while the opaque red top / right / bottom keep `rgb(255, 0, 0)`.
+    #[test]
+    fn border_side_alpha_read_per_side() {
+        let mut e = border_side_alpha_read_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ps", "borderLeftColor"), "rgba(0, 0, 255, 0.25)", "armed: #ps left");
+        for prop in ["borderTopColor", "borderRightColor", "borderBottomColor"] {
+            assert_eq!(font_shorthand_cs(&mut e, "ps", prop), "rgb(255, 0, 0)", "#ps {prop}");
+        }
+    }
+
+    /// AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): caret-color reads its alpha byte: a half-alpha green
+    /// `rgba(0, 128, 0, 0.5)` (before SR1115 `rgb(0, 128, 0)`), `transparent` `rgba(0, 0, 0, 0)`.
+    #[test]
+    fn border_side_alpha_read_caret() {
+        let mut e = border_side_alpha_read_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ch", "caretColor"), "rgba(0, 128, 0, 0.5)", "armed: #ch caretColor");
+        assert_eq!(font_shorthand_cs(&mut e, "ct", "caretColor"), "rgba(0, 0, 0, 0)", "#ct caretColor");
+    }
+
+    /// AETHERCSSOMBORDERSIDEALPHAREAD (SR1115): the alpha text is css_core's `Rgba::serialize` (the tree's one serializer):
+    /// 0.502 rounds to 128/255 and prints the shortest round-tripping decimal `0.5` (modern Chromium prints 0.502: owed
+    /// AETHER-CSSOM-ALPHA-FLOAT); background none still `rgba(0, 0, 0, 0)` through the same helper; 45 columns.
+    #[test]
+    fn border_side_alpha_read_text() {
+        let mut e = border_side_alpha_read_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "borderTopColor"), "rgba(255, 0, 0, 0.5)", "#ta: 128/255");
+        assert_eq!(font_shorthand_cs(&mut e, "nb", "backgroundColor"), "rgba(0, 0, 0, 0)", "#nb backgroundColor");
+        assert_eq!(font_shorthand_cs(&mut e, "nb", "borderTopColor"), "rgb(0, 0, 0)", "#nb: opaque stays rgb");
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('nb')).length)"), "56"); // SR1124: four outline columns, 49; SR1127: four inset columns, 53 (SR1179)
+    }
+
+    // ---- AETHERCSSOMINSETFONTRELATIVE (LEDGER SR1133): a font-relative inset reads its px at the element's font, not the cascade's 16px basis (named tail block) ----
+
+    fn inset_font_relative_engine(root_style: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html style="{root_style}"><body style="margin:0">
+            <div id="f1" style="position:relative;font-size:20px;top:1em">a</div>
+            <div id="f2" style="position:relative;font-size:20px;top:1rem">b</div>
+            <div id="f3" style="position:relative;font-size:20px;top:10px">c</div>
+            <div id="f4" style="position:relative;font-size:20px;inset:1em">d</div>
+            <div id="f5" style="position:relative;font-size:20px;inset:1em;top:5px">e</div>
+            <div id="f6" style="position:relative;font-size:20px;top:calc(1em + 2px)">f</div>
+            <div id="f7" style="position:relative;font-size:200%;top:1em">g</div>
+            <div id="f8" style="position:relative;font-size:20px;top:1em;inset:5px">h</div>
+            <div id="r1" style="position:relative;top:2rem">i</div>
+        </body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMINSETFONTRELATIVE (SR1133): `font-size: 20px; top: 1em` reads `20px` (Chromium), not the cascade's 16px.
+    #[test]
+    fn inset_font_relative_em() {
+        let mut e = inset_font_relative_engine("");
+        assert_eq!(font_shorthand_cs(&mut e, "f1", "top"), "20px", "armed: #f1 read 16px before SR1133");
+    }
+
+    /// AETHERCSSOMINSETFONTRELATIVE (SR1133): rem resolves against the root's font, not the element's.
+    #[test]
+    fn inset_font_relative_rem_root() {
+        let mut e = inset_font_relative_engine("");
+        assert_eq!(font_shorthand_cs(&mut e, "f2", "top"), "16px", "#f2: 1rem under a 20px element, root 16px");
+        let mut e = inset_font_relative_engine("font-size:10px");
+        assert_eq!(font_shorthand_cs(&mut e, "r1", "top"), "20px", "armed: #r1 2rem at a 10px root read 32px before");
+    }
+
+    /// AETHERCSSOMINSETFONTRELATIVE (SR1133): a px inset keeps SR1127's spec road.
+    #[test]
+    fn inset_font_relative_px_spec_road() {
+        let mut e = inset_font_relative_engine("");
+        assert_eq!(font_shorthand_cs(&mut e, "f3", "top"), "10px", "#f3: top 10px");
+    }
+
+    /// AETHERCSSOMINSETFONTRELATIVE (SR1133): the `inset` shorthand is recorded as one entry and replayed per side; the
+    /// later declaration wins in either order.
+    #[test]
+    fn inset_font_relative_shorthand() {
+        let mut e = inset_font_relative_engine("");
+        assert_eq!(inset_columns_of(&mut e, "f4"), ["20px", "20px", "20px", "20px"], "armed: #f4 inset 1em read 16px before");
+        assert_eq!(inset_columns_of(&mut e, "f5"), ["5px", "20px", "20px", "20px"], "#f5: inset 1em then top 5px");
+        assert_eq!(inset_columns_of(&mut e, "f8"), ["5px", "5px", "5px", "5px"], "#f8: top 1em then inset 5px");
+    }
+
+    /// AETHERCSSOMINSETFONTRELATIVE (SR1133): em inside calc() re-resolves at the element's font.
+    #[test]
+    fn inset_font_relative_calc() {
+        let mut e = inset_font_relative_engine("");
+        assert_eq!(font_shorthand_cs(&mut e, "f6", "top"), "22px", "armed: #f6 calc(1em + 2px) read 18px before");
+    }
+
+    /// AETHERCSSOMINSETFONTRELATIVE (SR1133): a percentage font-size feeds em through the used font (200% of 16 = 32).
+    #[test]
+    fn inset_font_relative_percent_font() {
+        let mut e = inset_font_relative_engine("");
+        assert_eq!(font_shorthand_cs(&mut e, "f7", "top"), "32px", "armed: #f7 read 16px before");
+    }
+
+    // ---- AETHEROUTLINECURRENTCOLORUA (LEDGER SR1131): a currentcolor outline paints the render's own ink, UA colours included (named tail block) ----
+
+    /// AETHEROUTLINECURRENTCOLORUA (SR1131): 40x20 inline-block boxes with no text, each outline pulled inside its box by
+    /// `outline-offset: -6px` (SR1119's shape): `#la` a link with `outline: 2px solid`, `#dv` a div with `outline: 1px solid`,
+    /// `#lr` a red link with `outline: 1px solid`, `#ls` a span inside a link with `outline: 1px solid`, `#bt` a button with
+    /// `outline: 1px solid`.
+    fn outline_currentcolor_ua_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            .b { display: inline-block; width: 40px; height: 20px; outline-offset: -6px; vertical-align: top }
+            div { margin: 0 0 12px }
+            </style></head><body style="margin:0">
+            <div><a id="la" class="b" href="#x" style="outline:2px solid"></a></div>
+            <div id="dv" style="width:40px;height:20px;outline:1px solid;outline-offset:-6px"></div>
+            <div><a id="lr" class="b" href="#x" style="color:red;outline:1px solid"></a></div>
+            <div><a href="#x"><span id="ls" class="b" style="outline:1px solid"></span></a></div>
+            <div><button id="bt" class="b" style="outline:1px solid"></button></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHEROUTLINECURRENTCOLORUA (SR1131): a link's currentcolor outline paints the UA link blue (Chromium's -webkit-link
+    /// rgb(0, 0, 238)); before SR1131 focusring `current_color` read only declared colours and painted it black. The
+    /// outline-color column (SR1124) already read `rgb(0, 0, 238)`: the paint and the column now agree.
+    #[test]
+    fn outline_currentcolor_ua_link_blue() {
+        let mut e = outline_currentcolor_ua_engine();
+        assert!(css_wide_color_ink(&mut e, "la", css_wide_blue) > 20, "armed: #la's outline is the link blue (black before)");
+        assert_eq!(css_wide_color_ink(&mut e, "la", text_decoration_black), 0, "#la paints no black");
+        assert_eq!(font_shorthand_cs(&mut e, "la", "outlineColor"), "rgb(0, 0, 238)", "#la: the column, unchanged");
+    }
+
+    /// AETHEROUTLINECURRENTCOLORUA (SR1131): a span inside a link inherits the UA link blue into its currentcolor outline
+    /// (the walk is the render's own inheritance, not the nearest declared colour).
+    #[test]
+    fn outline_currentcolor_ua_link_descendant() {
+        let mut e = outline_currentcolor_ua_engine();
+        assert!(css_wide_color_ink(&mut e, "ls", css_wide_blue) > 20, "armed: #ls inherits the link blue");
+        assert_eq!(css_wide_color_ink(&mut e, "ls", text_decoration_black), 0, "#ls paints no black");
+    }
+
+    /// AETHEROUTLINECURRENTCOLORUA (SR1131): the controls, unchanged: a plain div's outline is black (CanvasText), a declared
+    /// `color: red` on a link wins over the UA blue, and a button's is its ButtonText black.
+    #[test]
+    fn outline_currentcolor_ua_controls() {
+        let mut e = outline_currentcolor_ua_engine();
+        assert!(css_wide_color_ink(&mut e, "dv", text_decoration_black) > 20, "#dv: black");
+        assert_eq!(css_wide_color_ink(&mut e, "dv", css_wide_blue), 0, "#dv: no blue");
+        assert!(css_wide_color_ink(&mut e, "lr", css_wide_red) > 20, "#lr: the declared red");
+        assert_eq!(css_wide_color_ink(&mut e, "lr", css_wide_blue), 0, "#lr: no blue");
+        assert!(css_wide_color_ink(&mut e, "bt", text_decoration_black) > 0, "#bt: the ButtonText black");
+        assert_eq!(css_wide_color_ink(&mut e, "bt", css_wide_blue), 0, "#bt: no blue");
+        assert_eq!(font_shorthand_cs(&mut e, "bt", "color"), "rgb(0, 0, 0)", "#bt: the color column through the one table");
+    }
+
+    // ---- AETHERUACOLORONETABLESCHEME (LEDGER SR1138): getComputedStyle reads the UA colour row of the element's color-scheme (named tail block) ----
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): `head` (raw, e.g. a meta) and `root` (a `:root` rule body) on a page with an
+    /// id'd html (#hr), a text div (#d), an unstyled button (#bt), a link (#la), and a `color-scheme: light` subtree
+    /// holding a text div (#lt) and a button (#lb), on a 400x600 viewport.
+    fn ua_color_scheme_engine(head: &str, root: &str) -> crate::AetherEngine {
+        let html = format!(r##"<!doctype html><html id="hr"><head>{head}<style>
+            :root {{ {root} }}
+            div {{ margin: 0 0 12px }}
+            </style></head><body style="margin:0;font:20px serif">
+            <div id="d">Text</div>
+            <div><button id="bt">Hello</button></div>
+            <div><a id="la" href="#x">Link</a></div>
+            <div style="color-scheme:light"><div id="lt">Text</div><div><button id="lb">Hello</button></div></div>
+        </body></html>"##);
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): under `:root { color-scheme: dark }` the html color column reads the dark
+    /// CanvasText (UA_DARK.canvastext, Chromium `rgb(255, 255, 255)`) and a div inherits it; before SR1138 computed_report
+    /// called `ua_color` at scheme None and read the light `rgb(0, 0, 0)`.
+    #[test]
+    fn ua_color_scheme_dark_root_column() {
+        let mut e = ua_color_scheme_engine("", "color-scheme: dark");
+        assert_eq!(font_shorthand_cs(&mut e, "hr", "color"), "rgb(255, 255, 255)", "armed: html reads the dark CanvasText (rgb(0, 0, 0) before)");
+        assert_eq!(font_shorthand_cs(&mut e, "d", "color"), "rgb(255, 255, 255)", "armed: a div inherits the white");
+    }
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): a dark-scheme button's color column is the dark ButtonText (UA_DARK.ink).
+    #[test]
+    fn ua_color_scheme_dark_button_column() {
+        let mut e = ua_color_scheme_engine("", "color-scheme: dark");
+        assert_eq!(font_shorthand_cs(&mut e, "bt", "color"), "rgb(255, 255, 255)", "armed: the dark ButtonText (rgb(0, 0, 0) before)");
+    }
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): the ONE table's link arm is (0, 0, 238) under dark too, and the render paints
+    /// the same blue (AETHER-UA-LINK-DARK owed: Chromium's dark link differs): column and paint agree.
+    #[test]
+    fn ua_color_scheme_dark_link_one_table() {
+        let mut e = ua_color_scheme_engine("", "color-scheme: dark");
+        assert_eq!(font_shorthand_cs(&mut e, "la", "color"), "rgb(0, 0, 238)", "#la: the one table's link blue");
+        assert!(css_wide_color_ink(&mut e, "la", css_wide_blue) > 3, "#la paints the same blue");
+    }
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): the column and the painted ink agree: the dark div's glyphs paint white and
+    /// its color column reads white.
+    #[test]
+    fn ua_color_scheme_column_agrees_with_paint() {
+        let mut e = ua_color_scheme_engine("", "color-scheme: dark");
+        assert!(css_wide_color_ink(&mut e, "d", color_scheme_white_ink) > 3, "#d paints white CanvasText");
+        assert_eq!(font_shorthand_cs(&mut e, "d", "color"), "rgb(255, 255, 255)", "#d: the column is the painted white");
+    }
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): `<meta name="color-scheme" content="dark">` (SR1047's UA-origin root rule)
+    /// reads as the `:root` rule does: no special seed, the scheme arrives through the cascade.
+    #[test]
+    fn ua_color_scheme_meta_dark() {
+        let mut e = ua_color_scheme_engine(r#"<meta name="color-scheme" content="dark">"#, "");
+        assert_eq!(font_shorthand_cs(&mut e, "hr", "color"), "rgb(255, 255, 255)", "armed: html under the meta");
+        assert_eq!(font_shorthand_cs(&mut e, "d", "color"), "rgb(255, 255, 255)", "armed: the div under the meta");
+        assert_eq!(font_shorthand_cs(&mut e, "bt", "color"), "rgb(255, 255, 255)", "armed: the button under the meta");
+    }
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): a `color-scheme: light` subtree inside the dark root reads the light row (the
+    /// render's inherit rule, `scheme_of`): its button is ButtonText black; its div inherits the root's resolved white
+    /// (color inherits as a value, not re-resolved per scheme: AETHER-UA-CANVASTEXT-INHERIT-KEYWORD owed).
+    #[test]
+    fn ua_color_scheme_light_subtree() {
+        let mut e = ua_color_scheme_engine("", "color-scheme: dark");
+        assert_eq!(font_shorthand_cs(&mut e, "lb", "color"), "rgb(0, 0, 0)", "#lb: the light ButtonText");
+        assert_eq!(font_shorthand_cs(&mut e, "lt", "color"), "rgb(255, 255, 255)", "#lt: the inherited white");
+        assert!(css_wide_color_ink(&mut e, "lt", color_scheme_white_ink) > 3, "#lt paints the inherited white (column and paint agree)");
+    }
+
+    /// AETHERUACOLORONETABLESCHEME (SR1138): the light page, unchanged: html / div / button black, the link blue.
+    #[test]
+    fn ua_color_scheme_light_page_unchanged() {
+        let mut e = ua_color_scheme_engine("", "");
+        for id in ["hr", "d", "bt", "lt", "lb"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "color"), "rgb(0, 0, 0)", "#{id}: light");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "la", "color"), "rgb(0, 0, 238)", "#la: light");
+    }
+
+    // ---- AETHERSTICKYOUTERHOLD (LEDGER SR1167): every reader asks a box inside a stuck sticky box at its painted place (named tail block) ----
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sec` (sticky `top: 0`, 300px, blue) holding a 20px green `<a id="lk">`, an `off`px
+    /// spacer and the red `#sub` (sticky `top: 40px`, 20px): `#sub` sits `20 + off` into `#sec`.
+    fn sticky_outer_hold_inner(off: u32) -> String {
+        format!(
+            r#"<div id="sec" style="position:sticky;top:0;height:300px;background-color:rgb(0, 0, 255)"><a id="lk" href="x" style="display:block;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:{off}px"></div><div id="sub" style="position:sticky;top:40px;height:20px;background-color:rgb(255, 0, 0)"></div></div>"#
+        )
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): 400x300, body margin 0: a 100px spacer, the section (flow y 100), a 2000px spacer;
+    /// the page scrolled `sc` (CSSOM synced).
+    fn sticky_outer_hold_page(off: u32, sc: f64) -> crate::AetherEngine {
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0"><div style="height:100px"></div>{}<div style="height:2000px"></div></body></html>"#,
+            sticky_outer_hold_inner(off)
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            bounding_sticky_scroll(&mut e, sc);
+        }
+        e
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): SR1152's 200px `overflow: auto` panel at y 50 holding a 30px spacer, the section
+    /// (flow y 80) and 1000px; the panel wheeled `dy` (the page stays at 0).
+    fn sticky_outer_hold_panel(off: u32, dy: f64) -> crate::AetherEngine {
+        let inner = format!(r#"<div style="height:30px"></div>{}<div style="height:1000px"></div>"#, sticky_outer_hold_inner(off));
+        let mut e = sticky_nested_scroller_engine(r#"<div style="height:50px"></div>"#, "overflow:auto;height:200px", &inner);
+        if dy > 0.0 {
+            sticky_nested_scroller_wheel(&mut e, dy);
+            e.tick();
+        }
+        e
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sub`'s layout_core reads at the engine's page scroll and viewport: (box_origin y,
+    /// box_origin_held y, sticky_hold y, sticky_stuck bit).
+    fn sticky_outer_hold_probe(e: &crate::AetherEngine) -> (f32, f32, f32, u8) {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        let id = t.node_map.iter().find(|(_, n)| layout_core::DomNode::attr(*n, "id").as_deref() == Some("sub")).map(|(k, _)| *k).expect("#sub has a box");
+        let (vs, vp) = ((e.scroll_x as f32, e.scroll_y as f32), (e.width as f32, e.height as f32));
+        let flow = layout_core::scroll::box_origin(t, id, vs).expect("#sub has an origin").1;
+        let held = layout_core::scroll::box_origin_held(t, id, vs, vp).expect("#sub has a held origin").1;
+        (flow, held, layout_core::scroll::sticky_hold(t, id, vs, vp).1, layout_core::scroll::sticky_stuck(t, id, vs, vp))
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): the first viewport row of colour `c` in column 10.
+    fn sticky_outer_hold_row(e: &crate::AetherEngine, c: (u8, u8, u8)) -> Option<usize> {
+        (0..e.height as usize).find(|&y| imgalt_px(e, 10, y) == c)
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): scrolled 300, the section holds at 0 and `#sub` (20 into it) holds at 40 under it:
+    /// painted row 40, the held origin 320 + its own hold 20 = 340, `stuck: top` (PINNED: the unheld read was TOP too).
+    #[test]
+    fn sticky_outer_hold_both_hold_painted_and_stuck() {
+        let e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(40), "#sub painted at its 40px inset");
+        let (flow, held, hold, stuck) = sticky_outer_hold_probe(&e);
+        assert_eq!((flow, held, hold), (120.0, 320.0, 20.0), "flow 120, under #sec's 200px hold 320, own hold 20");
+        assert_eq!(stuck, css_core::container::TOP, "#sub reads stuck: top");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): `#sub` 120 into the section: while the section holds, `#sub` rides with it at viewport
+    /// 120, never reaching its 40px inset; at scrolls 150, 300 and 450 the bit is 0 and agrees with the painter (armed at
+    /// 300 and 450: the unheld read said TOP).
+    #[test]
+    fn sticky_outer_hold_only_section_agrees_with_painter() {
+        for sc in [150.0, 300.0, 450.0] {
+            let e = sticky_outer_hold_page(100, sc);
+            let painted = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub is painted");
+            let (_, held, hold, stuck) = sticky_outer_hold_probe(&e);
+            assert_eq!(painted, 120, "#sub painted with the section at scroll {sc}");
+            assert_eq!(stuck, 0, "#sub is not stuck at scroll {sc} (armed at 300 / 450)");
+            assert_eq!(hold, 0.0, "no own hold at scroll {sc}");
+            assert_eq!(stuck != 0, (painted as f32 + sc as f32 - held).abs() > 0.5, "the bit and the painter agree at scroll {sc}");
+        }
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): scrolled 300, the link inside the stuck section is painted at row 0, and the shell hit
+    /// test, elementFromPoint and getBoundingClientRect all read it there (PINNED: M1 measured them right before SR1167).
+    #[test]
+    fn sticky_outer_hold_link_reads_painted_place() {
+        let mut e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (0, 255, 0)), Some(0), "#lk painted at the section's held top");
+        assert_eq!(hit_sticky_origin_id(&e, 10.0, 5.0), "lk", "shell hit test");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 5.0), "lk", "elementFromPoint");
+        assert_eq!(imgalt_rect(&mut e, "lk").1, 0.0, "getBoundingClientRect().top");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): in the panel the section holds at the panel's top (50) and `#sub` (20 into it) holds
+    /// at 50 + 40 = 90 at wheels 100 and 300 (armed: the painter moved the panel's port by the outer hold and drew 160 /
+    /// off the panel); `#sub` 120 into the section rides at 170, not stuck, at wheel 300 (armed: painter off the panel,
+    /// bit TOP).
+    #[test]
+    fn sticky_outer_hold_panel_sub_holds_at_panel_inset() {
+        for dy in [100.0, 300.0] {
+            let e = sticky_outer_hold_panel(0, dy);
+            assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(90), "#sub painted at the panel inset at wheel {dy}");
+            assert_eq!(sticky_outer_hold_probe(&e).3, css_core::container::TOP, "#sub stuck at wheel {dy}");
+        }
+        let e = sticky_outer_hold_panel(100, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(170), "#sub rides with the held section");
+        assert_eq!(sticky_outer_hold_probe(&e).3, 0, "#sub is not stuck");
+    }
+
+    /// AETHERSTICKYOUTERHOLD (SR1167): the agreement claim (the painter's `placed_origin` sticky arm and layout_core's
+    /// `sticky_hold` are two expressions of one rule, owed AETHER-STICKY-ONE-RULE-PAINTER): at five page scrolls and five
+    /// panel wheels `#sub`'s painted row == box_origin_held + sticky_hold - the page scroll.
+    #[test]
+    fn sticky_outer_hold_painter_agrees_with_layout_core() {
+        let page = [0.0, 50.0, 150.0, 300.0, 450.0].map(|sc| sticky_outer_hold_page(0, sc));
+        let panel = [0.0, 50.0, 100.0, 200.0, 300.0].map(|dy| sticky_outer_hold_panel(0, dy));
+        for e in page.iter().chain(panel.iter()) {
+            let painted = sticky_outer_hold_row(e, (255, 0, 0)).expect("#sub is painted") as f32;
+            let (_, held, hold, _) = sticky_outer_hold_probe(e);
+            assert_eq!(painted, held + hold - e.scroll_y as f32, "painter and layout_core agree (page {}, held {held}, hold {hold})", e.scroll_y);
+        }
+    }
+
+    // ---- AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (LEDGER SR1113): getComputedStyle textDecoration from the four report columns, the el.style expand and the textUnderlinePosition accessor (named tail block) ----
+
+    /// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): `#w` a wavy red underline, `#t` the same with a 3px thickness, `#p` a plain
+    /// div, `#b` a plain blue div, `#s` / `#u` plain divs the script writes.
+    fn text_decoration_shorthand_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="w" style="text-decoration: underline wavy red">a</div>
+            <div id="t" style="text-decoration: underline wavy red; text-decoration-thickness: 3px">b</div>
+            <div id="p">c</div>
+            <div id="b" style="color: blue">d</div>
+            <div id="s">e</div>
+            <div id="u">f</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): textDecoration composes `<line> <style> <color> [<thickness>]` from the
+    /// report columns as Chromium reads it (before SR1113: the cascaded `underline wavy red`, and "" for an undecorated div).
+    #[test]
+    fn text_decoration_shorthand_computed() {
+        let mut e = text_decoration_shorthand_engine();
+        for (id, want) in [
+            ("w", "underline wavy rgb(255, 0, 0)"),
+            ("t", "underline wavy rgb(255, 0, 0) 3px"),
+            ("p", "none solid rgb(0, 0, 0)"),
+            ("b", "none solid rgb(0, 0, 255)"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecoration"), want, "#{id} textDecoration");
+        }
+        assert_eq!(text_decoration_pv(&mut e, "w", "text-decoration"), "underline wavy rgb(255, 0, 0)");
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): `textDecoration = 'underline red'` expands into the longhands (before
+    /// SR1113 it was stored whole and textDecorationLine read ""), cssText recomposes the shorthand, and the computed road reads it.
+    #[test]
+    fn text_decoration_shorthand_style_expands() {
+        let mut e = text_decoration_shorthand_engine();
+        let got = font_synth_eval(&mut e, "var s = document.getElementById('s').style; s.textDecoration = 'underline red'; [s.textDecorationLine, s.textDecorationColor, s.textDecorationStyle, s.textDecoration, s.cssText].join('|')");
+        assert_eq!(got, "underline|red|solid|underline red|text-decoration: underline red;");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "textDecoration"), "underline solid rgb(255, 0, 0)");
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): text-underline-position is a PROPERTIES name, so the camel accessor
+    /// writes the declaration and getComputedStyle reads SR1108's column (before SR1113: undefined).
+    #[test]
+    fn text_decoration_shorthand_underline_position_accessor() {
+        let mut e = text_decoration_shorthand_engine();
+        let got = font_synth_eval(&mut e, "var s = document.getElementById('u').style; s.textUnderlinePosition = 'under'; [s.textUnderlinePosition, s.getPropertyValue('text-underline-position')].join('|')");
+        assert_eq!(got, "under|under");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "u", "textUnderlinePosition"), "under");
+    }
+
+    // ---- AETHERCSSOMTEXTDECORATIONLINECOLUMNMULTI (LEDGER SR1121): the text-decoration-line column reads the element's own underline / line-through / both (named tail block) ----
+
+    /// AETHERCSSOMTEXTDECORATIONLINECOLUMNMULTI (SR1121): `#lt` a strike-through, `#ul` both lines, `#u` an underline, `#n` none,
+    /// `#del` the UA line-through, `#pd` an underlined div holding the undecorated span `#ps`.
+    fn text_decoration_line_column_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="lt" style="text-decoration: line-through">a</div>
+            <div id="ul" style="text-decoration-line: underline line-through">b</div>
+            <div id="u" style="text-decoration-line: underline">c</div>
+            <div id="n" style="text-decoration: none">d</div>
+            <div><del id="del">e</del></div>
+            <div id="pd" style="text-decoration: underline"><span id="ps">f</span></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONLINECOLUMNMULTI (SR1121): textDecorationLine reads the own line set in canonical order (before
+    /// SR1121: `#lt` and `#del` read `none`, `#ul` read `underline`; `#u`, `#n`, `#pd` kept).
+    #[test]
+    fn text_decoration_line_column_words() {
+        let mut e = text_decoration_line_column_engine();
+        for (id, want) in [("lt", "line-through"), ("ul", "underline line-through"), ("u", "underline"), ("n", "none"), ("del", "line-through"), ("pd", "underline")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationLine"), want, "#{id} textDecorationLine");
+        }
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONLINECOLUMNMULTI (SR1121): text-decoration-line is not inherited: the undecorated span inside an
+    /// underlined div reads `none` as Chromium does (before SR1121: the inherited flag read `underline`; the paint still propagates).
+    #[test]
+    fn text_decoration_line_column_own_not_inherited() {
+        let mut e = text_decoration_line_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ps", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSOMTEXTDECORATIONLINECOLUMNMULTI (SR1121): SR1113's composer reads the column, so the shorthand carries the real
+    /// line set (before SR1121: `none solid rgb(0, 0, 0)` and `underline solid rgb(0, 0, 0)`).
+    #[test]
+    fn text_decoration_line_column_shorthand() {
+        let mut e = text_decoration_line_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "lt", "textDecoration"), "line-through solid rgb(0, 0, 0)");
+        assert_eq!(font_shorthand_cs(&mut e, "ul", "textDecoration"), "underline line-through solid rgb(0, 0, 0)");
+    }
+
+    // ---- AETHERCSSOMREPORTSHORTHANDCOMPUTED (LEDGER SR1125): a declared report-covered shorthand reads its columns' computed values (named tail block) ----
+
+    /// AETHERCSSOMREPORTSHORTHANDCOMPUTED (SR1125): declared margin / padding / border shorthands, a non-uniform border,
+    /// an undeclared div, a percentage width and a text-decoration.
+    fn report_shorthand_computed_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="m1" style="margin: 1em">a</div>
+            <div id="m2" style="margin: 1px 2px">b</div>
+            <div id="p" style="padding: 1em 0">c</div>
+            <div id="bw" style="border-style: solid; border-width: 0.25em">d</div>
+            <div id="bs" style="border-width: 2px; border-style: dashed">e</div>
+            <div id="bt" style="border-top: 1px dashed red">f</div>
+            <div id="b" style="border: 2px solid red">g</div>
+            <div id="bn" style="border: 2px solid red; border-left-width: 4px">h</div>
+            <div id="u">i</div>
+            <div id="w" style="width: 50%">j</div>
+            <div id="td" style="text-decoration: underline red">k</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMREPORTSHORTHANDCOMPUTED (SR1125): the sides shorthands read their columns in px (before SR1125: `#m1`
+    /// read `1em`, `#p` `1em 0`, `#bw` `0.25em`, the declared text).
+    #[test]
+    fn report_shorthand_computed_declared_sides() {
+        let mut e = report_shorthand_computed_engine();
+        for (id, prop, want) in [
+            ("m1", "margin", "16px"),
+            ("m2", "margin", "1px 2px"),
+            ("p", "padding", "16px 0px"),
+            ("bw", "borderWidth", "4px"), // layout_core reads no `thin` keyword in border-width (owed AETHER-CSS-BORDER-WIDTH-KEYWORD)
+            ("bs", "borderStyle", "dashed"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, prop), want, "#{id} {prop}");
+        }
+    }
+
+    /// AETHERCSSOMREPORTSHORTHANDCOMPUTED (SR1125): border-<side> and border keep every part (Chromium's computed form);
+    /// a non-uniform border reads "" (before SR1125: `#bt` `1px dashed red`, `#b` `2px solid red`, `#u` border "").
+    #[test]
+    fn report_shorthand_computed_border() {
+        let mut e = report_shorthand_computed_engine();
+        for (id, prop, want) in [
+            ("bt", "borderTop", "1px dashed rgb(255, 0, 0)"),
+            ("b", "border", "2px solid rgb(255, 0, 0)"),
+            ("bn", "border", ""),
+            ("u", "borderTop", "0px none rgb(0, 0, 0)"),
+            ("u", "border", "0px none rgb(0, 0, 0)"),
+        ] {
+            assert_eq!(font_shorthand_cs(&mut e, id, prop), want, "#{id} {prop}");
+        }
+    }
+
+    /// AETHERCSSOMREPORTSHORTHANDCOMPUTED (SR1125): unchanged reads — an undeclared margin, the boxes road for a percentage
+    /// width, SR1113's textDecoration composer.
+    #[test]
+    fn report_shorthand_computed_kept() {
+        let mut e = report_shorthand_computed_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "u", "margin"), "0px");
+        assert_eq!(font_shorthand_cs(&mut e, "w", "width"), "200px");
+        assert_eq!(font_shorthand_cs(&mut e, "td", "textDecoration"), "underline solid rgb(255, 0, 0)");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONLINERESET (LEDGER SR1122): a declared text-decoration-line replaces the UA link underline; propagation kept (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): 20px serif black rows 20px apart, red decorations: `#xa` a div holding the
+    /// link `#xal` declaring `text-decoration: line-through red`; `#xs` the strike-only div twin; `#xu` a div holding a link
+    /// with only `text-decoration-color: red` (the UA underline); `#tu` the underline-only div twin; `#pp` an underlined div
+    /// holding the span `#ppl` declaring `text-decoration: line-through red`.
+    fn text_decoration_line_reset_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="xa"><a id="xal" href="#x" style="text-decoration: line-through red">Hgjx Hgjx</a></div>
+            <div id="xs" style="text-decoration: line-through red">Hgjx Hgjx</div>
+            <div id="xu"><a href="#x" style="text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="tu" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="pp" style="text-decoration: underline red"><span id="ppl" style="text-decoration: line-through red">Hgjx Hgjx</span></div><!-- SR1210: the div's own red; the old red came from the one-colour defect -->
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): element `id`'s red rows, each measured from its own box top.
+    fn text_decoration_line_reset_rows(e: &mut crate::AetherEngine, id: &str) -> Vec<i64> {
+        let top = imgalt_rect(e, id).1.floor() as i64;
+        text_decoration_style_red(e, id).0.into_iter().map(|y| y as i64 - top).collect()
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): `<a style="text-decoration: line-through red">` paints the strike band of
+    /// its div twin and no row of the UA underline band, and reads textDecorationLine `line-through` (Chromium: the
+    /// declared set replaces the link's UA underline). Before SR1122 the link painted both bands and read `underline line-through`.
+    #[test]
+    fn text_decoration_line_reset_link_strike_only() {
+        let mut e = text_decoration_line_reset_engine();
+        let (link, strike, under) = (text_decoration_line_reset_rows(&mut e, "xa"), text_decoration_line_reset_rows(&mut e, "xs"), text_decoration_line_reset_rows(&mut e, "xu"));
+        assert!(!strike.is_empty() && !under.is_empty(), "both twins paint red: strike {strike:?} underline {under:?}");
+        assert!(strike.iter().all(|r| !under.contains(r)), "the twins' bands are distinct: {strike:?} vs {under:?}");
+        assert_eq!(link, strike, "the link paints the strike band only (armed: the UA underline band too)");
+        assert_eq!(font_shorthand_cs(&mut e, "xal", "textDecorationLine"), "line-through", "the link's own line set");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): css-text-decor-3 §2.1: a span declaring `line-through` inside an underlined
+    /// div still paints the div's underline through its text beside its own strike (the reset clears only the element's own
+    /// tag default, never the propagated line), and reads `line-through` (text-decoration-line is not inherited).
+    #[test]
+    fn text_decoration_line_reset_propagation_kept() {
+        let mut e = text_decoration_line_reset_engine();
+        let (both, under, strike) = (text_decoration_line_reset_rows(&mut e, "pp"), text_decoration_line_reset_rows(&mut e, "tu"), text_decoration_line_reset_rows(&mut e, "xs"));
+        assert!(!under.is_empty() && !strike.is_empty(), "the twins paint red: {under:?} {strike:?}");
+        assert!(under.iter().all(|r| both.contains(r)), "the parent's underline paints through the span: {both:?} vs {under:?}");
+        assert!(strike.iter().all(|r| both.contains(r)), "the span's own strike paints: {both:?} vs {strike:?}");
+        assert_eq!(font_shorthand_cs(&mut e, "ppl", "textDecorationLine"), "line-through");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONOVERLINE (LEDGER SR1128): text-decoration-line: overline stored, propagated, painted and read back (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): 20px serif black rows 20px apart, red decorations: `#ov` an overlined div,
+    /// `#ou` overline + underline, `#tu2` the underline twin, `#ts2` the strike twin, `#all` the three lines declared out of
+    /// order, `#po` an overlined div holding the undecorated span `#pos`, `#ao` a div holding the link `#aol` declaring
+    /// `text-decoration: overline red`.
+    fn overline_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="ov" style="text-decoration: overline red">Hgjx Hgjx</div>
+            <div id="ou" style="text-decoration: overline underline red">Hgjx Hgjx</div>
+            <div id="tu2" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="ts2" style="text-decoration: line-through red">Hgjx Hgjx</div>
+            <div id="all" style="text-decoration-line: line-through overline underline">Hgjx Hgjx</div>
+            <div id="po" style="text-decoration: overline red"><span id="pos">Hgjx Hgjx</span></div>
+            <div id="ao"><a id="aol" href="#x" style="text-decoration: overline red">Hgjx Hgjx</a></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the overline paints red rows above the strike band (at baseline − ascent,
+    /// the top of the glyphs) and none in the underline band (armed: before SR1128 `#ov` painted no red row).
+    #[test]
+    fn overline_paints_above() {
+        let mut e = overline_engine();
+        let (over, under, strike) = (text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"), text_decoration_line_reset_rows(&mut e, "ts2"));
+        assert!(!over.is_empty(), "armed: the overline paints red rows");
+        assert!(!under.is_empty() && !strike.is_empty(), "the twins paint: {under:?} {strike:?}");
+        let top = *strike.iter().min().unwrap();
+        assert!(over.iter().all(|r| *r < top), "the overline sits above the strike band: {over:?} vs {strike:?}");
+        assert!(over.iter().all(|r| !under.contains(r)), "no overline row in the underline band: {over:?} vs {under:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands.
+    #[test]
+    fn overline_underline_both() {
+        let mut e = overline_engine();
+        let (both, over, under) = (text_decoration_line_reset_rows(&mut e, "ou"), text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"));
+        assert!(!over.is_empty() && !under.is_empty(), "the twins paint: {over:?} {under:?}");
+        assert!(over.iter().all(|r| both.contains(r)), "the overline band: {both:?} vs {over:?}");
+        assert!(under.iter().all(|r| both.contains(r)), "the underline band: {both:?} vs {under:?}");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): css-text-decor-3 §2.1: the div's overline paints through its undecorated
+    /// span (propagation, the line-through shape), and the span reads `none` (text-decoration-line is not inherited).
+    #[test]
+    fn overline_propagates_into_child() {
+        let mut e = overline_engine();
+        let (through, over) = (text_decoration_line_reset_rows(&mut e, "po"), text_decoration_line_reset_rows(&mut e, "ov"));
+        assert!(!over.is_empty(), "armed: the overline paints");
+        assert_eq!(through, over, "the parent's overline paints through the span");
+        assert_eq!(font_shorthand_cs(&mut e, "pos", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): textDecorationLine reads the overline in Chromium's order `underline overline
+    /// line-through` whatever the declared order (armed: before SR1128 `#ov` read `none`, `#ou` `underline`).
+    #[test]
+    fn overline_column_words() {
+        let mut e = overline_engine();
+        for (id, want) in [("ov", "overline"), ("ou", "underline overline"), ("all", "underline overline line-through")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationLine"), want, "#{id} textDecorationLine");
+        }
+    }
+
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `<a style="text-decoration: overline red">` paints its div twin's overline
+    /// rows and no UA underline (SR1122's whole-set write with the third flag), and reads `overline`.
+    #[test]
+    fn overline_link_no_underline() {
+        let mut e = overline_engine();
+        let (link, over) = (text_decoration_line_reset_rows(&mut e, "ao"), text_decoration_line_reset_rows(&mut e, "ov"));
+        assert!(!over.is_empty(), "armed: the overline paints");
+        assert_eq!(link, over, "the link paints the overline only");
+        assert_eq!(font_shorthand_cs(&mut e, "aol", "textDecorationLine"), "overline");
+    }
+
+    // ---- AETHERTEXTALIGNLASTPRE (LEDGER SR1161): css-text-3 §7.2 a preserved newline is a forced break (named tail block) ----
+
+    /// AETHERTEXTALIGNLASTPRE (SR1161, the seat's MEASURE condition 2): through aether's own breaker (the `Fonts`
+    /// override), a justified monospace pre-wrap paragraph at 100px: the line ended by the typed newline keeps its
+    /// natural width, every wrapped line ends flush at 100 (± 0.5; before SR1161 every pre-wrap line was forced and
+    /// ragged), the last line is natural.
+    #[test]
+    fn text_align_last_pre_wrap_aether_breaker() {
+        use crate::layout::inline::Frag;
+        if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            return;
+        }
+        let css = "body{margin:0} p{margin:0;font:10px monospace;line-height:2;width:100px;white-space:pre-wrap;text-align:justify}";
+        let t = laid_out("<html><body><p id=p>ab cd\nef gh ij kl mn op qr st uv wx yz ab cd ef gh ij</p></body></html>", css);
+        let il = &t.inline[&node_by_id(&t, "p").unwrap()];
+        let j: Vec<f32> = il
+            .lines
+            .iter()
+            .map(|l| il.frags.iter().filter_map(|f| match f { Frag::Text { x, width, baseline, .. } if *baseline == l.2 => Some(x + width), _ => None }).fold(0.0f32, f32::max))
+            .collect();
+        assert!(j.len() >= 4, "a newline line, two or more wrapped lines, a last line: {j:?}");
+        assert!(j[0] < 50.0, "the newline line is natural: {j:?}");
+        for e in &j[1..j.len() - 1] {
+            assert!((e - 100.0).abs() <= 0.5, "armed: a wrapped pre-wrap line is justified: {j:?}");
+        }
+        assert!(*j.last().unwrap() < 99.0, "the last line is natural: {j:?}");
+    }
+
+    // ---- AETHERBIDIPLAINTEXT (LEDGER SR1160): unicode-bidi: plaintext takes its paragraph direction from the first strong character (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXT (SR1160): 20px serif rows 12px apart in a 400px viewport: plaintext blocks beside their `dir=rtl`
+    /// and ltr references (same text), a plaintext block inside an rtl parent, neutral-only text, `<pre dir=auto>` (the UA
+    /// sheet's plaintext) beside `<pre dir=rtl>` / `<pre>`, and a plaintext block holding a 100px child block.
+    fn bidi_plaintext_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>div, pre { margin: 0 0 12px }</style></head><body style="margin:0;font:20px serif">
+            <div id="p1" style="unicode-bidi: plaintext">שלום world</div>
+            <div id="r1" dir="rtl">שלום world</div>
+            <div id="l1">שלום world</div>
+            <div id="p2" style="unicode-bidi: plaintext">hello שלום</div>
+            <div id="r2" dir="rtl">hello שלום</div>
+            <div id="l2">hello שלום</div>
+            <div dir="rtl"><div id="q" style="unicode-bidi: plaintext">hello שלום</div></div>
+            <div dir="rtl"><div id="nr" style="unicode-bidi: plaintext">123 !!</div></div>
+            <div id="rn" dir="rtl">123 !!</div>
+            <div id="nl" style="unicode-bidi: plaintext">123 !!</div>
+            <div id="ln">123 !!</div>
+            <pre id="pa" dir="auto">שלום world</pre>
+            <pre id="pr" dir="rtl">שלום world</pre>
+            <pre id="pl">שלום world</pre>
+            <div id="bx" style="unicode-bidi: plaintext">שלום world<div id="kid" style="width:100px">x</div></div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): the rightmost inked column of a mask (0 when it paints nothing).
+    fn bidi_plaintext_right_ink(m: &[Vec<bool>]) -> usize {
+        m.iter().filter_map(|r| r.iter().rposition(|&p| p)).max().unwrap_or(0)
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): `<div style="unicode-bidi: plaintext">שלום world</div>` takes base rtl from its first
+    /// strong character (R): it paints as the `dir=rtl` reference (right-aligned, the Hebrew word right of the Latin one),
+    /// far from the ltr one (armed: before SR1160 it was the ltr paint).
+    #[test]
+    fn bidi_plaintext_hebrew_first_rtl() {
+        let mut e = bidi_plaintext_engine();
+        let (p, r, l) = (unicode_bidi_mask(&mut e, "p1"), unicode_bidi_mask(&mut e, "r1"), unicode_bidi_mask(&mut e, "l1"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&p, &r) * 4 < far, "plaintext Hebrew-first paints as dir=rtl: {} px off rtl, {} off ltr", unicode_bidi_diff(&p, &r), unicode_bidi_diff(&p, &l));
+        let w = p.first().map_or(0, |r| r.len());
+        assert!(bidi_plaintext_right_ink(&p) * 2 > w, "its ink reaches the right half ({} of {w})", bidi_plaintext_right_ink(&p));
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): Latin-first plaintext (`hello שלום`) stays ltr: it paints as the ltr reference (pin).
+    #[test]
+    fn bidi_plaintext_latin_first_ltr_pinned() {
+        let mut e = bidi_plaintext_engine();
+        let (p, r, l) = (unicode_bidi_mask(&mut e, "p2"), unicode_bidi_mask(&mut e, "r2"), unicode_bidi_mask(&mut e, "l2"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&p, &l) * 4 < far, "plaintext Latin-first paints as ltr");
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): inside a `dir=rtl` parent, Latin-first plaintext takes base ltr (left-aligned, the
+    /// ltr reference's paint), not the inherited rtl (armed); its computed `direction` stays the inherited rtl.
+    #[test]
+    fn bidi_plaintext_rtl_parent_latin_first() {
+        let mut e = bidi_plaintext_engine();
+        let (q, r, l) = (unicode_bidi_mask(&mut e, "q"), unicode_bidi_mask(&mut e, "r2"), unicode_bidi_mask(&mut e, "l2"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(unicode_bidi_diff(&q, &l) * 4 < far, "Latin-first plaintext in an rtl parent paints ltr: {} px off ltr, {} off rtl", unicode_bidi_diff(&q, &l), unicode_bidi_diff(&q, &r));
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): text with no strong character (`123 !!`) keeps the element's own direction: rtl under
+    /// an rtl parent, ltr otherwise (pin).
+    #[test]
+    fn bidi_plaintext_neutrals_keep_parent() {
+        let mut e = bidi_plaintext_engine();
+        let (nr, rn, nl, ln) = (unicode_bidi_mask(&mut e, "nr"), unicode_bidi_mask(&mut e, "rn"), unicode_bidi_mask(&mut e, "nl"), unicode_bidi_mask(&mut e, "ln"));
+        let far = unicode_bidi_diff(&rn, &ln);
+        assert!(far > 0, "the rtl and ltr neutral references differ");
+        assert!(unicode_bidi_diff(&nr, &rn) * 4 < far, "neutral-only plaintext under rtl stays rtl");
+        assert!(unicode_bidi_diff(&nl, &ln) * 4 < far, "neutral-only plaintext under ltr stays ltr");
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): `<pre dir=auto>` is plaintext by the UA sheet (`unicode_bidi_tag` 5): Hebrew-first it
+    /// paints as `<pre dir=rtl>`, right-aligned (armed: before SR1160 it painted as the ltr `<pre>`).
+    #[test]
+    fn bidi_plaintext_pre_dir_auto() {
+        let mut e = bidi_plaintext_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "pr"), unicode_bidi_mask(&mut e, "pl"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr pre references differ");
+        assert!(unicode_bidi_diff(&a, &r) * 4 < far, "pre dir=auto Hebrew-first paints as pre dir=rtl");
+        let w = a.first().map_or(0, |r| r.len());
+        assert!(bidi_plaintext_right_ink(&a) * 2 > w, "its ink reaches the right half");
+    }
+
+    /// AETHERBIDIPLAINTEXT (SR1160): plaintext changes the paragraph direction, not the box's: a Hebrew-first plaintext
+    /// block's 100px child block stays at the inline-start x 0 (box placement reads `is_rtl`, never `mode.rtl`), and
+    /// getComputedStyle(direction) keeps the computed value (ltr on the Hebrew-first block, rtl on the Latin-first block
+    /// under an rtl parent).
+    #[test]
+    fn bidi_plaintext_box_direction_and_computed_unchanged() {
+        let mut e = bidi_plaintext_engine();
+        let (bx, kid) = (imgalt_rect(&mut e, "bx"), imgalt_rect(&mut e, "kid"));
+        assert!((kid.0 - bx.0).abs() <= 1.0 && (kid.2 - 100.0).abs() <= 1.0, "the child block stays at x 0, 100px wide: {kid:?} in {bx:?}");
+        for (id, want) in [("p1", "ltr"), ("q", "rtl"), ("bx", "ltr")] {
+            let got = e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).direction")).unwrap();
+            assert_eq!(got, want, "#{id}: computed direction");
+        }
+    }
+
+    // ---- AETHERDIRAUTOFIRSTSTRONG (LEDGER SR1165): dir=auto takes its direction from the first strong character (named tail block) ----
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): 20px serif rows 12px apart in a 400px viewport: `dir=auto` paragraphs beside their
+    /// `dir=rtl` and ltr references (same text), one inside an rtl parent, neutral-only text, the HTML skip list (a nested
+    /// `dir=ltr` span, bdi, script), empty / invalid `dir` values, a paragraph the test mutates, 300px blocks holding a
+    /// 100px child block, and `<pre dir=auto>` beside `<pre dir=rtl>` / `<pre>`.
+    fn dir_auto_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>p, pre { margin: 0 0 12px }</style></head><body style="margin:0;font:20px serif">
+            <p id="a1" dir="auto">שלום world</p>
+            <p id="r1" dir="rtl">שלום world</p>
+            <p id="l1">שלום world</p>
+            <div dir="rtl"><p id="a2" dir="auto">hello שלום</p></div>
+            <p id="r2" dir="rtl">hello שלום</p>
+            <p id="l2">hello שלום</p>
+            <div dir="rtl"><p id="n1" dir="auto">123 !!</p></div>
+            <p id="n2" dir="auto">123 !!</p>
+            <p id="s1" dir="auto"><span dir="ltr">שלום</span> abc</p>
+            <p id="s2" dir="auto"><span dir="ltr">abc</span> שלום</p>
+            <p id="b1" dir="auto"><bdi>abc</bdi>שלום</p>
+            <p id="sc" dir="auto"><script>var abc = 1;</script>שלום</p>
+            <div dir="rtl"><p id="iv" dir="">abc</p><p id="ib" dir="bogus">abc</p></div>
+            <p id="m" dir="auto">שלום</p>
+            <p id="ml">abc</p>
+            <p id="mr" dir="rtl">abc</p>
+            <div id="k" dir="auto" style="width:300px">שלום<div id="kc" style="width:100px">x</div></div>
+            <div dir="rtl" style="width:300px">שלום<div id="kr" style="width:100px">x</div></div>
+            <div style="width:300px">שלום<div id="kl" style="width:100px">x</div></div>
+            <pre id="pa" dir="auto">שלום world</pre>
+            <pre id="pr" dir="rtl">שלום world</pre>
+            <pre id="pl">שלום world</pre>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 1000));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): `<p dir=auto>שלום world</p>` on an ltr page takes rtl from its first strong
+    /// character (R): it paints as the `dir=rtl` reference, its ink reaches the right half, and getComputedStyle(direction)
+    /// reads rtl (armed x3: before SR1165 dir=auto fell through to the inherited ltr).
+    #[test]
+    fn dir_auto_hebrew_first_rtl() {
+        let mut e = dir_auto_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "a1"), unicode_bidi_mask(&mut e, "r1"), unicode_bidi_mask(&mut e, "l1"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&a, &r) * 4 < far, "dir=auto Hebrew-first paints as dir=rtl: {} px off rtl, {} off ltr", unicode_bidi_diff(&a, &r), unicode_bidi_diff(&a, &l));
+        let w = a.first().map_or(0, |r| r.len());
+        assert!(bidi_plaintext_right_ink(&a) * 2 > w, "its ink reaches the right half ({} of {w})", bidi_plaintext_right_ink(&a));
+        assert_eq!(font_shorthand_cs(&mut e, "a1", "direction"), "rtl");
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): inside a `dir=rtl` parent, `<p dir=auto>hello שלום</p>` takes ltr from its first
+    /// strong character (L): it paints as the ltr reference and its computed direction reads ltr (armed: it inherited rtl).
+    #[test]
+    fn dir_auto_rtl_parent_latin_first() {
+        let mut e = dir_auto_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "a2"), unicode_bidi_mask(&mut e, "r2"), unicode_bidi_mask(&mut e, "l2"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&a, &l) * 4 < far, "dir=auto Latin-first in an rtl parent paints ltr: {} px off ltr, {} off rtl", unicode_bidi_diff(&a, &l), unicode_bidi_diff(&a, &r));
+        assert_eq!(font_shorthand_cs(&mut e, "a2", "direction"), "ltr");
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): with no strong character (`123 !!`) dir=auto takes the parent's direction: rtl
+    /// under a `dir=rtl` parent, ltr at the top level. An empty or invalid `dir` is no auto: it stays inherited (rtl) with
+    /// no scan, though its text (`abc`) is Latin.
+    #[test]
+    fn dir_auto_neutrals_take_parent() {
+        let mut e = dir_auto_engine();
+        for (id, want) in [("n1", "rtl"), ("n2", "ltr"), ("iv", "rtl"), ("ib", "rtl")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): HTML's skip list: a descendant with its own `dir` (the Hebrew inside
+    /// `<span dir=ltr>` does not count, nor the Latin), a `<bdi>` and a `<script>`'s text are skipped by the scan.
+    #[test]
+    fn dir_auto_skips_dir_bdi_script() {
+        let mut e = dir_auto_engine();
+        for (id, want) in [("s1", "ltr"), ("s2", "rtl"), ("b1", "rtl"), ("sc", "rtl")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): a text mutation re-runs the scan at the relayout: `<p dir=auto>שלום</p>` reads rtl,
+    /// and after `textContent = "abc"` it reads ltr and paints as the ltr `abc` reference (armed).
+    #[test]
+    fn dir_auto_text_mutation_flips() {
+        let mut e = dir_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "m", "direction"), "rtl");
+        font_synth_eval(&mut e, "document.getElementById('m').textContent = 'abc'; 'ok'");
+        e.tick(); // the script's mutation relayouts at the shell's tick (`js::take_mutated`)
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "m", "direction"), "ltr");
+        let (m, r, l) = (unicode_bidi_mask(&mut e, "m"), unicode_bidi_mask(&mut e, "mr"), unicode_bidi_mask(&mut e, "ml"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr references differ");
+        assert!(unicode_bidi_diff(&m, &l) * 4 < far, "the mutated paragraph paints ltr: {} px off ltr, {} off rtl", unicode_bidi_diff(&m, &l), unicode_bidi_diff(&m, &r));
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): the box-level road (`is_rtl`, place_narrow_blocks): a 100px child block of a 300px
+    /// Hebrew-first dir=auto block sits at the dir=rtl reference's x (the inline-start right edge), not at the ltr x 0 (armed).
+    #[test]
+    fn dir_auto_box_side_is_rtl() {
+        let mut e = dir_auto_engine();
+        let (kc, kr, kl) = (imgalt_rect(&mut e, "kc"), imgalt_rect(&mut e, "kr"), imgalt_rect(&mut e, "kl"));
+        assert!(kr.0 - kl.0 > 150.0, "the rtl reference child sits right of the ltr one: {kr:?} vs {kl:?}");
+        assert!((kc.0 - kr.0).abs() <= 1.0, "the dir=auto block's child sits at the rtl x: {kc:?} vs {kr:?}");
+    }
+
+    /// AETHERDIRAUTOFIRSTSTRONG (SR1165): `<pre dir=auto>` Hebrew-first: both roads now say rtl: SR1160's plaintext paragraph
+    /// and the computed direction (pin: it paints as `<pre dir=rtl>`).
+    #[test]
+    fn dir_auto_pre_both_roads_rtl() {
+        let mut e = dir_auto_engine();
+        let (a, r, l) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "pr"), unicode_bidi_mask(&mut e, "pl"));
+        let far = unicode_bidi_diff(&l, &r);
+        assert!(far > 0, "the rtl and ltr pre references differ");
+        assert!(unicode_bidi_diff(&a, &r) * 4 < far, "pre dir=auto Hebrew-first paints as pre dir=rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "pa", "direction"), "rtl");
+    }
+
+    // ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): each line's text frags of `#p` as (left x, right edge), through aether's own
+    /// fonts and breaker (10px monospace, a 300px box), in line order; None when the monospace face is absent.
+    fn bidi_plaintext_per_line_edges(html: &str) -> Option<Vec<(f32, f32)>> {
+        use crate::layout::inline::Frag;
+        if crate::fonts::face(&crate::fonts::FontSel::new(crate::fonts::MONO, 400, false)).is_none() {
+            return None;
+        }
+        let css = "body{margin:0} #p{margin:0;font:10px monospace;line-height:2;width:300px}";
+        let t = laid_out(html, css);
+        let il = &t.inline[&node_by_id(&t, "p").unwrap()];
+        Some(
+            il.lines
+                .iter()
+                .map(|l| {
+                    il.frags.iter().filter_map(|f| match f { Frag::Text { x, width, baseline, .. } if *baseline == l.2 => Some((*x, x + width)), _ => None }).fold((f32::MAX, 0.0f32), |a, b| (a.0.min(b.0), a.1.max(b.1)))
+                })
+                .collect(),
+        )
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): the three-paragraph facts: Hebrew line right (its right edge at 300), Latin
+    /// line LEFT (armed: before SR1183 the block's first strong character set every line rtl), neutral line right (the
+    /// block's resolution).
+    fn bidi_plaintext_per_line_facts(e: &[(f32, f32)], what: &str) {
+        assert_eq!(e.len(), 3, "{what}: three paragraphs: {e:?}");
+        assert!((e[0].1 - 300.0).abs() <= 1.0, "{what}: the Hebrew paragraph is right-aligned: {e:?}");
+        assert!(e[1].0 <= 1.0, "{what}: armed: the Latin paragraph is left-aligned: {e:?}");
+        assert!((e[2].1 - 300.0).abs() <= 1.0, "{what}: the neutral paragraph keeps the block's rtl: {e:?}");
+    }
+
+    #[test]
+    fn bidi_plaintext_per_line_pre_wrap() {
+        let Some(e) = bidi_plaintext_per_line_edges("<html><body><p id=p style=\"white-space:pre-wrap;unicode-bidi:plaintext\">שלום\nhello\n123</p></body></html>") else { return };
+        bidi_plaintext_per_line_facts(&e, "pre-wrap plaintext");
+        let Some(n) = bidi_plaintext_per_line_edges("<html><body><p id=p style=\"white-space:pre-wrap\">שלום\nhello\n123</p></body></html>") else { return };
+        assert!(n.iter().all(|l| l.0 <= 1.0), "no plaintext: every line at the left (pin): {n:?}");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINE (SR1183): `<pre dir=auto>` (the UA sheet's plaintext, `unicode_bidi_tag` 5) the same.
+    #[test]
+    fn bidi_plaintext_per_line_pre_dir_auto() {
+        let Some(e) = bidi_plaintext_per_line_edges("<html><body><pre id=p dir=auto>שלום\nhello\n123</pre></body></html>") else { return };
+        bidi_plaintext_per_line_facts(&e, "pre dir=auto");
+    }
+
+    // ---- AETHERRTLFLOATSTART (LEDGER SR1157): logical floats and clears in an inline formatting context (named tail block) ----
+
+    /// AETHERRTLFLOATSTART (SR1157, css-logical-1 §3.1 / §3.2): in an inline formatting context a `float: inline-start`
+    /// sits at the left edge in ltr and the RIGHT edge in rtl (Chromium); inline-end mirrors. A clearfix
+    /// `::after { clear: inline-start }` under a left float 80 tall and a right float 40 tall clears the LEFT float in
+    /// ltr (the container is 80) and the RIGHT one in rtl (40); inline-end mirrors; `clear: both` is 80 either way.
+    #[test]
+    fn float_inline_start_ifc_and_clear() {
+        use crate::layout::inline::Frag;
+        let css = "body{margin:0} p{margin:0;width:100px}";
+        let float_x = |dir: &str, float: &str| {
+            let html = format!(r#"<html><body><p id=p dir={dir}><span id=f style="float:{float};width:30px;height:30px"></span>ab cd</p></body></html>"#);
+            let t = laid_out(&html, css);
+            let (p, f) = (node_by_id(&t, "p").unwrap(), node_by_id(&t, "f").unwrap());
+            t.inline[&p].frags.iter().find_map(|fr| match fr { Frag::Atomic { node, x, .. } if *node == f => Some(*x), _ => None }).expect("the float is placed")
+        };
+        for (dir, float, want) in [
+            ("ltr", "inline-start", 0.0), ("rtl", "inline-start", 70.0), ("ltr", "inline-end", 70.0), ("rtl", "inline-end", 0.0),
+            ("rtl", "left", 0.0), ("rtl", "right", 70.0), ("ltr", "left", 0.0), ("ltr", "right", 70.0),
+        ] {
+            let x = float_x(dir, float); // a right-side float sits at r - w on the formatter's avail_w + 0.01
+            assert!((x - want).abs() < 0.05, "dir={dir} float: {float}: the 30px float's x in the 100px paragraph ({x} vs {want})");
+        }
+
+        let clear_h = |dir: &str, clear: &str| {
+            let html = format!(r#"<html><body><div id=c dir={dir} style="width:200px"><span style="float:left;width:30px;height:80px"></span><span style="float:right;width:30px;height:40px"></span></div></body></html>"#);
+            let t = laid_out(&html, &format!("body{{margin:0}} #c::after{{content:\"\";display:block;clear:{clear}}}"));
+            rect_by_id(&t, "c").unwrap().3
+        };
+        for (dir, clear, want) in [
+            ("ltr", "inline-start", 80.0), ("rtl", "inline-start", 40.0), ("ltr", "inline-end", 40.0), ("rtl", "inline-end", 80.0),
+            ("ltr", "left", 80.0), ("rtl", "left", 80.0), ("ltr", "right", 40.0), ("rtl", "right", 40.0), ("ltr", "both", 80.0), ("rtl", "both", 80.0),
+        ] {
+            assert_eq!(clear_h(dir, clear), want, "dir={dir} clear: {clear}: the clearfix container's height");
+        }
+    }
+
+    // ---- AETHERSCROLLBLITNESTEDSCROLLERPIXELS (LEDGER SR1163): a new document starts with no offset of the last one (named tail block) ----
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): an 80px spacer, the 200px `overflow: auto` panel `#p` (flow y 80..280)
+    /// holding 20 coloured 20px rows, then a 2000px spacer.
+    fn nested_pixels_body() -> String {
+        let mut body = String::from(r#"<div style="height:80px"></div><div id="p" style="overflow:auto;height:200px">"#);
+        for i in 0..20 {
+            body.push_str(&format!(r#"<div style="height:20px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        body.push_str(r#"</div><div style="height:2000px"></div>"#);
+        body
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel's vertical offset as the engine's tree holds it (the
+    /// fixture's one scroll container; 0 when nothing is scrolled).
+    fn nested_pixels_panel_off(e: &crate::AetherEngine) -> f32 {
+        e.layout_tree.as_ref().map_or(0.0, |t| t.scroll.values().map(|o| o.1).fold(0.0, f32::max))
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): a wheel of `dy` over the panel (pointer at (10, 150)): the panel takes
+    /// it and the frame repaints; then the pointer leaves for the spacer below it (10, 290), so later wheels scroll the page.
+    fn nested_pixels_wheel_panel(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 150.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel, not the page");
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 290.0));
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel wheeled `panel_dy` first (0: not), then each page wheel
+    /// `(dy, to)`: the blit is kept, and the blitted frame equals a control engine built the same way, wheeled to `to` and
+    /// repainted whole, byte for byte.
+    fn nested_pixels_check(panel_dy: f64, steps: &[(f64, i32)]) {
+        let body = nested_pixels_body();
+        let mut e = damage_rects_engine(&body);
+        if panel_dy != 0.0 {
+            nested_pixels_wheel_panel(&mut e, panel_dy);
+        }
+        for &(dy, to) in steps {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            assert!(!e.damage_rects.contains(&(0, 0, 400, 300)), "page to {to}: the blit is kept");
+            e.render_frame();
+            let mut c = damage_rects_engine(&body);
+            if panel_dy != 0.0 {
+                nested_pixels_wheel_panel(&mut c, panel_dy);
+            }
+            assert_eq!(nested_pixels_panel_off(&c), panel_dy as f32, "page to {to}: the control's panel holds its own wheel only (armed)");
+            c.handle_event(crate::api::events::Event::Scroll(0.0, to as f64));
+            c.damage_rects.push((0, 0, 400, 300));
+            c.render_frame();
+            assert_eq!(e.scroll_y, to as f64, "the page scrolled to {to}");
+            assert!(e.surface() == c.surface(), "page to {to}: the blitted frame equals a full repaint");
+        }
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the unscrolled panel, page +50, +50, -30: the blitted frame equals a
+    /// full repaint after each (the panel's scrollbar rides the blit with its box).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_page_scrolls() {
+        nested_pixels_check(0.0, &[(50.0, 50), (50.0, 100), (-30.0, 70)]);
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel wheeled 60 first, then page +50, +50, -30: equal at each
+    /// (armed: each control engine's first cascade restored the last engine's panel offset, 60 + 60 = 120, and its thumb
+    /// stood 30 rows lower than the blitted one's).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_panel_scrolled_first() {
+        nested_pixels_check(60.0, &[(50.0, 50), (50.0, 100), (-30.0, 70)]);
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): the panel wheeled 60, then page +100, +80 (the panel's top at -100,
+    /// half off the viewport), -30: equal at each (armed as above).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_panel_half_off_top() {
+        nested_pixels_check(60.0, &[(100.0, 100), (80.0, 180), (-30.0, 150)]);
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): a page with no panel: a +50 wheel damages the exposed strip alone
+    /// (the fix adds no damage).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_plain_page_strip() {
+        let mut e = damage_rects_engine(r#"<div style="height:2000px"></div>"#);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(e.damage_rects, vec![(0, 250, 400, 50)], "the strip alone");
+    }
+
+    /// AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): THE cause pin. The panel wheeled 60 keeps 60 across a same-document
+    /// relayout (SR103's restore); a reload of the same URL starts it at 0 and paints a fresh engine's first frame; a
+    /// SECOND engine on the same thread loading the page while the first one's panel sits at 60 starts at 0 (armed: the
+    /// reload and the second engine both started at 60: `load_impl`'s first cascade ran `restore_scroll` before
+    /// `forget_scroll`).
+    #[test]
+    fn scroll_blit_nested_scroller_pixels_new_document_starts_unscrolled() {
+        let body = nested_pixels_body();
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut a = damage_rects_engine(&body);
+        nested_pixels_wheel_panel(&mut a, 60.0);
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "the panel took the wheel");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "a same-document relayout restores the panel's offset (SR103)");
+        a.load_html("https://example.com/", &html, true);
+        assert_eq!(nested_pixels_panel_off(&a), 0.0, "a reload of the same URL forgets the offset (armed: 60)");
+        a.render_frame();
+        let fresh = damage_rects_engine(&body);
+        assert!(a.surface() == fresh.surface(), "the reloaded frame is a fresh engine's first frame");
+        nested_pixels_wheel_panel(&mut a, 60.0);
+        let b = damage_rects_engine(&body);
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "a second engine's new document starts unscrolled (armed: 60)");
+    }
+
+    // ---- AETHERSCROLLRESTOREPERDOCUMENT (LEDGER SR1171): the scroll memory keyed by document (named tail block) ----
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): a page holding SR1163's spacer + panel `#p`, then an `<iframe srcdoc>` whose
+    /// document repeats that prefix with a panel `#q`; `parent_pad` / `frame_pad` empty divs ahead of each panel line the
+    /// two panels up on one arena index.
+    fn per_document_frame_engine(parent_pad: usize, frame_pad: usize) -> crate::AetherEngine {
+        let mut rows = String::new();
+        for i in 0..20 {
+            rows.push_str(&format!(r#"<div style="height:20px;background-color:rgb({}, {}, 200)"></div>"#, (i * 37) % 256, (i * 91) % 256));
+        }
+        let frame = format!(
+            r#"<!doctype html><html><body style="margin:0">{}<div style="height:80px"></div><div id="q" style="overflow:auto;height:200px">{rows}</div></body></html>"#,
+            "<div></div>".repeat(frame_pad)
+        );
+        let body = format!(
+            r#"{}<div style="height:80px"></div><div id="p" style="overflow:auto;height:200px">{rows}</div><iframe style="display:block;width:300px;height:300px;border:0" srcdoc='{frame}'></iframe><div style="height:2000px"></div>"#,
+            "<div></div>".repeat(parent_pad)
+        );
+        damage_rects_engine(&body)
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): (the parent panel's arena index, the iframe snapshot panel's arena index).
+    fn per_document_panel_ids(e: &crate::AetherEngine) -> (usize, usize) {
+        let doc = e.document.clone().expect("a document");
+        let p = doc.select("#p").ok().and_then(|mut s| s.next()).map(|m| m.as_node().id().0).expect("the parent panel");
+        let bc = crate::frames::post_order().into_iter().filter_map(crate::frames::get).find(|b| b.parent == Some(crate::frames::TOP)).expect("the iframe's context");
+        let (snap, _) = crate::frames::snapshot(&doc, bc.document);
+        let q = snap.select("#q").ok().and_then(|mut s| s.next()).map(|m| m.as_node().id().0).expect("the iframe panel");
+        (p, q)
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the iframe's painted surface.
+    fn per_document_frame_pixels(e: &crate::AetherEngine) -> std::rc::Rc<Vec<u8>> {
+        let doc = e.document.clone().expect("a document");
+        let iframe = doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("the iframe");
+        crate::frames::child_surface(&iframe).expect("the iframe's surface").pixels
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): engine A's panel wheeled 60; engine B on the same thread loads a new
+    /// document; A relayouts: A's panel is still at 60 (armed: 0 — B's load forgot every engine's panel offsets).
+    #[test]
+    fn scroll_restore_per_document_other_engine_keeps() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        nested_pixels_wheel_panel(&mut a, 60.0);
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "A's panel took the wheel");
+        let b = damage_rects_engine(&body);
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's new document starts unscrolled (SR1163)");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "A's panel keeps its offset across B's load (armed: 0)");
+        drop(b);
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), 60.0, "and after B is gone");
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): an iframe panel on the same arena index as the parent's panel: the parent
+    /// panel wheeled 60, a relayout re-snapshots the iframe: its surface is still its unscrolled first paint (armed: its
+    /// panel took the parent's 60), and the parent panel keeps 60 across a second relayout.
+    #[test]
+    fn scroll_restore_per_document_iframe_starts_unscrolled() {
+        let e = per_document_frame_engine(0, 0);
+        let (p, q) = per_document_panel_ids(&e);
+        drop(e);
+        let mut e = per_document_frame_engine(q.saturating_sub(p), p.saturating_sub(q));
+        let (p, q) = per_document_panel_ids(&e);
+        assert_eq!(p, q, "the fixture lines the two panels up on one arena index");
+        let first = per_document_frame_pixels(&e);
+        nested_pixels_wheel_panel(&mut e, 60.0);
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the parent panel took the wheel");
+        e.relayout();
+        e.render_frame();
+        assert!(per_document_frame_pixels(&e) == first, "the iframe's panel starts unscrolled (armed: it took the parent's 60)");
+        e.relayout();
+        e.render_frame();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the parent panel keeps 60 across a second relayout");
+    }
+
+    /// AETHERSCROLLRESTOREPERDOCUMENT (SR1171): the SR103 pin — a same-document restyle still restores the offset.
+    #[test]
+    fn scroll_restore_per_document_same_document_restores() {
+        let mut e = damage_rects_engine(&nested_pixels_body());
+        nested_pixels_wheel_panel(&mut e, 60.0);
+        e.relayout();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "the first relayout restores 60");
+        e.relayout();
+        e.render_frame();
+        assert_eq!(nested_pixels_panel_off(&e), 60.0, "and the second");
+    }
+
+    // ---- AETHERUAINSUNDERLINE (LEDGER SR1203): the UA phrasing tag road — ins underline, acronym inline, big larger, the truth table (named tail block) ----
+
+    /// AETHERUAINSUNDERLINE (SR1203): the phrasing fixture: decorations in red so the painted rows are countable, and one
+    /// element per UA phrasing tag (`p<tag>`) for the truth table.
+    fn ua_phrasing_engine() -> crate::AetherEngine {
+        let mut body = String::new();
+        for t in UA_PHRASING_TAGS {
+            let href = if t == "a" { " href=\"#x\"" } else { "" };
+            body.push_str(&format!("<div><{t} id=\"p{t}\" title=\"tt\"{href}>Hgjx Hgjx</{t}></div>"));
+        }
+        let html = format!(
+            r##"<!doctype html><html><head><style>
+            div {{ margin: 0 0 20px }}
+            ins, u, del, s, a {{ text-decoration-color: red }}
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="ui"><ins id="uii">Hgjx Hgjx</ins></div>
+            <div id="uu"><u>Hgjx Hgjx</u></div>
+            <div id="un"><ins id="uni" style="text-decoration: none">Hgjx Hgjx</ins></div>
+            <div id="ud"><del id="udd">Hgjx Hgjx</del></div>
+            <div id="us"><s>Hgjx Hgjx</s></div>
+            <div id="ua"><a href="#x"><ins id="uai">Hgjx Hgjx</ins></a></div>
+            <div id="ub"><acronym id="uba">Hgjx</acronym> <big id="ubb">Hgjx</big></div>
+            {body}
+        </body></html>"##
+        );
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 2400));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): the tags the truth table renders.
+    const UA_PHRASING_TAGS: [&str; 29] = [
+        "ins", "u", "a", "abbr", "acronym", "mark", "small", "big", "sub", "sup", "dfn", "cite", "var", "address", "i", "em",
+        "code", "kbd", "samp", "tt", "q", "s", "strike", "del", "b", "strong", "nobr", "center", "span",
+    ];
+
+    /// AETHERUAINSUNDERLINE (SR1203): HTML §15.3.4 `ins, u { text-decoration: underline }`: `<ins>` reads `underline` and
+    /// paints the red underline band of its `<u>` twin under its text (armed: none and no red row before SR1203).
+    #[test]
+    fn ua_phrasing_ins_underline() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uii", "textDecorationLine"), "underline", "armed: none");
+        let (ins, u) = (text_decoration_line_reset_rows(&mut e, "ui"), text_decoration_line_reset_rows(&mut e, "uu"));
+        assert!(!u.is_empty(), "the u twin underlines");
+        assert_eq!(ins, u, "ins paints the u twin's underline band (armed: no red row)");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): an author `text-decoration: none` on `<ins>` beats the UA underline: `none`, no red row.
+    #[test]
+    fn ua_phrasing_ins_none() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uni", "textDecorationLine"), "none");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "un"), Vec::<i64>::new(), "no underline row");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): `<del>` keeps its line-through (the `s` twin's band) and gains no underline.
+    #[test]
+    fn ua_phrasing_del_line_through() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "udd", "textDecorationLine"), "line-through");
+        let (del, s) = (text_decoration_line_reset_rows(&mut e, "ud"), text_decoration_line_reset_rows(&mut e, "us"));
+        assert!(!s.is_empty(), "the s twin strikes");
+        assert_eq!(del, s, "del paints the s band only");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): `<ins>` inside `<a>` keeps ONE underline: the same band as the `<u>` twin, not two.
+    #[test]
+    fn ua_phrasing_ins_in_link() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uai", "textDecorationLine"), "underline");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "ua"), text_decoration_line_reset_rows(&mut e, "uu"), "one underline band");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): `<acronym>` is an inline box narrower than its div (armed: a 400px block) and `<big>`
+    /// is `font-size: larger`, 24px under 20px (armed: 20px).
+    #[test]
+    fn ua_phrasing_acronym_big() {
+        let mut e = ua_phrasing_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "uba", "display"), "inline");
+        assert!(imgalt_rect(&mut e, "uba").2 < 200.0, "acronym shrinks to its text (armed: 400)");
+        assert_eq!(font_shorthand_cs(&mut e, "ubb", "fontSize"), "24px");
+    }
+
+    /// AETHERUAINSUNDERLINE (SR1203): the HTML §15.3.4 phrasing truth table as ONE test: every row (tag, computed property,
+    /// expected) is checked and a failure lists each tag that missed.
+    #[test]
+    fn ua_phrasing_truth_table() {
+        let mut e = ua_phrasing_engine();
+        let rows: &[(&str, &str, &str)] = &[
+            ("ins", "textDecorationLine", "underline"),
+            ("u", "textDecorationLine", "underline"),
+            ("a", "textDecorationLine", "underline"),
+            ("abbr", "display", "inline"),
+            ("acronym", "display", "inline"),
+            ("abbr", "textDecorationLine", "underline"), // SR1207: abbr[title] (the fixture's title="tt")
+            ("abbr", "textDecorationStyle", "dotted"), // SR1207
+            ("acronym", "textDecorationLine", "underline"), // SR1207
+            ("acronym", "textDecorationStyle", "dotted"), // SR1207
+            ("mark", "backgroundColor", "rgb(255, 255, 0)"),
+            ("mark", "color", "rgb(0, 0, 0)"),
+            ("small", "fontSize", "16.6667px"),
+            ("big", "fontSize", "24px"),
+            ("sub", "fontSize", "16.6667px"),
+            ("sup", "fontSize", "16.6667px"),
+            ("sub", "verticalAlign", "sub"), // SR1207
+            ("sup", "verticalAlign", "super"), // SR1207
+            ("dfn", "fontStyle", "italic"),
+            ("cite", "fontStyle", "italic"),
+            ("var", "fontStyle", "italic"),
+            ("address", "fontStyle", "italic"),
+            ("i", "fontStyle", "italic"),
+            ("em", "fontStyle", "italic"),
+            ("code", "fontFamily", "monospace"),
+            ("kbd", "fontFamily", "monospace"),
+            ("samp", "fontFamily", "monospace"),
+            ("tt", "fontFamily", "monospace"),
+            ("s", "textDecorationLine", "line-through"),
+            ("strike", "textDecorationLine", "line-through"),
+            ("del", "textDecorationLine", "line-through"),
+            ("b", "fontWeight", "700"),
+            ("strong", "fontWeight", "700"),
+            ("nobr", "whiteSpace", "nowrap"),
+            ("center", "textAlign", "-webkit-center"),
+            ("center", "display", "block"),
+            ("span", "textDecorationLine", "none"),
+        ];
+        let mut miss = Vec::new();
+        for &(tag, prop, want) in rows {
+            let got = font_shorthand_cs(&mut e, &format!("p{tag}"), prop);
+            if got != want {
+                miss.push(format!("<{tag}> {prop}: want {want}, got {got}"));
+            }
+        }
+        // q: the UA quotes widen it past the span twin of the same text.
+        if imgalt_rect(&mut e, "pq").2 <= imgalt_rect(&mut e, "pspan").2 {
+            miss.push("<q> quotes: not wider than its span twin".to_string());
+        }
+        assert!(miss.is_empty(), "UA phrasing misses:\n{}", miss.join("\n"));
+    }
+
+    // ---- AETHERPAGESCROLLPERDOCUMENT (LEDGER SR1190): page scroll and script scrolls keyed by document (named tail block) ----
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a 50px spacer, then the sticky `#h` (`top: 0`, a `scroll-state` container)
+    /// holding `#c`, red, painted blue while `#h` is `stuck: top`; a 2000px tail. The page (or a frame) of it.
+    fn page_scroll_stuck_doc() -> String {
+        let css = "#h{position:sticky;top:0;height:20px;container-type:scroll-state} #c{height:20px;background-color:rgb(255, 0, 0)} @container scroll-state(stuck: top){#c{background-color:rgb(0, 0, 255)}}";
+        format!(r#"<style>{css}</style><div style="height:50px"></div><div id="h"><div id="c"></div></div><div style="height:2000px"></div>"#)
+    }
+
+    const PAGE_SCROLL_BLUE: (u8, u8, u8) = (0, 0, 255);
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): the page scrolled `dy`, the tick that hands the engine's scroll to the
+    /// cascade, a relayout and a frame.
+    fn page_scroll_scrolled(e: &mut crate::AetherEngine, dy: f64) {
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+        e.tick();
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A scrolled 300 shows `#h` stuck (`#c` blue at the viewport top);
+    /// engine B on the same thread loads the page and ticks at scroll 0; A relayouts: still stuck (armed: B's 0 was the
+    /// one page scroll every cascade read, so A's `#c` went red).
+    #[test]
+    fn page_scroll_per_document_other_engine_keeps_stuck() {
+        let body = page_scroll_stuck_doc();
+        let mut a = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut a, 300.0);
+        assert_eq!(a.scroll_y, 300.0, "A's page scrolled 300");
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h is stuck at the top");
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(imgalt_px(&b, 10, 55), (255, 0, 0), "B's #h at scroll 0 is not stuck");
+        a.relayout();
+        a.render_frame();
+        assert_eq!(imgalt_px(&a, 10, 5), PAGE_SCROLL_BLUE, "A's #h keeps stuck after B's tick (armed: red)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): an iframe holding the same page at its own scroll 0 inside a parent
+    /// scrolled 300: the frame's `#c` (flow y 50) is red, not stuck (armed: blue — the frame's cascade read the parent's
+    /// page scroll).
+    #[test]
+    fn page_scroll_per_document_iframe_not_stuck() {
+        let frame = format!(r#"<!doctype html><html><body style="margin:0">{}</body></html>"#, page_scroll_stuck_doc());
+        let body = format!(r#"<iframe style="display:block;width:300px;height:200px;border:0" srcdoc='{frame}'></iframe><div style="height:2000px"></div>"#);
+        let mut e = damage_rects_engine(&body);
+        page_scroll_scrolled(&mut e, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the parent scrolled 300");
+        let px = per_document_frame_pixels(&e);
+        let i = (55 * 300 + 10) * 4;
+        assert_eq!((px[i + 2], px[i + 1], px[i]), (255, 0, 0), "the frame's #h is not stuck (armed: blue)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): engine A queues `#p.scrollTop = 100`; engine B on the same thread loads a
+    /// document and ticks; A ticks: A's panel is at 100 (armed: 0 — B's load cleared every engine's queue, and B's
+    /// frame took the rest).
+    #[test]
+    fn page_scroll_per_document_pending_scroll_top_survives() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.js_engine.as_mut().unwrap().eval_string("document.getElementById('p').scrollTop = 100").unwrap();
+        let mut b = damage_rects_engine(&body);
+        b.tick();
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is not A's");
+        a.tick();
+        assert_eq!(nested_pixels_panel_off(&a), 100.0, "A's queued scrollTop lands on A's panel (armed: 0)");
+    }
+
+    /// AETHERPAGESCROLLPERDOCUMENT (SR1190): a thumb drag on engine A's panel (press on the thumb at (395, 100), move
+    /// 50 down) continues across A's relayout and a second engine's load in between (armed: B's load ended A's drag),
+    /// and no RefCell borrow nests on the way (a nested borrow panics).
+    #[test]
+    fn page_scroll_per_document_drag_survives_other_load() {
+        let body = nested_pixels_body();
+        let mut a = damage_rects_engine(&body);
+        a.press_at(395.0, 100.0, 1, false);
+        a.selection_pointer_moved(395.0, 150.0);
+        let first = nested_pixels_panel_off(&a);
+        assert!(first > 0.0, "the thumb drag moved the panel");
+        a.relayout();
+        assert_eq!(nested_pixels_panel_off(&a), first, "a relayout keeps the dragged offset");
+        let b = damage_rects_engine(&body);
+        a.selection_pointer_moved(395.0, 170.0);
+        assert!(nested_pixels_panel_off(&a) > first, "the drag continues after B's load (armed: it ended)");
+        assert_eq!(nested_pixels_panel_off(&b), 0.0, "B's panel is untouched");
+        a.pointer_released();
+    }
+
+    // ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): dir=auto on input / textarea reads the control's value (named tail block) ----
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): dir=auto text controls, 200px wide blocks 12px apart, on an ltr page (two inside a
+    /// `dir=rtl` div), beside a `dir=rtl` reference field.
+    fn dir_auto_input_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} input,textarea{display:block;margin:0 0 12px 0;width:200px}</style></head><body>
+            <input id=\"he\" dir=\"auto\" value=\"שלום\">
+            <input id=\"en\" dir=\"auto\" value=\"hello\">
+            <input id=\"em\" dir=\"auto\" value=\"\">
+            <input id=\"no\" dir=\"auto\">
+            <div dir=\"rtl\"><input id=\"nu\" dir=\"auto\" value=\"123\"><input id=\"ne\" dir=\"auto\"></div>
+            <textarea id=\"ta\" dir=\"auto\">שלום\nabc</textarea>
+            <input id=\"sv\" dir=\"auto\">
+            <input id=\"ty\" dir=\"auto\">
+            <input id=\"pw\" type=\"password\" dir=\"auto\" value=\"שלום\">
+            <input id=\"cb\" type=\"checkbox\" dir=\"auto\" value=\"שלום\">
+            <input id=\"nm\" type=\"number\" dir=\"auto\" value=\"5\">
+            <input id=\"se\" type=\"search\" dir=\"auto\" value=\"שלום\">
+            <input id=\"ph\" dir=\"auto\" placeholder=\"שלום עולם\">
+            <input id=\"rl\" dir=\"rtl\" value=\"hello\">
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 1200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): (left-half ink, right-half ink) of field `id`'s inside, 4px in from its border box
+    /// (the UA border and padding, whose grey would count as ink).
+    fn dir_auto_field_ink(e: &mut crate::AetherEngine, id: &str) -> (usize, usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, x1, y0, y1) = ((l + 4.0) as usize, (l + w - 4.0) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        let mid = (x0 + x1) / 2;
+        (imgalt_ink(e, x0, mid, y0, y1), imgalt_ink(e, mid, x1, y0, y1))
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): HTML §3.2.6.4: a dir=auto text / search input takes its direction from its VALUE:
+    /// Hebrew-first reads rtl (armed x2: before SR1199 the input had no text children and inherited ltr), Latin ltr, an
+    /// empty or missing value ltr.
+    #[test]
+    fn dir_auto_input_value_hebrew_rtl() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("he", "rtl"), ("se", "rtl"), ("en", "ltr"), ("em", "ltr"), ("no", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): inside a `dir=rtl` parent, a dir=auto input whose value has no strong character
+    /// (`123`) or is empty reads ltr: the auto directionality of a form control is never the parent's (armed x2: both
+    /// inherited rtl).
+    #[test]
+    fn dir_auto_input_value_neutral_or_empty_ltr_in_rtl_parent() {
+        let mut e = dir_auto_input_engine();
+        for id in ["nu", "ne"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), "ltr", "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): a dir=auto textarea: its default text `שלום\nabc` reads rtl (pin), and after
+    /// `ta.value = "abc"` the dirty value decides: ltr (armed: the default text kept it rtl).
+    #[test]
+    fn dir_auto_input_value_textarea() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "rtl");
+        font_synth_eval(&mut e, "document.getElementById('ta').value = 'abc'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "ta", "direction"), "ltr");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): `el.value = "שלום"` by script flips an empty dir=auto input from ltr to rtl, and its
+    /// value paints in the field's right half after the frame (armed).
+    #[test]
+    fn dir_auto_input_value_script_sets_value() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "ltr");
+        font_synth_eval(&mut e, "document.getElementById('sv').value = 'שלום'; 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "sv", "direction"), "rtl");
+        let (l, r) = dir_auto_field_ink(&mut e, "sv");
+        assert!(r > 0 && l == 0, "the script-set Hebrew value starts at the right edge: {l} left / {r} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): typing Hebrew into an empty dir=auto input flips it at the next frame: the value
+    /// is the typed text, getComputedStyle reads rtl although it was read ltr at the same DOM version before the keystroke
+    /// (a keystroke drops the cssom snapshot), and the text paints in the right half (armed x2).
+    #[test]
+    fn dir_auto_input_value_typing_flips() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "ltr");
+        let (l, t, w, h) = imgalt_rect(&mut e, "ty");
+        let (cx, cy) = (l + w / 2.0, t + h / 2.0);
+        e.handle_event(crate::api::events::Event::MouseDown(cx, cy));
+        e.handle_event(crate::api::events::Event::MouseUp(cx, cy));
+        e.handle_event(crate::api::events::Event::Text("שלום".to_string()));
+        e.render_frame();
+        assert_eq!(forms::control_value(&dom_by_id(&e, "ty")), "שלום");
+        assert_eq!(font_shorthand_cs(&mut e, "ty", "direction"), "rtl");
+        let (li, ri) = dir_auto_field_ink(&mut e, "ty");
+        assert!(ri > 0 && li == 0, "the typed Hebrew paints from the right edge: {li} left / {ri} right");
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the spec's list: a password input is an auto-directionality form-associated
+    /// element (its Hebrew value reads rtl); a checkbox and a number input are not (their value is not read: ltr).
+    #[test]
+    fn dir_auto_input_value_types() {
+        let mut e = dir_auto_input_engine();
+        for (id, want) in [("pw", "rtl"), ("cb", "ltr"), ("nm", "ltr")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "direction"), want, "#{id}");
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the value's start edge follows the direction: the dir=auto Hebrew value and the
+    /// `dir=rtl` Latin reference paint in the field's right half (armed x2: a field's value was always at the left), the
+    /// dir=auto Latin value in the left half (pin).
+    #[test]
+    fn dir_auto_input_value_pixel_right_half() {
+        let mut e = dir_auto_input_engine();
+        for (id, rtl) in [("he", true), ("rl", true), ("en", false)] {
+            let (l, r) = dir_auto_field_ink(&mut e, id);
+            if rtl {
+                assert!(r > 0 && l == 0, "#{id} starts at the right edge: {l} left / {r} right");
+            } else {
+                assert!(l > 0 && r == 0, "#{id} starts at the left edge: {l} left / {r} right");
+            }
+        }
+    }
+
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): the placeholder is not the value: an empty dir=auto input with a Hebrew placeholder
+    /// is ltr and its placeholder paints from the left edge (the spec's behaviour; pin).
+    #[test]
+    fn dir_auto_input_value_placeholder_ltr() {
+        let mut e = dir_auto_input_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ph", "direction"), "ltr");
+        let (l, r) = dir_auto_field_ink(&mut e, "ph");
+        assert!(l > 0, "the placeholder paints in the left half: {l} left / {r} right");
+    }
+
+    // ---- AETHERENGINETHREADSTATEISOLATION (LEDGER SR1198): two documents on one thread keep their own cascade stores (named tail block) ----
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `#b` (100x100 red at 20,20, carrying `b_style`) and `#s` (60x60 blue at
+    /// 200,20) on a white page; the page's sheet rounds `.r` 20px, `.r5` 5px, `.r30` 30px.
+    fn thread_state_body(b_style: &str) -> String {
+        format!(
+            r#"<style>.r{{border-radius:20px}} .r5{{border-radius:5px}} .r30{{border-radius:30px}}</style><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0);{b_style}"></div><div id="s" style="position:absolute;left:200px;top:20px;width:60px;height:60px;background-color:rgb(0, 0, 255)"></div>"#
+        )
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): an engine on `thread_state_body(b_style)`, settled (its first tick's
+    /// viewport damage and frame behind it).
+    fn thread_state_engine(b_style: &str) -> crate::AetherEngine {
+        let mut e = damage_rects_engine(&thread_state_body(b_style));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a fresh load's surface with `b_style` written in (built before the
+    /// engines under test, then dropped).
+    fn thread_state_reference(b_style: &str) -> Vec<u8> {
+        thread_state_engine(b_style).surface().to_vec()
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): `src` run in the thread's page (the engine that loaded last, while
+    /// AETHER-JS-PAGE-PER-ENGINE is owed), then the tick that restyles and a frame.
+    fn thread_state_script(e: &mut crate::AetherEngine, src: &str) {
+        e.js_engine.as_mut().unwrap().eval_string(src).unwrap();
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a relayout (the engine's scoped restyle) and a frame.
+    fn thread_state_restyled(e: &mut crate::AetherEngine) {
+        e.relayout();
+        e.render_frame();
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the pixels of `e`'s surface that differ from `want`.
+    fn thread_state_diff(e: &crate::AetherEngine, want: &[u8]) -> usize {
+        e.surface().chunks(4).zip(want.chunks(4)).filter(|(a, b)| a[..3] != b[..3]).count()
+    }
+
+    const THREAD_STATE_ROUND: &str = "document.getElementById('b').style.borderRadius = '20px'";
+
+    const THREAD_STATE_CLASS: &str = "document.getElementById('b').className = 'r'";
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A rounds `#b` by script (the `.r` class of the page's sheet); engine B
+    /// loads the same page; A restyles: A still matches the rounded fresh load (armed: B's load recorded its square `#b`
+    /// in the one thread-wide style cache and A's scoped restyle reused it).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_load_keeps_style() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_CLASS);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's class write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198) probe: the same with an inline `style` write (measured not stale at the
+    /// cut: the build-time inline-style pass sets the radius on A's boxes whatever the cache holds).
+    #[test]
+    fn engine_thread_state_isolation_inline_write_probe() {
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&a, &round), 0, "A's write painted the rounded #b");
+        let _b = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 255, 255), "A's #b keeps its rounded corner after B's load (armed: red)");
+        assert_eq!(thread_state_diff(&a, &round), 0, "A matches the rounded fresh load after B's load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): A and B load the same page; B rounds `#b` by script; A restyles: A still
+    /// matches the square fresh load (armed: A's scoped restyle reused B's rounded `#b`).
+    #[test]
+    fn engine_thread_state_isolation_other_engine_write_leaves_style() {
+        let plain = thread_state_reference("");
+        let round = thread_state_reference("border-radius:20px");
+        let mut a = thread_state_engine("");
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, THREAD_STATE_ROUND);
+        assert_eq!(thread_state_diff(&b, &round), 0, "B's write painted the rounded #b");
+        thread_state_restyled(&mut a);
+        assert_eq!(imgalt_px(&a, 21, 21), (255, 0, 0), "A's #b stays square after B's write (armed: white)");
+        assert_eq!(thread_state_diff(&a, &plain), 0, "A matches the square fresh load (armed: the corners differ)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): the page's `#p` sets `cursor: pointer`; its iframe's document sets
+    /// `cursor: wait` everywhere; after a frame (the iframe's cascade) the cursor over `#p` is still `pointer` (armed:
+    /// the iframe's cascade replaced the one thread-wide cursor table).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_cursor() {
+        let frame = r#"<!doctype html><html><body style="margin:0;cursor:wait"><div style="cursor:wait;height:50px">x</div><div style="cursor:wait;height:50px">y</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="cursor:pointer;height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        let doc = a.document.clone().expect("a document");
+        let iframe = doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("the iframe");
+        assert!(crate::frames::child_surface(&iframe).is_some(), "the iframe's document was cascaded and painted");
+        let p = doc.select("#p").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("#p");
+        assert_eq!(crate::css::cursor_for(&p, false), "pointer", "the page's cursor over #p survives the iframe's cascade (armed)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): a dropped engine's document dies (nothing on the thread keeps its arena)
+    /// and `layout::doc_key`'s sweep takes its entries: with A alone the stores hold `one`; B's load adds one document
+    /// to the style cache, the cursor table and the box cascades; A dropped, B's next restyle leaves `one` again.
+    #[test]
+    fn engine_thread_state_isolation_dropped_engine_swept() {
+        let mut a = thread_state_engine("");
+        thread_state_restyled(&mut a);
+        let one = crate::css::thread_state_docs();
+        let mut b = thread_state_engine("");
+        thread_state_restyled(&mut b);
+        let two = crate::css::thread_state_docs();
+        for k in 1..4 {
+            assert_eq!(two[k], one[k] + 1, "store {k} holds B's document beside A's: {one:?} -> {two:?}");
+        }
+        let w = std::rc::Rc::downgrade(a.document.as_ref().expect("a document").arena());
+        drop(a);
+        thread_state_restyled(&mut b);
+        assert_eq!(w.strong_count(), 0, "the dropped engine's arena died");
+        assert_eq!(crate::css::thread_state_docs(), one, "A's entries are swept: the single-engine count again");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): three engines on one thread, each restyled in turn, each matching its own
+    /// fresh load (built first): A `.r` (20), B `.r5`, C plain, then C `.r30`, then A and B again (armed: every restyle
+    /// reused the last-loaded engine's cascade; no nested store borrow either: `doc_key`'s sweep runs before each borrow).
+    #[test]
+    fn engine_thread_state_isolation_three_engines_interleaved() {
+        let plain = thread_state_reference("");
+        let r20 = thread_state_reference("border-radius:20px");
+        let r5 = thread_state_reference("border-radius:5px");
+        let r30 = thread_state_reference("border-radius:30px");
+        let class = |c: &str| format!("document.getElementById('b').className = '{c}'");
+        let check = |e: &mut crate::AetherEngine, want: &[u8], what: &str| {
+            thread_state_restyled(e);
+            assert_eq!(thread_state_diff(e, want), 0, "{what} matches its own fresh load");
+        };
+        let mut a = thread_state_engine("");
+        thread_state_script(&mut a, &class("r"));
+        let mut b = thread_state_engine("");
+        thread_state_script(&mut b, &class("r5"));
+        let mut c = thread_state_engine("");
+        check(&mut a, &r20, "A (.r) after C's load");
+        check(&mut b, &r5, "B (.r5) after C's load");
+        check(&mut c, &plain, "C (plain)");
+        thread_state_script(&mut c, &class("r30"));
+        assert_eq!(thread_state_diff(&c, &r30), 0, "C's .r30 write painted");
+        check(&mut a, &r20, "A (.r) after C's write");
+        check(&mut b, &r5, "B (.r5) after C's write");
+        check(&mut c, &r30, "C (.r30)");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): after the iframe's cascade the page's own next script write still restyles
+    /// scoped (the frame document's entries are its own: the page's change log and style cache are untouched).
+    #[test]
+    fn engine_thread_state_isolation_iframe_cascade_keeps_parent_scope() {
+        crate::perf::set_scoped(true);
+        let frame = r#"<!doctype html><html><body style="margin:0"><div style="height:50px">x</div></body></html>"#;
+        let body = format!(r#"<div id="p" style="height:50px"></div><iframe style="display:block;width:300px;height:100px;border:0" srcdoc='{frame}'></iframe>"#);
+        let mut a = damage_rects_engine(&body);
+        a.tick();
+        a.render_frame();
+        crate::perf::reset();
+        thread_state_script(&mut a, "document.getElementById('p').className = 'q'");
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (1, 0), "the page's restyle after the frame cascade is scoped: {c:?}");
+    }
+
+    /// AETHERENGINETHREADSTATEISOLATION (SR1198): ONE engine: three class writes, each one scoped restyle and no whole one
+    /// (the single-engine scoped-restyle counters the doc key leaves where they were).
+    #[test]
+    fn engine_thread_state_isolation_single_engine_counters() {
+        crate::perf::set_scoped(true);
+        let mut a = thread_state_engine("");
+        crate::perf::reset();
+        for c in ["r", "", "r"] {
+            thread_state_script(&mut a, &format!("document.getElementById('b').className = '{c}'"));
+        }
+        let c = crate::perf::counters();
+        assert_eq!((c.scoped_restyles, c.whole_restyles), (3, 0), "three scoped restyles: {c:?}");
+    }
+
+    // ---- AETHERSCROLLDAMAGEUNSTUCKEXACT (LEDGER SR1162): a sticky holder damages only what the scroll blit got wrong (named tail block) ----
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a 400x600 page of `body` (margin 0): a 100px lead, then ten 800px sections,
+    /// each opening with a 40px `position: sticky; top: 0` header (`hdr` appended to its style, `child` inside it) over
+    /// seven coloured 100px rows (header i's flow y is 100 + 800 i; it sticks from scroll 100 + 800 i until its section's
+    /// bottom pushes it). The paint index is armed by one first frame (`perf::scoped()`, the host default).
+    fn unstuck_exact_body(hdr: &str, child: &str) -> String {
+        let mut body = String::from(r#"<div style="height:100px;background-color:rgb(240, 240, 240)"></div>"#);
+        for i in 0..10 {
+            body.push_str(&format!(
+                r#"<section style="height:800px;background-color:rgb({}, {}, 200)"><div style="position:sticky;top:0;height:40px;background-color:rgb({}, 60, {});{hdr}">{child}</div>"#,
+                (i * 53) % 256, (i * 29) % 256, (i * 71) % 256, 255 - (i * 23) % 256
+            ));
+            for k in 0..7 {
+                body.push_str(&format!(r#"<div style="height:100px;background-color:rgb({}, {}, {})"></div>"#, (i * 31 + k * 17) % 256, (k * 47) % 256, (i * 13 + k * 89) % 256));
+            }
+            body.push_str("</section>");
+        }
+        body
+    }
+
+    fn unstuck_exact_engine(body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): `e` scrolled by `dy` to `at` and repainted from its blit and damage equals
+    /// a control engine scrolled to `at` and repainted whole, byte for byte.
+    fn unstuck_exact_matches_full(e: &mut crate::AetherEngine, body: &str, at: f64) {
+        e.render_frame();
+        let mut c = unstuck_exact_engine(body);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, at));
+        c.damage_rects.push((0, 0, 400, 600));
+        c.render_frame();
+        assert_eq!(e.scroll_y, at, "scrolled to {at}");
+        assert!(e.surface() == c.surface(), "scroll to {at}: the blitted frame equals a full repaint");
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 0 -> 10, no header stuck at either scroll: the damage is the exposed strip
+    /// alone (armed: SR1139 added header 0's hull (0, 88, 400, 54)), and the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_none_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10)], "the strip alone: every unstuck header moved with the blit (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 10.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 895 -> 905, header 2 (flow y 900) sticks: the damage is the strip and ONE
+    /// hull of header 2's ghost (screen -7..37) and its new place (-2..42), clipped (0, 0, 400, 42); header 1 (held at its
+    /// section's bottom, page y 860 at both scrolls) adds nothing (armed: SR1139's hull of header 2 reached row 47).
+    #[test]
+    fn scroll_damage_unstuck_exact_becomes_stuck() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 895.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's ghost and new place (armed)");
+        unstuck_exact_matches_full(&mut e, &body, 905.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): 910 -> 920, header 2 stuck at both ends: its rect (-2..42) and the strip
+    /// the blit dragged it to (-12..32): (0, 0, 400, 42), today's cost for that one box; the frame equals a full repaint.
+    #[test]
+    fn scroll_damage_unstuck_exact_stuck_both() {
+        let body = unstuck_exact_body("", "");
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 590, 400, 10), (0, 0, 400, 42)], "the strip and header 2's rect with its dragged ghost");
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): a translucent stuck header with a 70px child overflowing it: 910 -> 920
+    /// damages down to the child's ink (row 72), and the frame equals a full repaint (SR1139's pins hold).
+    #[test]
+    fn scroll_damage_unstuck_exact_translucent_overflow() {
+        let body = unstuck_exact_body(
+            "background-color:rgba(0, 0, 255, 0.5)",
+            r#"<div style="width:50px;height:70px;background-color:rgb(255, 0, 255)"></div>"#,
+        );
+        let mut e = unstuck_exact_engine(&body);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 910.0));
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert!(!e.damage_rects.contains(&(0, 0, 400, 600)), "the blit is kept");
+        assert!(e.damage_rects.iter().any(|r| r.1 == 0 && r.1 + r.3 >= 72), "the damage holds the overflowing child ({:?})", e.damage_rects);
+        unstuck_exact_matches_full(&mut e, &body, 920.0);
+    }
+
+    /// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): SR1152's panel (`#h` sticky inside a 200px `overflow: auto` panel), the
+    /// panel scrolled 300 so `#h` holds at its top, then a +10 PAGE scroll with the pointer below the panel: the panel and
+    /// its stuck header moved with the blit (the scrollport does not depend on the viewport scroll), so the damage is the
+    /// strip alone; against a control scrolled the same way and repainted whole only the panel's scrollbar column differs.
+    #[test]
+    fn scroll_damage_unstuck_exact_nested_scroller() {
+        let page = |e: &mut crate::AetherEngine| {
+            sticky_nested_scroller_wheel(e, 300.0);
+            e.handle_event(crate::api::events::Event::MouseMove(10.0, 280.0));
+        };
+        let mut e = sticky_nested_scroller_panel();
+        page(&mut e);
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        assert_eq!(e.damage_rects, vec![(0, 290, 400, 10)], "the strip alone: the stuck header rode the panel");
+        e.render_frame();
+        let mut c = sticky_nested_scroller_panel();
+        page(&mut c);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 10.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert_eq!(e.scroll_y, 10.0, "the page scrolled");
+        // Owed AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS (trunk's, measured with SR1162's line disabled: the same pixels):
+        // the blitted frame differs from the full repaint ONLY in the panel's scrollbar column (thumb vs track rows).
+        let (a, b) = (e.surface(), c.surface());
+        let diff: Vec<(usize, usize)> = (0..300usize).flat_map(|y| (0..400usize).map(move |x| (x, y))).filter(|&(x, y)| { let i = (y * 400 + x) * 4; a[i..i + 3] != b[i..i + 3] }).collect();
+        let bb = diff.iter().fold((usize::MAX, usize::MAX, 0, 0), |m, &(x, y)| (m.0.min(x), m.1.min(y), m.2.max(x), m.3.max(y)));
+        assert_eq!((diff.len(), bb), (0, (usize::MAX, usize::MAX, 0, 0)), "0 px differ: the scrollbar-column mismatch was SR1163's (AETHER-SCROLL-BLIT-NESTED-SCROLLER-PIXELS BUILT), flipped at the fold");
+    }
+
+    // ---- AETHERRTLFIELDCARET (LEDGER SR1202): ONE x-mapping for a single-line field's caret / selection / click (named tail block) ----
+
+    /// AETHERRTLFIELDCARET (SR1202): 200px single-line fields 12px apart on an ltr page: a `dir=rtl` Hebrew value, a dir=auto
+    /// Hebrew value, an ltr Latin value, an rtl password and an rtl mixed value.
+    fn rtl_field_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} input{display:block;margin:0 0 12px 0;width:200px}</style></head><body>
+            <input id=\"rl\" dir=\"rtl\" value=\"שלום\">
+            <input id=\"au\" dir=\"auto\" value=\"שלום\">
+            <input id=\"lt\" value=\"hello\">
+            <input id=\"pw\" type=\"password\" dir=\"rtl\" value=\"שלום\">
+            <input id=\"mx\" dir=\"rtl\" value=\"abc שלום\">
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): focus field `id` with caret / anchor and the caret phase `on`, repaint, and return a copy
+    /// of the surface.
+    fn rtl_field_paint(e: &mut crate::AetherEngine, id: &str, caret: usize, anchor: usize, on: bool) -> Vec<u8> {
+        let n = dom_by_id(e, id);
+        e.set_focus(Some(n.clone()));
+        e.edit = forms::edit::EditState { caret, anchor, ..Default::default() }; // AETHERTEXTAREAWRAPAFFINITY (SR1213): the new fields at their defaults
+        e.caret_on = on;
+        e.damage_node(&n);
+        e.render_frame();
+        e.surface().to_vec()
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the columns of field `id`'s border box (rows 3px inside it) where two surfaces differ.
+    fn rtl_field_diff_cols(e: &mut crate::AetherEngine, id: &str, a: &[u8], b: &[u8]) -> Vec<usize> {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let sw = e.width as usize;
+        let (x0, x1, y0, y1) = (l as usize, (l + w) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        (x0..x1).filter(|&x| (y0..y1).any(|y| { let i = (y * sw + x) * 4; a.get(i..i + 3) != b.get(i..i + 3) })).collect()
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): (leftmost, rightmost) ink column of field `id`'s inside (4px in from its border box),
+    /// painted unfocused-looking (caret off, no selection).
+    fn rtl_field_ink_span(e: &mut crate::AetherEngine, id: &str) -> (usize, usize) {
+        let _ = rtl_field_paint(e, id, 0, 0, false);
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (x0, x1, y0, y1) = ((l + 4.0) as usize, (l + w - 4.0) as usize, (t + 3.0) as usize, (t + h - 3.0) as usize);
+        let cols: Vec<usize> = (x0..x1).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        (*cols.first().expect("ink"), *cols.last().expect("ink"))
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the caret column of field `id` at byte `caret` (the diff of the caret's two phases).
+    fn rtl_field_caret_col(e: &mut crate::AetherEngine, id: &str, caret: usize) -> usize {
+        let on = rtl_field_paint(e, id, caret, caret, true);
+        let off = rtl_field_paint(e, id, caret, caret, false);
+        let cols = rtl_field_diff_cols(e, id, &on, &off);
+        assert!(!cols.is_empty(), "#{id}: a caret painted at {caret}");
+        cols[0]
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a click at viewport (`x`, the field's middle row) and the caret it placed.
+    fn rtl_field_click(e: &mut crate::AetherEngine, id: &str, x: f64) -> usize {
+        let (_, t, _, h) = imgalt_rect(e, id);
+        let y = t + h / 2.0;
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+        e.edit.caret
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the Advancer field `id` paints with.
+    fn rtl_field_adv(e: &crate::AetherEngine, id: &str) -> crate::fonts::lines::Advancer {
+        e.control_advancer(&dom_by_id(e, id)).expect("advancer")
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): `<input dir=rtl value="שלום">` focused, caret at the END: the caret column sits at the
+    /// LEFT end of the ink (armed: it was the logical prefix width from the run's left, right of the ink).
+    #[test]
+    fn rtl_field_caret_end_left_of_ink() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let c = rtl_field_caret_col(&mut e, "rl", "שלום".len());
+        assert!(c <= il + 1, "caret at the end sits at the ink's left end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): caret at 0 in the rtl field sits at the RIGHT end of the ink (armed: it was at the
+    /// run's left).
+    #[test]
+    fn rtl_field_caret_zero_right_edge() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let c = rtl_field_caret_col(&mut e, "rl", 0);
+        assert!(c + 1 >= ir, "caret at 0 sits at the ink's right end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): click-to-caret inverts the same mapping: a click just inside the ink's right end
+    /// places the caret at 0, one just inside its left end at the end (armed x2: the click mapped x from the left).
+    #[test]
+    fn rtl_field_caret_click_maps() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        assert_eq!(rtl_field_click(&mut e, "rl", ir as f64), 0, "near the right end -> 0");
+        assert_eq!(rtl_field_click(&mut e, "rl", il as f64), "שלום".len(), "near the left end -> the end");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a selection of the first two characters highlights the RIGHT part of the ink, not the
+    /// left (armed: the rect ran from the run's left / was empty once mirrored).
+    #[test]
+    fn rtl_field_caret_selection_right_part() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "rl");
+        let plain = rtl_field_paint(&mut e, "rl", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "rl", "של".len(), 0, false);
+        let cols = rtl_field_diff_cols(&mut e, "rl", &plain, &sel);
+        assert!(!cols.is_empty(), "a highlight painted");
+        let (s0, s1) = (cols[0], *cols.last().unwrap());
+        assert!(s1 + 2 >= ir && s0 > il + 3, "the highlight covers the right part of the ink: {s0}..{s1}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a dir=auto Hebrew field (rtl after SR1199) maps the same: caret at the end left of the
+    /// ink, a click near the right end -> 0 (armed).
+    #[test]
+    fn rtl_field_caret_dir_auto_same() {
+        let mut e = rtl_field_engine();
+        let (il, ir) = rtl_field_ink_span(&mut e, "au");
+        let c = rtl_field_caret_col(&mut e, "au", "שלום".len());
+        assert!(c <= il + 1, "caret at the end at the ink's left end: caret {c}, ink {il}..{ir}");
+        assert_eq!(rtl_field_click(&mut e, "au", ir as f64), 0);
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): an ltr field is unchanged by construction (pin): `field_x` is bit-for-bit the run pen
+    /// plus the prefix width, the selection is the one span between those two carets, the inverse picks what the old loop
+    /// picked; and on screen the caret at the end sits right of the ink and a selection of "he" highlights its left part.
+    #[test]
+    fn rtl_field_caret_ltr_unchanged() {
+        let mut e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "lt");
+        let s = "hello";
+        for i in 0..=s.len() {
+            assert_eq!(render::field_x(&adv, s, false, i, 7.5).to_bits(), (7.5 + adv.str(&s[..i])).to_bits(), "x at {i}");
+        }
+        assert_eq!(render::field_sel_spans(&adv, s, false, 1, 3, 7.5), vec![(7.5 + adv.str("h"), 7.5 + adv.str("hel"))]);
+        for x in [0.0f32, 3.0, 11.0, 20.0, 29.0, 100.0] {
+            let mut best = (f32::INFINITY, s.len());
+            for b in 0..=s.len() {
+                let d = (adv.str(&s[..b]) - x).abs();
+                if d < best.0 {
+                    best = (d, b);
+                }
+            }
+            assert_eq!(render::field_caret_at(&adv, s, false, x, 0.0), best.1, "click at {x}");
+        }
+        let (il, ir) = rtl_field_ink_span(&mut e, "lt");
+        let c = rtl_field_caret_col(&mut e, "lt", s.len());
+        assert!(c + 1 >= ir, "ltr caret at the end right of the ink: caret {c}, ink {il}..{ir}");
+        let plain = rtl_field_paint(&mut e, "lt", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "lt", 2, 0, false);
+        let cols = rtl_field_diff_cols(&mut e, "lt", &plain, &sel);
+        assert!(!cols.is_empty() && cols[0] <= il + 1 && *cols.last().unwrap() < ir, "ltr highlight on the left part: {cols:?}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): the forward map and its inverse agree: for every grapheme boundary of a pure-rtl value
+    /// `field_caret_at(field_x(i)) == i` and x falls strictly as i grows; for the mixed `abc שלום` in an rtl field every
+    /// boundary round-trips except 3 (the bidi run boundary after `abc`, whose caret shares the x of 0: the downstream
+    /// space's leading edge; AETHER-RTL-FIELD-CARET-AFFINITY owed), and x rises inside the Latin run, falls in the Hebrew one.
+    #[test]
+    fn rtl_field_caret_round_trip() {
+        let e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "rl");
+        let he = "שלום";
+        let bounds = |s: &str| font_core::grapheme::clusters(s).into_iter().map(|(a, _)| a).chain(std::iter::once(s.len())).collect::<Vec<_>>();
+        let xs: Vec<f32> = bounds(he).iter().map(|&i| render::field_x(&adv, he, false, i, 0.0)).collect();
+        for (k, &i) in bounds(he).iter().enumerate() {
+            assert_eq!(render::field_caret_at(&adv, he, false, xs[k], 0.0), i, "pure rtl round trip at {i}: {xs:?}");
+            if k > 0 {
+                assert!(xs[k] < xs[k - 1], "rtl x falls: {xs:?}");
+            }
+        }
+        assert!(xs[0] > 0.0 && xs[xs.len() - 1].abs() < 0.01, "0 at the right end, the end at the pen: {xs:?}");
+        let adv = rtl_field_adv(&e, "mx");
+        let mx = "abc שלום";
+        let x = |i: usize| render::field_x(&adv, mx, false, i, 0.0);
+        for i in bounds(mx) {
+            if i == 3 {
+                continue;
+            }
+            assert_eq!(render::field_caret_at(&adv, mx, false, x(i), 0.0), i, "mixed round trip at {i}");
+        }
+        assert!(x(1) > x(0) && x(2) > x(1), "ltr run rises");
+        let h = mx.find('ש').unwrap();
+        assert!(x(h + 2) < x(h) && x(h + 4) < x(h + 2), "rtl run falls");
+    }
+
+    /// AETHERRTLFIELDCARET (SR1202): a password field maps over its bullets, never the real text: every caret x of the rtl
+    /// password `שלום` is the caret x of `••••` at the same character, and the click round-trips on it.
+    #[test]
+    fn rtl_field_caret_password_bullets() {
+        let e = rtl_field_engine();
+        let adv = rtl_field_adv(&e, "pw");
+        let real = "שלום";
+        let dots = "\u{2022}".repeat(4);
+        for (k, (i, _)) in real.char_indices().chain(std::iter::once((real.len(), ' '))).enumerate() {
+            let xp = render::field_x(&adv, real, true, i, 0.0);
+            assert_eq!(xp.to_bits(), render::field_x(&adv, &dots, false, k * 3, 0.0).to_bits(), "bullet x at char {k}");
+            assert_eq!(render::field_caret_at(&adv, real, true, xp, 0.0), i, "password round trip at {i}");
+        }
+    }
+
+    // ---- AETHERJSPAGEPERENGINE (LEDGER SR1204): each script engine's page state follows the engine running script (named tail block) ----
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `src` evaluated in `e`'s script engine, its string result.
+    fn js_page_eval(e: &mut crate::AetherEngine, src: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(src).unwrap()
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `e`'s own `#b` element.
+    fn js_page_b(e: &crate::AetherEngine) -> crate::dom::NodeRef {
+        let doc = e.document.clone().expect("a document");
+        doc.select("#b").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("#b")
+    }
+
+    const JS_PAGE_SQUARE: &str = "document.getElementById('b').style.borderRadius = '0px'";
+
+    /// AETHERJSPAGEPERENGINE (SR1204): SR1193's pin `engine_thread_state_shared_between_engines_known_defect`, armed: E
+    /// rounds `#b` by script, F loads the page rounded, E squares `#b` again: E paints the square corner red and F keeps
+    /// its rounded one (armed: E's 0px write landed in F's document, E stayed rounded).
+    #[test]
+    fn js_page_per_engine_script_writes_own_dom_armed() {
+        let mut e = thread_state_engine("");
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's first write rounds the corner");
+        let mut f = thread_state_engine("border-radius:20px");
+        thread_state_script(&mut e, JS_PAGE_SQUARE);
+        e.damage_rects.push((0, 0, 400, 300));
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 0, 0), "E's 0px write paints E's square corner (armed: still rounded)");
+        thread_state_restyled(&mut f);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        assert_eq!(imgalt_px(&f, 21, 21), (255, 255, 255), "F keeps its rounded corner");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): F loads after E; E's script rounds `#b`: E paints it, F's surface is unmoved.
+    #[test]
+    fn js_page_per_engine_other_engine_untouched() {
+        let mut e = thread_state_engine("");
+        let mut f = thread_state_engine("");
+        let before = f.surface().to_vec();
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's write rounds E's #b (armed: red)");
+        thread_state_restyled(&mut f);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        assert_eq!(thread_state_diff(&f, &before), 0, "F's surface is unmoved (armed: F's #b rounded)");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): `document.title` and `location` stay each engine's after the other loads.
+    #[test]
+    fn js_page_per_engine_title_location_stay() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://e.example/", &thread_state_body(""), true);
+        js_page_eval(&mut e, "document.title = 'E-title'");
+        let mut f = crate::AetherEngine::new();
+        f.handle_event(crate::api::events::Event::Resize(400, 300));
+        f.load_html("https://f.example/", &thread_state_body(""), true);
+        js_page_eval(&mut f, "document.title = 'F-title'");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "E-title", "E's title (armed: F-title)");
+        assert_eq!(js_page_eval(&mut e, "location.href"), "https://e.example/", "E's location (armed: F's)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F-title", "F's title");
+        assert_eq!(js_page_eval(&mut f, "location.href"), "https://f.example/", "F's location");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): a timer E set before F loaded fires in E and writes E's document.
+    #[test]
+    fn js_page_per_engine_timer_fires_in_own_engine() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.title = 'E'; setTimeout(() => { document.title = 'fired' }, 0); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        crate::event_loop::advance_clock(50);
+        for _ in 0..4 {
+            e.tick();
+        }
+        assert_eq!(js_page_eval(&mut e, "document.title"), "fired", "E's timer wrote E's title (armed: E)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched (armed: fired)");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): a click dispatched to E after F loaded runs E's listener.
+    #[test]
+    fn js_page_per_engine_listener_runs_in_own_engine() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran (armed: no listener in F's page)");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "clicked", "E's handler wrote E's title");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): dropping F (the resident engine) leaves E's scripts and frames working.
+    #[test]
+    fn js_page_per_engine_drop_other_keeps_working() {
+        let mut e = thread_state_engine("");
+        let f = thread_state_engine("");
+        drop(f);
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(imgalt_px(&e, 21, 21), (255, 255, 255), "E's write rounds E's #b after F dropped (armed: red)");
+        assert_eq!(js_page_eval(&mut e, "String(document.getElementById('b').offsetWidth)"), "100", "E's layout reads E's box");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): one engine never swaps (every scope is the installed engine's: a no-op), its
+    /// scripts' synchronous layout reads included.
+    #[test]
+    fn js_page_per_engine_single_engine_zero_swaps() {
+        let s0 = crate::js::page_swaps();
+        let mut e = thread_state_engine("");
+        thread_state_script(&mut e, THREAD_STATE_ROUND);
+        assert_eq!(js_page_eval(&mut e, "String(document.getElementById('b').getBoundingClientRect().width)"), "100");
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.relayout();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine performs zero swaps");
+    }
+
+    /// AETHERJSPAGEPERENGINE (SR1204): with F resident, an outer scope on E swaps once; E's entries inside it (a
+    /// relayout, a script with a synchronous layout read) are nested no-ops; dropping it restores F's page.
+    #[test]
+    fn js_page_per_engine_nested_entry_one_swap() {
+        let mut e = thread_state_engine("");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'");
+        let s0 = crate::js::page_swaps();
+        {
+            let _outer = crate::js::scope(&e.js_engine);
+            e.relayout();
+            assert_eq!(js_page_eval(&mut e, "document.title = 'E'; String(document.getElementById('b').offsetWidth)"), "100");
+            e.render_frame();
+            assert_eq!(crate::js::page_swaps(), s0 + 1, "one swap for the outer scope, none nested");
+        }
+        assert!(crate::js::page(|p| p.doc.clone()) == f.document.as_ref().map(|d| d.document_node()), "F's page is back");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "E", "E's title");
+    }
+
+    // ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): 20px serif, 30px lines, `white-space: pre`, 400px viewport: plaintext blocks
+    /// `שלום!\nhello!` (#pa) and `hello!\nשלום!` (#pb), `<pre dir=auto>` (#pc, the UA sheet's plaintext), and one-line
+    /// references: `hello!` ltr (#el), rtl-ordered at the left (#er, `!hello`), `שלום!` rtl (#hr, `!` at its left end) and
+    /// ltr-ordered at the right (#hl, `!` at its right end).
+    fn bidi_plaintext_shape_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>div, pre { margin: 0 0 12px; white-space: pre; font: inherit; line-height: 30px }</style></head><body style="margin:0;font:20px serif;line-height:30px">
+            <div id="pa" style="unicode-bidi: plaintext">שלום!
+hello!</div>
+            <div id="pb" style="unicode-bidi: plaintext">hello!
+שלום!</div>
+            <pre id="pc" dir="auto">שלום!
+hello!</pre>
+            <div id="el">hello!</div>
+            <div id="er" dir="rtl" style="text-align: left">hello!</div>
+            <div id="hr" dir="rtl">שלום!</div>
+            <div id="hl" style="text-align: right">שלום!</div>
+        </body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): asserts `line` paints as `like` (the right glyph order) and not as `unlike`
+    /// (the same glyphs in the other order).
+    fn bidi_plaintext_shape_like(line: &[Vec<bool>], like: &[Vec<bool>], unlike: &[Vec<bool>], what: &str) {
+        let far = unicode_bidi_diff(like, unlike);
+        assert!(far > 0, "{what}: the two orders differ");
+        assert!(unicode_bidi_diff(line, like) * 4 < far, "{what}: {} px off the right order, {} off the wrong one", unicode_bidi_diff(line, like), unicode_bidi_diff(line, unlike));
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Hebrew-first plaintext block the Latin line is ordered ltr (`!` at the
+    /// RIGHT end of its ink; armed: before SR1205 it was shaped with the block's rtl, `!hello`); its Hebrew line stays rtl (pin).
+    #[test]
+    fn bidi_plaintext_per_line_shape_latin_line_ltr() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pa, el, er, hr, hl) = (unicode_bidi_mask(&mut e, "pa"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pa.len() / 2;
+        bidi_plaintext_shape_like(&pa[half..], &el, &er, "armed: #pa line 2 (hello!)");
+        bidi_plaintext_shape_like(&pa[..half], &hr, &hl, "pin: #pa line 1 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): in the Latin-first plaintext block the Hebrew line is ordered rtl (`!` at the
+    /// LEFT end of its ink; armed: before SR1205 it was shaped ltr).
+    #[test]
+    fn bidi_plaintext_per_line_shape_hebrew_line_rtl() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pb, hr, hl) = (unicode_bidi_mask(&mut e, "pb"), unicode_bidi_mask(&mut e, "hr"), unicode_bidi_mask(&mut e, "hl"));
+        let half = pb.len() / 2;
+        bidi_plaintext_shape_like(&pb[half..], &hr, &hl, "armed: #pb line 2 (שלום!)");
+    }
+
+    /// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): `<pre dir=auto>` the same as #pa (armed on its Latin line).
+    #[test]
+    fn bidi_plaintext_per_line_shape_pre_dir_auto() {
+        let mut e = bidi_plaintext_shape_engine();
+        let (pc, el, er) = (unicode_bidi_mask(&mut e, "pc"), unicode_bidi_mask(&mut e, "el"), unicode_bidi_mask(&mut e, "er"));
+        let half = pc.len() / 2;
+        bidi_plaintext_shape_like(&pc[half..], &el, &er, "armed: #pc line 2 (hello!)");
+    }
+
+    // ---- AETHERTEXTALIGNLASTWIDE (LEDGER SR1168): text-align-last inherit through the explicit-inherit bit; @supports reads the parse road (named tail block) ----
+
+    /// AETHERTEXTALIGNLASTWIDE (SR1168): `.a { text-align-last: center } .a.b { text-align-last: inherit }` under a
+    /// `justify` parent reads back the parent's `justify`; an own `center` (`#c`) reads `center` (the control). PINNED,
+    /// not armed: cssom's cascaded road (`computed_value`) already resolved `inherit` itself; the layout half SR1168
+    /// fixes is armed in layout_core's `text_align_last_wide_*`.
+    #[test]
+    fn text_align_last_wide_engine() {
+        let html = r#"<!doctype html><html><head><style>
+            .a { text-align-last: center } .a.b { text-align-last: inherit }
+            </style></head><body style="margin:0">
+            <div style="text-align-last: justify"><p id="i" class="a b">a b</p><p id="c" class="a">a b</p></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "textAlignLast"), "center", "the control: an own center");
+        assert_eq!(font_shorthand_cs(&mut e, "i", "textAlignLast"), "justify", "a later inherit reads the parent's justify");
+    }
+
+    /// AETHERTEXTALIGNLASTWIDE (SR1168): `@supports (text-align-last: justify)` applies its block and
+    /// `@supports (text-align-last: bogus)` does not, through `declaration_supported` (ALL_LONGHANDS + the parse road).
+    /// PINNED: true already at the cut (b4dc8877c); `CSS.supports` has no binding (AETHER-CSSOM-CSS-SUPPORTS owed).
+    #[test]
+    fn text_align_last_supports() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (text-align-last: justify) { #s { color: rgb(255, 0, 0) } }
+            @supports (text-align-last: bogus) { #g { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0;font:20px serif">
+            <div id="s">Hello</div>
+            <div id="g">Hello</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "color"), "rgb(255, 0, 0)", "@supports (text-align-last: justify) applies");
+        assert_eq!(font_shorthand_cs(&mut e, "g", "color"), "rgb(0, 0, 0)", "@supports (text-align-last: bogus) does not");
+    }
+
+    // ---- AETHERCSSOMSCROLLINTOVIEWSTICKY (LEDGER SR1169): scrollIntoView aligns the FLOW rect, with scroll-margin and scroll-padding (named tail block) ----
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): 400x300, `root` the html element's declarations: `#h` sticky `top: 0` 50px
+    /// tall, a 1000px spacer, `#t` 100px tall at flow y 1050 (with `target` declarations), then a 2000px spacer.
+    fn scroll_into_view_sticky_engine(root: &str, target: &str) -> crate::AetherEngine {
+        let html = format!(
+            r#"<!doctype html><html><head><style>html {{ {root} }}</style></head><body style="margin:0">
+            <div id="h" style="position:sticky;top:0;height:50px"></div>
+            <div style="height:1000px"></div>
+            <div id="t" style="height:100px;{target}"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): runs `el.scrollIntoView(arg)` on `#id` and returns scrollY.
+    fn scroll_into_view_sticky_go(e: &mut crate::AetherEngine, id: &str, arg: &str) -> f64 {
+        js_num(e, &format!("document.getElementById('{id}').scrollIntoView({arg}); scrollY"))
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): css-position-3 §3.4 / Blink's `kIgnoreStickyOffset`: scrolled 400px, SR1144's
+    /// `#s` (flow y 100) is held at 10; `#s.scrollIntoView()` scrolls to its FLOW place 100 (armed: 410, the held place,
+    /// before SR1169); its descendant `#k` (flow 115, "or one of its descendants") scrolls to 115 (armed: 125).
+    #[test]
+    fn scroll_into_view_sticky_stuck_header_flow_place() {
+        let mut e = bounding_sticky_child_engine();
+        bounding_sticky_scroll(&mut e, 400.0);
+        assert_eq!(imgalt_rect(&mut e, "s").1, 10.0, "#s is stuck at top: 10px");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "s", ""), 100.0, "#s: its flow place (armed: 410 before SR1169)");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "k", ""), 115.0, "#k inside the stuck #s: its flow place (armed: 125 before SR1169)");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): unscrolled (not stuck) the flow and held places agree: `#s` scrolls to 100.
+    #[test]
+    fn scroll_into_view_sticky_unstuck_pin() {
+        let mut e = bounding_sticky_child_engine();
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "s", ""), 100.0, "#s unstuck: its flow place");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): `html { scroll-padding-top: 50px }` under a 50px sticky header: `#t` lands
+    /// at y 50, below the header (scrollY 1000; armed: 1050 and top 0 before SR1169); then the stuck header scrolls to its
+    /// flow place 0 less the padding, clamped at 0 (armed: 1000 before SR1169).
+    #[test]
+    fn scroll_into_view_sticky_padding_under_header() {
+        let mut e = scroll_into_view_sticky_engine("scroll-padding-top: 50px", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", ""), 1000.0, "#t: scrollY 1000 (armed: 1050 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "t").1, 50.0, "#t's top sits below the 50px header (armed: 0 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "h").1, 0.0, "#h is stuck at the top");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "h", ""), 0.0, "the stuck header: its flow place (armed: 1000 before SR1169)");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): `scroll-margin-top: 20px` on `#t` adds to the root's padding: scrollY 980,
+    /// `#t` top 70 (armed: 1050 / 0 before SR1169).
+    #[test]
+    fn scroll_into_view_sticky_margin_adds() {
+        let mut e = scroll_into_view_sticky_engine("scroll-padding-top: 50px", "scroll-margin-top: 20px");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", ""), 980.0, "#t: padding 50 + margin 20 (armed: 1050 before SR1169)");
+        assert_eq!(imgalt_rect(&mut e, "t").1, 70.0, "#t's top at 70");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): without scroll-padding `{block: 'end'}` puts `#t`'s bottom (1150) at the
+    /// viewport's bottom (850) and `{block: 'center'}` its middle (1100) at the viewport's (950), unchanged; with a
+    /// scroll-padding-top (400px) larger than the 300px viewport the view length clamps at 0, never negative: center
+    /// lands at 1100 - 400 = 700 (750 with the unclamped -100px length).
+    #[test]
+    fn scroll_into_view_sticky_end_center_pin() {
+        let mut e = scroll_into_view_sticky_engine("", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", "{block: 'end'}"), 850.0, "block end unchanged");
+        assert_eq!(scroll_into_view_sticky_go(&mut e, "t", "{block: 'center'}"), 950.0, "block center unchanged");
+        let mut big = scroll_into_view_sticky_engine("scroll-padding-top: 400px", "");
+        assert_eq!(scroll_into_view_sticky_go(&mut big, "t", "{block: 'center'}"), 700.0, "an oversized padding clamps the view length at 0");
+    }
+
+    // ---- AETHERCSSOMSCROLLINTOVIEWNESTED (LEDGER SR1175): scrollIntoView runs inner to outer, each step seeing the previous one's landing (named tail block) ----
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): 400x300, a 1000px spacer, then `inner` (a page fragment holding the panel),
+    /// `#q` 50px and a 2000px spacer. The panel `#p` is 200px tall, `overflow: auto` (+ `panel` declarations), holding 40
+    /// rows `#r0`..`#r39` of 50px; with `snap_every` > 0 every such row carries `scroll-snap-align: start`.
+    fn scroll_into_view_nested_engine(wrap: (&str, &str), panel: &str, snap_every: usize) -> crate::AetherEngine {
+        let rows: String = (0..40)
+            .map(|i| {
+                let snap = if snap_every > 0 && i % snap_every == 0 { ";scroll-snap-align:start" } else { "" };
+                format!(r#"<div id="r{i}" style="height:50px{snap}"></div>"#)
+            })
+            .collect();
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0">
+            <div style="height:1000px"></div>
+            {}<div id="p" style="height:200px;overflow:auto;{panel}">{rows}</div>{}
+            <div id="q" style="height:50px"></div>
+            <div style="height:2000px"></div>
+        </body></html>"#,
+            wrap.0, wrap.1
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): runs `el.scrollIntoView(arg)` on `#id` and returns the scrollY it wrote; then
+    /// hands that page offset to the engine (a script's page scroll is a JS mirror the next tick overwrites with the
+    /// engine's `scroll_y`: AETHER-WINDOW-SCROLL-APPLY, owed) and ticks once, so the queued panel scrolls land.
+    fn scroll_into_view_nested_go(e: &mut crate::AetherEngine, id: &str, arg: &str) -> f64 {
+        let sy = js_num(e, &format!("document.getElementById('{id}').scrollIntoView({arg}); scrollY"));
+        e.scroll_y = sy;
+        e.tick();
+        sy
+    }
+
+    fn scroll_into_view_nested_top(e: &mut crate::AetherEngine, id: &str) -> f64 {
+        js_num(e, &format!("document.getElementById('{id}').scrollTop"))
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `#r30` (content y 1500 in `#p` at page y 1000): the panel lands at 1500
+    /// and the page at 1000, `#r30` at the viewport's top (armed: scrollY 2500 before SR1175, the row's place before the
+    /// panel moved).
+    #[test]
+    fn scroll_into_view_nested_block_start() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", ""), 1000.0, "page step after the panel's landing (armed: 2500 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1500.0, "the panel at the row's block start");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 0.0, "#r30 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `{block: 'end'}`: the panel lands at 1550 - 200 = 1350 and the page puts the
+    /// row's bottom (page 1200 after the panel) at the viewport's bottom: 900 (armed: 2250 before SR1175).
+    #[test]
+    fn scroll_into_view_nested_block_end() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", "{block: 'end'}"), 900.0, "block end (armed: 2250 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1350.0, "the panel at the row's block end");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 250.0, "#r30's bottom at the viewport's bottom");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): the last row asks the panel for 1950 but its range ends at 1800: the page
+    /// step takes the CLAMPED delta, 1150 (armed: 2950 before SR1175; 1000 with the unclamped delta).
+    #[test]
+    fn scroll_into_view_nested_last_row_clamped() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r39", ""), 1150.0, "the clamped panel delta (armed: 2950 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1800.0, "the panel at the end of its range");
+        assert_eq!(imgalt_rect(&mut e, "r39").1, 0.0, "#r39 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): a `scroll-snap-type: y mandatory` panel with snap areas on every 4th row:
+    /// `#r31` asks for 1550, the panel snaps to 1600 (`scroll_target`, the call `scroll_frame` lands it with) and the page
+    /// step takes the SNAPPED delta: 950 (1000 with the unsnapped delta; armed: 2550 before SR1175).
+    #[test]
+    fn scroll_into_view_nested_snapped_delta() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "scroll-snap-type: y mandatory", 4);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r31", ""), 950.0, "the snapped panel delta (armed: 2550 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1600.0, "the panel on the nearest snap position");
+        assert_eq!(imgalt_rect(&mut e, "r31").1, 0.0, "#r31 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): `#p` inside a 300px panel `#o` (1000px above it, 1000px below): inner lands
+    /// 1500, the outer sees the row after that landing and lands 1000 (armed: asked 2500, clamped to 1900), the page 1000
+    /// (armed: 3500 before SR1175); the row at the viewport's top.
+    #[test]
+    fn scroll_into_view_nested_panel_in_panel() {
+        let mut e = scroll_into_view_nested_engine((r#"<div id="o" style="height:300px;overflow:auto"><div style="height:1000px"></div>"#, r#"<div style="height:1000px"></div></div>"#), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "r30", ""), 1000.0, "the deltas accumulate outward (armed: 3500 before SR1175)");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 1500.0, "the inner panel");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "o"), 1000.0, "the outer panel after the inner landing (armed: 1900 before SR1175)");
+        assert_eq!(imgalt_rect(&mut e, "r30").1, 0.0, "#r30 at the viewport's top");
+    }
+
+    /// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): a target inside no panel (`#q`, page y 1200) is unchanged (pin), and leaves
+    /// the panel unscrolled.
+    #[test]
+    fn scroll_into_view_nested_outside_panel_unchanged() {
+        let mut e = scroll_into_view_nested_engine(("", ""), "", 0);
+        assert_eq!(scroll_into_view_nested_go(&mut e, "q", ""), 1200.0, "#q at its place");
+        assert_eq!(scroll_into_view_nested_top(&mut e, "p"), 0.0, "the panel untouched");
+        assert_eq!(imgalt_rect(&mut e, "q").1, 0.0, "#q at the viewport's top");
+    }
+
+    // ---- AETHERRTLTEXTAREAALIGN (LEDGER SR1206): an rtl textarea's rows take SR1202's field mapping at each row's own run start (named tail block) ----
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): 200px textareas (no padding / border, so the content box is the border box) 12px
+    /// apart on an ltr page: `dir=rtl` and dir=auto holding two Hebrew lines, an ltr and a `dir=ltr` twin holding two Latin
+    /// lines.
+    fn rtl_ta_engine() -> crate::AetherEngine {
+        let html = "<!doctype html><html><head><style>body{margin:0;font:16px serif} textarea{display:block;margin:0 0 12px 0;width:200px;height:60px;padding:0;border:0;font:16px serif;resize:none}</style></head><body>
+            <textarea id=\"rl\" dir=\"rtl\">שלום\nעולם</textarea>
+            <textarea id=\"au\" dir=\"auto\">שלום\nעולם</textarea>
+            <textarea id=\"lt\">hello\nworld</textarea>
+            <textarea id=\"l2\" dir=\"ltr\">hello\nworld</textarea>
+        </body></html>";
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): textarea `id`'s row height (the painter's `lh`) and the (top, bottom) rows of its
+    /// visual row `r`, 3px inside the row box (clear of the focus ring at the box's top and bottom edges).
+    fn rtl_ta_rows(e: &mut crate::AetherEngine, id: &str, r: usize) -> (usize, usize) {
+        let adv = rtl_field_adv(e, id);
+        let lh = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2) as f64;
+        let (_, t, _, _) = imgalt_rect(e, id);
+        ((t + r as f64 * lh + 3.0) as usize, (t + (r + 1) as f64 * lh - 3.0) as usize)
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): (leftmost, rightmost) ink column of textarea `id`'s row `r` (3px in from the box),
+    /// painted caret off, no selection.
+    fn rtl_ta_ink_span(e: &mut crate::AetherEngine, id: &str, r: usize) -> (usize, usize) {
+        let _ = rtl_field_paint(e, id, 0, 0, false);
+        let (l, _, w, _) = imgalt_rect(e, id);
+        let (y0, y1) = rtl_ta_rows(e, id, r);
+        let cols: Vec<usize> = ((l + 3.0) as usize..(l + w - 3.0) as usize).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        (*cols.first().expect("ink"), *cols.last().expect("ink"))
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the columns of textarea `id`'s row `r` where two surfaces differ.
+    fn rtl_ta_diff_cols(e: &mut crate::AetherEngine, id: &str, r: usize, a: &[u8], b: &[u8]) -> Vec<usize> {
+        let (l, _, w, _) = imgalt_rect(e, id);
+        let (y0, y1) = rtl_ta_rows(e, id, r);
+        let sw = e.width as usize;
+        (l as usize..(l + w) as usize).filter(|&x| (y0..y1).any(|y| { let i = (y * sw + x) * 4; a.get(i..i + 3) != b.get(i..i + 3) })).collect()
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the caret column of textarea `id` at byte `caret` on row `r` (its two phases' diff).
+    fn rtl_ta_caret_col(e: &mut crate::AetherEngine, id: &str, r: usize, caret: usize) -> usize {
+        let on = rtl_field_paint(e, id, caret, caret, true);
+        let off = rtl_field_paint(e, id, caret, caret, false);
+        let cols = rtl_ta_diff_cols(e, id, r, &on, &off);
+        assert!(!cols.is_empty(), "#{id}: a caret painted at {caret} on row {r}");
+        cols[0]
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a click at viewport (`x`, the middle of textarea `id`'s row `r`) and the caret it placed.
+    fn rtl_ta_click(e: &mut crate::AetherEngine, id: &str, r: usize, x: f64) -> usize {
+        let (y0, y1) = rtl_ta_rows(e, id, r);
+        let y = (y0 + y1) as f64 / 2.0;
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+        e.edit.caret
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): `<textarea dir=rtl>` with two Hebrew lines paints each line's ink in the RIGHT half of
+    /// the content box (armed: every line started at the content box's left).
+    #[test]
+    fn rtl_textarea_align_lines_right() {
+        let mut e = rtl_ta_engine();
+        let (l, _, w, _) = imgalt_rect(&mut e, "rl");
+        for r in 0..2 {
+            let (il, ir) = rtl_ta_ink_span(&mut e, "rl", r);
+            assert!(il as f64 > l + w / 2.0 && ir as f64 > l + w - 12.0, "row {r} ink {il}..{ir} hugs the right of {l}+{w}");
+        }
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the caret at the end of line 1 sits at that line's ink LEFT end (SR1202's field_x at the
+    /// row's own run start; armed: the logical prefix width from the content box's left).
+    #[test]
+    fn rtl_textarea_align_caret_end_line1() {
+        let mut e = rtl_ta_engine();
+        let (il, ir) = rtl_ta_ink_span(&mut e, "rl", 0);
+        let c = rtl_ta_caret_col(&mut e, "rl", 0, "שלום".len());
+        assert!(c <= il + 1 && c + 4 >= il, "caret at the end of line 1 at its ink's left end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a click at line 2's right ink edge places the caret at line 2's FIRST index (right after
+    /// the newline); one at its left ink edge at the value's end (armed: the click measured from the content box's left).
+    #[test]
+    fn rtl_textarea_align_click_line2() {
+        let mut e = rtl_ta_engine();
+        let (il, ir) = rtl_ta_ink_span(&mut e, "rl", 1);
+        assert_eq!(rtl_ta_click(&mut e, "rl", 1, ir as f64), "שלום\n".len(), "right end of line 2 -> its first index");
+        assert_eq!(rtl_ta_click(&mut e, "rl", 1, il as f64), "שלום\nעולם".len(), "left end of line 2 -> the end");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a selection from 0 across the newline to two characters into line 2 paints line 2's
+    /// highlight on the RIGHT part of its ink, and line 1's reaching its ink's right end (each right-anchored).
+    #[test]
+    fn rtl_textarea_align_selection_two_spans() {
+        let mut e = rtl_ta_engine();
+        let (il0, ir0) = rtl_ta_ink_span(&mut e, "rl", 0);
+        let (il1, ir1) = rtl_ta_ink_span(&mut e, "rl", 1);
+        let plain = rtl_field_paint(&mut e, "rl", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "rl", "שלום\nעו".len(), 0, false);
+        let c0 = rtl_ta_diff_cols(&mut e, "rl", 0, &plain, &sel);
+        let c1 = rtl_ta_diff_cols(&mut e, "rl", 1, &plain, &sel);
+        assert!(!c0.is_empty() && !c1.is_empty(), "a highlight on both rows");
+        assert!(*c0.last().unwrap() + 2 >= ir0 && c0[0] <= il0, "row 1 highlight covers its ink to the right end: {}..{}, ink {il0}..{ir0}", c0[0], c0.last().unwrap());
+        let (s0, s1) = (c1[0], *c1.last().unwrap());
+        assert!(s1 + 2 >= ir1 && s0 > il1 + 3, "row 2 highlight on the right part of its ink: {s0}..{s1}, ink {il1}..{ir1}");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): a dir=auto Hebrew textarea (rtl by SR1199's first strong of the value) aligns the same:
+    /// ink in the right half, the caret at the end of line 1 at its ink's left end.
+    #[test]
+    fn rtl_textarea_align_dir_auto() {
+        let mut e = rtl_ta_engine();
+        let (l, _, w, _) = imgalt_rect(&mut e, "au");
+        let (il, ir) = rtl_ta_ink_span(&mut e, "au", 0);
+        assert!(il as f64 > l + w / 2.0, "dir=auto row 1 ink {il}..{ir} in the right half");
+        let c = rtl_ta_caret_col(&mut e, "au", 0, "שלום".len());
+        assert!(c <= il + 1 && c + 4 >= il, "caret at the end of line 1 at its ink's left end: caret {c}, ink {il}..{ir}");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): an ltr textarea keeps the old path (pin): `textarea_caret_from_point` answers None for its
+    /// advancer, the caret at the end of line 1 is `floor(content_x + width("hello"))` (textarea_caret's formula), and a
+    /// caret + a selection across the newline paint 0 px different from a `dir=ltr` twin.
+    #[test]
+    fn rtl_textarea_align_ltr_pin() {
+        let mut e = rtl_ta_engine();
+        let adv = rtl_field_adv(&e, "lt");
+        let node = dom_by_id(&e, "lt");
+        assert_eq!(render::textarea_caret_from_point(e.layout_tree.as_ref().unwrap(), &node, &adv, "hello\nworld", 3.0, 1), Some(6)); // SR1209: ltr answers too (row 1 = "world", x 3 -> its first index)
+        let (l, _, _, _) = imgalt_rect(&mut e, "lt");
+        let c = rtl_ta_caret_col(&mut e, "lt", 0, 5);
+        assert_eq!(c, (l as f32 + adv.str("hello")).floor() as usize, "ltr caret at the prefix width");
+        let (la, ta, _, _) = imgalt_rect(&mut e, "lt");
+        let (lb, tb, w, h) = imgalt_rect(&mut e, "l2");
+        let a = rtl_field_paint(&mut e, "lt", 8, 2, true);
+        let b = rtl_field_paint(&mut e, "l2", 8, 2, true);
+        let sw = e.width as usize;
+        let mut diff = 0;
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let (ia, ib) = (((ta as usize + y) * sw + la as usize + x) * 4, ((tb as usize + y) * sw + lb as usize + x) * 4);
+                if a[ia..ia + 3] != b[ib..ib + 3] {
+                    diff += 1;
+                }
+            }
+        }
+        assert_eq!(diff, 0, "ltr textarea caret + selection paint as its dir=ltr twin");
+    }
+
+    /// AETHERRTLTEXTAREAALIGN (SR1206): the value-byte <-> row-byte map round-trips through break_lines' expansion: a tab to the
+    /// next 8-column stop, '\r' dropped (a byte right after a '\r' maps to the '\r' itself: the same expanded offset).
+    #[test]
+    fn rtl_textarea_align_byte_map_round_trip() {
+        assert_eq!(render::textarea_expanded_len("a\tb"), 9);
+        assert_eq!(render::textarea_expanded_len("\t\t"), 16);
+        assert_eq!(render::textarea_expanded_len("ש\r"), "ש".len());
+        let p = "a\tב\rc\t\tד x";
+        for (b, _) in p.char_indices().chain(std::iter::once((p.len(), ' '))) {
+            let back = render::textarea_src_byte(p, render::textarea_expanded_len(&p[..b]));
+            if p[..b].ends_with('\r') {
+                assert_eq!(back, b - 1, "after the \\r at {b}");
+            } else {
+                assert_eq!(back, b, "round trip at {b}");
+            }
+        }
+    }
+
+    // ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script page scroll is requested and applied by the frame through the wheel road (named tail block) ----
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): a 400x300 viewport over a 3000px page (scroll range 0..2700): a red sticky
+    /// header (top: 0) in flow at 100..119, a blue marker at 700..719; a scroll listener counts into `n`.
+    fn window_scroll_apply_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div style="height:100px"></div>
+            <div id="h" style="position:sticky;top:0;height:20px;background-color:rgb(255, 0, 0)"></div>
+            <div style="height:580px"></div>
+            <div id="m" style="height:20px;background-color:rgb(0, 0, 255)"></div>
+            <div style="height:2280px"></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        window_scroll_apply_eval(&mut e, "window.n = 0; addEventListener('scroll', function () { n++; }); ''");
+        e
+    }
+
+    fn window_scroll_apply_eval(e: &mut crate::AetherEngine, expr: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(expr).unwrap()
+    }
+
+    /// One frame: the tick applies the request, the render paints it.
+    fn window_scroll_apply_frame(e: &mut crate::AetherEngine) {
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scrollTo(0, 500)` reads back 500 in the same task (pin: the mirror served it
+    /// before), and the next frame scrolls the page there: the marker paints at rows 200..219 (armed: before SR1177 the
+    /// tick overwrote the mirror with 0 and the marker stayed off-screen at 700).
+    #[test]
+    fn window_scroll_apply_scroll_to() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 500); String(scrollY)"), "500", "the same task reads the request");
+        assert_eq!(e.scroll_y, 0.0, "nothing applies before the frame");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0, "armed: the frame applied the script scroll");
+        assert_eq!(imgalt_px(&e, 10, 200), (0, 0, 255), "armed: the marker's first row at its scrolled place");
+        assert_eq!(imgalt_px(&e, 10, 219), (0, 0, 255), "the marker's last row");
+        assert_ne!(imgalt_px(&e, 10, 199), (0, 0, 255), "row 199 is above the marker");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY)"), "500", "the mirror is the engine's offset after the frame");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): two `scrollBy(0, 100)` in one task add on the pending request (700 read back in
+    /// the task, pin), and the frame lands there (armed).
+    #[test]
+    fn window_scroll_apply_scroll_by_twice() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollBy(0, 100); scrollBy(0, 100); String(scrollY)"), "700");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 700.0, "armed: both deltas applied in one frame");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): an over-scroll clamps to the range 0..2700 in the task (armed: before SR1177 the
+    /// mirror read 99999) and in the frame (armed); a negative one clamps to 0.
+    #[test]
+    fn window_scroll_apply_clamps() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 99999); String(scrollY)"), "2700", "armed: the in-task read is clamped");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 2700.0, "armed: the frame clamps to the document");
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, -50); String(scrollY)"), "0");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 0.0);
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the root's `scrollTop =` scrolls the viewport and its getter reads it (armed: before
+    /// SR1177 the write queued a no-op request for <html> and the read was 0); `scrollingElement.scrollTo` likewise.
+    #[test]
+    fn window_scroll_apply_scroll_top_root() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "document.documentElement.scrollTop = 200; String(document.documentElement.scrollTop)"), "200", "armed");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 200.0, "armed: the root's scrollTop scrolled the page");
+        window_scroll_apply_eval(&mut e, "document.scrollingElement.scrollTo(0, 50); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 50.0, "armed: scrollingElement.scrollTo scrolled the page");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(document.documentElement.scrollTop)"), "50");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scrollIntoView()` on the page-level marker lands it at the top after one frame
+    /// (armed: before SR1177 the frame put the page back at 0 and the marker at 700).
+    #[test]
+    fn window_scroll_apply_scroll_into_view() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "document.getElementById('m').scrollIntoView(); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 700.0, "armed: the page scrolled to the marker");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(document.getElementById('m').getBoundingClientRect().top)"), "0");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): `scroll` fires once per frame in which the viewport moved: not in the task, once at
+    /// the frame (armed), not on an idle frame, not for a request equal to the current offset (the seat's condition 3:
+    /// nothing applies, nothing fires), once for two requests in one task.
+    #[test]
+    fn window_scroll_apply_scroll_event() {
+        let mut e = window_scroll_apply_engine();
+        assert_eq!(window_scroll_apply_eval(&mut e, "scrollTo(0, 500); String(n)"), "0", "no event in the task");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "armed: one event for the applied frame");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "an idle frame fires nothing");
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0, "a request equal to the offset applies nothing");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "1", "and fires nothing");
+        window_scroll_apply_eval(&mut e, "scrollBy(0, 10); scrollBy(0, 10); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 520.0);
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(n)"), "2", "two requests in one task: one event");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the wheel road's machinery ran: after a 500px script jump the sticky header holds at
+    /// rows 0..19 (armed: at 100 before SR1177); after a 100px script scroll from 400 (shorter than the viewport: the BLIT
+    /// branch and `holder_damage`) it holds there with no stale rows and the marker paints at 200.
+    #[test]
+    fn window_scroll_apply_sticky_holds() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(imgalt_px(&e, 10, 0), (255, 0, 0), "armed: the header holds at row 0");
+        assert_eq!(imgalt_px(&e, 10, 19), (255, 0, 0), "the header's last row");
+        assert_ne!(imgalt_px(&e, 10, 20), (255, 0, 0), "row 20 is below the header");
+        assert_ne!(imgalt_px(&e, 10, 100), (255, 0, 0), "nothing at the header's flow place");
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 400); ''");
+        window_scroll_apply_frame(&mut e);
+        window_scroll_apply_eval(&mut e, "scrollBy(0, 100); ''");
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 500.0);
+        assert_eq!(imgalt_px(&e, 10, 0), (255, 0, 0), "after the blit the header holds at row 0");
+        assert_eq!(imgalt_px(&e, 10, 19), (255, 0, 0), "and row 19");
+        assert_ne!(imgalt_px(&e, 10, 20), (255, 0, 0), "row 20 is not the header");
+        assert_eq!(imgalt_px(&e, 10, 200), (0, 0, 255), "the marker at 200");
+        assert_ne!(imgalt_px(&e, 10, 300 - 1), (255, 0, 0), "no header ghost at the bottom");
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177): the wheel road is unchanged (pins): a wheel of 250 scrolls 250, fires ONE `scroll`
+    /// event at the frame (SR1192: AETHER-SCROLL-EVENT-WHEEL built), and the next frame keeps it (no stale request applies).
+    #[test]
+    fn window_scroll_apply_wheel_unchanged() {
+        let mut e = window_scroll_apply_engine();
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 250.0));
+        assert_eq!(e.scroll_y, 250.0);
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 250.0, "the frame keeps the wheel's offset");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY) + '|' + n"), "250|1", "the wheel's frame fires one scroll event"); // SR1192
+    }
+
+    /// AETHERWINDOWSCROLLAPPLY (SR1177, the seat's condition 1): a request still pending when a new document loads is dropped
+    /// (`forget_scroll`): the new page starts and stays at 0.
+    #[test]
+    fn window_scroll_apply_dropped_by_new_document() {
+        let mut e = window_scroll_apply_engine();
+        window_scroll_apply_eval(&mut e, "scrollTo(0, 500); ''");
+        e.load_html("https://example.com/b", r#"<!doctype html><html><body style="margin:0"><div style="height:3000px"></div></body></html>"#, true);
+        window_scroll_apply_frame(&mut e);
+        assert_eq!(e.scroll_y, 0.0, "the old document's request does not scroll the new one");
+        assert_eq!(window_scroll_apply_eval(&mut e, "String(scrollY)"), "0");
+    }
+
+    // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the realm stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E roots a click listener; F (the same page, the same root history) adds
+    /// and removes one, freeing F's index of the same number; E's click then roots its event: it must not reuse F's
+    /// free index over E's live listener (armed: one free list for both VMs, the event overwrote E's listener root
+    /// and the listener never ran).
+    #[test]
+    fn js_realm_per_engine_free_roots_listener_armed() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "var h = () => {}; document.getElementById('b').addEventListener('click', h); document.getElementById('b').removeEventListener('click', h); 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran (armed: its root overwritten through F's free index)");
+        assert_eq!(js_page_eval(&mut e, "document.title"), "clicked", "E's listener wrote E's title");
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener runs again");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "", "F's title untouched");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): a DOMException E throws after F exists is E's (`instanceof`, `name`, `code`).
+    #[test]
+    fn js_realm_per_engine_domexception_instanceof() {
+        const SRC: &str = "try { document.querySelector('['); 'none' } catch (x) { [x instanceof DOMException, Object.getPrototypeOf(x) === DOMException.prototype, x.name, x.code].join() }";
+        let mut e = thread_state_engine("");
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; window.__pad = Array.from({ length: 64 }, () => ({})); 'ok'");
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E after F exists");
+        assert_eq!(js_page_eval(&mut f, SRC), "true,true,SyntaxError,12", "F's own");
+        drop(f);
+        assert_eq!(js_page_eval(&mut e, SRC), "true,true,SyntaxError,12", "E after F is dropped");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's trusted click and E's script-built event read E's own `isTrusted`
+    /// getter after F exists (one getter object per realm: both events' descriptors share it).
+    #[test]
+    fn js_realm_per_engine_trusted_events() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "window.__t = []; document.getElementById('b').addEventListener('click', ev => { __t.push(ev.isTrusted, Object.getOwnPropertyDescriptor(ev, 'isTrusted').get === Object.getOwnPropertyDescriptor(new Event('x'), 'isTrusted').get) }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "E's listener ran");
+        assert_eq!(js_page_eval(&mut e, "__t.join() + ',' + new Event('y').isTrusted"), "true,true,false", "E's getter, E's realm");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's form controls, live range and tree walker, built before F.
+    const JS_REALM_SETUP: &str = "document.body.insertAdjacentHTML('beforeend', '<form id=f><input id=q name=q value=hello><input id=c type=checkbox></form><p id=p>abcdef</p>'); var q = document.getElementById('q'); q.setSelectionRange(1, 3); q.setCustomValidity('bad'); document.getElementById('c').indeterminate = true; var f = document.getElementById('f'); var t = document.getElementById('p').firstChild; window.__r = document.createRange(); __r.setStart(t, 1); __r.setEnd(t, 4); window.__w = document.createTreeWalker(f, NodeFilter.SHOW_ELEMENT); 'ok'";
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): the state the setup left, and the walker's next element (one step per read).
+    const JS_REALM_CHECK: &str = "[__r.toString(), q.selectionStart, q.selectionEnd, q.validationMessage, document.getElementById('c').indeterminate, new FormData(f).get('q'), (__w.nextNode() || { id: 'end' }).id].join()";
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): E's range, walker, selection, custom validity, indeterminate state and
+    /// FormData helpers survive F building the same page (the same ids) and F being dropped (armed: F's realm build
+    /// wiped E's stores and F's ids answered E's wrappers).
+    #[test]
+    fn js_realm_per_engine_controls_ranges_walkers() {
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, JS_REALM_SETUP);
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,q", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, JS_REALM_SETUP);
+        js_page_eval(&mut f, "q.setSelectionRange(0, 5); q.setCustomValidity('F'); 'ok'");
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,c", "E after F built the same page");
+        assert_eq!(js_page_eval(&mut f, JS_REALM_CHECK), "bcd,0,5,F,true,hello,q", "F's own");
+        drop(f);
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,end", "E after F is dropped");
+    }
+
+    /// AETHERJSREALMSTORESPERENGINE (SR1208): one engine never swaps its page or realm (script, click, FormData, range,
+    /// walker, tick).
+    #[test]
+    fn js_realm_per_engine_single_engine_zero_swaps() {
+        let mut e = thread_state_engine("");
+        let s0 = crate::js::page_swaps();
+        js_page_eval(&mut e, JS_REALM_SETUP);
+        js_page_eval(&mut e, "document.getElementById('b').addEventListener('click', () => { document.title = 'clicked' }); 'ok'");
+        let b = js_page_b(&e);
+        assert!(e.js_engine.as_mut().unwrap().click(&b), "the listener ran");
+        assert_eq!(js_page_eval(&mut e, JS_REALM_CHECK), "bcd,1,3,bad,true,hello,q", "the stores");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
+
+    // ---- AETHERSCROLLEVENTWHEEL (LEDGER SR1192): the wheel / key page and panel scrolls fire `scroll` once per frame (named tail block) ----
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a 400x300 viewport over a 3050px page (scroll range 0..2750): `#p` (overflow: auto,
+    /// 200px tall at document y 50, twenty 50px rows: range 0..800, 1000px wide content: x range 0..600) then a 2800px spacer.
+    /// `window.onscroll` counts `w` and records `wy` = scrollY; a document listener counts `d`; a `#p` listener counts `pn`
+    /// and records `pt` = its scrollTop and `pl` = its scrollLeft.
+    fn scroll_event_wheel_engine() -> crate::AetherEngine {
+        let rows = r#"<div style="height:50px;width:1000px"></div>"#.repeat(20);
+        let html = format!(
+            r#"<!doctype html><html><body style="margin:0">
+            <div style="height:50px"></div>
+            <div id="p" style="height:200px;overflow:auto">{rows}</div>
+            <div style="height:2800px"></div>
+        </body></html>"#
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.w = 0; window.wy = -1; window.d = 0; window.pn = 0; window.pt = -1; window.pl = -1;\
+             window.onscroll = function () { w++; wy = scrollY; };\
+             document.addEventListener('scroll', function () { d++; });\
+             var p = document.getElementById('p');\
+             p.addEventListener('scroll', function () { pn++; pt = p.scrollTop; pl = p.scrollLeft; }); ''",
+        );
+        e
+    }
+
+    fn scroll_event_wheel_eval(e: &mut crate::AetherEngine, expr: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(expr).unwrap()
+    }
+
+    /// A wheel of (`dx`, `dy`) with the pointer at viewport (`px`, `py`).
+    fn scroll_event_wheel_at(e: &mut crate::AetherEngine, px: f64, py: f64, dx: f64, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(px, py));
+        e.handle_event(crate::api::events::Event::Scroll(dx, dy));
+    }
+
+    /// One frame: the shell's tick (where the scroll steps run), then a repaint.
+    fn scroll_event_wheel_frame(e: &mut crate::AetherEngine) {
+        e.tick();
+        e.render_frame();
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel of 250 over the page (pointer below the panel) fires nothing in the input
+    /// turn, then at the frame `window.onscroll` runs ONCE reading scrollY 250 (armed: 0 runs before SR1192) and the
+    /// document listener once (the document's event bubbles to the Window); an idle frame fires nothing.
+    #[test]
+    fn scroll_event_wheel_page_fires_once() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0, "the wheel scrolled the page");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "nothing in the input turn: the event is the frame's");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy + '|' + d"), "1|250|1", "armed: one scroll, the handler read the new scrollY");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "0", "the panel did not move: no event at it");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "1|1", "an idle frame fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel at the end of the range (clamped: the offset did not move) fires nothing.
+    #[test]
+    fn scroll_event_wheel_at_bottom_fires_nothing() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 99999.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 2750.0, "clamped to the document");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy"), "1|2750", "armed: the move to the end fired once");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 2750.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "1|1", "a wheel that did not move fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel of 300 over `#p` scrolls the panel, not the page; the frame fires `scroll`
+    /// at `#p` ONCE (its listener reads scrollTop 300) and NOT at the document or the Window (an element's scroll event does
+    /// not bubble). A horizontal wheel of 120 over it (an x-only move) fires once more, reading scrollLeft 120.
+    #[test]
+    fn scroll_event_wheel_panel_targets_element() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|300", "armed: one scroll at the panel, reading its new scrollTop");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "the panel's event reaches neither the document nor the Window");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 120.0, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pl"), "2|120", "armed: an x-only panel move fires too, reading scrollLeft");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): two wheels before one frame coalesce: ONE event reading the summed offset.
+    #[test]
+    fn scroll_event_wheel_two_in_one_frame() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 150.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy + '|' + d"), "1|250|1", "armed: one event for the frame");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a handler that scrolls does not recurse inside the frame: its `scrollTo(0, 100)` is a
+    /// request applied at the next tick (one more event: the page moved 250 -> 100), after which the same request equals
+    /// the offset and nothing fires again.
+    #[test]
+    fn scroll_event_wheel_handler_scroll_to_no_loop() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "window.k = 0; window.onscroll = function () { k++; scrollTo(0, 100); }; ''");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "1", "armed: one run in the frame, no in-frame recursion");
+        assert_eq!(e.scroll_y, 250.0, "the handler's request waits for the next tick");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 100.0, "the next tick applied the request");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "the applied request fired once");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "settled: a request equal to the offset fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): the keyboard road (PageDown with no field focused: 87.5 % of 300 = 262.5) fires
+    /// one event at the frame, reading the new scrollY (the mirror of 262.5).
+    #[test]
+    fn scroll_event_wheel_keyboard_page_down() {
+        let mut e = scroll_event_wheel_engine();
+        e.handle_event(crate::api::events::Event::KeyDown("PageDown".to_string()));
+        assert_eq!(e.scroll_y, 262.5, "PageDown scrolled a page");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d + '|' + (wy === scrollY)"), "1|1|true", "armed: the key scroll fired once, read at the new scrollY");
+    }
+
+    /// AETHERSCROLLEVENTWHEEL (SR1192): a wheel (to 200) and a script `scrollTo(0, 300)` in the same frame fire ONE event
+    /// (the one flush serves both roads), read at the final offset.
+    #[test]
+    fn scroll_event_wheel_script_and_wheel_one_event() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 200.0);
+        scroll_event_wheel_eval(&mut e, "scrollTo(0, 300); ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 300.0, "the script request applied after the wheel");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + wy + '|' + d"), "1|300|1", "armed: one event for the two roads");
+    }
+
+    // ---- AETHERSCROLLEVENTPANELROADS (LEDGER SR1197): every road that moves a panel offset marks SR1192's list; the one flush fires (named tail block) ----
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): `#p`'s DOM id in SR1192's fixture.
+    fn scroll_event_panel_roads_id(e: &crate::AetherEngine) -> html_core::NodeId {
+        e.document.as_ref().unwrap().select_first("#p").unwrap().as_node().id()
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): a script `p.scrollTop = 200` is applied by the next frame and fires ONE `scroll`
+    /// at `#p` in that same frame (SR1215: scroll_frame runs before the flush), reading 200, and none
+    /// at the document or the Window (armed: 0 events before SR1197). Writing the same value again fires nothing.
+    #[test]
+    fn scroll_event_panel_roads_scroll_top_fires_once() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop) + '|' + pn"), "200|1", "the frame applied the request and fired its event"); // SR1215: was "200|0" (the event was the next frame's)
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|200", "armed: one scroll at the panel, reading its new scrollTop");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0", "an element's scroll reaches neither the document nor the Window");
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "1", "a write of the current value fires nothing");
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): `scrollTo({top: 300})` and `scrollBy(0, 50)` each fire one `scroll` at `#p`.
+    #[test]
+    fn scroll_event_panel_roads_scroll_to_and_scroll_by() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "p.scrollTo({top: 300}); ''");
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|300", "armed: scrollTo fired once");
+        scroll_event_wheel_eval(&mut e, "p.scrollBy(0, 50); ''");
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "2|350", "armed: scrollBy fired once more");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0");
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): a thumb drag on `#p`'s vertical scrollbar fires one `scroll` per frame in which
+    /// the pointer moved the panel, and none for a frame whose motion left the offset where it was.
+    #[test]
+    fn scroll_event_panel_roads_thumb_drag() {
+        let mut e = scroll_event_wheel_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        let (x, y) = {
+            let tree = e.layout_tree.as_ref().unwrap();
+            let tid = tree
+                .node_map
+                .iter()
+                .find(|(t, n)| n.id() == pid && layout_core::scroll::scrollbars(tree, **t).v.is_some())
+                .map(|(t, _)| *t)
+                .expect("#p has a vertical scrollbar");
+            let (ox, oy) = layout_core::scroll::box_origin(tree, tid, (0.0, 0.0)).unwrap();
+            let th = layout_core::scroll::scrollbars(tree, tid).v.unwrap().thumb;
+            ((ox + th.0 + th.2 / 2.0) as f64, (oy + th.1 + th.3 / 2.0) as f64)
+        };
+        e.press_at(x, y, 1, false);
+        e.selection_pointer_moved(x, y + 20.0);
+        let first = crate::layout::element_scroll_offset(pid).1;
+        assert!(first > 0.0, "the drag moved the panel");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "1", "armed: one scroll for the frame the drag moved");
+        e.selection_pointer_moved(x, y + 40.0);
+        assert!(crate::layout::element_scroll_offset(pid).1 > first, "the drag moved further");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), "2", "one more for the next moved frame");
+        e.selection_pointer_moved(x, y + 40.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + w + '|' + d"), "2|0|0", "a motion that did not move the panel fires nothing");
+        e.pointer_released();
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): a smooth `scrollTo({top: 400, behavior: 'smooth'})` fires one `scroll` per
+    /// frame whose step moved the panel (each at that frame's flush, SR1215) and none after it lands. The flight steps by the
+    /// wall clock, so the step count is a range (>= 2), and the event count equals it.
+    #[test]
+    fn scroll_event_panel_roads_smooth_flight() {
+        let mut e = scroll_event_wheel_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "p.scrollTo({top: 400, behavior: 'smooth'}); ''");
+        let mut moves = 0;
+        let mut landed = false;
+        for _ in 0..200 {
+            let before = crate::layout::element_scroll_offset(pid);
+            scroll_event_wheel_frame(&mut e);
+            let after = crate::layout::element_scroll_offset(pid);
+            if after != before {
+                moves += 1;
+            }
+            if after.1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        assert!(moves >= 2, "a flight, not a jump: {moves} moved frames");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), format!("{moves}|400"), "armed: one scroll per moved frame, the last reading 400");
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(pn)"), moves.to_string(), "nothing after the flight landed");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "0|0");
+    }
+
+    /// AETHERSCROLLEVENTPANELROADS (SR1197): the chat-pin idiom: a `scroll` listener that pins `#p` to the bottom. A script
+    /// `scrollTop = 100` fires once (the listener pins: a move), the pin fires once more, then the pin equals the offset and
+    /// the frames go quiet (bounded: 2 runs in 8 frames).
+    #[test]
+    fn scroll_event_panel_roads_handler_pins_settles() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "window.k = 0; p.addEventListener('scroll', function () { k++; p.scrollTop = 99999; }); p.scrollTop = 100; ''");
+        for _ in 0..8 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(k)"), "2", "armed: the write and the pin each fired once, then settled");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(p.scrollTop > 100)"), "true", "pinned past the script's 100");
+    }
+
+    // ---- AETHERSCROLLENDEVENT (LEDGER SR1201): one `scrollend` per target at the first flush after its last `scroll` (named tail block) ----
+
+    /// AETHERSCROLLENDEVENT (SR1201): SR1192's fixture with an ordered log: `ws` = a `scroll` reaching the Window, `de` /
+    /// `we` = a `scrollend` at the document / reaching the Window, `ps` / `pe` = `scroll` / `scrollend` at `#p`.
+    fn scrollend_event_engine() -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.log = [];\
+             addEventListener('scroll', function () { log.push('ws'); });\
+             addEventListener('scrollend', function () { log.push('we'); });\
+             document.addEventListener('scrollend', function () { log.push('de'); });\
+             p.addEventListener('scroll', function () { log.push('ps'); });\
+             p.addEventListener('scrollend', function () { log.push('pe'); }); ''",
+        );
+        e
+    }
+
+    fn scrollend_event_log(e: &mut crate::AetherEngine) -> String {
+        scroll_event_wheel_eval(e, "log.join(',')")
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a script `scrollTo(0, 300)`: frame 1 fires `scroll`, frame 2 (the first flush that
+    /// owes the document none) ONE `scrollend` at the document, bubbling to the Window; none later (armed: no scrollend
+    /// before SR1201).
+    #[test]
+    fn scrollend_event_scroll_to_once_after_scroll() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(&mut e, "scrollTo(0, 300); ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws", "frame 1: the scroll, no scrollend yet");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "armed: frame 2 fires one scrollend after the scroll, bubbling to the Window");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "none later");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a wheel notch over the page, then idle frames: one scroll, then one scrollend.
+    #[test]
+    fn scrollend_event_wheel_then_idle() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(scrollend_event_log(&mut e), "", "nothing in the input turn");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws");
+        for _ in 0..4 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,de,we", "armed: one scrollend after the idle frame");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): wheels in two consecutive frames are one scroll: ONE scrollend, after the second.
+    #[test]
+    fn scrollend_event_two_wheels_consecutive_frames() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 100.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ws,ws", "the document kept scrolling: no scrollend between the wheels");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ws,ws,de,we", "armed: one scrollend after the second wheel");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a smooth flight on `#p` fires no scrollend while it is in flight (`SMOOTH` holds it,
+    /// whatever the wall clock stepped) and exactly ONE after it lands, after its last scroll, within 1..=3 frames of the
+    /// landing frame (the flight steps by the wall clock, so the frame is a range); none at the document.
+    #[test]
+    fn scrollend_event_smooth_flight_after_landing() {
+        let mut e = scrollend_event_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "p.scrollTo({top: 400, behavior: 'smooth'}); ''");
+        let mut landed = false;
+        for _ in 0..200 {
+            scroll_event_wheel_frame(&mut e);
+            assert!(!scrollend_event_log(&mut e).contains("pe"), "no scrollend mid-flight");
+            if crate::layout::element_scroll_offset(pid).1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        let mut after = 0;
+        for i in 1..=6 {
+            scroll_event_wheel_frame(&mut e);
+            if after == 0 && scrollend_event_log(&mut e).contains("pe") {
+                after = i;
+            }
+        }
+        assert!((1..=3).contains(&after), "armed: the scrollend came {after} frames after the landing frame");
+        let log = scrollend_event_log(&mut e);
+        assert_eq!(log.matches("pe").count(), 1, "exactly one scrollend: {log}");
+        assert!(log.ends_with("ps,pe"), "the scrollend follows the last scroll: {log}");
+        assert!(!log.contains("ws") && !log.contains("de") && !log.contains("we"), "nothing at the document: {log}");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): `p.scrollTop = 200`: applied and `scroll` at frame 1 (SR1215), `scrollend` at `#p`
+    /// at frame 2 (it does not bubble: none at the document or the Window); none later.
+    #[test]
+    fn scrollend_event_panel_scroll_top_targets_element() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 200; ''");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps"); // SR1215: was "" (the scroll was frame 2's)
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe"); // SR1215: was "ps" (the scrollend was frame 3's)
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe", "armed: one scrollend at the panel, none at the document or the Window");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps,pe");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a thumb drag on `#p`: no scrollend while the thumb is held, across idle frames and
+    /// between moves (`SCROLL_DRAG` holds it); ONE after the release.
+    #[test]
+    fn scrollend_event_thumb_drag_after_release() {
+        let mut e = scrollend_event_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        let (x, y) = {
+            let tree = e.layout_tree.as_ref().unwrap();
+            let tid = tree
+                .node_map
+                .iter()
+                .find(|(t, n)| n.id() == pid && layout_core::scroll::scrollbars(tree, **t).v.is_some())
+                .map(|(t, _)| *t)
+                .expect("#p has a vertical scrollbar");
+            let (ox, oy) = layout_core::scroll::box_origin(tree, tid, (0.0, 0.0)).unwrap();
+            let th = layout_core::scroll::scrollbars(tree, tid).v.unwrap().thumb;
+            ((ox + th.0 + th.2 / 2.0) as f64, (oy + th.1 + th.3 / 2.0) as f64)
+        };
+        e.press_at(x, y, 1, false);
+        e.selection_pointer_moved(x, y + 20.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps", "the drag moved the panel");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps", "armed: held still, the scroll has not ended");
+        e.selection_pointer_moved(x, y + 40.0);
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps", "still held: no scrollend between moves");
+        e.pointer_released();
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps,pe", "one scrollend after the release");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "ps,ps,pe");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a scroll that did not move (a wheel up at the top, a write of the current value)
+    /// fires neither event.
+    #[test]
+    fn scrollend_event_no_move_fires_nothing() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, -100.0);
+        scroll_event_wheel_eval(&mut e, "p.scrollTop = 0; scrollTo(0, 0); ''");
+        for _ in 0..4 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scrollend_event_log(&mut e), "", "nothing moved: no scroll, no scrollend");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): the `onscrollend` IDL attribute runs on the Window and on an element; on `<body>` it
+    /// is the body's own (HTML's Window-reflecting body set has `onscroll`, not `onscrollend`), so a page scrollend
+    /// (document -> Window) does not reach it.
+    #[test]
+    fn scrollend_event_onscrollend_attribute() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.a = 0; window.b = 0; window.c = 0;\
+             document.body.onscrollend = function () { c++; };\
+             window.onscrollend = function () { a++; };\
+             p.onscrollend = function () { b++; }; ''",
+        );
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(document.body.onscrollend !== window.onscrollend)"), "true", "body's onscrollend does not reflect the Window's");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0, "the page took the second wheel (the panel the first)");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "a + '|' + b + '|' + c"), "1|1|0", "armed: window.onscrollend and p.onscrollend each ran once");
+    }
+
+    /// AETHERSCROLLENDEVENT (SR1201): a new document drops a pending scrollend.
+    #[test]
+    fn scrollend_event_dropped_by_new_document() {
+        let mut e = scrollend_event_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert!(!e.scroll_ending.is_empty(), "the document owes a scrollend");
+        e.load_html("https://example.com/", "<!doctype html><html><body><div style=\"height:3000px\"></div></body></html>", true);
+        assert!(e.scroll_ending.is_empty(), "the new document owes none");
+    }
+
+    // ---- AETHERTEXTAREAWRAPCLICK (LEDGER SR1209): an ltr textarea's click, caret, selection and Up / Down read SR1206's visual rows (named tail block) ----
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a 200px ltr textarea `#w` (no padding / border, 16px serif, 160px tall) holding `value`.
+    fn ta_wrap_engine(value: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head><style>body{{margin:0;font:16px serif}} textarea{{display:block;margin:0;width:200px;height:160px;padding:0;border:0;font:16px serif;resize:none}}</style></head><body><textarea id=\"w\">{value}</textarea></body></html>");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): paragraph `p`'s visual rows in `#w` as the painter breaks them (pre-wrap at 200px).
+    fn ta_wrap_rows(e: &crate::AetherEngine, p: &str) -> Vec<String> {
+        let adv = rtl_field_adv(e, "w");
+        let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
+        crate::fonts::lines::break_lines(&adv, p, &mode, 200.0).into_iter().map(|l| l.text).collect()
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): the char boundary of `row` whose prefix width is nearest `x` (the first on a tie).
+    fn ta_wrap_nearest(e: &crate::AetherEngine, row: &str, x: f32) -> usize {
+        let adv = rtl_field_adv(e, "w");
+        let mut best = (f32::INFINITY, row.len());
+        for b in row.char_indices().map(|(b, _)| b).chain(std::iter::once(row.len())) {
+            let d = (adv.str(&row[..b]) - x).abs();
+            if d < best.0 {
+                best = (d, b);
+            }
+        }
+        best.1
+    }
+
+    const TA_WRAP_P1: &str = "one two three four five six seven eight nine ten eleven twelve thirteen";
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a click on the SECOND visual row of a paragraph wrapped to 3+ rows places the caret in
+    /// that row, 3 characters in (armed: the row counted logical lines and landed in the next paragraph).
+    #[test]
+    fn textarea_wrap_click_row2() {
+        let mut e = ta_wrap_engine(&format!("{TA_WRAP_P1}\nnext para"));
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        assert!(rows.len() >= 3, "the paragraph wraps to 3+ rows: {rows:?}");
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let x = l + adv.str(&rows[1][..3]) as f64;
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, x), rows[0].len() + 3, "row 2, 3 chars in (rows {rows:?})");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): ArrowDown from row 1 column 5 lands on row 2 at the boundary nearest the same x;
+    /// ArrowUp goes back to row 1 (armed: Down jumped to the next paragraph).
+    #[test]
+    fn textarea_wrap_click_arrow_down() {
+        let mut e = ta_wrap_engine(&format!("{TA_WRAP_P1}\nnext para"));
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let gx = adv.str(&rows[0][..5]);
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + gx as f64), 5, "row 1 column 5");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, rows[0].len() + ta_wrap_nearest(&e, &rows[1], gx), "Down: row 2 near x {gx} (rows {rows:?})");
+        key(&mut e, "Up");
+        assert!(e.edit.caret < rows[0].len(), "Up: back on row 1, caret {}", e.edit.caret);
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): `ab ` + a run of `m` that wraps whole to row 2: the caret one `m` in paints on ROW 2 at
+    /// width("m"), and a selection from 0 to it highlights row 2's first `m` (armed: the caret broke only the PREFIX, which
+    /// still fit row 1).
+    #[test]
+    fn textarea_wrap_click_caret_paint() {
+        let probe = ta_wrap_engine("x");
+        let adv = rtl_field_adv(&probe, "w");
+        let n = (1..60).find(|&n| adv.str(&format!("ab {}", "m".repeat(n))) > 200.0).expect("a wrapping run");
+        assert!(adv.str(&"m".repeat(n)) <= 200.0, "the m run alone fits");
+        let v = format!("ab {}", "m".repeat(n));
+        let mut e = ta_wrap_engine(&v);
+        assert_eq!(ta_wrap_rows(&e, &v), vec!["ab ".to_string(), "m".repeat(n)], "the run wraps whole");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let c = rtl_ta_caret_col(&mut e, "w", 1, 4);
+        assert_eq!(c, (l as f32 + adv.str("m")).floor() as usize, "caret on row 2 after one m");
+        let plain = rtl_field_paint(&mut e, "w", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "w", 4, 0, false);
+        let c1 = rtl_ta_diff_cols(&mut e, "w", 1, &plain, &sel);
+        assert!(!c1.is_empty() && c1[0] <= l as usize + 2, "row 2 highlighted from its left (the ring covers 2px): {c1:?}");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a click right of a short last row's ink lands at that row's end (the paragraph's end);
+    /// a click below the last row, right of the ink, at the value's end (the row clamps to the last).
+    #[test]
+    fn textarea_wrap_click_row_ends() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_wrap_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        assert_eq!(rtl_ta_click(&mut e, "w", 2, l + 195.0), TA_WRAP_P1.len(), "past the end of the short row 3 (rows {rows:?})");
+        assert_eq!(rtl_ta_click(&mut e, "w", rows.len() + 3, l + 195.0), v.len(), "below the last row");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): Down from the paragraph's last visual row enters paragraph 2, Down on the last row goes
+    /// to the end; Shift+Up extends the selection with the anchor kept; Up on the first row goes to 0.
+    #[test]
+    fn textarea_wrap_click_arrow_rows_and_shift() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_wrap_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        let r2 = rows[0].len() + rows[1].len();
+        let gx = adv.str(&rows[2][..3]);
+        assert_eq!(rtl_ta_click(&mut e, "w", 2, l + gx as f64), r2 + 3, "row 3, 3 in");
+        key(&mut e, "Down");
+        let p2 = TA_WRAP_P1.len() + 1;
+        assert_eq!(e.edit.caret, p2 + ta_wrap_nearest(&e, "next para", gx), "Down into paragraph 2");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, v.len(), "Down on the last row -> the end");
+        key(&mut e, "Shift+Up");
+        assert!(e.edit.caret < TA_WRAP_P1.len() && e.edit.caret >= r2, "Shift+Up onto row 3: {}", e.edit.caret);
+        assert_eq!(e.edit.anchor, v.len(), "Shift keeps the anchor");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        assert_eq!((e.edit.caret, e.edit.anchor), (0, 0), "Up past the first row -> 0, collapsed");
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): an rtl textarea's Up / Down go through the same visual-row fn: Down from the end of
+    /// Hebrew line 1 lands in line 2, Up comes back to line 1.
+    #[test]
+    fn textarea_wrap_click_rtl_vertical() {
+        let mut e = rtl_ta_engine();
+        let _ = rtl_field_paint(&mut e, "rl", "שלום".len(), "שלום".len(), false);
+        key(&mut e, "Down");
+        assert!(e.edit.caret > "שלום".len(), "Down into line 2: {}", e.edit.caret);
+        key(&mut e, "Up");
+        assert!(e.edit.caret <= "שלום".len(), "Up back to line 1: {}", e.edit.caret);
+    }
+
+    /// AETHERTEXTAREAWRAPCLICK (SR1209): a no-wrap ltr textarea is unchanged (pin): every click on an (x, row) grid equals the
+    /// OLD rule (the row-th logical line, clamped to the last; the nearest grapheme prefix width), every caret paints at
+    /// `floor(left + prefix width)` on its logical line, and a selection across all four lines bands exactly as before.
+    #[test]
+    fn textarea_wrap_click_nowrap_pin() {
+        let v = "hello world\nab cd\n\nlast line";
+        let mut e = ta_wrap_engine(v);
+        let adv = rtl_field_adv(&e, "w");
+        let lines: Vec<&str> = v.split('\n').collect();
+        let starts: Vec<usize> = lines.iter().scan(0, |s, x| { let a = *s; *s += x.len() + 1; Some(a) }).collect();
+        for (k, ln) in lines.iter().enumerate() {
+            assert!(ta_wrap_rows(&e, ln).len() <= 1, "line {k} fits one row");
+        }
+        let (l, _, _, _) = imgalt_rect(&mut e, "w");
+        for row in 0..6 {
+            let k = row.min(lines.len() - 1);
+            for xi in 0..40 {
+                let lx = xi as f32 * 5.0;
+                let want = starts[k] + ta_wrap_nearest(&e, lines[k], lx);
+                assert_eq!(rtl_ta_click(&mut e, "w", row, l + lx as f64), want, "click row {row} x {lx}");
+            }
+        }
+        for (k, ln) in lines.iter().enumerate() {
+            for j in ln.char_indices().map(|(b, _)| b).chain(std::iter::once(ln.len())).filter(|&j| j > 0) {
+                let c = rtl_ta_caret_col(&mut e, "w", k, starts[k] + j);
+                assert_eq!(c, (l as f32 + adv.str(&ln[..j])).floor() as usize, "caret at line {k} byte {j}");
+            }
+        }
+        let plain = rtl_field_paint(&mut e, "w", 0, 0, false);
+        let sel = rtl_field_paint(&mut e, "w", starts[3] + 4, 3, false);
+        let right = (l + 200.0) as usize - 1;
+        let first = (l as f32 + adv.str("hel")) as usize;
+        let last = (l as f32 + adv.str("last")) as usize - 1;
+        for k in 0..4 {
+            let c = rtl_ta_diff_cols(&mut e, "w", k, &plain, &sel);
+            let (a, b) = (c[0], *c.last().unwrap());
+            if k == 0 { assert_eq!(a, first, "line 0 band starts at width(hel)"); } else { assert!(a <= l as usize + 2, "line {k} band from the left (the ring covers 2px): {a}"); }
+            if k == 3 { assert_eq!(b, last, "line 3 band ends at width(last)"); } else { assert!(b + 2 >= right, "line {k} band to the right edge: {b}"); }
+        }
+    }
+
+    // ---- AETHERWHEELEVENTCANCEL (LEDGER SR1211): a user wheel dispatches a cancelable WheelEvent before its default scroll (named tail block) ----
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): SR1192's fixture plus `s` = the 2800px spacer under the pointer at viewport (10, 280),
+    /// `wh` = wheels counted at the Window (a passive listener), `se` = scrollend events at the Window, and `extra` run after.
+    fn wheel_event_cancel_engine(extra: &str) -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            &format!(
+                "window.s = document.body.lastElementChild; window.wh = 0; window.se = 0;\
+                 addEventListener('wheel', function () {{ wh++; }});\
+                 addEventListener('scrollend', function () {{ se++; }}); {extra}; ''"
+            ),
+        );
+        e
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a `wheel` listener on the spacer sees ONE trusted, bubbling, cancelable wheel with
+    /// deltaY 120 (px, deltaMode 0) and clientY 280 BEFORE the scroll (scrollY still 0 inside it); it does not cancel, so the
+    /// page scrolls 120 and `scroll` fires at the frame (armed: before SR1211 the shell's wheel dispatched no wheel).
+    #[test]
+    fn wheel_event_cancel_listener_sees_wheel_page_scrolls() {
+        let mut e = wheel_event_cancel_engine(
+            "window.seen = ''; s.addEventListener('wheel', function (ev) { seen = [ev.type, ev.deltaX, ev.deltaY, ev.deltaMode, ev.clientY, ev.isTrusted, ev.bubbles, ev.cancelable, scrollY].join('|'); })",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "seen"), "wheel|0|120|0|280|true|true|true|0", "armed: one trusted wheel before the scroll");
+        assert_eq!(e.scroll_y, 120.0, "no preventDefault: the default scroll ran");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "wh + '|' + w"), "1|1", "one wheel at the Window, one scroll at the frame");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): `preventDefault()` in a (non-passive) listener on the spacer cancels the wheel: the
+    /// page does not move, and two frames fire no `scroll` and no `scrollend` (armed: before SR1211 scrollY was 120).
+    #[test]
+    fn wheel_event_cancel_prevent_default_blocks_page() {
+        let mut e = wheel_event_cancel_engine("window.dp = ''; s.addEventListener('wheel', function (ev) { ev.preventDefault(); dp = String(ev.defaultPrevented); })");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "dp"), "true");
+        assert_eq!(e.scroll_y, 0.0, "armed: the canceled wheel did not scroll the page");
+        scroll_event_wheel_frame(&mut e);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d + '|' + se"), "0|0|0", "no scroll and no scrollend for a canceled wheel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a Window listener is passive by default (DOM §2.10): its preventDefault is ignored and
+    /// the page scrolls; registered `{passive: false}` it cancels.
+    #[test]
+    fn wheel_event_cancel_window_passive_default() {
+        let mut e = wheel_event_cancel_engine("window.dp = ''; addEventListener('wheel', function (ev) { ev.preventDefault(); dp = String(ev.defaultPrevented); })");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "dp"), "false", "a passive listener cannot cancel");
+        assert_eq!(e.scroll_y, 120.0, "the page scrolled");
+        let mut e = wheel_event_cancel_engine("addEventListener('wheel', function (ev) { ev.preventDefault(); }, {passive: false})");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(e.scroll_y, 0.0, "armed: {{passive: false}} on the Window cancels");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): the wheel's target is the element under the pointer and it bubbles to the document
+    /// and the Window, in that order.
+    #[test]
+    fn wheel_event_cancel_target_bubbles() {
+        let mut e = wheel_event_cancel_engine(
+            "window.order = []; s.addEventListener('wheel', function (ev) { order.push(ev.target === s ? 's' : 'x'); });\
+             document.addEventListener('wheel', function (ev) { order.push(ev.target === s ? 'd' : 'x'); });\
+             addEventListener('wheel', function (ev) { order.push(ev.target === s ? 'w' : 'x'); })",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 40.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "order.join(',')"), "s,d,w");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a wheel over the panel `#p` whose own listener cancels leaves the panel at offset 0 and
+    /// the page at 0; the frame fires no `scroll` at the panel (armed: before SR1211 the panel took 300).
+    #[test]
+    fn wheel_event_cancel_panel_keeps_offset() {
+        let mut e = wheel_event_cancel_engine("p.addEventListener('wheel', function (ev) { ev.preventDefault(); })");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + p.scrollTop"), "0|0", "armed: the canceled wheel left the panel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): PageDown (the key road, pointer set) dispatches no wheel, so a cancelling non-passive
+    /// listener cannot stop it: the page scrolls SR1192's 262.5.
+    #[test]
+    fn wheel_event_cancel_page_down_no_wheel() {
+        let mut e = wheel_event_cancel_engine("s.addEventListener('wheel', function (ev) { ev.preventDefault(); })");
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 280.0));
+        e.handle_event(crate::api::events::Event::KeyDown("PageDown".to_string()));
+        assert_eq!(e.scroll_y, 262.5, "PageDown scrolled a page");
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(wh)"), "0", "no wheel for a key scroll");
+        assert!(!e.wheel_quiet, "the quiet flag never outlives the call");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): an `onwheel` handler that calls preventDefault cancels like a listener.
+    #[test]
+    fn wheel_event_cancel_onwheel_attribute() {
+        let mut e = wheel_event_cancel_engine("s.onwheel = function (ev) { ev.preventDefault(); }");
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 120.0);
+        assert_eq!(e.scroll_y, 0.0, "armed: onwheel canceled the wheel");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): with NO wheel listener the scrolls and events are SR1192's: a page wheel of 250 fires
+    /// one scroll at the frame, a panel wheel of 300 moves the panel and fires once at it.
+    #[test]
+    fn wheel_event_cancel_no_listener_unchanged() {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        assert_eq!(e.scroll_y, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "w + '|' + d"), "1|1");
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 300.0);
+        assert_eq!(e.scroll_y, 0.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "pn + '|' + pt"), "1|300");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): a (passive) document listener that REMOVES the panel under the pointer: the arm
+    /// relayouts before its default scroll, so no panel takes the delta and the page scrolls 120; the frame paints.
+    #[test]
+    fn wheel_event_cancel_listener_removes_target() {
+        let mut e = wheel_event_cancel_engine("document.addEventListener('wheel', function () { p.remove(); })");
+        scroll_event_wheel_at(&mut e, 10.0, 100.0, 0.0, 120.0);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(document.getElementById('p'))"), "null", "the handler removed the panel");
+        assert_eq!(e.scroll_y, 120.0, "the page took the wheel on the relaid tree");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(w)"), "1");
+    }
+
+    /// AETHERWHEELEVENTCANCEL (SR1211): the WebDriver `scroll` action still dispatches exactly ONE wheel (its own) and then
+    /// scrolls through `scroll_without_wheel`.
+    #[test]
+    fn wheel_event_cancel_automation_one_wheel() {
+        let mut e = wheel_event_cancel_engine("");
+        let a = serde_json::json!({"sources": [{"actions": [{"type": "scroll", "x": 10, "y": 280, "deltaX": 0, "deltaY": 120}]}]});
+        e.run_automation("actions", &a).unwrap();
+        assert_eq!(scroll_event_wheel_eval(&mut e, "String(wh)"), "1", "one wheel per scroll action");
+        assert_eq!(e.scroll_y, 120.0);
+    }
+
+    // ---- AETHERCSSOMBOUNDINGSTICKYNESTED (LEDGER SR1173): a sticky box nested in a stuck sticky box reads its painted place in every CSSOM road (named tail block) ----
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): `#sub`'s (getBoundingClientRect().top, offsetTop) on SR1167's fixture.
+    fn bounding_sticky_nested_reads(e: &mut crate::AetherEngine) -> (f64, f64) {
+        (imgalt_rect(e, "sub").1, js_num(e, "document.getElementById('sub').offsetTop"))
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): scrolled 300 and 450, `#sub` holds 40px under the stuck section: its
+    /// getBoundingClientRect().top is its painted row 40 (armed: 20, the outermost root's hold only).
+    #[test]
+    fn bounding_sticky_nested_page_rect_at_painted_row() {
+        for sc in [300.0, 450.0] {
+            let mut e = sticky_outer_hold_page(0, sc);
+            assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(40), "#sub painted at 40 at scroll {sc}");
+            assert_eq!(imgalt_rect(&mut e, "sub").1, 40.0, "#sub getBoundingClientRect().top at scroll {sc}");
+            assert_eq!(imgalt_rect(&mut e, "sub").3, 20.0, "a hold moves, it does not resize");
+        }
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): scrolled 300, elementFromPoint finds `#sub` at three points of its painted
+    /// rows and agrees with the shell hit test (armed: `#sec`); the link inside the section still reads row 0 (pin).
+    #[test]
+    fn bounding_sticky_nested_from_point_agrees_with_shell() {
+        let mut e = sticky_outer_hold_page(0, 300.0);
+        for y in [45.0, 50.0, 55.0] {
+            assert_eq!(hit_sticky_origin_id(&e, 10.0, y), "sub", "shell hit test at {y}");
+            assert_eq!(bounding_sticky_from_point(&mut e, 10.0, y), "sub", "elementFromPoint at {y}");
+        }
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 5.0), "lk", "the link in the stuck section");
+        assert_eq!(imgalt_rect(&mut e, "lk").1, 0.0, "the link's getBoundingClientRect().top");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): SR1149's rule (held element − held offsetParent): scrolled 300, `#sub` sits
+    /// 40 under the held section (armed: 20); with `#sub` 120 into it, riding, 120 (pin).
+    #[test]
+    fn bounding_sticky_nested_offset_top_held() {
+        let mut e = sticky_outer_hold_page(0, 300.0);
+        assert_eq!(bounding_sticky_nested_reads(&mut e).1, 40.0, "#sub.offsetTop under the held section");
+        let mut e = sticky_outer_hold_page(100, 300.0);
+        assert_eq!(bounding_sticky_nested_reads(&mut e), (120.0, 120.0), "#sub rides with the section");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): unchanged reads — unscrolled, and `#sub` riding inside the stuck section.
+    #[test]
+    fn bounding_sticky_nested_single_level_unchanged() {
+        let mut e = sticky_outer_hold_page(0, 0.0);
+        assert_eq!(bounding_sticky_nested_reads(&mut e), (120.0, 20.0), "unscrolled");
+        assert_eq!(imgalt_rect(&mut e, "lk").1, 100.0, "the link unscrolled");
+        let mut e = sticky_outer_hold_page(100, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(120), "#sub painted riding");
+        assert_eq!(bounding_sticky_from_point(&mut e, 10.0, 125.0), "sub", "elementFromPoint riding");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): in the panel wheeled 100 and 300 the section holds at the panel's top (50)
+    /// and `#sub` at 90: getBoundingClientRect, elementFromPoint (== the shell) and offsetTop read the painted place (armed:
+    /// the flush tree had no panel offset, so no hold at all: `#sub` 0 / -300, `#lk` -20, elementFromPoint `#sec` / none).
+    #[test]
+    fn bounding_sticky_nested_panel_reads_painted_place() {
+        for dy in [100.0, 300.0] {
+            let mut e = sticky_outer_hold_panel(0, dy);
+            assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(90), "#sub painted at wheel {dy}");
+            assert_eq!(bounding_sticky_nested_reads(&mut e), (90.0, 40.0), "#sub top / offsetTop at wheel {dy}");
+            assert_eq!(imgalt_rect(&mut e, "lk").1, 50.0, "#lk at the panel top at wheel {dy}");
+            for y in [95.0, 100.0, 105.0] {
+                assert_eq!(hit_sticky_origin_id(&e, 10.0, y), "sub", "shell at {y}, wheel {dy}");
+                assert_eq!(bounding_sticky_from_point(&mut e, 10.0, y), "sub", "elementFromPoint at {y}, wheel {dy}");
+            }
+        }
+        let mut e = sticky_outer_hold_panel(100, 300.0);
+        assert_eq!(sticky_outer_hold_row(&e, (255, 0, 0)), Some(170), "#sub rides with the held section");
+        assert_eq!(imgalt_rect(&mut e, "sub").1, 170.0, "#sub top riding in the panel");
+    }
+
+    /// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): a panel wheel between two reads with no DOM change (the cache is kept) is
+    /// seen: the flush tree's scroll map is refreshed per read.
+    #[test]
+    fn bounding_sticky_nested_panel_wheel_between_reads() {
+        let mut e = sticky_outer_hold_panel(100, 0.0);
+        let before = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub painted") as f64;
+        assert_eq!(imgalt_rect(&mut e, "sub").1, before, "#sub top before the wheel");
+        sticky_nested_scroller_wheel(&mut e, 100.0);
+        e.tick();
+        let after = sticky_outer_hold_row(&e, (255, 0, 0)).expect("#sub painted") as f64;
+        assert_ne!(before, after, "the wheel moved #sub");
+        assert_eq!(imgalt_rect(&mut e, "sub").1, after, "#sub top after the wheel, same DOM version");
+    }
+
+    // ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the rest of the realm stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESREST (SR1214): F's host roots shifted past E's (eight listeners), so an index of one VM never
+    /// names the same object in the other.
+    const JS_REALM_REST_PAD: &str = "for (let i = 0; i < 8; i++) document.body.addEventListener('pad' + i, () => {}); 'ok'";
+
+    /// AETHERJSREALMSTORESREST (SR1214): E observes its body; F is built and mutates its own body: E's observer does not
+    /// fire for it and still fires for E's mutation; then F observes its own: each mutation reaches only its own engine's
+    /// observer (armed: F's build reset the one observer store, E's observer was gone: 0).
+    #[test]
+    fn js_realm_rest_mutation_observer_armed() {
+        const APPEND: &str = "document.body.appendChild(document.createElement('i')); 'ok'";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "window.__n = 0; new MutationObserver(r => { __n += r.length }).observe(document.body, { childList: true }); 'ok'");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, APPEND);
+        js_page_eval(&mut e, APPEND);
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "1", "E's observer saw E's mutation, not F's (armed: 0)");
+        js_page_eval(&mut f, JS_REALM_REST_PAD);
+        js_page_eval(&mut f, "window.__m = 0; new MutationObserver(r => { __m += r.length }).observe(document.body, { childList: true }); 'ok'");
+        js_page_eval(&mut f, APPEND);
+        js_page_eval(&mut e, APPEND);
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "2", "E's observer: E's two mutations");
+        assert_eq!(js_page_eval(&mut f, "String(__m)"), "1", "F's observer: F's one mutation after it observed");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): E defines `x-a`; F is built: F does not see E's definition and E still does; F
+    /// defines its own: E's `createElement('x-a')` is still E's class (armed: F's build reset the one registry: undefined).
+    #[test]
+    fn js_realm_rest_custom_element_armed() {
+        const CHECK: &str = "[typeof customElements.get('x-a'), document.createElement('x-a').who, document.createElement('x-a') instanceof (customElements.get('x-a') || Object)].join()";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "customElements.define('x-a', class extends HTMLElement { get who() { return 'E' } }); 'ok'");
+        let mut f = thread_state_engine("");
+        assert_eq!(js_page_eval(&mut f, "String(customElements.get('x-a'))"), "undefined", "F does not see E's definition");
+        assert_eq!(js_page_eval(&mut e, CHECK), "function,E,true", "E's definition survives F's build (armed: undefined)");
+        js_page_eval(&mut f, JS_REALM_REST_PAD);
+        js_page_eval(&mut f, "customElements.define('x-a', class extends HTMLElement { get who() { return 'F' } }); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "function,E,true", "E's definition, not F's");
+        assert_eq!(js_page_eval(&mut f, CHECK), "function,F,true", "F's definition");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): a same-origin fetch E started before F was built settles in E, and one in flight
+    /// while F is dropped settles in E too (armed: F's build cancelled E's operation and drained its channel; the promise
+    /// never settled).
+    #[test]
+    fn js_realm_rest_fetch_completes_into_own_engine() {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: text/plain\r\nContent-Length: 1\r\nConnection: close\r\n\r\nE");
+            }
+        });
+        let start = |e: &mut crate::AetherEngine, tag: &str| {
+            js_page_eval(e, &format!("document.title = ''; fetch('/{tag}').then(r => r.text()).then(t => {{ document.title = t + '{tag}' }}, x => {{ document.title = 'err:' + x }}); 'ok'"));
+        };
+        let settle = |e: &mut crate::AetherEngine| {
+            for _ in 0..300 {
+                e.tick();
+                if !js_page_eval(e, "document.title").is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            js_page_eval(e, "document.title")
+        };
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &thread_state_body(""), &[], true);
+        e.tick();
+        start(&mut e, "1");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.title = 'F'; 'ok'");
+        assert_eq!(settle(&mut e), "E1", "E's fetch settled in E after F was built (armed: never settled)");
+        assert_eq!(js_page_eval(&mut f, "document.title"), "F", "F's title untouched");
+        start(&mut e, "2");
+        drop(f);
+        assert_eq!(settle(&mut e), "E2", "E's fetch in flight while F was dropped settled in E");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): E's modal dialog and fullscreen element stay E's after F is built and shows its
+    /// own dialog (armed: F's build reset the top-layer mirror and the fullscreen element).
+    #[test]
+    fn js_realm_rest_dialog_fullscreen_stay() {
+        const CHECK: &str = "[document.fullscreenElement ? document.fullscreenElement.id : 'none', document.getElementById('d').matches(':modal')].join()";
+        let mut e = thread_state_engine("");
+        js_page_eval(&mut e, "document.body.insertAdjacentHTML('beforeend', '<dialog id=d>e</dialog>'); document.getElementById('d').showModal(); 'ok'");
+        {
+            let _s = crate::js::scope(&e.js_engine);
+            crate::js::activation::note();
+        }
+        js_page_eval(&mut e, "document.getElementById('b').requestFullscreen(); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "b,true", "E alone");
+        let mut f = thread_state_engine("");
+        js_page_eval(&mut f, "document.body.insertAdjacentHTML('beforeend', '<p></p><p></p><dialog id=d>f</dialog>'); document.getElementById('d').showModal(); 'ok'");
+        assert_eq!(js_page_eval(&mut e, CHECK), "b,true", "E's fullscreen element and modal dialog (armed: none,false)");
+        assert_eq!(js_page_eval(&mut f, CHECK), "none,true", "F's own modal dialog, no fullscreen element");
+    }
+
+    /// AETHERJSREALMSTORESREST (SR1214): one engine never swaps with the moved stores in use (observer, registry, fetch,
+    /// dialog, tick, frame).
+    #[test]
+    fn js_realm_rest_single_engine_zero_swaps() {
+        let mut e = thread_state_engine("");
+        let s0 = crate::js::page_swaps();
+        js_page_eval(&mut e, "window.__n = 0; new MutationObserver(r => { __n += r.length }).observe(document.body, { childList: true }); customElements.define('x-a', class extends HTMLElement {}); document.body.appendChild(document.createElement('x-a')); document.body.insertAdjacentHTML('beforeend', '<dialog id=d>e</dialog>'); document.getElementById('d').showModal(); fetch('data:text/plain,z'); 'ok'");
+        e.tick();
+        e.render_frame();
+        assert_eq!(js_page_eval(&mut e, "String(__n)"), "2", "the observer saw both appends");
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
+
+    // ---- AETHERSCROLLEVENTRAFTIMING (LEDGER SR1215): the frame's scroll steps fire before its rAF callbacks, one rAF pass and the observer updates per tick (named tail block) ----
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): SR1192's fixture with an ordered `log`.
+    fn scroll_event_raf_timing_engine() -> crate::AetherEngine {
+        let mut e = scroll_event_wheel_engine();
+        scroll_event_wheel_eval(&mut e, "window.log = []; ''");
+        e
+    }
+
+    fn scroll_event_raf_timing_log(e: &mut crate::AetherEngine) -> String {
+        scroll_event_wheel_eval(e, "log.join(',')")
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): `p.scrollTop = 200` then ONE frame: the `scroll` listener runs in that frame and
+    /// BEFORE the frame's rAF callback, which reads the new scrollTop (armed: before SR1215 the frame logged nothing, the
+    /// scroll came a frame later and the rAF callback never ran in the live frame loop).
+    #[test]
+    fn scroll_event_raf_timing_panel_scroll_top_same_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s' + p.scrollTop); });\
+             p.scrollTop = 200; requestAnimationFrame(function () { log.push('r' + p.scrollTop); }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s200,r200", "armed: scroll then rAF in the same frame, rAF reads the new offset");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s200,r200", "an idle frame adds nothing");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a self-rescheduling rAF loop advances exactly once per tick (one pass per frame:
+    /// a callback that re-registers runs next tick).
+    #[test]
+    fn scroll_event_raf_timing_one_pass_per_tick() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(&mut e, "window.n = 0; (function loop() { requestAnimationFrame(function () { n++; loop(); }); })(); ''");
+        for i in 1..=4 {
+            scroll_event_wheel_frame(&mut e);
+            assert_eq!(scroll_event_wheel_eval(&mut e, "String(n)"), i.to_string(), "armed: one rAF pass per tick");
+        }
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a smooth flight on `#p` with a rAF loop: every frame logs exactly one `r`, and
+    /// every frame whose step moved the panel logs `s,r` (the scroll before the rAF callback of the same frame).
+    #[test]
+    fn scroll_event_raf_timing_smooth_flight_s_then_r() {
+        let mut e = scroll_event_raf_timing_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s'); });\
+             (function loop() { requestAnimationFrame(function () { log.push('r'); loop(); }); })();\
+             p.scrollTo({top: 400, behavior: 'smooth'}); ''",
+        );
+        let mut moves = 0;
+        let mut landed = false;
+        for _ in 0..200 {
+            scroll_event_wheel_eval(&mut e, "log = []; ''");
+            let before = crate::layout::element_scroll_offset(pid);
+            scroll_event_wheel_frame(&mut e);
+            let after = crate::layout::element_scroll_offset(pid);
+            let frame = scroll_event_raf_timing_log(&mut e);
+            if after != before {
+                moves += 1;
+                assert_eq!(frame, "s,r", "armed: a moved frame fires its scroll before its rAF callback");
+            } else {
+                assert_eq!(frame, "r", "a frame that did not move: the rAF callback only");
+            }
+            if after.1 == 400.0 {
+                landed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(landed, "the flight landed at 400");
+        assert!(moves >= 2, "a flight, not a jump: {moves} moved frames");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a scroll requested inside a rAF callback is not applied in that frame: it fires
+    /// at the next frame's flush (no in-frame recursion).
+    #[test]
+    fn scroll_event_raf_timing_scroll_in_raf_next_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "p.addEventListener('scroll', function () { log.push('s' + p.scrollTop); });\
+             requestAnimationFrame(function () { log.push('r'); p.scrollTop = 300; }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "r", "the rAF callback's scroll waits for the next frame");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "r,s300", "fired at the next frame's flush");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a wheel over the page then a frame: `scroll` then the rAF callback; the
+    /// handler's own `scrollTo(0, 100)` applies at the next frame (SR1192's rule kept) and fires there.
+    #[test]
+    fn scroll_event_raf_timing_wheel_order_and_handler_next_frame() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.k = 0; window.onscroll = function () { k++; log.push('s' + scrollY); if (k === 1) { scrollTo(0, 100); } };\
+             requestAnimationFrame(function () { log.push('r'); }); ''",
+        );
+        scroll_event_wheel_at(&mut e, 10.0, 280.0, 0.0, 250.0);
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s250,r", "armed: the wheel's scroll before the frame's rAF callback");
+        assert_eq!(e.scroll_y, 250.0, "the handler's request waits for the next frame");
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 100.0);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s250,r,s100", "the handler's scroll fired at the next frame");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a script page `scrollTo(0, 300)` then a frame: `scroll` (reading 300) then the
+    /// rAF callback (reading 300).
+    #[test]
+    fn scroll_event_raf_timing_script_page_order() {
+        let mut e = scroll_event_raf_timing_engine();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.onscroll = function () { log.push('s' + scrollY); };\
+             scrollTo(0, 300); requestAnimationFrame(function () { log.push('r' + scrollY); }); ''",
+        );
+        scroll_event_wheel_frame(&mut e);
+        assert_eq!(e.scroll_y, 300.0);
+        assert_eq!(scroll_event_raf_timing_log(&mut e), "s300,r300", "armed: the page scroll before the frame's rAF callback");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): a rAF callback's DOM write is laid out in the same tick (the frame paints it):
+    /// `#p` set to 100px tall has a 100px box in the engine's tree right after the tick.
+    #[test]
+    fn scroll_event_raf_timing_raf_dom_write_lays_out() {
+        let mut e = scroll_event_raf_timing_engine();
+        let pid = scroll_event_panel_roads_id(&e);
+        scroll_event_wheel_eval(&mut e, "requestAnimationFrame(function () { p.style.height = '100px'; }); ''");
+        e.tick();
+        let tree = e.layout_tree.as_ref().unwrap();
+        let tid = tree.node_map.iter().find(|(_, n)| n.id() == pid && n.is_element()).map(|(t, _)| *t).expect("#p has a box");
+        assert_eq!(tree.taffy.layout(tid).unwrap().size.height, 100.0, "armed: the rAF write is laid out in its frame");
+    }
+
+    /// AETHERSCROLLEVENTRAFTIMING (SR1215): an IntersectionObserver on an element below the fold, with only tick +
+    /// render_frame driving: the first frames report it not intersecting, a wheel that brings it into view reports it
+    /// intersecting (armed: before SR1215 the observers never updated in the live frame loop, so the callback never ran).
+    #[test]
+    fn scroll_event_raf_timing_intersection_observer_after_wheel() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html(
+            "https://example.com/",
+            r#"<!doctype html><html><body style="margin:0"><div style="height:1000px"></div><div id="t" style="height:50px"></div><div style="height:1000px"></div></body></html>"#,
+            true,
+        );
+        e.render_frame();
+        scroll_event_wheel_eval(
+            &mut e,
+            "window.io = []; new IntersectionObserver(function (es) { es.forEach(function (x) { io.push(String(x.isIntersecting)); }); })\
+             .observe(document.getElementById('t')); ''",
+        );
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "io.join(',')"), "false", "armed: the first observation, below the fold");
+        scroll_event_wheel_at(&mut e, 10.0, 150.0, 0.0, 900.0);
+        assert_eq!(e.scroll_y, 900.0, "the wheel scrolled the page");
+        for _ in 0..3 {
+            scroll_event_wheel_frame(&mut e);
+        }
+        assert_eq!(scroll_event_wheel_eval(&mut e, "io.join(',')"), "false,true", "the wheel brought it into view");
+    }
+
+    // ---- AETHERSCROLLSTATERESTYLEONPANELSCROLL (LEDGER SR1166): a scroll that moves a scroll-state bit restyles on the next frame (named tail block) ----
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): SR1152's 400x300 page with a 200px `overflow: auto` panel `#p` at y 50:
+    /// `sheet` in a body `<style>`, `inner` in the panel, then ONE frame (`tick`: the engine records the load's layout).
+    fn scroll_state_panel_scroll_engine(sheet: &str, panel: &str, inner: &str) -> crate::AetherEngine {
+        let mut e = sticky_nested_scroller_engine(&format!(r#"<style>{sheet}</style><div style="height:50px"></div>"#), panel, inner);
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the sticky scroll-state header `#h` at panel y 30 (stuck from panel
+    /// offset 31 on) whose `#s` turns red under `scroll-state(stuck: top)`; `#h` has no height of its own.
+    fn scroll_state_panel_scroll_stuck() -> crate::AetherEngine {
+        scroll_state_panel_scroll_engine(
+            "@container scroll-state(stuck: top) { .h > span { color: rgb(255, 0, 0); background-color: rgb(255, 0, 0) } }",
+            "overflow:auto;height:200px",
+            r#"<div style="height:30px"></div><div class="h" id="h" style="position:sticky;top:0;container-type:scroll-state"><span id="s" style="display:block;height:20px"></span></div><div style="height:1000px"></div>"#,
+        )
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the layout id of the element `id`.
+    fn scroll_state_panel_scroll_tid(e: &crate::AetherEngine, id: &str) -> taffy::prelude::NodeId {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        t.node_map.iter().find(|(_, n)| layout_core::DomNode::attr(*n, "id").as_deref() == Some(id)).map(|(k, _)| *k).expect("the element has a box")
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): `id`'s specified colour on the engine's OWN tree (what the next frame
+    /// paints; no script flush re-cascades it).
+    fn scroll_state_panel_scroll_color(e: &crate::AetherEngine, id: &str) -> Option<(u8, u8, u8)> {
+        let tid = scroll_state_panel_scroll_tid(e, id);
+        e.layout_tree.as_ref().and_then(|t| t.paint_map.get(&tid)).and_then(|p| p.color)
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): a wheel of `dy` with the pointer at viewport (`x`, `y`), no frame.
+    fn scroll_state_panel_scroll_wheel(e: &mut crate::AetherEngine, x: f64, y: f64, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(x, y));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the panel wheeled 100, then ONE frame and no other event: `#s` is red
+    /// (armed: before SR1166 the query was asked again only at an unrelated relayout).
+    #[test]
+    fn scroll_state_panel_scroll_wheel_sticks_red() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), None, "unscrolled: not stuck");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)), "stuck: top restyled on the next frame (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): wheeled 100 then back to 0: `#s` is not red again (armed: the stuck
+    /// style stayed until an unrelated relayout).
+    #[test]
+    fn scroll_state_panel_scroll_wheel_back_unsticks() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)));
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, -100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), None, "back at 0: not stuck (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): `p.scrollTop = 100` from script (queued, applied by the frame's
+    /// `scroll_frame`): the same frame restyles `#s` red (armed).
+    #[test]
+    fn scroll_state_panel_scroll_js_scrolltop_red() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        assert_eq!(font_synth_eval(&mut e, "String(document.getElementById('p').scrollTop = 100)"), "100");
+        e.tick();
+        e.render_frame();
+        let tree = e.layout_tree.as_ref().expect("laid out");
+        assert_eq!(layout_core::scroll::offset(tree, scroll_state_panel_scroll_tid(&e, "p")), (0.0, 100.0), "the script scrolled the panel");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)), "stuck: top restyled (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the flip costs exactly ONE relayout, and a further wheel that moves no
+    /// scroll-state bit (still stuck) costs none (`layout_epoch` counts the layout passes).
+    #[test]
+    fn scroll_state_panel_scroll_no_bit_no_relayout() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        let e0 = e.layout_epoch;
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.layout_epoch, e0 + 1, "the flip relayouts once");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 50.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.layout_epoch, e0 + 1, "still stuck: no relayout");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)));
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the flip's relayout keeps every offset (the page scrolled 10, the panel
+    /// 100) and its frame paints the restyled content: `#s` red at the panel's top (viewport y 40) and the frame byte-equal
+    /// to a fresh full repaint (no blit over the restyle).
+    #[test]
+    fn scroll_state_panel_scroll_keeps_offsets_full_repaint() {
+        let mut e = scroll_state_panel_scroll_stuck();
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 280.0, 10.0);
+        assert_eq!(e.scroll_y, 10.0, "the page took the wheel below the panel");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        let p = scroll_state_panel_scroll_tid(&e, "p");
+        assert_eq!(e.scroll_y, 10.0, "the page offset survives the flip's relayout");
+        assert_eq!(layout_core::scroll::offset(e.layout_tree.as_ref().expect("laid out"), p), (0.0, 100.0), "the panel offset survives it");
+        assert_eq!(imgalt_px(&e, 10, 45), STICKY_NESTED_RED, "#s painted red, stuck at the panel's top");
+        let frame = e.surface().to_vec();
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+        assert!(frame == e.surface(), "the flip's frame equals a fresh full repaint");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): the PANEL is the scroll-state container: `.q` is blue under
+    /// `scroll-state(scrollable: bottom)` until the panel is wheeled to its end (armed: it stayed blue).
+    #[test]
+    fn scroll_state_panel_scroll_scrollable_bottom_flips() {
+        let mut e = scroll_state_panel_scroll_engine(
+            "@container scroll-state(scrollable: bottom) { .q { color: rgb(0, 0, 255) } }",
+            "overflow:auto;height:200px;container-type:scroll-state",
+            r#"<div class="q" id="q" style="height:10px"></div><div style="height:1000px"></div>"#,
+        );
+        assert_eq!(scroll_state_panel_scroll_color(&e, "q"), Some((0, 0, 255)), "the panel can scroll down");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 2000.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "q"), None, "at its end: not scrollable: bottom (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): a sticky scroll-state header in the PAGE (no panel): a page wheel of
+    /// 400 restyles `#s` red on the next frame (armed: the page road restyled no scroll-state query either).
+    #[test]
+    fn scroll_state_panel_scroll_page_wheel_flips() {
+        let html = r#"<!doctype html><html><body style="margin:0"><style>@container scroll-state(stuck: top) { .h > span { color: rgb(255, 0, 0) } }</style><div style="height:100px"></div><div class="h" id="h" style="position:sticky;top:0;container-type:scroll-state"><span id="s" style="display:block;height:20px"></span></div><div style="height:2000px"></div></body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.tick();
+        e.render_frame();
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), None, "unscrolled: not stuck");
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 10.0, 400.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(e.scroll_y, 400.0, "the page scrolled");
+        assert_eq!(scroll_state_panel_scroll_color(&e, "s"), Some((255, 0, 0)), "stuck: top restyled (armed)");
+    }
+
+    /// AETHERSCROLLSTATERESTYLEONPANELSCROLL (SR1166): a self-defeating style — stuck hides `#s`, whose 1000px is what lets
+    /// the panel scroll, so the relayout clamps the panel to 0 and `#h` unsticks: ONE relayout on the frame that flips, none
+    /// after (the record is the settled round-2 layout), never a recursion.
+    #[test]
+    fn scroll_state_panel_scroll_self_defeating_one_relayout() {
+        let mut e = scroll_state_panel_scroll_engine(
+            "@container scroll-state(stuck: top) { .h > span { display: none } }",
+            "overflow:auto;height:200px",
+            r#"<div style="height:30px"></div><div class="h" id="h" style="position:sticky;top:0;container-type:scroll-state"><span id="s" style="display:block;height:1000px"></span></div><div style="height:150px"></div>"#,
+        );
+        scroll_state_panel_scroll_wheel(&mut e, 10.0, 100.0, 100.0);
+        let mut steps = Vec::new();
+        for _ in 0..3 {
+            let before = e.layout_epoch;
+            e.tick();
+            e.render_frame();
+            steps.push(e.layout_epoch - before);
+        }
+        assert_eq!(steps, vec![1, 0, 0], "one relayout on the flip, then settled");
+    }
+
+    // ---- AETHERCSSOMCSSSUPPORTS (LEDGER SR1170): CSS.supports and CSS.escape over the one @supports oracle (named tail block) ----
+    fn css_supports_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            #c { width: 10px; height: 10px }
+            @supports (--x: y) { #c { width: 50px } }
+        </style></head><body style="margin:0"><div id="c"></div></body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn css_supports_eval(e: &mut crate::AetherEngine, expr: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(expr).unwrap_or_else(|m| format!("threw: {m}"))
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): both operations exist on `CSS` (before SR1170: `undefined`, so a
+    /// feature-detecting script threw a TypeError on its first line).
+    #[test]
+    fn css_supports_typeof() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "typeof CSS.supports"), "function");
+        assert_eq!(css_supports_eval(&mut e, "typeof CSS.escape"), "function");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): `CSS.supports(property, value)` answers what `@supports (property: value)` answers.
+    /// `display: grid` is false and does not throw (armed: before SR1170 a TypeError): the one oracle drops it (SR1048
+    /// `supports_value_dropped_false`; Chromium true, Aether lays out no grid).
+    #[test]
+    fn css_supports_two_arg() {
+        let mut e = css_supports_engine();
+        for (p, v, want) in [
+            ("display", "grid", "false"),
+            ("display", "flex", "true"),
+            ("display", "bogus", "false"),
+            ("text-align-last", "justify", "true"),
+            ("--x", "anything", "true"),
+            ("color", "red !important", "false"),
+            ("color", "red", "true"),
+        ] {
+            assert_eq!(css_supports_eval(&mut e, &format!("String(CSS.supports('{p}', '{v}'))")), want, "CSS.supports('{p}', '{v}')");
+        }
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): `CSS.supports(conditionText)`: a `<supports-condition>`, else the text wrapped in
+    /// parentheses (a bare declaration); `selector(:has(a))` is true (css_core parses `:has`), a nested `:has` false; an
+    /// unparsable text is false, never a throw.
+    #[test]
+    fn css_supports_condition() {
+        let mut e = css_supports_engine();
+        for (t, want) in [
+            ("(display: flex) and (not (display: bogus))", "true"),
+            ("display: flex", "true"),
+            ("display", "false"),
+            ("selector(:has(a))", "true"),
+            ("selector(:has(:has(a)))", "false"),
+            ("(--x: y)", "true"),
+            ("(display: flex) and", "false"),
+            (")(", "false"),
+        ] {
+            assert_eq!(css_supports_eval(&mut e, &format!("String(CSS.supports('{t}'))")), want, "CSS.supports('{t}')");
+        }
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): ToString on the arguments (no throw for a non-string); no argument is the IDL arity
+    /// TypeError.
+    #[test]
+    fn css_supports_no_throw() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "String(CSS.supports(1, 2))"), "false");
+        assert_eq!(css_supports_eval(&mut e, "try { CSS.supports(); 'none' } catch (x) { x.name }"), "TypeError");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): the cascade reads the same oracle: `@supports (--x: y)` now applies (before SR1170
+    /// the custom property was not in the support set and #c stayed 10px).
+    #[test]
+    fn css_supports_custom_property_at_rule() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "String(document.getElementById('c').offsetWidth)"), "50");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): `CSS.escape` is cssom-1 §2.1 serialize an identifier.
+    #[test]
+    fn css_escape_serializes_identifier() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("a b#1") === "a\\ b\\#1")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("1a") === "\\31 a")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("-1") === "-\\31 ")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("-") === "\\-")"#), "true");
+        assert_eq!(css_supports_eval(&mut e, r#"String(CSS.escape("_a-bé"))"#), "_a-b\u{e9}");
+    }
+
+    /// AETHERCSSOMCSSSUPPORTS (SR1170): the §5.1 unit factories on `CSS` are unchanged.
+    #[test]
+    fn css_supports_units_pin() {
+        let mut e = css_supports_engine();
+        assert_eq!(css_supports_eval(&mut e, "CSS.px(3).toString()"), "3px");
+        assert_eq!(css_supports_eval(&mut e, "CSS.percent(50).unit"), "percent");
+    }
+
+    // ---- AETHERDIRPSEUDOAUTO (LEDGER SR1176): `:dir()` matches dir=auto by its first strong character (named tail block) ----
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): `.t:dir(rtl)` reads red, `.l:dir(ltr)` blue; dir=auto paragraphs with Hebrew-first,
+    /// Latin-first and neutral text, a child of the auto-rtl paragraph, bdi content, explicit dir pins.
+    fn dir_pseudo_auto_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><head><style>
+            .t:dir(rtl) { color: red }
+            .l:dir(ltr) { color: blue }
+        </style></head><body>
+            <p id="he" dir="auto" class="t">שלום <span id="kid" class="t">abc</span></p>
+            <p id="la" dir="auto" class="t l">abc ש</p>
+            <div dir="rtl"><p id="nr" dir="auto" class="t">123 !</p></div>
+            <p id="nl" dir="auto" class="t l">456</p>
+            <p id="bdi" dir="auto" class="t l"><bdi>שלום</bdi> abc</p>
+            <p id="xr" dir="rtl" class="t">abc</p>
+            <p id="xl" dir="ltr" class="t l">ש</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): Hebrew-first dir=auto matches `:dir(rtl)` and its child with no dir inherits it;
+    /// Latin-first matches `:dir(ltr)` (before SR1176 `#he` and `#kid` read black: dir=auto took the root's ltr).
+    #[test]
+    fn dir_pseudo_auto_first_strong() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "he", "color"), "rgb(255, 0, 0)", "hebrew-first dir=auto is rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "kid", "color"), "rgb(255, 0, 0)", "a child of the auto-rtl p inherits rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "la", "color"), "rgb(0, 0, 255)", "latin-first dir=auto is ltr");
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): neutral-only text takes the parent's direction; bdi content is skipped.
+    #[test]
+    fn dir_pseudo_auto_neutral_and_bdi() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "nr", "color"), "rgb(255, 0, 0)", "neutrals under dir=rtl: rtl");
+        assert_eq!(font_shorthand_cs(&mut e, "nl", "color"), "rgb(0, 0, 255)", "neutrals under the root: ltr");
+        assert_eq!(font_shorthand_cs(&mut e, "bdi", "color"), "rgb(0, 0, 255)", "bdi content skipped: the latin after it decides");
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): explicit dir=rtl / ltr decide whatever the text (pin).
+    #[test]
+    fn dir_pseudo_auto_explicit_pin() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "xr", "color"), "rgb(255, 0, 0)");
+        assert_eq!(font_shorthand_cs(&mut e, "xl", "color"), "rgb(0, 0, 255)");
+    }
+
+    /// AETHERDIRPSEUDOAUTO (SR1176): a text change re-matches on the next frame (`:dir()` makes the invalidation set
+    /// whole: the restyle re-cascades the document).
+    #[test]
+    fn dir_pseudo_auto_text_change_rematches() {
+        let mut e = dir_pseudo_auto_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "he", "color"), "rgb(255, 0, 0)");
+        font_synth_eval(&mut e, "document.getElementById('he').textContent = 'abc'; ''");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "he", "color"), "rgb(0, 0, 0)", "latin text: ltr, the rtl rule no longer matches");
+    }
+
+    // ---- AETHERCSSOMTEXTJUSTIFYCOLUMN (LEDGER SR1179): getComputedStyle reads the inherited text-justify keyword (named tail block) ----
+
+    fn text_justify_column_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <p id="j1" style="text-justify:inter-character">a</p>
+            <div id="j2" style="text-justify:inter-word;text-align:center"><p id="j3">b</p><p id="j4" style="text-justify:inherit">c</p><p id="j8" style="display:none">h</p></div>
+            <p id="j5" style="text-justify:distribute">d</p>
+            <p id="j6">e</p>
+            <p id="j7" style="text-justify:none">f</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): `text-justify: inter-character` reads back through the camelCase accessor and
+    /// `getPropertyValue` (before SR1179 both read "").
+    #[test]
+    fn text_justify_column_reads_back() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j1", "textJustify"), "inter-character");
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('j1')).getPropertyValue('text-justify')"), "inter-character");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): text-justify inherits: an undeclared child and an explicit `inherit` both read
+    /// the parent's `inter-word`; a `display: none` child (no box) reads the inherited keyword exactly as text-align
+    /// reads its inherited `center` there.
+    #[test]
+    fn text_justify_column_inherits() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j2", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j3", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j4", "textJustify"), "inter-word");
+        assert_eq!(font_shorthand_cs(&mut e, "j8", "textAlign"), "center", "the text-align control under display:none");
+        assert_eq!(font_shorthand_cs(&mut e, "j8", "textJustify"), "inter-word", "display:none reads the inherited keyword as text-align does");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the legacy `distribute` computes to `inter-character` (Chromium).
+    #[test]
+    fn text_justify_column_distribute() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j5", "textJustify"), "inter-character");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): an undeclared element reads the initial `auto`.
+    #[test]
+    fn text_justify_column_unset_auto() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j6", "textJustify"), "auto");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): `text-justify: none` reads `none`.
+    #[test]
+    fn text_justify_column_none() {
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "j7", "textJustify"), "none");
+    }
+
+    /// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the column is appended last at 53, after SR1127's four inset columns.
+    #[test]
+    fn text_justify_column_layout() {
+        assert_eq!(crate::css::REPORT_PROPS.len(), crate::css::REPORT_COLS);
+        assert_eq!(crate::css::REPORT_COLS, 56);
+        assert_eq!(crate::css::REPORT_PROPS[53], "text-justify");
+        let mut e = text_justify_column_engine();
+        assert_eq!(font_synth_eval(&mut e, "String(getComputedStyle(document.getElementById('j6')).length)"), "56");
+        assert_eq!(font_synth_eval(&mut e, "getComputedStyle(document.getElementById('j6')).item(53)"), "text-justify");
+    }
+
+    // ---- AETHERTEXTAREAWRAPAFFINITY (LEDGER SR1213): a wrapped textarea's caret carries affinity and a goal x; Home / End by visual row (named tail block) ----
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): SR1209's `#w` with a 4px left padding (content-box: rows still break at 200px), so
+    /// a caret at a row's start paints clear of the 2px focus ring over the border box's edge.
+    fn ta_aff_engine(value: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head><style>body{{margin:0;font:16px serif}} textarea{{display:block;margin:0;width:200px;height:160px;padding:0 0 0 4px;box-sizing:content-box;border:0;font:16px serif;resize:none}}</style></head><body><textarea id=\"w\">{value}</textarea></body></html>");
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(600, 600));
+        engine.load_html("https://example.com/", &html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): `#w` painted with the engine's OWN edit state, caret phase `on`.
+    fn ta_aff_paint(e: &mut crate::AetherEngine, on: bool) -> Vec<u8> {
+        let n = dom_by_id(e, "w");
+        e.caret_on = on;
+        e.damage_node(&n);
+        e.render_frame();
+        e.surface().to_vec()
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): (visual row, column) of the ONE caret `#w` paints among its first `nrows` rows.
+    fn ta_aff_caret(e: &mut crate::AetherEngine, nrows: usize) -> (usize, usize) {
+        let on = ta_aff_paint(e, true);
+        let off = ta_aff_paint(e, false);
+        let hits: Vec<(usize, usize)> = (0..nrows).filter_map(|r| rtl_ta_diff_cols(e, "w", r, &on, &off).first().map(|&c| (r, c))).collect();
+        assert_eq!(hits.len(), 1, "one caret painted: {hits:?}");
+        hits[0]
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): a click at the START of continuation row 2 places the boundary byte and paints the
+    /// caret on ROW 2 at its left (armed: it painted at the end of row 1); a click past row 1's end places the same byte and
+    /// paints on row 1; typing after the row-start click inserts at that byte.
+    #[test]
+    fn textarea_wrap_affinity_click_row_start() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let b1 = rows[0].len();
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + 199.0), b1, "past row 1's end (rows {rows:?})");
+        assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 0, "a click past row 1's end paints on row 1");
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, l + 1.0), b1, "row 2's first byte");
+        let (r, c) = ta_aff_caret(&mut e, rows.len() + 1);
+        assert_eq!(r, 1, "a click at row 2's start paints on row 2");
+        assert!(c <= l as usize + 1, "at row 2's left: {c}");
+        e.insert_text("Z");
+        assert_eq!(forms::control_value(&dom_by_id(&e, "w")), format!("{}Z{}", &v[..b1], &v[b1..]), "typed at the boundary byte");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): End on row 1 of a wrapped paragraph goes to row 1's END and paints on row 1 (armed:
+    /// the logical line's end); End again stays; Home then goes to row 1's start (0), not row 2's; Ctrl+End is the value's end.
+    #[test]
+    fn textarea_wrap_affinity_end_row1() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + adv.str(&rows[0][..3]) as f64), 3, "row 1, 3 in");
+        key(&mut e, "End");
+        assert_eq!(e.edit.caret, rows[0].len(), "End -> row 1's end (rows {rows:?})");
+        assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 0, "painted on row 1");
+        key(&mut e, "End");
+        assert_eq!(e.edit.caret, rows[0].len(), "End again stays");
+        key(&mut e, "Home");
+        assert_eq!(e.edit.caret, 0, "Home from row 1's end -> row 1's start");
+        key(&mut e, "Ctrl+End");
+        assert_eq!(e.edit.caret, v.len(), "Ctrl+End -> the value's end");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Home on row 2 goes to row 2's start, painted on row 2 at its left (armed: the logical
+    /// line's start, 0); Shift+End from there selects row 2 to its end with the anchor kept.
+    #[test]
+    fn textarea_wrap_affinity_home_row2() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let b1 = rows[0].len();
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, l + adv.str(&rows[1][..3]) as f64), b1 + 3, "row 2, 3 in");
+        key(&mut e, "Home");
+        assert_eq!(e.edit.caret, b1, "Home -> row 2's start (rows {rows:?})");
+        let (r, c) = ta_aff_caret(&mut e, rows.len() + 1);
+        assert_eq!(r, 1, "painted on row 2");
+        assert!(c <= l as usize + 1, "at row 2's left: {c}");
+        key(&mut e, "Shift+End");
+        assert_eq!((e.edit.caret, e.edit.anchor), (b1 + rows[1].len(), b1), "Shift+End -> row 2's end, anchor kept");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Down from column 0 of row 1 lands on row 2's FIRST byte painted on row 2 (armed: it
+    /// stepped one boundary on, column 1); a second Down goes on to row 3's first byte.
+    #[test]
+    fn textarea_wrap_affinity_down_row_start() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + 0.5), 0, "row 1 column 0");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, rows[0].len(), "Down -> row 2's first byte (rows {rows:?})");
+        assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 1, "painted on row 2");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, rows[0].len() + rows[1].len(), "Down again -> row 3's first byte");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Down, Down, Up, Up through a SHORT middle line keeps the goal x: row 3 lands at
+    /// row 1's column, and back on row 1 at the same column (armed: the short row snapped the column left for good); a Right
+    /// clears the goal (the next Down, Down lands at the NEW column).
+    #[test]
+    fn textarea_wrap_affinity_goal_x() {
+        let long = "abcdefghijklmnopqrst";
+        let v = format!("{long}\nab\n{long}");
+        let mut e = ta_aff_engine(&v);
+        assert_eq!(ta_wrap_rows(&e, long).len(), 1, "the long line fits one row");
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let s3 = long.len() + 1 + 3;
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + adv.str(&long[..15]) as f64), 15, "row 1 column 15");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, long.len() + 1 + 2, "Down -> the short row's end");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, s3 + 15, "Down again -> row 3 at the goal column 15");
+        key(&mut e, "Up");
+        key(&mut e, "Up");
+        assert_eq!(e.edit.caret, 15, "Up, Up -> row 1 column 15");
+        key(&mut e, "Right");
+        key(&mut e, "Down");
+        key(&mut e, "Down");
+        assert_eq!(e.edit.caret, s3 + 16, "after Right the goal is column 16");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): Shift+Home from row 2, 3 in, selects back to row 2's start (armed: to 0) with the
+    /// anchor kept; Shift+End from there extends to row 2's end (armed: the logical end).
+    #[test]
+    fn textarea_wrap_affinity_shift_home_end() {
+        let v = format!("{TA_WRAP_P1}\nnext para");
+        let mut e = ta_aff_engine(&v);
+        let rows = ta_wrap_rows(&e, TA_WRAP_P1);
+        let adv = rtl_field_adv(&e, "w");
+        let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
+        let b1 = rows[0].len();
+        assert_eq!(rtl_ta_click(&mut e, "w", 1, l + adv.str(&rows[1][..3]) as f64), b1 + 3, "row 2, 3 in");
+        key(&mut e, "Shift+Home");
+        assert_eq!((e.edit.caret, e.edit.anchor), (b1, b1 + 3), "Shift+Home -> row 2's start, anchor kept (rows {rows:?})");
+        key(&mut e, "Shift+End");
+        assert_eq!((e.edit.caret, e.edit.anchor), (b1 + rows[1].len(), b1 + 3), "Shift+End -> row 2's end, anchor kept");
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): EditState equality pin: the new fields never turn a no-op key into Moved (`key()`
+    /// clears them before it snapshots `before`), and a fresh `at()` equals the old two-field state's defaults.
+    #[test]
+    fn textarea_wrap_affinity_state_eq_pin() {
+        use forms::edit::{EditState, Outcome};
+        let mut s = EditState { upstream: true, goal_x: Some(1.5f32.to_bits()), ..EditState::at(0) };
+        assert_eq!(s.key(&mut "ab".to_string(), "Left", true), Outcome::Consumed, "Left at 0 stays Consumed");
+        assert_eq!(s, EditState::at(0), "and leaves a plain downstream caret");
+        assert_eq!(EditState::at(3), EditState { caret: 3, anchor: 3, ..Default::default() });
+    }
+
+    // ---- AETHERCSSOMMARGINAUTORESOLVED (LEDGER SR1180): the margin columns read the used px from the box's layout (named tail block) ----
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): 1000x600, body margin 0, an 800px parent `#w` holding a 600px `margin: 0 auto`
+    /// block `#c`, a `margin-left: 10%; margin-top: 5%` block `#pc`, a `margin-left: -5%` block `#ng`, a 200px `margin: auto 0`
+    /// block `#va`, a `display: none; margin: 0 auto` block `#dn` and a `margin: 8px` block `#m8`; a 400px flex row `#f` holding
+    /// a 100px `margin-left: auto` item `#fa`.
+    fn margin_auto_resolved_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="w" style="width:800px">
+                <div id="c" style="width:600px;margin:0 auto">c</div>
+                <div id="pc" style="margin-left:10%;margin-top:5%">p</div>
+                <div id="ng" style="margin-left:-5%">n</div>
+                <div id="va" style="width:200px;margin:auto 0">v</div>
+                <div id="dn" style="display:none;margin:0 auto">d</div>
+                <div id="m8" style="margin:8px">m</div>
+            </div>
+            <div id="f" style="display:flex;width:400px"><div id="fa" style="width:100px;margin-left:auto">a</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1000, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): a 600px `margin: 0 auto` block in an 800px parent reads the used 100px on
+    /// both sides (before SR1180: `auto`), and the composed `margin` reads `0px 100px`.
+    #[test]
+    fn margin_auto_resolved_centred_block() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginLeft"), "100px", "armed: margin-left: auto is the used px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginRight"), "100px", "armed: margin-right: auto is the used px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "marginTop"), "0px");
+        assert_eq!(font_shorthand_cs(&mut e, "c", "getPropertyValue('margin')"), "0px 100px", "the shorthand composes from the columns");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): percentage margins resolve against the 800px containing block (before
+    /// SR1180: `10%`): `margin-left: 10%` reads `80px`, a block-flow `margin-top: 5%` reads `40px` (computed from the style:
+    /// the collapse pass rewrites the vertical layout value), and a negative `margin-left: -5%` reads `-40px`.
+    #[test]
+    fn margin_auto_resolved_percent() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "marginLeft"), "80px", "armed: 10% of 800");
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "marginTop"), "40px", "armed: 5% of the containing block width");
+        assert_eq!(font_shorthand_cs(&mut e, "ng", "marginLeft"), "-40px", "armed: a negative percentage resolves to negative px");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): a vertical `auto` margin in block flow is 0 (CSS 2.2 §10.6.3; before SR1180:
+    /// `auto`), and a flex item's `margin-left: auto` reads the main-axis free space it took (400 - 100).
+    #[test]
+    fn margin_auto_resolved_flex_item() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "va", "marginTop"), "0px", "armed: block-flow vertical auto is 0");
+        assert_eq!(font_shorthand_cs(&mut e, "va", "marginBottom"), "0px", "armed: block-flow vertical auto is 0");
+        assert_eq!(font_shorthand_cs(&mut e, "fa", "marginLeft"), "300px", "armed: the flex item's used auto margin");
+    }
+
+    /// AETHERCSSOMMARGINAUTORESOLVED (SR1180): pins: an element without a box keeps the computed `auto`; a fixed `margin: 8px`
+    /// reads its px unchanged.
+    #[test]
+    fn margin_auto_resolved_boxless_and_fixed_pins() {
+        let mut e = margin_auto_resolved_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "marginLeft"), "auto", "display: none keeps the computed value");
+        assert_eq!(font_shorthand_cs(&mut e, "m8", "marginLeft"), "8px");
+        assert_eq!(font_shorthand_cs(&mut e, "m8", "getPropertyValue('margin')"), "8px");
+    }
+
+    // ---- AETHERCSSOMPADDINGPERCENTRESOLVED (LEDGER SR1187): padding / inset columns read the used px from the box's layout (named tail block) ----
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): 800x600, body margin 0: percent paddings in an 800px parent, a boxless and an
+    /// inline one; relative, absolute (its parent the containing block, and a static parent under a positioned grandparent),
+    /// static, sticky and fixed boxes.
+    fn resolved_padding_inset_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="fx" style="position:fixed;bottom:10px;left:0;width:20px;height:30px"></div>
+            <div style="width:800px"><div id="pp" style="padding-left:10%">p</div><span id="ps" style="padding-left:10%">s</span></div>
+            <div style="display:none"><div id="pn" style="padding-left:10%">n</div></div>
+            <div id="r1" style="position:relative;top:10px">r</div>
+            <div id="r2" style="position:relative;left:10%">r</div>
+            <div style="position:relative;width:400px;height:200px"><div id="a1" style="position:absolute;left:25%;top:0;width:50px;height:20px"></div></div>
+            <div style="position:relative;width:400px;height:200px;padding:10px"><div style="margin-left:30px"><div id="a2" style="position:absolute;right:0;top:0;width:50px;height:20px"></div></div></div>
+            <div id="s1" style="top:10px">s</div>
+            <div id="k1" style="position:sticky;top:0">k</div>
+            <div id="k2" style="position:sticky;left:10%">k</div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): `padding-left: 10%` in an 800px parent reads the used `80px`; a boxless
+    /// element and an inline-level box keep the computed `10%`.
+    #[test]
+    fn resolved_padding_inset_padding_percent() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pp", "paddingLeft"), "80px", "armed: 10% of 800 read `10%` before");
+        assert_eq!(font_shorthand_cs(&mut e, "pn", "paddingLeft"), "10%", "display: none keeps the computed value");
+        assert_eq!(font_shorthand_cs(&mut e, "ps", "paddingLeft"), "10%", "an inline box keeps the computed value");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a relative box's auto side reads 0 or the negated opposite side; a percentage
+    /// resolves against the parent's content box.
+    #[test]
+    fn resolved_padding_inset_relative() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "r1"), ["10px", "0px", "-10px", "0px"], "armed: top 10px, the auto sides read auto before");
+        assert_eq!(inset_columns_of(&mut e, "r2"), ["0px", "-80px", "0px", "80px"], "armed: left 10% of 800");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): an absolutely positioned box's percentage resolves against its containing
+    /// block and its auto sides read the used offset from the containing block's padding edge, also when the containing block
+    /// is a positioned grandparent (layout_core's abs_containing_block); a fixed box's auto top is its offset in the viewport.
+    #[test]
+    fn resolved_padding_inset_abs() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(inset_columns_of(&mut e, "a1"), ["0px", "250px", "180px", "100px"], "armed: left 25% of 400, right / bottom auto");
+        assert_eq!(font_shorthand_cs(&mut e, "a2", "left"), "370px", "armed: right 0 in the grandparent's 420px padding box");
+        assert_eq!(font_shorthand_cs(&mut e, "fx", "top"), "560px", "armed: a fixed box's auto top is 600 - 10 - 30");
+    }
+
+    /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): a static box keeps the computed value; a sticky box's length keeps itself,
+    /// its percentage resolves against the parent's content box, its auto stays `auto`.
+    #[test]
+    fn resolved_padding_inset_static_sticky() {
+        let mut e = resolved_padding_inset_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "top"), "10px", "static top 10px");
+        assert_eq!(font_shorthand_cs(&mut e, "s1", "left"), "auto", "static left auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "top"), "0px", "sticky top 0");
+        assert_eq!(font_shorthand_cs(&mut e, "k1", "left"), "auto", "sticky auto stays auto");
+        assert_eq!(font_shorthand_cs(&mut e, "k2", "left"), "80px", "armed: sticky left 10% of 800");
+    }
+
+    // ---- AETHERCSSOMWIDTHHEIGHTUSED (LEDGER SR1194): getComputedStyle width / height read the used size behind box_used (named tail block) ----
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): 1000x600, body margin 0, an 800px parent `#w` holding a 50% block `#pc`, an auto
+    /// block `#au`, a `height: auto` one-line block `#ha`, a 300px content-box block `#px` with 10px padding and a 2px border,
+    /// a 200px border-box block `#bb` with 20px padding and a 5px border, an inline span `#sp`, a `display: none; width: 50%`
+    /// block `#dn` holding a 20px `#dnc`, a 400px flex row `#f` holding a `flex: 1` item `#fi` and a 100px sibling, a 30x20
+    /// img `#im` and a 40px inline-block `#ib` with 3px padding.
+    fn resolved_width_height_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0">
+            <div id="w" style="width:800px">
+                <div id="pc" style="width:50%">b</div>
+                <div id="au">c</div>
+                <div id="ha" style="height:auto">line</div>
+                <div id="px" style="width:300px;padding:10px;border:2px solid">a</div>
+                <div id="bb" style="box-sizing:border-box;width:200px;padding:20px;border:5px solid">d</div>
+                <span id="sp">span text</span>
+                <div id="dn" style="display:none;width:50%"><div id="dnc" style="width:20px">x</div></div>
+                <div id="f" style="display:flex;width:400px"><div id="fi" style="flex:1">e</div><div style="width:100px">g</div></div>
+                <img id="im" style="width:30px;height:20px">
+                <span id="ib" style="display:inline-block;width:40px;padding:3px">h</span>
+            </div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1000, 600));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn resolved_offset(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        font_synth_eval(e, &format!("String(document.getElementById('{id}').{prop})"))
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a percentage width reads the used px (`50%` of 800 -> 400px), an auto block its
+    /// used width, and an auto height its used content height (the offsetHeight of a box without padding or border).
+    #[test]
+    fn resolved_width_height_percent_auto() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "width"), "400px", "width: 50% in an 800px parent");
+        assert_eq!(font_shorthand_cs(&mut e, "au", "width"), "800px", "auto block: its used width");
+        let oh = resolved_offset(&mut e, "ha", "offsetHeight");
+        assert_ne!(oh, "0", "the one-line block has a height");
+        assert_eq!(font_shorthand_cs(&mut e, "ha", "height"), format!("{oh}px"), "height: auto reads the used content height");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's UsedBoxSize: a content-box box reads its content box (300px, not the
+    /// 324px border box it read before SR1194), a border-box box reads its border box (200px, and 68px tall: 18px content +
+    /// 40px padding + 10px border).
+    #[test]
+    fn resolved_width_height_box_sizing() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "px", "width"), "300px", "content-box: the content width");
+        let oh: f64 = resolved_offset(&mut e, "px", "offsetHeight").parse().unwrap();
+        assert_eq!(font_shorthand_cs(&mut e, "px", "height"), format!("{}px", oh - 24.0), "content-box: offsetHeight minus padding and border");
+        assert_eq!(font_shorthand_cs(&mut e, "bb", "width"), "200px", "border-box: the border-box width");
+        let bh = resolved_offset(&mut e, "bb", "offsetHeight");
+        assert_eq!(font_shorthand_cs(&mut e, "bb", "height"), format!("{bh}px"), "border-box: the border-box height");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a non-replaced inline keeps the computed value (`auto`; before SR1194 it read its
+    /// 800px fragment); an element without a box keeps the computed value (`50%`, the child's `20px`, `auto` heights; before
+    /// SR1194 they read 0px).
+    #[test]
+    fn resolved_width_height_computed_fallback() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "sp", "width"), "auto", "inline span: width");
+        assert_eq!(font_shorthand_cs(&mut e, "sp", "height"), "auto", "inline span: height");
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "width"), "50%", "display: none: the computed width");
+        assert_eq!(font_shorthand_cs(&mut e, "dn", "height"), "auto", "display: none: the computed height");
+        assert_eq!(font_shorthand_cs(&mut e, "dnc", "width"), "20px", "inside display: none: the computed width");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): a flex item reads its flexed width (400 - 100 = 300px); an img and an
+    /// inline-block are atomic inline-level boxes and read their used content size (30x20, and 40px not the 46px border box).
+    #[test]
+    fn resolved_width_height_flex_atomic() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "fi", "width"), "300px", "flex: 1 item");
+        assert_eq!(font_shorthand_cs(&mut e, "im", "width"), "30px", "img width");
+        assert_eq!(font_shorthand_cs(&mut e, "im", "height"), "20px", "img height");
+        assert_eq!(font_shorthand_cs(&mut e, "ib", "width"), "40px", "inline-block: the content width");
+    }
+
+    /// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): after a script style write the value follows the relayout, and `el.style.width`
+    /// (the declared value) is not the used value.
+    #[test]
+    fn resolved_width_height_script_write() {
+        let mut e = resolved_width_height_engine();
+        assert_eq!(font_synth_eval(&mut e, "document.getElementById('pc').style.width"), "50%", "the declared value is unmoved");
+        font_synth_eval(&mut e, "document.getElementById('au').style.width = '250px'; ''");
+        assert_eq!(font_shorthand_cs(&mut e, "au", "width"), "250px", "after the style write");
+        font_synth_eval(&mut e, "document.getElementById('w').style.width = '600px'; ''");
+        assert_eq!(font_shorthand_cs(&mut e, "pc", "width"), "300px", "50% follows the parent's new width");
+    }
+
+    // ---- AETHERCENTERMAXWIDTHAUTHORAUTO (LEDGER SR1196): an author width: auto + max-width block takes the placeholder road (named tail block) ----
+
+    /// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): `<center><div style="width: auto; max-width: 300px; background: blue">x</div>`
+    /// at 800 paints its 300px band from x 250 (Chromium); armed: before SR1196 the box shrank to the "x" and the band was
+    /// a few pixels around x 400.
+    #[test]
+    fn center_maxwidth_author_auto_band_engine() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><center><div id="a" style="width: auto; max-width: 300px; height: 20px; background: #0000ff">x</div></center></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(800, 200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        let left = js_num(&mut engine, "document.getElementById('a').getBoundingClientRect().left");
+        let width = js_num(&mut engine, "document.getElementById('a').getBoundingClientRect().width");
+        assert_eq!((left, width), (250.0, 300.0), "the box is 300 wide at x 250");
+        assert_eq!(imgalt_px(&engine, 260, 15), (0, 0, 255), "armed: the band is painted at x 260");
+        assert_eq!(imgalt_px(&engine, 540, 15), (0, 0, 255), "and at x 540");
+        assert_eq!(imgalt_px(&engine, 240, 15), (255, 255, 255), "white left of x 250");
+        assert_eq!(imgalt_px(&engine, 560, 15), (255, 255, 255), "white right of x 550");
+    }
+
+    // ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): initial / unset clear a link's own underline; revert brings back the tag's (named tail block) ----
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): 20px serif black rows 20px apart, red decorations (the colour longhand,
+    /// never the line): `#cu` a div holding a link declaring `text-decoration: unset`; `#ci` a link under an earlier
+    /// `text-decoration-line: underline` rule then `initial`; `#cr` a link under an author `text-decoration: none` then
+    /// `text-decoration-line: revert`; `#cs` a span declaring `revert`; `#cai` / `#cau` links with `all: initial` / `all: unset`;
+    /// `#car` a link with `all: revert`; `#tu` the underline-only div twin; `#pi` an underlined div holding the span `#pil`
+    /// declaring `text-decoration-line: inherit`.
+    fn text_decoration_line_csswide_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            a, span { text-decoration-color: red }
+            a.i { text-decoration-line: underline }
+            a.i { text-decoration-line: initial }
+            a.r { text-decoration: none red }
+            a.r.v { text-decoration-line: revert }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="cu"><a id="cul" href="#x" style="text-decoration: unset; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="ci"><a id="cil" class="i" href="#x">Hgjx Hgjx</a></div>
+            <div id="cr"><a id="crl" class="r v" href="#x">Hgjx Hgjx</a></div>
+            <div id="cs"><span id="csl" style="text-decoration-line: revert">Hgjx Hgjx</span></div>
+            <div id="cai"><a id="cail" href="#x" style="all: initial; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="cau"><a id="caul" href="#x" style="all: unset; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="car"><a id="carl" href="#x" style="all: revert; color: black; text-decoration-color: red">Hgjx Hgjx</a></div>
+            <div id="tu" style="text-decoration: underline red">Hgjx Hgjx</div>
+            <div id="pi" style="text-decoration: underline red"><span id="pil" style="text-decoration-line: inherit">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `<a style="text-decoration: unset">` paints no red row and reads
+    /// textDecorationLine `none` (Chromium: unset on a non-inherited property is its initial `none`, over the UA underline).
+    /// Armed: before SR1182 the keyword was dropped and the link painted the twin's underline band.
+    #[test]
+    fn text_decoration_line_csswide_unset_link() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert!(!text_decoration_line_reset_rows(&mut e, "tu").is_empty(), "the twin paints its underline");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "cu"), Vec::<i64>::new(), "unset: no underline (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "cul", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: initial` over an earlier `underline` rule: no red
+    /// row, `none` (armed: the earlier rule stood).
+    #[test]
+    fn text_decoration_line_csswide_initial_over_rule() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "ci"), Vec::<i64>::new(), "initial: no underline (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "cil", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` on a link under an author `text-decoration: none` brings back the
+    /// UA underline: the twin's band, `underline` (armed: the author none stood, no row).
+    #[test]
+    fn text_decoration_line_csswide_revert_link() {
+        let mut e = text_decoration_line_csswide_engine();
+        let (link, under) = (text_decoration_line_reset_rows(&mut e, "cr"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert!(!under.is_empty(), "the twin paints: {under:?}");
+        assert_eq!(link, under, "revert: the UA underline band (armed)");
+        assert_eq!(font_shorthand_cs(&mut e, "crl", "textDecorationLine"), "underline");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` on a span: the tag road has no line: no row, `none`.
+    #[test]
+    fn text_decoration_line_csswide_revert_span() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "cs"), Vec::<i64>::new());
+        assert_eq!(font_shorthand_cs(&mut e, "csl", "textDecorationLine"), "none");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `all: initial` and `all: unset` on a link clear its underline (the line set
+    /// is one of `all`'s longhands; armed: the UA underline stood); `all: revert` keeps it (the tag road; the twin's band).
+    #[test]
+    fn text_decoration_line_csswide_all() {
+        let mut e = text_decoration_line_csswide_engine();
+        for (id, el) in [("cai", "cail"), ("cau", "caul")] {
+            assert_eq!(text_decoration_line_reset_rows(&mut e, id), Vec::<i64>::new(), "#{id}: no underline (armed)");
+            assert_eq!(font_shorthand_cs(&mut e, el, "textDecorationLine"), "none", "#{el}");
+        }
+        let (rev, under) = (text_decoration_line_reset_rows(&mut e, "car"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert_eq!(rev, under, "all: revert keeps the UA underline");
+        assert_eq!(font_shorthand_cs(&mut e, "carl", "textDecorationLine"), "underline");
+    }
+
+    /// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `text-decoration-line: inherit` on the span: SR1189 copies the parent's
+    /// own underline (it read `none` while inherit was dropped); the band is the propagated one's.
+    #[test]
+    fn text_decoration_line_csswide_inherit_owed() {
+        let mut e = text_decoration_line_csswide_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "pil", "textDecorationLine"), "underline", "inherit copies the parent's underline"); // SR1189: was `none` (inherit dropped)
+        let (both, under) = (text_decoration_line_reset_rows(&mut e, "pi"), text_decoration_line_reset_rows(&mut e, "tu"));
+        assert_eq!(both, under, "the propagated underline paints");
+    }
+
+    // ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): text-decoration-line / unicode-bidi inherit copy the parent's computed value (named tail block) ----
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): 20px serif black rows 20px apart, red decorations (the colour longhand):
+    /// `#sl` an `<s>` holding a link declaring `text-decoration-line: inherit`, `#sa` its plain-link twin, `#ss` the strike
+    /// twin; `#pl` plain text holding a link declaring `text-decoration: inherit`, `#pa` its twin; `#rs` an underlined span
+    /// (`#rsp`) holding an inherit link `#rsa` and a plain link `#rsb` (the restyle probe); `#bd` / `#bn` a `bdo dir=rtl`
+    /// holding a `direction: ltr` span with / without `unicode-bidi: inherit`, the `abc` / `cba` references, `#pdi` an
+    /// inherit span under a plain div.
+    fn noninherited_inherit_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            s, a, span { text-decoration-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="sl"><s><a id="sla" href="#x" style="text-decoration-line: inherit">Hgjx Hgjx</a></s></div>
+            <div id="sa"><s><a id="saa" href="#x">Hgjx Hgjx</a></s></div>
+            <div id="ss"><s>Hgjx Hgjx</s></div>
+            <div id="pl">Hgjx <a id="pla" href="#x" style="text-decoration: inherit">Hgjx</a></div>
+            <div id="pa">Hgjx <a id="paa" href="#x">Hgjx</a></div>
+            <div id="rs"><span id="rsp" style="text-decoration-line: underline"><a id="rsa" href="#x" style="text-decoration-line: inherit">Hgjx</a> <a id="rsb" href="#x">Hgjx</a></span></div>
+            <div id="bd"><bdo dir="rtl"><span id="bdi" style="direction: ltr; unicode-bidi: inherit">abc</span></bdo></div>
+            <div id="bn"><bdo dir="rtl"><span id="bdn" style="direction: ltr">abc</span></bdo></div>
+            <div><span id="nabc">abc</span></div>
+            <div><span id="ncba">cba</span></div>
+            <div id="pd"><span id="pdi" style="unicode-bidi: inherit">x</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 800));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `<s><a style="text-decoration-line: inherit">` paints only the `<s>` twin's
+    /// strike band and reads `line-through` (the parent's own set: no underline); the plain-link twin paints the strike AND
+    /// its UA underline and reads `underline` (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_strike_link() {
+        let mut e = noninherited_inherit_engine();
+        let (link, twin, strike) = (text_decoration_line_reset_rows(&mut e, "sl"), text_decoration_line_reset_rows(&mut e, "sa"), text_decoration_line_reset_rows(&mut e, "ss"));
+        assert!(!strike.is_empty(), "the <s> twin paints its strike");
+        assert!(twin.len() > strike.len() && strike.iter().all(|r| twin.contains(r)), "the plain link adds its underline (armed): {twin:?} vs {strike:?}");
+        assert_eq!(link, strike, "inherit: the strike band only");
+        assert_eq!(font_shorthand_cs(&mut e, "sla", "textDecorationLine"), "line-through");
+        assert_eq!(font_shorthand_cs(&mut e, "saa", "textDecorationLine"), "underline", "armed");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `a { text-decoration: inherit }` inside plain text paints no red row and
+    /// reads `none` (the link looks like its surrounding text); the twin link underlines (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_plain_link() {
+        let mut e = noninherited_inherit_engine();
+        assert!(!text_decoration_line_reset_rows(&mut e, "pa").is_empty(), "the twin link underlines (armed)");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "pl"), Vec::<i64>::new(), "inherit: no underline");
+        assert_eq!(font_shorthand_cs(&mut e, "pla", "textDecorationLine"), "none");
+        assert_eq!(font_shorthand_cs(&mut e, "paa", "textDecorationLine"), "underline", "armed");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): restyle: the parent span's line goes underline -> overline; on relayout the
+    /// inherit link follows (`overline`) while the plain link keeps its UA `underline` (armed).
+    #[test]
+    fn text_decoration_noninherited_inherit_restyle() {
+        let mut e = noninherited_inherit_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "rsa", "textDecorationLine"), "underline", "before: the parent's underline");
+        font_synth_eval(&mut e, "document.getElementById('rsp').setAttribute('style', 'text-decoration-line: overline'); 'ok'");
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "rsa", "textDecorationLine"), "overline", "after: the inherit link follows");
+        assert_eq!(font_shorthand_cs(&mut e, "rsb", "textDecorationLine"), "underline", "the plain link keeps its UA underline (armed)");
+    }
+
+    /// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): under `<bdo dir=rtl>` a `direction: ltr` span declaring `unicode-bidi:
+    /// inherit` takes the bdo's isolate-override and overrides in its own ltr direction: paints abc; the twin (normal) keeps
+    /// the bdo's RLO and paints cba (armed). getComputedStyle reads isolate-override (armed: normal), and normal under a
+    /// plain div.
+    #[test]
+    fn unicode_bidi_noninherited_inherit_bdo() {
+        let mut e = noninherited_inherit_engine();
+        let (inh, twin, abc, cba) = (unicode_bidi_mask(&mut e, "bdi"), unicode_bidi_mask(&mut e, "bdn"), unicode_bidi_mask(&mut e, "nabc"), unicode_bidi_mask(&mut e, "ncba"));
+        let far = unicode_bidi_diff(&abc, &cba);
+        assert!(far > 0, "abc and cba differ");
+        assert!(unicode_bidi_diff(&twin, &cba) * 4 < far, "the twin keeps the bdo's RLO: cba (armed)");
+        assert!(unicode_bidi_diff(&inh, &abc) * 4 < far, "inherit: isolate-override in ltr paints abc");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "bdi"), "isolate-override");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "bdn"), "normal", "armed");
+        assert_eq!(cssom_unicode_bidi_cs(&mut e, "pdi"), "normal", "under a plain div");
+    }
+
+    // ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): abbr[title] / acronym[title] dotted underline, sub / sup computed vertical-align (named tail block) ----
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): the fixture: decorations in red so the painted rows and columns are countable;
+    /// a solid `<u>` twin and a plain link twin for the bands; sub / sup with and without an author vertical-align.
+    fn ua_abbr_title_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            abbr, acronym, u, a { text-decoration-color: red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="dt"><abbr id="at" title="x">Hgjx Hgjx</abbr></div>
+            <div id="dc"><acronym id="ac" title="x">Hgjx Hgjx</acronym></div>
+            <div id="du"><u id="au">Hgjx Hgjx</u></div>
+            <div id="db"><abbr id="ab">Hgjx Hgjx</abbr></div>
+            <div id="dn"><abbr id="an" title="x" style="text-decoration: none">Hgjx Hgjx</abbr></div>
+            <div id="dl"><a href="#x"><abbr id="al" title="x">Hgjx Hgjx</abbr></a></div>
+            <div id="dk"><a href="#x" id="ak">Hgjx Hgjx</a></div>
+            <div>x<sub id="vb">2</sub><sup id="vp">2</sup><sup id="vt" style="vertical-align: top">2</sup><sub id="vi" style="vertical-align: initial">2</sub></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 1200));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): HTML §15.3.4 `abbr[title], acronym[title] { text-decoration: dotted underline }`:
+    /// both read `underline` / `dotted` (armed: none / solid before SR1207).
+    #[test]
+    fn ua_abbr_title_computed_dotted() {
+        let mut e = ua_abbr_title_engine();
+        for id in ["at", "ac"] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationLine"), "underline", "#{id} (armed: none)");
+            assert_eq!(font_shorthand_cs(&mut e, id, "textDecorationStyle"), "dotted", "#{id} (armed: solid)");
+        }
+        assert_eq!(font_shorthand_cs(&mut e, "au", "textDecorationStyle"), "solid", "the u twin stays solid");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): `<abbr title>` paints the u twin's underline rows (armed: no red row), dotted:
+    /// fewer red columns than the solid twin over the same text.
+    #[test]
+    fn ua_abbr_title_paints_dotted_band() {
+        let mut e = ua_abbr_title_engine();
+        let (abbr, u) = (text_decoration_line_reset_rows(&mut e, "dt"), text_decoration_line_reset_rows(&mut e, "du"));
+        assert!(!u.is_empty(), "the u twin underlines");
+        assert_eq!(abbr, u, "abbr[title] paints the u band (armed: no red row)");
+        let (ac, uc) = (text_decoration_style_red(&mut e, "dt").1.len(), text_decoration_style_red(&mut e, "du").1.len());
+        assert!(ac > 0 && ac < uc, "dotted: {ac} red columns against the solid twin's {uc}");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): a bare `<abbr>` (no title) does not underline: `none`, no red row.
+    #[test]
+    fn ua_abbr_title_no_title_none() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "ab", "textDecorationLine"), "none");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "db"), Vec::<i64>::new(), "no underline row");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): an author `text-decoration: none` beats the UA dotted underline: `none`, the
+    /// shorthand's style `solid`, no red row.
+    #[test]
+    fn ua_abbr_title_author_none_wins() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "an", "textDecorationLine"), "none");
+        assert_eq!(font_shorthand_cs(&mut e, "an", "textDecorationStyle"), "solid", "the shorthand resets the style");
+        assert_eq!(text_decoration_line_reset_rows(&mut e, "dn"), Vec::<i64>::new(), "no underline row");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): `<abbr title>` inside `<a>` paints ONE underline band: the plain link twin's rows.
+    #[test]
+    fn ua_abbr_title_in_link_one_band() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "al", "textDecorationLine"), "underline");
+        let (inlink, link) = (text_decoration_line_reset_rows(&mut e, "dl"), text_decoration_line_reset_rows(&mut e, "dk"));
+        assert!(!link.is_empty(), "the link twin underlines");
+        assert_eq!(inlink, link, "one underline band");
+    }
+
+    /// AETHERUAABBRTITLEDOTTED (SR1207): html.css `sub { vertical-align: sub }` / `sup { vertical-align: super }`: the
+    /// computed value reads `sub` / `super` (armed: baseline), the SAME table the painted shift reads (sup above sub); an
+    /// author `vertical-align: top` wins and `initial` reads baseline.
+    #[test]
+    fn vertical_align_ua_subsup_cssom() {
+        let mut e = ua_abbr_title_engine();
+        assert_eq!(font_shorthand_cs(&mut e, "vb", "verticalAlign"), "sub", "armed: baseline");
+        assert_eq!(font_shorthand_cs(&mut e, "vp", "verticalAlign"), "super", "armed: baseline");
+        assert_eq!(font_shorthand_cs(&mut e, "vt", "verticalAlign"), "top", "the author value wins");
+        assert_eq!(font_shorthand_cs(&mut e, "vi", "verticalAlign"), "baseline", "initial");
+        assert!(imgalt_rect(&mut e, "vp").1 < imgalt_rect(&mut e, "vb").1, "the painted shift: sup above sub");
+    }
+
+    // ---- AETHERDECOPERLINEINK (LEDGER SR1210): each decorating box paints its own line(s) in its own ink, ancestors' lines stacked (named tail block) ----
+
+    /// AETHERDECOPERLINEINK (SR1210): 20px serif black rows 20px apart (links black too, so blue / green pixels are only
+    /// decoration): `#us` an `<s>` under `underline red`, `#tw` the underline-red twin, `#st` the red-strike twin; `#nn` a
+    /// blue underline (offset 0) inside a red 3px underline (offset 4px), `#no` / `#ni` the outer / inner twins; `#gc` a
+    /// bare `text-decoration-color: green` span under `underline red`; `#al` `abbr[title]` (blue, dotted) in a link (red),
+    /// `#lk` the link twin; `#nk` a blue `text-decoration: none` span under `underline red`; `#au` `<a><u>` both red; `#pk` SR1122's original
+    /// `#pp` (a div `underline` with no colour holding a `line-through red` span).
+    fn deco_per_line_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div { margin: 0 0 20px }
+            a { color: black; text-decoration-color: red }
+            u { text-decoration-color: red }
+            abbr { text-decoration-color: blue }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div id="us"><span style="text-decoration: underline red"><s id="uss">Hgjx Hgjx</s></span></div>
+            <div id="tw"><span style="text-decoration: underline red">Hgjx Hgjx</span></div>
+            <div id="st"><s style="text-decoration-color: red">Hgjx Hgjx</s></div>
+            <div id="nn"><span style="text-decoration: underline red 3px; text-underline-offset: 4px"><span style="text-decoration: underline blue; text-underline-offset: 0px">Hgjx Hgjx</span></span></div>
+            <div id="no"><span style="text-decoration: underline red 3px; text-underline-offset: 4px">Hgjx Hgjx</span></div>
+            <div id="ni"><span style="text-decoration: underline blue; text-underline-offset: 0px">Hgjx Hgjx</span></div>
+            <div id="gc"><span style="text-decoration: underline red"><span style="text-decoration-color: green">Hgjx Hgjx</span></span></div>
+            <div id="al"><a href="#x"><abbr title="x">Hgjx Hgjx</abbr></a></div>
+            <div id="lk"><a href="#x">Hgjx Hgjx</a></div>
+            <div id="nk"><span style="text-decoration: underline red"><span style="color: blue; text-decoration: none">Hgjx Hgjx</span></span></div>
+            <div id="au"><a href="#x"><u>Hgjx Hgjx</u></a></div>
+            <div id="pk" style="text-decoration: underline"><span id="pks" style="text-decoration: line-through red">Hgjx Hgjx</span></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): element `id`'s rows holding a pixel `hue` accepts (its rect extended 8px down), each
+    /// measured from its own box top; and the count of such pixels.
+    fn deco_per_line_rows(e: &mut crate::AetherEngine, id: &str, hue: fn((u8, u8, u8)) -> bool) -> (Vec<i64>, usize) {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = (t.floor().max(0.0) as usize, ((t + h).ceil() as usize + 8).min(sh));
+        let (mut rows, mut n) = (Vec::new(), 0);
+        for y in y0..y1 {
+            let k = (x0..x1).filter(|&x| hue(imgalt_px(e, x, y))).count();
+            if k > 0 {
+                rows.push(y as i64 - t.floor() as i64);
+                n += k;
+            }
+        }
+        (rows, n)
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `<s>` under `text-decoration: underline red` keeps the red underline (the twin's
+    /// rows, no more) AND strikes in its OWN ink: every row of the red-strike twin's band is black across 90% of the s
+    /// box (armed: the strike painted red, the ancestor's one colour).
+    #[test]
+    fn deco_per_line_ink_strike_keeps_own_colour() {
+        let mut e = deco_per_line_engine();
+        let (us, tw) = (deco_per_line_rows(&mut e, "us", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert!(!tw.is_empty(), "the twin underlines red");
+        assert_eq!(us, tw, "only the underline is red (armed: the strike too)");
+        let band = deco_per_line_rows(&mut e, "st", css_wide_red).0;
+        assert!(!band.is_empty(), "the strike twin paints its band");
+        let (l, _, w, _) = imgalt_rect(&mut e, "uss");
+        let top = imgalt_rect(&mut e, "us").1.floor() as i64;
+        let (x0, x1) = (l.ceil() as usize, (l + w).floor() as usize);
+        for r in band {
+            let y = (top + r) as usize;
+            let k = (x0..x1).filter(|&x| { let c = imgalt_px(&e, x, y); c.0 < 60 && c.1 < 60 && c.2 < 60 }).count();
+            assert!(k * 10 >= (x1 - x0) * 9, "strike row {r}: {k} of {} black (armed: red)", x1 - x0);
+        }
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): a blue underline (offset 0) inside a red 3px underline (offset 4px) paints BOTH: the
+    /// red rows of the outer twin and the blue rows of the inner twin (armed: the inner box replaced the outer line).
+    #[test]
+    fn deco_per_line_ink_nested_underlines_stack() {
+        let mut e = deco_per_line_engine();
+        let (red, outer) = (deco_per_line_rows(&mut e, "nn", css_wide_red).0, deco_per_line_rows(&mut e, "no", css_wide_red).0);
+        let (blue, inner) = (deco_per_line_rows(&mut e, "nn", css_wide_blue).0, deco_per_line_rows(&mut e, "ni", css_wide_blue).0);
+        assert!(!outer.is_empty() && !inner.is_empty(), "both twins paint: {outer:?} {inner:?}");
+        assert!(outer.iter().all(|r| !inner.contains(r)), "the twins' bands are apart: {outer:?} {inner:?}");
+        assert_eq!(red, outer, "the outer red line stays (armed: gone)");
+        assert_eq!(blue, inner, "the inner blue line");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `text-decoration-color: green` on a span with no line of its own does not recolour
+    /// the ancestor's red underline (armed: the line painted green).
+    #[test]
+    fn deco_per_line_ink_inner_colour_not_outer() {
+        let mut e = deco_per_line_engine();
+        let (gc, tw) = (deco_per_line_rows(&mut e, "gc", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert_eq!(gc, tw, "the red underline (armed: green)");
+        assert_eq!(deco_per_line_rows(&mut e, "gc", css_wide_green).1, 0, "no green pixel");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `abbr[title]` in a link paints the link's solid red line AND its own dotted blue one
+    /// over it at the same rows; the dotted line covers fewer pixels than the solid twin (armed: no red under the abbr).
+    #[test]
+    fn deco_per_line_ink_abbr_in_link_stacks() {
+        let mut e = deco_per_line_engine();
+        let (red, lk) = (deco_per_line_rows(&mut e, "al", css_wide_red).0, deco_per_line_rows(&mut e, "lk", css_wide_red));
+        let (blue, nb) = deco_per_line_rows(&mut e, "al", css_wide_blue);
+        assert!(!lk.0.is_empty(), "the link twin underlines red");
+        assert_eq!(red, lk.0, "the link's solid line under the abbr (armed: none)");
+        assert_eq!(blue, lk.0, "the abbr's dotted line on the same rows");
+        assert!(nb > 0 && nb < lk.1, "dotted: {nb} blue pixels against the solid twin's {}", lk.1);
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): a blue `text-decoration: none` span declares no line of its own: the ancestor's red
+    /// underline paints through it in red (armed: recoloured blue).
+    #[test]
+    fn deco_per_line_ink_none_keeps_ancestor() {
+        let mut e = deco_per_line_engine();
+        let (nk, tw) = (deco_per_line_rows(&mut e, "nk", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert_eq!(nk, tw, "the ancestor's red line (armed: blue)");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): `<a><u>` both red stack two lines on the same rows: the link twin's band, unchanged.
+    #[test]
+    fn deco_per_line_ink_same_colour_one_band() {
+        let mut e = deco_per_line_engine();
+        let (au, lk) = (deco_per_line_rows(&mut e, "au", css_wide_red).0, deco_per_line_rows(&mut e, "lk", css_wide_red).0);
+        assert!(!lk.is_empty());
+        assert_eq!(au, lk, "one band");
+    }
+
+    /// AETHERDECOPERLINEINK (SR1210): SR1122's original fixture: the div's underline is ITS currentcolor (black) and the
+    /// span's strike its own red: the red rows are exactly the strike twin's band, and every row of the underline twin's
+    /// band is black across 90% of the span (armed: the one-colour model painted the underline red too).
+    #[test]
+    fn deco_per_line_ink_underline_black_strike_red() {
+        let mut e = deco_per_line_engine();
+        let (red, strike, under) = (deco_per_line_rows(&mut e, "pk", css_wide_red).0, deco_per_line_rows(&mut e, "st", css_wide_red).0, deco_per_line_rows(&mut e, "tw", css_wide_red).0);
+        assert!(!strike.is_empty() && !under.is_empty(), "the twins paint red: {strike:?} {under:?}");
+        assert_eq!(red, strike, "only the strike is red (armed: the underline too)");
+        let (l, _, w, _) = imgalt_rect(&mut e, "pks");
+        let top = imgalt_rect(&mut e, "pk").1.floor() as i64;
+        let (x0, x1) = (l.ceil() as usize, (l + w).floor() as usize);
+        for r in under {
+            let y = (top + r) as usize;
+            let k = (x0..x1).filter(|&x| { let c = imgalt_px(&e, x, y); c.0 < 60 && c.1 < 60 && c.2 < 60 }).count();
+            assert!(k * 10 >= (x1 - x0) * 9, "underline row {r}: {k} of {} black", x1 - x0);
+        }
+    }
+
+    // ---- AETHERDECOPROPAGATIONATOMIC (LEDGER SR1212): the decoration chain restarts at atomic inlines, floats and abspos (named tail block) ----
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): 20px serif black text, each row a black link with `text-decoration: underline
+    /// red` holding `text` (`#t_*`) and a `badge` child: `#ib` inline-block, `#if` inline-flex, `#it` inline-table, `#fl`
+    /// float right, `#ab` an abspos div at left 200px of `#d_ab` (a relative div with `underline red` of its own), `#sp` a plain span, `#ob` an inline-block with its
+    /// own `underline blue` 6px below, `#bt` a button, `#rl` / `#sk` position relative / sticky spans, `#dv` a block div
+    /// child; `#al` an inline-block link (UA underline, red ink) in a plain div.
+    fn deco_propagation_atomic_engine() -> crate::AetherEngine {
+        let html = r##"<!doctype html><html><head><style>
+            div.r { margin: 0 0 20px; height: 30px }
+            a { color: black; text-decoration: underline red }
+            </style></head><body style="margin:0;font:20px serif;color:black">
+            <div class="r"><a href="#x"><span id="t_ib">text</span> <span id="ib" style="display:inline-block">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_if">text</span> <span id="if" style="display:inline-flex">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_it">text</span> <span id="it" style="display:inline-table">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_fl">text</span> <span id="fl" style="float:right">badge</span></a></div>
+            <div class="r" id="d_ab" style="position:relative;text-decoration: underline red"><span id="t_ab">text</span><div id="ab" style="position:absolute;left:200px;top:0">badge</div></div>
+            <div class="r"><a href="#x"><span id="t_sp">text</span> <span id="sp">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_ob">text</span> <span id="ob" style="display:inline-block;text-decoration: underline blue;text-underline-offset: 6px">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_bt">text</span> <button id="bt">badge</button></a></div>
+            <div class="r"><a href="#x"><span id="t_rl">text</span> <span id="rl" style="position:relative">badge</span></a></div>
+            <div class="r"><a href="#x"><span id="t_sk">text</span> <span id="sk" style="position:sticky;top:0">badge</span></a></div>
+            <div class="r" style="height:auto"><a href="#x"><div id="dv">badge</div></a></div>
+            <div class="r"><a href="#x" id="al" style="display:inline-block">badge</a></div>
+        </body></html>"##;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 900));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): the link's red rows under its `text` (non-empty) and under the child `id`.
+    fn deco_propagation_atomic_rows(e: &mut crate::AetherEngine, id: &str) -> (Vec<i64>, Vec<i64>) {
+        let text = deco_per_line_rows(e, &format!("t_{id}"), css_wide_red).0;
+        assert!(!text.is_empty(), "#{id}: the link underlines its own text red");
+        (text, deco_per_line_rows(e, id, css_wide_red).0)
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an inline-block badge inside `underline red` text is not underlined (armed:
+    /// the link's red rows under the badge).
+    #[test]
+    fn deco_propagation_atomic_inline_block_not_underlined() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "ib");
+        assert!(badge.is_empty(), "no red under the inline-block (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): inline-flex and inline-table badges the same.
+    #[test]
+    fn deco_propagation_atomic_inline_flex_and_table() {
+        let mut e = deco_propagation_atomic_engine();
+        for id in ["if", "it"] {
+            let (_, badge) = deco_propagation_atomic_rows(&mut e, id);
+            assert!(badge.is_empty(), "#{id}: no red (armed: {badge:?})");
+        }
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a float inside the link is not underlined (armed: red rows under it).
+    #[test]
+    fn deco_propagation_atomic_float() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "fl");
+        assert!(badge.is_empty(), "no red under the float (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an abspos badge (left 200px of its underlined relative row) paints its black
+    /// text and no red line (a fixed-region scan, x 200..400 of the row band).
+    #[test]
+    fn deco_propagation_atomic_abspos() {
+        let mut e = deco_propagation_atomic_engine();
+        let _ = deco_propagation_atomic_rows(&mut e, "ab");
+        let (_, t, _, _) = imgalt_rect(&mut e, "d_ab");
+        let (y0, y1) = (t.floor() as usize, t.floor() as usize + 34);
+        assert!(imgalt_ink(&e, 200, 400, y0, y1) > 0, "the abspos badge paints at left 200px");
+        let red = (y0..y1).flat_map(|y| (200..400).map(move |x| (x, y))).filter(|&(x, y)| css_wide_red(imgalt_px(&e, x, y))).count();
+        assert_eq!(red, 0, "no red under the abspos badge");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a plain inline span child still carries the link's line, on the same rows.
+    #[test]
+    fn deco_propagation_atomic_plain_span_still_underlined() {
+        let mut e = deco_propagation_atomic_engine();
+        let (text, badge) = deco_propagation_atomic_rows(&mut e, "sp");
+        assert_eq!(badge, text, "the span keeps the link's red rows");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): `text-decoration: underline blue` (6px offset) ON the inline-block decorates
+    /// its own content in blue, and the link's red does not reach it (armed: the red rows under the blue).
+    #[test]
+    fn deco_propagation_atomic_own_decoration_applies() {
+        let mut e = deco_propagation_atomic_engine();
+        let (text, badge) = deco_propagation_atomic_rows(&mut e, "ob");
+        let blue = deco_per_line_rows(&mut e, "ob", css_wide_blue).0;
+        assert!(!blue.is_empty(), "the box's own blue underline paints");
+        assert!(blue.iter().all(|r| !text.contains(r)), "the blue band sits apart from the red: {blue:?} {text:?}");
+        assert!(badge.is_empty(), "no red under the decorating inline-block (armed: {badge:?})");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a button inside the link stays undecorated (SR1058's reset unchanged).
+    #[test]
+    fn deco_propagation_atomic_control_unchanged() {
+        let mut e = deco_propagation_atomic_engine();
+        let (_, badge) = deco_propagation_atomic_rows(&mut e, "bt");
+        assert!(badge.is_empty(), "no red under the button: {badge:?}");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): position relative and sticky boxes are in flow: they keep the link's line.
+    #[test]
+    fn deco_propagation_atomic_relative_sticky_keep_line() {
+        let mut e = deco_propagation_atomic_engine();
+        for id in ["rl", "sk"] {
+            let (text, badge) = deco_propagation_atomic_rows(&mut e, id);
+            assert_eq!(badge, text, "#{id} keeps the link's red rows");
+        }
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): a block-level div inside the link (block-in-inline) still receives the line.
+    #[test]
+    fn deco_propagation_atomic_block_child_keeps_line() {
+        let mut e = deco_propagation_atomic_engine();
+        let rows = deco_per_line_rows(&mut e, "dv", css_wide_red).0;
+        assert!(!rows.is_empty(), "the block child is underlined red");
+    }
+
+    /// AETHERDECOPROPAGATIONATOMIC (SR1212): an inline-block link is the decorating box: it keeps its own UA underline.
+    #[test]
+    fn deco_propagation_atomic_inline_block_link_keeps_own_underline() {
+        let mut e = deco_propagation_atomic_engine();
+        let rows = deco_per_line_rows(&mut e, "al", css_wide_red).0;
+        assert!(!rows.is_empty(), "the inline-block link underlines its own text red");
+    }
+
+    // ---- AETHERLIVELOOPAUDIT (LEDGER SR1216): every event-loop step the settle driver runs is reached by the live frame loop alone (named tail block) ----
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a 400x300 page loaded as the shell loads it, `L(x)` logging into `<html data-log>`
+    /// (read from Rust, so no probe script's checkpoint can deliver anything), then `setup` evaluated after load.
+    fn live_loop_engine(head: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        let html = format!(
+            "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script>{head}</head><body style=\"margin:0\">{body}</body></html>"
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{setup}; ''")).unwrap();
+        e
+    }
+
+    /// The page's `data-log` as the DOM holds it now.
+    fn live_loop_log(e: &crate::AetherEngine) -> String {
+        dom_by_id(e, "h").as_element().unwrap().attributes.borrow().get("data-log").unwrap_or("").to_string()
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): the shell's frames ONLY (`tick` + `render_frame`, 4 ms of real time apart; no settle,
+    /// no drain), up to `max`, until the log reads `want`; answers the log as it stands.
+    fn live_loop_frames(e: &mut crate::AetherEngine, want: &str, max: usize) -> String {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if live_loop_log(e) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        live_loop_log(e)
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `requestIdleCallback` runs from the live loop (`fire_due_timers`'s idle period).
+    #[test]
+    fn live_loop_idle_callback_fires() {
+        let mut e = live_loop_engine("", "", "requestIdleCallback(function (d) { L('idle' + d.didTimeout); })");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "idlefalse", 50), "idlefalse");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a `setTimeout(0)` chain advances on the live clock to its tenth link.
+    #[test]
+    fn live_loop_set_timeout_chain_advances() {
+        let mut e = live_loop_engine("", "", "window.n = 0; (function f() { n++; if (n < 10) { setTimeout(f, 0); } else { L('t' + n); } })()");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "t10", 300), "t10");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): the FIRST style write after load starts its CSS transition and fires `transitionend`
+    /// (armed: the reset after the first cascade had wiped the before-change style, so that write never transitioned).
+    #[test]
+    fn live_loop_transitionend_fires() {
+        let mut e = live_loop_engine(
+            "<style>#t { width: 100px; height: 10px; transition: width 30ms linear }</style>",
+            "<div id=\"t\"></div>",
+            "var t = document.getElementById('t'); t.addEventListener('transitionend', function (x) { L('te:' + x.propertyName); }); t.style.width = '200px'",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "te:width", 400), "te:width");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a CSS animation added by a class fires `animationend`.
+    #[test]
+    fn live_loop_animationend_fires() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } .a { animation: k 30ms linear }</style>",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            "var t = document.getElementById('t'); t.addEventListener('animationend', function (x) { L('ae:' + x.animationName); }); t.classList.add('a')",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "ae:k", 400), "ae:k");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a Web Animation's `finished` promise and `finish` event both arrive.
+    #[test]
+    fn live_loop_web_animation_finish() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            "var a = document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 }); a.finished.then(function () { L('fp'); }); a.onfinish = function () { L('fin'); }",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        let mut got: Vec<String> = live_loop_frames(&mut e, "fp,fin", 400).split(',').map(String::from).collect();
+        got.sort();
+        assert_eq!(got, ["fin", "fp"], "both arrive (their order is AETHER-ANIMATION-FINISH-ORDER's)");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a MutationObserver callback is delivered for a timer's attribute write.
+    #[test]
+    fn live_loop_mutation_observer_delivered() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"m\"></div>",
+            "var m = document.getElementById('m'); new MutationObserver(function (rs) { L('mo' + rs.length); }).observe(m, { attributes: true }); setTimeout(function () { m.setAttribute('x', '1'); }, 0)",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "mo1", 50), "mo1");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `<details>.open = true` fires its queued `toggle` task.
+    #[test]
+    fn live_loop_details_toggle() {
+        let mut e = live_loop_engine(
+            "",
+            "<details id=\"d\"><summary>s</summary>x</details>",
+            "var d = document.getElementById('d'); d.addEventListener('toggle', function (x) { L(x.oldState + '>' + x.newState); }); d.open = true",
+        );
+        assert_eq!(live_loop_log(&e), "", "the toggle is a task, not synchronous");
+        assert_eq!(live_loop_frames(&mut e, "closed>open", 50), "closed>open");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `postMessage` from the window to a srcdoc iframe, and the iframe's reply.
+    #[test]
+    fn live_loop_post_message_iframe() {
+        let mut e = live_loop_engine(
+            "",
+            "<iframe id=\"f\" srcdoc=\"<script>addEventListener('message', function (x) { x.source.postMessage('pong:' + x.data, '*'); });</script>\"></iframe>",
+            "addEventListener('message', function (x) { L(x.data); }); frames[0].postMessage('ping', '*')",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "pong:ping", 50), "pong:ping");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a MessageChannel port message (the `broadcast` inbox) is delivered.
+    #[test]
+    fn live_loop_message_channel() {
+        let mut e = live_loop_engine("", "", "var c = new MessageChannel(); c.port1.onmessage = function (x) { L('mc:' + x.data); }; c.port2.postMessage('x')");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "mc:x", 50), "mc:x");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a BroadcastChannel message reaches the other channel of the same name.
+    #[test]
+    fn live_loop_broadcast_channel() {
+        let mut e = live_loop_engine(
+            "",
+            "",
+            "var a = new BroadcastChannel('q'), b = new BroadcastChannel('q'); b.onmessage = function (x) { L('bc:' + x.data); }; a.postMessage('y')",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "bc:y", 50), "bc:y");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a fragment navigation fires `hashchange`.
+    #[test]
+    fn live_loop_hashchange() {
+        let mut e = live_loop_engine("", "", "addEventListener('hashchange', function () { L('hc:' + location.hash); }); location.hash = '#a'");
+        assert_eq!(live_loop_log(&e), "", "hashchange is a task");
+        assert_eq!(live_loop_frames(&mut e, "hc:#a", 50), "hc:#a");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: `history.pushState` then `history.back()` fires `popstate` through `tick`'s
+    /// history drain.
+    #[test]
+    fn live_loop_popstate() {
+        let mut e = live_loop_engine("", "", "addEventListener('popstate', function (x) { L('ps:' + JSON.stringify(x.state)); }); history.pushState(1, '', '#p'); history.back()");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "ps:null", 50), "ps:null");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a PerformanceObserver delivers a mark.
+    #[test]
+    fn live_loop_performance_observer() {
+        let mut e = live_loop_engine("", "", "new PerformanceObserver(function (l) { L('po:' + l.getEntries()[0].name); }).observe({ type: 'mark' }); performance.mark('m1')");
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "po:m1", 50), "po:m1");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): pin: a ResizeObserver's first observation, then one after a script's size write (SR1215's
+    /// road).
+    #[test]
+    fn live_loop_resize_observer() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"r\" style=\"width:50px;height:10px\"></div>",
+            "var r = document.getElementById('r'); new ResizeObserver(function (es) { L('ro:' + Math.round(es[0].contentRect.width)); }).observe(r)",
+        );
+        assert_eq!(live_loop_log(&e), "", "nothing before a frame");
+        assert_eq!(live_loop_frames(&mut e, "ro:50", 50), "ro:50");
+        e.js_engine.as_mut().unwrap().eval_string("r.style.width = '80px'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "ro:50,ro:80", 50), "ro:50,ro:80");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a CSS animation the page's stylesheet runs from load fires `animationend` with only the
+    /// live loop driving (armed: `load_impl`'s `css::anim::reset()` ran after the first cascade and dropped it, and no
+    /// relayout restarted it on a page that never mutates).
+    #[test]
+    fn live_loop_load_time_css_animation() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } #t { height: 10px; animation: k 30ms linear }</style><script>addEventListener('animationend', function (x) { L('ae:' + x.animationName); });</script>",
+            "<div id=\"t\"></div>",
+            "",
+        );
+        assert_eq!(live_loop_frames(&mut e, "ae:k", 400), "ae:k");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): `el.animate()` from a load-time script finishes in the live loop (armed: the same reset
+    /// dropped it).
+    #[test]
+    fn live_loop_load_time_web_animation() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div><script>document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 }).onfinish = function () { L('fin'); };</script>",
+            "",
+        );
+        assert_eq!(live_loop_frames(&mut e, "fin", 400), "fin");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a rAF loop started by a load-time script keeps running in the live loop: the load's
+    /// bounded drain ran it 8 times, then each frame runs it once (armed: `window::drain_raf` dropped the loop after the
+    /// 8th pass and the live loop never ran it again).
+    #[test]
+    fn live_loop_load_time_raf_loop() {
+        let mut e = live_loop_engine("<script>window.k = 0; (function loop() { requestAnimationFrame(function () { k++; loop(); }); })();</script>", "", "window.k0 = k");
+        for _ in 0..5 {
+            e.tick();
+            e.render_frame();
+        }
+        let got = e.js_engine.as_mut().unwrap().eval_string("k0 + '>' + k").unwrap();
+        assert_eq!(got, "8>13", "a load-time animation loop continues after load");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): a settle after a load whose script runs a self-rescheduling rAF loop still terminates:
+    /// the loop now outlives the load's drain, and settle's budget bounds it (one pass per round, 16 ms of frozen clock each).
+    #[test]
+    fn live_loop_settle_after_load_raf_loop_bounded() {
+        let mut e = live_loop_engine("<script>window.k = 0; (function loop() { requestAnimationFrame(function () { k++; loop(); }); })();</script>", "", "");
+        let js = e.js_engine.as_mut().unwrap();
+        crate::event_loop::settle(js, 200);
+        let k = js.eval_number("k").unwrap();
+        assert!(k > 8.0 && k <= 8.0 + 200.0 / 16.0 + 2.0, "the loop continued and the budget bounded it: k = {k}");
+    }
+
+    /// AETHERLIVELOOPAUDIT (SR1216): the reset now runs before the new document's scripts, and it still ends the PREVIOUS
+    /// document's animations: page A's stylesheet animation runs after A's load, and page B (no animation) has none of it.
+    #[test]
+    fn live_loop_reset_clears_previous_document() {
+        let mut e = live_loop_engine("<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } #t { height: 10px; animation: k 10s linear }</style>", "<div id=\"t\"></div>", "");
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 1, "A's animation runs from its load");
+        e.load_html("https://example.com/b", "<!doctype html><html><body><div id=\"t\" style=\"height:10px\"></div></body></html>", true);
+        e.render_frame();
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "B has none of A's animations");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "nor after a frame");
+    }
+
+
+    // ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all (named tail block) ----
+
+    /// AETHERTEXTALIGNALL (SR1185): `@supports (text-align-all: center)` applies its block (#s red) and
+    /// `@supports (text-align-all: -webkit-center)` does not (#w keeps black: the legacy word is text-align's only);
+    /// getComputedStyle reads textAlignAll through the text-align column: center, a later text-align: right, justify-all.
+    #[test]
+    fn text_align_all_supports_and_reads_back() {
+        let html = r#"<!doctype html><html><head><style>
+            @supports (text-align-all: center) { #s { color: rgb(255, 0, 0) } }
+            @supports (text-align-all: -webkit-center) { #w { color: rgb(255, 0, 0) } }
+            </style></head><body style="margin:0">
+            <p id="s">a b</p><p id="w">a b</p>
+            <p id="a" style="text-align-all: center">a b</p>
+            <p id="b" style="text-align-all: center; text-align: right">a b</p>
+            <p id="c" style="text-align: justify-all">a b</p>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        assert_eq!(font_shorthand_cs(&mut e, "s", "color"), "rgb(255, 0, 0)", "@supports (text-align-all: center) applies");
+        assert_eq!(font_shorthand_cs(&mut e, "w", "color"), "rgb(0, 0, 0)", "@supports (text-align-all: -webkit-center) does not");
+        for (id, want) in [("a", "center"), ("b", "right"), ("c", "justify")] {
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlign"), want, "#{id} textAlign");
+            assert_eq!(font_shorthand_cs(&mut e, id, "textAlignAll"), want, "#{id} textAlignAll reads the same store");
+        }
+    }
+
+    // ---- AETHERPAINTRADIUSSCRIPTREPAINT (LEDGER SR1193): a script write to a corner radius repaints the corner (named tail block) ----
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): white page, `#b` absolute at (20, 20) 100x100 rgb(255, 0, 0) with
+    /// `style` and `class`, an untouched blue sibling `#s` at (200, 20); `.r` rounds 20px.
+    fn paint_radius_html(style: &str, class: &str) -> String {
+        format!(
+            r#"<!doctype html><html><head><style>.r{{border-radius:20px}}</style></head><body style="margin:0;background:#fff">
+            <div id="b" class="{class}" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0);{style}"></div>
+            <div id="s" style="position:absolute;left:200px;top:20px;width:60px;height:60px;background-color:rgb(0, 0, 255)"></div>
+            </body></html>"#
+        )
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the page loaded at 400x300 and painted, ticked and painted once more (the
+    /// first tick after a load damages the viewport; a settled engine damages by the paint diff).
+    fn paint_radius_engine(style: &str, class: &str) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &paint_radius_html(style, class), true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): a fresh load's whole surface. Built BEFORE the live engine: the restyle
+    /// cache is per thread (owed AETHER-ENGINE-THREAD-STATE-ISOLATION, pinned by the known-defect test below).
+    fn paint_radius_fresh(style: &str, class: &str) -> Vec<u8> {
+        let mut f = paint_radius_engine(style, class);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        f.surface().to_vec()
+    }
+
+    fn paint_radius_px(s: &[u8], x: usize, y: usize) -> [u8; 4] {
+        let i = (y * 400 + x) * 4;
+        [s[i], s[i + 1], s[i + 2], s[i + 3]]
+    }
+
+    fn paint_radius_differ(a: &[u8], b: &[u8]) -> usize {
+        a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(x, y)| x != y).count()
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): runs `writes` (js) on one live engine, each followed by tick +
+    /// render_frame, and compares with the fresh loads `want` (built first): the four corners and the centre, then the
+    /// whole surface (the untouched sibling included). Returns each frame's damage.
+    fn paint_radius_run(s0: &str, c0: &str, writes: &[&str], want: &[Vec<u8>]) -> Vec<Vec<(u32, u32, u32, u32)>> {
+        let mut e = paint_radius_engine(s0, c0);
+        let mut dmg = Vec::new();
+        for (n, (js, w)) in writes.iter().zip(want).enumerate() {
+            e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; 'ok'")).unwrap();
+            e.tick();
+            dmg.push(e.render_frame());
+            for (x, y) in [(21, 21), (118, 21), (118, 118), (21, 118), (70, 70)] {
+                assert_eq!(paint_radius_px(e.surface(), x, y), paint_radius_px(w, x, y), "write {n} `{js}`: pixel ({x}, {y}) equals the fresh load's");
+            }
+            assert_eq!(paint_radius_differ(e.surface(), w), 0, "write {n} `{js}`: the whole surface equals the fresh load");
+        }
+        dmg
+    }
+
+    fn paint_radius_js(prop: &str, v: &str) -> String {
+        format!("document.getElementById('b').style.{prop}='{v}'")
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): `style.borderRadius` 0 -> 20 -> 0 -> 20: each frame equals the fresh load
+    /// at the corners, the centre and the whole surface (the sibling `#s` untouched). Measured clean at 60226bfe6 (pin).
+    #[test]
+    fn paint_radius_script_repaint_style_writes() {
+        let want = [paint_radius_fresh("border-radius:20px", ""), paint_radius_fresh("border-radius:0px", ""), paint_radius_fresh("border-radius:20px", "")];
+        let w: Vec<String> = ["20px", "0px", "20px"].iter().map(|v| paint_radius_js("borderRadius", v)).collect();
+        paint_radius_run("", "", &w.iter().map(String::as_str).collect::<Vec<_>>(), &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the longhand `style.borderTopLeftRadius = '20px'` rounds the one corner.
+    #[test]
+    fn paint_radius_script_repaint_top_left_longhand() {
+        let want = [paint_radius_fresh("border-top-left-radius:20px", "")];
+        let w = paint_radius_js("borderTopLeftRadius", "20px");
+        paint_radius_run("", "", &[w.as_str()], &want);
+        assert_eq!(paint_radius_px(&want[0], 21, 21), [255, 255, 255, 255], "the fresh top-left corner is the page");
+        assert_eq!(paint_radius_px(&want[0], 118, 21), [0, 0, 255, 255], "the top-right corner stays square red (BGRA)");
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): a class toggle (`.r` on, off, on) repaints the corners each time.
+    #[test]
+    fn paint_radius_script_repaint_class_toggle() {
+        let want = [paint_radius_fresh("", "r"), paint_radius_fresh("", ""), paint_radius_fresh("", "r")];
+        let js = |c: &str| format!("document.getElementById('b').className='{c}'");
+        let (a, b) = (js("r"), js(""));
+        paint_radius_run("", "", &[a.as_str(), b.as_str(), a.as_str()], &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): shrinking a radius 20 -> 0 restores the square corner: (21, 21) is red
+    /// again (the damage rect is cleared to the canvas before the box paints, so no old pixel survives either way).
+    #[test]
+    fn paint_radius_script_repaint_shrink_restores_square() {
+        let want = [paint_radius_fresh("border-radius:0px", "")];
+        assert_eq!(paint_radius_px(&want[0], 21, 21), [0, 0, 255, 255], "the square corner is red (BGRA)");
+        let w = paint_radius_js("borderRadius", "0px");
+        paint_radius_run("border-radius:20px", "", &[w.as_str()], &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the frame after a radius write damages the box's old and new ink
+    /// (`relayout_damage`: its `box_inputs` compare the whole PaintStyle, radius included), not the viewport: the clean
+    /// corners above are the paint diff's, not a hammer.
+    #[test]
+    fn paint_radius_script_repaint_damage_is_box_ink() {
+        let want = [paint_radius_fresh("border-radius:20px", "")];
+        let w = paint_radius_js("borderRadius", "20px");
+        let dmg = paint_radius_run("", "", &[w.as_str()], &want);
+        assert_eq!(dmg[0], vec![(18, 18, 104, 104), (18, 18, 104, 104)], "the box ink, old and new");
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the other paint-only writes measured with radius repaint as the fresh
+    /// load does: background-color, border-color, box-shadow (on, then none), opacity.
+    #[test]
+    fn paint_radius_script_repaint_paint_only_props() {
+        let cases: [(&str, &str, &str, &str); 5] = [
+            ("", "backgroundColor", "rgb(0, 128, 0)", "background-color:rgb(0, 128, 0)"),
+            ("border:4px solid rgb(0, 0, 0)", "borderColor", "rgb(0, 200, 0)", "border-color:rgb(0, 200, 0)"),
+            ("", "boxShadow", "4px 4px 0 rgb(0, 0, 0)", "box-shadow:4px 4px 0 rgb(0, 0, 0)"),
+            ("box-shadow:4px 4px 0 rgb(0, 0, 0)", "boxShadow", "none", "box-shadow:none"),
+            ("", "opacity", "0.5", "opacity:0.5"),
+        ];
+        for (s0, prop, v, css) in cases {
+            let want = [paint_radius_fresh(&format!("{s0};{css}"), "")];
+            let w = paint_radius_js(prop, v);
+            paint_radius_run(s0, "", &[w.as_str()], &want);
+        }
+    }
+
+    /// KNOWN DEFECT (AETHERPAINTRADIUSSCRIPTREPAINT SR1193, owed AETHER-ENGINE-THREAD-STATE-ISOLATION): the scoped
+    /// restyle's cache is per THREAD, not per engine (css/mod.rs `CHANGES` / `STYLE_CACHE`, keyed by NodeId): a second
+    /// engine loading the same HTML between two script writes of a live engine hands the live engine its cascade, and
+    /// the live engine's next write is lost: 20 -> 0 still paints the 20px corner, even under a viewport repaint. This
+    /// PINNED the wrong behaviour until SR1198 + SR1204 landed; flipped at the SR1193 fold: it now asserts the fix (the name is kept for the ledger's reference).
+    #[test]
+    fn engine_thread_state_shared_between_engines_known_defect() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &paint_radius_html("", ""), true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{}; 'ok'", paint_radius_js("borderRadius", "20px"))).unwrap();
+        e.tick();
+        e.render_frame();
+        assert_eq!(paint_radius_px(e.surface(), 21, 21), [255, 255, 255, 255], "the first write rounds the corner");
+        // The second engine on this thread, the same HTML with the corner rounded.
+        let mut f = crate::AetherEngine::new();
+        f.handle_event(crate::api::events::Event::Resize(400, 300));
+        f.load_html("https://example.com/", &paint_radius_html("border-radius:20px", ""), true);
+        f.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{}; 'ok'", paint_radius_js("borderRadius", "0px"))).unwrap();
+        e.tick();
+        e.render_frame();
+        e.damage_rects.push((0, 0, 400, 300));
+        e.render_frame();
+        assert_eq!(
+            paint_radius_px(e.surface(), 21, 21),
+            [0, 0, 255, 255],
+            "the live engine's 0px write lands in its own DOM and squares the corner (flipped at the fold: SR1198 keyed the cascade stores per document, SR1204 gave each engine its own script page)"
+        );
+    }
+
+    // ---- AETHERFONTFACESETREADY (LEDGER SR1218): `document.fonts`, a minimal FontFaceSet whose `ready` settles at the task after the first cascade (named tail block) ----
+
+    /// AETHERFONTFACESETREADY (SR1218): a page with NO @font-face: `document.fonts` is an object (armed: it was undefined), it is
+    /// "loading" while the load's scripts run (no cascade yet), and `ready` resolves with the set, "loaded", on the live frames.
+    #[test]
+    fn fontfaceset_ready_typeof_status_ready() {
+        let mut e = live_loop_engine("<script>L(typeof document.fonts); L(document.fonts.status); document.fonts.ready.then(function (s) { L('ready:' + (s === document.fonts) + ':' + document.fonts.status); });</script>", "", "");
+        let want = "object,loading,ready:true:loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): `check` is layout's matcher: `16px serif` true, and a family nothing declares true too
+    /// (the stack always ends in the standard serif face: a system family, nothing to load, Chromium's answer); an unparsable
+    /// font throws SyntaxError; `load` resolves to an array (no author faces: empty); `size` 0.
+    #[test]
+    fn fontfaceset_ready_check_load() {
+        let mut e = live_loop_engine("", "", "var f = document.fonts; window.r = [f.check('16px serif'), f.check('16px NoSuchFamilyXyz')]; try { f.check('bogus'); r.push('nothrow'); } catch (x) { r.push(x.name); } f.ready.then(function () { L('size:' + f.size); return f.load('16px serif'); }).then(function (a) { L('load:' + Array.isArray(a) + ':' + a.length + ':' + r.join('/')); })");
+        let want = "size:0,load:true:0:true/true/SyntaxError";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): a data: @font-face: text measured DURING the load uses the fallback (nothing is registered
+    /// before the first cascade), text measured in `ready.then` uses the face (armed: `ready` waited for the registering cascade);
+    /// the set iterates the one registered face; `check` and `load` find it through the stack.
+    #[test]
+    fn fontfaceset_ready_data_font() {
+        use base64::Engine as _;
+        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&otf);
+        let head = format!(
+            "<style>@font-face {{ font-family: KatFace; src: url(data:font/otf;base64,{b64}) format('opentype'); }}</style><script>window.m = function () {{ var c = document.createElement('canvas').getContext('2d'); c.font = '40px KatFace, monospace'; return c.measureText('abcdefgh').width; }}; window.w0 = m(); document.fonts.ready.then(function (s) {{ var a = Array.from(s).map(function (f) {{ return f.family + '/' + f.style + '/' + f.weight + '/' + f.status; }}).join(); L('ready:' + (m() !== w0) + ':' + s.size + ':' + a + ':' + s.check('40px KatFace')); return s.load('40px KatFace'); }}).then(function (l) {{ L('load:' + l.length + ':' + (l[0] && l[0].family)); }});</script>"
+        );
+        let mut e = live_loop_engine(&head, "", "");
+        let want = "ready:true:1:KatFace/normal/400/loaded:true,load:1:KatFace";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): the settle driver reaches `ready` too (the resolver is a queued task, which settle runs).
+    #[test]
+    fn fontfaceset_ready_under_settle() {
+        let mut e = live_loop_engine("<script>document.fonts.ready.then(function () { L('ready:' + document.fonts.status); });</script>", "", "");
+        {
+            let js = e.js_engine.as_mut().unwrap();
+            crate::event_loop::settle(js, 200);
+        }
+        assert_eq!(live_loop_log(&e), "ready:loaded");
+    }
+
+    // ---- AETHERIMGLOADEVENT (LEDGER SR1217): the img element's load / error events, driven by the live loop (and once by settle) (named tail block) ----
+
+    /// AETHERIMGLOADEVENT (SR1217): a 1x1 GIF as a data: URL.
+    const IMG_LOAD_GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+    /// AETHERIMGLOADEVENT (SR1217): `new Image()` (never inserted) with load / error handlers and `src = SRC`, logging `set`
+    /// right after the setter; the load handler logs `complete` and the natural size it reads.
+    const IMG_LOAD_NEW: &str = "var i = new Image(); i.onload = function () { L('load:' + i.complete + ':' + i.naturalWidth + 'x' + i.naturalHeight); }; i.onerror = function () { L('error'); }; i.src = SRC; L('set')";
+
+    /// A 3x2 PNG as a data: URL.
+    fn img_load_png_3x2() -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): `new Image().onload` with a data: GIF fires once, after the setter returned, with
+    /// `complete` true and the natural size 1x1, though the image is never in the document (armed: the log stayed `set`);
+    /// re-setting the same `src` is a relevant mutation (HTML §4.8.4.3): a second `load`.
+    #[test]
+    fn img_load_event_new_image_data_gif_fires_once() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", &format!("'{IMG_LOAD_GIF}'")));
+        assert_eq!(live_loop_log(&e), "set", "queued as a task, never sync inside the setter");
+        assert_eq!(live_loop_frames(&mut e, "set,load:true:1x1", 50), "set,load:true:1x1", "armed: the log stayed `set`");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "set,load:true:1x1", "one load per source set");
+        e.js_engine.as_mut().unwrap().eval_string("i.src = i.src; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "set,load:true:1x1,load:true:1x1", 50), "set,load:true:1x1,load:true:1x1", "the same src set again loads again");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): a parser-inserted `<img>`'s `load` reaches a listener added after the img was parsed
+    /// (before its task ran), does not bubble, and runs before the window's `load`.
+    #[test]
+    fn img_load_event_parser_img_listener_before_window_load() {
+        let e = live_loop_engine(
+            "<script>addEventListener('load', function () { L('wl'); });</script>",
+            &format!("<img id=\"p\" src=\"{IMG_LOAD_GIF}\"><script>document.getElementById('p').addEventListener('load', function (x) {{ L('pl:' + x.bubbles + ':' + this.naturalWidth); }});</script>"),
+            "",
+        );
+        assert_eq!(live_loop_log(&e), "pl:false:1,wl", "the img's load, then the window's");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): an undecodable data: URL fires `error`, never `load`.
+    #[test]
+    fn img_load_event_broken_data_url_fires_error() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", "'data:image/gif;base64,AAAA'"));
+        assert_eq!(live_loop_frames(&mut e, "set,error", 50), "set,error");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "set,error", "error, never load");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): `src` reassigned (from the load handler) is a new load with its own natural size.
+    #[test]
+    fn img_load_event_src_reassigned_fires_again() {
+        let png = img_load_png_3x2();
+        let mut e = live_loop_engine("", "", &format!("var i = new Image(); i.onload = function () {{ L('l' + i.naturalWidth + 'x' + i.naturalHeight); if (i.naturalWidth == 1) {{ i.src = '{png}'; }} }}; i.src = '{IMG_LOAD_GIF}'"));
+        assert_eq!(live_loop_frames(&mut e, "l1x1,l3x2", 50), "l1x1,l3x2");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): an img made by innerHTML loads; the listener added after the task was queued still fires.
+    #[test]
+    fn img_load_event_inner_html_img_loads() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"d\"></div>",
+            &format!("var d = document.getElementById('d'); d.innerHTML = '<img src=\"{IMG_LOAD_GIF}\">'; d.firstChild.addEventListener('load', function () {{ L('ih'); }})"),
+        );
+        assert_eq!(live_loop_frames(&mut e, "ih", 50), "ih");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): the settle driver delivers the same load.
+    #[test]
+    fn img_load_event_settle_driver() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", &format!("'{IMG_LOAD_GIF}'")));
+        crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        assert_eq!(live_loop_log(&e), "set,load:true:1x1");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): http images through the one off-thread road, from a 127.0.0.1 server (the GIF; 404 for
+    /// /missing.gif): a `loading=lazy` img 3000px down fires nothing for 30 frames and loads once scrolled near; a script
+    /// image never inserted loads; a 404 fires `error`.
+    #[test]
+    fn img_load_event_http_lazy_and_script_fetch() {
+        use base64::Engine as _;
+        use std::io::{BufRead, Write};
+        let gif = base64::engine::general_purpose::STANDARD.decode(&IMG_LOAD_GIF["data:image/gif;base64,".len()..]).unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = rd.read_line(&mut first);
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                if first.contains("/missing") {
+                    let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", gif.len()).as_bytes());
+                    let _ = c.write_all(&gif);
+                }
+            }
+        });
+        let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"><div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"/z.gif\"><script>document.getElementById('z').addEventListener('load', function () { L('lz'); }); document.getElementById('z').addEventListener('error', function () { L('lze'); });</script></body></html>";
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new()); // as the shell's load_page installs the page's store and base
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+        e.render_frame();
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(live_loop_log(&e), "", "a lazy image far below the viewport is not loaded");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "lz", 500), "lz", "the lazy image loads once scrolled near");
+        e.js_engine.as_mut().unwrap().eval_string("var n = new Image(); n.onload = function () { L('n'); }; n.onerror = function () { L('ne'); }; n.src = '/n.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "lz,n", 500), "lz,n", "an image outside the document is fetched and loads");
+        e.js_engine.as_mut().unwrap().eval_string("var m = new Image(); m.onload = function () { L('ml'); }; m.onerror = function () { L('m'); }; m.src = '/missing.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "lz,n,m", 500), "lz,n,m", "a 404 fires error");
+    }
+
+    // ---- AETHERIMGCOMPLETEPENDING (LEDGER SR1220): `complete` while a fetch is in flight, the retry after an error, srcset / picture updates, `decode()` (named tail block) ----
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): a 127.0.0.1 server for the off-thread road, one thread per connection: `/cp-slow`
+    /// answers the GIF after 300 ms, `/cp-missing` is a 404, anything else the GIF; `/cp-shared` hits are counted.
+    fn img_complete_pending_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use base64::Engine as _;
+        use std::io::{BufRead, Write};
+        let gif = base64::engine::general_purpose::STANDARD.decode(&IMG_LOAD_GIF["data:image/gif;base64,".len()..]).unwrap();
+        let shared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = shared.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (gif, hits) = (gif.clone(), hits.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    if first.contains("/cp-shared") {
+                        hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    if first.contains("/cp-slow") {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                    }
+                    if first.contains("/cp-missing") {
+                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    } else {
+                        let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", gif.len()).as_bytes());
+                        let _ = c.write_all(&gif);
+                    }
+                });
+            }
+        });
+        (port, shared)
+    }
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): http images on the one road: no src reads `complete` true; a slow image reads false
+    /// right after its set and true in its `load`, and `decode()` resolves after it; a 404 fires `error` with `complete` true
+    /// and naturalWidth 0, and the retry idiom `m.src = m.src` in the handler is pending again and fires a SECOND `error`
+    /// (armed: the road asked each url once per process, the retry never settled); two imgs on one url both load, and a
+    /// third img on the stored url is complete at once with no second request.
+    #[test]
+    fn img_complete_pending_http_road() {
+        let (port, shared) = img_complete_pending_server();
+        let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"></body></html>";
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+        e.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string("L('ns:' + new Image().complete); var s = new Image(); s.onload = function () { L('sl:' + s.complete + ':' + s.naturalWidth); }; s.src = '/cp-slow.gif'; L('c:' + s.complete); s.decode().then(function () { L('sd:' + s.naturalWidth); }); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "ns:true,c:false", "no src is complete; a fetch in flight is not");
+        assert_eq!(live_loop_frames(&mut e, "ns:true,c:false,sl:true:1,sd:1", 500), "ns:true,c:false,sl:true:1,sd:1");
+        e.js_engine.as_mut().unwrap().eval_string("log = []; var m = new Image(); m.onerror = function () { L('me:' + m.complete + ':' + m.naturalWidth); if (!window.r) { window.r = 1; m.src = m.src; L('rc:' + m.complete); } }; m.src = '/cp-missing.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "me:true:0,rc:false,me:true:0", 500), "me:true:0,rc:false,me:true:0", "armed: the retry never settled");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), "me:true:0,rc:false,me:true:0", "one error per retry, no loop");
+        e.js_engine.as_mut().unwrap().eval_string("log = []; var a = new Image(), b = new Image(); a.onload = function () { L('a'); }; b.onload = function () { L('b'); }; a.src = '/cp-shared.gif'; b.src = '/cp-shared.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "a,b", 500), "a,b", "two imgs on one url both load");
+        e.js_engine.as_mut().unwrap().eval_string("var c = new Image(); c.src = '/cp-shared.gif'; L('cc:' + c.complete); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "a,b,cc:true", "a stored url is complete at once");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(shared.load(std::sync::atomic::Ordering::SeqCst), 1, "a settled and stored url is never refetched");
+    }
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): AETHER-IMG-ROAD-THREAD: two engine threads ask the SAME url (300 ms slow, both in
+    /// flight at once) and each gets its own settle and `load` (armed: the settled queue was process-global and the in-flight
+    /// set keyed by url alone, so one thread's tick could take the other's image, or the second ask was dropped).
+    #[test]
+    fn img_complete_pending_two_threads_one_url() {
+        let (port, _) = img_complete_pending_server();
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let run = move |gate: std::sync::Arc<std::sync::Barrier>| -> String {
+            let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"></body></html>";
+            let mut e = crate::AetherEngine::new();
+            e.handle_event(crate::api::events::Event::Resize(400, 300));
+            crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+            e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+            e.render_frame();
+            gate.wait();
+            e.js_engine.as_mut().unwrap().eval_string("var t = new Image(); t.onload = function () { L('l:' + t.naturalWidth); }; t.onerror = function () { L('e'); }; t.src = '/cp-slow-twin.gif'; ''").unwrap();
+            live_loop_frames(&mut e, "l:1", 500)
+        };
+        let g2 = gate.clone();
+        let other = std::thread::spawn(move || run(g2));
+        let mine = run(gate);
+        assert_eq!((mine.as_str(), other.join().unwrap().as_str()), ("l:1", "l:1"), "each engine thread gets its own load");
+    }
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): a data: image is complete at once; a `srcset` set on a loaded img fires `load`
+    /// again; a `<picture>` `<source>`'s `media` change fires its img's `load`; `decode()` resolves for a data: GIF and
+    /// rejects `EncodingError` for an undecodable data: URL.
+    #[test]
+    fn img_complete_pending_data_srcset_picture_decode() {
+        let png = img_load_png_3x2();
+        let mut e = live_loop_engine(
+            "",
+            &format!("<picture><source id=\"ps\" media=\"(min-width: 5000px)\" srcset=\"{png}\"><img id=\"pi\" src=\"{IMG_LOAD_GIF}\"></picture>"),
+            &format!("var i = new Image(); i.onload = function () {{ L('l'); }}; i.src = '{IMG_LOAD_GIF}'; L('c:' + i.complete)"),
+        );
+        assert_eq!(live_loop_frames(&mut e, "c:true,l", 50), "c:true,l");
+        e.js_engine.as_mut().unwrap().eval_string(&format!("i.setAttribute('srcset', '{png} 1x'); ''")).unwrap();
+        assert_eq!(live_loop_frames(&mut e, "c:true,l,l", 50), "c:true,l,l", "a srcset change runs the update");
+        e.js_engine.as_mut().unwrap().eval_string("log = []; document.getElementById('pi').onload = function () { L('pl'); }; document.getElementById('ps').setAttribute('media', '(min-width: 1px)'); ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "pl", 50), "pl", "a picture source change updates its img");
+        e.js_engine.as_mut().unwrap().eval_string(&format!("log = []; var k = new Image(); k.src = '{IMG_LOAD_GIF}'; k.decode().then(function () {{ L('dk:' + k.naturalWidth); }}); var j = new Image(); j.src = 'data:image/gif;base64,AAAA'; j.decode().catch(function (x) {{ L('de:' + x.name); }}); ''")).unwrap();
+        assert_eq!(live_loop_frames(&mut e, "dk:1,de:EncodingError", 50), "dk:1,de:EncodingError");
+    }
+
+    // ---- AETHERANIMATIONEVENTSSAMEFRAME (LEDGER SR1219): a frame's animation events go out in that frame, before its rAF callbacks; `finished` settles before `finish` (named tail block) ----
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): SR1216's live frames (`tick` + `render_frame`, 4 ms apart), answering each
+    /// frame's NEW entries of `window.log`. The fixtures log with `R(x)` (a push, no DOM write), so no relayout after the
+    /// rAF pass samples the timeline between frames and the frame an event lands in is exact.
+    fn anim_same_frame_diffs(e: &mut crate::AetherEngine, frames: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = 0usize;
+        for _ in 0..frames {
+            e.tick();
+            e.render_frame();
+            let all = e.js_engine.as_mut().unwrap().eval_string("log.join(',')").unwrap();
+            let items: Vec<&str> = all.split(',').filter(|x| !x.is_empty()).collect();
+            out.push(items[seen.min(items.len())..].join(","));
+            seen = items.len();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        out
+    }
+
+    const ANIM_SAME_FRAME_R: &str = "window.R = function (x) { log.push(x); }; ";
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): HTML §8.1.7.3: `transitionend` goes out at the frame's "update animations
+    /// and send events" step: after that frame's timer (`t`), before its rAF callback (`r`): the frame reads `t,te,r`
+    /// (armed: `te,t,r`, a frame late in the next script turn); it fires once (the script turn's poll finds nothing).
+    #[test]
+    fn animation_events_same_frame_transitionend_before_raf() {
+        let mut e = live_loop_engine(
+            "<style>#t { width: 100px; height: 10px; transition: width 30ms linear }</style>",
+            "<div id=\"t\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var t = document.getElementById('t'); t.addEventListener('transitionend', function () {{ R('te'); }}); t.style.width = '200px'; \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r'); loop(); }}); }})(); \
+              (function tl() {{ setTimeout(function () {{ R('t'); tl(); }}, 0); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 120);
+        let at: Vec<&String> = d.iter().filter(|f| f.split(',').any(|x| x == "te")).collect();
+        assert_eq!(at.len(), 1, "transitionend fires in exactly one frame: {d:?}");
+        assert_eq!(at[0], "t,te,r", "after the frame's timer, before its rAF callback: {d:?}");
+        assert_eq!(d.iter().map(|f| f.split(',').filter(|x| *x == "te").count()).sum::<usize>(), 1, "fired once: {d:?}");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): `animationstart` at the frame the animation first advances: frame 1 reads
+    /// `animationstart,r` (armed: frame 1 `r`, frame 2 `animationstart,r`).
+    #[test]
+    fn animation_events_same_frame_animationstart_first_frame() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } .a { animation: k 10s linear }</style>",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var t = document.getElementById('t'); t.addEventListener('animationstart', function (x) {{ R('as:' + x.animationName); }}); t.classList.add('a'); \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r'); loop(); }}); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 3);
+        assert_eq!(d, ["as:k,r", "r", "r"], "animationstart in the first frame, before its rAF callback, once");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): Web Animations 1 §4.4.15: `await a.finished` resumes BEFORE the `finish`
+    /// event's handler (armed: `fin,fp`), each once.
+    #[test]
+    fn animation_events_same_frame_finished_before_onfinish() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var a = document.getElementById('t').animate([{{ opacity: 0 }}, {{ opacity: 1 }}], {{ duration: 30 }}); \
+              (async function () {{ await a.finished; R('fp'); }})(); a.onfinish = function () {{ R('fin'); }}"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 120);
+        let all: Vec<&str> = d.iter().filter(|f| !f.is_empty()).map(String::as_str).collect();
+        assert_eq!(all, ["fp,fin"], "the promise's reaction, then the event, in one frame, once: {d:?}");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): a `transitionend` handler that starts the next transition: the rAF callback
+    /// of the SAME frame sees it running from its start value (`r:1:200`), and no frame ever shows the element with no
+    /// transition (armed: a stale `r:0:200` frame, then `te` a frame later).
+    #[test]
+    fn animation_events_same_frame_handler_new_transition_no_stale_frame() {
+        let mut e = live_loop_engine(
+            "<style>#t { width: 100px; height: 10px; transition: width 30ms linear }</style>",
+            "<div id=\"t\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var t = document.getElementById('t'); window.once = false; \
+              t.addEventListener('transitionend', function () {{ if (once) {{ return; }} once = true; R('te'); t.style.transition = 'width 10s linear'; t.style.width = '300px'; }}); \
+              t.style.width = '200px'; \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r:' + t.getAnimations().length + ':' + Math.round(parseFloat(getComputedStyle(t).width))); loop(); }}); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 120);
+        let at: Vec<&String> = d.iter().filter(|f| f.starts_with("te")).collect();
+        assert_eq!(at.len(), 1, "one transitionend: {d:?}");
+        assert_eq!(at[0], "te,r:1:200", "the next transition runs in the same frame, from 200px: {d:?}");
+        assert!(!d.iter().any(|f| f.contains("r:0:")), "no stale frame without a transition: {d:?}");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): pin, script-turn events: at the 3rd timer a WAAPI `cancel()` fires `cancel`
+    /// synchronously inside the call (`wc`, unchanged) and a running transition's `cancel()` queues `transitioncancel`,
+    /// sent at THIS frame's send-events step (`tcx` after the timer, before the rAF callback; before SR1219: the next
+    /// frame's script turn).
+    #[test]
+    fn animation_events_same_frame_script_turn_cancel_pinned() {
+        let mut e = live_loop_engine(
+            "<style>#tc { width: 100px; height: 10px; transition: width 10s linear }</style>",
+            "<div id=\"tc\"></div><div id=\"w\" style=\"height:10px\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var tc = document.getElementById('tc'); tc.addEventListener('transitioncancel', function () {{ R('tcx'); }}); tc.style.width = '200px'; \
+              var w = document.getElementById('w').animate([{{ opacity: 0 }}, {{ opacity: 1 }}], {{ duration: 10000 }}); w.oncancel = function () {{ R('wc'); }}; \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r'); loop(); }}); }})(); \
+              window.n = 0; (function tl() {{ setTimeout(function () {{ R('t'); if (++n == 3) {{ R('call'); w.cancel(); tc.getAnimations()[0].cancel(); }} tl(); }}, 0); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 6);
+        let at: Vec<&String> = d.iter().filter(|f| f.contains("call")).collect();
+        assert_eq!(at.len(), 1, "the call frame: {d:?}");
+        assert_eq!(at[0], "t,call,wc,tcx,r", "WAAPI cancel synchronous; the CSS cancel in the same frame's send-events step: {d:?}");
+        assert!(!d.iter().any(|f| f.split(',').filter(|x| *x == "tcx" || *x == "wc").count() > 0 && !f.contains("call")), "each once: {d:?}");
+    }
+
+    // ---- AETHERFONTSYNTHESISPOSITION (LEDGER SR1080): getComputedStyle reads the fourth font-synthesis half (named tail block) ----
+
+    /// AETHERFONTSYNTHESISPOSITION (SR1080): a box declaring only `font-synthesis-position: auto` computes
+    /// `weight style small-caps position`; a plain box keeps the initial `weight style small-caps` and its longhand reads
+    /// the spec initial `none`; `el.style.fontSynthesisPosition` is its own property.
+    #[test]
+    fn font_synthesis_position_computed() {
+        let html = r#"<!doctype html><html><body>
+              <div id="a"></div>
+              <div id="p" style="font-synthesis-position:auto"></div>
+              <div id="wp" style="font-synthesis:weight position"></div>
+            </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        let cs = |e: &mut crate::AetherEngine, id: &str, p: &str| {
+            font_synth_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{p}')"))
+        };
+        assert_eq!(cs(&mut e, "a", "font-synthesis"), "weight style small-caps");
+        assert_eq!(cs(&mut e, "a", "font-synthesis-position"), "none");
+        assert_eq!(cs(&mut e, "p", "font-synthesis"), "weight style small-caps position");
+        assert_eq!(cs(&mut e, "p", "font-synthesis-position"), "auto");
+        assert_eq!(cs(&mut e, "wp", "font-synthesis"), "weight position");
+        assert_eq!(
+            font_synth_eval(&mut e, "var s = document.getElementById('a').style; s.fontSynthesisPosition = 'auto'; [s.fontSynthesisPosition, s.getPropertyValue('font-synthesis-position')].join('|')"),
+            "auto|auto"
+        );
+    }
+
+    // ---- AETHERCSSANIMATIONRESTART (LEDGER SR1221): a finished CSS animation is not started again while its name stays declared (named tail block) ----
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): a live-loop page with `@keyframes k` and `j` and `css`, logging every animation event
+    /// as `<type minus "animation">:<name>` (each log write mutates the DOM, so every event restyles).
+    fn css_animation_restart_engine(css: &str, body: &str) -> crate::AetherEngine {
+        let head = format!(
+            "<style>@keyframes k {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }} @keyframes j {{ from {{ opacity: 1 }} to {{ opacity: 0.5 }} }} {css}</style><script>['animationstart', 'animationiteration', 'animationend', 'animationcancel'].forEach(function (t) {{ addEventListener(t, function (x) {{ L(t.slice(9) + ':' + x.animationName); }}); }});</script>"
+        );
+        live_loop_engine(&head, body, "var t = document.getElementById('t')")
+    }
+
+    /// How many times `item` is in the comma log.
+    fn css_animation_restart_count(log: &str, item: &str) -> usize {
+        log.split(',').filter(|x| *x == item).count()
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): armed: a 30 ms animation without `forwards` ran `start,end` again every few frames
+    /// after it ended (the timeline dropped the ended animation; the next restyle's `set_animations` found the name with no
+    /// entry and started a new one). Over 60 frames it runs exactly once.
+    #[test]
+    fn css_animation_restart_non_filling_runs_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended.
+    #[test]
+    fn css_animation_restart_iteration_count_two() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear 2 }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `forwards` runs once and stays listed as a finished animation (its end value held).
+    #[test]
+    fn css_animation_restart_forwards_held() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear forwards }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("var a = t.getAnimations(); L('n' + a.length + ':' + (a[0] && a[0].playState)); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "start:k,end:k,n1:finished");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): the class removed (a restyle in between) and added back changes the name list: one restart.
+    #[test]
+    fn css_animation_restart_class_readded_restarts_once() {
+        let mut e = css_animation_restart_engine(".a { height: 10px; animation: k 30ms linear }", "<div id=\"t\" class=\"a\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.className = ''; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.className = 'a'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `display: none` then shown again leaves and re-enters the render tree: one restart.
+    #[test]
+    fn css_animation_restart_display_none_restarts_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = 'none'; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `display: none` on a RUNNING animation cancels it once; shown again it starts once.
+    #[test]
+    fn css_animation_restart_display_none_cancels_running() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 10s linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "start:k", 60), "start:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = 'none'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "start:k,cancel:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 20), "start:k,cancel:k,start:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animationName = 'none'` then back changes the name list: one restart.
+    #[test]
+    fn css_animation_restart_name_none_restarts_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.animationName = 'none'; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.style.animationName = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): two non-filling animations on one element each run once (counts, not frame order).
+    #[test]
+    fn css_animation_restart_two_animations_each_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear, j 40ms linear }", "<div id=\"t\"></div>");
+        let log = live_loop_frames(&mut e, "-", 60);
+        for item in ["start:k", "end:k", "start:j", "end:j"] {
+            assert_eq!(css_animation_restart_count(&log, item), 1, "{item} once in {log}");
+        }
+        assert_eq!(log.split(',').count(), 4, "{log}");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): after the non-filling animation ends, `getAnimations()` lists nothing.
+    #[test]
+    fn css_animation_restart_get_animations_empty_after_end() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("L('n' + t.getAnimations().length + ':' + document.getAnimations().length); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "start:k,end:k,n0:0");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): bounded: 200 elements each run a one-shot animation once (one timeline entry per
+    /// element and name, never more), and removing them leaves the timeline empty.
+    #[test]
+    fn css_animation_restart_bounded_and_dropped_with_elements() {
+        let mut e = css_animation_restart_engine(".a { height: 1px; animation: k 30ms linear }", "<div id=\"t\"></div><div id=\"w\"></div>");
+        e.js_engine.as_mut().unwrap().eval_string("var w = document.getElementById('w'); for (var i = 0; i < 200; i++) { var d = document.createElement('div'); d.className = 'a'; w.appendChild(d); } ''").unwrap();
+        let log = live_loop_frames(&mut e, "-", 60);
+        assert_eq!(css_animation_restart_count(&log, "start:k"), 200, "each element starts once");
+        assert_eq!(css_animation_restart_count(&log, "end:k"), 200, "each element ends once");
+        assert_eq!(log.split(',').count(), 400);
+        assert!(crate::css::anim::with_timeline(|t| t.keys().len()) <= 200, "one entry per element at most");
+        e.js_engine.as_mut().unwrap().eval_string("w.remove(); ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "the removed elements' entries are gone");
+    }
+
+    // ---- AETHERIMGNATURALSRCSET (LEDGER SR1222): currentSrc / naturalWidth / naturalHeight follow the selected source; an unasked lazy img is not complete (named tail block) ----
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a solid PNG of `w` x `h` as a data: URL.
+    fn img_natural_png(w: u32, h: u32) -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): `srcset` x descriptors, w descriptors with `sizes`, and a `<picture>` whose `media`
+    /// source matches: `currentSrc` is the SELECTED candidate's url and the natural size its image's (raw: density
+    /// correction is owed, AETHER-IMG-DENSITY-CORRECTED), and `decode()` resolves (armed: `""`, 0x0, the picture's img read
+    /// its own `src`, and `decode()` rejected `EncodingError`).
+    #[test]
+    fn img_natural_srcset_data_and_picture() {
+        let (a, b, c) = (img_natural_png(3, 2), img_natural_png(6, 4), img_natural_png(8, 8));
+        let mut e = live_loop_engine(
+            "",
+            &format!("<img id=\"x\" srcset=\"{a} 1x, {b} 2x\"><img id=\"y\" srcset=\"{a} 400w, {b} 1600w\" sizes=\"100vw\"><picture><source media=\"(min-width: 1px)\" srcset=\"{c}\"><img id=\"p\" src=\"{a}\"></picture>"),
+            &format!("var W = {{ x: '{a}', y: '{b}', p: '{c}' }}; L(['x', 'y', 'p'].map(function (k) {{ var i = document.getElementById(k); return k + ':' + (i.currentSrc === W[k]) + ':' + i.naturalWidth + 'x' + i.naturalHeight + ':' + i.complete; }}).join(';')); \
+              document.getElementById('x').decode().then(function () {{ L('dx'); }}, function () {{ L('dx-rej'); }}); document.getElementById('p').decode().then(function () {{ L('dp'); }}, function () {{ L('dp-rej'); }})"),
+        );
+        let want = "x:true:3x2:true;y:true:6x4:true;p:true:8x8:true,dx,dp";
+        assert_eq!(live_loop_frames(&mut e, want, 50), want, "the selected source's url and raw size; decode() resolves");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a plain `src` img reads every getter as before; `src=""` reads `currentSrc` ""
+    /// (HTML / Chromium: no selected source; before: the document's url).
+    #[test]
+    fn img_natural_srcset_plain_src_unchanged() {
+        let a = img_natural_png(3, 2);
+        let e = live_loop_engine(
+            "",
+            &format!("<img id=\"s\" src=\"{a}\"><img id=\"n\" src=\"\">"),
+            &format!("var s = document.getElementById('s'), n = document.getElementById('n'); L('s:' + (s.currentSrc === '{a}') + ':' + s.naturalWidth + 'x' + s.naturalHeight + ':' + s.complete); L('n:' + JSON.stringify(n.currentSrc) + ':' + n.naturalWidth + ':' + n.complete)"),
+        );
+        assert_eq!(live_loop_log(&e), "s:true:3x2:true,n:\"\":0:true");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a page on SR1220's 127.0.0.1 server with one `loading=lazy` img 3000 px below the
+    /// fold, logging its `load` / `error` with `complete`, loaded as the shell loads a page.
+    fn img_natural_lazy_engine(port: u16, src: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\"><div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"{src}\"><script>var z = document.getElementById('z'); z.addEventListener('load', function () {{ L('l:' + z.complete + ':' + z.naturalWidth); }}); z.addEventListener('error', function () {{ L('e:' + z.complete); }});</script></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, &[], true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a lazy img loaded as the shell loads a page: 3000 px below the fold it has a source
+    /// it will fetch, so `complete` is false (armed: true); scrolled near, its `load` handler reads `complete` true and the
+    /// natural size.
+    #[test]
+    fn img_natural_srcset_lazy_complete_http() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/nz-lazy.gif");
+        live_loop_frames(&mut e, "-", 20);
+        e.js_engine.as_mut().unwrap().eval_string("L('c:' + z.complete + ':' + z.naturalWidth); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "c:false:0", "an unasked lazy img with a source is not complete");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "c:false:0,l:true:1", 500), "c:false:0,l:true:1", "complete once its load settles");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): KNOWN DEFECT pinned (AETHER-IMG-LAZY-BROKEN owed): a lazy img whose fetch failed is
+    /// neither stored nor in flight, so its `error` handler reads `complete` FALSE (HTML: true, broken) until a settled-failed
+    /// record exists; layout reads the same img Pending (AETHER-IMG-ALT-LAZYFAIL).
+    #[test]
+    fn img_natural_srcset_lazy_failed_known_defect() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/cp-missing-lazy.gif");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        let log = live_loop_frames(&mut e, "e:false", 500);
+        assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
+    }
+
+    // ---- AETHERCSSOMMINMAXUSED (LEDGER SR1227): a %-math max-width keeps the auto-margin road; gCS reads the four computed (named tail block) ----
+
+    fn cssom_minmax_engine(html: &str, w: u32) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(w, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn cssom_minmax_rect(e: &mut crate::AetherEngine, id: &str) -> (f64, f64) {
+        let left = js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().left"));
+        let width = js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().width"));
+        (left, width)
+    }
+
+    fn cssom_minmax_cs(e: &mut crate::AetherEngine, id: &str, p: &str) -> String {
+        font_synth_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{p}')"))
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): the web's page shell `max-width: min(90%, 600px); margin: 0 auto` is 600 wide at
+    /// x 200 in 1000 and 360 wide at x 20 in 400 (armed: before SR1227 blockwidth zeroed the auto margins, x 0).
+    #[test]
+    fn cssom_minmax_used_shell_centred() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="s" style="max-width: min(90%, 600px); margin: 0 auto; height: 20px">x</div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (200.0, 600.0), "600 wide at x 200 in 1000");
+        let mut e = cssom_minmax_engine(html, 400);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (20.0, 360.0), "360 wide at x 20 in 400");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): AETHER-CENTER-MAXWIDTH-MATH — `<center>` + `max-width: min(300px, 50%)` in 800 is
+    /// 300 wide at x 250 (armed: it stayed at the start).
+    #[test]
+    fn cssom_minmax_used_center_math() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><center><div id="a" style="max-width: min(300px, 50%); height: 20px">x</div></center></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 800);
+        assert_eq!(cssom_minmax_rect(&mut e, "a"), (250.0, 300.0));
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): `min-width: clamp(100px, 50%, 300px)` floors a shrinking flex item at 200 in a
+    /// 400px row beside a 350px item.
+    #[test]
+    fn cssom_minmax_used_clamp_min_flex() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div style="display: flex; width: 400px"><div id="a" style="flex: 1 1 0; min-width: clamp(100px, 50%, 300px); height: 10px"></div><div style="flex: 0 0 350px; height: 10px"></div></div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "a").1, 200.0);
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): a plain px max-width keeps its road (300 at x 350 in 1000, gCS `300px`).
+    #[test]
+    fn cssom_minmax_used_px_unchanged() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="s" style="max-width: 300px; margin: 0 auto; height: 20px">x</div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (350.0, 300.0));
+        assert_eq!(cssom_minmax_cs(&mut e, "s", "max-width"), "300px");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): a float / inline-block parent whose child has a %-math max-width keeps its
+    /// shrink-to-fit width (the provisional 100% max is not a pass-1 width source); values from the pre-SR1227 probe.
+    #[test]
+    fn cssom_minmax_used_shrink_parent_kept() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="fl" style="float: left"><div id="fc" style="max-width: min(90%, 600px)">hello world</div></div><br style="clear: both"><span id="ib" style="display: inline-block"><div id="ic" style="max-width: min(90%, 600px)">hello world</div></span></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        let got = [cssom_minmax_rect(&mut e, "fl").1, cssom_minmax_rect(&mut e, "fc").1, cssom_minmax_rect(&mut e, "ib").1, cssom_minmax_rect(&mut e, "ic").1];
+        assert_eq!(got, [66.0, 66.0, 66.0, 66.0], "the pre-SR1227 probe: float 66 / child 66, inline-block 66 / child 66");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): getComputedStyle for the four reads the computed value: a percentage and %-bearing
+    /// math as written, `none`, and a length or %-free math in px (armed: `2em` read `2em`); undeclared the initial.
+    #[test]
+    fn cssom_minmax_used_gcs_strings() {
+        let html = r#"<!doctype html><html><body style="margin: 0">
+            <div id="a" style="max-width: 50%">a</div>
+            <div id="b" style="max-width: calc(100% - 20px)">b</div>
+            <div id="c" style="min-width: clamp(100px, 50%, 300px)">c</div>
+            <div id="d" style="max-height: none">d</div>
+            <div id="m" style="max-width: min(90%, 600px)">m</div>
+            <div id="e" style="font-size: 20px; max-width: 2em">e</div>
+            <div id="f" style="font-size: 20px; min-width: min(600px, 10em)">f</div>
+            <div id="g" style="max-height: calc(10px + 1vw)">g</div>
+            <div id="h">h</div>
+        </body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_cs(&mut e, "a", "max-width"), "50%");
+        assert_eq!(cssom_minmax_cs(&mut e, "b", "max-width"), "calc(100% - 20px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "c", "min-width"), "clamp(100px, 50%, 300px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "d", "max-height"), "none");
+        assert_eq!(cssom_minmax_cs(&mut e, "m", "max-width"), "min(90%, 600px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "e", "max-width"), "40px", "armed: 2em at a 20px font");
+        assert_eq!(cssom_minmax_cs(&mut e, "f", "min-width"), "200px", "armed: %-free math in px");
+        assert_eq!(cssom_minmax_cs(&mut e, "g", "max-height"), "20px", "armed: 10px + 1vw at 1000");
+        let h: Vec<String> = ["max-width", "min-width", "max-height", "min-height"].iter().map(|p| cssom_minmax_cs(&mut e, "h", p)).collect();
+        assert_eq!(h, ["none", "0px", "none", "0px"]);
+    }
+
+    // ---- AETHERDIRNAMESUBMIT (LEDGER SR1226): the dirname entry carries the element's resolved directionality (named tail block) ----
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a GET form `#f` (action /s) holding `fields`, `<html{html_attr}>`, scripts on.
+    fn dirname_submit_engine(html_attr: &str, fields: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html{html_attr}><body><form id=f action=/s>{fields}</form></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.load_html("https://example.com/page", &html, true);
+        e
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): (the engine builder's GET query, `new FormData(f)`'s entries as raw `k=v&...`).
+    fn dirname_submit_both(e: &mut crate::AetherEngine) -> (String, String) {
+        let control = {
+            let doc = e.document.clone().expect("a document");
+            doc.select("#f [name]").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("a named control")
+        };
+        let od = e.build_form_submission(&control).expect("submission built");
+        let q = od.url.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+        let fd = e.js_engine.as_mut().unwrap().eval_string("var a = []; new FormData(document.getElementById('f')).forEach(function (v, k) { a.push(k + '=' + v); }); a.join('&')").unwrap();
+        (q, fd)
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): an ltr text field submits `dirname=ltr` right after its own entry, on both builders.
+    #[test]
+    fn dirname_submit_ltr_field() {
+        let mut e = dirname_submit_engine("", "<input name=q value=hi dirname=q.dir>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&q.dir=ltr".into(), "q=hi&q.dir=ltr".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): `dir=rtl` submits rtl (armed: both builders hard-coded "ltr").
+    #[test]
+    fn dirname_submit_dir_rtl_field() {
+        let mut e = dirname_submit_engine("", "<input name=q dir=rtl value=hi dirname=q.dir>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&q.dir=rtl".into(), "q=hi&q.dir=rtl".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): `dir=auto` resolves from the value: Hebrew and Arabic rtl (armed), Latin ltr.
+    #[test]
+    fn dirname_submit_dir_auto_from_value() {
+        for (value, want) in [("שלום", "rtl"), ("مرحبا", "rtl"), ("hello", "ltr")] {
+            let mut e = dirname_submit_engine("", &format!("<input name=q dir=auto value=\"{value}\" dirname=q.dir>"));
+            let (q, fd) = dirname_submit_both(&mut e);
+            assert!(q.ends_with(&format!("&q.dir={want}")), "{value}: query {q}");
+            assert_eq!(fd, format!("q={value}&q.dir={want}"), "{value}");
+        }
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a field with no `dir` inherits `<html dir=rtl>` (armed); a `dir=ltr` ancestor wins.
+    #[test]
+    fn dirname_submit_inherited_from_html() {
+        let mut e = dirname_submit_engine(" dir=rtl", "<input name=a dirname=a.dir><div dir=ltr><input name=b dirname=b.dir></div>");
+        assert_eq!(dirname_submit_both(&mut e), ("a=&a.dir=rtl&b=&b.dir=ltr".into(), "a=&a.dir=rtl&b=&b.dir=ltr".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a textarea carries its direction too (armed for rtl).
+    #[test]
+    fn dirname_submit_textarea() {
+        let mut e = dirname_submit_engine("", "<textarea name=t dir=rtl dirname=t.dir>x</textarea>");
+        assert_eq!(dirname_submit_both(&mut e), ("t=x&t.dir=rtl".into(), "t=x&t.dir=rtl".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): tel / email / url / hidden / password carry `dirname` (armed: absent before); a
+    /// number field (not an auto-directionality element) does not.
+    #[test]
+    fn dirname_submit_text_like_types() {
+        let mut e = dirname_submit_engine(
+            "",
+            "<input type=tel name=a value=1 dirname=ad><input type=email name=b value=2 dirname=bd><input type=url name=c value=3 dirname=cd><input type=hidden name=d value=4 dirname=dd><input type=password name=p value=5 dirname=pd><input type=number name=n value=6 dirname=nd>",
+        );
+        let want = "a=1&ad=ltr&b=2&bd=ltr&c=3&cd=ltr&d=4&dd=ltr&p=5&pd=ltr&n=6";
+        assert_eq!(dirname_submit_both(&mut e), (want.into(), want.into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): an empty `dirname` attribute adds nothing.
+    #[test]
+    fn dirname_submit_empty_attr_adds_nothing() {
+        let mut e = dirname_submit_engine("", "<input name=q dir=rtl value=hi dirname=\"\">");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi".into(), "q=hi".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a script-set value re-resolves `dir=auto` on both builders (the live value road).
+    #[test]
+    fn dirname_submit_dir_auto_live_value() {
+        let mut e = dirname_submit_engine("", "<input id=q name=q dir=auto value=hello dirname=q.dir>");
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('q').value = 'שלום'; 'ok'").unwrap();
+        let (q, fd) = dirname_submit_both(&mut e);
+        assert!(q.ends_with("&q.dir=rtl"), "query {q}");
+        assert_eq!(fd, "q=שלום&q.dir=rtl");
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a form without `dirname` submits exactly what it did before.
+    #[test]
+    fn dirname_submit_no_dirname_identical() {
+        let mut e = dirname_submit_engine(" dir=rtl", "<input name=q value=hi><textarea name=t>x</textarea>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&t=x".into(), "q=hi&t=x".into()));
+    }
+
+    // ---- AETHERWINDOWLOADWAITSIMAGES (LEDGER SR1223): the window's load waits for the document's eager images in flight (named tail block) ----
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page at SR1220's 127.0.0.1 server (`img_complete_pending_server`: `/cp-slow`
+    /// answers after 300 ms, `/cp-missing` is a 404) logging `rs:<readyState>` at each readystatechange, `dcl`, and `wl`
+    /// at the window's load with the `#p` img's `complete` and naturalWidth (when there is one) and the readiness; loaded
+    /// by `load_html_styled` (no prefetch: the parser's http imgs go through the off-thread road).
+    fn window_load_waits_page(port: u16, body: &str, frame: bool) -> crate::AetherEngine {
+        let html = format!(
+            "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }} document.addEventListener('readystatechange', function () {{ L('rs:' + document.readyState); }}); document.addEventListener('DOMContentLoaded', function () {{ L('dcl'); }}); addEventListener('load', function () {{ var p = document.getElementById('p'); L('wl' + (p ? ':' + p.complete + ':' + p.naturalWidth : '') + ':' + document.readyState); }});</script></head><body style=\"margin:0\">{body}</body></html>"
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, &[], true);
+        if frame {
+            e.render_frame();
+        }
+        e
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): an eager http img in flight holds the window's load: when the load returns the
+    /// page has seen `dcl` and reads `interactive`; the img's `load` comes first and the window's load handler reads it
+    /// complete with its natural width, readiness `complete` (armed: `wl:false:0:complete` before `il`).
+    #[test]
+    fn window_load_waits_images_eager_http() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl1.gif\" onload=\"L('il')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl", "armed: the window's load fired before the img settled");
+        assert_eq!(e.js_engine.as_mut().unwrap().eval_string("document.readyState").unwrap(), "interactive");
+        let want = "rs:interactive,dcl,il,rs:complete,wl:true:1:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "DOMContentLoaded < img load < window load");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), want, "one window load");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a broken eager img (404) settles with `error` and the window's load follows it.
+    #[test]
+    fn window_load_waits_images_broken_img() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-missing-wl2.gif\" onerror=\"L('ie')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        let want = "rs:interactive,dcl,ie,rs:complete,wl:true:0:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "an error settles the wait");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a `loading=lazy` img far below the fold never holds the load: it fired inside
+    /// the load itself.
+    #[test]
+    fn window_load_waits_images_lazy_below_fold() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"/cp-slow-wl3.gif\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page with no image fires its events in today's order, all inside the load.
+    #[test]
+    fn window_load_waits_images_no_image_order() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<p>x</p>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a driver that never ticks (`event_loop::settle` only, script_oracle's) still
+    /// gets the window's load at the settle's end with the eager img still in flight (`complete` false: today's reading kept).
+    #[test]
+    fn window_load_waits_images_settle_only_driver() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl5.gif\">", false);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:false:0:complete", "load is never lost");
+    }
+}
+
+// ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
+
+#[cfg(test)]
+mod sticky_held_readers {
+    /// AETHEROUTLINESTICKYHELD (SR1174): 400x300, body margin 0: a 100px spacer; the blue sticky `top: 0` header `#hd`
+    /// (flow 100..300) holding a 20px spacer, the green link `#lk` (x 20..120, flow y 120), a 10px spacer, the green `#lo`
+    /// with `outline: 2px solid red` (flow y 150), a 10px spacer and the yellow 100px `overflow: auto` list `#ls` (x
+    /// 200..300, flow y 180, 400px content); then a 100px spacer, the green link `#fl` in normal flow (flow y 400) and
+    /// 2000px. Scrolled `sc` by the wheel with no pointer (the page takes it): at 300 the header holds at 0, so `#lk` is
+    /// painted at viewport 20, `#lo` at 50, `#ls` at 80 and `#fl` at 100.
+    fn page(sc: f64) -> crate::AetherEngine {
+        let html = r#"<!doctype html><html><body style="margin:0"><div style="height:100px"></div><div id="hd" style="position:sticky;top:0;height:200px;background-color:rgb(0, 0, 255)"><div style="height:20px"></div><a id="lk" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:10px"></div><a id="lo" href="y" style="display:block;margin-left:20px;width:100px;height:20px;outline:2px solid rgb(255, 0, 0);background-color:rgb(0, 255, 0)"></a><div style="height:10px"></div><div id="ls" style="margin-left:200px;width:100px;height:100px;overflow:auto;background-color:rgb(255, 255, 0)"><div style="height:400px"></div></div></div><div style="height:100px"></div><a id="fl" href="z" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:2000px"></div></body></html>"#;
+        engine(html, sc)
+    }
+
+    fn engine(html: &str, sc: f64) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, sc));
+            e.render_frame();
+            e.tick();
+        }
+        e
+    }
+
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn dom(e: &crate::AetherEngine, id: &str) -> crate::dom::NodeRef {
+        e.document
+            .as_ref()
+            .unwrap()
+            .descendants()
+            .find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id)))
+            .unwrap_or_else(|| panic!("#{id}"))
+    }
+
+    fn node(e: &crate::AetherEngine, id: &str) -> taffy::NodeId {
+        let t = e.layout_tree.as_ref().expect("laid out");
+        t.node_map
+            .iter()
+            .find_map(|(k, n)| n.as_element().filter(|el| el.attributes.borrow().get("id") == Some(id)).map(|_| *k))
+            .unwrap_or_else(|| panic!("#{id} has a box"))
+    }
+
+    /// The ring armed on `#id` (as a keyboard focus would arm it: the page's focused element, the keyboard modality,
+    /// the ring target; without the focus's scroll-into-view), the frame painted whole.
+    fn ring_on(e: &mut crate::AetherEngine, id: &str) {
+        let n = dom(e, id);
+        crate::js::page(|p| p.focused = Some(n.id().0));
+        crate::css::note_focus_modality(false);
+        crate::render::focusring::set_target(Some(n));
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+    }
+
+    fn ring_off() {
+        crate::render::focusring::set_target(None);
+    }
+
+    /// The default ring (2px (16, 16, 16), flush with the border box) on the left edge of a box whose viewport border box
+    /// starts at (`x`, `y`) and is `h` tall: the pixel at (x - 1, y + h / 2).
+    fn ring_left(e: &crate::AetherEngine, x: usize, y: usize, h: usize) -> (u8, u8, u8) {
+        px(e, x - 1, y + h / 2)
+    }
+
+    const RING: (u8, u8, u8) = (16, 16, 16);
+    const RED: (u8, u8, u8) = (255, 0, 0);
+    const GREEN: (u8, u8, u8) = (0, 255, 0);
+    const YELLOW: (u8, u8, u8) = (255, 255, 0);
+
+    /// The vertical thumb of `#ls` pressed at its centre at `#ls`'s viewport origin (`ox`, `oy`), dragged 30px down and
+    /// released: `#ls`'s scroll offset y afterwards.
+    fn drag_thumb(e: &mut crate::AetherEngine, ox: f64, oy: f64) -> f32 {
+        let id = node(e, "ls");
+        let bar = layout_core::scroll::scrollbars(e.layout_tree.as_ref().unwrap(), id).v.expect("#ls shows a vertical bar");
+        let (x, y) = (ox + (bar.thumb.0 + bar.thumb.2 / 2.0) as f64, oy + (bar.thumb.1 + bar.thumb.3 / 2.0) as f64);
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseMove(x, y + 30.0));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y + 30.0));
+        e.render_frame();
+        layout_core::scroll::offset(e.layout_tree.as_ref().unwrap(), id).1
+    }
+
+    /// Scrolled 300: the stuck header paints `#lk` at viewport 20 and the default ring is drawn around it there (armed: the
+    /// ring was placed by focusring's own location sum at the flow place, viewport -180, off screen).
+    #[test]
+    fn sticky_held_readers_ua_ring_on_stuck_link() {
+        let mut e = page(300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..300).find(|&y| px(&e, 50, y) == GREEN), Some(20), "#lk painted at the held header's 20px row");
+        ring_on(&mut e, "lk");
+        let got = ring_left(&e, 20, 20, 20);
+        ring_off();
+        assert_eq!(got, RING, "armed: the ring is drawn on the stuck link's painted left edge");
+    }
+
+    /// Scrolled 300: `#lo`'s author outline (2px solid red) rings its painted rect at viewport 50 (armed: paint_outlines
+    /// read the unheld `box_origin`, viewport -150).
+    #[test]
+    fn sticky_held_readers_author_outline_on_stuck_link() {
+        let e = page(300.0);
+        assert_eq!(px(&e, 50, 60), GREEN, "#lo painted at viewport 50..70");
+        assert_eq!(px(&e, 19, 60), RED, "armed: the outline's left band at the painted place");
+        assert_eq!(px(&e, 50, 49), RED, "armed: the outline's top band at the painted place");
+    }
+
+    /// Scrolled 300: a press on `#ls`'s thumb where it is painted (viewport 200, 80) starts a drag that scrolls the list
+    /// (armed: scrollers_at placed no sticky hold, so the press found no scroller and the list stayed at 0).
+    #[test]
+    fn sticky_held_readers_scrollbar_press_stuck_list() {
+        let mut e = page(300.0);
+        assert_eq!(px(&e, 205, 85), YELLOW, "#ls painted at viewport 80");
+        let off = drag_thumb(&mut e, 200.0, 80.0);
+        assert!(off > 0.0, "armed: the thumb drag scrolled the stuck list ({off})");
+        assert_eq!(e.scroll_y, 300.0, "the page did not move");
+    }
+
+    /// Scrolled 300: a wheel over the stuck list scrolls the list, not the page (armed: scrollers_at's chain at the
+    /// painted point held no scroller and the page took the wheel).
+    #[test]
+    fn sticky_held_readers_wheel_stuck_list() {
+        let mut e = page(300.0);
+        e.handle_event(crate::api::events::Event::MouseMove(250.0, 130.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 40.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 300.0, "armed: the page did not take the wheel");
+        assert_eq!(layout_core::scroll::offset(e.layout_tree.as_ref().unwrap(), node(&e, "ls")).1, 40.0, "the list took it");
+    }
+
+    /// PIN at scroll 0 (flow == painted): the ring on `#lk` (viewport 120), `#lo`'s outline (150) and the thumb drag on
+    /// `#ls` (180) as before SR1174.
+    #[test]
+    fn sticky_held_readers_pins_at_scroll_zero() {
+        let mut e = page(0.0);
+        assert_eq!(px(&e, 19, 160), RED, "#lo's outline at its flow place");
+        ring_on(&mut e, "lk");
+        let got = ring_left(&e, 20, 120, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at #lk's flow place");
+        let mut e = page(0.0);
+        assert!(drag_thumb(&mut e, 200.0, 180.0) > 0.0, "the thumb drag at the flow place");
+    }
+
+    /// PIN: scrolled 150 (the header held at 0..200), the link in normal flow (`#fl`, flow 400) is ringed at viewport 250.
+    #[test]
+    fn sticky_held_readers_flow_link_pin() {
+        let mut e = page(150.0);
+        assert_eq!(px(&e, 50, 260), GREEN, "#fl painted at viewport 250");
+        ring_on(&mut e, "fl");
+        let got = ring_left(&e, 20, 250, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at #fl's place");
+    }
+
+    /// CORRECTION (the UA ring now reads the painter's origin, not focusring's location sum): a link 50px into a 100px
+    /// `overflow: auto` panel at the page top, the panel wheeled 30: the link is painted at viewport 20 and ringed there
+    /// (the location sum ignored the panel's offset and drew the ring at 50).
+    #[test]
+    fn sticky_held_readers_ring_in_scrolled_panel() {
+        let html = r#"<!doctype html><html><body style="margin:0"><div id="p" style="height:100px;overflow:auto"><div style="height:50px"></div><a id="pl" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a><div style="height:400px"></div></div><div style="height:2000px"></div></body></html>"#;
+        let mut e = engine(html, 0.0);
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 30.0));
+        e.render_frame();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!((0..100).find(|&y| px(&e, 50, y) == GREEN), Some(20), "#pl painted at viewport 20");
+        ring_on(&mut e, "pl");
+        let (now, old) = (ring_left(&e, 20, 20, 20), ring_left(&e, 20, 50, 20));
+        ring_off();
+        assert_eq!(now, RING, "the ring at the painted place");
+        assert_ne!(old, RING, "no ring at the location sum's place");
+    }
+
+    /// CORRECTION: a link inside a `position: fixed; top: 10px` bar, the page scrolled 300: the link is painted at viewport
+    /// 10 and ringed there (the location sum ignored the fixed pin and drew the ring 300px up, off screen).
+    #[test]
+    fn sticky_held_readers_ring_under_fixed_ancestor() {
+        let html = r#"<!doctype html><html><body style="margin:0"><div style="position:fixed;top:10px;left:0;width:200px;height:40px"><a id="xl" href="x" style="display:block;margin-left:20px;width:100px;height:20px;background-color:rgb(0, 255, 0)"></a></div><div style="height:3000px"></div></body></html>"#;
+        let mut e = engine(html, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..100).find(|&y| px(&e, 50, y) == GREEN), Some(10), "#xl painted at viewport 10");
+        ring_on(&mut e, "xl");
+        let got = ring_left(&e, 20, 10, 20);
+        ring_off();
+        assert_eq!(got, RING, "the ring at the fixed link's painted place");
+    }
+}
+
+// ---- AETHERENGINEBOXOFPAINTED (LEDGER SR1191): the engine's element rect at the painted place: a11y extents, the devtools highlight and the if-needed focus scroll (named tail block) ----
+
+#[cfg(test)]
+mod engine_box_of_painted {
+    const LINK: &str = r#"href="x" style="display:block;margin-left:20px;width:100px;height:20px;color:rgb(0, 255, 0);background-color:rgb(0, 255, 0)">go</a>"#;
+
+    /// 400x300, body margin 0, the page scrolled `sc` by the wheel with no pointer (the page takes it).
+    fn engine(body: &str, sc: f64) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        if sc > 0.0 {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, sc));
+            e.render_frame();
+            e.tick();
+        }
+        e
+    }
+
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn dom(e: &crate::AetherEngine, id: &str) -> crate::dom::NodeRef {
+        e.document
+            .as_ref()
+            .unwrap()
+            .descendants()
+            .find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id)))
+            .unwrap_or_else(|| panic!("#{id}"))
+    }
+
+    /// Keyboard focus on `#id` (Tab's road: the focus, the ring, the if-needed scroll), the frame repainted; the focused
+    /// object's `Component.GetExtents`.
+    fn tab_to(e: &mut crate::AetherEngine, id: &str) -> Option<(i32, i32, i32, i32)> {
+        let n = dom(e, id);
+        crate::dom::a11y::focus::focus(e, Some(n), true);
+        e.damage_rects.push((0, 0, e.width, e.height));
+        e.needs_repaint = true;
+        e.render_frame();
+        crate::dom::a11y::atspi::focus(e).and_then(|i| i.extents)
+    }
+
+    const GREEN: (u8, u8, u8) = (0, 255, 0);
+    const RING: (u8, u8, u8) = (16, 16, 16);
+
+    /// A 200px `overflow: auto` panel at the page top, the link `#pl` 150px into it, the panel wheeled 100: painted at
+    /// viewport 50.
+    fn panel() -> crate::AetherEngine {
+        let body = format!(r#"<div id="p" style="height:200px;overflow:auto"><div style="height:150px"></div><a id="pl" {LINK}<div style="height:600px"></div></div><div style="height:2000px"></div>"#);
+        let mut e = engine(&body, 0.0);
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 100.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.render_frame();
+        e
+    }
+
+    /// The panel wheeled 100: the link's a11y extents are its painted rect at viewport 50 (armed: box_of summed taffy
+    /// locations and reported 150, the unscrolled place); the keyboard focus leaves the page at 0; the flow rect carries
+    /// the panel's offset too.
+    #[test]
+    fn engine_box_of_painted_a11y_in_scrolled_panel() {
+        let mut e = panel();
+        assert_eq!(e.scroll_y, 0.0, "the panel took the wheel");
+        assert_eq!((0..200).find(|&y| px(&e, 60, y) == GREEN), Some(50), "#pl painted at viewport 50");
+        let pl = dom(&e, "pl");
+        assert_eq!(e.box_of_flow(&pl), Some((20.0, 50.0, 100.0, 20.0)), "the flow rect carries the panel's scroll");
+        let got = tab_to(&mut e, "pl");
+        assert_eq!(e.scroll_y, 0.0, "the page did not move");
+        assert_eq!(got, Some((20, 50, 100, 20)), "armed: the extents at the painted rect");
+    }
+
+    /// The panel wheeled 100: the devtools inspection's border box (the highlight's rect) is the painted one (armed: 150).
+    #[test]
+    fn engine_box_of_painted_devtools_in_scrolled_panel() {
+        let e = panel();
+        let ins = crate::devtools::elements::inspect(&e, dom(&e, "pl").id().0).expect("#pl inspected");
+        assert_eq!(ins.border_box, Some((20.0, 50.0, 100.0, 20.0)), "armed: the highlight at the painted rect");
+    }
+
+    /// A 100px spacer, the sticky `top: 0` header (flow 100..300) holding a 20px spacer and the link `#lk` (flow 120); the
+    /// page at 300: the header holds at 0, `#lk` is painted at viewport 20. Tab to it: the painted rect is in view, so the
+    /// page stays at 300 (armed: the scroll read the flow sum 120 and jumped the page to 120), the extents and the ring
+    /// are at viewport 20.
+    #[test]
+    fn engine_box_of_painted_tab_into_stuck_header() {
+        let body = format!(r#"<div style="height:100px"></div><div style="position:sticky;top:0;height:200px;background-color:rgb(0, 0, 255)"><div style="height:20px"></div><a id="lk" {LINK}</div><div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        assert_eq!((0..300).find(|&y| px(&e, 60, y) == GREEN), Some(20), "#lk painted at the held header's 20px row");
+        let got = tab_to(&mut e, "lk");
+        let ring = px(&e, 19, 30);
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "armed: no page jump");
+        assert_eq!(got, Some((20, 20, 100, 20)), "armed: the extents at the painted rect");
+        assert_eq!(ring, RING, "the ring on the link's painted left edge");
+    }
+
+    /// A link in a `position: fixed; top: 10px` bar, the page at 300: Tab to it leaves the page at 300 (armed: the flow
+    /// sum ignored the pin, read 10 and jumped the page to 10) and the extents are at viewport 10 (armed).
+    #[test]
+    fn engine_box_of_painted_tab_under_fixed_header() {
+        let body = format!(r#"<div style="position:fixed;top:10px;left:0;width:200px;height:40px"><a id="xl" {LINK}</div><div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        assert_eq!(e.scroll_y, 300.0, "the page scrolled 300px");
+        let got = tab_to(&mut e, "xl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "armed: no page jump");
+        assert_eq!(got, Some((20, 10, 100, 20)), "armed: the extents at the pinned place");
+    }
+
+    /// PIN: a link in normal flow (flow 400): at page 300 painted == flow, Tab leaves the page and reports viewport 100;
+    /// at page 0 it is below the viewport and the scroll brings its flow rect to the bottom edge (420 - 300 = 120).
+    #[test]
+    fn engine_box_of_painted_flow_link_pin() {
+        let body = format!(r#"<div style="height:400px"></div><a id="fl" {LINK}<div style="height:3000px"></div>"#);
+        let mut e = engine(&body, 300.0);
+        let fl = dom(&e, "fl");
+        assert_eq!(e.box_of(&fl), Some((20.0, 400.0, 100.0, 20.0)), "the painted rect");
+        assert_eq!(e.box_of_flow(&fl), e.box_of(&fl), "flow == painted outside every sticky subtree");
+        let got = tab_to(&mut e, "fl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 300.0, "in view: the page stays");
+        assert_eq!(got, Some((20, 100, 100, 20)), "the extents");
+        let mut e = engine(&body, 0.0);
+        tab_to(&mut e, "fl");
+        crate::render::focusring::set_target(None);
+        assert_eq!(e.scroll_y, 120.0, "not in view: the flow rect scrolled to the bottom edge");
+    }
+}
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): css-logical-1 §2 the inline-axis logical sides against the used direction (named tail block) ----
+
+#[cfg(test)]
+mod logical_dir_attr_tests {
+    /// AETHERLOGICALDIRATTR (SR1172): an `<html dir=rtl>` page (no CSS direction anywhere) with logical sides.
+    fn logical_dir_attr_engine() -> crate::AetherEngine {
+        let html = r#"<!doctype html><html dir="rtl"><head><style>
+            .a { padding-inline-start: 20px } .a { padding-right: 5px }
+            .b { padding-right: 5px } .b { padding-inline-start: 20px }
+        </style></head><body style="margin:0">
+            <div id="p" style="padding-inline-start: 20px"><div id="pc">x</div></div>
+            <div id="m" style="margin-inline-start: 30px">y</div>
+            <div id="f" style="padding-inline-start: 20px"><div id="fc">z</div></div>
+            <div id="a" class="a"><div id="ac">a</div></div>
+            <div id="b" class="b"><div id="bc">b</div></div>
+        </body></html>"#;
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): `#id`'s client rect (left, right).
+    fn lr(e: &mut crate::AetherEngine, id: &str) -> String {
+        let src = format!("(function(){{var r=document.getElementById('{id}').getBoundingClientRect();return r.left+','+r.right;}})()");
+        e.js_engine.as_mut().unwrap().eval_string(&src).unwrap()
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): the page's rtl puts padding-inline-start and margin-inline-start on the right
+    /// (before SR1172: `#pc` read 20,400 and `#m` 30,400).
+    #[test]
+    fn logical_dir_attr_page_rtl() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "pc"), "0,380", "padding-inline-start pads the right");
+        assert_eq!(lr(&mut e, "m"), "0,370", "margin-inline-start is the right margin");
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): the dir attribute flipped by setAttribute: the side flips on the relayout.
+    #[test]
+    fn logical_dir_attr_flip() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "fc"), "0,380");
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('f').setAttribute('dir', 'ltr')").unwrap();
+        e.render_frame();
+        assert_eq!(lr(&mut e, "fc"), "20,400", "ltr: the left");
+    }
+
+    /// AETHERLOGICALDIRATTR (SR1172): css-logical-1 §4 across rules: on the same physical side the later declaration wins.
+    #[test]
+    fn logical_dir_attr_rule_order() {
+        let mut e = logical_dir_attr_engine();
+        assert_eq!(lr(&mut e, "ac"), "0,395", "logical then physical: padding-right 5px");
+        assert_eq!(lr(&mut e, "bc"), "0,380", "physical then logical: padding-right 20px");
+    }
+}
+
+// ---- AETHERCSSOMGAPCOLUMNS (LEDGER SR1181): row-gap / column-gap report columns; the gap shorthand composes through the covered road (named tail block) ----
+
+#[cfg(test)]
+mod gap_columns_tests {
+    fn gap_engine(body: &str, w: u32, h: u32) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(w, h));
+        e.load_html("https://example.com/", &format!("<!doctype html><html><body style=\"margin:0\">{body}</body></html>"), true);
+        e.render_frame();
+        e
+    }
+
+    fn cs(e: &mut crate::AetherEngine, id: &str, prop: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("getComputedStyle(document.getElementById('{id}')).{prop}")).unwrap()
+    }
+
+    /// AETHERCSSOMGAPCOLUMNS (SR1181): `display: flex; gap: 1em` at the 16px default reads the resolved px on both
+    /// longhands and the shorthand (armed: the gap shorthand read the declared `1em` on the cascaded road).
+    #[test]
+    fn gap_columns_flex_em() {
+        let mut e = gap_engine(r#"<div id="f" style="display: flex; gap: 1em"><i>a</i><i>b</i></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "f", "rowGap"), "16px");
+        assert_eq!(cs(&mut e, "f", "columnGap"), "16px");
+        assert_eq!(cs(&mut e, "f", "gap"), "16px", "armed: read `1em`");
+        assert_eq!(cs(&mut e, "f", "getPropertyValue('row-gap')"), "16px");
+    }
+
+    /// Two different values compose as `row column`.
+    #[test]
+    fn gap_columns_two_values() {
+        let mut e = gap_engine(r#"<div id="g" style="display: grid; gap: 10px 20px"></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "g", "rowGap"), "10px");
+        assert_eq!(cs(&mut e, "g", "columnGap"), "20px");
+        assert_eq!(cs(&mut e, "g", "gap"), "10px 20px");
+    }
+
+    /// Undeclared: Chromium's `normal` on every element, for both longhands and the shorthand.
+    #[test]
+    fn gap_columns_undeclared_normal() {
+        let mut e = gap_engine(r#"<div id="a">x</div><div id="b" style="display: flex">y</div>"#, 400, 200);
+        for id in ["a", "b"] {
+            assert_eq!(cs(&mut e, id, "rowGap"), "normal", "#{id}");
+            assert_eq!(cs(&mut e, id, "columnGap"), "normal", "#{id}");
+            assert_eq!(cs(&mut e, id, "gap"), "normal", "#{id}");
+        }
+    }
+
+    /// The keyword fact versus an explicit zero: `row-gap: normal` reads `normal` (SR1077 stores it as 0; the new
+    /// `row_gap_normal` carries the keyword), `gap: 0` reads `0px`, `gap: initial` reads `normal` (css-align-3 §8.1),
+    /// a later length after `normal` reads the length.
+    #[test]
+    fn gap_columns_explicit_normal_and_zero() {
+        let mut e = gap_engine(
+            r#"<style>#l { row-gap: normal } #l { row-gap: 7px }</style><div id="n" style="display: flex; row-gap: normal; column-gap: normal"></div><div id="z" style="display: flex; gap: 0"></div><div id="i" style="display: flex; gap: initial"></div><div id="l" style="display: flex"></div><div id="s" style="display: flex; gap: normal 3px"></div>"#,
+            400,
+            200,
+        );
+        assert_eq!((cs(&mut e, "n", "rowGap"), cs(&mut e, "n", "columnGap")), ("normal".to_string(), "normal".to_string()));
+        assert_eq!((cs(&mut e, "z", "rowGap"), cs(&mut e, "z", "columnGap"), cs(&mut e, "z", "gap")), ("0px".to_string(), "0px".to_string(), "0px".to_string()), "armed: an explicit zero is not normal");
+        assert_eq!(cs(&mut e, "i", "gap"), "normal");
+        assert_eq!(cs(&mut e, "l", "rowGap"), "7px", "a later length beats an earlier normal");
+        assert_eq!(cs(&mut e, "s", "gap"), "normal 3px");
+    }
+
+    /// A percentage reads its percentage text.
+    #[test]
+    fn gap_columns_percent() {
+        let mut e = gap_engine(r#"<div id="p" style="display: flex; column-gap: 5%"></div>"#, 400, 200);
+        assert_eq!(cs(&mut e, "p", "columnGap"), "5%");
+        assert_eq!(cs(&mut e, "p", "gap"), "normal 5%");
+    }
+
+    /// A multicol container: undeclared and explicit `column-gap: normal` read `normal` (SR1016's `col_gap` Some(None),
+    /// the SR1077 pin's keyword), a length reads its px.
+    #[test]
+    fn gap_columns_multicol_normal() {
+        let mut e = gap_engine(
+            r#"<div id="u" style="column-count: 2">a</div><div id="n" style="column-count: 2; column-gap: 40px"></div><div id="k" style="column-count: 2; column-gap: normal"></div>"#,
+            400,
+            200,
+        );
+        assert_eq!(cs(&mut e, "u", "columnGap"), "normal");
+        assert_eq!(cs(&mut e, "n", "columnGap"), "40px");
+        assert_eq!(cs(&mut e, "k", "columnGap"), "normal");
+    }
+
+    /// THE ONE BEHAVIOUR SR1181's `noninherited_initial` change moves (the seat's MEASURE condition 1): `gap: initial` on a
+    /// multicol container is now `normal`, the 1em gutter (css-align-3 §8.1 / css-multicol-1 §4.1), where it was a 0px
+    /// gutter. A 410px two-column div at 20px: gutter 195..215, so x 200 is white (armed: with a 0px gutter it was the
+    /// first column's red); `gap: 0` keeps the 0px gutter (x 200 red).
+    #[test]
+    fn gap_columns_multicol_gap_initial_gutter() {
+        let e = gap_engine(
+            r#"<style>.mc { width: 410px; column-count: 2; font-size: 20px; margin: 0 0 20px } .mc div { height: 20px; background-color: rgb(255, 0, 0) }</style><div class="mc" style="gap: 0"><div></div><div></div></div><div class="mc" style="gap: 40px; gap: initial"><div></div><div></div></div>"#,
+            500,
+            200,
+        );
+        let px = |x: usize, y: usize| {
+            let i = (y * e.width as usize + x) * 4;
+            let s = e.surface();
+            (s[i + 2], s[i + 1], s[i])
+        };
+        assert_eq!(px(100, 10), (255, 0, 0), "the first column paints red (armed)");
+        assert_eq!(px(200, 10), (255, 0, 0), "gap: 0: no gutter, x 200 is column one");
+        assert_ne!(px(200, 50), (255, 0, 0), "gap: initial: the 1em gutter covers x 200 (armed: was 0px)");
+        assert_eq!(px(220, 50), (255, 0, 0), "gap: initial: x 220 is column two");
+    }
+
+    /// The two columns are appended last.
+    #[test]
+    fn gap_columns_report_props() {
+        assert_eq!(crate::css::REPORT_COLS, 56); // SR1181: 54 / 55 behind SR1179's text-justify at 53
+        assert_eq!(&crate::css::REPORT_PROPS[54..56], &["row-gap", "column-gap"]);
+    }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): elliptical corners paint (named tail block) ----
+#[cfg(test)]
+mod border_radius_elliptical_paint_tests {
+    const RED: (u8, u8, u8) = (255, 0, 0);
+    const WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// Renders one `<div style=..>` at the page origin into a w x h surface; the pixel reader returns (r, g, b).
+    fn paint(style: &str, w: u32, h: u32) -> Vec<u8> {
+        let html = format!(r#"<html><body><div style="{style}"></div></body></html>"#);
+        let mut tree = crate::layout::compute_layout(&crate::dom::parse_html(&html));
+        crate::css::apply_css(&mut tree, "body{margin:0}");
+        let mut surface = vec![0u8; (w * h * 4) as usize];
+        crate::render::render_frame(&tree, &mut surface, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+        surface
+    }
+
+    fn px(s: &[u8], w: u32, x: u32, y: u32) -> (u8, u8, u8) {
+        let i = ((y * w + x) * 4) as usize;
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    /// css-backgrounds-3 §5.1: `50%` on a 120x80 box is a 60x40 ellipse per corner (h of the width, v of the height). Before,
+    /// the % resolved against min(w, h) — a 40px circle, which paints (30,3): that pixel is the armed one.
+    #[test]
+    fn border_radius_elliptical_paint_percent_ellipse() {
+        let (w, h) = (200, 120);
+        let s = paint("width:120px;height:80px;background:#ff0000;border-radius:50%", w, h);
+        for (x, y) in [(1, 40), (118, 40), (60, 1), (60, 78), (60, 40)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}): an edge midpoint or the centre lies inside the ellipse");
+        }
+        for (x, y) in [(30, 3), (89, 3), (30, 76), (89, 76)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}): outside the 60x40 ellipse (inside a 40px circle)");
+        }
+        for (x, y) in [(0, 0), (119, 0), (0, 79), (119, 79)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "corner ({x},{y})");
+        }
+    }
+
+    /// `50px / 10px` on 200x100: the corner is 50 wide and 10 tall — (20,5) inside it, (2,2) outside, symmetric.
+    #[test]
+    fn border_radius_elliptical_paint_slash_corner() {
+        let (w, h) = (220, 120);
+        let s = paint("width:200px;height:100px;background:#ff0000;border-radius:50px / 10px", w, h);
+        for (x, y) in [(20, 5), (179, 5), (20, 94), (179, 94), (100, 50), (100, 1)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}) inside the 50x10 corner ellipse");
+        }
+        for (x, y) in [(2, 2), (197, 2), (2, 97), (197, 97)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}) outside it");
+        }
+    }
+
+    /// §5.5: `100px / 20px` on 120x80 overflows the top side (200 > 120): f = 0.6 scales BOTH axes to 60 x 12, so (0,14)
+    /// is on the straight left edge (an unscaled 60x20 corner leaves it outside, white).
+    #[test]
+    fn border_radius_elliptical_paint_overlap_scale() {
+        let (w, h) = (200, 120);
+        let s = paint("width:120px;height:80px;background:#ff0000;border-radius:100px / 20px", w, h);
+        for (x, y) in [(0, 14), (119, 14), (0, 65), (119, 65)] {
+            assert_eq!(px(&s, w, x, y), RED, "({x},{y}) below the 12px-tall scaled corner");
+        }
+        assert_eq!(px(&s, w, 0, 0), WHITE);
+    }
+
+    /// A circular radius written as `10px / 10px` is the old circular road: the surface equals `10px`'s byte for byte.
+    #[test]
+    fn border_radius_elliptical_paint_circular_identical() {
+        let (w, h) = (140, 90);
+        let base = "width:100px;height:60px;background:#ff0000;border:3px solid #0000ff;border-radius:";
+        let a = paint(&format!("{base}10px"), w, h);
+        let b = paint(&format!("{base}10px / 10px"), w, h);
+        assert_eq!(px(&a, w, 0, 0), WHITE, "the corner is rounded");
+        assert!(a == b, "10px and 10px / 10px paint identically");
+    }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALCLIP (LEDGER SR1200): elliptical overflow clip, box-shadow and gradient cover (named tail block) ----
+#[cfg(test)]
+mod border_radius_elliptical_clip_tests {
+    const BLUE: (u8, u8, u8) = (0, 0, 255);
+    const BLACK: (u8, u8, u8) = (0, 0, 0);
+    const WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// Renders `body` at the page origin (body margin 0) into a w x h surface.
+    fn render(body: &str, w: u32, h: u32) -> Vec<u8> {
+        let html = format!(r#"<html><body>{body}</body></html>"#);
+        let mut tree = crate::layout::compute_layout(&crate::dom::parse_html(&html));
+        crate::css::apply_css(&mut tree, "body{margin:0}");
+        let mut surface = vec![0u8; (w * h * 4) as usize];
+        crate::render::render_frame(&tree, &mut surface, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+        surface
+    }
+
+    fn px(s: &[u8], w: u32, x: u32, y: u32) -> (u8, u8, u8) {
+        let i = ((y * w + x) * 4) as usize;
+        (s[i + 2], s[i + 1], s[i])
+    }
+
+    fn clipped(radius: &str, bw: u32, bh: u32, w: u32, h: u32) -> Vec<u8> {
+        render(
+            &format!(
+                r#"<div style="width:{bw}px;height:{bh}px;border-radius:{radius};overflow:hidden"><div style="width:{bw}px;height:{bh}px;background:#0000ff"></div></div>"#
+            ),
+            w,
+            h,
+        )
+    }
+
+    /// THE avatar idiom: `border-radius: 50%; overflow: hidden` on 120x80 clips the child to the 60x40-corner ellipse. A
+    /// circular clip (the % against min(w, h) = 40) keeps (30,3) blue (38.3 px from its corner centre): that pixel is armed.
+    #[test]
+    fn border_radius_elliptical_clip_avatar() {
+        let (w, h) = (200, 120);
+        let s = clipped("50%", 120, 80, w, h);
+        for (x, y) in [(30, 3), (89, 3), (30, 76), (89, 76), (0, 0), (119, 79)] {
+            assert_eq!(px(&s, w, x, y), WHITE, "({x},{y}) is outside the ellipse: the clip returns the backdrop");
+        }
+        for (x, y) in [(1, 40), (118, 40), (60, 1), (60, 78), (60, 40)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) is inside the ellipse: the child shows");
+        }
+    }
+
+    /// `50px / 10px` on 200x100: the clip corner is 50 wide and 10 tall.
+    #[test]
+    fn border_radius_elliptical_clip_slash() {
+        let (w, h) = (220, 120);
+        let s = clipped("50px / 10px", 200, 100, w, h);
+        assert_eq!(px(&s, w, 2, 2), WHITE, "(2,2) outside the 50x10 corner");
+        for (x, y) in [(20, 5), (100, 1), (179, 94)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) inside the clip");
+        }
+    }
+
+    /// An outer shadow of a 50% 120x80 box offset (20, 20) is the ellipse moved: (110,97) lies outside the shadow's
+    /// bottom-right 60x40 corner ellipse (0.25 + 0.86 > 1) but inside a 40px circle corner (armed), and outside the box.
+    #[test]
+    fn border_radius_elliptical_clip_outer_shadow() {
+        let (w, h) = (200, 140);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;box-shadow:20px 20px 0 #000000"></div>"#, w, h);
+        assert_eq!(px(&s, w, 110, 97), WHITE, "the shadow's corner follows the ellipse");
+        for (x, y) in [(130, 60), (80, 99)] {
+            assert_eq!(px(&s, w, x, y), BLACK, "({x},{y}) is in the shadow, outside the box");
+        }
+    }
+
+    /// An inset shadow (spread 10) of a 50% 120x80 box shades only inside the elliptical padding box: (30,3) is outside it
+    /// (a circular padding box shades it black: armed), (60,5) and (22,15) are between the ellipse and its 50x30 shrink.
+    #[test]
+    fn border_radius_elliptical_clip_inset_shadow() {
+        let (w, h) = (200, 120);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;box-shadow:inset 0 0 0 10px #000000"></div>"#, w, h);
+        assert_eq!(px(&s, w, 30, 3), WHITE, "(30,3) is outside the elliptical padding box");
+        for (x, y) in [(60, 5), (22, 15)] {
+            assert_eq!(px(&s, w, x, y), BLACK, "({x},{y}) is in the inset band");
+        }
+        assert_eq!(px(&s, w, 60, 40), WHITE, "the centre is unshaded");
+    }
+
+    /// A gradient layer on a 50% 120x80 box is covered by the ellipse: (30,3) stays white (a circular cover paints it: armed).
+    #[test]
+    fn border_radius_elliptical_clip_gradient() {
+        let (w, h) = (200, 120);
+        let s = render(r#"<div style="width:120px;height:80px;border-radius:50%;background:linear-gradient(#0000ff, #0000ff)"></div>"#, w, h);
+        assert_eq!(px(&s, w, 30, 3), WHITE, "(30,3) is outside the ellipse");
+        for (x, y) in [(60, 40), (1, 40)] {
+            assert_eq!(px(&s, w, x, y), BLUE, "({x},{y}) inside the ellipse");
+        }
+    }
+
+    /// A px radius takes the old road: the clip, both shadows and the gradient cover of `10px` and `10px / 10px` are the
+    /// same surface byte for byte.
+    #[test]
+    fn border_radius_elliptical_clip_px_identical() {
+        let (w, h) = (160, 110);
+        let page = |r: &str| {
+            render(
+                &format!(
+                    r#"<div style="width:100px;height:60px;border:3px solid #ff0000;border-radius:{r};overflow:hidden;box-shadow:8px 8px 0 #000000, inset 0 0 0 4px #00ff00;background:linear-gradient(#ffff00, #00ffff)"><div style="width:100px;height:60px;background:#0000ff"></div></div>"#
+                ),
+                w,
+                h,
+            )
+        };
+        let (a, b) = (page("10px"), page("10px / 10px"));
+        assert_eq!(px(&a, w, 0, 0), WHITE, "the corner is rounded");
+        assert!(a == b, "10px and 10px / 10px paint identically");
     }
 }

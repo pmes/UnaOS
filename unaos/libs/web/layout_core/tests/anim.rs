@@ -84,3 +84,42 @@ fn transitions_animations_and_interpolation() {
         v => panic!("{v:?}"),
     }
 }
+
+// ---- AETHERCSSANIMATIONRESTART (LEDGER SR1221): an ended non-filling CSS animation is not started again by the next set_animations (named tail block) ----
+
+/// AETHERCSSANIMATIONRESTART (SR1221): armed: `sample` dropped the ended 30 ms animation and the next `set_animations` with the
+/// same name list started a new one. It stays ended (idle: not active, not listed) until the name leaves the list.
+#[test]
+fn css_animation_restart_ended_not_recreated() {
+    let cx = ParseCx::new(800.0, 600.0);
+    let sheet = css_core::stylesheet::parse_stylesheet("@keyframes k { from { opacity: 0 } to { opacity: 1 } }");
+    let kf = match &sheet.rules[0] {
+        css_core::stylesheet::CssRule::Keyframes(k) => KeyframeSet::from_rule(k),
+        _ => panic!("keyframes"),
+    };
+    let spec = AnimationSpec { name: "k".into(), duration: 30.0, delay: 0.0, easing: Easing::Linear, iterations: 1.0, direction: 0, fill: 0, paused: false };
+    let frames = |n: &str| (n == "k").then(|| kf.clone());
+    let mut tl: Timeline<usize> = Timeline::new();
+    let starts = |ev: &[AnimEvent<usize>]| ev.iter().filter(|e| matches!(e, AnimEvent::AnimationStart(..))).count();
+    let ends = |ev: &[AnimEvent<usize>]| ev.iter().filter(|e| matches!(e, AnimEvent::AnimationEnd(..))).count();
+    tl.set_animations(&1, std::slice::from_ref(&spec), &frames, 0.0);
+    let _ = tl.sample::<TH>(10.0, &|_, _| None, &cx);
+    let _ = tl.sample::<TH>(40.0, &|_, _| None, &cx);
+    tl.set_animations(&1, std::slice::from_ref(&spec), &frames, 50.0);
+    let vals = tl.sample::<TH>(60.0, &|_, _| None, &cx);
+    tl.set_animations(&1, std::slice::from_ref(&spec), &frames, 100.0);
+    let _ = tl.sample::<TH>(200.0, &|_, _| None, &cx);
+    let ev = tl.take_events();
+    assert_eq!((starts(&ev), ends(&ev)), (1, 1), "{ev:?}");
+    assert!(vals.is_empty(), "the ended animation applies nothing");
+    assert!(!tl.active());
+    assert!(tl.animation_ids(Some(&1)).is_empty());
+    // the name leaves the list, then comes back: one new run
+    tl.set_animations(&1, &[], &frames, 210.0);
+    assert!(tl.keys().is_empty(), "the idle entry left with its name");
+    tl.set_animations(&1, std::slice::from_ref(&spec), &frames, 220.0);
+    let _ = tl.sample::<TH>(230.0, &|_, _| None, &cx);
+    let ev = tl.take_events();
+    assert_eq!(starts(&ev), 1, "{ev:?}");
+    assert!(ev.iter().all(|e| !matches!(e, AnimEvent::AnimationCancel(..))), "no cancel for an ended animation: {ev:?}");
+}

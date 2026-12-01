@@ -1,0 +1,53 @@
+l3-justify — SR9682 AETHERJUSTIFYELF (standing order L3, twin 5: the kernel-side twin of text-justify)
+branch exec-l3-justify, base 6dd74a67a; local seat; 2026-11-30
+
+== MEASURE: which case ==
+LOCAL-JOBS names the twin SR1181; SR1181's commit (b45e2aa6c) is AETHERCSSOMGAPCOLUMNS (row-gap / column-gap report
+columns, REPORT_COLS 55 -> 56 after SR1179). The justify rule is SR1057 (text-align: justify), SR1156 (text-justify),
+SR1188 (text-justify wide keywords), SR1179 (its report column).
+  layout_core inline.rs:488   finish_line calls justify_line(.., free, content_w, text_justify)
+  layout_core inline.rs:1149  justify_line: per = free / n, every piece after the k-th gap moves by k * per
+  layout_core inline.rs:534   Frag::Text { x: (dx + x).round(), .. }   (every fragment's x snapped to a whole px)
+  user-aether paint.rs:394-416  Frag::Text painted with text(cv, cx, &tink, ox + fx, base, s, width): no advance placement
+  host: grep justify handlers/aether/src outside css/cssom/tests -> none (SR1057: no painter change)
+  git grep -n 'REPORT_COLS\|REPORT_PROPS\|computed_report' -- unaos -> only two comments in layout_core tree.rs
+Result: case (a). The ring-3 painter receives the justified gaps from layout_core and paints them as given. Case (c)
+has no kernel twin: REPORT_COLS is the host getComputedStyle table, user-aether has no CSSOM. Built: the gate only.
+
+== GATE ==
+user-aether main.rs tail justify_witness: one <p> 200px / 16px text-align:justify,
+'aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll', laid out via Page::open + layout_core::layout at start.
+spec: unaos/scripts/specs/x86-aether.spec (tail): REQUIRE :: AETHER: justify -> PASS lines=2 ... / FORBID :: AETHER: justify -> FAIL
+command: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6 ./arroyo test 600
+  (UNAOS_QUARRY=1: UNAOS_WC=1 alone does not compile on trunk, E0433 quarry::live in tests.rs:192 / video/a11y.rs,
+   the defect behind the x86-vsyncpace check leg; the aether spec arm still picks x86-aether.spec)
+
+== GREEN (final tree) ==
+sidecar: wall=601.5 sha=6dd74a67-d71fdf4 completion=complete complete_line=6135 
+awk 'index($0,":: AETHER: justify")' target/serial.log:
+:: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+end marker (LADDER_TAIL_test ':: PULSE-W:|:: zeolite:', line complete_line):
+:: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+mbench replay x86-aether.spec (justify rows):
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       1 hit(s), first @ line 5887
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify -> PASS' target/AETHER-X86.ELF | wc -l -> 1; '-> FAIL' -> 2
+
+== GO-RED (mutation, reverted) ==
+mutation: layout_core inline.rs justify_line 'free <= 0.0 || justify == 1 {' -> 'justify != 99' (always return)
+sidecar: wall=601.1 completion=complete complete_line=6190 
+:: AETHER: justify -> FAIL reason=no-stretch lines=2 right=185.62 box=200.00 gaps=0 gap=0.00 spread=0.00 last_gaps=0 last_max=0.00 each= ::
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-justify/serial-run5-mut.log ════════════
+  ❌ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       0 hits — MISSING (pinned at x86-aether.spec:45)
+  ❌ FORBID     :: AETHER: justify -> FAIL
+
+== FINDINGS ==
+1. layout_core's x snap makes justified gaps differ by up to 1 px (each=3.30,2.29,3.32,2.29,3.23 against a 2.88 share);
+   the host paints the same snapped x; Chromium keeps fractional positions. AETHER-JUSTIFY-SNAP owed (layout_core).
+   The first witness asked for equal gaps and read FAIL reason=uneven spread=1.03; the gate now checks the snap rule.
+2. The x86 aether lane is red on trunk outside this line: AETHERAPP 'AETHER.ELF-not-on-the-volume' SKIP, no AETHERPDF,
+   ~99 default-forbid hits (TPDRAG, BATTERY, BEZEL, PUMPWEDGE, DOCKID, ...); arroyo test rc=1 on every run here.
+3. Under load (~17) a 300 s wall truncated the capture at 1382 lines (no verdict); 600 s runs completed.

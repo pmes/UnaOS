@@ -1,0 +1,49 @@
+== run r4-skipfrag ==
+-- banner (test-r4-skipfrag.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- sidecar serial-r4-skipfrag.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.9
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=581396c8-d54c5a2
+label=test
+completion=complete
+complete_line=6597
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=1031987
+log_sha256=b06ccdb5cb2b97d07358fbd237f4b8bd3f60125b519ae9df081bb66dc692958a
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+6310: [wc-w] rollup presents=580 requested_px=55351530 presented_px=101200074 amp=1.82x full_presents=84 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+6311: :: SERIAL: lines=5911 merged_fixed=222 trunc=0 deferred=0 defer_lost=0 bypass=0 by_source=[emit:5885,user:26,raw:265,ring:0] -> PASS ::
+6312: [mirror] tste: 190 line(s) dropped, 0 truncated since boot (sink contended or full)
+6313: [wc-w] rollup presents=583 requested_px=55351530 presented_px=101200074 amp=1.82x full_presents=84 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+6314: [lag] stall at_ms=153119 span_ms=1001 stage=pump stage_ms=110 queue=0.0 wm=0.0 app=0.0 comp=0.0 present=0.0 draw=- pre=- render=handler render_ms=13.2 passes=1 pass_ms_max=23.3 rows=0 full=0 beam_ms=0 beam_max_ms=0.0 capped=0 yielded=0 valve=none hid_gap_ms=10 strand=0/0 handler=panel-render handler_ms=9.7 pump=net pump_ms=110.2 masked_ms=0 masked_by=- masked_sites=- holder=sched:idle hold_ms=21 fixture=- pump_what=net pump_wait=run
+6315: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+6316: [mirror] tste: 191 line(s) dropped, 0 truncated since boot (sink contended or full)
+6317: :: AETHER: justify-paint -> FAIL reason=runs,find-hole runs=5/6 ink_r=200 box_r=200 ul_holes=0 ul=28..199 find_holes=0 find=76..92 ::
+6318: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+6319: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+6320: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+6321: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+6322: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 6597 --
+6597: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+  ❌ FORBID hit @ line 6317: :: AETHER: justify-paint -> FAIL reason=runs,find-hole runs=5/6 ink_r=200 box_r=200 ul_holes=0 ul=28..199 find_holes=0 find=76..92 ::
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-justify2/serial-r4-skipfrag.log ════════════
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       1 hit(s), first @ line 6315
+  ❌ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ ::
+       0 hits — MISSING (pinned at x86-aether.spec:49)
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+  ❌ FORBID     :: AETHER: justify-paint -> FAIL
+       1 hit(s), first @ line 6317: :: AETHER: justify-paint -> FAIL reason=runs,find-hole runs=5/6 ink_r=200 box_r=200 ul_holes=0 ul=28..199 find_holes=0 find=76..92 ::
+  ─────
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

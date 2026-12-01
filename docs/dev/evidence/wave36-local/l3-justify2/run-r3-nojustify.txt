@@ -1,0 +1,50 @@
+== run r3-nojustify ==
+-- banner (test-r3-nojustify.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- sidecar serial-r3-nojustify.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=901.7
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=581396c8-dd23549
+label=test
+completion=complete
+complete_line=6347
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=1010767
+log_sha256=457edebe713f65a7ee0b23b8ea125d009a94aec62033314a4a2862276482f8e0
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+6077: [kfont] resident path=/system/fonts/DejaVuSans.ttf kib=741 -> served-from-memory
+6078: [kfont] resident path=/system/fonts/DejaVuSans-Bold.ttf kib=692 -> served-from-memory
+6079: [xhci] loan masked claim -> Busy who=block why=holder-preemptible waited_us=174 (PREEMPTOFFXHCILOAN Z62, first refusal, once)
+6080: :: AETHER: theme mode=light accent=crispy bus=0 ::
+6081: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+6082: :: AETHER: justify -> FAIL reason=no-stretch,ragged lines=2 right=185.62 box=200.00 gaps=0 gap=0.00 spread=0.00 last_gaps=0 last_max=0.00 each= ::
+6083: [mirror] tste: 172 line(s) dropped, 0 truncated since boot (sink contended or full)
+6084: :: AETHER: justify-paint -> FAIL reason=runs,ragged-ink,find-hole runs=6/1 ink_r=185 box_r=200 ul_holes=0 ul=0..184 find_holes=0 find=24..87 ::
+6085: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+6086: [prefsbus] subscribe row=0 gen=35 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+6087: [prefsbus] subscribe row=0 gen=35 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+6088: [prefsbus] subscribe row=0 gen=35 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+6089: [prefsbus] subscribe row=0 gen=35 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 6347 --
+6347: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+  ❌ FORBID hit @ line 6082: :: AETHER: justify -> FAIL reason=no-stretch,ragged lines=2 right=185.62 box=200.00 gaps=0 gap=0.00 spread=0.00 last_gaps=0 last_max=0.00 each= ::
+  ❌ FORBID hit @ line 6084: :: AETHER: justify-paint -> FAIL reason=runs,ragged-ink,find-hole runs=6/1 ink_r=185 box_r=200 ul_holes=0 ul=0..184 find_holes=0 find=24..87 ::
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-justify2/serial-r3-nojustify.log ════════════
+  ❌ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       0 hits — MISSING (pinned at x86-aether.spec:47)
+  ❌ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ ::
+       0 hits — MISSING (pinned at x86-aether.spec:49)
+  ❌ FORBID     :: AETHER: justify -> FAIL
+       1 hit(s), first @ line 6082: :: AETHER: justify -> FAIL reason=no-stretch,ragged lines=2 right=185.62 box=200.00 gaps=0 gap=0.00 spread=0.00 last_gaps=0 last_max=0.00 each= ::
+  ❌ FORBID     :: AETHER: justify-paint -> FAIL
+       1 hit(s), first @ line 6084: :: AETHER: justify-paint -> FAIL reason=runs,ragged-ink,find-hole runs=6/1 ink_r=185 box_r=200 ul_holes=0 ul=0..184 find_holes=0 find=24..87 ::
+  ─────
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

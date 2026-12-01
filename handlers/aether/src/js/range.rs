@@ -32,7 +32,7 @@ pub struct Bp {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Live {
+pub(super) struct Live {
     start: Bp,
     end: Bp,
     /// Temporary ranges (the extract/clone subranges) are retired after use.
@@ -974,3 +974,6 @@ pub fn install(vm: &mut Vm) {
     let dp = dom::proto("Document");
     op(vm, dp, "createRange", 0, create_range);
 }
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the live ranges follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&RANGES, &mut r.ranges); }

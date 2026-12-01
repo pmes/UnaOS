@@ -1,0 +1,15 @@
+mode=fast
+completion_at=178.3
+grace=20
+wall=215.5
+cap=300
+spec=/home/pmes/src/github.com/pmes/exec/l2-wedge/unaos/scripts/specs/x86-test.spec
+sha=6dd74a67-d351a8f
+label=test
+forbid_hits_in_grace=0
+qemu_wall=214.3
+completion=complete
+complete_line=1775
+artifact=/home/pmes/src/github.com/pmes/exec/l2-wedge/unaos/target/x86_64_esp
+log_bytes=196105
+log_sha256=f5c3031761dec95e6ec4f23b12a0039af64f3c47c2c600f64014ed17714833b0

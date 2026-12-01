@@ -1,0 +1,46 @@
+== run r9-green-final ==
+-- banner (test-r9-green-final.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- sidecar serial-r9-green-final.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=581396c8-d0a7257
+label=test
+completion=complete
+complete_line=6075
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=974081
+log_sha256=913fe7695f86ef8a9b8ea1ea1f99f0106f70e962763c25039020bf3c3992b4ae
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+5815: [kfont] resident path=/system/fonts/DejaVuSans.ttf kib=741 -> served-from-memory
+5816: [kfont] resident path=/system/fonts/DejaVuSans-Bold.ttf kib=692 -> served-from-memory
+5817: [xhci] loan masked claim -> Busy who=block why=holder-preemptible waited_us=76 (PREEMPTOFFXHCILOAN Z62, first refusal, once)
+5818: :: AETHER: theme mode=light accent=crispy bus=0 ::
+5819: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 ::
+5820: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+5821: [mirror] tste: 143 line(s) dropped, 0 truncated since boot (sink contended or full)
+5822: :: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 ::
+5823: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5824: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5825: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5826: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+5827: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 6075 --
+6075: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       1 hit(s), first @ line 5820
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ ::
+       1 hit(s), first @ line 5822
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+       0 hits
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

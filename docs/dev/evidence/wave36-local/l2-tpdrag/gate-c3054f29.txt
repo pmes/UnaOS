@@ -1,0 +1,41 @@
+# SR9860 gate run, sha c3054f29, from unaos/: UNAOS_WC=1 UNAOS_KEPLER=1 UNAOS_KEPLER_TAKEOVER=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_FACET=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 ; rc=1
+# sidecar serial.log.run:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=343.2
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l2-tpdrag/unaos/scripts/specs/x86-test.spec
+#   sha=c3054f29
+#   label=test
+#   completion=truncated
+#   complete_line=-
+#   artifact=/home/pmes/src/github.com/pmes/exec/l2-tpdrag/unaos/target/x86_64_esp
+#   log_bytes=127339
+#   log_sha256=3329fb32597940d4e954be207b85a2bd36261d0e8b41caaf5399d6a7b05113d3
+# banner:
+#   ⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,nvidia-kepler,nvidia-kepler-takeover,wc,quarry,facet,sdwrite,ftdirx
+# serial lines (NR: line):
+436: :: EHCI-HID: TPSCALE self-test: curve=8/3@24 raw=128,88,-60,7,-7 -> px=37,24,-15,0,0 knee=3,3,4,-4,5 (clamp-step=320px/frame, toward-zero) -> PASS ::
+437: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> PASS ::
+1088: [vfs] root-pass HOLD probe=witness-fixture at=17239ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+1262: :: SERWIT-1B: the contended producer BACK-PRESSURES, it does not drop — ring filled to 64 line(s), 2 turns on a full ring returned Retry (spins=2 of 1000000), one capped drain freed 3 slot(s), the next turn DEFERRED the line intact, 65 line(s) out, 0 dropped. One policy (`defer_policy`) on both arches; `stage()` is deleted, so drop-instantly cannot be written -> PASS ::
+1267: [pwrshutoff] ring drained lines=0 bytes=0 mirror=ok
+1268: [[pwrshutoff] ring drained lines=0 bytes=0 mirror=ok
+1269: serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1270: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1271: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1272: [serial] dropp[sinked drain-test] ring drained lines=0 bytes=0 mirror=ok
+1273: 1 lines, truncated 0 (staging ring full, depth 64)
+1462: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+# [serial] dropped lines in capture: 191 (first at 1269); absent from the capture: root-pass BOUND, [vfs] root =, [tests] hold, [tests] release, TESTF
+# arroyo verdict lines:
+⚡ test: completion verdict 'truncated' after a full wall of 343.2s — see the verdict below.
+  ✖ serial.log:792: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+  ✖ serial.log:808: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ✖ serial.log:935: :: BEZEL: brightness=bad volume=ok mute=ok fade_ms=1500 scale=shared -> FAIL ::
+  ✖ serial.log:981: [wc-d] verify win=1 surf=1120x632 band=none scale=1x at (80,63) panel=1280x800 checked=707840 bad_cache=2382 bad_ram=2382 ram_indep=no moved=0 sprite_px=0 nonzero=2382 occluded=0 occ=0/0 cksum=0x3b762d4ecd503325 first=(80,63) got=0xbcbec2 want=0x000000 fills=12->12 fact=0/0 desk=1->1 dact=0/0 -> FAIL
+  ✖ serial.log:1014: [wc-d] verify win=2 surf=765x480 band=none scale=1x at (257,139) panel=1280x800 checked=367200 bad_cache=1723 bad_ram=1723 ram_indep=no moved=0 sprite_px=0 nonzero=366988 occluded=0 occ=0/0 cksum=0xd71d61034cd3b2aa first=(257,139) got=0xbcbec2 want=0xf5f7fb fills=16->16 fact=0/0 desk=1->1 dact=0/0 -> FAIL
+  ✖ serial.log:1057: [wc-d] verify win=3 surf=560x480 band=none scale=1x at (291,173) panel=1280x800 checked=268800 bad_cache=1518 bad_ram=1518 ram_indep=no moved=0 sprite_px=0 nonzero=268800 occluded=0 occ=0/0 cksum=0x097454b2d64fe71f first=(291,173) got=0xbcbec2 want=0xffffff fills=19->19 fact=0/0 desk=2->2 dact=0/0 -> FAIL
+  ✖ serial.log:1063: :: PUMPWEDGE: age_ms=2241 last_step=desktop-app holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=1 wedges=1 bound_ms=2000 heap_holder=none heap_spin_ms=0
+❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/l2-tpdrag/unaos/target/serial.log

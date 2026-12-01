@@ -28,7 +28,7 @@ const SO_SELECTED: u8 = 64;
 const T_COLL: u8 = 3;
 
 #[derive(Clone, Copy, Default)]
-struct Sel {
+pub(super) struct Sel {
     start: u32,
     end: u32,
     /// 0 none, 1 forward, 2 backward.
@@ -2664,3 +2664,6 @@ fn set_files(vm: &mut Vm, el: usize, files: Vec<Value>) {
         filelist_sync(vm, o);
     }
 }
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the file roots and the control maps follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); }

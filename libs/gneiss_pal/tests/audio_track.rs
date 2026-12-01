@@ -34,28 +34,46 @@ fn core_data(sub: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/audio_core/tests/data").join(sub)
 }
 
-/// Fetch a listed vector into `target/audiotrack-vectors` (sha256-checked); None offline.
-fn vector(name: &str) -> Option<Vec<u8>> {
+/// Fetch a listed vector into `target/audiotrack-vectors` (sha256-checked) and return its bytes. A
+/// vector that is neither cached with the right sha256 nor fetched in this run FAILS the test naming
+/// the file, no network included: a skip is a pass under GATE-HOSTTESTS, whose plain `cargo test`
+/// hides a passing test's stderr (SR10074). A cached vector with the right sha256 needs no network.
+fn vector(name: &str) -> Vec<u8> {
     let list = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/audiotrack-vectors.txt")).unwrap();
     let line = list.lines().find(|l| l.split_whitespace().next() == Some(name)).expect("listed");
     let mut it = line.split_whitespace().skip(1);
     let (sha, url) = (it.next().unwrap(), it.next().unwrap());
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/audiotrack-vectors");
-    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{name}: cannot create {}: {e}", dir.display()));
+    let sha256 = |f: &Path| -> String {
+        let o = Command::new("sha256sum").arg(f).output().unwrap_or_else(|e| panic!("{name}: cannot run sha256sum on {}: {e}", f.display()));
+        String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string()
+    };
     let p = dir.join(name);
     if !p.exists() {
-        let tmp = p.with_extension("part");
-        let ok = Command::new("curl").args(["-sSfL", "-m", "120", "-o"]).arg(&tmp).arg(url).status().map(|s| s.success()).unwrap_or(false);
-        if !ok {
-            eprintln!("SKIP (offline?) {url}");
-            return None;
+        // One temp file per vector and per process (`sfx.mp3.<pid>.part`), never
+        // `with_extension("part")`: that gave sfx.mp3 and sfx.flac the one `sfx.part`, the two tests
+        // run in parallel, and two `cargo test` processes on one tree share the directory.
+        let tmp = dir.join(format!("{name}.{}.part", std::process::id()));
+        let st = Command::new("curl").args(["-sSfL", "-m", "120", "-o"]).arg(&tmp).arg(url).status().unwrap_or_else(|e| panic!("{name}: cannot run curl: {e}"));
+        if !st.success() {
+            let _ = std::fs::remove_file(&tmp);
+            // curl 6 = could not resolve the host, 7 = could not connect: no network, and still a failure
+            if matches!(st.code(), Some(6) | Some(7)) {
+                panic!("{name}: not cached in {} and the download from {url} failed with curl exit {:?}: there was no network, so nothing was tested", dir.display(), st.code());
+            }
+            panic!("{name}: download from {url} failed, curl exit {:?}", st.code());
         }
-        std::fs::rename(&tmp, &p).ok()?;
+        let got = sha256(&tmp);
+        if got != sha {
+            let _ = std::fs::remove_file(&tmp);
+            panic!("{name}: the completed download from {url} has sha256 {got}, the list says {sha}; nothing was cached");
+        }
+        std::fs::rename(&tmp, &p).unwrap_or_else(|e| panic!("{name}: rename {} -> {} failed: {e}", tmp.display(), p.display()));
     }
-    let o = Command::new("sha256sum").arg(&p).output().ok()?;
-    let got = String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string();
-    assert_eq!(got, sha, "sha256 of {name}");
-    std::fs::read(&p).ok()
+    let got = sha256(&p);
+    assert_eq!(got, sha, "{name}: the cached file {} has the wrong sha256; remove it and re-run", p.display());
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{name}: cannot read {}: {e}", p.display()))
 }
 
 fn audio_spec(fourcc: &[u8; 4], config_box: Option<[u8; 4]>, codec_id: &'static str, config: Vec<u8>, rate: u32, channels: u16) -> TrackSpec {
@@ -259,7 +277,7 @@ fn aac_mp4_gapless_equals_the_file_decode() {
 
 #[test]
 fn mp3_in_mp4_with_the_lame_edit_equals_the_file_decode() {
-    let Some(mp3) = vector("sfx.mp3") else { return };
+    let mp3 = vector("sfx.mp3");
     let mut p = 0usize;
     if &mp3[..3] == b"ID3" {
         p = 10 + (((mp3[6] as usize) << 21) | ((mp3[7] as usize) << 14) | ((mp3[8] as usize) << 7) | mp3[9] as usize);
@@ -308,7 +326,7 @@ fn mp3_in_mp4_with_the_lame_edit_equals_the_file_decode() {
 
 #[test]
 fn flac_in_mp4_and_matroska_is_exact() {
-    let Some(flac) = vector("sfx.flac") else { return };
+    let flac = vector("sfx.flac");
     assert_eq!(&flac[..4], b"fLaC");
     let mut p = 4usize;
     let mut streaminfo = Vec::new();

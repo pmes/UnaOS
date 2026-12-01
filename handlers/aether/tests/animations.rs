@@ -12,7 +12,7 @@ fn load(url: &str, html: &str, budget_ms: u64) -> aether::AetherEngine {
     if let Some(js) = engine.js_engine.as_mut() {
         aether::event_loop::settle(js, budget_ms);
     }
-    engine.relayout(); // the first cascade: the before-change style a transition and commitStyles() read
+    // SR1216 (AETHERLIVELOOPAUDIT): no relayout here: the load's own first cascade now keeps the before-change style a transition and commitStyles() read
     engine
 }
 

@@ -191,3 +191,6 @@ pub fn install(vm: &mut Vm) {
     op(vm, p, "releasePointerCapture", 1, release_pointer_capture);
     op(vm, p, "hasPointerCapture", 1, has_pointer_capture);
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the pointer captures and the button state follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&PENDING, &mut r.pointer_pending); super::swap_ref(&CURRENT, &mut r.pointer_current); super::swap_cell(&BUTTONS, &mut r.buttons); super::swap_cell(&PREVENT_MOUSE, &mut r.prevent_mouse); }

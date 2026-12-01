@@ -762,3 +762,6 @@ const PRELUDE: &str = r#"
     hide(globalThis, '__tl_top_layer', function () { return topLayer.slice(); });
 })();
 "#;
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the top-layer mirror follows the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&TRACKED, &mut r.tracked); super::swap_ref(&TOP, &mut r.top); }

@@ -1,0 +1,11 @@
+--- a/unaos/crates/user-aether/src/paint.rs
++++ b/unaos/crates/user-aether/src/paint.rs
+@@ -180,7 +180,7 @@
+ 
+ fn text(cv: &mut Canvas, cx: &Cx, ink: &Ink, x: f32, baseline: f32, s: &str, w: f32) {
+     let base = font_core::fmath::round(baseline);
+-    cx.fonts.0.borrow_mut().draw(x, base, s, ink.sel, ink.size, ink.color, &mut |gx, gy, a| cv.blend(gx, gy, ink.color, a));
++    cx.fonts.0.borrow_mut().draw(x + 3.0, base, s, ink.sel, ink.size, ink.color, &mut |gx, gy, a| cv.blend(gx, gy, ink.color, a));
+     if ink.underline {
+         let uy = base as i32 + 1 + (ink.size / 14.0) as i32;
+         let th = if ink.size >= 20.0 { 2 } else { 1 };

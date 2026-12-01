@@ -12,6 +12,8 @@ use crate::Host;
 pub struct PaintStyle<H: Host> {
     pub background: Option<(u8, u8, u8)>,
     pub color: Option<(u8, u8, u8)>,
+    /// AETHERCSSCOLORALPHAZEROONEROAD (SR1126): the alpha of `color` (css-color-4 §4: one <color>; None = opaque, `transparent` = Some(0.0)); moves with `color`.
+    pub color_alpha: Option<f32>,
     pub font_size: Option<f32>,
     /// font-weight (css-fonts-4 §2.2): absolute, or relative to the parent's.
     pub weight: Option<FontWeight>,
@@ -23,6 +25,10 @@ pub struct PaintStyle<H: Host> {
     pub line_height: Option<f32>,
     /// background-image url (as written; resolved via images::get at paint).
     pub bg_image: Option<String>,
+    /// AETHERCSSWIDEBACKGROUNDIMAGENONE (SR1015): this block declared `background-image: none` (`merge_paint` clears the earlier image and gradient).
+    pub bg_image_none: bool,
+    /// AETHERCSSBACKGROUNDMULTILAYER (SR1052): background layers 2..n of a comma list in list order (the first layer is `bg_image` / `bg_gradient`; None = unspecified, Some = this block declared the list).
+    pub bg_more: Option<Vec<BgLayer<H>>>,
     /// visibility:hidden / opacity:0 — box keeps its space, paints nothing.
     pub hidden: Option<bool>,
     /// overflow != visible — descendants clip to this box's rect.
@@ -39,15 +45,15 @@ pub struct PaintStyle<H: Host> {
     /// Text transform: 0 = none, 1 = uppercase, 2 = lowercase, 3 = capitalize.
     pub text_transform: Option<u8>,
     /// border-top-width, border-right-width, border-bottom-width, border-left-width.
-    /// Overrides border[side].0 if set.
+    /// Overrides border[side].0 if set. AETHERCSSBORDERSIDESTYLEWIDTH (SR1069): the ONE per-side width store (`border-width`, the longhands and the shorthands' width write it; a style-created side takes it, else medium).
     pub border_width: Option<[Option<f32>; 4]>,
     /// background-size: (width, height) in pixels or as fractional shorthand values.
     /// Empty string means default (cover), other values stored as-is for rendering.
-    pub bg_size: Option<String>,
+    pub bg_size: Option<String>, pub bg_size_more: Option<Vec<String>>,
     /// background-position: stored as-is for rendering (e.g., "center", "50% 50%").
-    pub bg_position: Option<String>,
+    pub bg_position: Option<String>, pub bg_position_more: Option<Vec<String>>,
     /// background-repeat: 0 = repeat, 1 = no-repeat, 2 = repeat-x, 3 = repeat-y.
-    pub bg_repeat: Option<u8>,
+    pub bg_repeat: Option<u8>, pub bg_repeat_more: Option<Vec<u8>>,
     /// The image-replacement idiom (text-indent:-9999px): the fallback TEXT
     /// is hidden, but the box and its background image still paint.
     pub text_hidden: Option<bool>,
@@ -61,7 +67,7 @@ pub struct PaintStyle<H: Host> {
     /// text-align: 0 = left/start, 1 = center, 2 = right/end. INHERITED —
     /// remeasure walks it down the box tree and turns it into the flex
     /// alignment of each descendant's own formatting context.
-    pub text_align: Option<u8>,
+    pub text_align: Option<u8>, pub text_align_last: Option<u8>, pub text_justify: Option<u8>, // AETHERTEXTJUSTIFY (SR1156): css-text-3 §7.4, 0 auto 1 none 2 inter-word 3 inter-character; INHERITED; AETHERTEXTALIGNLAST (SR1062): css-text-3 §7.2, the text-align codes, 255 auto; INHERITED
     /// object-fit (replaced content: `<video>` frames and posters, see `media::object_fit_rect`):
     /// 0 fill, 1 contain, 2 cover, 3 none, 4 scale-down. None = the element's default
     /// (contain for video).
@@ -78,10 +84,16 @@ pub struct PaintStyle<H: Host> {
     /// border-radius per corner [top-left, top-right, bottom-right,
     /// bottom-left]: px when >= 0, a fraction of the box width when < 0
     /// (-0.5 = 50%).
-    pub radius: Option<[f32; 4]>,
+    pub radius: Option<[f32; 4]>, /** AETHERBORDERRADIUSELLIPTICALPAINT (SR1195): vertical radii, same encoding (a % is of the box height); None = equal to `radius`, px only (css-backgrounds-3 §5.1). */ pub radius_v: Option<[f32; 4]>,
     /// white-space (css-text-3 §3): 0 normal, 1 nowrap, 2 pre, 3 pre-wrap,
     /// 4 pre-line, 5 break-spaces. Inherited.
     pub white_space: Option<u8>,
+    /// AETHERCSSOMWHITESPACELONGHANDSWRITE (SR1044): a lone `white-space-collapse` (css-text-4 §4): a representative
+    /// white-space code whose collapse half is the value; resolved over the inherited code by `css::white_space_halves`.
+    pub ws_collapse: Option<u8>,
+    /// AETHERCSSOMWHITESPACELONGHANDSWRITE (SR1044): a lone `text-wrap-mode` / `text-wrap`: a representative code whose
+    /// wrap half is the value (the same resolve).
+    pub ws_wrap: Option<u8>,
     /// word-break: 0 normal, 1 break-all, 2 keep-all. Inherited.
     pub word_break: Option<u8>,
     /// overflow-wrap: 0 normal, 1 break-word/anywhere. Inherited.
@@ -90,6 +102,25 @@ pub struct PaintStyle<H: Host> {
     pub letter_spacing: Option<f32>,
     /// text-decoration: line-through.
     pub line_through: Option<bool>,
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): text-decoration: overline (the line set's third flag; propagated as line-through).
+    pub overline: Option<bool>,
+    /// AETHERCSSTEXTDECORATIONCOLOR (SR1018): `text-decoration-color` (css-text-decor-3 §2.3): `Some(Some(c))` a colour,
+    /// `Some(None)` `currentcolor` (the initial value; the `text-decoration` shorthand resets to it), None unspecified.
+    pub decoration_color: Option<Option<(u8, u8, u8)>>,
+    /// AETHERCSSTEXTDECORATIONCOLORALPHA (SR1148): the alpha of a declared `text-decoration-color` (None = opaque or currentcolor, `transparent` = Some(0.0)); moves with `decoration_color`.
+    pub deco_alpha: Option<f32>,
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): `text-decoration-style` (css-text-decor-3 §2.2): 0 solid 1 double
+    /// 2 dotted 3 dashed 4 wavy ([`crate::css::deco_style_code`]); the shorthand resets it to solid; None unspecified.
+    pub decoration_style: Option<u8>,
+    /// AETHERCSSTEXTDECORATIONSTYLETHICKNESS (SR1038): `text-decoration-thickness` (css-text-decor-4 §3.4) in the
+    /// decoration_color marker shape: `Some(Some(px))` a length, `Some(None)` auto / from-font (the face's), None unspecified.
+    pub decoration_thickness: Option<Option<f32>>,
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-offset` (css-text-decor-4 §2.6, inherited since SR1116: its explicit inherit is [`INHERIT_UNDERLINE_OFFSET`]) in the same
+    /// marker shape: `Some(Some(px))` added to the underline's auto / under position, `Some(None)` auto, None unspecified.
+    pub underline_offset: Option<Option<f32>>,
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-position` (css-text-decor-4 §2.5, inherited): 0 auto, 1
+    /// from-font, 2 under ([`crate::css::underline_position_code`]); its explicit inherit is [`INHERIT_UNDERLINE_POSITION`].
+    pub underline_position: Option<u8>,
     /// On TEXT nodes (set by the inline whitespace pass): a collapsible
     /// space survives before / after this run.
     pub ws_lead: Option<bool>,
@@ -131,7 +162,7 @@ pub struct PaintStyle<H: Host> {
     /// 2 super, 3 middle, 4 text-top, 5 text-bottom, 6 top, 7 bottom,
     /// 8 a length in px (raise), 9 a percentage of line-height (fraction).
     pub vertical_align: Option<(u8, f32)>,
-    /// float: 0 none, 1 left, 2 right.
+    /// float: 0 none, 1 left, 2 right, 3 inline-start, 4 inline-end (SR1157: resolved by `css::float_side`).
     pub float: Option<u8>,
     /// opacity in [0, 1] (0 also sets `hidden`).
     pub opacity: Option<f32>,
@@ -139,8 +170,8 @@ pub struct PaintStyle<H: Host> {
     pub table_fixed: Option<bool>,
     /// Alpha of the background colour (css-color-4; absent = opaque).
     pub bg_alpha: Option<f32>,
-    /// Alpha of the border colour(s) (absent = opaque).
-    pub border_alpha: Option<f32>,
+    /// Alpha of each side's border colour, [top, right, bottom, left] (absent / a None side = opaque; SR1112: per side).
+    pub border_alpha: Option<[Option<f32>; 4]>,
     /// How `font_size` was specified: (0, f) = f x the parent's font-size
     /// (em, %, smaller/larger), (1, f) = f x the root's (rem), (2, _) =
     /// absolute (font_size as is).
@@ -154,17 +185,17 @@ pub struct PaintStyle<H: Host> {
     pub font_rel: Option<Vec<(String, String)>>,
     /// font-stretch in percent (css-fonts-4 §2.3).
     pub stretch: Option<u16>,
-    /// AETHERFONTSYNTHESISPROPERTY (SR750): css-fonts-4 §6 font-synthesis-weight / -style / -small-caps (SR772), Some(true) = auto.
-    pub synth_weight: Option<bool>, pub synth_style: Option<bool>, pub synth_small_caps: Option<bool>, pub small_caps: Option<Caps>, pub inherit: u32, // fold seam SR806/SR815
+    /// AETHERFONTSYNTHESISPROPERTY (SR750): css-fonts-4 §6 font-synthesis-weight / -style / -small-caps (SR772) / -position (SR1080: nothing paints it), Some(true) = auto.
+    pub synth_weight: Option<bool>, pub synth_style: Option<bool>, pub synth_small_caps: Option<bool>, pub synth_position: Option<bool>, pub small_caps: Option<Caps>, pub inherit: u32, pub revert: u32, // fold seam SR806/SR815
     /// word-spacing in px (css-text-3 §7.1).
     pub word_spacing: Option<f32>,
     /// direction: rtl (true) / ltr (false) (css-writing-modes-4 §2.1; `dir` maps onto it).
-    pub rtl: Option<bool>,
+    pub rtl: Option<bool>, pub unicode_bidi: Option<u8>,
     /// text-shadow (css-text-decor-3 §4): none = Some(empty).
     pub text_shadows: Option<Vec<H::Shadow>>,
     /// AETHERGEN (SR71): the author-styled `::marker` of a list item (`generated::generate`).
     pub marker: Option<Rc<MarkerPaint>>,
-    /// clear (CSS 2.2 §9.5.2): 0 none, 1 left, 2 right, 3 both. Acted on for a generated clearfix
+    /// clear (CSS 2.2 §9.5.2): 0 none, 1 left, 2 right, 3 both, 4 inline-start, 5 inline-end (SR1157: `css::clear_side`). Acted on for a generated clearfix
     /// box at the end of an inline formatting context (`generated`, `clear_floats`).
     pub clear: Option<u8>,
     /// AETHERSTYLE2 (SR95): `transform` (css-transforms-1 §5) as its function list; empty = `none`.
@@ -196,7 +227,7 @@ pub struct PaintStyle<H: Host> {
     /// `column-rule` longhands (style [`crate::multicol::RULE_NONE`] = none / hidden).
     pub col_count: Option<Option<u32>>,
     pub col_width: Option<Option<f32>>,
-    pub col_gap: Option<f32>,
+    pub col_gap: Option<Option<f32>>, // AETHERCSSALIGNCONTENTFIELD (SR1016): Some(None) = an explicit normal (1em), the col_width shape
     pub col_fill: Option<u8>,
     pub col_rule_width: Option<f32>,
     pub col_rule_style: Option<u8>,
@@ -245,8 +276,17 @@ pub struct PaintStyle<H: Host> {
     /// `outline-color` (§4.4) as RGBA; `Some(None)` = `currentColor` (and `invert`, which a UA without
     /// colour inversion paints as currentColor).
     pub outline_color: Option<Option<(u8, u8, u8, u8)>>,
+    /// AETHERCSSCARETCOLOR (SR1040): `caret-color` (css-ui-4 §4.1, inherited) as RGBA: `Some(Some(c))` a colour (alpha 0 =
+    /// `transparent`: no caret), `Some(None)` `auto` / `currentcolor` (the control's ink), None unspecified (inherit).
+    pub caret_color: Option<Option<(u8, u8, u8, u8)>>,
     /// `outline-offset` in px (§4.5; a negative offset draws the outline inside the border box).
     pub outline_offset: Option<f32>,
+    /// AETHERCSSCURRENTCOLORREST (SR849): bits 0-3 = border side [top, right, bottom, left] colour is `currentColor`, [`CC_BG`] = background-color is; the RGB in `border` / `background` is then a carrier the paint reads replace.
+    pub currentcolor: u8,
+    /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): css-color-adjust-1 §2.1 `color-scheme` (inherited): None unspecified (the parent's), Some(bits) bit 0 light, bit 1 dark, Some(0) `normal`; read through `tree::ua_colours`.
+    pub color_scheme: Option<u8>, pub sys_color: Option<u8>, pub sys_background: Option<u8>, pub sys_border: Option<(u8, u8)>, // SR1046: system colour keyword slots (index into SYSTEM_COLORS; border = (index, side mask)), resolved by tree::system_color_pass
+    /// AETHERCSSBORDERCOLORSTORED (SR1058): a border colour declared on a side with no entry (style none here), kept per side [top, right, bottom, left] as (colour or the grey carrier, currentcolor) for the road that creates the side later (`border-width`, a style longhand, the merge onto an earlier rule's sides).
+    pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>,
 }
 
 
@@ -262,6 +302,7 @@ impl<H: Host> Default for PaintStyle<H> {
             border: None,
             line_height: None,
             bg_image: None,
+            bg_image_none: false, bg_more: None,
             hidden: None,
             clip: None,
             underline: None,
@@ -270,25 +311,26 @@ impl<H: Host> Default for PaintStyle<H> {
             italic: None,
             text_transform: None,
             border_width: None,
-            bg_size: None,
-            bg_position: None,
-            bg_repeat: None,
+            bg_size: None, bg_size_more: None,
+            bg_position: None, bg_position_more: None,
+            bg_repeat: None, bg_repeat_more: None,
             text_hidden: None,
             mask_image: None,
             mask_size: None,
             mask_position: None,
             mask_repeat: None,
-            text_align: None,
+            text_align: None, text_align_last: None, text_justify: None,
             object_fit: None,
             object_position: None,
             flex_container: None,
             border_style: None,
-            radius: None,
-            white_space: None,
+            radius: None, radius_v: None,
+            white_space: None, ws_collapse: None, ws_wrap: None,
             word_break: None,
             overflow_wrap: None,
             letter_spacing: None,
-            line_through: None,
+            line_through: None, overline: None,
+            decoration_color: None, decoration_style: None, decoration_thickness: None, underline_offset: None, underline_position: None, deco_alpha: None,
             ws_lead: None,
             ws_trail: None,
             display_kind: None,
@@ -309,13 +351,14 @@ impl<H: Host> Default for PaintStyle<H> {
             opacity: None,
             table_fixed: None,
             bg_alpha: None,
+            color_alpha: None,
             border_alpha: None,
             font_size_rel: None,
             used_font_size: None,
             font_rel: None,
-            stretch: None, synth_weight: None, synth_style: None, synth_small_caps: None, small_caps: None, inherit: 0,
+            stretch: None, synth_weight: None, synth_style: None, synth_small_caps: None, synth_position: None, small_caps: None, inherit: 0, revert: 0,
             word_spacing: None,
-            rtl: None,
+            rtl: None, unicode_bidi: None,
             text_shadows: None,
             marker: None,
             clear: None,
@@ -354,8 +397,11 @@ impl<H: Host> Default for PaintStyle<H> {
             container_scroll: None,
             outline_style: None,
             outline_width: None,
-            outline_color: None,
+            outline_color: None, caret_color: None,
             outline_offset: None,
+            currentcolor: 0,
+            color_scheme: None, sys_color: None, sys_background: None, sys_border: None,
+            border_pending: None,
         }
     }
 }
@@ -435,7 +481,7 @@ pub const OUTLINE_DASHED: u8 = 3;
 pub const OUTLINE_DOTTED: u8 = 4;
 pub const OUTLINE_DOUBLE: u8 = 5;
 /// `medium`, the initial `outline-width` (§4.2), in px.
-pub const OUTLINE_MEDIUM: f32 = 3.0;
+pub const OUTLINE_MEDIUM: f32 = LINE_WIDTH_MEDIUM;
 
 /// An `outline-style` keyword (css-ui-4 §4.3: `auto | <outline-line-style>`; `hidden` is not valid for outlines
 /// and reads as none).
@@ -872,6 +918,14 @@ pub const INHERIT_LINE_HEIGHT: u32 = 32;
 pub const INHERIT_FAMILY: u32 = 64;
 /// AETHERCSSWIDECOLOR (SR823): `color` (inherited; its tag road is the `a` element's UA link blue). Not in INHERIT_FONT.
 pub const INHERIT_COLOR: u32 = 128;
+/// AETHERCSSWIDEINHERITEDREST (SR831): `white-space` (inherited; its tag road is `default_white_space`: pre / nobr / textarea).
+pub const INHERIT_WHITE_SPACE: u32 = 256;
+/// AETHERCSSWIDEINHERITEDREST (SR831): `direction` (inherited; its tag road is `default_rtl`: the `dir` attribute).
+pub const INHERIT_DIRECTION: u32 = 512;
+/// AETHERCSSWIDEINHERITEDREST (SR831): `list-style-type` (inherited; its tag road is the ul / menu / dir depth and ol match).
+pub const INHERIT_LIST_STYLE: u32 = 1024; pub const INHERIT_COLOR_SCHEME: u32 = 2048; // SR1031: `color-scheme` (inherited; its UA road is `tree::ua_colours`)
+/// AETHERCSSCARETCOLOR (SR1040): `caret-color` (inherited; no tag road). Not in INHERIT_FONT. (bit 8192 at the fold: 2048 is SR1031, 4096 SR1045)
+pub const INHERIT_CARET_COLOR: u32 = 8192;
 /// AETHERCSSWIDELONGHANDS (SR815): every font field `font: inherit` / `font: unset` reaches.
 pub const INHERIT_FONT: u32 = 127;
 
@@ -886,6 +940,9 @@ pub fn inherit_bit(prop: &str) -> u32 {
         "line-height" => INHERIT_LINE_HEIGHT,
         "font-family" => INHERIT_FAMILY,
         "color" => INHERIT_COLOR,
+        "white-space" | "white-space-collapse" | "text-wrap-mode" | "text-wrap" => INHERIT_WHITE_SPACE,
+        "direction" => INHERIT_DIRECTION,
+        "list-style-type" | "list-style" => INHERIT_LIST_STYLE, "color-scheme" => INHERIT_COLOR_SCHEME, "text-underline-position" => INHERIT_UNDERLINE_POSITION, "caret-color" => INHERIT_CARET_COLOR, "text-underline-offset" => INHERIT_UNDERLINE_OFFSET, "text-align-last" => INHERIT_TEXT_ALIGN_LAST, "text-justify" => INHERIT_TEXT_JUSTIFY,
         _ => 0,
     }
 }
@@ -903,6 +960,9 @@ impl<H: Host> PaintStyle<H> {
             | on(self.line_height.is_some(), INHERIT_LINE_HEIGHT)
             | on(self.family.is_some(), INHERIT_FAMILY)
             | on(self.color.is_some(), INHERIT_COLOR)
+            | on(self.white_space.is_some() || self.ws_collapse.is_some() || self.ws_wrap.is_some(), INHERIT_WHITE_SPACE)
+            | on(self.rtl.is_some(), INHERIT_DIRECTION)
+            | on(self.list_style.is_some(), INHERIT_LIST_STYLE) | on(self.color_scheme.is_some(), INHERIT_COLOR_SCHEME) | on(self.underline_position.is_some(), INHERIT_UNDERLINE_POSITION) | on(self.caret_color.is_some(), INHERIT_CARET_COLOR) | on(self.underline_offset.is_some(), INHERIT_UNDERLINE_OFFSET) | on(self.text_align_last.is_some(), INHERIT_TEXT_ALIGN_LAST) | on(self.text_justify.is_some(), INHERIT_TEXT_JUSTIFY)
     }
 
     /// AETHERCSSWIDELONGHANDS (SR815): this style explicitly inherits the field of `bit` (the bit is set and no later
@@ -935,8 +995,11 @@ impl<H: Host> PaintStyle<H> {
         if bits & INHERIT_FAMILY != 0 {
             self.family = None;
         }
-        if bits & INHERIT_COLOR != 0 { self.color = None; }
-        self.inherit |= bits;
+        if bits & INHERIT_COLOR != 0 { self.color = None; self.color_alpha = None; }
+        if bits & INHERIT_WHITE_SPACE != 0 { self.white_space = None; self.nowrap = None; self.ws_collapse = None; self.ws_wrap = None; } // SR831: the arm's pair
+        if bits & INHERIT_DIRECTION != 0 { self.rtl = None; }
+        if bits & INHERIT_LIST_STYLE != 0 { self.list_style = None; } if bits & INHERIT_COLOR_SCHEME != 0 { self.color_scheme = None; } if bits & INHERIT_UNDERLINE_POSITION != 0 { self.underline_position = None; } if bits & INHERIT_CARET_COLOR != 0 { self.caret_color = None; } if bits & INHERIT_UNDERLINE_OFFSET != 0 { self.underline_offset = None; } if bits & INHERIT_TEXT_ALIGN_LAST != 0 { self.text_align_last = None; } if bits & INHERIT_TEXT_JUSTIFY != 0 { self.text_justify = None; }
+        self.inherit |= bits; self.revert &= !bits; // SR1028: a later inherit beats an earlier revert
     }
 
     /// AETHERCSSWIDELONGHANDS (SR815): `merge_paint`'s half for the bits, after its Somes are copied: `src` is the later
@@ -944,8 +1007,8 @@ impl<H: Host> PaintStyle<H> {
     /// earlier value and sets the bit.
     pub fn merge_inherit(&mut self, src: &Self) {
         let valued = src.valued();
-        self.inherit &= !valued;
-        self.set_inherit(src.inherit & !valued);
+        self.inherit &= !valued; self.revert &= !valued; // SR1028: a later value beats an earlier revert
+        self.set_inherit(src.inherit & !valued); self.set_revert(src.revert & !valued); // SR1028: the revert erase on merge
     }
 }
 
@@ -958,3 +1021,239 @@ pub fn or_tag<H: Host, T>(paint: Option<&PaintStyle<H>>, bit: u32, inherited: T,
         tag_default(inherited)
     }
 }
+
+// ---- AETHERLINEHEIGHTZERO (LEDGER SR843): the line-height encoding's author zero, apart from normal (named tail block) ----
+
+/// AETHERLINEHEIGHTZERO (SR843): `PaintStyle::line_height` is one f32 in a sign encoding (css.rs `line-height` arm):
+/// > 0 a <number> (x the element's own font size), < 0 -(px) for a length / % (inherited as is), 0.0 `normal` (every
+/// default and literal 0.0 means normal), and this marker an author `0` / `0px` / `0%`: a zero line box (CSS 2.2
+/// §10.8.1; Chromium stacks the lines and reads `0px`). It is negative, so it rides the length road, and != 0.0, so the
+/// `normal` tests read it as a value; the length resolvers read it as exactly 0 px through [`line_height_length_px`].
+pub const LINE_HEIGHT_ZERO: f32 = -f32::MIN_POSITIVE;
+
+/// AETHERLINEHEIGHTZERO (SR843): the px of an encoded length (`mult` < 0): -mult, the author-zero marker exactly 0.0.
+pub fn line_height_length_px(mult: f32) -> f32 {
+    if mult == LINE_HEIGHT_ZERO { 0.0 } else { -mult }
+}
+
+/// AETHERLINEHEIGHTZERO (SR843): the arm's write for an author value: a RAW zero (`0`, `0px`, `0%`) is
+/// [`LINE_HEIGHT_ZERO`], anything else its `encoded` form (SR1017: the arm refuses a negative before this call).
+pub fn line_height_zero_or(raw: f32, encoded: f32) -> f32 {
+    if raw == 0.0 { LINE_HEIGHT_ZERO } else { encoded }
+}
+
+// ---- AETHERCSSWIDEREVERT (LEDGER SR1028): css-cascade-4 §7.3.2 revert rolls an inherit-bit field back to the tag road (named tail block) ----
+
+impl<H: Host> PaintStyle<H> {
+    /// AETHERCSSWIDEREVERT (SR1028): writes `revert` on the fields of `bits`: their earlier values go through
+    /// [`PaintStyle::set_inherit`]'s per-bit clear, the inherit bit is dropped (so [`or_tag`] takes the tag road: the
+    /// UA origin Aether keeps per tag; with no tag road the parent's, i.e. unset), and the `revert` mark carries the
+    /// erase through `merge_paint` (`merge_inherit`), which copies only Somes. A later value or inherit clears the mark.
+    pub fn set_revert(&mut self, bits: u32) {
+        self.set_inherit(bits);
+        self.inherit &= !bits;
+        self.revert |= bits;
+    }
+}
+
+// ---- AETHERCSSCURRENTCOLORREST (LEDGER SR849): border / background currentColor marker (named tail block) ----
+
+/// The four border-side bits of [`PaintStyle::currentcolor`].
+pub const CC_SIDES: u8 = 15;
+/// The background-color bit of [`PaintStyle::currentcolor`].
+pub const CC_BG: u8 = 16;
+
+/// The border sides as painted: a side whose bit is set in `cc` takes the element's ink (css-color-4 §6.2
+/// `currentColor`, the computed `color`); the others keep their colour.
+pub fn border_ink(mut sides: [Option<(f32, (u8, u8, u8))>; 4], cc: u8, ink: (u8, u8, u8)) -> [Option<(f32, (u8, u8, u8))>; 4] {
+    for (i, side) in sides.iter_mut().enumerate() {
+        if cc & (1 << i) != 0 {
+            if let Some((_, c)) = side {
+                *c = ink;
+            }
+        }
+    }
+    sides
+}
+
+/// The background colour as painted: the element's ink when [`CC_BG`] is set in `cc`, else `c`.
+pub fn bg_ink(c: (u8, u8, u8), cc: u8, ink: (u8, u8, u8)) -> (u8, u8, u8) {
+    if cc & CC_BG != 0 { ink } else { c }
+}
+
+impl<H: Host> PaintStyle<H> {
+    /// merge_paint's carry: the side bits follow a later rule's `border` and [`CC_BG`] its `background` (the
+    /// fields' own later-wins copy when Some); a later rule with neither keeps the earlier bits.
+    pub fn merge_currentcolor(&mut self, src: &Self) {
+        if src.border.is_some() {
+            self.currentcolor = (self.currentcolor & !CC_SIDES) | (src.currentcolor & CC_SIDES);
+        }
+        if src.background.is_some() {
+            self.currentcolor = (self.currentcolor & !CC_BG) | (src.currentcolor & CC_BG);
+        }
+    }
+}
+
+// ---- AETHERCOLORSCHEMESYSTEMCOLORS (LEDGER SR1046): the system colour slots follow their field through merge_paint (named tail block) ----
+
+impl<H: Host> PaintStyle<H> {
+    /// AETHERCOLORSCHEMESYSTEMCOLORS (SR1046): merge_paint's carry for the system colour slots (css-color-4 §6.2), the
+    /// [`PaintStyle::merge_currentcolor`] shape: a later block that writes `color` / `background` / `border` carries its
+    /// slot (None when it wrote a plain colour, so `color: red` after `color: CanvasText` clears it); a later block that
+    /// writes none of them keeps the earlier slots.
+    pub fn merge_system_colors(&mut self, src: &Self) {
+        if src.color.is_some() {
+            self.sys_color = src.sys_color;
+        }
+        if src.background.is_some() {
+            self.sys_background = src.sys_background;
+        }
+        if src.border.is_some() {
+            self.sys_border = src.sys_border;
+        }
+    }
+}
+
+// ---- AETHERCSSTEXTUNDERLINEOFFSET (LEDGER SR1045): the explicit inherit of text-underline-position (named tail block) ----
+
+/// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-position` (inherited; no tag road: a None field takes the
+/// parent's value in the render walk), so `inherit` / `unset` clear an earlier value through `set_inherit` (SR823's shape).
+pub const INHERIT_UNDERLINE_POSITION: u32 = 4096;
+
+// ---- AETHERCSSBACKGROUNDMULTILAYER (LEDGER SR1052): background-image is a comma layer list, painted bottom-up (named tail block) ----
+
+/// AETHERCSSBACKGROUNDMULTILAYER (SR1052): one background layer past the first (css-backgrounds-3 §2.2 / §3.3).
+#[derive(Debug, Clone)]
+pub enum BgLayer<H: Host> {
+    Url(String),
+    Gradient(H::Gradient),
+}
+
+/// A borrowed layer for the painter: the first layer lives in `bg_image` / `bg_gradient`, the rest in `bg_more`.
+/// AETHERCSSBACKGROUNDLAYERPROPS (SR1070): with its own background-size / -position / -repeat (the longhand list's
+/// value at the layer's index, the list repeated cyclically; None = unspecified, the initial).
+pub struct BgLayerRef<'a, H: Host> {
+    url: Option<&'a str>,
+    gradient: Option<&'a H::Gradient>,
+    pub size: Option<&'a str>,
+    pub position: Option<&'a str>,
+    pub repeat: Option<u8>,
+}
+
+impl<'a, H: Host> BgLayerRef<'a, H> {
+    pub fn url(&self) -> Option<&'a str> {
+        self.url
+    }
+
+    pub fn gradient(&self) -> Option<&'a H::Gradient> {
+        self.gradient
+    }
+}
+
+impl<H: Host> PaintStyle<H> {
+    /// The layers in paint order, bottom first: `bg_more` reversed, then the gradient field, then the url field (the
+    /// first layer of a list is painted last, on top; the two fields keep their pre-list order, the image over the
+    /// gradient). SR1070: the first layer's fields are layer 0, `bg_more[i]` layer i + 1 (`bg_layer_ref`'s index).
+    pub fn bg_layers_bottom_up(&self) -> Vec<BgLayerRef<'_, H>> {
+        let more: &[BgLayer<H>] = self.bg_more.as_deref().unwrap_or(&[]);
+        let mut out: Vec<BgLayerRef<'_, H>> = more
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, l)| match l {
+                BgLayer::Url(u) => self.bg_layer_ref(i + 1, Some(u.as_str()), None),
+                BgLayer::Gradient(g) => self.bg_layer_ref(i + 1, None, Some(g)),
+            })
+            .collect();
+        if let Some(Some(g)) = self.bg_gradient.as_ref() {
+            out.push(self.bg_layer_ref(0, None, Some(g)));
+        }
+        if let Some(u) = self.bg_image.as_deref() {
+            out.push(self.bg_layer_ref(0, Some(u), None));
+        }
+        out
+    }
+
+    /// Whether any layer is a url image (its pixels arrive later).
+    pub fn has_bg_url(&self) -> bool {
+        self.bg_image.is_some() || self.bg_more.iter().flatten().any(|l| matches!(l, BgLayer::Url(_)))
+    }
+}
+
+// ---- AETHERCSSBACKGROUNDLAYERPROPS (LEDGER SR1070): background-repeat / -position / -size are per-layer lists (named tail block) ----
+
+/// AETHERCSSBACKGROUNDLAYERPROPS (SR1070): css-backgrounds-3 §2.3: the value for layer `k` of a list whose first value is
+/// `first` and whose values 2..n are `more`: the list is repeated cyclically when shorter than the layer count (values
+/// past the last layer are never asked for).
+fn bg_list_at<T>(first: Option<T>, mut more: impl ExactSizeIterator<Item = T>, k: usize) -> Option<T> {
+    match k % (1 + more.len()) {
+        0 => first,
+        i => more.nth(i - 1),
+    }
+}
+
+impl<H: Host> PaintStyle<H> {
+    /// AETHERCSSBACKGROUNDLAYERPROPS (SR1070): the painter's ref for layer `k` (0 = the first layer's fields), carrying
+    /// that layer's repeat / position / size from the first-layer fields and their `_more` lists.
+    fn bg_layer_ref<'a>(&'a self, k: usize, url: Option<&'a str>, gradient: Option<&'a H::Gradient>) -> BgLayerRef<'a, H> {
+        BgLayerRef {
+            url,
+            gradient,
+            size: bg_list_at(self.bg_size.as_deref(), self.bg_size_more.as_deref().unwrap_or(&[]).iter().map(String::as_str), k),
+            position: bg_list_at(
+                self.bg_position.as_deref(),
+                self.bg_position_more.as_deref().unwrap_or(&[]).iter().map(String::as_str),
+                k,
+            ),
+            repeat: bg_list_at(self.bg_repeat, self.bg_repeat_more.as_deref().unwrap_or(&[]).iter().copied(), k),
+        }
+    }
+}
+
+
+// ---- AETHERCSSBORDERCOLORSTORED (LEDGER SR1058): a control's theme frame takes the pending border colour (named tail block) ----
+
+/// AETHERCSSBORDERCOLORSTORED (SR1058): the 1px theme frame a control paints when the author gave it no side: each side
+/// takes its pending colour (`PaintStyle::border_pending`; the element's ink when the entry is currentcolor), else
+/// Chromium's #767676. Before SR1058 a lone `border-color` fabricated the author frame; now the colour waits in the store.
+/// Trunk-merge seam with AETHERCSSWIDECOLORCONTROLSDARK (SR1031): the theme colour is the caller's `frame` (the
+/// scheme's `ua_colours(..).frame`: #767676 light, #858585 dark) instead of a #767676 literal.
+pub fn pending_frame(pending: Option<[Option<((u8, u8, u8), bool)>; 4]>, ink: (u8, u8, u8), frame: (u8, u8, u8)) -> [Option<(f32, (u8, u8, u8))>; 4] {
+    let p = pending.unwrap_or([None; 4]);
+    let mut sides = [Some((1.0, frame)); 4];
+    for (i, side) in sides.iter_mut().enumerate() {
+        if let Some((c, cc)) = p[i] {
+            *side = Some((1.0, if cc { ink } else { c }));
+        }
+    }
+    sides
+}
+
+// ---- AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (LEDGER SR1116): the explicit inherit of text-underline-offset (named tail block) ----
+
+/// AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (SR1116): `text-underline-offset` is inherited (css-text-decor-4 §2.6; no tag
+/// road: a None field takes the parent's value in the render and report walks), so `inherit` / `unset` clear an earlier
+/// value through `set_inherit` in SR1045's `INHERIT_UNDERLINE_POSITION` shape (the next free bit after SR1040's 8192).
+pub const INHERIT_UNDERLINE_OFFSET: u32 = 16384;
+
+// ---- AETHERCSSLINEWIDTHONETABLE (LEDGER SR1084): the ONE <line-width> medium (named tail block) ----
+
+/// AETHERCSSLINEWIDTHONETABLE (SR1084): `medium` of the ONE `<line-width>` grammar css-backgrounds-3 §4.3, css-ui-4 §4.1
+/// and css-multicol-1 §5.2 share (Chromium 3px), in px: read by [`outline_width_keyword`] (through the
+/// [`OUTLINE_MEDIUM`] alias) and by css.rs `border_medium`. Before SR1084 the 3.0 lived as `OUTLINE_MEDIUM` and as
+/// border_medium's parse of the SR832 `"3px"` row.
+pub const LINE_WIDTH_MEDIUM: f32 = 3.0;
+
+// ---- AETHERTEXTALIGNLASTWIDE (LEDGER SR1168): the explicit inherit of text-align-last (named tail block) ----
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `text-align-last` is inherited (css-text-3 §7.2; no tag road: tree.rs takes the
+/// parent's value for a None field), so `inherit` / `unset` / `revert` clear an earlier value through css.rs `css_wide`
+/// and `set_inherit` / `set_revert` in SR1116's [`INHERIT_UNDERLINE_OFFSET`] shape (the next free bit after its 16384).
+pub const INHERIT_TEXT_ALIGN_LAST: u32 = 32768;
+
+// ---- AETHERTEXTJUSTIFYWIDE (LEDGER SR1188): the explicit inherit of text-justify (named tail block) ----
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `text-justify` is inherited (css-text-3 §7.4; no tag road: tree.rs takes the parent's
+/// value for a None field), so `inherit` / `unset` / `revert` clear an earlier value through css.rs `css_wide` and
+/// `set_inherit` / `set_revert` in SR1168's [`INHERIT_TEXT_ALIGN_LAST`] shape (the next free bit after its 32768).
+pub const INHERIT_TEXT_JUSTIFY: u32 = 65536;

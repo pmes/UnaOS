@@ -36,3 +36,37 @@ FORBID :: AETHERPDF: .* -> (FAIL|SKIP) ::
 # --- SR109 restated: the drive's verdict (M3 + the chrome) -------------------------------------------------------
 REQUIRE :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
 FORBID :: AETHERAPP: .* -> (FAIL|SKIP) ::
+
+# --- AETHERELFPANELSCROLL (LEDGER SR9729): a wheel over an overflow panel scrolls the panel, then the page ---------
+REQUIRE :: AETHER: wheel -> PASS panel=60 page=0 ink=
+REQUIRE :: AETHERPANEL: w1=.* -> PASS ::
+FORBID :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+
+# --- AETHERELFFIXEDSTICKY (LEDGER SR9728): AETHER.ELF places position: fixed and sticky boxes ----------------------
+# user-aether main.rs `fixed_selftest`, once per start after the page report: a const page painted at scroll 0 and 400 —
+# the fixed box at row 10 both times, the flow box moved by 400, the sticky box at its flow row then held at 0, and the
+# hit test inside the fixed and the sticky text at scroll 400. A FAIL is red through mbench's default `-> FAIL` forbid.
+REQUIRE :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+
+# --- KERNELRADIUSTWIN (LEDGER SR9679): the kernel painter's elliptical corner -------------------------------------
+# AETHER.ELF paints `border-radius: 40px / 10px` on a 120x80 box at start (user-aether main.rs `radius_witness`) through
+# layout_core::boxpaint, the host's painter. The three numbers are layout_core tests/radius_calc.rs
+# `kernel_radius_twin_witness_box`'s: a 40px circle gives row0_x=31 col0_y=31 covered=8340, the old square road 0 0 9600.
+REQUIRE :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+FORBID :: AETHER: radius -> FAIL
+
+# --- AETHERJUSTIFYELF (LEDGER SR9682): text-align: justify on this ring (the kernel-side twin of SR1057 / SR1156) -----
+# user-aether main.rs `justify_witness` lays out and PAINTS one page of three fixed justified paragraphs (200px, 16px; plain,
+# inside <u>, and with a find match "bbbb cc") with the window's own calls, then reads line 1 of each off the canvas
+# (`justify_paint`): six ink runs split by >= 4 blank columns, the rightmost ink column within [box_r-3, box_r+1], no blank
+# column in the underline row between its first and last ink, no gap in the find highlight from "bbbb" to "cc"; upper
+# bounds: the underline ends within the box and the glyphs' ink + 1 (ul-over), the find highlight within the ink of "cc"
+# + 1 and left of "dddd" (find-over); a fourth paragraph NOT justified with letter-spacing:2px ("bbbbb", a whole-fragment
+# find mark) must end its highlight within [ink-3, ink+1] of its glyphs (plain-mark; plain= and plain_ink= print it). The
+# FORBID on the FAIL prefix covers every reason, the three new ones included. The layout
+# line (second clause, the same `#j`): line 1's right edge within 0.51 px of the box, word k at an integral x within 0.51 px
+# of natural_k + k * (box - natural) / gaps, line 2 at 0 unstretched; spread is printed (< 2.04 by those bounds).
+REQUIRE :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+FORBID :: AETHER: justify -> FAIL
+REQUIRE :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+FORBID :: AETHER: justify-paint -> FAIL

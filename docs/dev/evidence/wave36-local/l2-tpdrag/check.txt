@@ -1,0 +1,6 @@
+# cargo check, kernel crate, CARGO_TARGET_DIR=exec/scratch/l2-tpdrag/target, flags as unaos/arroyo:121 and :9255-9263, at the SR9860 tree (c3054f29 content)
+x86-default rc=0
+x86-g3 rc=0
+arm-default rc=0
+arm-tab rc=0
+# x86-default: no features; x86-g3: witness,quarry,facet,ehcihid,kbdwit,sdwrite,sdw,sdhcblk,tests-at-boot,census,nvidia-kepler,nvidia-kepler-takeover,wc,smolnet,ftdirx; arm-default: no features; arm-tab: tests-at-boot,witness. Warnings on the edited lines: 0 in all four logs.

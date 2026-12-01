@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Host roots of the prelude's hidden helpers, captured at install (a page cannot swap them).
 #[derive(Default, Clone, Copy)]
-struct Helpers {
+pub(super) struct Helpers {
     /// `__formdata_from(pairs)` → a FormData over `[name, value]` pairs (null value: the empty file).
     from: Option<usize>,
     /// `__formdata_pairs(fd)` → a copy of a FormData's entry list as `[name, value]` pairs.
@@ -211,11 +211,8 @@ fn raw_entries(form: usize, submitter: Option<usize>) -> Vec<(String, Raw)> {
             (_, "submit") => out.push((name.clone(), Raw::Text(attr_value(field, "value").unwrap_or_else(|| "Submit".into())))),
             _ => out.push((name.clone(), Raw::Text(controls::value_of(field)))),
         }
-        if tag == "textarea" || matches!(ty, "text" | "search") {
-            if let Some(dn) = attr_value(field, "dirname").filter(|d| !d.is_empty()) {
-                // The element's directionality: Aether lays text out LTR.
-                out.push((dn, Raw::Text("ltr".into())));
-            }
+        if let Some((dn, dir)) = page(|p| p.doc.clone()).and_then(|d| core::dirname_entry(&tag, ty, attr_value(field, "dirname"), &d.node_at(NodeId(field)))) {
+            out.push((dn, Raw::Text(dir.into()))); // AETHERDIRNAMESUBMIT (SR1226): the doc leaves page() before the resolver reads the live value through it
         }
     }
     out
@@ -1163,3 +1160,6 @@ pub fn install(vm: &mut Vm) {
     let sh = make_handler(vm);
     SELECT_HANDLER.with(|c| c.set(Some(sh)));
 }
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the prelude helpers, handlers and form maps follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&HELPERS, &mut r.forms_helpers); super::swap_ref(&CONSTRUCTING, &mut r.constructing); super::swap_ref(&PAST_NAMES, &mut r.past_names); super::swap_cell(&FORM_HANDLER, &mut r.form_handler); super::swap_cell(&SELECT_HANDLER, &mut r.select_handler); }

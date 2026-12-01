@@ -158,7 +158,7 @@ pub use palette_core::{CTRL_CLOSE, CTRL_MIN, CTRL_ZOOM};
 /// `status.*` — the fixed fills (white label >= 4.5:1) and their Dark inks.
 pub use palette_core::{STATUS_CRITICAL, STATUS_INFO, STATUS_INK_DARK, STATUS_POSITIVE, STATUS_WARNING};
 /// `scrim`, `rim.dark`, the label on a fill.
-pub use palette_core::{ON_FILL, RIM_DARK, RIM_DARK_ALPHA, SCRIM_ALPHA};
+pub use palette_core::{ON_FILL, RIM_DARK, RIM_DARK_ALPHA, SCRIM, SCRIM_ALPHA};
 /// The accent ladder (§2.3's accent rule): fill (= [`ACCENTS`]), hover, pressed, ink on Light, ink on Dark.
 pub use palette_core::{ACCENT, ACCENT_HOVER, ACCENT_INK_DARK, ACCENT_INK_LIGHT, ACCENT_PRESSED};
 /// The retiring materials' base tones (`paper`'s engine survives for the wallpaper; §9).

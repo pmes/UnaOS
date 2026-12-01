@@ -271,3 +271,6 @@ pub fn resolve(base: &str, specifier: &str) -> Result<String, String> {
 pub fn integrity_for(url: &str) -> String {
     MAP.with(|m| m.borrow().integrity.iter().find(|(u, _)| u == url).map(|(_, i)| i.clone()).unwrap_or_default())
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the import map and the resolved module set follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&MAP, &mut r.import_map); super::swap_ref(&RESOLVED, &mut r.resolved); }

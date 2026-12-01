@@ -25,7 +25,7 @@ use font_core::grapheme;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EditState {
     pub caret: usize,
-    pub anchor: usize,
+    pub anchor: usize, pub upstream: bool, pub goal_x: Option<u32>, // AETHERTEXTAREAWRAPAFFINITY (SR1213): a soft-wrap boundary caret's affinity (true: the END of the row before; false, the default: the next row's start) and the vertical goal x (f32 bits, Eq-safe), set by the action that placed the caret
 }
 
 /// What a key did to the field.
@@ -235,7 +235,7 @@ fn at_column(text: &str, s: usize, col: usize) -> usize {
 impl EditState {
     /// A collapsed caret at byte `i`.
     pub fn at(i: usize) -> Self {
-        EditState { caret: i, anchor: i }
+        EditState { caret: i, anchor: i, upstream: false, goal_x: None }
     }
 
     /// The selection as an ordered (start, end) byte range.
@@ -282,7 +282,7 @@ impl EditState {
     /// Applies one key to the field. `multiline` is a textarea.
     pub fn key(&mut self, text: &mut String, key: &str, multiline: bool) -> Outcome {
         let (m, Some(k)) = parse_key(key) else { return Outcome::Unhandled };
-        self.clamp(text);
+        self.clamp(text); self.upstream = false; self.goal_x = None; // AETHERTEXTAREAWRAPAFFINITY (SR1213): every key here leaves the caret downstream with no goal x (cleared before `before`)
         let word = m.ctrl || m.alt;
         let before = *self;
         match k {

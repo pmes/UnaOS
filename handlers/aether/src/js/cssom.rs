@@ -45,7 +45,7 @@ pub const PROPERTIES: &[&str] = &[
     "content", "counter-increment", "counter-reset", "cursor", "direction", "display", "empty-cells", "fill",
     "filter", "flex", "flex-basis", "flex-direction", "flex-flow", "flex-grow", "flex-shrink", "flex-wrap",
     "float", "font", "font-family", "font-feature-settings", "font-kerning", "font-size", "font-stretch",
-    "font-style", "font-synthesis", "font-synthesis-small-caps", "font-synthesis-style", "font-synthesis-weight", "font-variant", "font-variant-caps", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
+    "font-style", "font-synthesis", "font-synthesis-position", "font-synthesis-small-caps", "font-synthesis-style", "font-synthesis-weight", "font-variant", "font-variant-caps", "font-weight", "gap", "grid", "grid-area", "grid-auto-columns",
     "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-column-end", "grid-column-start", "grid-row",
     "grid-row-end", "grid-row-start", "grid-template", "grid-template-areas", "grid-template-columns",
     "grid-template-rows", "height", "hyphens", "image-rendering", "inline-size", "inset", "isolation",
@@ -59,12 +59,12 @@ pub const PROPERTIES: &[&str] = &[
     "padding-top", "page-break-after", "page-break-before", "page-break-inside", "perspective",
     "perspective-origin", "place-content", "place-items", "place-self", "pointer-events", "position", "quotes",
     "resize", "right", "rotate", "row-gap", "scale", "scroll-behavior", "stroke", "stroke-width", "tab-size",
-    "table-layout", "text-align", "text-align-last", "text-decoration", "text-decoration-color",
-    "text-decoration-line", "text-decoration-style", "text-decoration-thickness", "text-indent",
-    "text-overflow", "text-rendering", "text-shadow", "text-transform", "text-underline-offset", "top",
+    "table-layout", "text-align", "text-align-all", "text-align-last", "text-decoration", "text-decoration-color",
+    "text-decoration-line", "text-decoration-style", "text-decoration-thickness", "text-indent", "text-justify",
+    "text-overflow", "text-rendering", "text-shadow", "text-transform", "text-underline-offset", "text-underline-position", "text-wrap", "text-wrap-mode", "top",
     "touch-action", "transform", "transform-origin", "transform-style", "transition", "transition-delay",
     "transition-duration", "transition-property", "transition-timing-function", "translate", "unicode-bidi",
-    "user-select", "vertical-align", "visibility", "white-space", "widows", "width", "will-change",
+    "user-select", "vertical-align", "visibility", "white-space", "white-space-collapse", "widows", "width", "will-change",
     "word-break", "word-spacing", "word-wrap", "writing-mode", "z-index", "zoom",
 ];
 
@@ -427,23 +427,10 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
                 "inset" => "top",
                 _ => "border-top-width",
             };
-            let vals: Option<Vec<String>> = split_values(v).iter().map(|c| normalize_length_token(lp, c)).collect();
-            let vals = four(&vals.ok_or(())?).ok_or(())?;
-            Ok(longhands(prop).unwrap().into_iter().zip(vals).collect())
+            plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| normalize_length_token(lp, c))
         }
-        "border-style" => {
-            let vals: Option<Vec<String>> = split_values(v)
-                .iter()
-                .map(|c| ident_of(c).map(|i| i.to_ascii_lowercase()).filter(|i| BORDER_STYLES.contains(&i.as_str())))
-                .collect();
-            let vals = four(&vals.ok_or(())?).ok_or(())?;
-            Ok(longhands(prop).unwrap().into_iter().zip(vals).collect())
-        }
-        "border-color" => {
-            let vals: Option<Vec<String>> = split_values(v).iter().map(|c| normalize_color(std::slice::from_ref(c))).collect();
-            let vals = four(&vals.ok_or(())?).ok_or(())?;
-            Ok(longhands(prop).unwrap().into_iter().zip(vals).collect())
-        }
+        "border-style" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| ident_of(c).map(|i| i.to_ascii_lowercase()).filter(|i| BORDER_STYLES.contains(&i.as_str()))),
+        "border-color" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| normalize_color(std::slice::from_ref(c))),
         "border-top" | "border-right" | "border-bottom" | "border-left" | "border" => {
             let (w, s, c) = parse_border_side(v, "border-top-width").ok_or(())?;
             let sides: Vec<&str> = if prop == "border" { SIDES.to_vec() } else { vec![&prop[7..]] };
@@ -469,27 +456,9 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
             let (w, s, c) = parse_border_side(v, "outline-width").ok_or(())?;
             Ok(vec![("outline-color".into(), c), ("outline-style".into(), s), ("outline-width".into(), w)])
         }
-        "gap" => {
-            let vals: Option<Vec<String>> = split_values(v).iter().map(|c| normalize_length_token("row-gap", c)).collect();
-            let vals = vals.ok_or(())?;
-            match vals.len() {
-                1 => Ok(vec![("row-gap".into(), vals[0].clone()), ("column-gap".into(), vals[0].clone())]),
-                2 => Ok(vec![("row-gap".into(), vals[0].clone()), ("column-gap".into(), vals[1].clone())]),
-                _ => Err(()),
-            }
-        }
-        "overflow" => {
-            let vals: Option<Vec<String>> = split_values(v).iter().map(|c| ident_of(c).map(|i| i.to_ascii_lowercase())).collect();
-            let vals = vals.ok_or(())?;
-            if !vals.iter().all(|x| matches!(x.as_str(), "visible" | "hidden" | "clip" | "scroll" | "auto" | "overlay")) {
-                return Err(());
-            }
-            match vals.len() {
-                1 => Ok(vec![("overflow-x".into(), vals[0].clone()), ("overflow-y".into(), vals[0].clone())]),
-                2 => Ok(vec![("overflow-x".into(), vals[0].clone()), ("overflow-y".into(), vals[1].clone())]),
-                _ => Err(()),
-            }
-        }
+        "gap" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| normalize_length_token("row-gap", c)),
+        "overflow" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| ident_of(c).map(|i| i.to_ascii_lowercase()).filter(|x| matches!(x.as_str(), "visible" | "hidden" | "clip" | "scroll" | "auto" | "overlay"))),
+        "place-content" | "place-items" | "place-self" | "align-content" | "justify-content" | "align-items" | "justify-items" | "align-self" | "justify-self" => alignment_expand(prop, tv),
         "flex" => {
             let parts = split_values(v);
             let num_of = |c: &CV| match c {
@@ -519,13 +488,9 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
             };
             Ok(vec![("flex-grow".into(), g), ("flex-shrink".into(), sh), ("flex-basis".into(), b)])
         }
-        "border-radius" => {
-            let parts = split_values(v);
-            if parts.len() != 1 {
-                return Ok(vec![(prop.to_string(), serialize_generic(prop, v))]);
-            }
-            let x = normalize_length_token("border-top-left-radius", &parts[0]).ok_or(())?;
-            Ok(longhands(prop).unwrap().into_iter().map(|p| (p, x.clone())).collect())
+        "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius" => radius_corner(prop, tv).map(|x| vec![(prop.to_string(), x)]).ok_or(()), "border-radius" => { // SR1186: a corner is 1-2 radii (`h` or `h v`)
+            if tv.iter().any(|c| matches!(c, CV::Token(Token::Delim('/')))) { return radius_expand(prop, tv); } // SR1186: `h{1,4} / v{1,4}` expands to four `h v` corners
+            plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| normalize_length_token("border-top-left-radius", c))
         }
         "background" => match normalize_color(tv) {
             Some(c) => Ok(longhands("background")
@@ -538,11 +503,13 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
                 .collect()),
             None => Ok(vec![(prop.to_string(), serialize_generic(prop, v))]),
         },
-        "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" => {
-            let (w, s, c) = layout_core::css::parse_font_synthesis(prop, &css_core::serialize::to_css(tv)).ok_or(())?;
+        "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" | "font-synthesis-position" => {
+            let (w, s, c, p) = layout_core::css::parse_font_synthesis(prop, &css_core::serialize::to_css(tv)).ok_or(())?;
             let kw = |b: bool| (if b { "auto" } else { "none" }).to_string();
-            Ok([("font-synthesis-weight", w), ("font-synthesis-style", s), ("font-synthesis-small-caps", c)].into_iter().filter_map(|(p, b)| Some((p.to_string(), kw(b?)))).collect())
+            Ok([("font-synthesis-weight", w), ("font-synthesis-style", s), ("font-synthesis-small-caps", c), ("font-synthesis-position", p)].into_iter().filter_map(|(p, b)| Some((p.to_string(), kw(b?)))).collect())
         }
+        "text-decoration" => text_decoration_expand(v),
+        "border-image" => expand_border_image(v).map(Vec::from),
         "word-wrap" => normalize_value("overflow-wrap", v).map(|x| vec![("overflow-wrap".into(), x)]).ok_or(()),
         _ => normalize_value(prop, v).map(|x| vec![(prop.to_string(), x)]).ok_or(()),
     }
@@ -613,10 +580,8 @@ fn serialize_shorthand(block: &Block, sh: &str) -> Option<(String, bool)> {
             parts.join(" ")
         }
     };
+    if sh == "border-radius" { return radius_serialize(&vals).map(|v| (v, important)); } if let Some(&(_, n)) = PLAIN_N.iter().find(|(s, _)| *s == sh) { return Some((plain_serialize(n, &vals), important)); }
     let s = match sh {
-        "margin" | "padding" | "inset" | "border-width" | "border-style" | "border-color" => {
-            four_serialize([vals[0], vals[1], vals[2], vals[3]])
-        }
         "border-top" | "border-right" | "border-bottom" | "border-left" => side(vals[0], vals[1], vals[2]),
         "border" => {
             // widths 0..4, styles 4..8, colors 8..12
@@ -626,23 +591,9 @@ fn serialize_shorthand(block: &Block, sh: &str) -> Option<(String, bool)> {
             }
             side(vals[0], vals[4], vals[8])
         }
-        "gap" | "overflow" => {
-            if vals[0] == vals[1] {
-                vals[0].to_string()
-            } else {
-                format!("{} {}", vals[0], vals[1])
-            }
-        }
         "flex" => format!("{} {} {}", vals[0], vals[1], vals[2]),
         "font-synthesis" => font_synthesis_words(&vals)?,
         "outline" => side(vals[2], vals[1], vals[0]),
-        "border-radius" => {
-            if vals.iter().all(|v| *v == vals[0]) {
-                vals[0].to_string()
-            } else {
-                four_serialize([vals[0], vals[1], vals[2], vals[3]])
-            }
-        }
         "background" => {
             let color = vals[8];
             let rest_initial = ls.iter().zip(vals.iter()).take(8).all(|(l, v)| bg_initial(l) == *v);
@@ -651,6 +602,8 @@ fn serialize_shorthand(block: &Block, sh: &str) -> Option<(String, bool)> {
             }
             if color == "transparent" { "none".to_string() } else { color.to_string() }
         }
+        "text-decoration" => text_decoration_serialize(&vals),
+        "border-image" => border_image_serialize(&vals)?,
         _ => return None,
     };
     Some((s, important))
@@ -987,15 +940,22 @@ fn current_sheets() -> Vec<String> {
     sheets
 }
 
-struct Flushed {
+pub(super) struct Flushed {
     version: u64,
     tree: crate::layout::LayoutTree,
-    report: HashMap<NodeId, [String; 20]>,
+    report: HashMap<NodeId, [String; crate::css::REPORT_COLS]>,
     boxes: HashMap<NodeId, Vec<(f32, f32, f32, f32)>>,
     /// AETHERFIT2 (SR191): every element in a `position: fixed` box's subtree, with the axes `LayoutTree::fixed_at`
     /// pins to the viewport — its rects do not move with the scroll on those axes (applied at read time,
     /// [`client_rect`]: this cache is keyed by DOM version, not by scroll).
     pinned: HashMap<NodeId, (bool, bool)>,
+    /// AETHERCSSOMBOUNDINGSTICKY (SR1144): every element in a `position: sticky` box's subtree, with the box that moves it
+    /// (SR1173: its own box, or its IFC's) and that box's parent document origin — the box's hold for the current scroll is
+    /// applied at read time ([`client_rect`] through `layout_core::scroll::sticky_shift`), like `pinned`.
+    held: HashMap<NodeId, (taffy::NodeId, (f32, f32))>,
+    /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): every element inside a scroll container, with its scroll-container ancestor
+    /// elements (outermost first) — their CURRENT offsets are subtracted at read time ([`client_rect`]), like `pinned`.
+    scrolled: HashMap<NodeId, Vec<NodeId>>,
 }
 
 thread_local! {
@@ -1020,11 +980,11 @@ fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
             let mut tree = crate::layout::build_tree(&doc, w, h);
             crate::css::apply_stylesheets(&mut tree, &sheets);
             let report = crate::css::computed_report(&tree);
-            let (boxes, pinned) = element_boxes(&tree);
-            Flushed { version, tree, report, boxes, pinned }
+            let (boxes, pinned, held, scrolled) = element_boxes(&tree);
+            Flushed { version, tree, report, boxes, pinned, held, scrolled }
         }
     };
-    let r = f(&flushed);
+    let mut flushed = flushed; flushed_live_scroll(&mut flushed); let r = f(&flushed); // AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the hold reads the live panel offsets
     FLUSHED.with(|c| *c.borrow_mut() = Some(flushed));
     r
 }
@@ -1034,10 +994,11 @@ fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
 /// fixed box takes its origin from `LayoutTree::fixed_at` (the one viewport-origin map the painter reads) on each
 /// pinned axis, and its subtree inherits the pin.
 #[allow(clippy::type_complexity)]
-fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32, f32, f32, f32)>>, HashMap<NodeId, (bool, bool)>) {
+fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32, f32, f32, f32)>>, HashMap<NodeId, (bool, bool)>, HashMap<NodeId, (taffy::NodeId, (f32, f32))>, HashMap<NodeId, Vec<NodeId>>) {
     use crate::layout::inline::Frag;
     let mut out: HashMap<NodeId, Vec<(f32, f32, f32, f32)>> = HashMap::new();
     let mut pinned: HashMap<NodeId, (bool, bool)> = HashMap::new();
+    let (mut held, mut hold_of) = (HashMap::new(), HashMap::new()); let (mut scrolled, mut chain_of) = (HashMap::new(), HashMap::new()); // AETHERCSSOMBOUNDINGSTICKY (SR1144)
     let mut work: Vec<(taffy::NodeId, f32, f32, (bool, bool))> = vec![(tree.root_node, 0.0, 0.0, (false, false))];
     let elem_of = |t: taffy::NodeId| tree.node_map.get(&t).filter(|n| n.is_element()).map(|n| n.id());
     // The root's own location.
@@ -1046,6 +1007,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
     }
     while let Some((t, mut x, mut y, mut pin)) = work.pop() {
         let Ok(l) = tree.taffy.layout(t) else { continue };
+        let hold = sticky_hold(tree, t, x, y, l, pin, tree.fixed_at.contains_key(&t), &mut hold_of); let chain = scroller_chain(tree, t, tree.fixed_at.contains_key(&t), &mut chain_of); // AETHERCSSOMBOUNDINGSTICKY (SR1144): before the fixed origin replaces (x, y)
         if let Some(&(fx, fy)) = tree.fixed_at.get(&t) {
             if let Some(fx) = fx {
                 x = fx;
@@ -1058,6 +1020,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
         }
         if let Some(id) = elem_of(t) {
             out.entry(id).or_default().push((x, y, l.size.width, l.size.height));
+            if let Some(hd) = hold { held.insert(id, hd); } if !chain.is_empty() { scrolled.insert(id, chain.clone()); }
             if pin != (false, false) {
                 pinned.insert(id, pin);
             }
@@ -1070,6 +1033,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
                     Frag::Box { node, x: fx, y: fy, w, h, .. } => {
                         if let Some(id) = elem_of(*node) {
                             out.entry(id).or_default().push((cx + fx, cy + fy, *w, *h));
+                            if let Some(hd) = hold { held.insert(id, hd); } if let Some(c) = chain_of.get(&t) { scrolled.insert(id, c.clone()); }
                             if pin != (false, false) {
                                 pinned.insert(id, pin);
                             }
@@ -1095,7 +1059,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
             }
         }
     }
-    (out, pinned)
+    (out, pinned, held, scrolled)
 }
 
 /// AETHERFIT2 (SR191): a document-space rect of element `id` in viewport coordinates — the scroll is subtracted
@@ -1104,6 +1068,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
 fn client_rect(f: &Flushed, id: NodeId, r: (f32, f32, f32, f32), scroll: (f64, f64)) -> (f64, f64, f64, f64) {
     let (px, py) = f.pinned.get(&id).copied().unwrap_or((false, false));
     let (x, y, w, h) = r;
+    let (x, y) = scroller_shifted(f, id, sticky_held_at(f, id, x, y, scroll));
     (x as f64 - if px { 0.0 } else { scroll.0 }, y as f64 - if py { 0.0 } else { scroll.1 }, w as f64, h as f64)
 }
 
@@ -1139,7 +1104,7 @@ fn initial_value(p: &str) -> &'static str {
         "z-index" | "width" | "height" | "top" | "left" | "right" | "bottom" | "flex-basis" | "cursor" => "auto",
         "float" | "clear" | "transform" | "box-shadow" | "text-shadow" | "max-width" | "max-height" | "filter"
         | "animation-name" | "text-transform" | "background-image" | "list-style-image" => "none",
-        "overflow" | "overflow-x" | "overflow-y" => "visible",
+        "overflow-x" | "overflow-y" => "visible",
         "box-sizing" => "content-box",
         "vertical-align" => "baseline",
         "background-repeat" => "repeat",
@@ -1147,14 +1112,14 @@ fn initial_value(p: &str) -> &'static str {
         "flex-grow" | "order" => "0",
         "flex-shrink" => "1",
         "justify-content" | "align-content" | "align-items" | "align-self" | "justify-items" | "justify-self" => "normal",
-        "direction" => "ltr",
+        "direction" => "ltr", "unicode-bidi" => "normal",
         "pointer-events" => "auto",
-        "letter-spacing" | "word-spacing" => "normal",
-        "font-synthesis" => "weight style small-caps", "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" => "auto", "font-variant" | "font-variant-caps" => "normal",
-        "min-width" | "min-height" => "0px",
-        "margin-right" | "margin-bottom" | "margin-left" | "padding-right" | "padding-bottom" | "padding-left" => "0px",
-        "border-right-width" | "border-bottom-width" | "border-left-width" => "0px",
-        "border-right-style" | "border-bottom-style" | "border-left-style" => "none",
+        "letter-spacing" | "word-spacing" | "row-gap" | "column-gap" => "normal",
+        "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" => "auto", "font-synthesis-position" => "none", "font-variant" | "font-variant-caps" => "normal",
+        "min-width" | "min-height" | "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius" => "0px",
+        "margin-top" | "margin-right" | "margin-bottom" | "margin-left" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => "0px",
+        "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => "0px",
+        "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => "none",
         _ => "",
     }
 }
@@ -1167,7 +1132,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     if !dom::is_connected(el) {
         return String::new();
     }
-    if let Some(i) = crate::css::REPORT_PROPS.iter().position(|p| *p == prop) {
+    if let Some(i) = crate::css::REPORT_PROPS.iter().position(|p| *p == prop || (prop == "text-align-all" && *p == "text-align")) { // AETHERTEXTALIGNALL (SR1185): text-align-all reads the text-align column (one store)
         let v = with_layout(|f| f.report.get(&NodeId(el)).map(|r| r[i].clone()));
         // An element without a box (detached, display:none ancestor) reports what the report says
         // for missing elements: display none, the rest from its own declared/initial values.
@@ -1178,11 +1143,9 @@ pub fn computed_value(el: usize, prop: &str) -> String {
             return "none".into();
         }
     }
-    if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); }
+    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } }
     if matches!(prop, "width" | "height") {
-        if let Some(r) = with_layout(|f| f.boxes.get(&NodeId(el)).and_then(|v| v.first().copied())) {
-            crate::ledger::record_css("getComputedStyle-size-is-border-box");
-            let v = if prop == "width" { r.2 } else { r.3 };
+        if let Some(v) = with_layout(|f| size_used(f, el, prop == "width")) { // AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's used size for a box (block-level or atomic inline), else the computed value below
             return format!("{}px", trim_num(v as f64));
         }
     }
@@ -1190,7 +1153,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     // for an inherited property the element does not declare — CSSOM §9's resolved value for the properties the
     // layout report does not compute.
     if let Some(v) = cascaded_value(el, prop) {
-        return v;
+        return if matches!(prop, "min-width" | "max-width" | "min-height" | "max-height") { minmax_computed(el, &v) } else { v }; // AETHERCSSOMMINMAXUSED (SR1227)
     }
     let inline = inline_block(el).get(prop);
     if !inline.is_empty() {
@@ -1198,7 +1161,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
         return inline;
     }
     crate::ledger::record_css(&format!("getComputedStyle-initial-not-cascaded:{prop}"));
-    initial_value(prop).to_string()
+    shorthand_computed(el, prop).or_else(|| (prop == "vertical-align").then(|| layout_core::default_vertical_align(&with_doc(|d| dom::local_name_in(d, el)))).flatten().map(|v| if v.0 == 1 { "sub" } else { "super" }.to_string())).unwrap_or_else(|| initial_value(prop).to_string()) // SR1207: the UA sub / super
 }
 
 thread_local! {
@@ -1245,7 +1208,7 @@ fn cascaded_value(el: usize, prop: &str) -> Option<String> {
     let parent = || with_doc(|d| d.parent_element(NodeId(el)).map(|p| p.0)).filter(|p| with_doc(|d| d.element(NodeId(*p)).is_some()));
     let inherits = css_core::container::inherited_property(prop);
     let from_parent = || parent().map(|p| computed_value(p, prop)).filter(|v| !v.is_empty());
-    let initial = || Some(initial_value(prop).to_string()).filter(|v| !v.is_empty());
+    let initial = || Some(initial_of(prop)).filter(|v| !v.is_empty());
     match declared.as_deref() {
         Some("inherit") => from_parent(),
         Some("initial") => initial(),
@@ -1370,7 +1333,7 @@ fn get_client_rects(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn box_metric(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let which = callee_str(vm, ctx);
-    let first = with_layout(|f| f.boxes.get(&NodeId(el)).and_then(|v| v.first().copied()));
+    let first = with_layout(|f| offset_held_first(f, el)); // AETHERCSSOMOFFSETTOPSTICKY (SR1149): the origin at a stuck sticky root's held place
     let Some((x, y, w, h)) = first else { return Ok(num(0.0)) };
     let (bt, bl, br, bb) = with_layout(|f| {
         // borders from the taffy layout of this element's box
@@ -1407,7 +1370,7 @@ fn box_metric(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let is_body = parent.is_some_and(|p| with_doc(|d| dom::is_html_tag(d, p, "body")));
             match parent.filter(|_| !is_body) {
                 Some(p) => {
-                    let pr = with_layout(|f| f.boxes.get(&NodeId(p)).and_then(|v| v.first().copied()));
+                    let pr = with_layout(|f| offset_held_first(f, p)); // AETHERCSSOMOFFSETTOPSTICKY (SR1149): the offsetParent through the same hold
                     let pb = border_of(p);
                     match pr {
                         Some(r) => {
@@ -1475,7 +1438,7 @@ fn offset_parent_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// AETHERSTYLE3B (SR115): `scrollTop` / `scrollLeft` read the element's scroll offset of the last frame.
 fn scroll_pos_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let (x, y) = crate::layout::element_scroll_offset(NodeId(el));
+    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { crate::layout::element_scroll_offset(NodeId(el)) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport
     Ok(num(if callee_str(vm, ctx) == "scrollTop" { y } else { x } as f64))
 }
 
@@ -1484,7 +1447,7 @@ fn scroll_pos_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let v = vm.to_number(&arg(vm, ctx, 0))? as f32;
     let (x, y) = if callee_str(vm, ctx) == "scrollTop" { (None, Some(v)) } else { (Some(v), None) };
-    crate::layout::request_element_scroll(NodeId(el), x, y, crate::layout::ScrollBehavior::Auto);
+    if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), false) } else { crate::layout::request_element_scroll(NodeId(el), x, y, crate::layout::ScrollBehavior::Auto) } // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
     Ok(Value::Undefined)
 }
 
@@ -1517,7 +1480,7 @@ fn scroll_to(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         x = Some(vm.to_number(&a0)? as f32);
         y = Some(vm.to_number(&arg(vm, ctx, 1))? as f32);
     }
-    if by {
+    if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), by); return Ok(Value::Undefined); } if by { // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
         let (cx, cy) = crate::layout::element_scroll_offset(NodeId(el));
         x = x.map(|d| cx + d);
         y = y.map(|d| cy + d);
@@ -1594,7 +1557,7 @@ fn hit_test(x: f64, y: f64) -> Vec<usize> {
             .iter()
             .enumerate()
             .filter(|(_, id)| {
-                f.boxes.get(&NodeId(**id)).is_some_and(|rs| {
+                inside_scrollers(f, NodeId(**id), x, y, scroll) && f.boxes.get(&NodeId(**id)).is_some_and(|rs| {
                     rs.iter().any(|r| {
                         let (bx, by, bw, bh) = client_rect(f, NodeId(**id), *r, scroll);
                         x >= bx && x < bx + bw && y >= by && y < by + bh
@@ -1724,14 +1687,14 @@ fn scroll_into_view(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     if rects.is_empty() {
         return Ok(Value::Undefined);
     }
-    let (x, y, w, h) = bounding(el);
+    let ((x, y, w, h), m, _) = into_view_box(el); let (x, y, w, h) = (x - m[3], y - m[0], w + m[1] + m[3], h + m[0] + m[2]); // AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): the FLOW rect (css-position-3 §3.4) outset by scroll-margin
     let sb = match behavior.as_str() {
         "smooth" => crate::layout::ScrollBehavior::Smooth,
         "instant" => crate::layout::ScrollBehavior::Instant,
         _ => crate::layout::ScrollBehavior::Auto,
     };
     // Scroll-container ancestors, innermost first.
-    let mut cur = with_doc(|d| d.parent_element(NodeId(el)).map(|p| p.0));
+    let mut cur = with_doc(|d| d.parent_element(NodeId(el)).map(|p| p.0)); let (mut dx, mut dy) = (0.0_f64, 0.0_f64); // AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): the running shift every inner scroller WILL apply
     while let Some(c) = cur {
         let is_root = with_doc(|d| d.parent(NodeId(c)).is_some_and(|p| p.0 == dom::main_doc()));
         let is_body = with_doc(|d| dom::is_html_tag(d, c, "body"));
@@ -1740,19 +1703,19 @@ fn scroll_into_view(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
             let oy = computed_value(c, "overflow-y");
             let scrolls = |v: &str| matches!(v, "auto" | "scroll" | "hidden");
             if scrolls(&ox) || scrolls(&oy) {
-                let (cx, cy, _, _) = bounding(c);
+                let ((cx, cy, _, _), _, cp) = into_view_box(c); // AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): the panel's flow rect and its scroll-padding
                 let (bt, bl) = border_of(c);
                 let first = with_layout(|f| f.boxes.get(&NodeId(c)).and_then(|v| v.first().copied()));
                 if let Some((_, _, cw, ch)) = first {
                     let (sx, sy) = crate::layout::element_scroll_offset(NodeId(c));
                     // The element's position in the container's scrolled content.
-                    let ex = x - cx - bl as f64 + sx as f64;
-                    let ey = y - cy - bt as f64 + sy as f64;
-                    let tx = align_axis(&inline, ex, w, sx as f64, (cw - 2.0 * bl) as f64);
-                    let ty = align_axis(&block, ey, h, sy as f64, (ch - 2.0 * bt) as f64);
+                    let ex = x - dx - cx - bl as f64 + sx as f64; // AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): seen after the inner scrollers' landing
+                    let ey = y - dy - cy - bt as f64 + sy as f64; // AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): seen after the inner scrollers' landing
+                    let tx = align_axis(&inline, ex, w, sx as f64 + cp[3], ((cw - 2.0 * bl) as f64 - cp[3] - cp[1]).max(0.0)) - cp[3];
+                    let ty = align_axis(&block, ey, h, sy as f64 + cp[0], ((ch - 2.0 * bt) as f64 - cp[0] - cp[2]).max(0.0)) - cp[0];
                     let nx = scrolls(&ox).then_some(tx.max(0.0) as f32);
                     let ny = scrolls(&oy).then_some(ty.max(0.0) as f32);
-                    crate::layout::request_element_scroll(NodeId(c), nx, ny, sb);
+                    crate::layout::request_element_scroll(NodeId(c), nx, ny, sb); let (ddx, ddy) = into_view_shift(c, (sx, sy), (nx, ny)); dx += ddx; dy += ddy; // AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): this panel's clamped, snapped delta, accumulated outward
                 }
             }
         }
@@ -1762,9 +1725,9 @@ fn scroll_into_view(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let (sx, sy) = page(|p| p.scroll);
     let (vw, vh) = page(|p| p.viewport);
     let (dw, dh) = document_extent();
-    let tx = align_axis(&inline, x + sx, w, sx, vw as f64).clamp(0.0, (dw - vw as f64).max(0.0));
-    let ty = align_axis(&block, y + sy, h, sy, vh as f64).clamp(0.0, (dh - vh as f64).max(0.0));
-    page(|p| p.scroll = (tx, ty));
+    let vp = with_doc(|d| d.element_children(NodeId(dom::main_doc())).next().map(|r| r.0)).map_or([0.0; 4], |r| into_view_box(r).2); let tx = (align_axis(&inline, x - dx + sx, w, sx + vp[3], (vw as f64 - vp[3] - vp[1]).max(0.0)) - vp[3]).clamp(0.0, (dw - vw as f64).max(0.0)); // AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): the root's scroll-padding is the viewport's
+    let ty = (align_axis(&block, y - dy + sy, h, sy + vp[0], (vh as f64 - vp[0] - vp[2]).max(0.0)) - vp[0]).clamp(0.0, (dh - vh as f64).max(0.0)); // AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): the element where the panels leave it
+    page_scroll_to(Some(tx), Some(ty), false); // AETHERWINDOWSCROLLAPPLY (SR1177): requested, applied by the next frame
     Ok(Value::Undefined)
 }
 
@@ -1894,12 +1857,7 @@ fn caption_side_computed(el: usize) -> String {
 /// `weight`, `style`, `none`): an element that declares only `font-synthesis-weight: none` reads `style`, not the
 /// shorthand its parent computes.
 fn font_synthesis_computed(el: usize) -> String {
-    let mut b = Block::default();
-    for l in longhands("font-synthesis").unwrap_or_default() {
-        let value = computed_value(el, &l);
-        b.decls.push(Decl { name: l, value, important: false });
-    }
-    serialize_shorthand(&b, "font-synthesis").map(|x| x.0).unwrap_or_default()
+    shorthand_computed(el, "font-synthesis").unwrap_or_default()
 }
 
 // ---- AETHERFONTSYNTHESISSMALLCAPS (LEDGER SR772): the font-synthesis shorthand serialized over its three longhands (named tail block) ----
@@ -1907,9 +1865,10 @@ fn font_synthesis_computed(el: usize) -> String {
 /// AETHERFONTSYNTHESISSMALLCAPS (SR772): `font-synthesis` from its `weight` / `style` / `small-caps` longhands' values
 /// (in `longhands` order): each one that is `auto` names its keyword, in Chromium's canonical order (weight, style,
 /// small-caps); all three `none` is `none`; any other value (a mix with a CSS-wide keyword) has no shorthand.
+/// AETHERFONTSYNTHESISPOSITION (SR1080): the fourth longhand `position` last (css-fonts-4 §6 order).
 fn font_synthesis_words(vals: &[&str]) -> Option<String> {
     let mut on = Vec::new();
-    for (k, v) in ["weight", "style", "small-caps"].iter().zip(vals.iter()) {
+    for (k, v) in ["weight", "style", "small-caps", "position"].iter().zip(vals.iter()) {
         match *v {
             "auto" => on.push(*k),
             "none" => {}
@@ -1955,7 +1914,7 @@ const SHORTHANDS: &[(&str, &[&str])] = &[
     ("inset", &["top", "right", "bottom", "left"]),
     ("gap", &["row-gap", "column-gap"]),
     ("overflow", &["overflow-x", "overflow-y"]),
-    ("font-synthesis", &["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"]),
+    ("font-synthesis", &["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position"]),
     ("flex", &["flex-grow", "flex-shrink", "flex-basis"]),
     ("outline", &["outline-color", "outline-style", "outline-width"]),
     (
@@ -1972,6 +1931,10 @@ const SHORTHANDS: &[(&str, &[&str])] = &[
             "background-repeat", "background-attachment", "background-origin", "background-clip", "background-color",
         ],
     ),
+    ("place-content", &["align-content", "justify-content"]),
+    ("place-items", &["align-items", "justify-items"]),
+    ("place-self", &["align-self", "justify-self"]),
+    ("text-decoration", &["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]),
 ];
 
 #[cfg(test)]
@@ -1994,11 +1957,12 @@ padding=padding-top padding-right padding-bottom padding-left
 inset=top right bottom left
 gap=row-gap column-gap
 overflow=overflow-x overflow-y
-font-synthesis=font-synthesis-weight font-synthesis-style font-synthesis-small-caps
+font-synthesis=font-synthesis-weight font-synthesis-style font-synthesis-small-caps font-synthesis-position
 flex=flex-grow flex-shrink flex-basis
 outline=outline-color outline-style outline-width
 border-radius=border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius
 background=background-image background-position-x background-position-y background-size background-repeat background-attachment background-origin background-clip background-color
+text-decoration=text-decoration-line text-decoration-style text-decoration-color text-decoration-thickness
 background-attachment>background
 background-blend-mode>background
 background-clip>background
@@ -2040,6 +2004,7 @@ column-gap>gap
 flex-basis>flex
 flex-grow>flex
 flex-shrink>flex
+font-synthesis-position>font-synthesis
 font-synthesis-small-caps>font-synthesis
 font-synthesis-style>font-synthesis
 font-synthesis-weight>font-synthesis
@@ -2063,6 +2028,10 @@ padding-right>padding
 padding-top>padding
 right>inset
 row-gap>gap
+text-decoration-color>text-decoration
+text-decoration-line>text-decoration
+text-decoration-style>text-decoration
+text-decoration-thickness>text-decoration
 top>inset";
 
     /// The ten names the old `shorthands_of` prefix rules mapped to a shorthand whose longhands do not include them;
@@ -2072,7 +2041,7 @@ top>inset";
         "margin-block", "margin-inline", "padding-block", "padding-inline",
     ];
 
-    const PROBES: [&str; 7] = ["1px", "solid", "red", "1px solid red", "hidden", "1", "weight style small-caps"];
+    const PROBES: [&str; 8] = ["1px", "solid", "red", "1px solid red", "hidden", "1", "weight style small-caps", "center" /* SR1102: an alignment word for the place-* rows under alignment_expand */];
 
     fn universe() -> Vec<String> {
         let mut names: Vec<String> = PROPERTIES.iter().map(|s| s.to_string()).collect();
@@ -2100,11 +2069,11 @@ top>inset";
                 old_of.insert(p, shs.split(' ').collect());
             }
         }
-        assert_eq!(keys, SHORTHANDS.len(), "every old shorthand is a table row and no more");
+        assert_eq!(keys + PLACE_SHORTHANDS.len(), SHORTHANDS.len(), "every old shorthand is a table row, plus SR1087's three place-* rows (SR1113: text-decoration joins the capture: 20 + 3 = 23)");
         let names = universe();
-        assert_eq!(names.len(), 243) /* SR800 fold: + font-variant-caps */;
+        assert_eq!(names.len(), 250) /* SR800 fold: + font-variant-caps; SR1109: + text-wrap, text-wrap-mode, white-space-collapse; SR1113: + text-underline-position; + text-justify (SR1179); SR1185: + text-align-all; SR1080: + font-synthesis-position */;
         for p in &names {
-            let want = if FIXED.contains(&p.as_str()) { Vec::new() } else { old_of.get(p.as_str()).cloned().unwrap_or_default() };
+            let want = if let Some(sh) = PLACE_SHORTHANDS.iter().find(|sh| longhands(sh).unwrap().contains(p)) { vec![*sh] /* SR1087: a place-* longhand maps to its place row */ } else if FIXED.contains(&p.as_str()) { Vec::new() } else { old_of.get(p.as_str()).cloned().unwrap_or_default() };
             assert_eq!(shorthands_of(p), want, "shorthands_of({p})");
         }
         for p in FIXED {
@@ -2129,8 +2098,7 @@ top>inset";
     }
 
     /// expand knows every table shorthand and no other: (a) each row's shorthand expands to exactly its longhands
-    /// under some probe value (`border-image` has no expand arm: its value falls through to opaque storage, owed
-    /// AETHER-CSSOM-BORDER-IMAGE-EXPAND); (b) a PROPERTIES name whose expansion names any other property is a row
+    /// under some probe value; (b) a PROPERTIES name whose expansion names any other property is a row
     /// or `word-wrap` (expand's overflow-wrap alias).
     #[test]
     fn shorthand_table_matches_expand() {
@@ -2139,14 +2107,7 @@ top>inset";
             let hit = PROBES.iter().any(|v| {
                 expand_str(sh, v).is_ok_and(|pairs| pairs.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>() == want)
             });
-            if *sh == "border-image" {
-                assert!(!hit, "border-image gained an expand arm: retire AETHER-CSSOM-BORDER-IMAGE-EXPAND");
-                let pairs = expand_str(sh, "none").unwrap();
-                assert_eq!(pairs.len(), 1);
-                assert_eq!(pairs[0].0, "border-image", "the fallthrough stores the shorthand opaquely");
-            } else {
-                assert!(hit, "{sh} expands to its table longhands");
-            }
+            assert!(hit, "{sh} expands to its table longhands");
         }
         for p in PROPERTIES {
             for v in PROBES {
@@ -2161,7 +2122,7 @@ top>inset";
 
     #[test]
     fn shorthand_font_synthesis_longhands_map_back() {
-        for l in ["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"] {
+        for l in ["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position"] {
             assert_eq!(shorthands_of(l), vec!["font-synthesis"], "{l}");
         }
     }
@@ -2198,4 +2159,1704 @@ fn font_variant_caps_computed(el: usize) -> String {
         Some(c) => c.word().to_string(),
         None => cascaded_value(el, "font-variant-caps").unwrap_or_else(|| "normal".to_string()),
     }
+}
+
+// ---- AETHERCSSOMBORDERIMAGEEXPAND (LEDGER SR1030): border-image shorthand expand + serialize (named tail block) ----
+
+/// AETHERCSSOMBORDERIMAGEEXPAND (SR1030): css-backgrounds-3 §6.6 `border-image: <source> || <slice> [ / <width> |
+/// / <width>? / <outset> ]? || <repeat>` into its five longhands in [`BORDER_IMAGE`] order; an omitted part takes its
+/// initial value (`none`, `100%`, `1`, `0`, `stretch`). `Err` drops the declaration. The CSS-wide keywords and `var()`
+/// never reach here ([`expand`]'s guards). layout_core reads no border-image (owed AETHER-BORDER-IMAGE-PAINT).
+fn expand_border_image(v: &[CV]) -> Result<[(String, String); 5], ()> {
+    const REPEATS: [&str; 4] = ["stretch", "repeat", "round", "space"];
+    let parts = split_values(v);
+    if parts.is_empty() {
+        return Err(());
+    }
+    let num = |c: &CV| match c {
+        CV::Token(Token::Number(n)) if n.value >= 0.0 => {
+            let mut s = String::new();
+            css_core::serialize::number(n, &mut s);
+            Some(s)
+        }
+        _ => None,
+    };
+    let num_or_pct = |c: &CV| match c {
+        CV::Token(Token::Percentage(n)) if n.value >= 0.0 => {
+            let mut s = String::new();
+            css_core::serialize::number(n, &mut s);
+            s.push('%');
+            Some(s)
+        }
+        _ => num(c),
+    };
+    let negative = |c: &CV| matches!(c, CV::Token(Token::Dimension(n, _)) | CV::Token(Token::Percentage(n)) if n.value < 0.0);
+    let width_tok = |c: &CV| -> Option<String> {
+        if let Some(s) = num(c) {
+            return Some(s);
+        }
+        if ident_of(c).is_some_and(|i| i.eq_ignore_ascii_case("auto")) {
+            return Some("auto".into());
+        }
+        if negative(c) {
+            return None;
+        }
+        normalize_length_token("border-image-width", c)
+    };
+    let outset_tok = |c: &CV| -> Option<String> {
+        if let Some(s) = num(c) {
+            return Some(s);
+        }
+        if negative(c) || matches!(c, CV::Token(Token::Percentage(_))) {
+            return None;
+        }
+        normalize_length_token("border-image-outset", c)
+    };
+    let is_slash = |c: &CV| matches!(c, CV::Token(Token::Delim('/')));
+    let is_image = |c: &CV| match c {
+        CV::Token(Token::Url(_)) => true,
+        CV::Function(name, _) => {
+            let l = name.to_ascii_lowercase();
+            matches!(l.as_str(), "url" | "image" | "image-set" | "cross-fade" | "element") || l.ends_with("gradient")
+        }
+        _ => false,
+    };
+    let quad = |xs: &[String]| four(xs).map(|q| four_serialize([q[0].as_str(), q[1].as_str(), q[2].as_str(), q[3].as_str()]));
+    let (mut source, mut slice, mut width, mut outset, mut repeat): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = (None, None, None, None, None);
+    let mut i = 0;
+    while i < parts.len() {
+        let c = &parts[i];
+        let id = ident_of(c).map(|s| s.to_ascii_lowercase());
+        if source.is_none() && (is_image(c) || id.as_deref() == Some("none")) {
+            source = Some(if is_image(c) { serialize_generic("border-image-source", std::slice::from_ref(c)) } else { "none".into() });
+            i += 1;
+        } else if repeat.is_none() && id.as_deref().is_some_and(|k| REPEATS.contains(&k)) {
+            let mut ks: Vec<String> = Vec::new();
+            while i < parts.len() && ks.len() < 2 {
+                match ident_of(&parts[i]).map(|s| s.to_ascii_lowercase()) {
+                    Some(k) if REPEATS.contains(&k.as_str()) => {
+                        ks.push(k);
+                        i += 1;
+                    }
+                    _ => break,
+                }
+            }
+            if ks.len() == 2 && ks[0] == ks[1] {
+                ks.pop();
+            }
+            repeat = Some(ks.join(" "));
+        } else if slice.is_none() && (num_or_pct(c).is_some() || id.as_deref() == Some("fill")) {
+            // `[<number> | <percentage>]{1,4} && fill?`: `fill` once, before or after the numbers.
+            let mut fill = false;
+            let mut vals: Vec<String> = Vec::new();
+            while i < parts.len() {
+                let t = &parts[i];
+                if !fill && ident_of(t).is_some_and(|k| k.eq_ignore_ascii_case("fill")) {
+                    fill = true;
+                    i += 1;
+                    if !vals.is_empty() {
+                        break;
+                    }
+                } else if vals.len() < 4 && num_or_pct(t).is_some() {
+                    vals.push(num_or_pct(t).unwrap());
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            if vals.is_empty() {
+                return Err(());
+            }
+            slice = Some(format!("{}{}", quad(&vals[..]).ok_or(())?, if fill { " fill" } else { "" }));
+            // `[ / <width> | / <width>? / <outset> ]?`
+            if i < parts.len() && is_slash(&parts[i]) {
+                i += 1;
+                let mut ws: Vec<String> = Vec::new();
+                while i < parts.len() && ws.len() < 4 {
+                    match width_tok(&parts[i]) {
+                        Some(s) => {
+                            ws.push(s);
+                            i += 1;
+                        }
+                        None => break,
+                    }
+                }
+                if i < parts.len() && is_slash(&parts[i]) {
+                    i += 1;
+                    let mut os: Vec<String> = Vec::new();
+                    while i < parts.len() && os.len() < 4 {
+                        match outset_tok(&parts[i]) {
+                            Some(s) => {
+                                os.push(s);
+                                i += 1;
+                            }
+                            None => break,
+                        }
+                    }
+                    if os.is_empty() {
+                        return Err(());
+                    }
+                    outset = Some(quad(&os[..]).ok_or(())?);
+                } else if ws.is_empty() {
+                    return Err(());
+                }
+                if !ws.is_empty() {
+                    width = Some(quad(&ws[..]).ok_or(())?);
+                }
+            }
+        } else {
+            return Err(());
+        }
+    }
+    let vals = [
+        source.unwrap_or_else(|| "none".into()),
+        slice.unwrap_or_else(|| "100%".into()),
+        width.unwrap_or_else(|| "1".into()),
+        outset.unwrap_or_else(|| "0".into()),
+        repeat.unwrap_or_else(|| "stretch".into()),
+    ];
+    let mut it = vals.into_iter();
+    Ok(BORDER_IMAGE.map(|p| (p.to_string(), it.next().unwrap())))
+}
+
+/// SR1030: Blink's `border-image` serialization from the five stored longhands, initial parts omitted: the slice is
+/// written while any of slice / width / outset is non-initial, an omitted width keeps its `/` slot before an outset
+/// (`30 / / 5px`); every part initial reads `none`.
+fn border_image_serialize(vals: &[&str]) -> Option<String> {
+    let [src, slice, width, outset, repeat] = vals else { return None };
+    let (w0, o0) = (*width == "1", *outset == "0");
+    let mut out: Vec<String> = Vec::new();
+    if *src != "none" {
+        out.push(src.to_string());
+    }
+    if *slice != "100%" || !w0 || !o0 {
+        out.push(slice.to_string());
+    }
+    if !w0 || !o0 {
+        out.push(if w0 { "/".to_string() } else { format!("/ {width}") });
+    }
+    if !o0 {
+        out.push(format!("/ {outset}"));
+    }
+    if *repeat != "stretch" {
+        out.push(repeat.to_string());
+    }
+    Some(if out.is_empty() { "none".to_string() } else { out.join(" ") })
+}
+
+#[cfg(test)]
+mod border_image_tests {
+    use super::*;
+
+    /// The five longhands `css` leaves in a parsed block, in [`BORDER_IMAGE`] order.
+    fn five(css: &str) -> Vec<String> {
+        let b = Block::parse(css);
+        BORDER_IMAGE.iter().map(|p| b.get(p)).collect()
+    }
+
+    #[test]
+    fn border_image_chromium_case() {
+        let css = "border-image: url(a.png) 30 / 10px round";
+        assert_eq!(five(css), ["url(\"a.png\")", "30", "10px", "0", "round"]);
+        assert_eq!(Block::parse(css).get("border-image"), "url(\"a.png\") 30 / 10px round");
+    }
+
+    #[test]
+    fn border_image_none_takes_the_initials() {
+        assert_eq!(five("border-image: none"), ["none", "100%", "1", "0", "stretch"]);
+        assert_eq!(Block::parse("border-image: none").get("border-image"), "none");
+    }
+
+    #[test]
+    fn border_image_source_alone() {
+        assert_eq!(five("border-image: url(a.png)"), ["url(\"a.png\")", "100%", "1", "0", "stretch"]);
+        assert_eq!(Block::parse("border-image: url(a.png)").get("border-image"), "url(\"a.png\")");
+    }
+
+    #[test]
+    fn border_image_every_part() {
+        let css = "border-image: 30 fill / 10px 20px / 5px space";
+        assert_eq!(five(css), ["none", "30 fill", "10px 20px", "5px", "space"]);
+        assert_eq!(Block::parse(css).get("border-image"), "30 fill / 10px 20px / 5px space");
+    }
+
+    #[test]
+    fn border_image_omitted_width_keeps_its_slot() {
+        let css = "border-image: 30 / / 5px";
+        assert_eq!(five(css), ["none", "30", "1", "5px", "stretch"]);
+        assert_eq!(Block::parse(css).get("border-image"), "30 / / 5px");
+    }
+
+    #[test]
+    fn border_image_css_wide_reaches_the_five() {
+        assert_eq!(five("border-image: inherit"), ["inherit"; 5]);
+        assert_eq!(Block::parse("border-image: inherit").get("border-image"), "inherit");
+    }
+
+    #[test]
+    fn border_image_invalid_is_dropped() {
+        for bad in ["10px 10px 10px 10px 10px 10px", "30 /", "round round round", "fill", "30 / 10px /"] {
+            assert!(Block::parse(&format!("border-image: {bad}")).decls.is_empty(), "{bad} is dropped");
+        }
+    }
+
+    #[test]
+    fn border_image_longhands_round_trip() {
+        let b = Block::parse(
+            "border-image-source: url(a.png); border-image-slice: 30; border-image-width: 10px; border-image-outset: 0; border-image-repeat: round",
+        );
+        assert_eq!(b.serialize(), "border-image: url(\"a.png\") 30 / 10px round;");
+    }
+
+    #[test]
+    fn border_image_keeps_the_border_reset_guard() {
+        let b = Block::parse("border: 1px solid red; border-image: url(a.png) 30");
+        assert_eq!(b.get("border"), "");
+        assert_eq!(b.serialize(), "border-width: 1px; border-style: solid; border-color: red; border-image: url(\"a.png\") 30;");
+    }
+}
+
+// ---- AETHERFONTSYNTHESISPOSITION (LEDGER SR1080): css-fonts-4 §6.4 font-synthesis-position in the CSSOM (named tail block) ----
+
+#[cfg(test)]
+mod font_synthesis_position_tests {
+    use super::*;
+
+    /// AETHERFONTSYNTHESISPOSITION (SR1080): the shorthand's `position` word reaches its longhand and reads back in
+    /// canonical order (it was dropped whole before: `position` was no keyword).
+    #[test]
+    fn cssom_font_synthesis_position_shorthand_round_trip() {
+        let b = Block::parse("font-synthesis: weight position");
+        assert_eq!(b.get("font-synthesis"), "weight position");
+        assert_eq!(b.get("font-synthesis-position"), "auto");
+        assert_eq!(b.get("font-synthesis-small-caps"), "none");
+        let b = Block::parse("font-synthesis: weight style");
+        assert_eq!(b.get("font-synthesis-position"), "none", "a word the shorthand omits is none");
+    }
+
+    /// AETHERFONTSYNTHESISPOSITION (SR1080): the longhand reads back `none` / `auto`; an invalid value is dropped.
+    #[test]
+    fn cssom_font_synthesis_position_longhand() {
+        assert_eq!(Block::parse("font-synthesis-position: none").get("font-synthesis-position"), "none");
+        assert_eq!(Block::parse("font-synthesis-position: AUTO").get("font-synthesis-position"), "auto");
+        assert!(Block::parse("font-synthesis-position: sub").decls.is_empty(), "bogus is dropped");
+    }
+
+    /// AETHERFONTSYNTHESISPOSITION (SR1080): the table row has four longhands; `none` expands to four `none`.
+    #[test]
+    fn cssom_font_synthesis_position_table_row() {
+        assert_eq!(longhands("font-synthesis").map(|l| l.len()), Some(4));
+        assert_eq!(shorthands_of("font-synthesis-position"), vec!["font-synthesis"]);
+        let pairs = expand("font-synthesis", &css_core::parser::parse_component_values("none")).unwrap();
+        assert_eq!(pairs.len(), 4);
+        assert!(pairs.iter().all(|(_, v)| v == "none"));
+        assert_eq!(pairs[3].0, "font-synthesis-position");
+    }
+
+    /// AETHERFONTSYNTHESISPOSITION (SR1080): the longhand's initial is `none` (css-fonts-4 §6.4), so the shorthand's
+    /// initial serialization stays `weight style small-caps`; four `auto` longhands (what `font_synthesis_computed`
+    /// serializes for a box declaring only `font-synthesis-position: auto`) read `weight style small-caps position`.
+    #[test]
+    fn cssom_font_synthesis_position_initial_and_computed_words() {
+        assert_eq!(initial_value("font-synthesis-position"), "none");
+        assert_eq!(shorthand_from("font-synthesis", |l| initial_value(l).to_string()).as_deref(), Some("weight style small-caps"), "the shorthand's initial is serialized from its longhands (the table road; composed at the fold: trunk dropped the literal)");
+        let mut b = Block::default();
+        for (l, v) in [("font-synthesis-weight", "auto"), ("font-synthesis-style", "auto"), ("font-synthesis-small-caps", "auto"), ("font-synthesis-position", "auto")] {
+            b.decls.push(Decl { name: l.to_string(), value: v.to_string(), important: false });
+        }
+        assert_eq!(serialize_shorthand(&b, "font-synthesis").map(|x| x.0), Some("weight style small-caps position".to_string()));
+        b.decls[3].value = "none".to_string();
+        assert_eq!(serialize_shorthand(&b, "font-synthesis").map(|x| x.0), Some("weight style small-caps".to_string()));
+    }
+}
+
+// ---- AETHERCSSOMSHORTHANDTABLESERIALIZE (LEDGER SR1078): the plain n-value serialization rules as table data (named tail block) ----
+
+/// AETHERCSSOMSHORTHANDTABLESERIALIZE (SR1078): the shorthands whose serialization is the plain n-value collapse —
+/// n = 4 (top right bottom left: 4 -> 1-4 values through [`four_serialize`]) or n = 2 (2 -> 1-2 values). Each name is a
+/// [`SHORTHANDS`] row with exactly n longhands; every other row has a grammar arm in [`serialize_shorthand`]. The
+/// `shorthand_table_serialize_*` tests pin both, so a new 2- or 4-longhand row cannot silently read "".
+const PLAIN_N: &[(&str, u8)] = &[
+    ("margin", 4),
+    ("padding", 4),
+    ("inset", 4),
+    ("border-width", 4),
+    ("border-style", 4),
+    ("border-color", 4),
+    ("border-radius", 4),
+    ("gap", 2),
+    ("overflow", 2),
+    ("place-content", 2),
+    ("place-items", 2),
+    ("place-self", 2),
+];
+
+/// The plain n-value serialization of a [`PLAIN_N`] shorthand's longhand values (in [`SHORTHANDS`] order).
+fn plain_serialize(n: u8, vals: &[&str]) -> String {
+    match n {
+        4 => four_serialize([vals[0], vals[1], vals[2], vals[3]]),
+        2 if vals[0] == vals[1] => vals[0].to_string(),
+        2 => format!("{} {}", vals[0], vals[1]),
+        _ => vals.join(" "),
+    }
+}
+
+#[cfg(test)]
+mod shorthand_table_serialize_tests {
+    use super::*;
+
+    /// The rows whose serialization is a hand-written grammar arm in [`serialize_shorthand`].
+    const GRAMMAR: [&str; 11] = [
+        "border", "border-image", "border-top", "border-right", "border-bottom", "border-left", "font-synthesis", "flex",
+        "outline", "background", "text-decoration",
+    ];
+
+    fn get(css: &str, sh: &str) -> String {
+        Block::parse(css).get(sh)
+    }
+
+    #[test]
+    fn shorthand_table_serialize_plain_rows_are_table_rows() {
+        for (i, (sh, n)) in PLAIN_N.iter().enumerate() {
+            assert!(PLAIN_N[..i].iter().all(|(s, _)| s != sh), "{sh} is one PLAIN_N row");
+            assert!(*n == 2 || *n == 4, "{sh}: n is 2 or 4");
+            assert_eq!(longhands(sh).map(|ls| ls.len()), Some(*n as usize), "{sh} has {n} longhands");
+        }
+    }
+
+    #[test]
+    fn shorthand_table_serialize_every_row_has_a_road() {
+        for (sh, ls) in SHORTHANDS {
+            let plain = PLAIN_N.iter().any(|(s, _)| s == sh);
+            let grammar = GRAMMAR.contains(sh);
+            assert!(plain != grammar, "{sh} is in exactly one of PLAIN_N / GRAMMAR");
+            if (ls.len() == 2 || ls.len() == 4) && !grammar {
+                assert!(plain, "{sh}: a 2/4-longhand row with no grammar arm is PLAIN_N");
+            }
+        }
+    }
+
+    #[test]
+    fn shorthand_table_serialize_margin() {
+        assert_eq!(get("margin: 1px 2px 3px 4px", "margin"), "1px 2px 3px 4px");
+        assert_eq!(get("margin: 1px 2px 1px 2px", "margin"), "1px 2px");
+        assert_eq!(get("margin: 1px 2px 3px", "margin"), "1px 2px 3px");
+        assert_eq!(get("margin: 3px 3px 3px 3px", "margin"), "3px");
+    }
+
+    #[test]
+    fn shorthand_table_serialize_gap() {
+        assert_eq!(get("gap: 5px 5px", "gap"), "5px");
+        assert_eq!(get("gap: 5px 10px", "gap"), "5px 10px");
+    }
+
+    #[test]
+    fn shorthand_table_serialize_overflow() {
+        assert_eq!(get("overflow: hidden hidden", "overflow"), "hidden");
+        assert_eq!(get("overflow: hidden auto", "overflow"), "hidden auto");
+    }
+
+    #[test]
+    fn shorthand_table_serialize_border_radius() {
+        assert_eq!(get("border-radius: 4px", "border-radius"), "4px");
+        let css = "border-top-left-radius: 1px; border-top-right-radius: 2px; border-bottom-right-radius: 1px; border-bottom-left-radius: 2px";
+        assert_eq!(get(css, "border-radius"), "1px 2px");
+    }
+
+    #[test]
+    fn shorthand_table_serialize_grammar_unmoved() {
+        assert_eq!(get("border: 1px solid red", "border"), "1px solid red");
+        assert_eq!(get("outline: red solid 1px", "outline"), "1px solid red");
+        assert_eq!(get("flex: 1 2 10px", "flex"), "1 2 10px");
+        assert_eq!(get("background: red", "background"), "red");
+    }
+
+    #[test]
+    fn shorthand_table_serialize_missing_longhand() {
+        assert_eq!(get("margin-top: 1px; margin-right: 1px; margin-bottom: 1px", "margin"), "");
+        assert_eq!(get("margin-top: 1px; margin-right: 1px; margin-bottom: 1px; margin-left: 1px !important", "margin"), "");
+        assert_eq!(get("gap: 5px; column-gap: 6px !important", "gap"), "");
+    }
+}
+
+// ---- AETHERCSSOMSHORTHANDTABLEEXPAND (LEDGER SR1083): the plain n-value expansion through PLAIN_N (named tail block) ----
+
+/// AETHERCSSOMSHORTHANDTABLEEXPAND (SR1083): a [`PLAIN_N`] shorthand's n (SR1078's serialize lookup as a fn).
+fn plain_n(sh: &str) -> Option<u8> {
+    PLAIN_N.iter().find(|(s, _)| *s == sh).map(|&(_, n)| n)
+}
+
+/// The plain n-value expansion of a [`PLAIN_N`] shorthand: every token through the shorthand's own validator `one`
+/// (any refusal refuses the declaration), 1-4 values through [`four`] (n = 4) or the 1-2 collapse (n = 2), zipped
+/// with its [`SHORTHANDS`] longhands.
+fn plain_expand(prop: &str, n: u8, toks: &[CV], one: impl Fn(&CV) -> Option<String>) -> Result<Vec<(String, String)>, ()> {
+    let vals: Vec<String> = split_values(toks).iter().map(|c| one(c)).collect::<Option<Vec<String>>>().ok_or(())?;
+    let vals: Vec<String> = match (n, vals.len()) {
+        (4, _) => four(&vals).ok_or(())?.to_vec(),
+        (2, 1) => vec![vals[0].clone(), vals[0].clone()],
+        (2, 2) => vals,
+        _ => return Err(()),
+    };
+    Ok(longhands(prop).ok_or(())?.into_iter().zip(vals).collect())
+}
+
+#[cfg(test)]
+mod shorthand_table_expand_tests {
+    use super::*;
+
+    /// Four distinct valid tokens of a [`PLAIN_N`] shorthand (the first n are used).
+    fn sample(sh: &str) -> [&'static str; 4] {
+        match sh {
+            "border-style" => ["solid", "dotted", "dashed", "double"],
+            "border-color" => ["red", "lime", "blue", "yellow"],
+            "gap" => ["5px", "10px", "", ""],
+            "overflow" => ["hidden", "auto", "", ""],
+            "place-content" | "place-items" | "place-self" => ["center", "start", "", ""],
+            _ => ["1px", "2px", "3px", "4px"],
+        }
+    }
+
+    fn values(sh: &str, k: usize) -> String {
+        sample(sh)[..k].join(" ")
+    }
+
+    fn expand_str(prop: &str, value: &str) -> Result<Vec<(String, String)>, ()> {
+        expand(prop, &css_core::parser::parse_component_values(value))
+    }
+
+    fn pairs(prop: &str, value: &str) -> Vec<(String, String)> {
+        expand_str(prop, value).unwrap_or_else(|_| panic!("{prop}: {value} expands"))
+    }
+
+    fn get(p: &[(String, String)], name: &str) -> String {
+        p.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn shorthand_table_expand_every_row_one_and_n() {
+        for &(sh, n) in PLAIN_N {
+            let n = n as usize;
+            let want = longhands(sh).unwrap();
+            let one = pairs(sh, sample(sh)[0]);
+            assert_eq!(one.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), want, "{sh}: one value names");
+            assert!(one.iter().all(|(_, v)| *v == one[0].1), "{sh}: one value is every longhand");
+            let all = pairs(sh, &values(sh, n));
+            assert_eq!(all.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), want, "{sh}: n values names");
+            for (i, (_, v)) in all.iter().enumerate() {
+                assert!(all[..i].iter().all(|(_, w)| w != v), "{sh}: n values are distinct");
+            }
+            assert_eq!(all.len(), n, "{sh}: n longhands");
+        }
+    }
+
+    #[test]
+    fn shorthand_table_expand_margin_two() {
+        let p = pairs("margin", "1px 2px");
+        assert_eq!((get(&p, "margin-top"), get(&p, "margin-bottom")), ("1px".to_string(), "1px".to_string()));
+        assert_eq!((get(&p, "margin-left"), get(&p, "margin-right")), ("2px".to_string(), "2px".to_string()));
+    }
+
+    #[test]
+    fn shorthand_table_expand_border_style_two() {
+        let p = pairs("border-style", "solid none");
+        let got: Vec<&str> = p.iter().map(|(_, v)| v.as_str()).collect();
+        assert_eq!(got, ["solid", "none", "solid", "none"]);
+    }
+
+    #[test]
+    fn shorthand_table_expand_border_color_three() {
+        let p = pairs("border-color", "red lime blue");
+        assert_eq!(p.len(), 4);
+        assert_eq!(get(&p, "border-left-color"), get(&p, "border-right-color"));
+        assert_ne!(get(&p, "border-top-color"), get(&p, "border-bottom-color"));
+        assert_ne!(get(&p, "border-top-color"), get(&p, "border-right-color"));
+    }
+
+    #[test]
+    fn shorthand_table_expand_gap_overflow_two() {
+        let p = pairs("gap", "5px 10px");
+        assert_eq!((get(&p, "row-gap"), get(&p, "column-gap")), ("5px".to_string(), "10px".to_string()));
+        let p = pairs("overflow", "hidden auto");
+        assert_eq!((get(&p, "overflow-x"), get(&p, "overflow-y")), ("hidden".to_string(), "auto".to_string()));
+    }
+
+    #[test]
+    fn shorthand_table_expand_border_radius_four() {
+        let p = pairs("border-radius", "1px 2px 3px 4px");
+        let got: Vec<(&str, &str)> = p.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("border-top-left-radius", "1px"),
+                ("border-top-right-radius", "2px"),
+                ("border-bottom-right-radius", "3px"),
+                ("border-bottom-left-radius", "4px"),
+            ]
+        );
+    }
+
+    #[test]
+    fn shorthand_table_expand_bad_token_refuses() {
+        for &(sh, n) in PLAIN_N {
+            let n = n as usize;
+            for bad in 0..n {
+                let mut toks: Vec<&str> = sample(sh)[..n].to_vec();
+                toks[bad] = "7";
+                let value = toks.join(" ");
+                let mut b = Block::parse("color: red");
+                let before = b.serialize();
+                assert!(!b.set(sh, &css_core::parser::parse_component_values(&value), false), "{sh}: {value} refused");
+                assert_eq!(b.serialize(), before, "{sh}: {value} leaves the block unchanged");
+            }
+        }
+    }
+
+    #[test]
+    fn shorthand_table_expand_too_many_refused() {
+        for &(sh, n) in PLAIN_N {
+            let s = sample(sh);
+            let value = if n == 4 { format!("{} {}", s.join(" "), s[0]) } else { format!("{} {} {}", s[0], s[1], s[0]) };
+            assert!(expand_str(sh, &value).is_err(), "{sh}: {value} refused");
+        }
+    }
+
+    #[test]
+    fn shorthand_table_expand_round_trip() {
+        for &(sh, n) in PLAIN_N {
+            let value = values(sh, n as usize);
+            let first = pairs(sh, &value);
+            let mut b = Block::default();
+            assert!(b.set(sh, &css_core::parser::parse_component_values(&value), false), "{sh}: {value} sets");
+            let s = b.get(sh);
+            assert_eq!(pairs(sh, &s), first, "{sh}: {value} -> {s} -> expand is identity");
+        }
+    }
+
+    #[test]
+    fn shorthand_table_expand_radius_slash() {
+        let p = pairs("border-radius", "1px / 2px"); // SR1186: the `/` form expands to four two-component corners (was opaque)
+        let want: Vec<(String, String)> = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"].iter().map(|l| (l.to_string(), "1px 2px".to_string())).collect();
+        assert_eq!(p, want);
+    }
+}
+
+// ---- AETHERCSSOMPLACEEXPAND (LEDGER SR1087): place-* as PLAIN_N n = 2 rows (named tail block) ----
+
+/// AETHERCSSOMPLACEEXPAND (SR1087): css-align-3 §6.4 / §7.4 / §8.3's two-longhand shorthands (align-* then justify-*),
+/// the [`SHORTHANDS`] rows past SR786's capture; each is a [`PLAIN_N`] n = 2 row expanded through [`alignment_expand`] (SR1102).
+#[cfg(test)]
+const PLACE_SHORTHANDS: [&str; 3] = ["place-content", "place-items", "place-self"];
+
+#[cfg(test)]
+mod cssom_place_tests {
+    use super::*;
+
+    fn cv(value: &str) -> Vec<CV> {
+        css_core::parser::parse_component_values(value)
+    }
+
+    #[test]
+    fn cssom_place_items_one_value_sets_both() {
+        let b = Block::parse("place-items: center");
+        assert_eq!(b.get("align-items"), "center");
+        assert_eq!(b.get("justify-items"), "center");
+        assert_eq!(b.get("place-items"), "center");
+    }
+
+    #[test]
+    fn cssom_place_content_two_values() {
+        let b = Block::parse("place-content: start end");
+        assert_eq!(b.get("align-content"), "start");
+        assert_eq!(b.get("justify-content"), "end");
+        assert_eq!(b.get("place-content"), "start end");
+    }
+
+    #[test]
+    fn cssom_place_self_two_values() {
+        let b = Block::parse("place-self: center start");
+        assert_eq!((b.get("align-self"), b.get("justify-self")), ("center".to_string(), "start".to_string()));
+        assert_eq!(b.get("place-self"), "center start");
+    }
+
+    #[test]
+    fn cssom_place_camel_case_setter_expands() {
+        assert_eq!(prop_from_attr("placeSelf"), "place-self");
+        assert_eq!(prop_from_attr("placeItems"), "place-items");
+        assert_eq!(prop_from_attr("placeContent"), "place-content");
+        let mut b = Block::default();
+        assert!(b.set(&prop_from_attr("placeSelf"), &cv("auto"), false));
+        assert_eq!((b.get("align-self"), b.get("justify-self")), ("auto".to_string(), "auto".to_string()));
+        assert_eq!(b.get("place-self"), "auto");
+    }
+
+    #[test]
+    fn cssom_place_remove_removes_both() {
+        let mut b = Block::parse("place-content: center; color: red");
+        assert!(b.remove("place-content"));
+        assert_eq!(b.get("align-content"), "");
+        assert_eq!(b.get("justify-content"), "");
+        assert_eq!(b.serialize(), "color: red;");
+    }
+
+    #[test]
+    fn cssom_place_three_values_refused() {
+        let mut b = Block::parse("color: red");
+        let before = b.serialize();
+        assert!(!b.set("place-items", &cv("center start end"), false));
+        assert_eq!(b.serialize(), before);
+    }
+
+    /// AETHERCSSOMALIGNWORDSONE (SR1102) flipped this pin: place-* and the align-* longhands validate through layout_core's
+    /// alignment grammar ([`alignment_expand`]), so an unknown identifier is REFUSED (it was stored to both longhands).
+    #[test]
+    fn cssom_place_ident_only_validator() {
+        let b = Block::parse("place-items: bogus");
+        assert_eq!((b.get("align-items"), b.get("justify-items")), (String::new(), String::new()), "SR1102: refused (was stored)");
+        let mut b = Block::default();
+        assert!(!b.set("place-items", &cv("10px"), false));
+        assert!(!b.set("place-self", &cv("center 7"), false));
+        assert_eq!(b.serialize(), "");
+    }
+
+    #[test]
+    fn cssom_place_css_wide_and_case() {
+        let b = Block::parse("place-items: inherit");
+        assert_eq!((b.get("align-items"), b.get("justify-items")), ("inherit".to_string(), "inherit".to_string()));
+        assert_eq!(b.get("place-items"), "inherit");
+        assert_eq!(Block::parse("place-self: CENTER Start").get("place-self"), "center start");
+    }
+
+    #[test]
+    fn cssom_place_css_text_round_trip() {
+        assert_eq!(Block::parse("align-items: center; justify-items: center").serialize(), "place-items: center;");
+        assert_eq!(Block::parse("place-self: auto start").serialize(), "place-self: auto start;");
+        assert_eq!(Block::parse("align-items: center").serialize(), "align-items: center;");
+        assert_eq!(Block::parse("place-content: center; justify-content: end").serialize(), "place-content: center end;");
+    }
+
+    #[test]
+    fn cssom_place_table_pins() {
+        assert_eq!(SHORTHANDS.len(), 23);
+        assert_eq!(PLAIN_N.len(), 12);
+        for (sh, a, j) in [
+            ("place-content", "align-content", "justify-content"),
+            ("place-items", "align-items", "justify-items"),
+            ("place-self", "align-self", "justify-self"),
+        ] {
+            assert!(PLACE_SHORTHANDS.contains(&sh));
+            assert_eq!(plain_n(sh), Some(2), "{sh}");
+            assert_eq!(longhands(sh), Some(vec![a.to_string(), j.to_string()]), "{sh}");
+            assert_eq!(shorthands_of(a), vec![sh]);
+            assert_eq!(shorthands_of(j), vec![sh]);
+        }
+    }
+}
+
+// ---- AETHERCSSOMBOUNDINGSTICKY (LEDGER SR1144): a stuck sticky box's CSSOM rects read at its held place (named tail block) ----
+
+/// AETHERCSSOMBOUNDINGSTICKY (SR1144): the sticky root that moves box `t` (border-box origin (`x`, `y`) in document space,
+/// before any fixed origin), and the root's parent document origin (`placed_origin`'s `abs`): a fixed box drops the hold
+/// (the painter places it against the viewport); otherwise the parent's hold is inherited (the painter places
+/// descendants from the parent's placed origin); otherwise a sticky box outside any pinned subtree starts one. SR1173: the
+/// record names `t` ITSELF (the box whose `layout_core::scroll::sticky_shift` moves it, every nested hold included).
+/// Records `t`'s hold in `hold_of` for its children (the walk pops a parent before its children).
+#[allow(clippy::too_many_arguments)]
+fn sticky_hold(
+    tree: &crate::layout::LayoutTree,
+    t: taffy::NodeId,
+    x: f32,
+    y: f32,
+    l: &taffy::Layout,
+    pin: (bool, bool),
+    fixed: bool,
+    hold_of: &mut HashMap<taffy::NodeId, (taffy::NodeId, (f32, f32))>,
+) -> Option<(taffy::NodeId, (f32, f32))> {
+    if fixed {
+        return None;
+    }
+    let inherited = tree.taffy.parent(t).and_then(|p| hold_of.get(&p).copied());
+    let sticky = pin == (false, false) && tree.paint_map.get(&t).and_then(|p| p.position_kind) == Some(4);
+    let hold = (inherited.is_some() || sticky).then_some((t, (x - l.location.x, y - l.location.y))); // AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the box itself, not the outermost root
+    if let Some(h) = hold {
+        hold_of.insert(t, h);
+    }
+    hold
+}
+
+/// AETHERCSSOMBOUNDINGSTICKY (SR1144): element `id`'s flow origin (`x`, `y`) shifted by its box's sticky hold for the
+/// current `scroll` — AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): layout_core's ONE rule, `scroll::sticky_shift` (painted −
+/// flow for the whole ancestor chain, every nested sticky hold included) at the painter's truncated scroll and viewport
+/// size, over the flush tree carrying the live panel offsets ([`flushed_live_scroll`]). Unchanged outside every sticky subtree.
+fn sticky_held_at(f: &Flushed, id: NodeId, x: f32, y: f32, scroll: (f64, f64)) -> (f32, f32) {
+    let Some(&(t, _)) = f.held.get(&id) else { return (x, y) };
+    let (vw, vh) = page(|p| p.viewport);
+    let (dx, dy) = layout_core::scroll::sticky_shift(&f.tree, t, (scroll.0 as i32 as f32, scroll.1 as i32 as f32), (vw as f32, vh as f32));
+    (x + dx, y + dy)
+}
+
+// ---- AETHERCSSOMALIGNWORDSONE (LEDGER SR1102): place-* and the six align longhands through layout_core's alignment grammar (named tail block) ----
+
+/// AETHERCSSOMALIGNWORDSONE (SR1102): a place-* shorthand or an align- / justify- content / items / self longhand.
+/// Idents only (lowercased), grouped into alignment values through `layout_core::css::alignment_words` (`safe center` /
+/// `first baseline` is ONE value), 1..=n groups for its n longhands (a shorthand's one value fills both halves), each
+/// (longhand, value) through `layout_core::css::alignment_valid`; any refusal refuses the declaration.
+fn alignment_expand(prop: &str, toks: &[CV]) -> Result<Vec<(String, String)>, ()> {
+    let words: Vec<String> = split_values(toks).iter().map(|c| ident_of(c).map(|i| i.to_ascii_lowercase())).collect::<Option<Vec<String>>>().ok_or(())?;
+    let mut groups: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let pair = words.get(i + 1).map(|b| format!("{} {}", words[i], b)).filter(|p| layout_core::css::alignment_words(p).is_some());
+        i += if pair.is_some() { 2 } else { 1 };
+        groups.push(pair.unwrap_or_else(|| words[i - 1].clone()));
+    }
+    let ls = longhands(prop).unwrap_or_else(|| vec![prop.to_string()]);
+    if groups.is_empty() || groups.len() > ls.len() {
+        return Err(());
+    }
+    let out: Vec<(String, String)> = ls.into_iter().enumerate().map(|(k, l)| (l, groups[k.min(groups.len() - 1)].clone())).collect();
+    if out.iter().all(|(l, v)| layout_core::css::alignment_valid(l, v)) { Ok(out) } else { Err(()) }
+}
+
+#[cfg(test)]
+mod cssom_align_words_one_tests {
+    use super::*;
+
+    fn cv(value: &str) -> Vec<CV> {
+        css_core::parser::parse_component_values(value)
+    }
+
+    fn pair(b: &Block, a: &str, j: &str) -> (String, String) {
+        (b.get(a), b.get(j))
+    }
+
+    #[test]
+    fn cssom_align_words_one_place_items_safe_center() {
+        let b = Block::parse("place-items: safe center");
+        assert_eq!(pair(&b, "align-items", "justify-items"), ("safe center".to_string(), "safe center".to_string()), "one group, both halves (was safe / center)");
+        assert_eq!(b.get("place-items"), "safe center");
+    }
+
+    #[test]
+    fn cssom_align_words_one_place_content_two_groups() {
+        let b = Block::parse("place-content: first baseline space-between");
+        assert_eq!(pair(&b, "align-content", "justify-content"), ("first baseline".to_string(), "space-between".to_string()));
+        assert_eq!(b.get("place-content"), "first baseline space-between");
+        let b = Block::parse("place-content: unsafe end safe start");
+        assert_eq!(pair(&b, "align-content", "justify-content"), ("unsafe end".to_string(), "safe start".to_string()));
+    }
+
+    #[test]
+    fn cssom_align_words_one_place_self_unchanged() {
+        let b = Block::parse("place-self: center start");
+        assert_eq!(pair(&b, "align-self", "justify-self"), ("center".to_string(), "start".to_string()));
+        assert_eq!(b.get("place-self"), "center start");
+    }
+
+    #[test]
+    fn cssom_align_words_one_bogus_refused() {
+        let mut b = Block::parse("color: red");
+        for (p, v) in [("place-items", "bogus"), ("align-items", "bogus"), ("align-items", "space-between"), ("align-items", "auto"), ("justify-content", "first baseline"), ("align-self", "left"), ("align-content", "safe"), ("place-items", "safe safe center")] {
+            assert!(!b.set(p, &cv(v), false), "{p}: {v} refused (armed: it was stored)");
+        }
+        assert_eq!(b.serialize(), "color: red;");
+    }
+
+    #[test]
+    fn cssom_align_words_one_longhands_stored() {
+        let mut b = Block::default();
+        for (p, v) in [("align-items", "safe center"), ("justify-content", "space-evenly"), ("justify-self", "LEFT"), ("align-self", "last baseline"), ("justify-items", "self-end")] {
+            assert!(b.set(p, &cv(v), false), "{p}: {v} stored");
+            assert_eq!(b.get(p), v.to_ascii_lowercase(), "{p}: {v} is one value");
+        }
+    }
+
+    #[test]
+    fn cssom_align_words_one_three_groups_refused() {
+        let mut b = Block::default();
+        for v in ["safe center start end", "center start end", "first baseline center end"] {
+            assert!(!b.set("place-items", &cv(v), false), "{v}: three groups refused");
+        }
+        assert!(!b.set("align-items", &cv("center start"), false), "a longhand takes one group");
+        assert_eq!(b.serialize(), "");
+    }
+
+    #[test]
+    fn cssom_align_words_one_round_trip_collapses() {
+        assert_eq!(Block::parse("align-items: safe center; justify-items: safe center").serialize(), "place-items: safe center;");
+        assert_eq!(Block::parse("align-content: first baseline; justify-content: space-between").serialize(), "place-content: first baseline space-between;");
+        assert_eq!(Block::parse("align-items: safe center; justify-items: center").get("place-items"), "safe center center");
+        assert_eq!(Block::parse("place-items: safe center center").get("justify-items"), "center");
+    }
+
+    /// The pin: every word each layout_core arm maps (the justify-content arm, apply_align_content, self_alignment), and
+    /// its safe / first-baseline forms, is valid for that property; every value alignment_valid takes, alignment_words takes.
+    #[test]
+    fn cssom_align_words_one_superset_of_layout_arms() {
+        use layout_core::css::{alignment_valid, alignment_words};
+        let jc: &[&str] = &["center", "flex-end", "end", "flex-start", "start", "normal", "space-between", "space-around", "space-evenly", "safe center", "unsafe end"];
+        let ac: &[&str] = &["normal", "flex-start", "start", "flex-end", "end", "center", "stretch", "space-between", "space-around", "space-evenly", "safe center", "first baseline"];
+        let items: &[&str] = &["center", "flex-end", "end", "flex-start", "start", "baseline", "stretch", "normal", "first baseline", "last baseline", "safe center"];
+        for (props, words) in [(&["justify-content"][..], jc), (&["align-content"][..], ac), (&["align-items", "justify-items", "align-self", "justify-self"][..], items)] {
+            for p in props {
+                for w in words {
+                    assert!(alignment_valid(p, w), "{p}: {w} (the layout arm maps it)");
+                }
+            }
+        }
+        for p in ["align-self", "justify-self"] {
+            assert!(alignment_valid(p, "auto"), "{p}: auto");
+        }
+        let probe = ["bogus", "safe", "left", "right", "self-start", "safe left", "auto", "safe stretch", "safe space-between", "baseline first", "center start", "a b c"];
+        for p in ["align-content", "justify-content", "align-items", "justify-items", "align-self", "justify-self"] {
+            for w in jc.iter().chain(ac).chain(items).chain(probe.iter()) {
+                assert!(!alignment_valid(p, w) || alignment_words(w).is_some(), "{p}: {w} valid only through alignment_words");
+            }
+            assert!(!alignment_valid(p, "bogus"), "{p}: bogus refused");
+        }
+    }
+}
+
+// ---- AETHERCSSOMOFFSETTOPSTICKY (LEDGER SR1149): offsetTop / offsetLeft read a stuck sticky box at its held place (named tail block) ----
+
+/// AETHERCSSOMOFFSETTOPSTICKY (SR1149): element `el`'s first border-box rect in document space with its origin through
+/// SR1144's ONE read-time hold ([`sticky_held_at`] at the page's scroll: document space, before any scroll subtraction),
+/// so `box_metric`'s offsetTop / offsetLeft read a stuck sticky box (and its subtree) where it is painted, as
+/// getBoundingClientRect does. Width and height are untouched (a hold moves, it does not resize). Read for both the
+/// element and its offsetParent: inside the parent's own stuck subtree both shift equally and the difference holds.
+fn offset_held_first(f: &Flushed, el: usize) -> Option<(f32, f32, f32, f32)> {
+    let (x, y, w, h) = f.boxes.get(&NodeId(el)).and_then(|v| v.first().copied())?;
+    let (x, y) = sticky_held_at(f, NodeId(el), x, y, page(|p| p.scroll));
+    Some((x, y, w, h))
+}
+
+// ---- AETHERCSSOMSHORTHANDTABLEINITIAL (LEDGER SR1086): a shorthand's initial derived from its longhands' initials (named tail block) ----
+
+/// AETHERCSSOMSHORTHANDTABLEINITIAL (SR1086): a [`SHORTHANDS`] row's initial value, DERIVED: a [`Block`] of the row's
+/// longhands each at its own [`initial_value`], serialized by [`serialize_shorthand`] — so a shorthand's initial and
+/// its longhands' rows cannot disagree. None for a name that is not a row, for a row with a longhand that has no
+/// initial row (its value is the report's or has no static form), and for a row whose grammar does not serialize at
+/// initial (owed AETHER-CSSOM-INITIAL-GRAMMAR-ROWS). Built on SR1092's [`shorthand_from`].
+fn shorthand_initial(sh: &str) -> Option<String> {
+    shorthand_from(sh, |l| initial_value(l).to_string())
+}
+
+/// The initial value of `prop` as getComputedStyle serializes it: a shorthand's derived through
+/// [`shorthand_initial`], else the longhand's [`initial_value`] row ("" for a property with neither).
+fn initial_of(prop: &str) -> String {
+    shorthand_initial(prop).unwrap_or_else(|| initial_value(prop).to_string())
+}
+
+#[cfg(test)]
+mod shorthand_table_initial_tests {
+    use super::*;
+
+    /// The rows whose longhands have no static initial row (colours resolve currentcolor per element; border-image-*
+    /// and most background-* have no `initial_value` row), so they read "" (owed AETHER-CSSOM-INITIAL-GRAMMAR-ROWS).
+    const NOT_DERIVED: [&str; 10] =
+        ["border", "border-image", "border-color", "border-top", "border-right", "border-bottom", "border-left", "outline", "background", "text-decoration"];
+
+    #[test]
+    fn shorthand_table_initial_rows_derive() {
+        for (sh, _) in SHORTHANDS {
+            let got = shorthand_initial(sh);
+            if NOT_DERIVED.contains(sh) {
+                assert_eq!(got, None, "{sh}: a named non-deriving row");
+            } else {
+                assert!(got.as_deref().is_some_and(|v| !v.is_empty()), "{sh}: derives a non-empty initial, got {got:?}");
+            }
+        }
+        for sh in NOT_DERIVED {
+            assert!(SHORTHANDS.iter().any(|(s, _)| *s == sh), "{sh} is a SHORTHANDS row");
+        }
+    }
+
+    /// SR1092: no shorthand row is kept — `overflow` reads `visible` through `computed_value`'s fallback composing its two
+    /// longhands (`shorthand_computed`), so the exception SR1086 kept is gone.
+    #[test]
+    fn shorthand_table_initial_no_shorthand_in_initial_value() {
+        for (sh, _) in SHORTHANDS {
+            assert_eq!(initial_value(sh), "", "{sh}: no hand-written shorthand row in initial_value");
+        }
+    }
+
+    #[test]
+    fn shorthand_table_initial_byte_identity() {
+        // The two literals initial_value carried before SR1086.
+        assert_eq!(initial_of("font-synthesis"), "weight style small-caps");
+        assert_eq!(initial_of("overflow"), "visible");
+    }
+
+    #[test]
+    fn shorthand_table_initial_pins() {
+        for (prop, want) in [
+            ("gap", "normal"),
+            ("margin", "0px"),
+            ("padding", "0px"),
+            ("overflow", "visible"),
+            ("border-radius", "0px"),
+            ("inset", "auto"),
+            ("flex", "0 1 auto"),
+            ("border-width", "0px"),
+            ("border-style", "none"),
+            ("opacity", "1"),
+            ("overflow-x", "visible"),
+            ("bogus", ""),
+        ] {
+            assert_eq!(initial_of(prop), want, "{prop}: initial");
+        }
+    }
+
+    /// getComputedStyle through `cascaded_value`'s `initial` closure: a declared CSS-wide `initial` on a shorthand reads
+    /// the derived initial. SR1092: an undeclared shorthand composes from its longhands' computed values at
+    /// `computed_value`'s fallback (`shorthand_computed`), so #a's undeclared gap reads `normal` (was "").
+    #[test]
+    fn shorthand_table_initial_computed_gap() {
+        let html = r#"<!doctype html><html><body><div id="a"></div><div id="g" style="gap: initial"></div><div id="r" style="border-radius: initial"></div></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        for (id, prop, want) in [("g", "gap", "normal"), ("r", "border-radius", "0px"), ("a", "gap", "normal")] {
+            let got = engine
+                .js_engine
+                .as_mut()
+                .unwrap()
+                .eval_string(&format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{prop}')"))
+                .unwrap();
+            assert_eq!(got, want, "#{id}: computed {prop}");
+        }
+    }
+}
+
+// ---- AETHERCSSOMWHITESPACELONGHANDSACCESSOR (LEDGER SR1109): css-text-4's white-space longhands as CSSStyleDeclaration accessors (named tail block) ----
+
+/// AETHERCSSOMWHITESPACELONGHANDSACCESSOR (SR1109): `white-space-collapse`, `text-wrap-mode` and `text-wrap` are PROPERTIES
+/// names, so `install`'s table loop gives them camelCase and dashed accessors through `prop_from_attr` (no accessor code).
+#[cfg(test)]
+mod white_space_longhands_accessor_tests {
+    use super::*;
+
+    const NAMES: [(&str, &str); 3] =
+        [("white-space-collapse", "whiteSpaceCollapse"), ("text-wrap-mode", "textWrapMode"), ("text-wrap", "textWrap")];
+
+    /// PROPERTIES stays strictly sorted (and so free of duplicates): every insert lands in place.
+    #[test]
+    fn cssom_white_space_longhands_accessor_properties_sorted() {
+        assert!(PROPERTIES.windows(2).all(|w| w[0] < w[1]), "PROPERTIES is strictly sorted");
+    }
+
+    /// Each name is a PROPERTIES entry whose camelCase accessor maps back to it.
+    #[test]
+    fn cssom_white_space_longhands_accessor_names_round_trip() {
+        for (dashed, cc) in NAMES {
+            assert!(PROPERTIES.contains(&dashed), "{dashed} in PROPERTIES");
+            assert_eq!(camel(dashed), cc, "camel({dashed})");
+            assert_eq!(prop_from_attr(cc), dashed, "prop_from_attr({cc})");
+        }
+    }
+
+    /// None is a SHORTHANDS row or a longhand of one (the white-space / text-wrap rows are owed).
+    #[test]
+    fn cssom_white_space_longhands_accessor_no_shorthand() {
+        for (dashed, _) in NAMES {
+            assert!(shorthands_of(dashed).is_empty(), "shorthands_of({dashed})");
+            assert!(longhands(dashed).is_none(), "longhands({dashed})");
+        }
+    }
+
+    /// The declaration block stores and serializes the longhand as written.
+    #[test]
+    fn cssom_white_space_longhands_accessor_block_serializes() {
+        let mut b = Block::parse("");
+        assert!(b.set("white-space-collapse", &css_core::parser::parse_component_values("preserve"), false));
+        assert_eq!(b.get("white-space-collapse"), "preserve");
+        assert_eq!(b.serialize(), "white-space-collapse: preserve;");
+    }
+}
+
+// ---- AETHERCSSOMSHORTHANDCOMPUTED (LEDGER SR1092): a shorthand's computed value from its longhands' computed values (named tail block) ----
+
+/// AETHERCSSOMSHORTHANDCOMPUTED (SR1092): the ONE shorthand builder — a [`Block`] of the [`SHORTHANDS`] row's longhands
+/// each at `value_of(longhand)`, serialized by [`serialize_shorthand`]. None for a name that is not a row, for a row with
+/// a longhand whose value is "" (SR1086's None-on-empty rule), and for a row whose grammar does not serialize those
+/// values. [`shorthand_initial`] passes [`initial_value`], [`shorthand_computed`] passes [`computed_value`].
+fn shorthand_from(sh: &str, value_of: impl Fn(&str) -> String) -> Option<String> {
+    let mut b = Block::default();
+    for name in longhands(sh)? {
+        let value = value_of(name.as_str());
+        if value.is_empty() {
+            return None;
+        }
+        b.decls.push(Decl { name, value, important: false });
+    }
+    serialize_shorthand(&b, sh).map(|x| x.0)
+}
+
+/// AETHERCSSOMSHORTHANDCOMPUTED (SR1092): a shorthand's computed value is the serialization of its longhands' computed
+/// values (each through [`computed_value`]: report column, cascaded, inherited or initial on its own) — the SR764
+/// `font_synthesis_computed` road generalised. `computed_value` takes it at its fallback, so an undeclared or partly
+/// declared shorthand (`margin-top: 5px` alone) composes (`5px 0px 0px`) and a fully declared one keeps its cascaded
+/// read. None where a longhand has no computed value or the grammar does not serialize (border with no colour row;
+/// owed AETHER-CSSOM-BORDER-COMPUTED).
+fn shorthand_computed(el: usize, sh: &str) -> Option<String> {
+    if sh == "outline" { return outline_computed(el); } if matches!(sh, "border" | "border-top" | "border-right" | "border-bottom" | "border-left") { return border_computed(el, sh); } if sh == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return Some(v); } } shorthand_from(sh, |l| computed_value(el, l)) // SR1113 (fold compose): the covered road reaches Chromium's composer first
+}
+
+#[cfg(test)]
+mod shorthand_computed_tests {
+    use super::*;
+
+    /// The derived initials SR1086 pinned, through the shared builder (byte-identical after the refactor).
+    #[test]
+    fn shorthand_computed_initial_unchanged() {
+        for (prop, want) in [
+            ("font-synthesis", "weight style small-caps"),
+            ("overflow", "visible"),
+            ("gap", "normal"),
+            ("margin", "0px"),
+            ("place-items", "normal"),
+            ("border", ""),
+        ] {
+            assert_eq!(initial_of(prop), want, "{prop}: initial");
+        }
+        assert_eq!(initial_value("overflow"), "", "SR1092: the overflow exception is gone from initial_value");
+    }
+
+    #[test]
+    fn shorthand_computed_reads() {
+        let html = r#"<!doctype html><html><body><div id="a"></div><div id="m" style="margin-top:5px"></div><div id="o" style="overflow-x:hidden"></div><div id="f" style="margin: 1em"></div><div id="p" style="align-items:center; justify-items:center"></div><div id="s" style="font-synthesis-weight:none"></div></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        let mut read = |target: &str, prop: &str| {
+            engine
+                .js_engine
+                .as_mut()
+                .unwrap()
+                .eval_string(&format!("getComputedStyle({target}).getPropertyValue('{prop}')"))
+                .unwrap()
+        };
+        let by_id = |id: &str| format!("document.getElementById('{id}')");
+        for (id, prop, want) in [
+            ("m", "margin", "5px 0px 0px"),
+            ("a", "margin", "0px"),
+            ("a", "padding", "0px"),
+            ("a", "gap", "normal"),
+            ("a", "overflow", "visible"),
+            ("a", "border-radius", "0px"),
+            ("a", "inset", "auto"),
+            ("a", "flex", "0 1 auto"),
+            ("a", "border-width", "0px"),
+            ("a", "border-style", "none"),
+            // Owed AETHER-CSSOM-BORDER-COMPUTED / AETHER-CSSOM-INITIAL-GRAMMAR-ROWS: border / outline / background still
+            // have a longhand with no computed row, so they read "".
+            ("a", "border", "0px none rgb(0, 0, 0)"), // SR1125: the four sides' columns, all parts kept (Chromium's computed border)
+            ("a", "border-color", "rgb(0, 0, 0)"), // SR1104: the four colour longhands are report columns, so border-color composes
+            ("a", "outline", "rgb(0, 0, 0) none 0px"), // SR1124: the three outline longhands are report columns; Chromium's computed form
+            ("a", "background", ""),
+            ("o", "overflow", "hidden visible"),
+            // SR1100: a fully declared box shorthand composes from its report columns before the cascaded road (Chromium's resolved px).
+            ("f", "margin", "16px"),
+            ("p", "place-items", "center"),
+            ("s", "font-synthesis", "style small-caps"),
+        ] {
+            assert_eq!(read(&by_id(id), prop), want, "#{id}: computed {prop}");
+        }
+        // AETHERCSSOMBOXSIDECOLUMNS (SR1096): every margin side has a report column, so the UA body margin composes as
+        // Chromium reads it (it read `8px 0px 0px` while only margin-top had a column).
+        assert_eq!(read("document.body", "margin"), "8px", "body: computed margin");
+    }
+}
+
+// ---- AETHERCSSOMSHORTHANDCOMPUTEDBEFORECASCADE (LEDGER SR1100): box shorthands compose from their report columns before the cascaded road (named tail block) ----
+
+/// AETHERCSSOMSHORTHANDCOMPUTEDBEFORECASCADE (SR1100): a [`SHORTHANDS`] row whose longhands are ALL report columns
+/// (margin / padding / border-width since SR1096) — [`computed_value`] composes it through [`shorthand_computed`] before
+/// the cascaded road, so `margin: 1em` reads the resolved `16px`; every other row keeps SR1092's fallback position.
+fn report_covered(sh: &str) -> bool {
+    let n = if sh == "border" { 12 } else { usize::MAX }; // SR1125 (fold compose): `border` counts its first 12 longhands (the border-image tail has no column and Chromium's computed border ignores it)
+    longhands(sh).is_some_and(|ls| ls.iter().take(n).all(|l| crate::css::REPORT_PROPS.contains(&l.as_str())))
+}
+
+#[cfg(test)]
+mod shorthand_computed_before_cascade_tests {
+    use super::*;
+
+    /// The structural pin: exactly the three box shorthands are covered by report columns.
+    #[test]
+    fn shorthand_computed_before_cascade_covered_rows() {
+        let covered: Vec<&str> = SHORTHANDS.iter().map(|(s, _)| *s).filter(|s| report_covered(s)).collect();
+        assert_eq!(covered, vec!["border", "border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom", "border-left", "margin", "padding", "inset", "gap", "outline", "text-decoration"]); // SR1181: gap (row-gap / column-gap columns); SR1113: text-decoration; SR1127: inset; // SR1124: outline too; SR1103 / SR1104 (fold compose): the side style and colour columns cover the three four-value rows and the four side rows
+        for sh in ["background", "overflow", "font-synthesis", "not-a-shorthand"] { // SR1181: gap covered
+            assert!(!report_covered(sh), "{sh}: not covered");
+        }
+    }
+
+    #[test]
+    fn shorthand_computed_before_cascade_reads() {
+        let html = r#"<!doctype html><html><body><div id="m" style="margin: 1em"></div><div id="p" style="padding: 1em 2em"></div><div id="b" style="border-width: 0.125em; border-style: solid"></div><div id="t" style="margin-top: 5px"></div><div id="g" style="display: flex; gap: 1em"></div><div id="s" style="border-style: solid none"></div></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        let mut read = |target: &str, prop: &str| {
+            engine
+                .js_engine
+                .as_mut()
+                .unwrap()
+                .eval_string(&format!("getComputedStyle({target}).getPropertyValue('{prop}')"))
+                .unwrap()
+        };
+        let by_id = |id: &str| format!("document.getElementById('{id}')");
+        for (id, prop, want) in [
+            // Armed: these read the declared text (`1em`, `1em 2em`, `0.125em`) while the composition sat at the fallback.
+            ("m", "margin", "16px"),
+            ("p", "padding", "16px 32px"),
+            ("b", "border-width", "2px"),
+            // Unchanged: a partly declared box shorthand composed before as well.
+            ("t", "margin", "5px 0px 0px"),
+            // Armed by SR1181 (AETHER-CSSOM-GAP-COLUMNS: row-gap / column-gap columns): gap read `1em` while it was not covered; no per-side style column
+            // (owed AETHER-CSSOM-BORDER-SIDE-STYLE-COLUMNS): the cascaded text stands.
+            ("g", "gap", "16px"), // SR1181
+            ("s", "border-style", "none"), // SR1103 (fold compose): covered now; no border width, so every side computes none
+        ] {
+            assert_eq!(read(&by_id(id), prop), want, "#{id}: computed {prop}");
+        }
+        assert_eq!(read("document.body", "margin"), "8px", "body: computed margin");
+    }
+}
+
+// ---- AETHERCSSOMNESTEDSCROLLERRECTS (LEDGER SR1154): CSSOM rects inside a scrolled panel read where the painter places them (named tail block) ----
+
+/// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): box `t`'s own scroll-container chain (the scroller ELEMENTS whose content shift
+/// moves it, outermost first: its taffy parent's kids chain, as the painter adds `content_shift` to every child of a scroll
+/// container), and records `t`'s kids chain in `chain_of` (its own plus itself when `t` is a scroll container, by
+/// layout_core's `is_scroll_container`, the predicate `content_shift` gates on). A fixed box (`fixed`: in `fixed_at`)
+/// starts empty: the painter places it against the viewport, ignoring the ancestors' shifts (a one-axis inset keeps the
+/// other axis's shift: owed AETHER-CSSOM-NESTED-SCROLLER-FIXED-AXIS). The walk pops a parent before its children.
+fn scroller_chain(tree: &crate::layout::LayoutTree, t: taffy::NodeId, fixed: bool, chain_of: &mut HashMap<taffy::NodeId, Vec<NodeId>>) -> Vec<NodeId> {
+    let own: Vec<NodeId> = if fixed { Vec::new() } else { tree.taffy.parent(t).and_then(|p| chain_of.get(&p).cloned()).unwrap_or_default() };
+    let mut kids = own.clone();
+    if layout_core::scroll::is_scroll_container(tree, t) {
+        if let Some(n) = tree.node_map.get(&t).filter(|n| n.is_element()) {
+            kids.push(n.id());
+        }
+    }
+    if !kids.is_empty() {
+        chain_of.insert(t, kids);
+    }
+    own
+}
+
+/// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): element `id`'s document-space origin (`x`, `y`) minus the CURRENT offset of every
+/// scroll container in its chain — read live from the page's scroll record (`layout::element_scroll_offset`, the
+/// scrollTop getter's road, refreshed by `remember_scroll` after a wheel, a thumb drag or a script scroll's frame), since
+/// this cache is keyed by DOM version and a panel scroll does not bump it. Unchanged outside every scroll container.
+fn scroller_shifted(f: &Flushed, id: NodeId, (x, y): (f32, f32)) -> (f32, f32) {
+    let Some(chain) = f.scrolled.get(&id) else { return (x, y) };
+    chain.iter().map(|s| crate::layout::element_scroll_offset(*s)).fold((x, y), |(x, y), (ox, oy)| (x - ox, y - oy))
+}
+
+/// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): AETHER-CSSOM-HIT-SCROLLER-CLIP for the chain case — the viewport point (`x`, `y`)
+/// lies inside the padding box of every scroll container in element `id`'s chain (each scroller's first rect through the
+/// same [`client_rect`], minus its borders), so a row scrolled out of its panel is not hit where its shifted rect lands
+/// outside the panel. True for an element in no scroll container (overflow-visible content is untouched).
+fn inside_scrollers(f: &Flushed, id: NodeId, x: f64, y: f64, scroll: (f64, f64)) -> bool {
+    f.scrolled.get(&id).is_none_or(|chain| {
+        chain.iter().all(|&s| {
+            let Some(r) = f.boxes.get(&s).and_then(|v| v.first().copied()) else { return true };
+            let (bx, by, bw, bh) = client_rect(f, s, r, scroll);
+            let b = f.tree.node_map.iter().find(|(_, n)| n.id() == s).and_then(|(t, _)| f.tree.taffy.layout(*t).ok()).map(|l| (l.border.left, l.border.top, l.border.right, l.border.bottom)).unwrap_or_default();
+            x >= bx + b.0 as f64 && x < bx + bw - b.2 as f64 && y >= by + b.1 as f64 && y < by + bh - b.3 as f64
+        })
+    })
+}
+
+// ---- AETHERCSSOMOUTLINECOLUMNS (LEDGER SR1124): the computed `outline` in Chromium's form (named tail block) ----
+
+/// AETHERCSSOMOUTLINECOLUMNS (SR1124): getComputedStyle's `outline` is its three longhands' computed values in the
+/// [`SHORTHANDS`] row's order (color style width), every one written (Chromium: `rgb(0, 0, 0) none 0px` unset), never
+/// [`serialize_shorthand`]'s declared-block grammar, which drops medium / none / currentcolor and puts the width first.
+fn outline_computed(el: usize) -> Option<String> {
+    Some(longhands("outline")?.iter().map(|l| computed_value(el, l)).collect::<Vec<_>>().join(" "))
+}
+
+// ---- AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (LEDGER SR1113): the text-decoration row's expand, specified serialization and computed composition (named tail block) ----
+
+/// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): css-text-decor-3 §2.4 `text-decoration = <line> || <style> || <color> ||
+/// <thickness>` into its four [`SHORTHANDS`] longhands; an omitted part takes its initial (none, solid, currentcolor, auto).
+fn text_decoration_expand(v: &[CV]) -> Result<Vec<(String, String)>, ()> {
+    let (mut line, mut st, mut c, mut th): (Vec<String>, Option<String>, Option<String>, Option<String>) = (Vec::new(), None, None, None);
+    let parts = split_values(v);
+    for cv in &parts {
+        let id = ident_of(cv).map(|i| i.to_ascii_lowercase());
+        let l = id.as_deref().unwrap_or("");
+        let thick = if matches!(l, "auto" | "from-font") { Some(l.to_string()) } else if id.is_none() { normalize_length_token("text-decoration-thickness", cv) } else { None };
+        let color = normalize_color(std::slice::from_ref(cv));
+        if matches!(l, "underline" | "overline" | "line-through" | "blink" | "none") && !line.iter().any(|x| x == l) { line.push(l.to_string()); } else if matches!(l, "solid" | "double" | "dotted" | "dashed" | "wavy") && st.is_none() { st = Some(l.to_string()); } else if thick.is_some() && th.is_none() { th = thick; } else if color.is_some() && c.is_none() { c = color; } else { return Err(()); }
+    }
+    if parts.is_empty() || (line.len() > 1 && line.iter().any(|x| x == "none")) { return Err(()); }
+    let line = if line.is_empty() { "none".to_string() } else { line.join(" ") };
+    Ok(vec![("text-decoration-line".into(), line), ("text-decoration-style".into(), st.unwrap_or_else(|| "solid".into())), ("text-decoration-color".into(), c.unwrap_or_else(|| "currentcolor".into())), ("text-decoration-thickness".into(), th.unwrap_or_else(|| "auto".into()))])
+}
+
+/// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): the specified serialization (CSSOM: initial-valued components omitted,
+/// the line always written): `underline red`, `none`, `underline wavy red 3px`.
+fn text_decoration_serialize(v: &[&str]) -> String {
+    let mut parts = vec![v[0]];
+    parts.extend([(v[1], "solid"), (v[2], "currentcolor"), (v[3], "auto")].into_iter().filter(|&(x, i)| x != i).map(|(x, _)| x));
+    parts.join(" ")
+}
+
+/// AETHERCSSOMTEXTDECORATIONSHORTHANDCOMPUTED (SR1113): getComputedStyle's textDecoration as Chromium reads it — the four
+/// longhands' report columns, `<line> <style> <color>` always and the thickness only when not `auto` (`none solid rgb(0, 0, 0)`).
+fn text_decoration_computed(el: usize) -> Option<String> {
+    let v: Vec<String> = longhands("text-decoration")?.iter().map(|l| computed_value(el, l)).collect();
+    if v.iter().any(|x| x.is_empty()) { return None; }
+    Some(if v[3] == "auto" { v[..3].join(" ") } else { v.join(" ") })
+}
+
+#[cfg(test)]
+mod text_decoration_shorthand_tests {
+    use super::*;
+
+    fn ex(v: &str) -> Result<Vec<(String, String)>, ()> {
+        expand("text-decoration", &css_core::parser::parse_component_values(v))
+    }
+
+    fn four(l: &str, s: &str, c: &str, t: &str) -> Result<Vec<(String, String)>, ()> {
+        Ok(["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]
+            .into_iter()
+            .zip([l, s, c, t])
+            .map(|(p, v)| (p.to_string(), v.to_string()))
+            .collect())
+    }
+
+    /// Each part lands on its longhand in any order; omitted parts take their initials.
+    #[test]
+    fn cssom_text_decoration_shorthand_expands() {
+        assert_eq!(ex("underline red"), four("underline", "solid", "red", "auto"));
+        assert_eq!(ex("underline overline wavy 2px blue"), four("underline overline", "wavy", "blue", "2px"));
+        assert_eq!(ex("from-font dotted"), four("none", "dotted", "currentcolor", "from-font"));
+        assert_eq!(ex("none"), four("none", "solid", "currentcolor", "auto"));
+        assert_eq!(ex("inherit"), four("inherit", "inherit", "inherit", "inherit"));
+    }
+
+    #[test]
+    fn cssom_text_decoration_shorthand_rejects() {
+        for v in ["underline underline", "none underline", "red blue", "wavy dotted", "bogus", "1px 2px"] {
+            assert_eq!(ex(v), Err(()), "{v}");
+        }
+        assert_eq!(Block::parse("text-decoration: underline underline").serialize(), "");
+    }
+
+    /// The specified serialization omits initial parts; cssText recomposes the shorthand; a later longhand joins it.
+    #[test]
+    fn cssom_text_decoration_shorthand_serializes() {
+        let b = Block::parse("text-decoration: underline red");
+        assert_eq!((b.get("text-decoration"), b.get("text-decoration-line"), b.get("text-decoration-color")), ("underline red".to_string(), "underline".to_string(), "red".to_string()));
+        assert_eq!(b.serialize(), "text-decoration: underline red;");
+        assert_eq!(Block::parse("text-decoration: none").get("text-decoration"), "none");
+        assert_eq!(Block::parse("text-decoration: underline wavy red; text-decoration-thickness: 3px").get("text-decoration"), "underline wavy red 3px");
+        assert_eq!(Block::parse("text-decoration: underline; text-decoration-color: red").get("text-decoration"), "underline red");
+    }
+
+    #[test]
+    fn cssom_text_decoration_shorthand_table() {
+        for l in ["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"] {
+            assert_eq!(shorthands_of(l), vec!["text-decoration"], "{l}");
+        }
+        assert!(PROPERTIES.contains(&"text-underline-position"));
+        assert_eq!(camel("text-underline-position"), "textUnderlinePosition");
+        assert_eq!(prop_from_attr("textUnderlinePosition"), "text-underline-position");
+        assert!(PROPERTIES.windows(2).all(|w| w[0] < w[1]), "PROPERTIES stays sorted");
+    }
+}
+
+// ---- AETHERCSSOMREPORTSHORTHANDCOMPUTED (LEDGER SR1125): a shorthand whose longhands are all report columns composes from the columns before the cascaded read (named tail block) ----
+
+/// AETHERCSSOMREPORTSHORTHANDCOMPUTED (SR1125): Chromium's computed form of a component shorthand keeps every part
+/// (`0px none rgb(0, 0, 0)`, row order); `border` is border-top's value when the four sides agree, else "".
+fn border_computed(el: usize, sh: &str) -> Option<String> {
+    let rows: Vec<&str> = if sh == "border" { vec!["border-top", "border-right", "border-bottom", "border-left"] } else { vec![sh] };
+    let sides: Vec<Vec<String>> = rows.iter().map(|r| longhands(r).unwrap_or_default().iter().map(|l| computed_value(el, l)).collect()).collect();
+    if sides.iter().flatten().any(|v| v.is_empty()) { return None; }
+    Some(if sides.iter().all(|s| *s == sides[0]) { sides[0].join(" ") } else { String::new() })
+}
+
+#[cfg(test)]
+mod report_shorthand_computed_tests {
+    use super::*;
+
+    /// The rows whose longhands are all report columns on this tree (45 columns), and rows that are not.
+    #[test]
+    fn cssom_report_shorthand_computed_covered_rows() {
+        for sh in [
+            "margin", "padding", "border-width", "border-style", "border-color", "border-top", "border-right", "border-bottom",
+            "border-left", "text-decoration", "border",
+        ] {
+            assert!(report_covered(sh), "{sh}: covered");
+        }
+        for sh in ["background", "border-image", "place-items", "margin-top", "bogus"] { // SR1127 made inset covered (fold compose)
+            assert!(!report_covered(sh), "{sh}: not covered");
+        }
+        assert!(longhands("border").unwrap()[12..].iter().all(|l| !crate::css::REPORT_PROPS.contains(&l.as_str())));
+    }
+
+    /// A declared `margin: 1em` reads the columns' px (before SR1125: the cascaded `1em`).
+    #[test]
+    fn cssom_report_shorthand_computed_declared() {
+        let html = r#"<!doctype html><html><body><div id="f" style="margin: 1em"></div></body></html>"#;
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        let v = engine.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('f')).margin").unwrap();
+        assert_eq!(v, "16px");
+    }
+}
+
+
+// ---- AETHERCSSOMBORDERRADIUSSLASH (LEDGER SR1186): elliptical corner radii through CSSOM (named tail block) ----
+
+/// AETHERCSSOMBORDERRADIUSSLASH (SR1186): css-backgrounds-3 §5.1 `border-*-radius = <length-percentage>{1,2}` — a corner
+/// longhand's value is its horizontal radius then its vertical one, stored (and serialized, cssom-1) as `h` when the two are
+/// equal and `h v` when they differ. None refuses the declaration.
+fn radius_corner(prop: &str, v: &[CV]) -> Option<String> {
+    let vals: Vec<String> = split_values(v).iter().map(|c| normalize_length_token(prop, c)).collect::<Option<Vec<String>>>()?;
+    match vals.as_slice() {
+        [h] => Some(h.clone()),
+        [h, w] if h == w => Some(h.clone()),
+        [h, w] => Some(format!("{h} {w}")),
+        _ => None,
+    }
+}
+
+/// AETHERCSSOMBORDERRADIUSSLASH (SR1186): `border-radius: h{1,4} / v{1,4}` — split at its ONE top-level `/` (a math
+/// function's `/` is nested in its arguments), each side through [`plain_expand`] (the SR1083 1-4 expansion and per-token
+/// validation), zipped corner-wise into the [`radius_corner`] form. Two slashes, or an empty side, refuse the declaration.
+fn radius_expand(prop: &str, tv: &[CV]) -> Result<Vec<(String, String)>, ()> {
+    let mut sides = tv.split(|c| matches!(c, CV::Token(Token::Delim('/'))));
+    let (Some(h), Some(v), None) = (sides.next(), sides.next(), sides.next()) else { return Err(()) };
+    let one = |c: &CV| normalize_length_token("border-top-left-radius", c);
+    let (h, v) = (plain_expand(prop, 4, h, one)?, plain_expand(prop, 4, v, one)?);
+    Ok(h.into_iter().zip(v).map(|((name, a), (_, b))| (name, if a == b { a } else { format!("{a} {b}") })).collect())
+}
+
+/// AETHERCSSOMBORDERRADIUSSLASH (SR1186): the `border-radius` row's serialization from its four corner values (each `h` or
+/// `h v`, split at paren-depth-0 whitespace by layout_core's [`layout_core::css::split_top_level`] so a `calc()` stays one
+/// radius): the horizontal list and the vertical list each in [`four_serialize`]'s shortest form, the `/ v` part omitted
+/// when every corner is circular (Chromium's form). None (the shorthand reads "") for a corner of more than two parts.
+fn radius_serialize(vals: &[&str]) -> Option<String> {
+    let (mut h, mut v) = (Vec::new(), Vec::new());
+    for c in vals {
+        match layout_core::css::split_top_level(c).as_slice() {
+            [a] => { h.push(*a); v.push(*a); }
+            [a, b] => { h.push(*a); v.push(*b); }
+            _ => return None,
+        }
+    }
+    if h.len() != 4 {
+        return None;
+    }
+    let hs = four_serialize([h[0], h[1], h[2], h[3]]);
+    Some(if h == v { hs } else { format!("{hs} / {}", four_serialize([v[0], v[1], v[2], v[3]])) })
+}
+
+#[cfg(test)]
+mod border_radius_slash_tests {
+    use super::*;
+
+    const CORNERS: [&str; 4] = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"];
+
+    #[test]
+    fn border_radius_slash_round_trips() {
+        let b = Block::parse("border-radius: 50px / 10px");
+        assert_eq!(b.get("border-radius"), "50px / 10px");
+        for l in CORNERS {
+            assert_eq!(b.get(l), "50px 10px", "{l}");
+        }
+        assert_eq!(b.serialize(), "border-radius: 50px / 10px;");
+        assert_eq!(Block::parse(&b.serialize()).serialize(), "border-radius: 50px / 10px;", "cssText re-parses to itself");
+    }
+
+    #[test]
+    fn border_radius_slash_lists() {
+        let b = Block::parse("border-radius: 10px 20px / 5px");
+        assert_eq!([b.get(CORNERS[0]), b.get(CORNERS[1]), b.get(CORNERS[2]), b.get(CORNERS[3])], ["10px 5px", "20px 5px", "10px 5px", "20px 5px"]);
+        assert_eq!(b.get("border-radius"), "10px 20px / 5px");
+        assert_eq!(Block::parse("border-radius: 1px 2px 3px 4px / 5px 6px 7px 8px").get("border-radius"), "1px 2px 3px 4px / 5px 6px 7px 8px");
+        let p = Block::parse("border-radius: 50% / 10%");
+        assert_eq!((p.get("border-radius"), p.get(CORNERS[0])), ("50% / 10%".to_string(), "50% 10%".to_string()));
+        let c = Block::parse("border-radius: calc(20px / 2) 4px / 2px");
+        assert_eq!(c.get(CORNERS[0]), "calc(20px / 2) 2px", "a math function's `/` is not the axis slash");
+        assert_eq!(c.get("border-radius"), "calc(20px / 2) 4px / 2px");
+    }
+
+    #[test]
+    fn border_radius_slash_equal_axes_collapse() {
+        let b = Block::parse("border-radius: 10px / 10px");
+        assert_eq!((b.get("border-radius"), b.get(CORNERS[0]), b.serialize()), ("10px".to_string(), "10px".to_string(), "border-radius: 10px;".to_string()));
+        assert_eq!(Block::parse("border-top-left-radius: 7px 7px").get(CORNERS[0]), "7px");
+        assert_eq!(Block::parse("border-radius: 10px").serialize(), "border-radius: 10px;", "the non-slash form is unchanged");
+        assert_eq!(Block::parse("border-radius: 1px 2px").serialize(), "border-radius: 1px 2px;");
+    }
+
+    #[test]
+    fn border_radius_slash_corner_longhand() {
+        let b = Block::parse("border-top-left-radius: 10px 20px");
+        assert_eq!(b.get(CORNERS[0]), "10px 20px");
+        assert_eq!(b.get("border-radius"), "", "three corners are undeclared");
+        assert_eq!(b.serialize(), "border-top-left-radius: 10px 20px;");
+        for bad in ["1px 2px 3px", "red", "1px / 2px"] {
+            assert_eq!(Block::parse(&format!("border-top-left-radius: {bad}")).get(CORNERS[0]), "", "{bad} is refused");
+        }
+    }
+
+    #[test]
+    fn border_radius_slash_longhand_after_shorthand_and_remove() {
+        let mut b = Block::parse("border-radius: 50px / 10px; border-top-right-radius: 5px");
+        assert_eq!(b.get(CORNERS[1]), "5px");
+        assert_eq!(b.get("border-radius"), "50px 5px 50px 50px / 10px 5px 10px 10px");
+        assert!(b.remove("border-bottom-left-radius"));
+        assert_eq!(b.get("border-radius"), "");
+        assert_eq!(b.serialize(), "border-top-left-radius: 50px 10px; border-top-right-radius: 5px; border-bottom-right-radius: 50px 10px;");
+    }
+
+    #[test]
+    fn border_radius_slash_refused() {
+        for v in ["1px / 2px / 3px", "/ 2px", "1px /", "1px 2px 3px 4px 5px / 1px", "red / 1px"] {
+            let mut b = Block::default();
+            assert!(!b.set("border-radius", &css_core::parser::parse_component_values(v), false), "{v} is refused");
+            assert!(b.decls.is_empty(), "{v} stores nothing");
+        }
+    }
+
+    fn engine_with(html: &str) -> crate::AetherEngine {
+        let mut engine = crate::AetherEngine::new();
+        engine.handle_event(crate::api::events::Event::Resize(400, 300));
+        engine.load_html("https://example.com/", html, true);
+        engine.render_frame();
+        engine
+    }
+
+    fn eval(engine: &mut crate::AetherEngine, js: &str) -> String {
+        engine.js_engine.as_mut().unwrap().eval_string(js).unwrap()
+    }
+
+    #[test]
+    fn border_radius_slash_style_and_computed() {
+        let mut e = engine_with(r#"<!doctype html><html><body><div id="a" style="border-radius: 50px / 10px"></div><div id="c" style="border-top-left-radius: 10px 20px"></div></body></html>"#);
+        for (js, want) in [
+            ("document.getElementById('a').style.borderRadius", "50px / 10px"),
+            ("document.getElementById('a').style.borderTopLeftRadius", "50px 10px"),
+            ("getComputedStyle(document.getElementById('a')).borderRadius", "50px / 10px"),
+            ("getComputedStyle(document.getElementById('a')).borderTopLeftRadius", "50px 10px"),
+            ("document.getElementById('a').style.cssText", "border-radius: 50px / 10px;"),
+            ("document.getElementById('c').style.borderTopLeftRadius", "10px 20px"),
+            ("document.getElementById('c').style.borderRadius", ""),
+            ("getComputedStyle(document.getElementById('c')).borderTopLeftRadius", "10px 20px"),
+            ("getComputedStyle(document.getElementById('c')).borderRadius", "10px 0px 0px / 20px 0px 0px"),
+        ] {
+            assert_eq!(eval(&mut e, js), want, "{js}");
+        }
+        eval(&mut e, "document.getElementById('a').style.borderRadius = '1px 2px / 3px'");
+        assert_eq!(eval(&mut e, "document.getElementById('a').style.borderTopRightRadius"), "2px 3px");
+        assert_eq!(eval(&mut e, "document.getElementById('a').getAttribute('style')"), "border-radius: 1px 2px / 3px;");
+    }
+
+    /// The surface's (b, g, r) at (x, y).
+    fn px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        let s = e.surface();
+        (s[i], s[i + 1], s[i + 2])
+    }
+
+    const LIME: (u8, u8, u8) = (0, 255, 0);
+
+    /// Seat condition (MEASURE SR1186): a script style write re-serializes the attribute layout reads, now as corner longhands
+    /// recomposed into `border-radius: 50px / 10px` — layout still takes the 50px horizontal radius (and since SR1195
+    /// the 10px vertical one: the corner paints as a 50x10 ellipse), before and after the write.
+    #[test]
+    fn border_radius_slash_script_write_keeps_paint() {
+        let mut e = engine_with(r#"<!doctype html><html><head><style>body{margin:0}</style></head><body><div id="a" style="width:200px;height:100px;background:#00ff00;border-radius: 50px / 10px"></div></body></html>"#);
+        let check = |e: &crate::AetherEngine, when: &str| {
+            assert_ne!(px(e, 2, 2), LIME, "{when}: the corner is rounded");
+            assert_eq!(px(e, 20, 5), LIME, "{when}: inside the 50x10 ellipse"); // SR1195: the painter paints elliptical corners
+            assert_eq!(px(e, 100, 2), LIME, "{when}: the top edge's middle");
+            assert_eq!(px(e, 100, 50), LIME, "{when}: the centre");
+        };
+        check(&e, "before the write");
+        eval(&mut e, "document.getElementById('a').style.color = 'red'");
+        assert!(eval(&mut e, "document.getElementById('a').getAttribute('style')").contains("border-radius: 50px / 10px;"));
+        e.render_frame();
+        check(&e, "after style.color");
+        assert_eq!(layout_radius("a"), Some([50.0; 4]), "layout_core takes the horizontal radii from the recomposed shorthand");
+        eval(&mut e, "document.getElementById('a').style.width = '201px'");
+        e.render_frame();
+        check(&e, "after a relayout write");
+    }
+
+    /// Seat condition (MEASURE SR1186): a lone two-component corner set from script reaches layout_core's corner arm, which
+    /// takes its first (horizontal) component: the layout's paint style holds 10px, and a page loaded with the attribute the
+    /// write left paints that corner round by 10px.
+    #[test]
+    fn border_radius_slash_script_corner_paints() {
+        let page = |style: &str| format!(r#"<!doctype html><html><head><style>body{{margin:0}}</style></head><body><div id="c" style="{style}"></div><div id="d" style="width:100px;height:100px;background:#00ff00"></div></body></html>"#);
+        let mut e = engine_with(&page("width:100px;height:100px;background:#00ff00"));
+        assert_eq!(px(&e, 1, 1), LIME, "square before the write");
+        eval(&mut e, "document.getElementById('c').style.borderTopLeftRadius = '10px 20px'");
+        eval(&mut e, "document.getElementById('d').style.borderTopLeftRadius = '10px'");
+        let attr = eval(&mut e, "document.getElementById('c').getAttribute('style')");
+        assert!(attr.contains("border-top-left-radius: 10px 20px;"), "{attr}");
+        assert_eq!(layout_radius("c"), Some([10.0, 0.0, 0.0, 0.0]), "layout_core takes the horizontal radius");
+        assert_eq!(layout_radius("d"), Some([10.0, 0.0, 0.0, 0.0]));
+        e.render_frame();
+        let f = engine_with(&page(&attr));
+        assert_ne!(px(&f, 1, 1), LIME, "the top-left corner is rounded");
+        assert_eq!(px(&f, 11, 1), LIME, "by 10px (a 20px radius would leave (11,1) outside)");
+        assert_eq!(px(&f, 98, 1), LIME, "the top-right corner stays square");
+    }
+
+    /// The paint-style corner radii layout_core gave the element with id `elem_id` (a fresh layout of the current DOM).
+    fn layout_radius(elem_id: &str) -> Option<[f32; 4]> {
+        with_layout(|f| {
+            let (t, _) = f.tree.node_map.iter().find(|(_, n)| n.is_element() && attr_value(n.id().0, "id").as_deref() == Some(elem_id))?;
+            f.tree.paint_map.get(t)?.radius
+        })
+    }
+}
+
+// ---- AETHERCSSOMWIDTHHEIGHTUSED (LEDGER SR1194): getComputedStyle width / height read the used size behind box_used (named tail block) ----
+
+/// AETHERCSSOMWIDTHHEIGHTUSED (SR1194): cssom-1 §9: width / height are resolved-value-is-used-value properties. Blink's
+/// WidthOrHeightShouldReturnUsedValue decides when: the element has a box that is block-level (SR1187's
+/// [`crate::css::box_used`]) or atomic inline-level (`layout_core::inline::is_atomic`, its own display not `none` and its
+/// nearest block-level taffy ancestor passing `box_used`); then UsedBoxSize: `box-sizing: border-box` reads the border-box
+/// size, `content-box` the content box (taffy's `Layout.size` minus border, padding and scrollbar on the axis). `None`
+/// (a non-replaced inline, an element without a box) falls back to the computed value in [`computed_value`]. An atomic
+/// inline under a `display: none` INLINE ancestor reads its (0) used size: the edge is owed in the SR1194 row.
+fn size_used(f: &Flushed, el: usize, width: bool) -> Option<f32> {
+    let tree = &f.tree;
+    let (&t, _) = tree.node_map.iter().find(|(_, n)| n.is_element() && n.id() == NodeId(el))?;
+    let atomic = || {
+        layout_core::inline::is_atomic(tree, t)
+            && tree.taffy.style(t).is_ok_and(|s| s.display != taffy::style::Display::None)
+            && std::iter::successors(tree.taffy.parent(t), |&a| tree.taffy.parent(a)).find(|&a| layout_core::is_block_level(tree, a)).is_some_and(|a| crate::css::box_used(tree, a))
+    };
+    if !(crate::css::box_used(tree, t) || atomic()) {
+        return None;
+    }
+    let (l, st) = (tree.taffy.layout(t).ok()?, tree.taffy.style(t).ok()?);
+    let border_box = st.box_sizing == taffy::style::BoxSizing::BorderBox;
+    let v = if width {
+        l.size.width - if border_box { 0.0 } else { l.border.left + l.border.right + l.padding.left + l.padding.right + l.scrollbar_size.width }
+    } else {
+        l.size.height - if border_box { 0.0 } else { l.border.top + l.border.bottom + l.padding.top + l.padding.bottom + l.scrollbar_size.height }
+    };
+    Some(v.max(0.0))
+}
+// ---- AETHERCSSOMSCROLLINTOVIEWSTICKY (LEDGER SR1169): scrollIntoView aligns the FLOW rect, with scroll-margin and scroll-padding (named tail block) ----
+
+/// AETHERCSSOMSCROLLINTOVIEWSTICKY (SR1169): element `el`'s bounding rect at its FLOW place (css-position-3 §3.4: an
+/// operation targeting the scroll position of a sticky box, or of one of its descendants, sees the box at its non-offset
+/// position; Blink's `AbsoluteBoundingBoxRectForScrollIntoView` maps with `kIgnoreStickyOffset`) — [`bounding`] minus
+/// SR1144's hold shift ([`sticky_held_at`] of the origin: one sticky root per element, so exact for every fragment; zero
+/// outside every sticky subtree) — and its `scroll-margin` and `scroll-padding` in px [top, right, bottom, left], the
+/// same `PaintStyle` fields `layout_core::scroll::snap_areas` reads (zero when unset). getBoundingClientRect stays held.
+fn into_view_box(el: usize) -> ((f64, f64, f64, f64), [f64; 4], [f64; 4]) {
+    let (x, y, w, h) = bounding(el);
+    let scroll = page(|p| p.scroll);
+    with_layout(|f| {
+        let (hx, hy) = sticky_held_at(f, NodeId(el), 0.0, 0.0, scroll);
+        let p = f.tree.node_map.iter().find(|(_, n)| n.id() == NodeId(el)).and_then(|(t, _)| f.tree.paint_map.get(t));
+        let px = |a: Option<[f32; 4]>| a.map_or([0.0; 4], |a| a.map(|v| v as f64));
+        ((x - hx as f64, y - hy as f64, w, h), px(p.and_then(|p| p.scroll_margin)), px(p.and_then(|p| p.scroll_padding)))
+    })
+}
+
+// ---- AETHERCSSOMSCROLLINTOVIEWNESTED (LEDGER SR1175): scrollIntoView runs inner to outer, each step seeing the previous one's landing (named tail block) ----
+
+/// AETHERCSSOMSCROLLINTOVIEWNESTED (SR1175): cssom-view "scroll an element into view" runs inner to outer with each step
+/// seeing the result of the previous: the delta scroll container `c` WILL apply (from `cur`, its offset now) when its
+/// queued request `want` lands in `layout::scroll_frame` — `layout_core::scroll::scroll_target`'s answer on the flushed
+/// tree, the same clamp to the scroll range and snap `scroll_frame` applies — so every outer scroller and the page align
+/// the element where the panel will leave it. (0, 0) for a box the flushed tree lacks or an axis left alone.
+fn into_view_shift(c: usize, cur: (f32, f32), want: (Option<f32>, Option<f32>)) -> (f64, f64) {
+    let to = with_layout(|f| {
+        let tid = f.tree.node_map.iter().find(|(_, n)| n.id() == NodeId(c)).map(|(t, _)| *t)?;
+        Some(layout_core::scroll::scroll_target(&f.tree, tid, want.0.unwrap_or(cur.0), want.1.unwrap_or(cur.1)))
+    });
+    let d = |w: Option<f32>, t: f32, o: f32| if w.is_some() { (t - o) as f64 } else { 0.0 };
+    to.map_or((0.0, 0.0), |(tx, ty)| (d(want.0, tx, cur.0), d(want.1, ty, cur.1)))
+}
+
+// ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script scroll of the viewport is requested and served by the mirror until the frame applies it (named tail block) ----
+
+/// CSSOM View §4 / §7: a script scrolls the viewport to `x` / `y` (None: that axis stays), or by them when `by`. The base is
+/// the request not yet applied, else the mirror; a non-finite value is 0; each axis clamps to [0, document extent -
+/// viewport] (`scroll_into_view`'s clamp). The mirror takes the target at once (a `scrollY` read in the same task sees
+/// it) and `layout::request_page_scroll` hands it to `AetherEngine::tick`, which applies it through the wheel's Scroll arm.
+pub(crate) fn page_scroll_to(x: Option<f64>, y: Option<f64>, by: bool) {
+    let (cx, cy) = crate::layout::pending_page_scroll().unwrap_or_else(|| page(|p| p.scroll));
+    let fin = |v: f64| if v.is_finite() { v } else { 0.0 };
+    let (nx, ny) = if by { (cx + x.map_or(0.0, fin), cy + y.map_or(0.0, fin)) } else { (x.map_or(cx, fin), y.map_or(cy, fin)) };
+    let (vw, vh) = page(|p| p.viewport);
+    let (dw, dh) = document_extent();
+    let (tx, ty) = (nx.clamp(0.0, (dw - vw as f64).max(0.0)), ny.clamp(0.0, (dh - vh as f64).max(0.0)));
+    page(|p| p.scroll = (tx, ty));
+    crate::layout::request_page_scroll(tx, ty);
+}
+
+/// The main document's document element: its `scrollTop` / `scrollLeft` / `scrollTo` are the viewport's (CSSOM View §7,
+/// no-quirks; body in quirks mode is owed AETHER-SCROLL-ROOT-QUIRKS).
+fn is_page_root(el: usize) -> bool {
+    dom::document_element_of(dom::main_doc()) == Some(el)
+}
+
+// ---- AETHERCSSOMBOUNDINGSTICKYNESTED (LEDGER SR1173): a nested stuck sticky box read through layout_core's one hold rule (named tail block) ----
+
+/// AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the flush tree's scroll map refreshed from the page's live scroll record
+/// (`layout::element_scroll_offset`, the painter's clamped offsets, SR1154's live source) on EVERY read, since this cache is
+/// keyed by DOM version and a panel wheel does not bump it — so [`sticky_held_at`]'s `sticky_shift` sees each scrolled
+/// panel's port and flow place as the painter does. Only when the page has a sticky subtree (`held` non-empty); no other
+/// reader of the flush tree reads its scroll map (the rects' own panel shift stays SR1154's read-time `scrolled` chain,
+/// and `sticky_shift` is a difference of two origins that both carry it, so nothing is shifted twice).
+fn flushed_live_scroll(f: &mut Flushed) {
+    if f.held.is_empty() {
+        return;
+    }
+    let live: Vec<(taffy::NodeId, (f32, f32))> = f.tree.node_map.iter().map(|(t, n)| (*t, crate::layout::element_scroll_offset(n.id()))).filter(|(_, o)| *o != (0.0, 0.0)).collect();
+    f.tree.scroll.clear();
+    for (t, o) in live {
+        f.tree.scroll.insert(t, o);
+    }
+}
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the cascaded-declarations and flushed-layout caches follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FLUSHED, &mut r.flushed); super::swap_ref(&CASCADED, &mut r.cascaded); }
+
+// ---- AETHERCSSOMMINMAXUSED (LEDGER SR1227): getComputedStyle min-* / max-* read the computed value (named tail block) ----
+
+/// AETHERCSSOMMINMAXUSED (SR1227): the computed `min-width` / `max-width` / `min-height` / `max-height` from cascaded value
+/// `v` (CSSOM §9 resolved value = computed for these): an absolute, font-relative or viewport length and a math function
+/// with no percentage are px through layout_core's own `css::parse_px` (`eval_length` for the math), at the element's
+/// font and the root's, as [`crate::css`]'s `inset_font_rel` builds its context (ex / ch at fs/2); a percentage, a
+/// percentage-bearing math function and a keyword (`none`, `auto`, `min-content` ...) parse_px cannot resolve stay as written.
+fn minmax_computed(el: usize, v: &str) -> String {
+    if v.contains('%') {
+        return v.to_string();
+    }
+    let fs = |e: usize| computed_value(e, "font-size").trim_end_matches("px").parse::<f32>().unwrap_or(16.0);
+    let root = with_doc(|d| d.document_element().map(|r| r.0));
+    let (f, rf) = (fs(el), root.map_or(16.0, fs));
+    let cx = layout_core::css::ParseCx { viewport: crate::css::parse_cx().viewport, font: (f, rf, f * 0.5, f * 0.5), container: (None, None) };
+    layout_core::css::parse_px(v, &cx).map_or_else(|| v.to_string(), |px| format!("{}px", trim_num(px as f64)))
 }

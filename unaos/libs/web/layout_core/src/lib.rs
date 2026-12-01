@@ -26,6 +26,7 @@ pub use taffy;
 
 pub mod anim;
 pub mod blockwidth;
+pub mod boxpaint; // KERNELRADIUSTWIN (SR9679): the box painter both rings call
 pub mod collapse;
 pub mod css;
 pub mod effects;
@@ -90,6 +91,8 @@ pub trait DomNode: Clone {
     }
     /// Text content: a text node's data, else the concatenated text of the inclusive subtree.
     fn text(&self) -> String;
+    /// AETHERDIRAUTOINPUTVALUE (SR1199): a form control's live value (the dirty value); None = no form state (the default value applies).
+    fn control_value(&self) -> Option<String> { None }
     fn children(&self) -> Vec<Self>;
     fn parent(&self) -> Option<Self>;
     /// Identity.
@@ -360,7 +363,7 @@ pub trait Fonts {
     /// The used line height: `mult` x size, `-mult` px when negative, or (0 = `normal`) the metrics sum.
     fn line_height(&self, sel: FontSel, size: f32, mult: f32) -> f32 {
         if mult < 0.0 {
-            -mult
+            crate::paint::line_height_length_px(mult)
         } else if mult > 0.0 {
             size * mult
         } else {

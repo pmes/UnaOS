@@ -79,3 +79,94 @@ fn shorthand_function_values() {
 
     assert_eq!(parse_flex_shorthand("1 1 calc(10px + 20px)", &ParseCx::default()), Some((1.0, 1.0, Dimension::length(30.0))), "flex");
 }
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): the vertical radii reach PaintStyle.radius_v (named tail block) ----
+fn radius_v(value: &str) -> Option<[f32; 4]> {
+    styled(&[("border-radius", value)]).paint.radius_v
+}
+
+#[test]
+fn radius_elliptical_slash_parse() {
+    assert_eq!((radius("50px / 10px"), radius_v("50px / 10px")), (Some([50.0; 4]), Some([10.0; 4])), "h and v lists");
+    assert_eq!(radius_v("1px 2px / 3px"), Some([3.0; 4]), "the vertical list expands on its own");
+    assert_eq!(radius_v("1px / 3px 4px 5px"), Some([3.0, 4.0, 5.0, 4.0]), "three vertical radii: TL, TR+BL, BR");
+    assert_eq!((radius("10px / 10px"), radius_v("10px / 10px")), (Some([10.0; 4]), None), "equal px radii are the circular road");
+    assert_eq!(radius_v("10px"), None, "no slash, px: circular");
+}
+
+#[test]
+fn radius_elliptical_percent_kept() {
+    assert_eq!((radius("50%"), radius_v("50%")), (Some([-0.5; 4]), Some([-0.5; 4])), "a % rides the per-axis road (h of width, v of height)");
+    assert_eq!(radius_v("50% / 10px"), Some([10.0; 4]));
+}
+
+#[test]
+fn radius_elliptical_lone_corner() {
+    let s = styled(&[("border-top-left-radius", "10px 20px")]);
+    assert_eq!((s.paint.radius, s.paint.radius_v), (Some([10.0, 0.0, 0.0, 0.0]), Some([20.0, 0.0, 0.0, 0.0])));
+    let s = styled(&[("border-radius", "50px / 10px"), ("border-bottom-right-radius", "4px")]);
+    assert_eq!((s.paint.radius, s.paint.radius_v), (Some([50.0, 50.0, 4.0, 50.0]), Some([10.0, 10.0, 4.0, 10.0])), "a one-value corner is circular, the rest keep theirs");
+    assert_eq!(styled(&[("border-top-left-radius", "7px 7px")]).paint.radius_v, None, "an equal pair is circular");
+}
+
+#[test]
+fn radius_elliptical_invalid_slash() {
+    assert_eq!((radius("10px / foo"), radius_v("10px / foo")), (None, None), "an invalid vertical list drops the declaration");
+    assert_eq!(radius("10px / 1px 2px 3px 4px 5px"), None, "five vertical radii are invalid");
+}
+
+/// Seat condition (MEASURE SR1195): `merge_paint` carries radius_v exactly where it carries radius, so a later circular
+/// declaration CLEARS an earlier elliptical one instead of leaving a stale vertical array.
+#[test]
+fn radius_elliptical_merge_clears_stale() {
+    let mut dst = styled(&[("border-radius", "50px / 10px")]).paint;
+    let later = styled(&[("border-radius", "10px")]).paint;
+    layout_core::css::merge_paint(&mut dst, &later);
+    assert_eq!((dst.radius, dst.radius_v), (Some([10.0; 4]), None), "the circular declaration wins both arrays");
+    let other = styled(&[("color", "red")]).paint;
+    let mut e = styled(&[("border-radius", "50px / 10px")]).paint;
+    layout_core::css::merge_paint(&mut e, &other);
+    assert_eq!(e.radius_v, Some([10.0; 4]), "a declaration without border-radius leaves both arrays alone");
+}
+
+// ---- KERNELRADIUSTWIN (LEDGER SR9679): the shared box painter both rings call (named tail block) ----
+
+/// `fmath::sqrt` is std's `f32::sqrt` bit for bit over a strided sweep of every positive finite f32 (the host's pixels
+/// do not move when its painter moves into this no_std crate), plus the specials.
+#[test]
+fn kernel_radius_twin_sqrt_is_std() {
+    let mut b: u32 = 1;
+    while b < 0x7f80_0000 {
+        let x = f32::from_bits(b);
+        assert_eq!(layout_core::fmath::sqrt(x).to_bits(), x.sqrt().to_bits(), "sqrt({x:e}) bits {b:#x}");
+        b += 997;
+    }
+    for x in [0.0f32, -0.0, 1.0, 2.0, 4.0, f32::MAX, f32::MIN_POSITIVE, f32::INFINITY] {
+        assert_eq!(layout_core::fmath::sqrt(x).to_bits(), x.sqrt().to_bits(), "sqrt({x:e})");
+    }
+    assert!(layout_core::fmath::sqrt(-1.0).is_nan() && layout_core::fmath::sqrt(f32::NAN).is_nan());
+}
+
+/// The kernel gate's box (x86-aether.spec `:: AETHER: radius`): `border-radius: 40px / 10px` cascaded, a 120x80 black
+/// box painted by `boxpaint::paint` on a 160x100 canvas with the ring's rule (a pixel is covered when its alpha rounds to
+/// at least 1/255): row 0's first covered x, column 0's first covered y and the covered count. Circular 40px and
+/// the square box give different triples, so the witness tells the three roads apart.
+#[test]
+fn kernel_radius_twin_witness_box() {
+    let p = styled(&[("border-radius", "40px / 10px")]).paint;
+    assert_eq!((p.radius, p.radius_v), (Some([40.0; 4]), Some([10.0; 4])));
+    let measure = |r: [f32; 4], rv: Option<[f32; 4]>| {
+        let mut cov = vec![false; 160 * 100];
+        layout_core::boxpaint::paint(0.0, 0.0, 120.0, 80.0, (r, rv), [None; 4], Some((0, 0, 0)), 160, 100, &mut |x, y, _, a| {
+            if (a * 255.0).round() >= 1.0 {
+                cov[(y * 160 + x) as usize] = true;
+            }
+        });
+        let row0 = (0..160).find(|&x| cov[x]).unwrap_or(999);
+        let col0 = (0..100).find(|&y| cov[y * 160]).unwrap_or(999);
+        (row0, col0, cov.iter().filter(|&&c| c).count())
+    };
+    assert_eq!(measure(p.radius.unwrap(), p.radius_v), (23, 8, 9324), "elliptical 40px / 10px");
+    assert_eq!(measure([40.0; 4], None), (31, 31, 8340), "circular 40px");
+    assert_eq!(measure([0.0; 4], None), (0, 0, 9600), "square");
+}
