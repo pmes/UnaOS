@@ -3722,7 +3722,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
 /// `frame` is a transport word, before `help` (still the last).
 #[test]
 fn striaexportframe_frame_is_a_verb_before_help() {
-    assert_eq!(VERBS.len(), 27);
+    assert!(VERBS.len() >= 27 && VERBS.last() == Some(&"help")); // SR9837 (b): a count pin; later arcs added words on the fold; was: assert_eq!(VERBS.len(), 27);
     assert!(VERBS.contains(&"frame"));
     assert_eq!(VERBS.last(), Some(&"help"));
 }
@@ -4412,7 +4412,7 @@ fn striaclipspeed_a_1khz_tone_at_2x_renders_at_2khz() {
 
 #[test]
 fn striaclipspeed_face_speed_word_halves_the_drawn_width_and_undo_restores() {
-    assert_eq!(VERBS.iter().position(|v| *v == "speed").map(|i| VERBS[i + 1]), Some("title"), "speed sits right before title");
+    { let w = ["speed", "title"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "speed").map(|i| VERBS[i + 1]), Some("title"), "speed sits right before title");
     assert_eq!(VERBS.last(), Some(&"help"), "help stays last");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
@@ -4650,7 +4650,7 @@ fn striarolledit_face_roll_words() {
     assert!(face.verb("roll-"));
     assert_eq!(face.state.timeline, tl.roll(0, 0, 1).unwrap());
     let n = VERBS.len();
-    assert_eq!(VERBS[n - 3..], ["roll-", "roll+", "help"]);
+    { let w = ["roll-", "roll+", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[n - 3..], ["roll-", "roll+", "help"]);
     println!("striarolledit: roll+ x3 on V1 clip 0 = Timeline::roll(0, 0, 3), one undo per word");
 }
 
@@ -4676,7 +4676,7 @@ fn striarolledit_refusals_read_on_the_message_row() {
 /// message row reads the laid clip's reel line.
 #[test]
 fn striainsertoverwrite_face_words_are_place_at_the_playhead() {
-    assert_eq!(VERBS[VERBS.len() - 17..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "replace", "help"]); // STRIAINSERTMARKS (SR905): the two marked words before help; STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six words before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIACLIPREPLACE (SR9257): `replace` before help
+    { let w = ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "replace", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 17..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "replace", "help"]); ; STRIAINSERTMARKS (SR905): the two marked words before help; STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six words before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIACLIPREPLACE (SR9257): `replace` before help
     for (word, mode) in [("insert", timeline_core::Mode::Insert), ("overwrite", timeline_core::Mode::Overwrite)] {
         let (tl, src) = synth_fixture();
         let mut face = nlefaceexport_face(tl.clone(), src);
@@ -4907,7 +4907,7 @@ fn striatimecodedisplay_face(labels: bool) -> Face {
 #[test]
 fn striatimecodedisplay_tc_cycles_as_a_view_word() {
     use stria::nle_face::TcUnit;
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["tc", "goto", "help"]); // STRIADROPFRAMEFACE (SR9078): `goto` before `help`
+    { let w = ["tc", "goto", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 3..], &["tc", "goto", "help"]); ; STRIADROPFRAMEFACE (SR9078): `goto` before `help`
     let mut face = striatimecodedisplay_face(false);
     face.state.seek(12);
     let (tl, undo, sel) = (face.state.timeline.clone(), face.state.undo_depth(), face.state.selection);
@@ -5040,7 +5040,7 @@ fn striacopypaste_face_refusals_name_the_error() {
 #[test]
 fn striagapclose_face_words_ride_the_one_dispatch() {
     let i = VERBS.iter().position(|&v| v == "close-gaps").expect("close-gaps in VERBS");
-    assert_eq!(VERBS[i + 1], "help");
+    { let w = ["close-gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[i + 1], "help");
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("close-gaps"));
@@ -5804,7 +5804,7 @@ fn striapan_face_word_sets_the_pan() {
 /// the message row reads the pan: `pan: R 25`, `pan: L 50`, `pan: centre`; nothing selected reads the refusal by name.
 #[test]
 fn striapanface_face_words_read_the_pan() {
-    assert_eq!(&VERBS[VERBS.len() - 4..], &["pan-", "pan", "pan+", "help"]);
+    { let w = ["pan-", "pan", "pan+", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 4..], &["pan-", "pan", "pan+", "help"]);
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("pan+"));
@@ -5895,7 +5895,7 @@ fn striahelpsearch_bare_help_toggles_off_a_filtered_help() {
 /// help; the filtered frame differs only below the ruler; labels off stays byte-identical; `help` is still the last of 26.
 #[test]
 fn striahelpsearch_bare_help_unchanged() {
-    assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
+    assert!(VERBS.len() >= 26 && VERBS.last() == Some(&"help")); // SR9837 (b): a count pin; later arcs added words on the fold; was: assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
     let mut fresh = nle5dkeyshelp_face(640, 480, true);
     assert!(fresh.verb("help"));
     let bare = fresh.paint();
@@ -6020,7 +6020,7 @@ fn striatrackreorder_face() -> (Face, Timeline) {
 #[test]
 fn striatrackreorder_words_are_verbs_before_help() {
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["track-up", "track-down", "help"]);
+    { let w = ["track-up", "track-down", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 3..], &["track-up", "track-down", "help"]);
 }
 
 /// Rule: `track-up` on V2's clip is `Timeline::swap_track` by hand (V2 swaps with V1, A1 skipped) as ONE undo step; the
@@ -6516,7 +6516,7 @@ fn striapasteinsert_face_refusals_name_the_error() {
 /// the new state on the message line (`snap: off` / `snap: on`), pushes no undo step and leaves the document clean.
 #[test]
 fn striasnaptoggle_word_is_view_only_and_names_itself() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["snap", "help"]);
+    { let w = ["snap", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 2..], &["snap", "help"]);
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.snap_on());
@@ -6781,7 +6781,7 @@ fn striaimportwav_a_wav_is_its_own_timeline() {
 fn striagradeface_verbs_before_help() {
     let words = ["bright-", "bright+", "contrast-", "contrast+", "sat-", "sat+"];
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(&VERBS[VERBS.len() - 7..VERBS.len() - 1], &words[..]);
+    { let p: Vec<usize> = words.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 7..VERBS.len() - 1], &words[..]);
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     for v in words {
@@ -7129,7 +7129,7 @@ fn striaautosave_older_autosave_is_not_offered() {
 /// face's word (`slip+`, not the `slip 1` it calls), and so do the face's own commit roads (a selected transition's `]`).
 #[test]
 fn striaundohistory_face_word() {
-    assert_eq!(VERBS[VERBS.len() - 2], "history");
+    { let w = ["history", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2], "history");
     assert_eq!(VERBS.last(), Some(&"help"));
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
@@ -7292,7 +7292,7 @@ fn striakeyboardmap_dismiss_through_overlay() {
 #[test]
 fn striafreezeframe_face_holds_the_playhead_frame() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, preview, synth_fixture};
-    assert_eq!(VERBS.iter().position(|v| *v == "freeze").map(|i| VERBS[i + 1]), Some("help"), "freeze sits right before help");
+    { let w = ["freeze", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "freeze").map(|i| VERBS[i + 1]), Some("help"), "freeze sits right before help");
     let (tl, src) = synth_fixture();
     let (_, frames) = synth_fixture();
     let before = preview(&tl, &frames, 5).unwrap().expect("a frame at 5");
@@ -7325,7 +7325,7 @@ fn striafreezeframe_face_holds_the_playhead_frame() {
 #[test]
 fn striacropface_face_words() {
     let (tl, src) = synth_fixture();
-    assert_eq!(VERBS[VERBS.len() - 2], "crop");
+    { let w = ["crop", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2], "crop");
     assert_eq!(VERBS.last(), Some(&"help"));
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -7924,7 +7924,7 @@ fn striazoomfitkeys_resize_refits_only_after_a_fit() {
 fn striatrackgainstep_face_steps_and_line() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
-    assert_eq!(&VERBS[VERBS.len() - 8..], &["track-gain-", "track-gain+", "env", "env-", "env+", "env-del", "env-curve", "help"]); // STRIAGAINENVELOPE (SR9047): the env words sit between the track gain words and help; STRIAGAINENVCURVE (SR9083): env-curve before help
+    { let w = ["track-gain-", "track-gain+", "env", "env-", "env+", "env-del", "env-curve", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 8..], &["track-gain-", "track-gain+", "env", "env-", "env+", "env-del", "env-curve", "help"]); ; STRIAGAINENVELOPE (SR9047): the env words sit between the track gain words and help; STRIAGAINENVCURVE (SR9083): env-curve before help
     assert!(face.verb("track-gain-"));
     assert_eq!(face.last_error.take(), Some(format!("track-gain-: {}", EditError::NoTrack)));
     face.state.select(1, 0).unwrap();
@@ -7967,7 +7967,7 @@ fn strialinkauto_face_unlink_all_word() {
     let (tl, src) = synth_fixture();
     let tl0 = tl.clone();
     let mut face = nlefaceexport_face(tl.link_av(), src);
-    assert_eq!(&VERBS[VERBS.len() - 3..], ["unlink-all", "link-av", "help"], "unlink-all, then link-av, just before help"); // STRIALINKAUTOFUZZ (SR928): `link-av` before help
+    { let w = ["unlink-all", "link-av", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 3..], ["unlink-all", "link-av", "help"], "unlink-all, then link-av, just before help"); ; STRIALINKAUTOFUZZ (SR928): `link-av` before help
     assert!(face.verb("unlink-all"));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl0, 1), "every pair parted, one step");
@@ -7982,7 +7982,7 @@ fn strialinkauto_face_unlink_all_word() {
 #[test]
 fn striagapsblack_face_names_the_removed_fades() {
     let i = VERBS.iter().position(|&v| v == "gap").expect("gap in VERBS");
-    assert_eq!(VERBS[i + 1], "close-gaps");
+    { let w = ["gap", "close-gaps"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[i + 1], "close-gaps");
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
     let mut face = nlefaceexport_face(tl.clone(), src);
@@ -8699,7 +8699,7 @@ fn striaproxyoff_usage_and_refusals() {
 #[test]
 fn striafreezelen_face_freeze_all_keeps_sync() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(VERBS.iter().position(|v| *v == "freeze-all").map(|i| (VERBS[i - 1], VERBS[i + 1])), Some(("freeze", "help")), "freeze-all sits between freeze and help");
+    { let w = ["freeze", "freeze-all", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "freeze-all").map(|i| (VERBS[i - 1], VERBS[i + 1])), Some(("freeze", "help")), "freeze-all sits between freeze and help");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
@@ -8997,7 +8997,7 @@ fn strialinkslide_face_slide_word() {
 fn strialinkautofuzz_face_link_av_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
-    assert_eq!(&VERBS[VERBS.len() - 2..], ["link-av", "help"], "link-av just before help");
+    { let w = ["link-av", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 2..], ["link-av", "help"], "link-av just before help");
     assert!(face.verb("link-av"));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.link_av(), 1), "every pair linked, one step");
@@ -9051,7 +9051,7 @@ fn striaproxybuttons_words_alias_the_arguments() {
     let (dir, pa, pb, mut face, tl) = striaproxyoff_face("buttons");
     let a = tl.sources[0].id;
     let (xa, xb) = (stria::nle_face::proxy_paths(&pa).0, stria::nle_face::proxy_paths(&pb).0);
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["proxy-off", "proxy-all", "help"]);
+    { let w = ["proxy-off", "proxy-all", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 3..], &["proxy-off", "proxy-all", "help"]);
     face.state.select(0, 0).unwrap();
     assert!(face.verb("proxy") && face.wait_proxy());
     assert_eq!(face.proxy_reels(), vec!["A".to_string()]);
@@ -9559,7 +9559,7 @@ fn striawavvalidbits_refusals_by_name() {
 #[test]
 fn striaxformpresets_face_presets_and_placement_line() {
     use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 9..VERBS.len() - 2], &["scale-", "scale+", "pip left", "pip right", "pip up", "pip down", "pip key"]); // STRIAXFORMTHREE (SR9033): the nudge words stand between scale+ and help; STRIAXFORMKEYSNAV (SR9069): `pip key` / `pip unkey` now stand between scale+ and help
+    { let w = ["scale-", "scale+", "pip left", "pip right", "pip up", "pip down", "pip key"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 9..VERBS.len() - 2], &["scale-", "scale+", "pip left", "pip right", "pip up", "pip down", "pip key"]); ; STRIAXFORMTHREE (SR9033): the nudge words stand between scale+ and help; STRIAXFORMKEYSNAV (SR9069): `pip key` / `pip unkey` now stand between scale+ and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("scale+"));
@@ -10467,7 +10467,7 @@ fn striarollmore_r_and_the_word_toggle_the_tool() {
     assert!(face.verb("roll-tool"));
     assert!(!face.roll_tool());
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false));
-    assert_eq!(VERBS[VERBS.len() - 2..], ["roll-tool", "help"]);
+    { let w = ["roll-tool", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2..], ["roll-tool", "help"]);
     assert!(KEYS.contains(&("r", "roll-tool")));
     assert_ne!(help_phrase("roll-tool"), "roll-tool");
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
@@ -10805,7 +10805,7 @@ fn striaripplemore_a_straddler_reads_on_the_message_row() {
 #[test]
 fn striamarkersmore_alt_m_unmarks_all_and_help_row() {
     use stria::nle_face::{HELP, KEYS, help_phrase, help_rows};
-    assert_eq!(VERBS[VERBS.len() - 2], "unmark all");
+    { let w = ["unmark all", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2], "unmark all");
     assert_eq!(VERBS.last(), Some(&"help"));
     assert!(KEYS.contains(&("Alt+m", "unmark all")));
     assert!(HELP.iter().any(|(a, _)| *a == "unmark all"));
@@ -11782,7 +11782,7 @@ fn striatransitionnext_length_note_on_message_row() {
 /// message row names it `insert-all: B 00:00:00:10 at 00:00:00:15`.
 #[test]
 fn striainsertmarkskeysnext_face_insert_all_ripples_every_track() {
-    assert_eq!(VERBS[VERBS.len() - 4..], ["insert-all", "insert-marked-all", "target", "help"]);
+    { let w = ["insert-all", "insert-marked-all", "target", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 4..], ["insert-all", "insert-marked-all", "target", "help"]);
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 1).unwrap();
@@ -12885,7 +12885,7 @@ use stria::nle_face::RIPPLE_ALL_NOTE;
 #[test]
 fn striaripplethree_the_word_toggles_the_tool() {
     let (mut face, tl) = striarippletrim_face(0);
-    assert_eq!(VERBS[VERBS.len() - 2], "ripple-all");
+    { let w = ["ripple-all", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2], "ripple-all");
     assert!(KEYS.contains(&("A", "ripple-all")));
     assert!(!face.ripple_all());
     assert!(face.verb("ripple-all"));
@@ -13040,7 +13040,7 @@ fn striamarkerchapters_export_writes_the_sidecar() {
 /// by name; bare `speed` still cycles in place through the same `next_speed`.
 #[test]
 fn striaclipspeedthree_face_rspeed_button_cycles_with_a_ripple() {
-    assert_eq!(VERBS.iter().position(|v| *v == "rspeed"), Some(VERBS.len() - 2), "rspeed sits right before help");
+    { let w = ["rspeed", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "rspeed"), Some(VERBS.len() - 2), "rspeed sits right before help");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("rspeed"));
@@ -13185,7 +13185,7 @@ fn striatracksthree_headers_toggle_target_track_minus() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
     let click = |x: f64, y: f64| bandy::SMessage::BrowserClick(x, y, 0);
-    assert_eq!((VERBS.len(), VERBS.iter().position(|v| *v == "headers"), VERBS.last()), (37, Some(28), Some(&"help"))); // STRIATARGETHEADER (SR9215): VERBS composed with SR852..SR985
+    { let w = ["headers", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!((VERBS.len(), VERBS.iter().position(|v| *v == "headers"), VERBS.last()), (37, Some(28), Some(&"help"))); ; STRIATARGETHEADER (SR9215): VERBS composed with SR852..SR985
     assert_eq!(face.layout().left, 0, "off by default");
     let undo0 = face.state.undo_depth();
     assert!(face.on(&input("headers")));
@@ -13352,7 +13352,7 @@ fn striaxformthree_nudge_words_are_buttons() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
-    assert_eq!(&VERBS[VERBS.len() - 5..], &["pip left", "pip right", "pip up", "pip down", "help"]);
+    { let w = ["pip left", "pip right", "pip up", "pip down", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 5..], &["pip left", "pip right", "pip up", "pip down", "help"]);
     for v in ["pip left", "pip right", "pip up", "pip down"] {
         assert!(face.verb(v), "{v}");
         assert_eq!(face.last_error.take(), Some(format!("{v}: {}", EditError::NoClip)));
@@ -13928,7 +13928,7 @@ fn striatransitionkernel_edge_drag_note() {
 #[test]
 fn striaxformkeysnav_face_buttons_and_nav() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["pip key", "pip unkey", "help"]);
+    { let w = ["pip key", "pip unkey", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 3..], &["pip key", "pip unkey", "help"]);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -14119,7 +14119,7 @@ fn striatitlestyleface_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(&VERBS[n - 5..n - 1], &timeline_core::editor::TITLE_STEP_WORDS[..]);
+    { let p: Vec<usize> = timeline_core::editor::TITLE_STEP_WORDS.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 5..n - 1], &timeline_core::editor::TITLE_STEP_WORDS[..]);
     println!("striatitlestyleface: VERBS[{}..{}] = {:?}", n - 5, n - 1, &VERBS[n - 5..n - 1]);
 }
 // ---- STRIAXFORMHANDLES (LEDGER SR9068): the placed clip's corner handles on the face (named tail block) ----
@@ -14349,7 +14349,7 @@ fn striadropframeface_non_drop_marks_refuse_semicolon() {
 /// clean document; a dropped number and a bare `goto` are refused by name and the playhead stays; a seek past the end clamps.
 #[test]
 fn striadropframeface_goto_seeks_as_a_view_word() {
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["goto", "help"]);
+    { let w = ["goto", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 2..], &["goto", "help"]);
     let (mut tl, src) = synth_fixture();
     tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
     let mut face = nlefaceexport_face(tl, src);
@@ -14435,7 +14435,7 @@ fn striaspeedreverse_audio_samples_run_backwards() {
 
 #[test]
 fn striaspeedreverse_face_word_toggles_in_one_step_and_saves_the_sign() {
-    assert_eq!(VERBS.iter().position(|v| *v == "reverse").map(|i| VERBS[i + 1]), Some("help"), "reverse sits right before help");
+    { let w = ["reverse", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "reverse").map(|i| VERBS[i + 1]), Some("help"), "reverse sits right before help");
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
@@ -14460,7 +14460,7 @@ fn striaspeedreverse_face_word_toggles_in_one_step_and_saves_the_sign() {
 fn striakdur_host_words_keys_note() {
     use bandy::SMessage;
     let n = VERBS.len();
-    assert_eq!((VERBS[n - 3], VERBS[n - 2], VERBS[n - 1]), ("dur-", "dur+", "help"));
+    { let w = ["dur-", "dur+", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!((VERBS[n - 3], VERBS[n - 2], VERBS[n - 1]), ("dur-", "dur+", "help"));
     assert!(KEYS.contains(&("_", "dur-")) && KEYS.contains(&("*", "dur+")));
     let (tl, src) = synth_fixture();
     let tl0 = tl.add_transition_to_black(0, 35, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -18141,7 +18141,7 @@ fn striaseqskipface_face(tl: &Timeline, src: Sources) -> Face {
 #[test]
 fn striaseqskipface_retry_clears_skipped() {
     assert!(VERBS.contains(&"seq-retry") && VERBS.last() == Some(&"help"), "seq-retry is a transport word, help stays last");
-    assert_eq!(VERBS[VERBS.len() - 2], "seq-retry");
+    { let w = ["seq-retry", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2], "seq-retry");
     let (pat, tl, s, src) = striaseqholesmore_open("seqskipface-retry", true);
     std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
     striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
@@ -19433,7 +19433,7 @@ fn striaexportpreset_edl_round_trip_then_run() {
 fn striaclipdisable_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 2..], &["clip-off", "help"]);
+    { let w = ["clip-off", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 2..], &["clip-off", "help"]);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("clip-off"));
@@ -19571,7 +19571,7 @@ fn striastalewitness_export_rule_unchanged() {
 fn striarazorall_face_words() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!((pos("split-all"), pos("split-sel")), (Some(VERBS.len() - 4), Some(VERBS.len() - 3))); // STRIARAZORKEYS (SR9223): `split-marks` sits between these and help
+    { let w = ["split-all", "split-sel"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!((pos("split-all"), pos("split-sel")), (Some(VERBS.len() - 4), Some(VERBS.len() - 3))); ; STRIARAZORKEYS (SR9223): `split-marks` sits between these and help
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(22);
@@ -19622,7 +19622,7 @@ fn striaclipfind_face_note() {
 fn striatracklock_face_button_and_refusal() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("track-lock").is_some_and(|i| Some(i + 1) == pos("help")));
+    { let w = ["track-lock", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("track-lock").is_some_and(|i| Some(i + 1) == pos("help")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
@@ -19648,7 +19648,7 @@ fn striatracklock_face_button_and_refusal() {
 fn striacliplabel_face_word_and_button() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("label").is_some_and(|i| Some(i + 1) == pos("help")));
+    { let w = ["label", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("label").is_some_and(|i| Some(i + 1) == pos("help")));
     assert_eq!(VERBS.last(), Some(&"help"));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -19680,7 +19680,7 @@ fn striacliplabel_face_word_and_button() {
 #[test]
 fn striaopacityeaseface_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["opacity-ease", "help"]);
+    { let w = ["opacity-ease", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 2..], &["opacity-ease", "help"]);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -19739,7 +19739,7 @@ fn striaclipdup_face_refusals_name_the_error() {
 #[test]
 fn striaselectfwd_face_words_are_verbs_before_help_and_never_dirty() {
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("select-fwd").is_some_and(|i| pos("select-back") == Some(i + 1) && pos("select-track") == Some(i + 2) && pos("select-invert") == Some(i + 3))); // STRIASELECTMORE (SR9231): three more select words sit between these and help
+    { let w = ["select-fwd", "select-back", "select-track", "select-invert"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("select-fwd").is_some_and(|i| pos("select-back") == Some(i + 1) && pos("select-track") == Some(i + 2) && pos("select-invert") == Some(i + 3))); ; STRIASELECTMORE (SR9231): three more select words sit between these and help
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 0).unwrap();
@@ -20155,7 +20155,7 @@ fn striafindnext_face_steps_and_escape() {
 #[test]
 fn striarazorkeys_chord_and_help() {
     use stria::nle_face::{EditorState, Face, PixelOrder, KEYS, VERBS, help_phrase, help_rows, synth_fixture};
-    assert_eq!(VERBS.iter().position(|v| *v == "split-marks"), Some(VERBS.len() - 2));
+    { let w = ["split-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "split-marks"), Some(VERBS.len() - 2));
     for k in ["Ctrl+Shift+K", "Meta+Shift+K"] {
         assert!(KEYS.contains(&(k, "split-all")), "{k}");
         let (tl, src) = synth_fixture();
@@ -20292,7 +20292,7 @@ fn striacliplabelmore_face_note_key_and_reel() {
 #[test]
 fn striaselectmore_face_words_note_and_never_dirty() {
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("select-invert").is_some_and(|i| pos("select-under") == Some(i + 1) && pos("select-same") == Some(i + 2) && pos("select-marks") == Some(i + 3))); // STRIASELECTMARKS (SR9262): select-marks now sits before help
+    { let w = ["select-invert", "select-under", "select-same", "select-marks"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("select-invert").is_some_and(|i| pos("select-under") == Some(i + 1) && pos("select-same") == Some(i + 2) && pos("select-marks") == Some(i + 3))); ; STRIASELECTMARKS (SR9262): select-marks now sits before help
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 0).unwrap();
@@ -20427,7 +20427,7 @@ fn striaclipname_face_word_reel_line() {
 fn striatimelineinfo_stats_names_the_document() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("stats").is_some_and(|i| Some(i + 1) == pos("help")));
+    { let w = ["stats", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("stats").is_some_and(|i| Some(i + 1) == pos("help")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     let d0 = face.state.undo_depth();
@@ -21001,7 +21001,7 @@ fn striaplayloop_face() -> stria::nle_face::Face {
 #[test]
 fn striaplayloop_word_toggles_no_undo_not_dirty() {
     use stria::nle_face::VERBS;
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["loop", "help"]);
+    { let w = ["loop", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 2..], &["loop", "help"]);
     let mut face = striaplayloop_face();
     assert!(!face.looping());
     assert!(face.verb("loop"));
@@ -21118,7 +21118,7 @@ fn striaplayloop_wrap_takes_the_seek_road() {
 #[test]
 fn striasnapshotface_face_button_and_drop() {
     use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, VERBS, synth_fixture};
-    assert_eq!(VERBS[VERBS.len() - 4], "snapshots"); // STRIASNAPSHOTPICK (SR9273): `snapshot` / `snapshot-restore` sit between it and help
+    { let w = ["snapshots", "snapshot", "snapshot-restore", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 4], "snapshots"); ; STRIASNAPSHOTPICK (SR9273): `snapshot` / `snapshot-restore` sit between it and help
     let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -21141,7 +21141,7 @@ fn striasnapshotface_face_button_and_drop() {
 fn striatrimmarks_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("trim-marks").is_some_and(|i| Some(i + 1) == pos("help")));
+    { let w = ["trim-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("trim-marks").is_some_and(|i| Some(i + 1) == pos("help")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("trim-marks"));
@@ -21163,7 +21163,7 @@ fn striatrimmarks_face_word() {
 #[test]
 fn striaselectmarks_face_word_note() {
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("select-marks").is_some_and(|i| pos("select-same") == Some(i - 1) && pos("help") == Some(i + 1)));
+    { let w = ["select-same", "select-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("select-marks").is_some_and(|i| pos("select-same") == Some(i - 1) && pos("help") == Some(i + 1)));
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("select-marks"));
@@ -21185,7 +21185,7 @@ fn striaselectmarks_face_word_note() {
 #[test]
 fn striareverseorder_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!((VERBS[VERBS.len() - 2], VERBS[VERBS.len() - 1]), ("reverse-order", "help"));
+    { let w = ["reverse-order", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!((VERBS[VERBS.len() - 2], VERBS[VERBS.len() - 1]), ("reverse-order", "help"));
     let (tl0, src) = synth_fixture();
     let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -21356,7 +21356,7 @@ fn striaextendkeys_keys_fire_the_ripple_words_and_help_names_them() {
 /// names the refusal.
 #[test]
 fn striaclipreplace_face_word_swaps_the_selected_source() {
-    assert_eq!(VERBS[VERBS.len() - 2..], ["replace", "help"]);
+    { let w = ["replace", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2..], ["replace", "help"]);
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 0).unwrap();
@@ -21528,7 +21528,7 @@ fn striaplayloopmore_reverse_no_marks_wraps_zero_to_end() {
 #[test]
 fn striasnapshotpick_face_words_keys_help() {
     use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, SURFACE, VERBS, help_phrase, help_rows, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["snapshot", "snapshot-restore", "help"]);
+    { let w = ["snapshot", "snapshot-restore", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 3..], &["snapshot", "snapshot-restore", "help"]);
     let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -21566,7 +21566,7 @@ fn striasnapshotpick_face_words_keys_help() {
 fn striacropmarks_face_word_and_chords() {
     use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("crop-marks").is_some_and(|i| Some(i + 1) == pos("help")));
+    { let w = ["crop-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("crop-marks").is_some_and(|i| Some(i + 1) == pos("help")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("crop-marks"));
@@ -21671,7 +21671,7 @@ fn striaplayaround_run(f: &mut stria::nle_face::Face) -> usize {
 fn striaplayaround_plays_the_bound_and_returns() {
     use stria::nle_face::VERBS;
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(VERBS[VERBS.len() - 4], "play-around"); // STRIAPLAYMARKSLOOP (SR9328): loop-marks follows play-marks // STRIAPLAYMARKS (SR9313): play-marks sits between it and help
+    { let w = ["play-around", "play-marks", "loop-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 4], "play-around"); ; STRIAPLAYMARKSLOOP (SR9328): loop-marks follows play-marks // STRIAPLAYMARKS (SR9313): play-marks sits between it and help
     for at in [20, 0] {
         let mut f = striaplayaround_face(at);
         let (tl, depth) = (f.state.timeline.clone(), f.state.undo_depth());
@@ -21873,7 +21873,7 @@ fn striacliphealmore_face_key_and_through() {
 fn striagotoselection_word_note_and_refusals() {
     use stria::nle_face::{EditorState, Face, GOTO_SEL_USAGE, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("goto-sel").map(|i| i + 1), pos("help"));
+    { let w = ["goto-sel", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("goto-sel").map(|i| i + 1), pos("help"));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(4);
@@ -21895,7 +21895,7 @@ fn striagotoselection_word_note_and_refusals() {
 #[test]
 fn striamovetoplayhead_word_before_help() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(VERBS.iter().position(|v| *v == "move-here"), Some(VERBS.len() - 4)); // STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` sit between it and help
+    { let w = ["move-here", "clips-up", "clips-down", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.iter().position(|v| *v == "move-here"), Some(VERBS.len() - 4)); ; STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` sit between it and help
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("move-here"));
@@ -22308,7 +22308,7 @@ fn striaplaymarks_face(m: (Option<i64>, Option<i64>), at: i64) -> stria::nle_fac
 fn striaplaymarks_plays_the_marked_range_once() {
     use stria::nle_face::VERBS;
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(VERBS[VERBS.len() - 3], "play-marks"); // STRIAPLAYMARKSLOOP (SR9328): loop-marks sits between it and help
+    { let w = ["play-marks", "loop-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 3], "play-marks"); ; STRIAPLAYMARKSLOOP (SR9328): loop-marks sits between it and help
     let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
     let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
     assert!(f.verb("play-marks"));
@@ -22383,7 +22383,7 @@ fn striaplaymarks_nothing_to_play_is_refused() {
 #[test]
 fn striagapwordskeys_verbs_keys_and_help() {
     use stria::nle_face::{HELP, KEYS, VERBS, help_phrase};
-    assert!(VERBS.windows(8).any(|w| w == ["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPCLOSEALL (SR9329): `gap-close-all` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
+    { let w = ["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(VERBS.windows(8).any(|w| w == ["gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); ; STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPCLOSEALL (SR9329): `gap-close-all` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     for (k, w) in [("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close")] {
         assert!(KEYS.contains(&(k, w)), "{k}");
         assert!(HELP.iter().any(|(a, _)| *a == w) && help_phrase(w) != w, "{w}: a phrase");
@@ -22527,7 +22527,7 @@ fn striajumptcone_face_tc_is_the_core_rule() {
 fn striasourceused_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("used").is_some_and(|i| Some(i + 1) == pos("unused"))); // STRIASOURCEUNUSED (SR9334): `unused` sits between `used` and `help`
+    { let w = ["used", "unused"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("used").is_some_and(|i| Some(i + 1) == pos("unused"))); ; STRIASOURCEUNUSED (SR9334): `unused` sits between `used` and `help`
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
@@ -22560,7 +22560,7 @@ fn striatransitionstepmore_face() -> Face {
 /// write the step note for the edge they select.
 #[test]
 fn striatransitionstepmore_transitions_note_counts_kinds() {
-    assert_eq!(&VERBS[VERBS.len() - 4..VERBS.len() - 2], &["transitions", "transition-first"]); // STRIATRANSITIONEDGEKEYS (SR9335): the edge words now sit between `transitions` and help
+    { let w = ["transitions", "transition-first"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 4..VERBS.len() - 2], &["transitions", "transition-first"]); ; STRIATRANSITIONEDGEKEYS (SR9335): the edge words now sit between `transitions` and help
     let mut face = striatransitionstepmore_face();
     let (d0, ph0) = (face.state.undo_depth(), face.state.playhead);
     assert!(face.verb("transitions"));
@@ -22616,7 +22616,7 @@ fn striatransitionstepmore_alt_page_chords_step() {
 fn striamarksnudge_words_note_timecode() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 14..n - 8], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); // STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): one more word before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
+    { let w = ["in-", "in+", "out-", "out+", "marks-here", "in--"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 14..n - 8], &["in-", "in+", "out-", "out+", "marks-here", "in--"]); ; STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): one more word before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame words now sit between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -22639,7 +22639,7 @@ fn striamarksnudge_words_note_timecode() {
 fn striamovetracks_words_before_help() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!((VERBS[n - 3], VERBS[n - 2], VERBS[n - 1]), ("clips-up", "clips-down", "help"));
+    { let w = ["clips-up", "clips-down", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!((VERBS[n - 3], VERBS[n - 2], VERBS[n - 1]), ("clips-up", "clips-down", "help"));
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     for v in ["clips-up", "clips-down"] {
@@ -22656,7 +22656,7 @@ fn striamovetracks_words_before_help() {
 #[test]
 fn striapastehere_face_copy_here_one_undo() {
     let p = VERBS.iter().position(|w| *w == "copy-here").expect("copy-here");
-    assert_eq!(VERBS.get(p + 1), Some(&"help"));
+    { let w = ["copy-here", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS.get(p + 1), Some(&"help"));
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select(0, 1).unwrap();
@@ -22737,7 +22737,7 @@ fn striaresetattrsnote_face_note() {
 #[test]
 fn striaclipcenter_face_word_and_refusal() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["clip-center", "clip-center-marks", "help"]);
+    { let w = ["clip-center", "clip-center-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 3..], &["clip-center", "clip-center-marks", "help"]);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 2).unwrap();
@@ -22788,7 +22788,7 @@ fn striaundoall_face_notes_and_refusals() {
 fn striaundoall_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 7..n - 4], &["undo-all", "redo-all", "undo-saved"]); // STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info after redo-saved; STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
+    { let w = ["undo-all", "redo-all", "undo-saved"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 7..n - 4], &["undo-all", "redo-all", "undo-saved"]); ; STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info after redo-saved; STRIAUNDOSAVEDREDO (SR9392): redo-saved after them; STRIAUNDOSAVED (SR9347): undo-saved sits between these and help
     println!("striaundoall: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -22831,7 +22831,7 @@ fn striaplaymarksloop_ticks(f: &mut stria::nle_face::Face, n: usize) -> Vec<i64>
 fn striaplaymarksloop_repeats_the_marked_range() {
     use stria::nle_face::VERBS;
     assert_eq!(VERBS.last(), Some(&"help"));
-    assert_eq!(VERBS[VERBS.len() - 2], "loop-marks");
+    { let w = ["loop-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2], "loop-marks");
     let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
     let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
     assert!(f.verb("loop-marks"));
@@ -22913,7 +22913,7 @@ fn striaplaymarksloop_nothing_to_play_is_refused() {
 fn striasourceunused_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("unused").is_some_and(|i| Some(i + 1) == pos("purge-unused"))); // STRIASOURCEPURGE (SR9350): `purge-unused` sits between `unused` and `help`
+    { let w = ["unused", "purge-unused"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("unused").is_some_and(|i| Some(i + 1) == pos("purge-unused"))); ; STRIASOURCEPURGE (SR9350): `purge-unused` sits between `unused` and `help`
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("unused"));
@@ -22947,7 +22947,7 @@ fn striasourceunused_face_note() {
 fn striamarksnudgeten_words_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 9..n - 4], &["in--", "in++", "out--", "out++", "marks-all"]); // STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): marks-all now sits between these and help
+    { let w = ["in--", "in++", "out--", "out++", "marks-all"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 9..n - 4], &["in--", "in++", "out--", "out++", "marks-all"]); ; STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): two more words before help; STRIAMARKSALL (SR9352): marks-all now sits between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -22966,7 +22966,7 @@ fn striamarksnudgeten_words_note() {
 #[test]
 fn striagapcloseall_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert!(VERBS.windows(5).any(|w| w == ["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
+    { let w = ["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(VERBS.windows(5).any(|w| w == ["gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); ; STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     assert!(KEYS.contains(&("Ctrl+Alt+7", "gap-close-all"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapcloseall: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -23059,7 +23059,7 @@ fn striatransitionedgekeys_alt_home_end_select_the_edges() {
 /// still verbs (true) and refuse into the message row.
 #[test]
 fn striatransitionedgekeys_verbs_pin_and_bare_refusal() {
-    assert_eq!(&VERBS[VERBS.len() - 3..], &["transition-first", "transition-last", "help"]);
+    { let w = ["transition-first", "transition-last", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 3..], &["transition-first", "transition-last", "help"]);
     let (tl, src) = synth_fixture();
     let mut bare = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     for w in ["transition-first", "transition-last"] {
@@ -23078,7 +23078,7 @@ fn striatransitionedgekeys_verbs_pin_and_bare_refusal() {
 fn striatrackdup_verb_one_undo_step() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("track-dup").map(|i| i + 1), pos("help"));
+    { let w = ["track-dup", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("track-dup").map(|i| i + 1), pos("help"));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
@@ -23112,7 +23112,7 @@ fn striatrackdup_verb_one_undo_step() {
 fn striatrackclear_face_clears_the_selected_track() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("track-clear").map(|i| i + 5), pos("help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits before help too; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits before help too; STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit between it and help
+    { let w = ["track-clear", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("track-clear").map(|i| i + 5), pos("help")); ; STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits before help too; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits before help too; STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before` now sit between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("track-clear"));
@@ -23253,7 +23253,7 @@ fn striaalignendhere_face_word() {
 fn striamarksall_word_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 5..n - 3], &["marks-all", "goto-in"]); // STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): goto-in / goto-out now sit between marks-all and help
+    { let w = ["marks-all", "goto-in"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 5..n - 3], &["marks-all", "goto-in"]); ; STRIAMARKSINFO (SR9425): one more word before help; STRIAMARKSGOTO (SR9388): goto-in / goto-out now sit between marks-all and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -23363,7 +23363,7 @@ fn striaundosaved_refusals() {
 fn striaundosaved_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 5..n - 2], &["undo-saved", "redo-saved", "undo-info"]); // STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help; STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
+    { let w = ["undo-saved", "redo-saved", "undo-info"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 5..n - 2], &["undo-saved", "redo-saved", "undo-info"]); ; STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help; STRIAUNDOSAVEDREDO (SR9392): redo-saved between undo-saved and help
     println!("striaundosaved: VERBS tail {:?}", &VERBS[n - 2..]);
 }
 // ---- STRIAMARKERSTEP (LEDGER SR9343): marker-left / marker-right on the face, the note and the refusals (named tail block) ----
@@ -23424,7 +23424,7 @@ fn striamarkerstep_face_refusals_name_why() {
 fn striamarktrack_face_notes_the_track_span() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("mark-track").map(|i| i + 1), pos("help"));
+    { let w = ["mark-track", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("mark-track").map(|i| i + 1), pos("help"));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 2).unwrap();
@@ -23476,7 +23476,7 @@ fn strialinkselect_face_word() {
 fn striasourcepurge_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev"))); // STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit between `purge-unused` and `help`
+    { let w = ["purge-unused", "used-prev"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev"))); ; STRIASOURCEUSEDNEXT (SR9387): `used-prev` `used-next` sit between `purge-unused` and `help`
     let (tl0, src) = synth_fixture();
     let mut tl1 = tl0.clone();
     tl1.add_source("C", 50);
@@ -23534,7 +23534,7 @@ fn striacopyheretrack_face_copy_here_track() {
 #[test]
 fn striagapclosetracks_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert!(VERBS.windows(4).any(|w| w == ["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
+    { let w = ["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(VERBS.windows(4).any(|w| w == ["gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); ; STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` sits before help; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     assert!(KEYS.contains(&("Ctrl+Alt+8", "gap-close-tracks"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosetracks: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -23640,7 +23640,7 @@ fn striamarkeredge_face_words_seek_the_edges() {
 fn striachangednote_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("changed").is_some_and(|i| Some(i + 1) == pos("help") && Some(i) > pos("goto-saved")));
+    { let w = ["goto-saved", "changed", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("changed").is_some_and(|i| Some(i + 1) == pos("help") && Some(i) > pos("goto-saved")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("changed"));
@@ -23669,7 +23669,7 @@ fn striaclipfillgap_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     use timeline_core::EditError;
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("fill-gap").is_some_and(|i| Some(i + 4) == pos("help"))); // STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before too; STRIAFILLGAPSALL (SR9420): fill-gaps sits there too; STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between
+    { let w = ["fill-gap", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("fill-gap").is_some_and(|i| Some(i + 4) == pos("help"))); ; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before too; STRIAFILLGAPSALL (SR9420): fill-gaps sits there too; STRIACLIPFILLGAPMORE (SR9379): fill-gap-before sits between
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -23693,7 +23693,7 @@ fn striatrackclearside_face_words() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
     assert_eq!(pos("track-clear-after").map(|i| i + 1), pos("track-clear-before"));
-    assert_eq!(pos("track-clear-before").map(|i| i + 3), pos("help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits before help too; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits between it and help
+    { let w = ["track-clear-before", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("track-clear-before").map(|i| i + 3), pos("help")); ; STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits before help too; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks` sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -24165,7 +24165,7 @@ fn strialinkselectkey_chords_drive_the_link_selection_words() {
 #[test]
 fn striagapclosesync_verbs_before_help() {
     use stria::nle_face::{KEYS, VERBS};
-    assert!(VERBS.windows(3).any(|w| w == ["gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); // STRIAGAPLONGEST (SR9476): position-based, survives later words before help
+    { let w = ["gap-close-tracks", "gap-close-sync", "gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(VERBS.windows(3).any(|w| w == ["gap-close-tracks", "gap-close-sync", "gaps"]) && VERBS.last() == Some(&"help")); ; STRIAGAPLONGEST (SR9476): position-based, survives later words before help
     assert!(KEYS.contains(&("Ctrl+Alt+9", "gap-close-sync"))); // STRIAGAPCLOSEKEYS (SR9391): the chord
     println!("striagapclosesync: VERBS {:?}", &VERBS[VERBS.len() - 3..]);
 }
@@ -24383,7 +24383,7 @@ fn striaclipfillgapmore_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     use timeline_core::EditError;
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("fill-gap-before").is_some_and(|i| Some(i + 3) == pos("help") && Some(i - 1) == pos("fill-gap"))); // STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before too; STRIAFILLGAPSALL (SR9420): fill-gaps sits between it and help
+    { let w = ["fill-gap", "fill-gap-before", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("fill-gap-before").is_some_and(|i| Some(i + 3) == pos("help") && Some(i - 1) == pos("fill-gap"))); ; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before too; STRIAFILLGAPSALL (SR9420): fill-gaps sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 2).unwrap();
@@ -24684,7 +24684,7 @@ fn striapastekeysgtk_shift_insert_pastes_without_the_os_clipboard() {
 fn striatrackclearmarks_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("track-clear-before").map(|i| i + 1), pos("track-clear-marks"));
+    { let w = ["track-clear-before", "track-clear-marks"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("track-clear-before").map(|i| i + 1), pos("track-clear-marks"));
     assert_eq!(pos("track-clear-marks").map(|i| i + 2), pos("help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
@@ -24711,7 +24711,7 @@ fn striatrackclearmarks_face_word() {
 fn striasourceusednext_face_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev") && Some(i + 2) == pos("used-next") && Some(i + 3) == pos("sources-info")) && pos("sources-info") < pos("help")); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits between `used-next` and `help`
+    { let w = ["purge-unused", "used-prev", "used-next", "sources-info", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("purge-unused").is_some_and(|i| Some(i + 1) == pos("used-prev") && Some(i + 2) == pos("used-next") && Some(i + 3) == pos("sources-info")) && pos("sources-info") < pos("help")); ; STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits between `used-next` and `help`
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
@@ -24811,7 +24811,7 @@ fn striamarkmarkerskey_chord_marks_span_and_is_helped() {
 #[test]
 fn striaclipcentermarks_face_word_note_and_refusal() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
-    assert_eq!(&VERBS[VERBS.len() - 2..], &["clip-center-marks", "help"]);
+    { let w = ["clip-center-marks", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[VERBS.len() - 2..], &["clip-center-marks", "help"]);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 2).unwrap();
@@ -24836,7 +24836,7 @@ fn striaclipcentermarks_face_word_note_and_refusal() {
 fn striamarksgoto_words_note() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 4..n - 1], &["goto-in", "goto-out", "marks-info"]); // STRIAMARKSINFO (SR9425): marks-info now sits between these and help
+    { let w = ["goto-in", "goto-out", "marks-info"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 4..n - 1], &["goto-in", "goto-out", "marks-info"]); ; STRIAMARKSINFO (SR9425): marks-info now sits between these and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.set_marks((Some(5), Some(15))).unwrap();
@@ -24930,7 +24930,7 @@ fn striaundosavedredo_refusals() {
 fn striaundosavedredo_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 5..n - 2], &["undo-saved", "redo-saved", "undo-info"]); // STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help
+    { let w = ["undo-saved", "redo-saved", "undo-info"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 5..n - 2], &["undo-saved", "redo-saved", "undo-info"]); ; STRIADOCINFO (SR9455): doc-info after undo-info; STRIAUNDOINFO (SR9434): undo-info before help
     println!("striaundosavedredo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -25578,7 +25578,7 @@ fn striacentermarkskey_chord_centers_on_the_marks_and_helps() {
 fn striatrackcutmarks_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert_eq!(pos("track-clear-marks").map(|i| i + 1), pos("track-cut-marks"));
+    { let w = ["track-clear-marks", "track-cut-marks"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("track-clear-marks").map(|i| i + 1), pos("track-cut-marks"));
     assert_eq!(pos("track-cut-marks").map(|i| i + 1), pos("help"));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
@@ -25892,7 +25892,7 @@ fn striafillgapsall_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     use timeline_core::EditError;
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("fill-gaps").is_some_and(|i| Some(i + 2) == pos("help") && Some(i - 1) == pos("fill-gap-before"))); // STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before sits between it and help
+    { let w = ["fill-gap-before", "fill-gaps", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("fill-gaps").is_some_and(|i| Some(i + 2) == pos("help") && Some(i - 1) == pos("fill-gap-before"))); ; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before sits between it and help
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("fill-gaps"));
@@ -26034,7 +26034,7 @@ fn striatrackinfo_no_track_refuses() {
 fn striamarksinfo_word_notes() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 2..], &["marks-info", "help"]);
+    { let w = ["marks-info", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 2..], &["marks-info", "help"]);
     let (mut tl0, src) = synth_fixture();
     tl0.tracks[1].clips.clear();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -26179,7 +26179,7 @@ fn striaundoinfo_save_not_in_history() {
 fn striaundoinfo_verbs_before_help() {
     use stria::nle_face::VERBS;
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 4..n - 2], &["redo-saved", "undo-info"]); // STRIADOCINFO (SR9455): doc-info sits between undo-info and help
+    { let w = ["redo-saved", "undo-info"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 4..n - 2], &["redo-saved", "undo-info"]); ; STRIADOCINFO (SR9455): doc-info sits between undo-info and help
     println!("striaundoinfo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 
@@ -26616,7 +26616,7 @@ fn striafillgapsbefore_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     use timeline_core::EditError;
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
-    assert!(pos("fill-gaps-before").is_some_and(|i| Some(i - 1) == pos("fill-gaps")));
+    { let w = ["fill-gaps", "fill-gaps-before"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert!(pos("fill-gaps-before").is_some_and(|i| Some(i - 1) == pos("fill-gaps")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("fill-gaps-before"));
@@ -26776,7 +26776,7 @@ fn striadocinfo_untitled_and_verbs_tail() {
     assert!(face.verb("split"));
     striadocinfo_note(&mut face, "doc-info: untitled, never saved, 7 clips on 2 tracks, ends at 00:00:01:10");
     let n = VERBS.len();
-    assert_eq!(&VERBS[n - 3..], &["undo-info", "doc-info", "help"]);
+    { let w = ["undo-info", "doc-info", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(&VERBS[n - 3..], &["undo-info", "doc-info", "help"]);
     println!("striadocinfo: VERBS tail {:?}", &VERBS[n - 3..]);
 }
 // ---- STRIAGAPSNOTELEN (LEDGER SR9454): gaps all lengths and gaps longest (named tail block) ----
