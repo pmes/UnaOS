@@ -5429,7 +5429,7 @@ fn striagapinfokey_keys_and_help() {
 
 // ---- STRIAGAPINFONEXTKEY (LEDGER SR9786): the gap-info total chord (named tail block) ----
 
-/// Synth fixture (fps 25; V1 A 0..10, B 10..20, gap 20..25, A 25..35): the chord `Ctrl+Alt+Shift+A` (BrowserKey) notes
+/// Synth fixture (fps 25; V1 A 0..10, B 10..20, gap 20..25, A 25..35): the chord `Alt+Shift+percent` (BrowserKey) notes
 /// the gap words' track's gap count and summed length against its end; with V1's gap gone it notes `no gap on V1`. A view
 /// word: no undo step, not dirty, the playhead and timeline untouched. The chord's name as BrowserText is not taken.
 #[test]
@@ -5438,19 +5438,19 @@ fn striagapinfonextkey_chord() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
-    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Alt+Shift+A".into())), "a chord name is read from BrowserKey only");
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+percent".into())), "a chord name is read from BrowserKey only");
     assert_eq!(face.note, None);
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+A".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+percent".into())));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total: V1 1 gap, 00:00:00:05 of 00:00:01:10")));
     assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (5, 0, false));
     assert_eq!(face.state.timeline, tl0);
     let (mut tl0, src) = synth_fixture();
     tl0.tracks[0].clips.truncate(2);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+A".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+percent".into())));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total: no gap on V1")));
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
-    println!("striagapinfonextkey: Ctrl+Alt+Shift+A -> {:?}", face.note);
+    println!("striagapinfonextkey: Alt+Shift+percent -> {:?}", face.note);
 }
 
 /// While the help shows the chord only dismisses it (no note); with no track the chord is refused in `last_error` as the
@@ -5462,24 +5462,24 @@ fn striagapinfonextkey_refused() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("help"));
     assert!(face.help_shown());
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+A".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+percent".into())));
     assert!(!face.help_shown());
     assert_eq!((face.note.as_deref(), face.last_error.as_deref()), (None, None), "the dismiss is not applied");
     let (mut tl0, src) = synth_fixture();
     tl0.tracks.clear();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+A".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+percent".into())));
     assert_eq!(face.last_error.take(), Some(format!("gap-info total: {}", timeline_core::EditError::NoTrack)));
     assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
     println!("striagapinfonextkey: help dismissed, no track refused");
 }
 
-/// KEYS has exactly one `Ctrl+Alt+Shift+A` row, bound to `gap-info total`, which is not a VERBS word (the key reader's
+/// KEYS has exactly one `Alt+Shift+percent` row, bound to `gap-info total`, which is not a VERBS word (the key reader's
 /// exact term takes it); its help row holds the chord and a phrase that is not the action; `Alt+Shift+A` keeps `gap-info`.
 #[test]
 fn striagapinfonextkey_keys_and_help() {
     use stria::nle_face::VERBS;
-    let rows: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, _)| *k == "Ctrl+Alt+Shift+A").collect();
+    let rows: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, _)| *k == "Alt+Shift+percent").collect();
     assert_eq!(rows.len(), 1);
     let (k, a) = *rows[0];
     assert_eq!(a, "gap-info total");
@@ -5490,4 +5490,81 @@ fn striagapinfonextkey_keys_and_help() {
     assert!(!row.1.is_empty() && row.1 != a, "a phrase, not the action");
     assert_eq!(KEYS.iter().find(|(k, _)| *k == "Alt+Shift+A").map(|r| r.1), Some("gap-info"));
     println!("striagapinfonextkey: {k} -> {a}, help {:?}", help_phrase(a));
+}
+
+// ---- STRIAGAPINFOALLKEY (LEDGER SR9790): the gap-info all chord, and the gap-info total chord rebound (named tail block) ----
+
+/// Synth fixture (fps 25; V1 and A1 each empty 20..25): the chord `Alt+Shift+at` (BrowserKey; the US layout's
+/// Alt+Shift+2) at 22 notes both tracks' gaps in track order, at 5 `gap-info all: no gap at 00:00:00:05`. A view word:
+/// no undo step, not dirty, the playhead and timeline untouched. The chord's name as BrowserText is not taken.
+#[test]
+fn striagapinfoallkey_chord() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+at".into())), "a chord name is read from BrowserKey only");
+    assert_eq!(face.note, None);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+at".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05; A1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false));
+    face.state.seek(5);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+at".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info all: no gap at 00:00:00:05")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (5, 0, false));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striagapinfoallkey: Alt+Shift+at -> {:?}", face.note);
+}
+
+/// While the help shows the chord only dismisses it (no note); with no track the chord is refused in `last_error` as the
+/// word is, the undo depth and the timeline unchanged.
+#[test]
+fn striagapinfoallkey_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("help"));
+    assert!(face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+at".into())));
+    assert!(!face.help_shown());
+    assert_eq!((face.note.as_deref(), face.last_error.as_deref()), (None, None), "the dismiss is not applied");
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+at".into())));
+    assert_eq!(face.last_error.take(), Some(format!("gap-info all: {}", timeline_core::EditError::NoTrack)));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), (tl0, 0, false));
+    println!("striagapinfoallkey: help dismissed, no track refused");
+}
+
+/// KEYS has exactly one `Alt+Shift+at` row, bound to `gap-info all`, which is not a VERBS word (the key reader's exact
+/// term takes it); its help row holds the chord and a phrase that is not the action. `gap-info total` is on
+/// `Alt+Shift+percent` (rebound by SR9790), `Alt+Shift+A` keeps `gap-info`, and no row spells `Ctrl+Alt+Shift+A`.
+#[test]
+fn striagapinfoallkey_keys_and_help() {
+    let rows: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, _)| *k == "Alt+Shift+at").collect();
+    assert_eq!(rows.len(), 1);
+    let (k, a) = *rows[0];
+    assert_eq!(a, "gap-info all");
+    assert!(!VERBS.contains(&a), "the key reader's exact term, not the VERBS road");
+    let help = help_rows();
+    let row = help.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+    assert_eq!(row.1, help_phrase(a));
+    assert!(!row.1.is_empty() && row.1 != a, "a phrase, not the action");
+    assert_eq!(KEYS.iter().find(|(k, _)| *k == "Alt+Shift+percent").map(|r| r.1), Some("gap-info total"));
+    assert_eq!(KEYS.iter().find(|(k, _)| *k == "Alt+Shift+A").map(|r| r.1), Some("gap-info"));
+    assert!(!KEYS.iter().any(|(k, _)| *k == "Ctrl+Alt+Shift+A"));
+    println!("striagapinfoallkey: {k} -> {a}, help {:?}", help_phrase(a));
+}
+
+/// quartzite's GTK key path takes Ctrl / Meta with a / A, c / C, v / V (select-all, copy, paste) and returns before the
+/// key line, so such a KEYS row could never reach `Face::key`: no row spells one.
+#[test]
+fn striagapinfoallkey_no_eaten_chord() {
+    for &(k, a) in KEYS {
+        let Some((mods, sym)) = k.rsplit_once('+') else { continue };
+        let ctrl_or_meta = mods.split('+').any(|m| m == "Ctrl" || m == "Meta");
+        assert!(!(ctrl_or_meta && matches!(sym, "a" | "A" | "c" | "C" | "v" | "V")), "{k} -> {a}: quartzite eats this chord before the key line");
+    }
+    println!("striagapinfoallkey: no eaten chord in {} keys", KEYS.len());
 }

@@ -393,7 +393,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
     ("Alt+Shift+M", "track-marks sel"), // STRIATRACKMARKSSELKEY (SR9762): GTK chord, the in / out marks to the selected clip's track span (file tail)
     ("Alt+Shift+A", "gap-info"), // STRIAGAPINFOKEY (SR9779): GTK chord, the gap under the playhead on the gap words' track (file tail)
-    ("Ctrl+Alt+Shift+A", "gap-info total"), // STRIAGAPINFONEXTKEY (SR9786): GTK chord, the gap count and summed length of the gap words' track (file tail)
+    ("Alt+Shift+percent", "gap-info total"), // STRIAGAPINFONEXTKEY (SR9786): GTK chord, the gap count and summed length of the gap words' track (file tail); STRIAGAPINFOALLKEY (SR9790): rebound from Ctrl+Alt+Shift+A, which quartzite's GTK key path takes as select-all before the key line (the US layout's Alt+Shift+5)
+    ("Alt+Shift+at", "gap-info all"), // STRIAGAPINFOALLKEY (SR9790): GTK chord (the US layout's Alt+Shift+2), the gap under the playhead on every track (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -503,7 +504,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "track-marks sel" || act == "gap-info total" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIATRACKMARKSSELKEY (SR9762): the track-marks sel chord, the same road; STRIAGAPINFONEXTKEY (SR9786): the gap-info total chord, the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "track-marks sel" || act == "gap-info total" || act == "gap-info all" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIATRACKMARKSSELKEY (SR9762): the track-marks sel chord, the same road; STRIAGAPINFONEXTKEY (SR9786): the gap-info total chord, the same road; STRIAGAPINFOALLKEY (SR9790): the gap-info all chord, the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2616,6 +2617,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("track-marks sel", "marks to the selected clip's track"), // STRIATRACKMARKSSELKEY (SR9762)
     ("gap-info", "say the gap at the playhead"), // STRIAGAPINFOKEY (SR9779)
     ("gap-info total", "say how much of the track is gap"), // STRIAGAPINFONEXTKEY (SR9786)
+    ("gap-info all", "say the gap at the playhead on every track"), // STRIAGAPINFOALLKEY (SR9790)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3974,3 +3976,17 @@ impl Face {
 // distinct blobs). The HELP row phrases it. Fold note: the KEYS and HELP rows sit right after STRIAGAPINFOKEY's (SR9779).
 // Owed: NLE-GAP-INFO-TOTAL-KEY-APPKIT (AppKit sends no Alt chord as BrowserKey; the twin of this cut's
 // NLE-GAP-INFO-KEY-APPKIT); NLE-GAP-INFO-KERNEL stays the parent's.
+
+// ---- STRIAGAPINFOALLKEY (LEDGER SR9790): the gap-info all chord, and the gap-info total chord rebound (named tail block) ----
+// NLE-GAP-INFO-ALL-KEY, built by SR9790. `Alt+Shift+at` (a KEYS row; `at` is the keysym of the US layout's Shift+2, so
+// GTK sends `Alt+` `Shift+` then `at` as BrowserKey, read from quartzite's gtk image_view.rs key path, not run) fires
+// `gap-info all` (STRIAGAPINFOALL SR9637): the gap under the playhead on every track that has one, in track order, or
+// `gap-info all: no gap at <tc>`; refused with no track as `gap-info all: no such track`. A view word: no commit, no undo
+// step, not dirty. `gap-info all` is not a VERBS word, so it rides the key reader's ONE dispatch line by one exact `||`
+// term after SR9786's `gap-info total`, then `Face::verb` -> `gap_word` -> `gap_info_word` -> `gap_info_all_word` as they
+// stand: no new parser, no new word fn. The rebind: quartzite's GTK key path takes Ctrl/Meta with a/A (and c/C, v/V) as
+// select-all (copy, paste) and returns before the key line, so SR9786's `Ctrl+Alt+Shift+A` never reached `Face::key`;
+// its row moves in place to `Alt+Shift+percent` (the US layout's Alt+Shift+5). Both spellings were free on every stria
+// ref replayed (931 refs, 760 distinct blobs). nle.rs `striagapinfoallkey_no_eaten_chord` fails the next such chord.
+// Fold note: the KEYS and HELP rows sit right after STRIAGAPINFONEXTKEY's (SR9786).
+// Owed: NLE-GAP-INFO-ALL-KEY-APPKIT (AppKit sends no Alt chord as BrowserKey; the twin of this cut's -APPKIT rows).
