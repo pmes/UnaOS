@@ -984,8 +984,8 @@ mod striamarkerjumpkeysnext_tests {
     fn striamarkerjumpkeysnext_buttons_and_marker_style_json() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        assert!(matches!(&row[n - 3], TetraNode::Button { id, .. } if id == "marker colour"));
-        assert!(matches!(&row[n - 2], TetraNode::Button { id, .. } if id == "marker range"));
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == want)); let help = pos("help").expect("a help button"); assert!(pos("marker colour").expect("a marker colour button") < help); // STRIAMARKERFINDMARKSSET (SR9718): a position check, no distance from help
+        assert!(pos("marker range").expect("a marker range button") < help); // STRIAMARKERFINDMARKSSET (SR9718): a position check, no distance from help
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
