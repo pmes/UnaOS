@@ -19735,7 +19735,7 @@ impl Face {
         let clip = &self.state.clipboard;
         let note = match (clip.iter().map(|e| e.2.at).min(), clip.iter().map(|e| e.2.end()).max()) {
             (Some(a), Some(b)) => {
-                let mut idx: Vec<(usize, Kind)> = clip.iter().map(|e| (e.0, e.1)).collect();
+                let mut idx: Vec<(usize, Kind)> = clip.iter().enumerate().map(|(i, e)| (self.state.clipboard_track_now(i).unwrap_or(usize::MAX), e.1)).collect(); // STRIACLIPBOARDSTALETRACK (SR9831): each entry's track as it stands now (timeline_core `EditorState::clipboard_track_now`); a removed one past every index, worded `?` by `clipboard_track`
                 idx.sort_by_key(|e| e.0);
                 idx.dedup_by_key(|e| e.0);
                 let labels: Vec<String> = idx.iter().map(|&(t, k)| clipboard_track(tl, t, k)).collect();

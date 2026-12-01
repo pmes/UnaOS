@@ -9209,3 +9209,77 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIACLIPBOARDSTALETRACK (LEDGER SR9831): the clipboard's tracks followed (named tail block) ----
+
+/// V1 + A1 at 25 fps, two clips on each over one 100-tick source.
+fn striaclipboardstaletrack_state() -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 20)];
+    }
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// `clipboard_track_now` follows each copied track through `track+` / `track-` and their undo / redo; the recorded index
+/// (paste's layout) does not move; a removed track is `None` and stays so after its removal is undone.
+#[test]
+fn striaclipboardstaletrack_track_now_add_remove() {
+    let mut st = striaclipboardstaletrack_state();
+    assert_eq!(st.clipboard_track_now(0), None, "an empty clipboard");
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1), st.clipboard_track_now(2)), (Some(0), Some(1), None));
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1)), (Some(0), Some(2)), "A1 moved to index 2");
+    assert_eq!((st.clipboard[0].0, st.clipboard[1].0), (0, 1), "the recorded indices (paste's layout) are untouched");
+    assert!(st.undo());
+    assert_eq!(st.clipboard_track_now(1), Some(1), "undo takes it back");
+    assert!(st.redo());
+    assert_eq!(st.clipboard_track_now(1), Some(2), "redo forward again");
+    assert_eq!(st.verb("track- A"), Some(Ok(())));
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1)), (Some(0), None), "A1 removed");
+    assert!(st.undo());
+    assert_eq!(st.clipboard_track_now(1), None, "gone stays gone, as the selection");
+}
+
+/// `track-down` (`retrack_swap`) and `track-dup` (`dup_track`) move the followed tracks as they move the selection.
+#[test]
+fn striaclipboardstaletrack_track_now_swap_dup() {
+    let mut st = striaclipboardstaletrack_state();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!(st.verb("track-down"), Some(Ok(())));
+    assert_eq!(st.clipboard_track_now(0), Some(1), "V1 swapped to index 1");
+    let mut st = striaclipboardstaletrack_state();
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.clipboard_track_now(0), Some(2), "the copy of V1 lands at 1, A1 moves to 2");
+}
+
+/// A writer that replaces the clipboard without the reset leaves the followed list out of step: `clipboard_track_now`
+/// answers the RECORDED index (SR9501's old note), never a followed index belonging to other entries.
+#[test]
+fn striaclipboardstaletrack_track_now_out_of_step() {
+    let mut st = striaclipboardstaletrack_state();
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    assert_eq!(st.clipboard_track_now(1), Some(2), "in step: followed");
+    let c = st.clipboard[1].2;
+    st.clipboard = vec![(1, Kind::Audio, c)];
+    assert_eq!(st.clipboard_track_now(0), Some(1), "another length: the recorded index");
+    let v = st.clipboard[0].2;
+    st.clipboard = vec![(1, Kind::Audio, c), (0, Kind::Video, v)];
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1)), (Some(1), Some(0)), "other recorded indices: the recorded ones");
+    st.clipboard.clear();
+    assert_eq!(st.clipboard_track_now(0), None, "emptied: no entry");
+}

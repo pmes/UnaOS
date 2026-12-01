@@ -28816,3 +28816,55 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACLIPBOARDSTALETRACK (LEDGER SR9831): clipboard-info names each copied track as it stands now (named tail block) ----
+
+/// After `track+` / `track-` / `track-down` / `track-dup`, `clipboard-info` names the track each copied clip came from
+/// where it is NOW, and `?` once it was removed (the old index would name the track that slid into it).
+#[test]
+fn striaclipboardstaletrack_face_note_follows_tracks() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("track+ video"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 2 clips from V1 and A1, 00:00:01:10"), "A1 moved to index 2, still A1");
+
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("track+ video"));
+    assert!(face.verb("track+ audio"));
+    face.state.select(2, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from A1, 00:00:00:10"));
+    assert!(face.verb("track- A"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from ?, 00:00:00:10"), "index 2 now holds the empty A1: the copied one is gone");
+    assert!(face.verb("undo"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from ?, 00:00:00:10"), "gone stays gone after undo");
+
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("track+ video"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("track-down"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from V2, 00:00:00:10"), "V1 swapped down");
+
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("copy"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("track-dup"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from A1, 00:00:00:10"), "the dup lands at 1, A1 at 2");
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
+    assert!(face.verb("clipboard-info"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), before, "a view word");
+    println!("striaclipboardstaletrack: V1 and A1 after track+, ? after track-, V2 after track-down, A1 after track-dup");
+}
