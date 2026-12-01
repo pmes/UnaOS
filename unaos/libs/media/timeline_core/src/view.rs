@@ -1686,7 +1686,7 @@ mod striaclipgainface_tests {
 }
 
 // ---- STRIATRACKMUTESOLO (LEDGER SR837): the mute / solo badges and the inactive rows' dimmed clips (named tail block) ----
-// After the clip arm: every row NOT in `Timeline::active_tracks` (muted, or not soloed while another track is) has each
+// After the clip arm: every row from the first shown row (`row0`) NOT in `Timeline::active_tracks` (muted, or not soloed while another track is) has each
 // clip body averaged half-way with its row colour in place (the canvas has no alpha: this is the half alpha, over whatever
 // the clip arm painted), then each flagged row shows its badge at the left edge: an amber `M` box, a green `S` box beside
 // it. No flag on any track: nothing is touched (every golden unchanged).
@@ -1705,7 +1705,7 @@ fn paint_track_flags(c: &mut Canvas, l: Layout, tl: &Timeline) {
         return;
     }
     let live: Vec<usize> = tl.active_tracks().collect();
-    for (row, tr) in tl.tracks.iter().enumerate().take(l.rows) {
+    for (row, tr) in tl.tracks.iter().enumerate().take(l.rows).skip(l.row0) { // STRIATRACKFLAGSROW0PAINT (SR10175): no badge or dim for a row above the band, as the painter's rows (file tail)
         let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         if !live.contains(&row) {
             let bg = c.put(ROW[row % 2]);
@@ -13746,5 +13746,53 @@ mod striatracklockrow0paint_tests {
         assert_eq!(px(&a0, 307, 18), put(LOCK), "row 0's padlock box at row0 0");
         assert_eq!(px(&a0, 307, 2), put(RULER), "ruler at row0 0");
         std::println!("striatracklockrow0paint: row0 1 -> the ruler's right end stays plain");
+    }
+}
+// ---- STRIATRACKFLAGSROW0PAINT (LEDGER SR10175): no mute / solo badge or dim above the band (named tail block) ----
+// NLE-TRACK-FLAGS-ROW0-PAINT. `paint_track_flags` dimmed an inactive row's clip bodies and painted its M / S badges by
+// `row_y` for every row, so with the band scrolled (`row0` > 0) a hidden row's dim reached the ruler at every row step and
+// its badges at the 24 px step. Its loop now takes the painter's own row guard `.skip(l.row0)`; row0 0 paints the old bytes.
+
+#[cfg(test)]
+mod striatrackflagsrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 24 px, three Audio rows (clip 0..10, x 0..80), rows 0 and 1 muted, scrolled to row0 1: ruler_y 0,
+    /// tracks_y 16, hidden row 0 at y -8. Hand-worked: on the base row 0's dim covered x 1..79, y 0..14 of the ruler
+    /// ([28,28,30]) and its M box x 2..13, y 0..5; now x 1..80, y 0..8 is all RULER (second tick at x 0 from y 8, short
+    /// ticks y >= 13, no labels, no markers, playhead x 0). Row 1's badge (2, 18) is MUTE and its body (40, 25) the half-way
+    /// blend with ROW[1]; at row0 0, (2, 18) is row 0's badge and (2, 2) RULER. Written, not run.
+    #[test]
+    fn striatrackflagsrow0paint_ruler_is_plain_when_scrolled() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..3 {
+            let t = tl.add_track(Kind::Audio);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        let tl = tl.set_track_flags(0, true, false).unwrap().set_track_flags(1, true, false).unwrap();
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_rows(Role::Tracks, 24);
+        assert_eq!((l.ruler_y, l.tracks_y, l.row_h, l.row0_max()), (0, RULER_H, 24, 2));
+        let s = l.with_row0(1);
+        assert_eq!((s.row0, s.row_y(0), s.row_y(1)), (1, -8, 16));
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..8usize {
+            for x in 1..80usize {
+                assert_eq!(px(&b, x, y), put(RULER), "ruler ({x}, {y}) at row0 1");
+            }
+        }
+        assert_eq!(px(&b, 2, 18), put(MUTE), "row 1's M badge");
+        let (live, bg) = (clip_colour(0, Kind::Audio), ROW[1]);
+        let half = [((live[0] as u16 + bg[0] as u16) / 2) as u8, ((live[1] as u16 + bg[1] as u16) / 2) as u8, ((live[2] as u16 + bg[2] as u16) / 2) as u8, 255];
+        assert_eq!(px(&b, 40, 25), put(half), "row 1's dimmed body");
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 2, 18), put(MUTE), "row 0's M badge at row0 0");
+        assert_eq!(px(&a0, 2, 2), put(RULER), "ruler at row0 0");
+        std::println!("striatrackflagsrow0paint: row0 1 -> the ruler keeps its plain grey over a hidden muted row");
     }
 }
