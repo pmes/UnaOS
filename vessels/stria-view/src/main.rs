@@ -8571,3 +8571,21 @@ mod striaselectkind_tests {
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
 }
+// ---- STRIASPLITERRORWORD (LEDGER SR9932): a refused `--do split-count:<n>` words split-count (named tail block) ----
+#[cfg(test)]
+mod striaspliterrorword_tests {
+    use super::*;
+
+    /// `--do at:12:0,split-count:1` is refused with split-count's own text (never split-every's) and changes nothing.
+    #[test]
+    fn striaspliterrorword_do_split_count_refusal() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,split-count:1");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("split-count: one whole number n of 2 or more"), "{errors:?}");
+        assert!(!errors[0].contains("split-every"), "{errors:?}");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+        println!("striaspliterrorword: {}", errors[0]);
+    }
+}

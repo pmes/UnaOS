@@ -6153,7 +6153,7 @@ fn striaclipheal_word_heals_the_selection_in_one_commit() {
 
 /// `Timeline::split_count`: B[20,30)@10 by 3 is 4 + 3 + 3 and A[0,10)@0 by 4 is 3 + 3 + 2 + 2 (the remainder ticks one
 /// each to the first pieces); n under 2, a clip shorter than n (refusing the whole word) and more than
-/// `SPLIT_EVERY_MAX` pieces are `SplitEvery`; no pick is `NoClip`.
+/// `SPLIT_EVERY_MAX` pieces are `SplitCount`; no pick is `NoClip`.
 #[test]
 fn striasplitcount_model_equal_pieces() {
     let (tl, a, b) = base();
@@ -6165,14 +6165,14 @@ fn striasplitcount_model_equal_pieces() {
     let t4 = tl.split_count(&[(0, 0)], 4).unwrap();
     let lens: Vec<i64> = t4.tracks[0].clips.iter().map(|c| c.len()).collect();
     assert_eq!(lens, vec![3, 3, 2, 2, 10]);
-    assert_eq!(tl.split_count(&[(0, 0)], 1), Err(EditError::SplitEvery));
-    assert_eq!(tl.split_count(&[(0, 0), (0, 1)], 11), Err(EditError::SplitEvery), "both clips are 10 ticks");
+    assert_eq!(tl.split_count(&[(0, 0)], 1), Err(EditError::SplitCount));
+    assert_eq!(tl.split_count(&[(0, 0), (0, 1)], 11), Err(EditError::SplitCount), "both clips are 10 ticks");
     assert_eq!(tl.split_count(&[], 2), Err(EditError::NoClip));
     let mut long = Timeline::new(25);
     let s = long.add_source("L", 1000);
     long.add_track(Kind::Video);
     long.tracks[0].clips = vec![Clip::new(s, 0, 300, 0), Clip::new(s, 300, 600, 300)];
-    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 200), Err(EditError::SplitEvery), "400 pieces > SPLIT_EVERY_MAX");
+    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 200), Err(EditError::SplitCount), "400 pieces > SPLIT_EVERY_MAX");
     assert_eq!(long.split_count(&[(0, 0), (0, 1)], 128).unwrap().tracks[0].clips.len(), 256);
     println!("striasplitcount: B by 3 -> {:?}", t2.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect::<Vec<_>>());
 }
@@ -6199,7 +6199,7 @@ fn striasplitcount_word_is_one_undo_step() {
     let mut bad = EditorState::new(tl.clone());
     bad.select(0, 1).unwrap();
     for w in ["split-count", "split-count x", "split-count 1", "split-count 2 3", "split-count 11"] {
-        assert_eq!(bad.verb(w), Some(Err(EditError::SplitEvery)), "{w}");
+        assert_eq!(bad.verb(w), Some(Err(EditError::SplitCount)), "{w}");
         assert_eq!((bad.undo_depth(), &bad.timeline), (0, &tl), "{w}");
     }
     println!("striasplitcount: set after the word {:?}", st.set);
@@ -9208,4 +9208,44 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!(st.verb("select-audio"), Some(Err(EditError::NoClip)), "A1 is empty");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+// ---- STRIASPLITERRORWORD (LEDGER SR9932): split-count words its own refusal (named tail block) ----
+
+/// Every split-count refusal of the model is `SplitCount` (n under 2, a clip shorter than n, past `SPLIT_EVERY_MAX`
+/// pieces); split-every's refusals stay `SplitEvery`; no pick stays `NoClip`.
+#[test]
+fn striaspliterrorword_model_refusal_names_split_count() {
+    let (tl, _, _) = base();
+    assert_eq!(tl.split_count(&[(0, 0)], 1), Err(EditError::SplitCount), "n under 2");
+    assert_eq!(tl.split_count(&[(0, 0)], 0), Err(EditError::SplitCount), "n under 2");
+    assert_eq!(tl.split_count(&[(0, 0)], 11), Err(EditError::SplitCount), "a 10-tick clip, n 11");
+    assert_eq!(tl.split_count(&[], 2), Err(EditError::NoClip));
+    assert_eq!(tl.split_every(&[(0, 0)], 0), Err(EditError::SplitEvery), "split-every unchanged");
+    let mut long = Timeline::new(25);
+    let s = long.add_source("L", 1000);
+    long.add_track(Kind::Video);
+    long.tracks[0].clips = vec![Clip::new(s, 0, 300, 0), Clip::new(s, 300, 600, 300)];
+    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 200), Err(EditError::SplitCount), "400 pieces");
+    assert_eq!(long.split_every(&[(0, 0)], 1), Err(EditError::SplitEvery), "300 pieces: split-every unchanged");
+    println!("striaspliterrorword: split-count refusals are SplitCount, split-every's SplitEvery");
+}
+
+/// The two texts: split-count's names split-count and never split-every; split-every's is byte-identical. A missing,
+/// non-numeric or extra argument to the word is `SplitCount` and changes nothing.
+#[test]
+fn striaspliterrorword_display_words() {
+    use timeline_core::editor::EditorState;
+    let count = EditError::SplitCount.to_string();
+    assert_eq!(count, "split-count: one whole number n of 2 or more, each clip at least n ticks long, at most 256 pieces in all");
+    assert!(count.starts_with("split-count:") && !count.contains("split-every"));
+    assert_eq!(EditError::SplitEvery.to_string(), "split-every: a length of 1 tick or more, at most 256 pieces");
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    for w in ["split-count", "split-count x", "split-count 2 3", "split-count 1"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::SplitCount)), "{w}");
+        assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "{w}");
+    }
+    assert_eq!(st.verb("split-every 0"), Some(Err(EditError::SplitEvery)));
+    println!("striaspliterrorword: {count}");
 }

@@ -9089,7 +9089,7 @@ mod striaclipreplace_tests {
 // commit-and-select road both split words share: the pieces are found from the spans the selected clips had before the
 // cut, the primary on its clip's head piece; nothing to cut commits nothing. Refused by name with nothing changed: no
 // selection `EditError::NoClip`; a missing / bad / extra argument, n under 2, a clip shorter than n ticks or more than
-// `SPLIT_EVERY_MAX` pieces `EditError::SplitEvery`; a cut inside a transition the model's `EditError::Handle`.
+// `SPLIT_EVERY_MAX` pieces `EditError::SplitCount`; a cut inside a transition the model's `EditError::Handle`.
 impl EditorState {
     /// STRIASPLITCOUNT: commit `tl` (the selection cut into pieces) as ONE undo step and select every piece.
     fn commit_pieces(&mut self, tl: Timeline) -> Result<(), EditError> {
@@ -9134,7 +9134,7 @@ impl EditorState {
         }
         Some(match (w.next().and_then(|a| a.parse::<i64>().ok()), w.next()) {
             (Some(n), None) => self.split_count(n),
-            _ => Err(EditError::SplitEvery),
+            _ => Err(EditError::SplitCount),
         })
     }
 }
