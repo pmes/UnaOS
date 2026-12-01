@@ -3238,16 +3238,16 @@ impl Face {
             let centre = under.or_else(|| clips.iter().position(|c| c.at > ph)).unwrap_or(n - 1);
             let start = if n > CLIP_LIST_CAP { centre.saturating_sub(2).min(n - CLIP_LIST_CAP) } else { 0 }; // STRIACLIPLISTALL (SR9582): the one cap (file tail)
             let end = (start + CLIP_LIST_CAP).min(n); // STRIACLIPLISTALL (SR9582): the one cap (file tail)
-            let items: Vec<String> = (start..end)
+            let mut sum = 0i64; let items: Vec<String> = (start..end) // STRIACLIPLISTLONGTOTAL (SR9703): the worded length
                 .map(|i| {
-                    let e = clip_list_item(tl, clips[i], under == Some(i), long); // STRIACLIPLISTALL (SR9582): the item wording lifted into one fn (file tail); STRIACLIPLISTLONG (SR9672): the length flag
+                    let e = clip_list_item(tl, clips[i], under == Some(i), long); sum += clips[i].len(); // STRIACLIPLISTALL (SR9582): the item wording lifted into one fn (file tail); STRIACLIPLISTLONG (SR9672): the length flag; STRIACLIPLISTLONGTOTAL (SR9703): sum the worded item
                     e
                 })
                 .collect();
             let before = if start > 0 { ".. " } else { "" };
             let after = if end < n { " .." } else { "" };
             let count = if n > CLIP_LIST_CAP { format!("; {n} clip{}", if n == 1 { "" } else { "s" }) } else { String::new() }; // STRIACLIPLISTALL (SR9582): the one cap (file tail)
-            format!("clip-list{}: {label}: {before}{}{after}{count}", if long { " long" } else { "" }, items.join(", ")) // STRIACLIPLISTLONG (SR9672): the head names the long form
+            format!("clip-list{}: {label}: {before}{}{after}{count}{}", if long { " long" } else { "" }, items.join(", "), clip_list_total(tl, sum, long, start > 0 || end < n)) // STRIACLIPLISTLONG (SR9672): the head names the long form; STRIACLIPLISTLONGTOTAL (SR9703): the worded length, `shown` when the window leaves clips out (file tail)
         };
         self.last_error = None;
         self.note = Some(note);
@@ -3423,7 +3423,7 @@ impl Face {
             format!("{head}: no clip") // STRIACLIPLISTREEL (SR9595): the head names the form
         } else {
             let ph = self.state.playhead;
-            let mut left = CLIP_LIST_CAP;
+            let mut left = CLIP_LIST_CAP; let mut sum = 0i64; // STRIACLIPLISTLONGTOTAL (SR9703): the worded length
             let mut parts: Vec<String> = Vec::new();
             for (t, tr) in tl.tracks.iter().enumerate() {
                 let kept: Vec<usize> = if clip_list_on(track, t) { (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel) && clip_list_covers(tl, t, i, here) && clip_list_within(tr.clips[i], marks)).collect() } else { Vec::new() }; if kept.is_empty() { // STRIACLIPLISTREEL (SR9595): a track with no kept clip is skipped (file tail); STRIACLIPLISTTRACK (SR9622): so is a track the filter leaves out (file tail); STRIACLIPLISTHERE (SR9638): only the clip under the tick is kept (file tail); STRIACLIPLISTMARKS (SR9654): only the clips wholly inside the marks (file tail)
@@ -3435,11 +3435,11 @@ impl Face {
                 let under = tl.clip_at(t, ph);
                 let k = kept.len().min(left); // STRIACLIPLISTREEL (SR9595): the kept clips under the one cap
                 left -= k;
-                let items: Vec<String> = kept[..k].iter().map(|&i| clip_list_item(tl, tr.clips[i], under == Some(i), long)).collect(); // STRIACLIPLISTREEL (SR9595): the kept clips through the one item fn; STRIACLIPLISTLONG (SR9672): the length flag
+                let items: Vec<String> = kept[..k].iter().map(|&i| { sum += tr.clips[i].len(); clip_list_item(tl, tr.clips[i], under == Some(i), long) }).collect(); // STRIACLIPLISTREEL (SR9595): the kept clips through the one item fn; STRIACLIPLISTLONG (SR9672): the length flag; STRIACLIPLISTLONGTOTAL (SR9703): sum the worded item
                 parts.push(format!("{}: {}", clip_info_track(tl, t), items.join(", ")));
             }
             let after = if total > CLIP_LIST_CAP { " .." } else { "" };
-            format!("{head}: {total} clip{}: {}{after}", if total == 1 { "" } else { "s" }, parts.join("; ")) // STRIACLIPLISTREEL (SR9595): the head names the form
+            format!("{head}: {total} clip{}: {}{after}{}", if total == 1 { "" } else { "s" }, parts.join("; "), clip_list_total(tl, sum, long, total > CLIP_LIST_CAP)) // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTLONGTOTAL (SR9703): the worded length, `shown` when the cap leaves clips out (file tail)
         };
         self.last_error = None;
         self.note = Some(note);
@@ -3586,4 +3586,17 @@ fn clip_list_long(v: &str) -> (&str, bool) {
 /// STRIACLIPLISTLONG: a listed clip's length suffix, ` +<length>` through `clip_info_time` when `long`, else nothing.
 fn clip_list_len(tl: &Timeline, c: Clip, long: bool) -> String {
     if long { format!(" +{}", clip_info_time(tl, c.len())) } else { String::new() }
+}
+
+// ---- STRIACLIPLISTLONGTOTAL (LEDGER SR9703): long ends the note with the worded length (named tail block) ----
+// `long` on any clip-list form that words a clip ends its note with the summed length of the items it worded, through
+// the chain's one timecode-or-tick writer `clip_info_time`: `, <length> in all` when every matched clip was worded,
+// `, <length> shown` when the cap (THE all walk `Face::clip_list_all`) or the window (the bare word) left some out. The
+// sum rides the two loops that call THE item fn `clip_list_item` as one accumulator each; no second walk. A note that
+// words no clip gains no tail; every form without `long` is byte-identical. A view word: no commit. Owed
+// NLE-CLIP-LIST-LONG-TOTAL-ALL (the length of every matched clip when some are left out).
+
+/// STRIACLIPLISTLONGTOTAL: the note's length tail, `, <length> in all` (or `shown` when `cut`) when `long`, else nothing.
+fn clip_list_total(tl: &Timeline, sum: i64, long: bool, cut: bool) -> String {
+    if long { format!(", {} {}", clip_info_time(tl, sum), if cut { "shown" } else { "in all" }) } else { String::new() }
 }
