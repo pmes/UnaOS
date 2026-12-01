@@ -610,7 +610,7 @@ impl Face {
     }
     /// The pointer moved: a live drag follows it.
     fn hover(&mut self, x: f64, y: f64) -> bool {
-        let hc = self.xform_hover_corner(); if let Some(r) = self.hover_message(x, y) { return r || self.xform_hover_corner() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
+        let hc = self.hover_key(); if let Some(r) = self.hover_message(x, y) { return r || self.hover_key() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIACROPDRAGHANDLES (SR9984): or the hovered crop grab (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
         let Some(d) = self.drag.as_mut() else { return false };
         let before = (d.delta, d.to_track, d.at, d.guide);
         d.update(&self.state, x, y);
@@ -1730,7 +1730,8 @@ impl Face {
             };
         }
         self.stack_paint = self.stack_cache(st, role); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail)
+        let crop_hover = self.crop_hover(st, l, role); // STRIACROPDRAGHANDLES (SR9984): the crop grab a press at the pointer would begin (file tail)
+        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_hover(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), crop_hover.as_ref()), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail); STRIACROPDRAGHANDLES (SR9984): the crop grab under the pointer, its rect and handle (timeline_core view.rs tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
@@ -9835,8 +9836,8 @@ impl Face {
 // placement through [`placement_note`], SR938's line; a refusal is `last_error` as `xform-drag: <e>`), Escape drops it;
 // the one-Surface face keeps its `pointer` through them as `press` / `release` do. Anything else (no drag, a press off a
 // placed rect, the help shown) returns `None`: the old road, unchanged. At the fold this call follows SR962's meter click
-// and precedes SR960's `crop_drag_on` on the same line; SR960's `CropDrag::begin` refuses a placed primary (the seat's
-// fold guard), so a placed clip's press is this drag's and an unplaced clip's picture edge is the crop drag's.
+// and follows SR960's `crop_drag_on` on the same line; `CropDrag::begin` does not look at the placement, so a press it takes
+// (a picture edge, or inside a cropped clip's rect, placed or not) is the crop drag's and the rest of a placed rect is this drag's.
 // NLE-XFORM-NUDGE-BUTTON: `pip left` / `pip right` / `pip up` / `pip down` are VERBS words (their buttons in stria-view),
 // SR975's nudge words through the one `Face::verb` road (`xform_note_verb`).
 
@@ -12049,7 +12050,7 @@ impl Face {
             if self.xform_at.is_none() || matches!(msg, SMessage::BrowserResize(..)) {
                 return None;
             }
-            let lit = self.xform_preview_corner().is_some();
+            let lit = self.preview_key() != (None, 0); // STRIACROPDRAGHANDLES (SR9984): a lit placement corner or crop grab (file tail)
             self.xform_at = None;
             if !lit {
                 return None;
@@ -12062,12 +12063,12 @@ impl Face {
         }
         match *msg {
             SMessage::BrowserMouseMove(x, y, _) => {
-                let before = self.xform_preview_corner();
+                let before = self.preview_key(); // STRIACROPDRAGHANDLES (SR9984): the placement corner and the crop grab (file tail)
                 self.xform_at = Some((x, y));
-                if self.xform_drag.is_some() {
+                if self.xform_drag.is_some() || self.crop_drag.is_some() { // STRIACROPDRAGHANDLES (SR9984): a live crop drag's move goes on to `crop_drag_on` (swallowed here since SR9126) (file tail)
                     return None;
                 }
-                Some(self.xform_preview_corner() != before)
+                Some(self.preview_key() != before) // STRIACROPDRAGHANDLES (SR9984): the placement corner or the crop grab changed (file tail)
             }
             SMessage::BrowserButton { x, y, .. } => {
                 self.xform_at = Some((x, y));
@@ -20110,5 +20111,42 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles on the preview picture (named tail block) ----
+// NLE-CROP-DRAG-HANDLES on the face: `paint_role`'s paint line hands [`Face::crop_hover`] to timeline_core's
+// `view::paint_crop_hover`: the crop drag a press at THE pointer would begin (`view::CropDrag::hover`, the press rule
+// `crop_drag_on` runs, over the painted state, the layout the press reads and the preview still's size), the pointer being
+// SR9107's `pointer` on one Surface and SR9126's `xform_at` on the split preview Surface. `Face::hover`'s first line compares
+// [`Face::hover_key`] and `xform_split_pointer` compares [`Face::preview_key`] before and after a move (the placement corner
+// and the crop grab together), so a bare move repaints only when one changed. Nothing on the tracks Surface, under the
+// help, or with a crop or placement drag live (the drag paints itself). A placed clip's picture edge shows crop handles too:
+// the press there is the crop drag's (`crop_drag_on` runs before `xform_drag_on`). Read-only: no undo step, no dirty.
+
+impl Face {
+    /// STRIACROPDRAGHANDLES (SR9984): the crop grab shown on `role`'s paint of `st` over layout `l`; `None` otherwise.
+    fn crop_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::CropDrag> {
+        if self.help || self.crop_drag.is_some() || self.xform_drag.is_some() {
+            return None;
+        }
+        let (x, y) = match role {
+            Role::Whole => self.pointer?,
+            Role::Preview => self.xform_at?,
+            _ => return None,
+        };
+        let s = self.still.as_ref()?;
+        view::CropDrag::hover(st, l, s.width, s.height, x, y)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): the sides [`Face::crop_hover`] grabs on `role`'s Surface now (0: no grab).
+    fn crop_hover_sides(&self, role: Role) -> u8 {
+        self.crop_hover(&self.state, self.layout_for(role).with_message(self.labels.is_some()), role).map_or(0, |d| d.sides)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): what the pointer's Surface lights now: the placement corner and the crop grab.
+    fn hover_key(&self) -> (Option<u8>, u8) {
+        (self.xform_hover_corner(), self.crop_hover_sides(self.pointer_role()))
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): what the split preview Surface lights now: the placement corner and the crop grab.
+    fn preview_key(&self) -> (Option<u8>, u8) {
+        (self.xform_preview_corner(), self.crop_hover_sides(Role::Preview))
     }
 }

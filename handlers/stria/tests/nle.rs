@@ -28816,3 +28816,45 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles drawn before a press (named tail block) ----
+
+/// STRIACROPDRAGHANDLES (SR9984): on one Surface a bare move onto the preview picture's left edge repaints and the face
+/// paints the grab's handle there in SELECT; a move to the uncropped picture's middle repaints it away; a further middle
+/// move asks no repaint; the hover edits nothing.
+#[test]
+fn striacropdraghandles_face_hover_repaints() {
+    let (mut face, (qx, _, qw, _), ym) = striacropmore_face();
+    let plain = face.paint();
+    let w = face.layout().w as usize;
+    let o = (ym as usize * w + qx as usize) * 4;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the left edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &timeline_core::view::SELECT, "the left edge's handle");
+    assert!(face.crop_dragging().is_none(), "no press, no drag");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0, ym, 0)), "off the edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &plain[o..o + 4], "the handle gone");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0 + 1.0, ym, 0)), "a middle move: nothing to repaint");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, depth, false), "hover edits nothing");
+    println!("striacropdraghandles: left-edge hover lit at ({qx}, {ym}), gone in the middle");
+}
+
+/// STRIACROPDRAGHANDLES (SR9984): split, a preview-Surface move onto the picture's left edge repaints and the preview
+/// Surface paints the handle; a tracks-Surface move unlights it with a repaint.
+#[test]
+fn striacropdraghandles_split_preview_hover() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1);
+    face.state.select(0, 0).unwrap();
+    let _ = face.frames();
+    let s = face.still().expect("a preview still").clone();
+    let l = face.layout_for(stria::nle_face::Role::Preview);
+    let q = SizePolicy::Letterbox.place(s.width as usize, s.height as usize, l.w as usize, l.preview_h as usize).dst;
+    let (qx, ym) = (q.x as f64, (q.y + q.h / 2) as f64);
+    let o = ((q.y + q.h / 2) * l.w as usize + q.x) * 4;
+    let plain = face.paint_role(stria::nle_face::Role::Preview);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the preview picture's left edge: repaint");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &timeline_core::view::SELECT);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(5.0, 100.0, 1)), "a tracks-Surface move unlights it");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &plain[o..o + 4]);
+    assert_eq!(face.state.undo_depth(), 0);
+}
