@@ -34387,6 +34387,1277 @@ hello!</pre>
         let t0 = std::time::Instant::now();
         (0..).take_while(move |&i| i < max || t0.elapsed() < FLAKE_WALL)
     }
+
+    // ---- AETHERAUDITSCROLLSTICKY (LEDGER SR1298): scroll and scroll-linked positioning probed against Chromium 158 (named tail block) ----
+    // Every `Chromium 158` value below was MEASURED (not recalled) in the container's headless Chromium 158.0.8127.36 on the same
+    // page (`live_loop_engine`'s HTML, 400x300, deviceScaleFactor 1, served in-process at a 127.0.0.1 URL), with every
+    // non-loopback host refused and the request log asserted empty of them; real wheel / key / click input where the fact is
+    // input, script where it is the API; pixels sampled from a screenshot. One fact per test; each test builds its own engine.
+
+    /// AETHERAUDITSCROLLSTICKY (SR1298): the probe prelude both the engine page and the Chromium oracle run first: `$(id)`,
+    /// `R(node)` = id or nodeName, `Q(id)` = the rounded `getBoundingClientRect` as "l,t,w,h".
+    const AUDIT_SCROLL_PRE: &str = r##"var $ = function (i) { return i === 'doc' ? document : i === 'win' ? window : document.getElementById(i); }; var R = function (x) { return x ? (x.id || x.nodeName) : 'null'; }; var Q = function (i) { var b = $(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); };"##;
+
+    /// AETHERAUDITSCROLLSTICKY (SR1298): `audit_js_page` with `css` in a `<style>` and `setup` after [`AUDIT_SCROLL_PRE`].
+    fn audit_scroll_page(css: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        audit_js_page(&format!("<style>{css}</style>"), body, &format!("{AUDIT_SCROLL_PRE} {setup}"))
+    }
+
+    /// AETHERAUDITSCROLLSTICKY (SR1298): the shell's frames through SR1288's `flake_frames_until` until `expr` reads `want`, or
+    /// has read one value for 15 frames after at least 30, or 120 frames have run (a defect ends on its own value, never on
+    /// the 30 s wall); answers `expr` as it stands.
+    fn audit_scroll_settle(e: &mut crate::AetherEngine, expr: &str, want: &str) -> String {
+        let (mut last, mut same, mut n) = (String::new(), 0usize, 0usize);
+        flake_frames_until(e, |e| {
+            let v = audit_js_probe(e, expr);
+            same = if v == last { same + 1 } else { 0 };
+            last = v;
+            n += 1;
+            last == want || (n >= 30 && same >= 15) || n >= 120
+        });
+        last
+    }
+
+    /// AETHERAUDITSCROLLSTICKY (SR1298): Playwright `mouse.move(x, y)` + `mouse.wheel(dx, dy)`: the pointer, then the shell's wheel.
+    fn audit_scroll_wheel(e: &mut crate::AetherEngine, x: f64, y: f64, dx: f64, dy: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(x, y));
+        e.handle_event(crate::api::events::Event::Scroll(dx, dy));
+    }
+
+    /// (1) a `position: sticky; bottom: 0` footer at flow y 1000, page at rest: stuck to the viewport bottom. Chromium 158: `0,280,100,20`.
+    #[test]
+    fn audit_scroll_sticky_bottom_footer_stuck() {
+        let mut e = audit_scroll_page(r##"#f { position: sticky; bottom: 0; height: 20px; width: 100px }"##, r##"<div style="height:1000px"></div><div id="f"></div><div style="height:1000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,280,100,20"##), r##"0,280,100,20"##);
+    }
+
+    /// (2) the same footer after `scrollTo(0, 900)`: back at its flow place (y 100). Chromium 158: `0,100,100,20`.
+    #[test]
+    fn audit_scroll_sticky_bottom_footer_in_flow() {
+        let mut e = audit_scroll_page(r##"#f { position: sticky; bottom: 0; height: 20px; width: 100px }"##, r##"<div style="height:1000px"></div><div id="f"></div><div style="height:1000px"></div>"##, r##"scrollTo(0, 900)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,100,100,20"##), r##"0,100,100,20"##);
+    }
+
+    /// (3) a sticky header in a 300px section at y 100, `scrollTo(0, 250)`: stuck at the top. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn audit_scroll_sticky_section_mid() {
+        let mut e = audit_scroll_page(r##"#s { height: 300px; margin-top: 100px } #hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div id="s"><div id="hd"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 250)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,0,100,20"##), r##"0,0,100,20"##);
+    }
+
+    /// (4) the same header at `scrollTo(0, 390)`: the section end (viewport y 10) pushes it to -10. Chromium 158: `0,-10,100,20`.
+    #[test]
+    fn audit_scroll_sticky_section_pushed_partly() {
+        let mut e = audit_scroll_page(r##"#s { height: 300px; margin-top: 100px } #hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div id="s"><div id="hd"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 390)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,-10,100,20"##), r##"0,-10,100,20"##);
+    }
+
+    /// (5) two 200px sections each with a sticky heading, `scrollTo(0, 190)`: the first is pushed to -10, the second in flow at 10. Chromium 158: `0,-10,100,20 0,10,100,20`.
+    #[test]
+    fn audit_scroll_sticky_stacked_first_pushed() {
+        let mut e = audit_scroll_page(r##".s { height: 200px } .s h2 { position: sticky; top: 0; height: 20px; margin: 0; width: 100px }"##, r##"<div class="s"><h2 id="a"></h2></div><div class="s"><h2 id="b"></h2></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 190)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('a') + ' ' + Q('b')"##, r##"0,-10,100,20 0,10,100,20"##), r##"0,-10,100,20 0,10,100,20"##);
+    }
+
+    /// (6) the same at `scrollTo(0, 250)`: the first carried off (-70), the second stuck at 0. Chromium 158: `0,-70,100,20 0,0,100,20`.
+    #[test]
+    fn audit_scroll_sticky_stacked_second_stuck() {
+        let mut e = audit_scroll_page(r##".s { height: 200px } .s h2 { position: sticky; top: 0; height: 20px; margin: 0; width: 100px }"##, r##"<div class="s"><h2 id="a"></h2></div><div class="s"><h2 id="b"></h2></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 250)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('a') + ' ' + Q('b')"##, r##"0,-70,100,20 0,0,100,20"##), r##"0,-70,100,20 0,0,100,20"##);
+    }
+
+    /// (7) the same at `scrollTo(0, 100)`: the first stuck at 0, the second in flow at 100. Chromium 158: `0,0,100,20 0,100,100,20`.
+    #[test]
+    fn audit_scroll_sticky_stacked_rest() {
+        let mut e = audit_scroll_page(r##".s { height: 200px } .s h2 { position: sticky; top: 0; height: 20px; margin: 0; width: 100px }"##, r##"<div class="s"><h2 id="a"></h2></div><div class="s"><h2 id="b"></h2></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('a') + ' ' + Q('b')"##, r##"0,0,100,20 0,100,100,20"##), r##"0,0,100,20 0,100,100,20"##);
+    }
+
+    /// (8) a sticky header inside an unscrolled `overflow: auto` wrapper at y 200, the WINDOW scrolled to 220: it sticks to the wrapper, so it rides with the page (top 10). Chromium 158: `0,10,100,20`.
+    #[test]
+    fn audit_scroll_sticky_in_auto_wrapper_window_scroll() {
+        let mut e = audit_scroll_page(r##"#w { height: 150px; overflow: auto; margin-top: 200px } #hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div id="w"><div style="height:30px"></div><div id="hd"></div><div style="height:400px"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 220)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,10,100,20"##), r##"0,10,100,20"##);
+    }
+
+    /// (9) a sticky header under an ancestor with only `overflow-x: hidden` (the real-site "sticky does not work" case), `scrollTo(0, 100)`: the ancestor is its scroller, so it scrolls away (top -50). Chromium 158: `0,-50,100,20`.
+    #[test]
+    fn audit_scroll_sticky_overflow_x_hidden_ancestor() {
+        let mut e = audit_scroll_page(r##"#o { overflow-x: hidden } #hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div style="height:50px"></div><div id="o"><div id="hd"></div><div style="height:500px"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,-50,100,20"##), r##"0,-50,100,20"##);
+    }
+
+    /// (10) a green `z-index: 1` sticky header over later `position: relative` red blocks, `scrollTo(0, 100)`: green at (5, 5). Chromium 158: `[[0,255,0]]`.
+    #[test]
+    fn audit_scroll_sticky_z_index_over_later() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; height: 40px; background: rgb(0, 255, 0); z-index: 1 } .r { position: relative; height: 100px; background: rgb(255, 0, 0) }"##, r##"<div id="hd"></div><div class="r"></div><div class="r"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"100"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(5, 5)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(0, 255, 0)]);
+    }
+
+    /// (11) the same header without z-index: the later positioned red block paints over it (red at (5, 5)). Chromium 158: `[[255,0,0]]`.
+    #[test]
+    fn audit_scroll_sticky_no_z_index_later_paints_over() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; height: 40px; background: rgb(0, 255, 0) } .r { position: relative; height: 100px; background: rgb(255, 0, 0) }"##, r##"<div id="hd"></div><div class="r"></div><div class="r"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"100"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(5, 5)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(255, 0, 0)]);
+    }
+
+    /// (12) a `position: sticky; left: 0` first column in a 200px x-scrolled wrapper, `scrollLeft = 150`: stays at left 0. Chromium 158: `0,0,100,30`.
+    #[test]
+    fn audit_scroll_sticky_left_first_column() {
+        let mut e = audit_scroll_page(r##"#w { width: 200px; overflow-x: auto } #row { display: flex; width: 600px } #row > div { flex: none; width: 100px; height: 30px } #c0 { position: sticky; left: 0 }"##, r##"<div id="w"><div id="row"><div id="c0"></div><div id="c1"></div><div></div><div></div><div></div><div></div></div></div>"##, r##"$('w').scrollLeft = 150"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('c0')"##, r##"0,0,100,30"##), r##"0,0,100,30"##);
+    }
+
+    /// (13) its non-sticky neighbour scrolls: left 100 - 150 = -50. Chromium 158: `-50,0,100,30`.
+    #[test]
+    fn audit_scroll_sticky_left_neighbour_scrolls() {
+        let mut e = audit_scroll_page(r##"#w { width: 200px; overflow-x: auto } #row { display: flex; width: 600px } #row > div { flex: none; width: 100px; height: 30px } #c0 { position: sticky; left: 0 }"##, r##"<div id="w"><div id="row"><div id="c0"></div><div id="c1"></div><div></div><div></div><div></div><div></div></div></div>"##, r##"$('w').scrollLeft = 150"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('c1')"##, r##"-50,0,100,30"##), r##"-50,0,100,30"##);
+    }
+
+    /// (14) a sticky header in a flex column, `scrollTo(0, 100)`: stuck at 0. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn audit_scroll_sticky_flex_column_header() {
+        let mut e = audit_scroll_page(r##"#f { display: flex; flex-direction: column } #hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div id="f"><div style="height:50px"></div><div id="hd"></div><div style="height:1500px"></div></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,0,100,20"##), r##"0,0,100,20"##);
+    }
+
+    /// (15) a flex-row sidebar with `align-self: flex-start; position: sticky; top: 0`, `scrollTo(0, 200)`: stuck at 0. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_scroll_sticky_flex_row_sidebar_start() {
+        let mut e = audit_scroll_page(r##"#f { display: flex } #sb { position: sticky; top: 0; align-self: flex-start; width: 100px; height: 50px } #m { height: 1500px; flex: 1 }"##, r##"<div style="height:50px"></div><div id="f"><div id="sb"></div><div id="m"></div></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('sb')"##, r##"0,0,100,50"##), r##"0,0,100,50"##);
+    }
+
+    /// (16) a stretched sticky sidebar (as tall as the row) has no room to stick: top 50 - 200 = -150. Chromium 158: `0,-150,100,1500`.
+    #[test]
+    fn audit_scroll_sticky_flex_row_sidebar_stretched() {
+        let mut e = audit_scroll_page(r##"#f { display: flex } #sb { position: sticky; top: 0; width: 100px } #m { height: 1500px; flex: 1 }"##, r##"<div style="height:50px"></div><div id="f"><div id="sb"></div><div id="m"></div></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('sb')"##, r##"0,-150,100,1500"##), r##"0,-150,100,1500"##);
+    }
+
+    /// (17) a grid item with `align-self: start; position: sticky; top: 0`, `scrollTo(0, 200)`: stuck at 0. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_scroll_sticky_grid_item_start() {
+        let mut e = audit_scroll_page(r##"#g { display: grid; grid-template-columns: 100px 1fr } #sb { position: sticky; top: 0; align-self: start; height: 50px } #m { height: 1500px }"##, r##"<div style="height:50px"></div><div id="g"><div id="sb"></div><div id="m"></div></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('sb')"##, r##"0,0,100,50"##), r##"0,0,100,50"##);
+    }
+
+    /// (18) a sticky header at flow y 50 stuck after `scrollTo(0, 150)`: offsetTop includes the stick offset (150). Chromium 158: `150`.
+    #[test]
+    fn audit_scroll_sticky_offset_top_while_stuck() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div style="height:50px"></div><div id="hd"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 150)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('hd').offsetTop"##, r##"150"##), r##"150"##);
+    }
+
+    /// (19) the same header: rect top + scrollY is the stuck place, 150. Chromium 158: `150`.
+    #[test]
+    fn audit_scroll_sticky_rect_plus_scroll_while_stuck() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div style="height:50px"></div><div id="hd"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 150)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round($('hd').getBoundingClientRect().top + scrollY)"##, r##"150"##), r##"150"##);
+    }
+
+    /// (20) KNOWN DEFECT: a sticky `top: 50%` header (of the 300px scrollport), `scrollTo(0, 200)`: stuck at 150. Chromium 158: `0,150,100,20`. Today: `0,-150,100,20`. Cause: `set_inset_px` (unaos/libs/web/layout_core/src/css.rs:1913) clears a percentage side, so a `top: 50%` sticky box has no constraint and scrolls away; css-position-3 resolves it against the scrollport. Owed AETHER-STICKY-PERCENT-INSET.
+    #[test]
+    fn audit_scroll_sticky_top_percent_known_defect() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 50%; height: 20px; width: 100px }"##, r##"<div style="height:50px"></div><div id="hd"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,-150,100,20"##), r##"0,-150,100,20"##, r##"today (Chromium 158: 0,150,100,20)"##);
+    }
+
+    /// (21) a sticky `top: -10px` header, `scrollTo(0, 200)`: stuck at -10. Chromium 158: `0,-10,100,20`.
+    #[test]
+    fn audit_scroll_sticky_top_negative() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: -10px; height: 20px; width: 100px }"##, r##"<div style="height:50px"></div><div id="hd"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,-10,100,20"##), r##"0,-10,100,20"##);
+    }
+
+    /// (22) a sticky `top: 0` header with `margin-top: 30px`, `scrollTo(0, 200)`: the border box sticks at 0. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn audit_scroll_sticky_margin_top() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; margin-top: 30px; height: 20px; width: 100px }"##, r##"<div style="height:50px"></div><div id="hd"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"0,0,100,20"##), r##"0,0,100,20"##);
+    }
+
+    /// (23) a sticky header inside a `transform: translateX(10px)` block still sticks: (10, 0). Chromium 158: `10,0,100,20`.
+    #[test]
+    fn audit_scroll_sticky_in_transformed_ancestor() {
+        let mut e = audit_scroll_page(r##"#t { transform: translateX(10px) } #hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div id="t"><div style="height:50px"></div><div id="hd"></div><div style="height:1500px"></div></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('hd')"##, r##"10,0,100,20"##), r##"10,0,100,20"##);
+    }
+
+    /// (24) a green sticky header at flow y 100, `scrollTo(0, 150)`: green at (5, 5), white at (5, 40). Chromium 158: `[[0,255,0],[255,255,255]]`.
+    #[test]
+    fn audit_scroll_sticky_paint_mid_scroll() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; height: 30px; width: 100px; background: rgb(0, 255, 0) }"##, r##"<div style="height:100px"></div><div id="hd"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 150)"##);
+        audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"150"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(5, 5), (5, 40)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(0, 255, 0), (255, 255, 255)]);
+    }
+
+    /// (25) the "is stuck" idiom: a 1px sentinel above the header observed by an IntersectionObserver reports stuck after `scrollTo(0, 200)`. Chromium 158: `stuck:false,stuck:true`.
+    #[test]
+    fn audit_scroll_sticky_is_stuck_observer() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; height: 20px }"##, r##"<div style="height:100px"></div><div id="sen" style="height:1px"></div><div id="hd"></div><div style="height:2000px"></div>"##, r##"new IntersectionObserver(function (es) { es.forEach(function (x) { L('stuck:' + !x.isIntersecting); }); }).observe($('sen')); setTimeout(function () { scrollTo(0, 200); }, 100)"##);
+        live_loop_frames(&mut e, r##"stuck:false,stuck:true"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"stuck:false,stuck:true"##);
+    }
+
+    /// (26) a green fixed box over blue content after `scrollTo(0, 500)`: green at (5, 5), blue beside it at (150, 5). Chromium 158: `[[0,255,0],[0,0,255]]`.
+    #[test]
+    fn audit_scroll_fixed_paint_after_scroll() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; top: 0; left: 0; width: 100px; height: 40px; background: rgb(0, 255, 0) } .b { height: 100px; background: rgb(0, 0, 255) }"##, r##"<div id="f"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div>"##, r##"scrollTo(0, 500)"##);
+        audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"500"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(5, 5), (150, 5)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(0, 255, 0), (0, 0, 255)]);
+    }
+
+    /// (27) a red block at page y 550 under the fixed box after `scrollTo(0, 500)` paints at viewport y 50 (red at (150, 55), white at (150, 75)). Chromium 158: `[[255,0,0],[255,255,255]]`.
+    #[test]
+    fn audit_scroll_fixed_paint_content_scrolled() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; top: 0; left: 0; width: 100px; height: 40px; background: rgb(0, 255, 0) } #r { position: absolute; top: 550px; left: 0; width: 200px; height: 20px; background: rgb(255, 0, 0) }"##, r##"<div id="f"></div><div id="r"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 500)"##);
+        audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"500"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(150, 55), (150, 75)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(255, 0, 0), (255, 255, 255)]);
+    }
+
+    /// (28) a fixed `top: 0; left: 0` box inside a `filter: blur(0px)` box at (30, 50): that box is its containing block (30, 50). Chromium 158: `30,50,10,10`.
+    #[test]
+    fn audit_scroll_fixed_in_filter_rest() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; filter: blur(0px) } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"30,50,10,10"##), r##"30,50,10,10"##);
+    }
+
+    /// (29) the same fixed box inside `filter: blur(0px)` after `scrollTo(0, 100)`: it scrolls with the page (30, -50). Chromium 158: `30,-50,10,10`.
+    #[test]
+    fn audit_scroll_fixed_in_filter_scrolled() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; filter: blur(0px) } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"30,-50,10,10"##), r##"30,-50,10,10"##);
+    }
+
+    /// (30) KNOWN DEFECT: a fixed `top: 0; left: 0` box inside a `will-change: transform` box at (30, 50): that box is its containing block (30, 50). Chromium 158: `30,50,10,10`. Today: `0,0,10,10`. Cause: `fixed_transform_cb` (unaos/libs/web/layout_core/src/tree.rs:4441) takes the transform family and `filter` as a fixed box's containing block, but not `will-change: transform`, `contain: paint` or `perspective`, which also establish one. Owed AETHER-FIXED-CONTAINING-BLOCK-PROPS.
+    #[test]
+    fn audit_scroll_fixed_in_will_change_rest_known_defect() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; will-change: transform } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,10,10"##), r##"0,0,10,10"##, r##"today (Chromium 158: 30,50,10,10)"##);
+    }
+
+    /// (31) KNOWN DEFECT: the same fixed box inside `will-change: transform` after `scrollTo(0, 100)`: it scrolls with the page (30, -50). Chromium 158: `30,-50,10,10`. Today: `0,0,10,10`. Cause: `fixed_transform_cb` (unaos/libs/web/layout_core/src/tree.rs:4441) takes the transform family and `filter` as a fixed box's containing block, but not `will-change: transform`, `contain: paint` or `perspective`, which also establish one. Owed AETHER-FIXED-CONTAINING-BLOCK-PROPS.
+    #[test]
+    fn audit_scroll_fixed_in_will_change_scrolled_known_defect() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; will-change: transform } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,10,10"##), r##"0,0,10,10"##, r##"today (Chromium 158: 30,-50,10,10)"##);
+    }
+
+    /// (32) KNOWN DEFECT: a fixed `top: 0; left: 0` box inside a `contain: paint` box at (30, 50): that box is its containing block (30, 50). Chromium 158: `30,50,10,10`. Today: `0,0,10,10`. Cause: `fixed_transform_cb` (unaos/libs/web/layout_core/src/tree.rs:4441) takes the transform family and `filter` as a fixed box's containing block, but not `will-change: transform`, `contain: paint` or `perspective`, which also establish one. Owed AETHER-FIXED-CONTAINING-BLOCK-PROPS.
+    #[test]
+    fn audit_scroll_fixed_in_contain_paint_rest_known_defect() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; contain: paint } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,10,10"##), r##"0,0,10,10"##, r##"today (Chromium 158: 30,50,10,10)"##);
+    }
+
+    /// (33) KNOWN DEFECT: the same fixed box inside `contain: paint` after `scrollTo(0, 100)`: it scrolls with the page (30, -50). Chromium 158: `30,-50,10,10`. Today: `0,0,10,10`. Cause: `fixed_transform_cb` (unaos/libs/web/layout_core/src/tree.rs:4441) takes the transform family and `filter` as a fixed box's containing block, but not `will-change: transform`, `contain: paint` or `perspective`, which also establish one. Owed AETHER-FIXED-CONTAINING-BLOCK-PROPS.
+    #[test]
+    fn audit_scroll_fixed_in_contain_paint_scrolled_known_defect() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; contain: paint } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,10,10"##), r##"0,0,10,10"##, r##"today (Chromium 158: 30,-50,10,10)"##);
+    }
+
+    /// (34) KNOWN DEFECT: a fixed `top: 0; left: 0` box inside a `perspective: 100px` box at (30, 50): that box is its containing block (30, 50). Chromium 158: `30,50,10,10`. Today: `0,0,10,10`. Cause: `fixed_transform_cb` (unaos/libs/web/layout_core/src/tree.rs:4441) takes the transform family and `filter` as a fixed box's containing block, but not `will-change: transform`, `contain: paint` or `perspective`, which also establish one. Owed AETHER-FIXED-CONTAINING-BLOCK-PROPS.
+    #[test]
+    fn audit_scroll_fixed_in_perspective_rest_known_defect() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; perspective: 100px } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,10,10"##), r##"0,0,10,10"##, r##"today (Chromium 158: 30,50,10,10)"##);
+    }
+
+    /// (35) KNOWN DEFECT: the same fixed box inside `perspective: 100px` after `scrollTo(0, 100)`: it scrolls with the page (30, -50). Chromium 158: `30,-50,10,10`. Today: `0,0,10,10`. Cause: `fixed_transform_cb` (unaos/libs/web/layout_core/src/tree.rs:4441) takes the transform family and `filter` as a fixed box's containing block, but not `will-change: transform`, `contain: paint` or `perspective`, which also establish one. Owed AETHER-FIXED-CONTAINING-BLOCK-PROPS.
+    #[test]
+    fn audit_scroll_fixed_in_perspective_scrolled_known_defect() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; perspective: 100px } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,10,10"##), r##"0,0,10,10"##, r##"today (Chromium 158: 30,-50,10,10)"##);
+    }
+
+    /// (36) a fixed box inside a `transform: translateX(0)` box at (30, 50) after `scrollTo(0, 100)`: it scrolls with the page (30, -50). Chromium 158: `30,-50,10,10`.
+    #[test]
+    fn audit_scroll_fixed_in_transform_scrolled() {
+        let mut e = audit_scroll_page(r##"#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; transform: translateX(0) } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }"##, r##"<div id="p"><div id="f"></div></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"30,-50,10,10"##), r##"30,-50,10,10"##);
+    }
+
+    /// (37) a `position: fixed; bottom: 0; right: 0` box after `scrollTo(0, 400)`: still at the corner (350, 280). Chromium 158: `350,280,50,20`.
+    #[test]
+    fn audit_scroll_fixed_bottom_right_after_scroll() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; bottom: 0; right: 0; width: 50px; height: 20px }"##, r##"<div id="f"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 400)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"350,280,50,20"##), r##"350,280,50,20"##);
+    }
+
+    /// (38) a fixed box over a scrolled list: `elementFromPoint(10, 10)` after `scrollTo(0, 500)` is the fixed box. Chromium 158: `f`.
+    #[test]
+    fn audit_scroll_fixed_hit_element_from_point() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; top: 0; left: 0; width: 100px; height: 50px; z-index: 1 } .i { height: 50px }"##, r##"<div id="f"></div><div id="list"><div class="i" id="i0"></div><div class="i" id="i1"></div><div class="i" id="i2"></div><div class="i" id="i3"></div><div class="i" id="i4"></div><div class="i" id="i5"></div><div class="i" id="i6"></div><div class="i" id="i7"></div><div class="i" id="i8"></div><div class="i" id="i9"></div><div class="i" id="i10"></div><div class="i" id="i11"></div><div class="i" id="i12"></div><div class="i" id="i13"></div><div class="i" id="i14"></div><div class="i" id="i15"></div><div class="i" id="i16"></div><div class="i" id="i17"></div><div class="i" id="i18"></div><div class="i" id="i19"></div><div class="i" id="i20"></div><div class="i" id="i21"></div><div class="i" id="i22"></div><div class="i" id="i23"></div><div class="i" id="i24"></div><div class="i" id="i25"></div><div class="i" id="i26"></div><div class="i" id="i27"></div><div class="i" id="i28"></div><div class="i" id="i29"></div><div class="i" id="i30"></div><div class="i" id="i31"></div><div class="i" id="i32"></div><div class="i" id="i33"></div><div class="i" id="i34"></div><div class="i" id="i35"></div><div class="i" id="i36"></div><div class="i" id="i37"></div><div class="i" id="i38"></div><div class="i" id="i39"></div></div>"##, r##"scrollTo(0, 500)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"R(document.elementFromPoint(10, 10))"##, r##"f"##), r##"f"##);
+    }
+
+    /// (39) a real click at (10, 10) over the scrolled list targets the fixed box. Chromium 158: `click:f`.
+    #[test]
+    fn audit_scroll_fixed_hit_real_click() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; top: 0; left: 0; width: 100px; height: 50px; z-index: 1 } .i { height: 50px }"##, r##"<div id="f"></div><div id="list"><div class="i" id="i0"></div><div class="i" id="i1"></div><div class="i" id="i2"></div><div class="i" id="i3"></div><div class="i" id="i4"></div><div class="i" id="i5"></div><div class="i" id="i6"></div><div class="i" id="i7"></div><div class="i" id="i8"></div><div class="i" id="i9"></div><div class="i" id="i10"></div><div class="i" id="i11"></div><div class="i" id="i12"></div><div class="i" id="i13"></div><div class="i" id="i14"></div><div class="i" id="i15"></div><div class="i" id="i16"></div><div class="i" id="i17"></div><div class="i" id="i18"></div><div class="i" id="i19"></div><div class="i" id="i20"></div><div class="i" id="i21"></div><div class="i" id="i22"></div><div class="i" id="i23"></div><div class="i" id="i24"></div><div class="i" id="i25"></div><div class="i" id="i26"></div><div class="i" id="i27"></div><div class="i" id="i28"></div><div class="i" id="i29"></div><div class="i" id="i30"></div><div class="i" id="i31"></div><div class="i" id="i32"></div><div class="i" id="i33"></div><div class="i" id="i34"></div><div class="i" id="i35"></div><div class="i" id="i36"></div><div class="i" id="i37"></div><div class="i" id="i38"></div><div class="i" id="i39"></div></div>"##, r##"scrollTo(0, 500); document.addEventListener('click', function (e) { L('click:' + R(e.target)); })"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseDown(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseUp(10.0, 10.0));
+        live_loop_frames(&mut e, r##"click:f"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"click:f"##);
+    }
+
+    /// (40) beside the fixed box, `elementFromPoint(200, 10)` after `scrollTo(0, 500)` is list item 10 (page y 510). Chromium 158: `i10`.
+    #[test]
+    fn audit_scroll_fixed_hit_beside_lands_on_list() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; top: 0; left: 0; width: 100px; height: 50px; z-index: 1 } .i { height: 50px }"##, r##"<div id="f"></div><div id="list"><div class="i" id="i0"></div><div class="i" id="i1"></div><div class="i" id="i2"></div><div class="i" id="i3"></div><div class="i" id="i4"></div><div class="i" id="i5"></div><div class="i" id="i6"></div><div class="i" id="i7"></div><div class="i" id="i8"></div><div class="i" id="i9"></div><div class="i" id="i10"></div><div class="i" id="i11"></div><div class="i" id="i12"></div><div class="i" id="i13"></div><div class="i" id="i14"></div><div class="i" id="i15"></div><div class="i" id="i16"></div><div class="i" id="i17"></div><div class="i" id="i18"></div><div class="i" id="i19"></div><div class="i" id="i20"></div><div class="i" id="i21"></div><div class="i" id="i22"></div><div class="i" id="i23"></div><div class="i" id="i24"></div><div class="i" id="i25"></div><div class="i" id="i26"></div><div class="i" id="i27"></div><div class="i" id="i28"></div><div class="i" id="i29"></div><div class="i" id="i30"></div><div class="i" id="i31"></div><div class="i" id="i32"></div><div class="i" id="i33"></div><div class="i" id="i34"></div><div class="i" id="i35"></div><div class="i" id="i36"></div><div class="i" id="i37"></div><div class="i" id="i38"></div><div class="i" id="i39"></div></div>"##, r##"scrollTo(0, 500)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"R(document.elementFromPoint(200, 10))"##, r##"i10"##), r##"i10"##);
+    }
+
+    /// (41) KNOWN DEFECT: a green 80x80 fixed box inside a 50x50 `overflow: hidden` box at (100, 100) is not clipped: green at (5, 5) and (70, 70). Chromium 158: `[[0,255,0],[0,255,0]]`. Today: `[(255, 255, 255), (255, 255, 255)]`. Cause: the ancestor's overflow clip is applied to the fixed descendant (whose containing block is the viewport, so css-overflow-3 says it is not clipped); the painter's clip push was not traced further. Owed AETHER-FIXED-ESCAPES-OVERFLOW-CLIP.
+    #[test]
+    fn audit_scroll_fixed_not_clipped_by_overflow_hidden_known_defect() {
+        let mut e = audit_scroll_page(r##"#o { position: absolute; left: 100px; top: 100px; width: 50px; height: 50px; overflow: hidden } #f { position: fixed; top: 0; left: 0; width: 80px; height: 80px; background: rgb(0, 255, 0) }"##, r##"<div id="o"><div id="f"></div></div>"##, r##""##);
+        audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,80,80"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(5, 5), (70, 70)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(255, 255, 255), (255, 255, 255)], "today (Chromium 158: [[0,255,0],[0,255,0]])");
+    }
+
+    /// (42) an `inset: 0` fixed overlay after `scrollTo(0, 500)` covers the viewport: 0,0,400,300. Chromium 158: `0,0,400,300`.
+    #[test]
+    fn audit_scroll_fixed_inset_overlay_rect() {
+        let mut e = audit_scroll_page(r##"#m { position: fixed; inset: 0; background: rgba(0, 0, 255, 1) }"##, r##"<div id="m"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 500)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('m')"##, r##"0,0,400,300"##), r##"0,0,400,300"##);
+    }
+
+    /// (43) the same overlay paints the far corner (395, 295) blue. Chromium 158: `[[0,0,255]]`.
+    #[test]
+    fn audit_scroll_fixed_inset_overlay_corner_pixel() {
+        let mut e = audit_scroll_page(r##"#m { position: fixed; inset: 0; background: rgb(0, 0, 255) }"##, r##"<div id="m"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 500)"##);
+        audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"500"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(395, 295)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(0, 0, 255)]);
+    }
+
+    /// (44) a fixed box inside an `overflow: auto` scroller: `scrollTop = 100` on the scroller leaves it at (10, 10). Chromium 158: `10,10,20,20`.
+    #[test]
+    fn audit_scroll_fixed_in_scroller_not_moved() {
+        let mut e = audit_scroll_page(r##"#s { height: 150px; overflow: auto } #f { position: fixed; top: 10px; left: 10px; width: 20px; height: 20px }"##, r##"<div id="s"><div id="f"></div><div style="height:600px"></div></div>"##, r##"$('s').scrollTop = 100"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"10,10,20,20"##), r##"10,10,20,20"##);
+    }
+
+    /// (45) KNOWN DEFECT: a fixed box with no offsets sits at its static position (y 100) and stays there after `scrollTo(0, 50)`. Chromium 158: `0,100,20,20`. Today: `0,50,20,20`. Cause: a fixed box with every inset `auto` keeps taffy's static place in document space and scrolls with the page; `fixed_viewport` (unaos/libs/web/layout_core/src/tree.rs:2915) re-places only the specified insets against the viewport; not traced further. Owed AETHER-FIXED-STATIC-POSITION.
+    #[test]
+    fn audit_scroll_fixed_auto_offsets_static_position_known_defect() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; width: 20px; height: 20px }"##, r##"<div style="height:100px"></div><div id="f"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 50)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,50,20,20"##), r##"0,50,20,20"##, r##"today (Chromium 158: 0,100,20,20)"##);
+    }
+
+    /// (46) a fixed `width: 50%` box inside a 100px block resolves against the viewport: 200 wide. Chromium 158: `0,0,200,10`.
+    #[test]
+    fn audit_scroll_fixed_percent_width_viewport() {
+        let mut e = audit_scroll_page(r##"#p { width: 100px } #f { position: fixed; top: 0; width: 50%; height: 10px }"##, r##"<div id="p"><div id="f"></div></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,200,10"##), r##"0,0,200,10"##);
+    }
+
+    /// (47) a fixed `height: 100%` box is the viewport height, 300. Chromium 158: `0,0,10,300`.
+    #[test]
+    fn audit_scroll_fixed_percent_height_viewport() {
+        let mut e = audit_scroll_page(r##"#f { position: fixed; top: 0; width: 10px; height: 100% }"##, r##"<div style="height:50px"><div id="f"></div></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Q('f')"##, r##"0,0,10,300"##), r##"0,0,10,300"##);
+    }
+
+    /// (48) `scrollTo({ top: 150 })`. Chromium 158: `150`.
+    #[test]
+    fn audit_scroll_api_scroll_to_options_top() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo({ top: 150 })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"150"##), r##"150"##);
+    }
+
+    /// (49) `scrollTo({ top: 160, behavior: 'instant' })` reads back in the same task. Chromium 158: `sync:160`.
+    #[test]
+    fn audit_scroll_api_scroll_to_options_instant() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo({ top: 160, behavior: 'instant' }); L('sync:' + Math.round(scrollY))"##);
+        live_loop_frames(&mut e, r##"sync:160"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"sync:160"##);
+    }
+
+    /// (50) `window.scroll(0, 40)`. Chromium 158: `40`.
+    #[test]
+    fn audit_scroll_api_window_scroll_alias() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scroll(0, 40)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"40"##), r##"40"##);
+    }
+
+    /// (51) `scrollBy(0, 50)` twice in one task: 100. Chromium 158: `100`.
+    #[test]
+    fn audit_scroll_api_scroll_by_twice() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollBy(0, 50); scrollBy(0, 50)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"100"##), r##"100"##);
+    }
+
+    /// (52) `scrollTo(70)` with one number argument does not throw and does not scroll. Chromium 158: `ok:0`.
+    #[test]
+    fn audit_scroll_api_scroll_to_one_arg() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"try { scrollTo(70); L('ok:' + Math.round(scrollY)); } catch (x) { L('throw:' + x.name); }"##);
+        live_loop_frames(&mut e, r##"ok:0"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"ok:0"##);
+    }
+
+    /// (53) `scrollTo(200, 0)` on a 1000px-wide page: scrollX 200. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_api_window_scroll_x() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="width:1000px;height:2000px"></div>"##, r##"scrollTo(200, 0)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollX)"##, r##"200"##), r##"200"##);
+    }
+
+    /// (54) the same: pageXOffset 200. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_api_page_x_offset() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="width:1000px;height:2000px"></div>"##, r##"scrollTo(200, 0)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(pageXOffset)"##, r##"200"##), r##"200"##);
+    }
+
+    /// (55) the same: `document.documentElement.scrollLeft` 200. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_api_html_scroll_left() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="width:1000px;height:2000px"></div>"##, r##"scrollTo(200, 0)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"document.documentElement.scrollLeft"##, r##"200"##), r##"200"##);
+    }
+
+    /// (56) `pageYOffset === scrollY` after `scrollTo(0, 120)`. Chromium 158: `true`.
+    #[test]
+    fn audit_scroll_api_page_y_offset_equals() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 120)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"pageYOffset === scrollY"##, r##"true"##), r##"true"##);
+    }
+
+    /// (57) `document.body.scrollTop` is 0 in standards mode after `scrollTo(0, 120)`. Chromium 158: `0`.
+    #[test]
+    fn audit_scroll_api_body_scroll_top_standards() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 120)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"document.body.scrollTop"##, r##"0"##), r##"0"##);
+    }
+
+    /// (58) `document.scrollingElement.scrollTop = 130` scrolls the window. Chromium 158: `130`.
+    #[test]
+    fn audit_scroll_api_scrolling_element_write() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"document.scrollingElement.scrollTop = 130"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"130"##), r##"130"##);
+    }
+
+    /// (59) `document.documentElement.scrollTop = 140` scrolls the window. Chromium 158: `140`.
+    #[test]
+    fn audit_scroll_api_document_element_write() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"document.documentElement.scrollTop = 140"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"140"##), r##"140"##);
+    }
+
+    /// (60) `scrollTo(0, -50)` clamps to 0. Chromium 158: `0`.
+    #[test]
+    fn audit_scroll_api_scroll_to_negative() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 100); scrollTo(0, -50)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##);
+    }
+
+    /// (61) KNOWN DEFECT: `scrollTo(0, 10.5)` at device pixel ratio 1: scrollY. Chromium 158: `11`. Today: `10.5`. Cause: the requested offset is stored unrounded (`request_page_scroll`, handlers/aether/src/layout/mod.rs:644; `request_element_scroll`, :272), while Chromium keeps scroll offsets on device pixels; not traced further. Owed AETHER-SCROLL-OFFSET-PIXEL-SNAP.
+    #[test]
+    fn audit_scroll_api_window_fractional_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 10.5)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"scrollY"##, r##"10.5"##), r##"10.5"##, r##"today (Chromium 158: 11)"##);
+    }
+
+    /// (62) KNOWN DEFECT: an element `scrollTop = 10.5` at device pixel ratio 1. Chromium 158: `11`. Today: `10.5`. Cause: the requested offset is stored unrounded (`request_page_scroll`, handlers/aether/src/layout/mod.rs:644; `request_element_scroll`, :272), while Chromium keeps scroll offsets on device pixels; not traced further. Owed AETHER-SCROLL-OFFSET-PIXEL-SNAP.
+    #[test]
+    fn audit_scroll_api_element_fractional_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div></div>"##, r##"$('s').scrollTop = 10.5"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"10.5"##), r##"10.5"##, r##"today (Chromium 158: 11)"##);
+    }
+
+    /// (63) a `scrollTop = 50` write on an `overflow: visible` box (no scroll container) reads 0. Chromium 158: `0`.
+    #[test]
+    fn audit_scroll_api_scroll_top_not_scroller() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px"><div style="height:400px"></div></div>"##, r##"$('s').scrollTop = 50"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"0"##), r##"0"##);
+    }
+
+    /// (64) `el.scroll({ top: 60 })`. Chromium 158: `60`.
+    #[test]
+    fn audit_scroll_api_element_scroll_alias() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div></div>"##, r##"$('s').scroll({ top: 60 })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"60"##), r##"60"##);
+    }
+
+    /// (65) an rtl scroller starts at scrollLeft 0. Chromium 158: `0`.
+    #[test]
+    fn audit_scroll_api_rtl_scroll_left_initial() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" dir="rtl" style="width:200px;height:50px;overflow:auto"><div style="width:600px;height:10px"></div></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"0"##), r##"0"##);
+    }
+
+    /// (66) KNOWN DEFECT: an rtl scroller takes `scrollLeft = -50`. Chromium 158: `-50`. Today: `0`. Cause: `layout_core::scroll::scroll_target` clamps x to [0, max] (unaos/libs/web/layout_core/src/scroll.rs:526); CSSOM View gives an rtl scroller the range [-(scrollWidth - clientWidth), 0]. Owed AETHER-SCROLL-RTL-NEGATIVE-LEFT.
+    #[test]
+    fn audit_scroll_api_rtl_scroll_left_negative_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" dir="rtl" style="width:200px;height:50px;overflow:auto"><div style="width:600px;height:10px"></div></div>"##, r##"$('s').scrollLeft = -50"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"0"##), r##"0"##, r##"today (Chromium 158: -50)"##);
+    }
+
+    /// (67) KNOWN DEFECT: an rtl scroller clamps `scrollTo(-9999, 0)` to -(600 - 200). Chromium 158: `-400`. Today: `0`. Cause: `layout_core::scroll::scroll_target` clamps x to [0, max] (unaos/libs/web/layout_core/src/scroll.rs:526); CSSOM View gives an rtl scroller the range [-(scrollWidth - clientWidth), 0]. Owed AETHER-SCROLL-RTL-NEGATIVE-LEFT.
+    #[test]
+    fn audit_scroll_api_rtl_scroll_left_clamp_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" dir="rtl" style="width:200px;height:50px;overflow:auto"><div style="width:600px;height:10px"></div></div>"##, r##"$('s').scrollTo(-9999, 0)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"0"##), r##"0"##, r##"today (Chromium 158: -400)"##);
+    }
+
+    /// (68) `scrollIntoView()` on a target at y 600: block start, scrollY 600. Chromium 158: `600`.
+    #[test]
+    fn audit_scroll_siv_default_start() {
+        let mut e = audit_scroll_page(r##"#t { height: 50px; width: 50px }"##, r##"<div style="height:600px"></div><div id="t"></div><div style="height:2000px"></div>"##, r##"$('t').scrollIntoView()"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"600"##), r##"600"##);
+    }
+
+    /// (69) the same: inline nearest, no horizontal scroll (scrollX 0). Chromium 158: `0`.
+    #[test]
+    fn audit_scroll_siv_default_no_x() {
+        let mut e = audit_scroll_page(r##"#t { height: 50px; width: 50px }"##, r##"<div style="height:600px"></div><div id="t"></div><div style="height:2000px"></div>"##, r##"$('t').scrollIntoView()"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollX)"##, r##"0"##), r##"0"##);
+    }
+
+    /// (70) `scrollIntoView({ block: 'end' })`: 600 + 50 - 300 = 350. Chromium 158: `350`.
+    #[test]
+    fn audit_scroll_siv_block_end() {
+        let mut e = audit_scroll_page(r##"#t { height: 50px; width: 50px }"##, r##"<div style="height:600px"></div><div id="t"></div><div style="height:2000px"></div>"##, r##"$('t').scrollIntoView({ block: 'end' })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"350"##), r##"350"##);
+    }
+
+    /// (71) `scrollIntoView(false)` aligns the end: 350. Chromium 158: `350`.
+    #[test]
+    fn audit_scroll_siv_false_is_end() {
+        let mut e = audit_scroll_page(r##"#t { height: 50px; width: 50px }"##, r##"<div style="height:600px"></div><div id="t"></div><div style="height:2000px"></div>"##, r##"$('t').scrollIntoView(false)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"350"##), r##"350"##);
+    }
+
+    /// (72) `scrollIntoView({ block: 'nearest' })` on a visible target does not scroll (stays 20). Chromium 158: `20`.
+    #[test]
+    fn audit_scroll_siv_nearest_visible_no_scroll() {
+        let mut e = audit_scroll_page(r##"#t { height: 50px; width: 50px }"##, r##"<div style="height:100px"></div><div id="t"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 20); $('t').scrollIntoView({ block: 'nearest' })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"20"##), r##"20"##);
+    }
+
+    /// (73) `scrollIntoView({ behavior: 'smooth' })` lands at 600. Chromium 158: `600`.
+    #[test]
+    fn audit_scroll_siv_smooth_lands() {
+        let mut e = audit_scroll_page(r##"#t { height: 50px; width: 50px }"##, r##"<div style="height:600px"></div><div id="t"></div><div style="height:2000px"></div>"##, r##"$('t').scrollIntoView({ behavior: 'smooth' })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"600"##), r##"600"##);
+    }
+
+    /// (74) `scrollIntoView()` on a target at 300 in a 100px scroller placed at page y 600: the scroller scrolls to 300. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_siv_nested_inner() {
+        let mut e = audit_scroll_page(r##"#s { height: 100px; overflow: auto; margin-top: 600px } #t { height: 20px }"##, r##"<div id="s"><div style="height:300px"></div><div id="t"></div><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('t').scrollIntoView()"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"300"##), r##"300"##);
+    }
+
+    /// (75) the same: the window scrolls to the target, 600. Chromium 158: `600`.
+    #[test]
+    fn audit_scroll_siv_nested_outer() {
+        let mut e = audit_scroll_page(r##"#s { height: 100px; overflow: auto; margin-top: 600px } #t { height: 20px }"##, r##"<div id="s"><div style="height:300px"></div><div id="t"></div><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('t').scrollIntoView()"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"600"##), r##"600"##);
+    }
+
+    /// (76) `scrollIntoView({ inline: 'start' })` on the 7th 50px item of a 200px x-scroller: scrollLeft 300. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_siv_inline_start() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 30px; overflow: auto; display: flex } #s > div { flex: none; width: 50px; height: 20px }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div><div id="t"></div><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##"$('t').scrollIntoView({ inline: 'start' })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"300"##), r##"300"##);
+    }
+
+    /// (77) `scrollIntoView({ inline: 'center' })` on the same item: scrollLeft 225. Chromium 158: `225`.
+    #[test]
+    fn audit_scroll_siv_inline_center() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 30px; overflow: auto; display: flex } #s > div { flex: none; width: 50px; height: 20px }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div><div id="t"></div><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##"$('t').scrollIntoView({ inline: 'center' })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"225"##), r##"225"##);
+    }
+
+    /// (78) `scrollIntoView()` also scrolls an `overflow: hidden` ancestor: 300. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_siv_overflow_hidden_ancestor_scrolls() {
+        let mut e = audit_scroll_page(r##"#s { height: 100px; overflow: hidden } #t { height: 20px }"##, r##"<div id="s"><div style="height:300px"></div><div id="t"></div><div style="height:300px"></div></div>"##, r##"$('t').scrollIntoView()"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"300"##), r##"300"##);
+    }
+
+    /// (79) KNOWN DEFECT: `scrollIntoViewIfNeeded` exists. Chromium 158: `function`. Today: `undefined`. Cause: handlers/aether/src/js/cssom.rs:1765 installs `scrollIntoView` only; Chromium also ships the non-standard `scrollIntoViewIfNeeded`. Owed AETHER-SCROLL-INTO-VIEW-IF-NEEDED.
+    #[test]
+    fn audit_scroll_siv_if_needed_presence_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##""##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"typeof document.body.scrollIntoViewIfNeeded"##, r##"undefined"##), r##"undefined"##, r##"today (Chromium 158: function)"##);
+    }
+
+    /// (80) KNOWN DEFECT: `focus()` on an input at y 800 scrolls it into view (scrollY). Chromium 158: `660`. Today: `0`. Cause: a script `focus()` is adopted by `adopt_script_focus` (handlers/aether/src/lib.rs:2965-2977, "No scroll (as pointer focus)"); HTML's focusing steps scroll the element into view unless `preventScroll` is true. Owed AETHER-SCRIPT-FOCUS-SCROLL (already owed on the AETHERMAC-RUN row by SR1261; pinned here, not re-coined).
+    #[test]
+    fn audit_scroll_focus_scrolls_into_view_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:800px"></div><input id="i" style="height:20px;border:0;padding:0"><div style="height:2000px"></div>"##, r##"$('i').focus()"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 660)"##);
+    }
+
+    /// (81) `focus({ preventScroll: true })` does not scroll. Chromium 158: `0`.
+    #[test]
+    fn audit_scroll_focus_prevent_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:800px"></div><input id="i" style="height:20px;border:0;padding:0"><div style="height:2000px"></div>"##, r##"$('i').focus({ preventScroll: true })"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##);
+    }
+
+    /// (82) KNOWN DEFECT: `focus()` on an input at 300 in a 100px scroller scrolls the scroller. Chromium 158: `260`. Today: `0`. Cause: a script `focus()` is adopted by `adopt_script_focus` (handlers/aether/src/lib.rs:2965-2977, "No scroll (as pointer focus)"); HTML's focusing steps scroll the element into view unless `preventScroll` is true. Owed AETHER-SCRIPT-FOCUS-SCROLL (already owed on the AETHERMAC-RUN row by SR1261; pinned here, not re-coined).
+    #[test]
+    fn audit_scroll_focus_in_scroller_scrolls_it_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:300px"></div><input id="i" style="height:20px;border:0;padding:0"><div style="height:300px"></div></div>"##, r##"$('i').focus()"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 260)"##);
+    }
+
+    /// (83) KNOWN DEFECT: `location.hash = '#t'` scrolls the target at y 500 to the top. Chromium 158: `500`. Today: `0`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_scrolls_to_target_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"location.hash = '#t'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 500)"##);
+    }
+
+    /// (84) KNOWN DEFECT: the order of the first `scroll` and the `hashchange` after `location.hash = '#t'`. Chromium 158: `hashchange,scroll`. Today: `hashchange`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_scroll_hashchange_order_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"addEventListener('scroll', function () { if (!window.s1) { window.s1 = 1; L('scroll'); } }); addEventListener('hashchange', function () { L('hashchange'); }); location.hash = '#t'"##);
+        live_loop_frames(&mut e, r##"hashchange"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"hashchange"##, r##"today (Chromium 158: hashchange,scroll)"##);
+    }
+
+    /// (85) KNOWN DEFECT: fragment navigation honours `scroll-margin-top: 20px`: 480. Chromium 158: `480`. Today: `0`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_scroll_margin_top_known_defect() {
+        let mut e = audit_scroll_page(r##"#t { scroll-margin-top: 20px }"##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"location.hash = '#t'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 480)"##);
+    }
+
+    /// (86) KNOWN DEFECT: fragment navigation honours `html { scroll-padding-top: 30px }` (the fixed-header idiom): 470. Chromium 158: `470`. Today: `0`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_scroll_padding_top_known_defect() {
+        let mut e = audit_scroll_page(r##"html { scroll-padding-top: 30px }"##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"location.hash = '#t'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 470)"##);
+    }
+
+    /// (87) KNOWN DEFECT: a real click on `<a href="#t">` scrolls to the target (y 520). Chromium 158: `520`. Today: `0`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_link_click_scrolls_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<a id="a" href="#t" style="display:block;height:20px;width:100px">go</a><div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseDown(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseUp(10.0, 10.0));
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 520)"##);
+    }
+
+    /// (88) KNOWN DEFECT: a real click on `<a href="#top">` with no `top` id scrolls to the top. Chromium 158: `0`. Today: `400`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_top_link_scrolls_top_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div><a id="a" href="#top" style="position:fixed;top:0;left:0;height:20px;width:100px">top</a>"##, r##"scrollTo(0, 400)"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseDown(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseUp(10.0, 10.0));
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"400"##), r##"400"##, r##"today (Chromium 158: 0)"##);
+    }
+
+    /// (89) KNOWN DEFECT: a real click on `<a href="#">` scrolls to the top. Chromium 158: `0`. Today: `400`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_empty_link_scrolls_top_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div><a id="a" href="#" style="position:fixed;top:0;left:0;height:20px;width:100px">top</a>"##, r##"scrollTo(0, 400)"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseDown(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseUp(10.0, 10.0));
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"400"##), r##"400"##, r##"today (Chromium 158: 0)"##);
+    }
+
+    /// (90) KNOWN DEFECT: `location.hash = '#t'` on a target at 300 inside a 100px scroller scrolls the scroller. Chromium 158: `300`. Today: `0`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_target_in_scroller_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:100px"></div><div id="s" style="height:100px;overflow:auto"><div style="height:300px"></div><div id="t" style="height:20px"></div><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"location.hash = '#t'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 300)"##);
+    }
+
+    /// (91) KNOWN DEFECT: `location.hash = '#n'` scrolls to `<a name="n">` at y 500. Chromium 158: `500`. Today: `0`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_named_anchor_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><a name="n" style="display:block;height:20px"></a><div style="height:2000px"></div>"##, r##"location.hash = '#n'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 500)"##);
+    }
+
+    /// (92) KNOWN DEFECT: `location.hash = '#caf%C3%A9'` finds the id `café` at y 500. Chromium 158: `500`. Today: `0`. Cause: the fragment branch of `navigate` (handlers/aether/src/js/window.rs:769-801) updates the URL, pushes the history entry and queues `hashchange`, but has no HTML "scroll to the fragment" step (the indicated part, its scroll-margin and the scrollport's scroll-padding, the top of the document for `#` and `#top`); a link click reaches the same branch through `navigate_from_link`. Owed AETHER-FRAGMENT-SCROLL.
+    #[test]
+    fn audit_scroll_hash_percent_encoded_id_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="café" style="height:20px"></div><div style="height:2000px"></div>"##, r##"location.hash = '#caf%C3%A9'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##, r##"today (Chromium 158: 500)"##);
+    }
+
+    /// (93) a hash naming no element does not scroll (stays 100). Chromium 158: `100`.
+    #[test]
+    fn audit_scroll_hash_missing_no_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100); location.hash = '#nope'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"100"##), r##"100"##);
+    }
+
+    /// (94) the same still fires `hashchange`. Chromium 158: `hc:#nope`.
+    #[test]
+    fn audit_scroll_hash_missing_fires_hashchange() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"addEventListener('hashchange', function () { L('hc:' + location.hash); }); location.hash = '#nope'"##);
+        live_loop_frames(&mut e, r##"hc:#nope"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"hc:#nope"##);
+    }
+
+    /// (95) setting the same hash twice fires one `hashchange`. Chromium 158: `hc`.
+    #[test]
+    fn audit_scroll_hash_same_twice_one_hashchange() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"addEventListener('hashchange', function () { L('hc'); }); location.hash = '#t'; setTimeout(function () { location.hash = '#t'; }, 100)"##);
+        live_loop_frames(&mut e, r##"hc"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"hc"##);
+    }
+
+    /// (96) KNOWN DEFECT: `:target { background: green }` paints the target after `location.hash = '#t'` (green at (5, 5)). Chromium 158: `[[0,255,0]]`. Today: `[(255, 255, 255)]`. Cause: the element-state matcher (handlers/aether/src/dom/select.rs:291) has no `ElementState::Target` arm: `:target` falls to css_core's attribute-derived `html_state`, which never sees the document URL's fragment. Owed AETHER-CSS-TARGET-PSEUDO.
+    #[test]
+    fn audit_scroll_hash_target_pixel_known_defect() {
+        let mut e = audit_scroll_page(r##"#t:target { background: rgb(0, 255, 0) }"##, r##"<div style="height:500px"></div><div id="t" style="height:40px;width:100px"></div><div style="height:2000px"></div>"##, r##"location.hash = '#t'"##);
+        audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"500"##);
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(5, 5)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(255, 255, 255)], "today (Chromium 158: [[0,255,0]])");
+    }
+
+    /// (97) KNOWN DEFECT: `querySelector(':target')` after `location.hash = '#t'`. Chromium 158: `t`. Today: `null`. Cause: the element-state matcher (handlers/aether/src/dom/select.rs:291) has no `ElementState::Target` arm: `:target` falls to css_core's attribute-derived `html_state`, which never sees the document URL's fragment. Owed AETHER-CSS-TARGET-PSEUDO.
+    #[test]
+    fn audit_scroll_hash_target_query_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"location.hash = '#t'"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"R(document.querySelector(':target'))"##, r##"null"##), r##"null"##, r##"today (Chromium 158: t)"##);
+    }
+
+    /// (98) `history.pushState({}, '', '#t')` does not scroll (stays 100). Chromium 158: `100`.
+    #[test]
+    fn audit_scroll_history_push_state_no_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 100); history.pushState({}, '', '#t')"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"100"##), r##"100"##);
+    }
+
+    /// (99) `history.back()` after a hash jump to y 500 restores scrollY 0. Chromium 158: `0`. This pin passes vacuously today: the hash jump never scrolls (AETHER-FRAGMENT-SCROLL), so there is no offset to restore; it becomes a real check when that word lands.
+    #[test]
+    fn audit_scroll_history_back_restores_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"location.hash = '#t'; setTimeout(function () { history.back(); }, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"0"##), r##"0"##);
+    }
+
+    /// (100) KNOWN DEFECT: `html { scroll-behavior: smooth }`: `scrollTo(0, 500)` reads the old offset in the task. Chromium 158: `sync:0`. Today: `sync:500`. Cause: a window scroll request (`layout::request_page_scroll`, handlers/aether/src/layout/mod.rs:644) carries no behavior and `apply_script_page_scroll` (handlers/aether/src/lib.rs:2731) lands it at once, so the root's `scroll-behavior: smooth` is never consulted in the task's read; not traced further. Owed AETHER-WINDOW-SMOOTH-SCROLL.
+    #[test]
+    fn audit_scroll_smooth_html_sync_read_old_known_defect() {
+        let mut e = audit_scroll_page(r##"html { scroll-behavior: smooth }"##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 500); L('sync:' + Math.round(scrollY))"##);
+        live_loop_frames(&mut e, r##"sync:500"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"sync:500"##, r##"today (Chromium 158: sync:0)"##);
+    }
+
+    /// (101) the same flight lands at 500. Chromium 158: `500`.
+    #[test]
+    fn audit_scroll_smooth_html_lands() {
+        let mut e = audit_scroll_page(r##"html { scroll-behavior: smooth }"##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 500)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"500"##), r##"500"##);
+    }
+
+    /// (102) the same flight fires `scrollend` once, at 500. Chromium 158: `end:500`.
+    #[test]
+    fn audit_scroll_smooth_html_scrollend_once() {
+        let mut e = audit_scroll_page(r##"html { scroll-behavior: smooth }"##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('scrollend', function () { L('end:' + Math.round(scrollY)); }); scrollTo(0, 500)"##);
+        live_loop_frames(&mut e, r##"end:500"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"end:500"##);
+    }
+
+    /// (103) `behavior: 'instant'` overrides `scroll-behavior: smooth`: 500 in the task. Chromium 158: `sync:500`.
+    #[test]
+    fn audit_scroll_smooth_instant_overrides() {
+        let mut e = audit_scroll_page(r##"html { scroll-behavior: smooth }"##, r##"<div style="height:2000px"></div>"##, r##"scrollTo({ top: 500, behavior: 'instant' }); L('sync:' + Math.round(scrollY))"##);
+        live_loop_frames(&mut e, r##"sync:500"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"sync:500"##);
+    }
+
+    /// (104) three `scrollTo` calls in one task fire one `scroll`, reading 150. Chromium 158: `s:150`.
+    #[test]
+    fn audit_scroll_event_coalesced_scroll_to() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('scroll', function () { L('s:' + Math.round(scrollY)); }); scrollTo(0, 50); scrollTo(0, 100); scrollTo(0, 150)"##);
+        live_loop_frames(&mut e, r##"s:150"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"s:150"##);
+    }
+
+    /// (105) `scrollTo` to the current offset fires no `scroll`. Chromium 158: `end`.
+    #[test]
+    fn audit_scroll_event_no_move_no_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 100); setTimeout(function () { addEventListener('scroll', function () { L('s'); }); scrollTo(0, 100); setTimeout(function () { L('end'); }, 200); }, 200)"##);
+        live_loop_frames(&mut e, r##"end"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"end"##);
+    }
+
+    /// (106) an instant script `scrollTo(0, 100)` fires `scrollend` once. Chromium 158: `end:100`.
+    #[test]
+    fn audit_scroll_event_scrollend_after_instant() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('scrollend', function () { L('end:' + Math.round(scrollY)); }); scrollTo(0, 100)"##);
+        live_loop_frames(&mut e, r##"end:100"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"end:100"##);
+    }
+
+    /// (107) an element `scroll` event has bubbles false. Chromium 158: `b:false`.
+    #[test]
+    fn audit_scroll_event_element_bubbles_false() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div></div>"##, r##"$('s').addEventListener('scroll', function (e) { L('b:' + e.bubbles); }); $('s').scrollTop = 50"##);
+        live_loop_frames(&mut e, r##"b:false"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"b:false"##);
+    }
+
+    /// (108) a script-caused `scroll` event is trusted. Chromium 158: `t:true`.
+    #[test]
+    fn audit_scroll_event_element_is_trusted() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div></div>"##, r##"$('s').addEventListener('scroll', function (e) { L('t:' + e.isTrusted); }); $('s').scrollTop = 50"##);
+        live_loop_frames(&mut e, r##"t:true"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"t:true"##);
+    }
+
+    /// (109) a `scroll` event is not cancelable. Chromium 158: `c:false`.
+    #[test]
+    fn audit_scroll_event_element_not_cancelable() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div></div>"##, r##"$('s').addEventListener('scroll', function (e) { L('c:' + e.cancelable); }); $('s').scrollTop = 50"##);
+        live_loop_frames(&mut e, r##"c:false"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"c:false"##);
+    }
+
+    /// (110) the page and an element scrolled in one task: the order of their `scroll` events. Chromium 158: `doc,el`.
+    #[test]
+    fn audit_scroll_event_element_then_page_order() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div></div><div style="height:2000px"></div>"##, r##"$('s').addEventListener('scroll', function () { L('el'); }); addEventListener('scroll', function (e) { if (e.target === document) L('doc'); }); scrollTo(0, 100); $('s').scrollTop = 50"##);
+        live_loop_frames(&mut e, r##"doc,el"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"doc,el"##);
+    }
+
+    /// (111) `window.onscroll` runs. Chromium 158: `on:80`.
+    #[test]
+    fn audit_scroll_event_window_onscroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"window.onscroll = function () { L('on:' + Math.round(scrollY)); }; scrollTo(0, 80)"##);
+        live_loop_frames(&mut e, r##"on:80"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"on:80"##);
+    }
+
+    /// (112) `<body onscroll>` is the window's handler. Chromium 158: `body:90`.
+    #[test]
+    fn audit_scroll_event_body_onscroll_attr() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div><script>document.body.setAttribute("onscroll", "L('body:' + Math.round(scrollY))")</script>"##, r##"scrollTo(0, 90)"##);
+        live_loop_frames(&mut e, r##"body:90"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"body:90"##);
+    }
+
+    /// (113) the rAF-throttled scroll handler reads the final scrollY once. Chromium 158: `raf:250`.
+    #[test]
+    fn audit_scroll_event_raf_throttled_idiom() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"var tk = false; addEventListener('scroll', function () { if (!tk) { tk = true; requestAnimationFrame(function () { L('raf:' + Math.round(scrollY)); tk = false; }); } }); scrollTo(0, 50); scrollTo(0, 250)"##);
+        live_loop_frames(&mut e, r##"raf:250"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"raf:250"##);
+    }
+
+    /// (114) an element `scrollTop = 50` write fires `scrollend` at the element once. Chromium 158: `end:50`.
+    #[test]
+    fn audit_scroll_event_element_scrollend() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div></div>"##, r##"$('s').addEventListener('scrollend', function () { L('end:' + $('s').scrollTop); }); $('s').scrollTop = 50"##);
+        live_loop_frames(&mut e, r##"end:50"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"end:50"##);
+    }
+
+    /// (115) an x-mandatory scroller (200px items, align start), `scrollBy(130, 0)`: snaps to 200. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_snap_x_scroll_by() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 50px; overflow: auto; display: flex; scroll-snap-type: x mandatory;  } #s > div { flex: none; width: 200px; height: 50px; scroll-snap-align: start }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##"$('s').scrollBy(130, 0)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"200"##), r##"200"##);
+    }
+
+    /// (116) the same, `scrollLeft = 70`: snaps back to 0. Chromium 158: `0`.
+    #[test]
+    fn audit_scroll_snap_x_scroll_left_write() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 50px; overflow: auto; display: flex; scroll-snap-type: x mandatory;  } #s > div { flex: none; width: 200px; height: 50px; scroll-snap-align: start }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##"$('s').scrollLeft = 70"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"0"##), r##"0"##);
+    }
+
+    /// (117) a real wheel of 60 on a y-mandatory scroller of 100px items settles on an item. Chromium 158: `100`.
+    #[test]
+    fn audit_scroll_snap_y_wheel_settles() {
+        let mut e = audit_scroll_page(r##"#s { height: 100px; overflow: auto; scroll-snap-type: y mandatory } #s > div { height: 100px; scroll-snap-align: start }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_scroll_wheel(&mut e, 50.0, 50.0, 0.0, 60.0);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"100"##), r##"100"##);
+    }
+
+    /// (118) 100px items with `scroll-snap-align: center` in a 200px scroller, `scrollLeft = 130`: snaps an item centre to the middle. Chromium 158: `150`.
+    #[test]
+    fn audit_scroll_snap_align_center() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 50px; overflow: auto; display: flex; scroll-snap-type: x mandatory;  } #s > div { flex: none; width: 100px; height: 50px; scroll-snap-align: center }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##"$('s').scrollLeft = 130"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"150"##), r##"150"##);
+    }
+
+    /// (119) a y-proximity scroller with 300px items, `scrollTop = 290` (10 from a point): snaps to 300. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_snap_proximity_near() {
+        let mut e = audit_scroll_page(r##"#s { height: 100px; overflow: auto; scroll-snap-type: y proximity } #s > div { height: 300px; scroll-snap-align: start }"##, r##"<div id="s"><div></div><div></div><div></div><div></div></div>"##, r##"$('s').scrollTop = 290"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"300"##), r##"300"##);
+    }
+
+    /// (120) the same, `scrollTop = 150` (far from both points): stays 150. Chromium 158: `150`.
+    #[test]
+    fn audit_scroll_snap_proximity_far() {
+        let mut e = audit_scroll_page(r##"#s { height: 100px; overflow: auto; scroll-snap-type: y proximity } #s > div { height: 300px; scroll-snap-align: start }"##, r##"<div id="s"><div></div><div></div><div></div><div></div></div>"##, r##"$('s').scrollTop = 150"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollTop"##, r##"150"##), r##"150"##);
+    }
+
+    /// (121) KNOWN DEFECT: `scroll-snap-stop: always` items, `scrollBy(650, 0)` from 0. Chromium 158: `200`. Today: `600`. Cause: `scroll-snap-stop` is parsed into `PaintStyle::snap_stop` (unaos/libs/web/layout_core/src/css.rs:716-718) but `snap_offset` (unaos/libs/web/layout_core/src/scroll.rs:405-417) never reads it, so a scroll passes an `always` item. Owed AETHER-SNAP-STOP-ALWAYS.
+    #[test]
+    fn audit_scroll_snap_stop_always_known_defect() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 50px; overflow: auto; display: flex; scroll-snap-type: x mandatory;  } #s > div { flex: none; width: 200px; height: 50px; scroll-snap-align: start } #s > div { scroll-snap-stop: always }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##"$('s').scrollBy(650, 0)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"600"##), r##"600"##, r##"today (Chromium 158: 200)"##);
+    }
+
+    /// (122) `scroll-padding-left: 20px` on the snap container, `scrollLeft = 150`: the snap point moves to 180. Chromium 158: `180`.
+    #[test]
+    fn audit_scroll_snap_scroll_padding() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 50px; overflow: auto; display: flex; scroll-snap-type: x mandatory; scroll-padding-left: 20px } #s > div { flex: none; width: 200px; height: 50px; scroll-snap-align: start }"##, r##"<div id="s"><div></div><div></div><div></div><div></div><div></div><div></div></div>"##, r##"$('s').scrollLeft = 150"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').scrollLeft"##, r##"180"##), r##"180"##);
+    }
+
+    /// (123) KNOWN DEFECT: page snapping (`html { scroll-snap-type: y mandatory }`, 300px sections), `scrollTo(0, 350)`: 300. Chromium 158: `300`. Today: `350`. Cause: the page scroll lands through the `Event::Scroll` arm's document clamp (handlers/aether/src/lib.rs:857-865) with no snap step: `snap_offset` runs for element scrollers only; not traced further. Owed AETHER-SNAP-ROOT-VIEWPORT.
+    #[test]
+    fn audit_scroll_snap_html_page_known_defect() {
+        let mut e = audit_scroll_page(r##"html { scroll-snap-type: y mandatory } .p { height: 300px; scroll-snap-align: start }"##, r##"<div class="p"></div><div class="p"></div><div class="p"></div><div class="p"></div><div class="p"></div><div class="p"></div>"##, r##"scrollTo(0, 350)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"350"##), r##"350"##, r##"today (Chromium 158: 300)"##);
+    }
+
+    /// (124) KNOWN DEFECT: `body { overflow: hidden }` (the modal scroll lock): a real wheel does not scroll. Chromium 158: `0`. Today: `100`. Cause: the `Event::Scroll` arm (handlers/aether/src/lib.rs:857-865), which the wheel and the scroll keys reach, clamps the page offset to the document only and never asks whether the viewport's overflow (propagated from html / body) is `hidden`, which stops user scrolling but not script scrolling. Owed AETHER-VIEWPORT-OVERFLOW-HIDDEN-USER-SCROLL.
+    #[test]
+    fn audit_scroll_lock_body_wheel_known_defect() {
+        let mut e = audit_scroll_page(r##"body { overflow: hidden }"##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_scroll_wheel(&mut e, 50.0, 50.0, 0.0, 100.0);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"100"##), r##"100"##, r##"today (Chromium 158: 0)"##);
+    }
+
+    /// (125) KNOWN DEFECT: the same lock: PageDown does not scroll. Chromium 158: `0`. Today: `263`. Cause: the `Event::Scroll` arm (handlers/aether/src/lib.rs:857-865), which the wheel and the scroll keys reach, clamps the page offset to the document only and never asks whether the viewport's overflow (propagated from html / body) is `hidden`, which stops user scrolling but not script scrolling. Owed AETHER-VIEWPORT-OVERFLOW-HIDDEN-USER-SCROLL.
+    #[test]
+    fn audit_scroll_lock_body_page_down_known_defect() {
+        let mut e = audit_scroll_page(r##"body { overflow: hidden }"##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::KeyDown(r##"PageDown"##.to_string()));
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"263"##), r##"263"##, r##"today (Chromium 158: 0)"##);
+    }
+
+    /// (126) the same lock: `scrollTo(0, 200)` still scrolls. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_lock_body_script_scrolls() {
+        let mut e = audit_scroll_page(r##"body { overflow: hidden }"##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"200"##), r##"200"##);
+    }
+
+    /// (127) setting the lock after scrolling to 200 keeps scrollY 200. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_lock_body_keeps_offset() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 200); setTimeout(function () { document.body.style.overflow = 'hidden'; }, 100)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"200"##), r##"200"##);
+    }
+
+    /// (128) KNOWN DEFECT: `html { overflow: hidden }`: a real wheel does not scroll. Chromium 158: `0`. Today: `100`. Cause: the `Event::Scroll` arm (handlers/aether/src/lib.rs:857-865), which the wheel and the scroll keys reach, clamps the page offset to the document only and never asks whether the viewport's overflow (propagated from html / body) is `hidden`, which stops user scrolling but not script scrolling. Owed AETHER-VIEWPORT-OVERFLOW-HIDDEN-USER-SCROLL.
+    #[test]
+    fn audit_scroll_lock_html_wheel_known_defect() {
+        let mut e = audit_scroll_page(r##"html { overflow: hidden }"##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_scroll_wheel(&mut e, 50.0, 50.0, 0.0, 100.0);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"100"##), r##"100"##, r##"today (Chromium 158: 0)"##);
+    }
+
+    /// (129) `html { overflow: hidden }`: `scrollTo(0, 200)` still scrolls. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_lock_html_script_scrolls() {
+        let mut e = audit_scroll_page(r##"html { overflow: hidden }"##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollY)"##, r##"200"##), r##"200"##);
+    }
+
+    /// (130) `body { overflow-x: hidden }` with a 1000px child (propagated to the viewport): a script `scrollTo(100, 0)` still scrolls it (scrollX 100). Chromium 158: `100`.
+    #[test]
+    fn audit_scroll_lock_body_overflow_x_script_scrolls_x() {
+        let mut e = audit_scroll_page(r##"body { overflow-x: hidden }"##, r##"<div style="width:1000px;height:20px"></div><div style="height:2000px"></div>"##, r##"scrollTo(100, 0)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(scrollX)"##, r##"100"##), r##"100"##);
+    }
+
+    /// (131) the same page: `document.documentElement.scrollWidth`. Chromium 158: `1000`.
+    #[test]
+    fn audit_scroll_lock_body_overflow_x_scroll_width() {
+        let mut e = audit_scroll_page(r##"body { overflow-x: hidden }"##, r##"<div style="width:1000px;height:20px"></div><div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"document.documentElement.scrollWidth"##, r##"1000"##), r##"1000"##);
+    }
+
+    /// (132) `scrollbar-width: none` under classic scrollbars: clientWidth 200. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_scrollbar_width_none_classic() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 100px; overflow: auto; scrollbar-width: none }"##, r##"<div id="s"><div style="height:300px"></div></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').clientWidth"##, r##"200"##), r##"200"##);
+    }
+
+    /// (133) `::-webkit-scrollbar { display: none }` under classic scrollbars: clientWidth 200. Chromium 158: `200`.
+    #[test]
+    fn audit_scroll_scrollbar_webkit_display_none_classic() {
+        let mut e = audit_scroll_page(r##"#s { width: 200px; height: 100px; overflow: auto } #s::-webkit-scrollbar { display: none }"##, r##"<div id="s"><div style="height:300px"></div></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('s').clientWidth"##, r##"200"##), r##"200"##);
+    }
+
+    /// (134) a `position: fixed; inset: 0; overflow: auto` modal over a locked body: `scrollTop = 100` scrolls the modal, not the page. Chromium 158: `100/0`.
+    #[test]
+    fn audit_scroll_modal_scrolls_itself_script() {
+        let mut e = audit_scroll_page(r##"body { overflow: hidden } #m { position: fixed; inset: 0; overflow: auto }"##, r##"<div style="height:2000px"></div><div id="m"><div style="height:900px"></div></div>"##, r##"$('m').scrollTop = 100"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('m').scrollTop + '/' + Math.round(scrollY)"##, r##"100/0"##), r##"100/0"##);
+    }
+
+    /// (135) the same modal: a real wheel scrolls the modal, not the page. Chromium 158: `100/0`.
+    #[test]
+    fn audit_scroll_modal_scrolls_itself_wheel() {
+        let mut e = audit_scroll_page(r##"body { overflow: hidden } #m { position: fixed; inset: 0; overflow: auto }"##, r##"<div style="height:2000px"></div><div id="m"><div style="height:900px"></div></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_scroll_wheel(&mut e, 50.0, 50.0, 0.0, 100.0);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('m').scrollTop + '/' + Math.round(scrollY)"##, r##"100/0"##), r##"100/0"##);
+    }
+
+    /// (136) infinite scroll: a sentinel after a 10-item list appends 10 items on intersect; after scrolling to the end the list has 20. Chromium 158: `20`.
+    #[test]
+    fn audit_scroll_io_infinite_scroll_grows() {
+        let mut e = audit_scroll_page(r##".it { height: 100px }"##, r##"<div id="list"></div><div id="sen" style="height:1px"></div>"##, r##"var add = function () { for (var i = 0; i < 10; i++) { var d = document.createElement('div'); d.className = 'it'; $('list').appendChild(d); } }; add(); new IntersectionObserver(function (es) { if (es[0].isIntersecting) { add(); } }).observe($('sen')); setTimeout(function () { scrollTo(0, 99999); }, 150)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('list').children.length"##, r##"20"##), r##"20"##);
+    }
+
+    /// (137) `rootMargin: '200px'` on a target at 700: not intersecting at rest, intersecting at `scrollTo(0, 250)` (viewport bottom 550 + 200). Chromium 158: `io:false,io:true`.
+    #[test]
+    fn audit_scroll_io_root_margin_early() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:700px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"new IntersectionObserver(function (es) { es.forEach(function (x) { L('io:' + x.isIntersecting); }); }, { rootMargin: '200px' }).observe($('t')); setTimeout(function () { scrollTo(0, 250); }, 150)"##);
+        live_loop_frames(&mut e, r##"io:false,io:true"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"io:false,io:true"##);
+    }
+
+    /// (138) an observer rooted at a scroller: the target at 300 intersects after the scroller scrolls to 250. Chromium 158: `io:false,io:true`.
+    #[test]
+    fn audit_scroll_io_root_scroller_after_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="height:100px;overflow:auto"><div style="height:300px"></div><div id="t" style="height:20px"></div><div style="height:300px"></div></div>"##, r##"new IntersectionObserver(function (es) { es.forEach(function (x) { L('io:' + x.isIntersecting); }); }, { root: $('s') }).observe($('t')); setTimeout(function () { $('s').scrollTop = 250; }, 150)"##);
+        live_loop_frames(&mut e, r##"io:false,io:true"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"io:false,io:true"##);
+    }
+
+    /// (139) thresholds [0, 0.5, 1] on a 100px target at 400 over scrolls to 150 and 250: ratios 0, 0.5, 1. Chromium 158: `0,0.5,1`.
+    #[test]
+    fn audit_scroll_io_threshold_sequence() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:400px"></div><div id="t" style="height:100px"></div><div style="height:2000px"></div>"##, r##"new IntersectionObserver(function (es) { es.forEach(function (x) { L(Math.round(x.intersectionRatio * 10) / 10); }); }, { threshold: [0, 0.5, 1] }).observe($('t')); setTimeout(function () { scrollTo(0, 150); setTimeout(function () { scrollTo(0, 250); }, 150); }, 150)"##);
+        live_loop_frames(&mut e, r##"0,0.5,1"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"0,0.5,1"##);
+    }
+
+    /// (140) a target scrolled out of view reports isIntersecting false. Chromium 158: `io:true,io:false`.
+    #[test]
+    fn audit_scroll_io_exit_not_intersecting() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"new IntersectionObserver(function (es) { es.forEach(function (x) { L('io:' + x.isIntersecting); }); }).observe($('t')); setTimeout(function () { scrollTo(0, 500); }, 150)"##);
+        live_loop_frames(&mut e, r##"io:true,io:false"##, 400);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), r##"io:true,io:false"##);
+    }
+
+    /// (141) KNOWN DEFECT: `content-visibility: auto` computes to auto. Chromium 158: `auto`. Today: `undefined`. Cause: `content-visibility` and `contain-intrinsic-size` have no arm in unaos/libs/web/layout_core/src/css.rs and no entry in the CSSOM property list (handlers/aether/src/js/cssom.rs:51-67), so the computed value is no property and an off-screen section keeps its content height. Owed AETHER-CSS-CONTENT-VISIBILITY.
+    #[test]
+    fn audit_scroll_cv_auto_computed_known_defect() {
+        let mut e = audit_scroll_page(r##"#c { content-visibility: auto }"##, r##"<div id="c"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"getComputedStyle($('c')).contentVisibility"##, r##"undefined"##), r##"undefined"##, r##"today (Chromium 158: auto)"##);
+    }
+
+    /// (142) KNOWN DEFECT: an off-screen `content-visibility: auto` section with `contain-intrinsic-size: auto 500px` is 500 tall. Chromium 158: `500`. Today: `50`. Cause: `content-visibility` and `contain-intrinsic-size` have no arm in unaos/libs/web/layout_core/src/css.rs and no entry in the CSSOM property list (handlers/aether/src/js/cssom.rs:51-67), so the computed value is no property and an off-screen section keeps its content height. Owed AETHER-CSS-CONTENT-VISIBILITY.
+    #[test]
+    fn audit_scroll_cv_auto_offscreen_intrinsic_size_known_defect() {
+        let mut e = audit_scroll_page(r##"#c { content-visibility: auto; contain-intrinsic-size: auto 500px }"##, r##"<div style="height:1000px"></div><div id="c"><div style="height:50px"></div></div><div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round($('c').getBoundingClientRect().height)"##, r##"50"##), r##"50"##, r##"today (Chromium 158: 500)"##);
+    }
+
+    /// (143) a `100vh` box equals innerHeight. Chromium 158: `300/300`.
+    #[test]
+    fn audit_scroll_vh_100_equals_inner_height() {
+        let mut e = audit_scroll_page(r##"#b { height: 100vh }"##, r##"<div id="b"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('b').getBoundingClientRect().height + '/' + innerHeight"##, r##"300/300"##), r##"300/300"##);
+    }
+
+    /// (144) `100svh` is the viewport height here. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_vh_svh() {
+        let mut e = audit_scroll_page(r##"#b { height: 100svh }"##, r##"<div id="b"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('b').getBoundingClientRect().height"##, r##"300"##), r##"300"##);
+    }
+
+    /// (145) `100lvh` is the viewport height here. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_vh_lvh() {
+        let mut e = audit_scroll_page(r##"#b { height: 100lvh }"##, r##"<div id="b"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('b').getBoundingClientRect().height"##, r##"300"##), r##"300"##);
+    }
+
+    /// (146) `innerHeight`. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_vv_inner_height() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"innerHeight"##, r##"300"##), r##"300"##);
+    }
+
+    /// (147) KNOWN DEFECT: `visualViewport.height`. Chromium 158: `300`. Today: `throw:ReferenceError: visualViewport is not defined`. Cause: there is no `visualViewport` binding anywhere in handlers/aether/src (the window globals are installed in handlers/aether/src/js/window.rs:1495-1507). Owed AETHER-VISUAL-VIEWPORT.
+    #[test]
+    fn audit_scroll_vv_height_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"visualViewport.height"##, r##"throw:ReferenceError: visualViewport is not defined"##), r##"throw:ReferenceError: visualViewport is not defined"##, r##"today (Chromium 158: 300)"##);
+    }
+
+    /// (148) KNOWN DEFECT: `visualViewport.width`. Chromium 158: `400`. Today: `throw:ReferenceError: visualViewport is not defined`. Cause: there is no `visualViewport` binding anywhere in handlers/aether/src (the window globals are installed in handlers/aether/src/js/window.rs:1495-1507). Owed AETHER-VISUAL-VIEWPORT.
+    #[test]
+    fn audit_scroll_vv_width_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"visualViewport.width"##, r##"throw:ReferenceError: visualViewport is not defined"##), r##"throw:ReferenceError: visualViewport is not defined"##, r##"today (Chromium 158: 400)"##);
+    }
+
+    /// (149) KNOWN DEFECT: `visualViewport.scale`. Chromium 158: `1`. Today: `throw:ReferenceError: visualViewport is not defined`. Cause: there is no `visualViewport` binding anywhere in handlers/aether/src (the window globals are installed in handlers/aether/src/js/window.rs:1495-1507). Owed AETHER-VISUAL-VIEWPORT.
+    #[test]
+    fn audit_scroll_vv_scale_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"visualViewport.scale"##, r##"throw:ReferenceError: visualViewport is not defined"##), r##"throw:ReferenceError: visualViewport is not defined"##, r##"today (Chromium 158: 1)"##);
+    }
+
+    /// (150) KNOWN DEFECT: `visualViewport.pageTop` after `scrollTo(0, 200)`. Chromium 158: `200`. Today: `throw:ReferenceError: visualViewport is not defined`. Cause: there is no `visualViewport` binding anywhere in handlers/aether/src (the window globals are installed in handlers/aether/src/js/window.rs:1495-1507). Owed AETHER-VISUAL-VIEWPORT.
+    #[test]
+    fn audit_scroll_vv_page_top_after_scroll_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"visualViewport.pageTop"##, r##"throw:ReferenceError: visualViewport is not defined"##), r##"throw:ReferenceError: visualViewport is not defined"##, r##"today (Chromium 158: 200)"##);
+    }
+
+    /// (151) KNOWN DEFECT: `visualViewport.offsetTop` after `scrollTo(0, 200)` (no pinch zoom). Chromium 158: `0`. Today: `throw:ReferenceError: visualViewport is not defined`. Cause: there is no `visualViewport` binding anywhere in handlers/aether/src (the window globals are installed in handlers/aether/src/js/window.rs:1495-1507). Owed AETHER-VISUAL-VIEWPORT.
+    #[test]
+    fn audit_scroll_vv_offset_top_after_scroll_known_defect() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"visualViewport.offsetTop"##, r##"throw:ReferenceError: visualViewport is not defined"##), r##"throw:ReferenceError: visualViewport is not defined"##, r##"today (Chromium 158: 0)"##);
+    }
+
+    /// (152) `document.documentElement.clientHeight`. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_html_client_height() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"document.documentElement.clientHeight"##, r##"300"##), r##"300"##);
+    }
+
+    /// (153) the `getBoundingClientRect().top + scrollY` idiom after `scrollTo(0, 200)`: still 500. Chromium 158: `500`.
+    #[test]
+    fn audit_scroll_rect_plus_scroll_stable() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:500px"></div><div id="t" style="height:20px"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round($('t').getBoundingClientRect().top + scrollY)"##, r##"500"##), r##"500"##);
+    }
+
+    /// (154) body's rect top after `scrollTo(0, 200)`. Chromium 158: `-200`.
+    #[test]
+    fn audit_scroll_rect_body_after_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(document.body.getBoundingClientRect().top)"##, r##"-200"##), r##"-200"##);
+    }
+
+    /// (155) html's rect top after `scrollTo(0, 200)`. Chromium 158: `-200`.
+    #[test]
+    fn audit_scroll_rect_html_after_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 200)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"Math.round(document.documentElement.getBoundingClientRect().top)"##, r##"-200"##), r##"-200"##);
+    }
+
+    /// (156) an element in a scrolled `position: relative` scroller: offsetParent is the scroller. Chromium 158: `s`.
+    #[test]
+    fn audit_scroll_offset_parent_in_scroller() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="position:relative;height:100px;overflow:auto"><div style="height:300px"></div><div id="t" style="height:20px"></div><div style="height:300px"></div></div>"##, r##"$('s').scrollTop = 100"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"R($("t").offsetParent)"##, r##"s"##), r##"s"##);
+    }
+
+    /// (157) its offsetTop ignores the scroll: 300. Chromium 158: `300`.
+    #[test]
+    fn audit_scroll_offset_top_in_scroller() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="s" style="position:relative;height:100px;overflow:auto"><div style="height:300px"></div><div id="t" style="height:20px"></div><div style="height:300px"></div></div>"##, r##"$('s').scrollTop = 100"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"$('t').offsetTop"##, r##"300"##), r##"300"##);
+    }
+
+    /// (158) `elementFromPoint(10, 10)` after `scrollTo(0, 300)` is the second block. Chromium 158: `b`.
+    #[test]
+    fn audit_scroll_element_from_point_after_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="a" style="height:300px"></div><div id="b" style="height:300px"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 300)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"R(document.elementFromPoint(10, 10))"##, r##"b"##), r##"b"##);
+    }
+
+    /// (159) `elementsFromPoint(10, 10)` after `scrollTo(0, 300)`. Chromium 158: `b/BODY/h`.
+    #[test]
+    fn audit_scroll_elements_from_point_after_scroll() {
+        let mut e = audit_scroll_page(r##""##, r##"<div id="a" style="height:300px"></div><div id="b" style="height:300px"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 300)"##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"document.elementsFromPoint(10, 10).map(R).join('/')"##, r##"b/BODY/h"##), r##"b/BODY/h"##);
+    }
+
+    /// (160) a sticky header's computed position and top. Chromium 158: `sticky/0px`.
+    #[test]
+    fn audit_scroll_sticky_computed_values() {
+        let mut e = audit_scroll_page(r##"#hd { position: sticky; top: 0; height: 20px; width: 100px }"##, r##"<div id="hd"></div>"##, r##""##);
+        assert_eq!(audit_scroll_settle(&mut e, r##"getComputedStyle($('hd')).position + '/' + getComputedStyle($('hd')).top"##, r##"sticky/0px"##), r##"sticky/0px"##);
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
