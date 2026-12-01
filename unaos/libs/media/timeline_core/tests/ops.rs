@@ -9209,3 +9209,59 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIATRACKORDERDRAG (LEDGER SR9988): `move_track_to` walks same-kind swaps in one commit (named tail block) ----
+
+/// V1 A1 V2 A2 A3: A1 holds A[0,10)@0, A2 B[0,10)@0, A3 A[20,30)@20; the videos are empty.
+fn striatrackorderdrag_five() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 60);
+    for k in [Kind::Video, Kind::Audio, Kind::Video, Kind::Audio, Kind::Audio] {
+        tl.add_track(k);
+    }
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[3].clips = vec![Clip::new(b, 0, 10, 0)];
+    tl.tracks[4].clips = vec![Clip::new(a, 20, 30, 20)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// A1 dragged to A3's slot: two same-kind steps (V2 skipped), every slot keeps its kind, the others slide up one,
+/// the selection follows its clip, ONE undo step that restores the timeline.
+#[test]
+fn striatrackorderdrag_move_track_to_skips_other_kinds_one_commit() {
+    let tl = striatrackorderdrag_five();
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.move_track_to(1, 4), Ok(()));
+    let kinds: Vec<Kind> = st.timeline.tracks.iter().map(|t| t.kind).collect();
+    assert_eq!(kinds, vec![Kind::Video, Kind::Audio, Kind::Video, Kind::Audio, Kind::Audio], "each slot keeps its kind");
+    assert_eq!(
+        (&st.timeline.tracks[1].clips, &st.timeline.tracks[3].clips, &st.timeline.tracks[4].clips),
+        (&tl.tracks[3].clips, &tl.tracks[4].clips, &tl.tracks[1].clips)
+    );
+    assert_eq!((st.selection, st.undo_depth()), (Some((4, 0)), 1), "the selection follows; one undo step");
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl, "one undo restores");
+    // Up: A3 to A1's slot, the same walk the other way.
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.move_track_to(4, 1), Ok(()));
+    assert_eq!((&st.timeline.tracks[1].clips, &st.timeline.tracks[3].clips), (&tl.tracks[4].clips, &tl.tracks[1].clips));
+}
+
+/// Refused by name, nothing committed and the selection unchanged: kinds differ, no such track, a locked track (the
+/// commit's lock guard: the held picks go back). `from == to` commits nothing.
+#[test]
+fn striatrackorderdrag_refusals_keep_the_picks() {
+    let mut tl = striatrackorderdrag_five();
+    tl.tracks[4].locked = true;
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.move_track_to(1, 2), Err(EditError::Kind));
+    assert_eq!(st.move_track_to(1, 9), Err(EditError::NoTrack));
+    assert_eq!(st.move_track_to(1, 1), Ok(()));
+    assert_eq!(st.move_track_to(1, 4), Err(EditError::Locked));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "a refused move leaves the selection where it was");
+}

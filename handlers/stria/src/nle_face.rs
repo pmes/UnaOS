@@ -234,13 +234,14 @@ pub struct Face {
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
+    track_grab: Option<usize>, // STRIATRACKORDERDRAG (SR9988): the track whose header the button holds (the header drag; file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false, track_grab: None }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -580,6 +581,7 @@ impl Face {
         self.buttons = true;
         self.pointer = Some((x, y)); if self.snap_off && view::snap_badge_hit(&self.layout(), x, y) { self.drag = None; return self.verb("snap"); } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no scrub (timeline_core view.rs tail)
         if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } if let Some(r) = self.press_gain_env(x, y, mods) { return r; } if let Some(r) = self.press_opacity_key(x, y, mods) { return r; } // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail); STRIAGAINENVDRAG (SR9082): the selected audio clip's envelope point or line (file tail); STRIAOPACITYDRAGPT (SR9113): the selected video clip's opacity point or curve (file tail)
+        if let Some(r) = self.press_track_header(x, y) { return r; } // STRIATRACKORDERDRAG (SR9988): a press on a track header holds it for the header drag, no marquee (file tail)
         if let Some(r) = self.press_grab(x, y, mods) { return r; } // STRIAKGAINENV (SR9111): timeline_core's ONE press order before begin_with: the transition edge, the widget pick, the envelope (file tail)
         let l = self.layout();
         let dropped = self.drag.take().is_some();
@@ -594,6 +596,7 @@ impl Face {
     /// The button came up: a drag that moved commits once; otherwise it is the click it always was.
     fn release(&mut self, x: f64, y: f64) -> bool {
         self.pointer = Some((x, y));
+        if let Some(r) = self.release_track_header(x, y) { return r; } // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
         let Some(mut d) = self.drag.take() else { return if view::snap_badge_hit(&self.layout(), x, y) { true } else { self.click(x, y) } }; // STRIAKSNAPSHOW (SR9104): the badge press's release is no ruler click (a plain ruler press is a Scrub drag)
         d.update(&self.state, x, y); self.note = None; // STRIADRAGLIVE (SR9491): the live line goes; a commit's note replaces it (file tail)
         if !d.moved() { if let Some(r) = self.release_gain_env_del(&d) { return r; } if let Some(r) = self.release_opacity_key_del(&d) { return r; } // STRIAGAINENVDEL (SR9110): a Shift-click on an envelope point removes it (file tail); STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removes it (file tail)
@@ -20109,6 +20112,45 @@ impl Face {
             }
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
+        Some(true)
+    }
+}
+// ---- STRIATRACKORDERDRAG (LEDGER SR9988): drag a track header onto another (named tail block) ----
+// NLE-TRACK-ORDER-DRAG: while the header column shows (SR9038), a press on a row's header (`Layout::header_at`) holds that
+// track (`track_grab`) instead of beginning a marquee; the release on ANOTHER header moves the held track to that slot
+// through timeline_core's `EditorState::move_track_to` (SR877's same-kind swaps, ONE commit, one undo step). A release on
+// the same header or off the column is the click it always was (`pick_header`: THE `target` word). The message row names
+// the move as SR922's line does, the tracks named as they were before it: `track drag: A1 below A2`; a refusal is
+// `track drag: <why>` (kinds differ, a locked track, an implied crossfade). Owed: NLE-TRACK-ORDER-DRAG-PAINT (no drop mark
+// while held), NLE-TRACK-ORDER-DRAG-ESC (Escape does not drop the held header).
+
+/// STRIATRACKORDERDRAG: the message row's word for the header drag.
+const TRACK_DRAG: &str = "track drag";
+
+impl Face {
+    /// A press on a header while the column shows: the track is held for the header drag and a live drag is dropped
+    /// (`Some(dropped)`); any other press clears the hold and goes on (`None`).
+    fn press_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
+        self.track_grab = None;
+        if !self.headers {
+            return None;
+        }
+        let row = self.layout().header_at(x, y)?;
+        self.track_grab = Some(row);
+        Some(self.drag.take().is_some())
+    }
+    /// The release of a held header on another header: the move (or its refusal) on the message row, `Some(true)`; a
+    /// release with no hold, on the same header or off the column goes on to the click (`None`).
+    fn release_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
+        let from = self.track_grab.take()?;
+        let to = self.layout().header_at(x, y).filter(|&t| t != from)?;
+        let tl = &self.state.timeline;
+        let (a, b) = (tl.track_name(from).unwrap_or_default(), tl.track_name(to).unwrap_or_default());
+        let rel = if to < from { "above" } else { "below" };
+        self.last_error = Some(match self.state.move_track_to(from, to) {
+            Ok(()) => format!("{TRACK_DRAG}: {a} {rel} {b}"),
+            Err(e) => format!("{TRACK_DRAG}: {e}"),
+        });
         Some(true)
     }
 }

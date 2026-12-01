@@ -28816,3 +28816,39 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIATRACKORDERDRAG (LEDGER SR9988): a header pressed and released on another header moves the track (named tail block) ----
+
+/// Headers on, `track+ audio` (A2 empty at row 2): A1's header pressed and released on A2's moves A1 there, its clips and
+/// the selection with it, ONE undo step, `track drag: A1 below A2` on the message row; V's header onto an audio header is
+/// refused by name with the timeline, the undo depth and the selection unchanged; a still press / release on a header
+/// is still the click that sets the insert target.
+#[test]
+fn striatrackorderdrag_header_drag_moves_track() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.state.select(1, 0).unwrap();
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.on(&button(false, 5.0, mid(2))));
+    assert_eq!(face.last_error.take().as_deref(), Some("track drag: A1 below A2"));
+    assert_eq!((&face.state.timeline.tracks[2].clips, face.state.timeline.tracks[1].clips.is_empty()), (&tl0.tracks[1].clips, true));
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((2, 0)), undo1 + 1), "the selection follows; one undo step");
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl1, "one undo restores");
+    face.state.select(1, 0).unwrap();
+    face.on(&button(true, 5.0, mid(0)));
+    assert!(face.on(&button(false, 5.0, mid(2))));
+    assert_eq!(face.last_error.take().as_deref(), Some("track drag: video and audio tracks do not mix"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.selection), (&tl1, undo1, Some((1, 0))), "refused: nothing committed, the selection kept");
+    face.on(&button(true, 5.0, mid(1)));
+    face.on(&button(false, 5.0, mid(1)));
+    assert_eq!(face.state.target, Some(1), "a still header press is the target click");
+    println!("striatrackorderdrag: A1's header onto A2's -> track drag: A1 below A2, one undo; V onto A refused; a still press targets A1");
+}
