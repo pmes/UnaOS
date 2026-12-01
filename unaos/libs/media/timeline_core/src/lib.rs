@@ -10582,6 +10582,7 @@ mod striawitnessjsonescface_tests {
 // same commit and one undo step. Two or more survivors stay linked to each other (seat's reading of the rows). A lone
 // member on a locked track keeps its group (the lock guard compares `group`; multi-track ops skip a locked track, SR9820,
 // SR9827): owed NLE-TRACK-CLEAR-LINK-LOCKED. Groups no removed clip held are not touched.
+// STRIALINKLONEMATE (SR10179): the editor's `delete` and `lift` words call it too, with the groups their set held.
 impl Timeline {
     /// STRIATRACKCLEARLINK: each clip that is now the ONLY member of a nonzero group in `groups`, on an unlocked track,
     /// unlinked (group 0); the timeline as it is when there is none.

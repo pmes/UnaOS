@@ -14286,3 +14286,91 @@ fn striaundohisttrackgainunity_unity_names_track() {
     assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (0, 0, 2));
     assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1");
 }
+// ---- STRIALINKLONEMATE (LEDGER SR10179): a mate left alone by delete or lift is unlinked (named tail block) ----
+
+/// Hand-worked on `striacliplink_linked` (V1 A[0,10)@0 g1 + B[20,30)@10 g0; A1 the same): V1's A selected `alone`, then
+/// `delete`: V1 is B alone at 0 (10 - 10), A1's A, now the only member of group 1, goes to group 0 (every other field
+/// kept), A1's B untouched; one undo step, and undo puts group 1 back on both. Written, not run.
+#[test]
+fn strialinklonemate_delete_alone_unlinks_mate() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, vec![Clip { at: 0, ..tl.tracks[0].clips[1] }]);
+    assert_eq!(st.timeline.tracks[1].clips[0], Clip { group: 0, ..tl.tracks[1].clips[0] }, "the lone mate is unlinked");
+    assert_eq!(st.timeline.tracks[1].clips[1], tl.tracks[1].clips[1]);
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("strialinklonemate: alone + delete unlinks the mate, one undo step");
+}
+
+/// Hand-worked: A1's A selected `alone`, then `lift`: A1 is B alone at 10 (the hole stays), V1's A goes to group 0, V1's
+/// B untouched. Written, not run.
+#[test]
+fn strialinklonemate_lift_alone_unlinks_mate() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("lift"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips, vec![tl.tracks[1].clips[1]]);
+    assert_eq!(st.timeline.tracks[0].clips[0], Clip { group: 0, ..tl.tracks[0].clips[0] }, "the lone mate is unlinked");
+    assert_eq!(st.timeline.tracks[0].clips[1], tl.tracks[0].clips[1]);
+    assert_eq!(st.undo_depth(), 1);
+    println!("strialinklonemate: alone + lift unlinks the mate");
+}
+
+/// Hand-worked: a third member A2 A[0,10)@0 in group 1; V1's A `alone` then `delete` leaves A1's A and A2's A, two
+/// survivors, still linked to each other. Written, not run.
+#[test]
+fn strialinklonemate_two_survivors_stay_linked() {
+    let mut tl = striacliplink_linked();
+    let a2 = tl.add_track(Kind::Audio);
+    let c = tl.tracks[1].clips[0];
+    tl.tracks[a2].clips = vec![c];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].clips[0].group, st.timeline.tracks[a2].clips[0].group), (1, 1));
+    assert_eq!(st.timeline.mates(1, 0), vec![(1, 0), (a2, 0)]);
+    println!("strialinklonemate: two survivors keep their group");
+}
+
+/// Hand-worked: with A1 locked, V1's A `alone` then `delete` commits (the lock guard sees A1 byte-identical: its A keeps
+/// a lone group 1, as SR10138's skip). Written, not run.
+#[test]
+fn strialinklonemate_locked_mate_keeps_group() {
+    let lk = striacliplink_linked().set_track_lock(1, true).unwrap();
+    let mut st = EditorState::new(lk.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline.tracks[1], lk.tracks[1]);
+    println!("strialinklonemate: a locked mate keeps its group; the delete commits");
+}
+
+/// Hand-worked: V1's A `alone` then `cut` leaves A1's A in group 1 (cut is a move's first half, owed
+/// NLE-LINK-LONE-MATE-CUT), the clipboard copy keeps group 1, and `paste` at 0 lays it back on V1 [0,10): the two re-pair.
+/// Written, not run.
+#[test]
+fn strialinklonemate_cut_keeps_mate_and_paste_repairs() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    assert_eq!(st.verb("cut"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, vec![tl.tracks[0].clips[1]], "the hole stays");
+    assert_eq!(st.timeline.tracks[1], tl.tracks[1], "the mate keeps group 1");
+    assert_eq!(st.clipboard.iter().map(|e| e.2.group).collect::<Vec<_>>(), vec![1]);
+    st.seek(0);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, tl.tracks[0].clips);
+    assert_eq!(st.timeline.mates(1, 0), vec![(0, 0), (1, 0)], "re-paired");
+    println!("strialinklonemate: alone + cut keeps the mate's group; paste re-pairs");
+}
