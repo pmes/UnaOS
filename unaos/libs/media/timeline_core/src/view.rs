@@ -4966,14 +4966,14 @@ impl Layout {
 }
 
 /// STRIATRACKSTHREE (SR9038): the header column over whatever ran left of the page: the ruler's corner, one header per row
-/// with a one-pixel edge, and the row's channel word. Nothing at all while `l.left` is 0.
+/// with a one-pixel edge, and the row's channel word, from the first shown row (`row0`). Nothing at all while `l.left` is 0.
 fn paint_headers(c: &mut Canvas, l: Layout, st: &EditorState, labels: &mut Option<&mut dyn Text>) {
     if l.left == 0 {
         return;
     }
     let left = l.left as i64;
     c.rect(0, l.ruler_y as i64, left, l.tracks_y as i64, RULER);
-    for row in 0..st.timeline.tracks.len().min(l.rows) {
+    for row in (0..st.timeline.tracks.len().min(l.rows)).skip(l.row0) { // STRIATRACKHEADERROW0PAINT (SR10102): no header for a row above the band, as the painter's rows (file tail)
         let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         c.rect(0, y0, left, y1, RULER);
         c.rect(left - 1, y0, left, y1, TICK);
@@ -13518,5 +13518,48 @@ impl Drag {
             return None;
         }
         Drag::begin_gain_env(st, l, x, y).map(Ok)
+    }
+}
+// ---- STRIATRACKHEADERROW0PAINT (LEDGER SR10102): no header above the band (named tail block) ----
+// NLE-TRACK-HEADER-ROW0-PAINT. `paint_headers` painted every row by `row_y`, so with the column on and the band scrolled
+// (`row0` > 0) a hidden row's header edge (and, at the small ladder step, its word) clipped into the ruler's corner. Its
+// loop now takes the painter's own row guard `.skip(l.row0)`; at row0 0 and with no column the bytes are the old ones.
+
+#[cfg(test)]
+mod striatrackheaderrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 64 px with the header column (left 32) scrolled to row0 1: ruler_y 0, tracks_y 16, hidden row 0 at
+    /// y -48..16. Hand-worked: the corner x 0..32, y 0..16 is all RULER (the playhead is at x_of(0) = 32, ruler ticks at
+    /// x >= 32, no target, no lock); row 1's header edge at (31, 20) is TICK; at row0 0, row 0's edge there is TICK too.
+    /// On the base the hidden row's edge made (31, 0..16) TICK.
+    #[test]
+    fn striatrackheaderrow0paint_corner_is_plain_when_scrolled() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_headers(true, &st).with_rows(Role::Tracks, 64);
+        assert_eq!((l.left, l.ruler_y, l.tracks_y, l.row0_max()), (HEADER_W, 0, RULER_H, 1));
+        let s = l.with_row0(1);
+        assert_eq!(s.row0, 1);
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..RULER_H as usize {
+            for x in 0..HEADER_W as usize {
+                assert_eq!(px(&b, x, y), put(RULER), "corner ({x}, {y}) at row0 1");
+            }
+        }
+        assert_eq!(px(&b, 31, 20), put(TICK), "row 1's header edge");
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 31, 5), put(RULER), "corner at row0 0");
+        assert_eq!(px(&a0, 31, 20), put(TICK), "row 0's header edge");
+        std::println!("striatrackheaderrow0paint: row0 1 -> the ruler corner stays plain");
     }
 }
