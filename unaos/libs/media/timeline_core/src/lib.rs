@@ -6826,7 +6826,7 @@ impl Timeline {
 // ---- STRIACLIPHEAL (LEDGER SR9261): the inverse of split, one through edit healed (named tail block) ----
 // `Timeline::heal(track, idx)` joins clip `idx` and clip `idx + 1` of one track back into one clip when the cut between them
 // is a THROUGH EDIT, what `split` leaves: they butt (`b.at == a.end()`), the second continues the first in the source
-// (`b.src_in == a.src_out`), no fade sits at the join (`a.fade_out == 0`, `b.fade_in == 0`), and every other field is equal
+// (`healed`: THE cut of the joined clip at the join gives both back, either direction, any rate; STRIACLIPHEALRATE SR9851), no fade sits at the join (`a.fade_out == 0`, `b.fade_in == 0`), and every other field is equal
 // (ONE expression: `b` with `a`'s five positional fields IS `a`, so a field a sibling adds must match too). A cut carrying
 // a video transition (any kind) or an audio crossfade (`Timeline::crossfade_at`, explicit or implied) is refused. Refused by
 // name: `EditError::NoTrack`, `EditError::NoClip` (no clip `idx + 1`), `EditError::Heal`. No other edge moves: `validate`
@@ -6842,7 +6842,7 @@ impl Timeline {
         if !self.through(track, idx) { return Err(EditError::Heal); } // STRIACLIPHEALMORE (SR9281): the one through-edit test (file tail)
         let mut tl = self.clone();
         let t = &mut tl.tracks[track];
-        t.clips[idx] = Clip { src_out: b.src_out, fade_out: b.fade_out, ..a };
+        t.clips[idx] = Clip { fade_out: b.fade_out, ..healed(&a, &b).ok_or(EditError::Heal)? }; // STRIACLIPHEALRATE (SR9851): either direction, any rate (file tail)
         t.clips.remove(idx + 1);
         tl.validate()?;
         Ok(tl)
@@ -6952,7 +6952,7 @@ impl Timeline {
 // ---- STRIACLIPHEALMORE (LEDGER SR9281): the one through-edit test (named tail block) ----
 // `Timeline::through(track, idx)` is THE fn that decides whether the cut between clip `idx` and clip `idx + 1` of `track` is a
 // through edit a heal joins (lifted from SR9261's `heal`, which now calls it): they butt (`b.at == a.end()`), the second
-// continues the first in the source (`b.src_in == a.src_out`), no fade sits at the join, every other field is equal (`b`
+// continues the first in the source (`healed`: THE cut of the joined clip at the join gives both back, either direction, any rate; STRIACLIPHEALRATE SR9851), no fade sits at the join, every other field is equal (`b`
 // with `a`'s five positional fields IS `a`), and the cut carries no video transition and no audio crossfade
 // (`Timeline::crossfade_at`). False for no such track or no clip `idx + 1`. Pure: the editor's bare `heal` and its
 // `through` view word walk it.
@@ -6963,7 +6963,7 @@ impl Timeline {
         let (Some(&a), Some(&b)) = (tr.clips.get(idx), tr.clips.get(idx.saturating_add(1))) else { return false };
         let cut = a.end();
         let rest = Clip { src_in: a.src_in, src_out: a.src_out, at: a.at, fade_in: a.fade_in, fade_out: a.fade_out, ..b } == a;
-        let through = b.at == cut && b.src_in == a.src_out && a.fade_out == 0 && b.fade_in == 0 && rest;
+        let through = b.at == cut && healed(&a, &b).is_some() && a.fade_out == 0 && b.fade_in == 0 && rest; // STRIACLIPHEALRATE (SR9851): either direction, any rate (file tail)
         let carried = tr.transitions.iter().any(|x| x.at == cut) || self.crossfade_at(track, idx + 1).is_some();
         through && !carried
     }
@@ -8078,4 +8078,25 @@ impl Timeline {
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
     }
+}
+// ---- STRIACLIPHEALRATE (LEDGER SR9851): the joined clip at any rate and direction, the exact inverse of the cut (named tail block) ----
+// NLE-CLIP-HEAL-RATE. `split` admits a cut of a rated or reversed clip only where THE cut `cut_halves` gives clean halves
+// (`cut_clean`), so a heal joins two clips only where that same cut of the joined clip at the join gives both back: a
+// reversed pair continues at `b.src_out == a.src_in` (its head holds the high source ticks), a forward one at
+// `b.src_in == a.src_out`, and the joined clip ends where `b` ends with `b`'s source ticks unshifted. A rated pair whose
+// joined `len()` misses the halves' sum under the rate rounding, or whose tail's ticks would shift, is refused `Heal`; so is
+// a reversed pair laid forward-continuing (it healed into wrong frames before). At 1x forward this is the old test.
+
+/// STRIACLIPHEALRATE: `a` and `b` joined into one clip when `b` continues `a` in `a`'s direction (forward
+/// `b.src_in == a.src_out`, reversed `b.src_out == a.src_in`) and THE cut `cut_halves` of the joined clip at `a.end()`
+/// gives back exactly `a`'s window ending at `a.end()` and `b`'s window from `b.at` to `b.end()`; else None.
+fn healed(a: &Clip, b: &Clip) -> Option<Clip> {
+    let j = if a.reverse { Clip { src_in: b.src_in, ..*a } } else { Clip { src_out: b.src_out, ..*a } };
+    let on = if a.reverse { b.src_out == a.src_in } else { b.src_in == a.src_out };
+    let (h, w) = cut_halves(&j, a.end());
+    (on && h.end() == a.end()
+        && j.end() == b.end()
+        && (h.src_in, h.src_out) == (a.src_in, a.src_out)
+        && (w.src_in, w.src_out, w.at) == (b.src_in, b.src_out, b.at))
+        .then_some(j)
 }

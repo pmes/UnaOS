@@ -9209,3 +9209,65 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIACLIPHEALRATE (LEDGER SR9851): heal at any rate and either direction, the exact inverse of the cut (named tail block) ----
+
+/// V1's A[0,10)@0 reversed, split at 4 (head A[6,10)@0, tail A[0,6)@4), heals back to itself; the reversed pair laid
+/// forward-continuing, A[0,4)@0 + A[4,10)@4 (shows 3..0 then 9..4), is no through edit and is refused `Heal`.
+#[test]
+fn striacliphealrate_reversed_split_heals() {
+    let (mut tl, a, _) = base();
+    tl.tracks[0].clips[0] = Clip::new(a, 0, 10, 0).reversed(true);
+    tl.validate().unwrap();
+    let cut = tl.split(0, 4).unwrap();
+    assert_eq!((cut.tracks[0].clips[0].src_in, cut.tracks[0].clips[1].src_out), (6, 6), "a reversed split continues at b.src_out == a.src_in");
+    assert!(cut.through(0, 0));
+    assert_eq!(cut.heal(0, 0).unwrap(), tl, "heal undoes a reversed split");
+    let mut wrong = tl.clone();
+    wrong.tracks[0].clips = vec![Clip::new(a, 0, 4, 0).reversed(true), Clip::new(a, 4, 10, 4).reversed(true)];
+    wrong.validate().unwrap();
+    assert!(!wrong.through(0, 0));
+    assert_eq!(wrong.heal(0, 0), Err(EditError::Heal), "a reversed pair continuing forward");
+    println!("striacliphealrate: reversed split(4) heals; the forward-continuing reversed pair refused");
+}
+
+/// V1's A[0,10)@0 at 2x (len 5), split at 2, heals back to itself. Refused `Heal`: the 2x pair A[0,3)@0 + A[3,10)@2
+/// (len 2 + 4, the joined A[0,10) len 5: it healed short before), and the 1.5x pair A[0,2)@0 + A[2,5)@2 (len 2 + 2,
+/// joined len 4: equal, but the cut of the joined clip at 2 is A[0,3), so the tail's ticks would shift by one).
+#[test]
+fn striacliphealrate_rated_split_heals_rounding_refused() {
+    let (mut tl, a, _) = base();
+    tl.tracks[0].clips[0] = Clip::new(a, 0, 10, 0).at_rate(0x2_0000);
+    tl.validate().unwrap();
+    let cut = tl.split(0, 2).unwrap();
+    assert!(cut.through(0, 0));
+    assert_eq!(cut.heal(0, 0).unwrap(), tl, "heal undoes a rated split");
+    let mut short = tl.clone();
+    short.tracks[0].clips = vec![Clip::new(a, 0, 3, 0).at_rate(0x2_0000), Clip::new(a, 3, 10, 2).at_rate(0x2_0000)];
+    short.validate().unwrap();
+    assert_eq!((short.tracks[0].clips[0].len(), short.tracks[0].clips[1].len(), Clip::new(a, 0, 10, 0).at_rate(0x2_0000).len()), (2, 4, 5));
+    assert!(!short.through(0, 0));
+    assert_eq!(short.heal(0, 0), Err(EditError::Heal), "the joined len misses the halves' sum");
+    let mut shifted = tl.clone();
+    shifted.tracks[0].clips = vec![Clip::new(a, 0, 2, 0).at_rate(0x1_8000), Clip::new(a, 2, 5, 2).at_rate(0x1_8000)];
+    shifted.validate().unwrap();
+    assert_eq!((shifted.tracks[0].clips[0].len(), shifted.tracks[0].clips[1].len(), Clip::new(a, 0, 5, 0).at_rate(0x1_8000).len()), (2, 2, 4), "equal length");
+    assert!(!shifted.through(0, 0));
+    assert_eq!(shifted.heal(0, 0), Err(EditError::Heal), "equal length, the tail's ticks shifted");
+    println!("striacliphealrate: 2x split(2) heals; a short join and an equal-length shifted join refused");
+}
+
+/// The bare `heal` word over V1's reversed A split at 4: one commit, the original clip, one undo step.
+#[test]
+fn striacliphealrate_heal_word_over_a_reversed_split() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[0].clips[0] = Clip::new(a, 0, 10, 0).reversed(true);
+    let cut = tl.split(0, 4).unwrap();
+    let mut st = EditorState::new(cut.clone());
+    assert_eq!(st.verb("heal"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 1));
+    assert!(st.undo());
+    assert_eq!(st.timeline, cut);
+    println!("striacliphealrate: bare heal over a reversed split, one undo step");
+}
