@@ -19331,8 +19331,6 @@ impl Face {
             self.last_error = Some("view-selection: nothing is selected".to_string());
             return Some(true);
         };
-        let tl = &self.state.timeline;
-        let (s, e) = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i)).fold((i64::MAX, i64::MIN), |(s, e), c| (s.min(c.at), e.max(c.end())));
         let (_, first, last, shown) = self.view_shown();
         let span_in = s >= first && e <= last + 1;
         if span_in && shown.contains(&row) {
