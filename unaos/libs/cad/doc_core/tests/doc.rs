@@ -807,7 +807,7 @@ fn a_photo_statement_round_trips_on_any_line_and_stands_alone() {
     let df = doc_core::diff(&da, &db);
     assert_eq!(df.entries.len(), 1, "{df:?}");
     assert!(matches!(&df.entries[0], doc_core::Entry::Changed { id, verb, .. } if id == "photo" && verb == "photo"), "{df:?}");
-    eprintln!("doc: photo-ref text={:?} late-line={} second=SecondPhoto diff={}", write(&d).lines().nth(1).unwrap_or(""), dl.line(dl.stmts.len() - 1), df.text().trim_end());
+    eprintln!("doc_core: photo-ref text={:?} late-line={} second=SecondPhoto diff={}", write(&d).lines().nth(1).unwrap_or(""), dl.line(dl.stmts.len() - 1), df.text().trim_end());
 }
 
 // ---- VUGDOCPHOTOREFCROP (LEDGER SR660): the photo statement carries the frame the document was drawn in (named tail block) ----
@@ -843,5 +843,5 @@ fn a_photo_statement_carries_its_frame_and_round_trips() {
     let df = doc_core::diff(&db, &read(&format!("{head}photo path=\"fixture.png\" pitch=5 h=[1 0 0 0 1 0 0 0 1]\n")).expect("framed"));
     assert_eq!(df.entries.len(), 1, "{df:?}");
     assert!(matches!(&df.entries[0], doc_core::Entry::Changed { id, verb, .. } if id == "photo" && verb == "photo"), "{df:?}");
-    eprintln!("doc: photo-ref-crop text={:?} bits-equal=true eight=BadValue(h) nan=NonFinite", write(&d).lines().nth(1).unwrap_or(""));
+    eprintln!("doc_core: photo-ref-crop text={:?} bits-equal=true eight=BadValue(h) nan=NonFinite", write(&d).lines().nth(1).unwrap_or(""));
 }

@@ -16,7 +16,7 @@
 
 ## Still red, not fixed here (each needs a kernel or cross build this seat cannot run, or a decision recorded in its ledger)
 - arch: `parser|fs/unafs.rs|elf` — unaos/crates/kernel/src/fs/unafs.rs:6334 tests `out.starts_with(b"\\x7fELF")`; the magic belongs to elf_core (BP-ring3-7); elf_core exports no magic constant today (PT_LOAD, PF_* only).
-- attrkeys: 2 in unaos/libs/cad/doc_core/tests/doc.rs (panic messages starting `doc: `).
+- attrkeys: FIXED in the next seat commit: the 2 in unaos/libs/cad/doc_core/tests/doc.rs were test witness lines (`eprintln!`) spelled `doc: `, read by nothing; now `doc_core: `. `python3 unaos/scripts/attrkeys-check.py unaos` rc=0 (findings=9 baseline=9 new=0); `cargo test -p doc_core` 77 passed, 0 failed (host).
 - appearance: 1 literal outside the theme in crystal.rs.
 - verbs: dispatch arm `nle vid` with no HOST_VERBS entry.
 - status: status-check FAIL (rows=417, open=12, unflown=211).
