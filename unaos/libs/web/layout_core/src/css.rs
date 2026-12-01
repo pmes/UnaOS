@@ -592,7 +592,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 _ => style.max_width = d,
             }
         }
-        "height" => { style.height = parse_dimension_str(value, cx); if style.height.is_none() { font_rel_undo(&mut style.paint, prop, &fr); } }
+        "height" => { style.height = parse_dimension_str(value, cx); style.paint.has_height = style.height.map(|d| d != Dimension::auto()); if style.height.is_none() { font_rel_undo(&mut style.paint, prop, &fr); } }
         "max-height" => { style.max_height = parse_dimension_str(value, cx); if style.max_height.is_none() { font_rel_undo(&mut style.paint, prop, &fr); } }
         "table-layout" => match value {
             "fixed" => style.paint.table_fixed = Some(true),
@@ -2457,7 +2457,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
         white_space, word_break, overflow_wrap, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
-        ua_vmargin, border_collapse, caption_side, border_spacing, has_width, position_kind, z_index,
+        ua_vmargin, border_collapse, caption_side, border_spacing, has_width, has_height, position_kind, z_index,
         list_item, list_style, vertical_align, float, opacity, font_size_rel, table_fixed, bg_alpha,
         stretch, word_spacing, rtl, unicode_bidi, clear, tf_translate, tf_rotate, tf_scale, transform_origin, inset_px,
         overflow, col_count, col_width, col_gap, col_fill, col_rule_width, col_rule_style, col_rule_color,
@@ -3857,7 +3857,7 @@ impl<H: Host> SpecifiedStyle<H> {
             (self.paint.display_kind, self.paint.flex_container, self.paint.list_item) = (None, None, None);
         }
         if bits & INHERIT_BOX_WIDTH != 0 { (self.width, self.paint.has_width) = (None, None); }
-        if bits & INHERIT_BOX_HEIGHT != 0 { self.height = None; }
+        if bits & INHERIT_BOX_HEIGHT != 0 { (self.height, self.paint.has_height) = (None, None); } // AETHERIMGATTRHINTHEIGHTAUTO (SR1239)
         if bits & INHERIT_BOX_POSITION != 0 { (self.position, self.paint.position_kind) = (None, None); }
         if bits & INHERIT_BOX_BORDER != 0 {
             (self.paint.border, self.paint.border_width, self.paint.border_style, self.paint.border_alpha) = (None, None, None, None); self.paint.border_pending = None;

@@ -19464,13 +19464,13 @@ hello!</pre>
         );
     }
 
-    /// AETHERIMGAUTOWIDTHASPECT (SR1234): KNOWN DEFECT, unchanged by SR1234 (owed AETHER-IMG-ATTR-HINT-HEIGHT-AUTO): `<img width=12
-    /// height=8>` with CSS `max-width:100%; height:auto` in a 3px container keeps the attribute height, 3x8 before and after
-    /// (browsers 3x2: the cascade does not record that `height:auto` was specified, so the attribute hint is not overridden).
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234), fixed by AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `<img width=12 height=8>` with CSS
+    /// `max-width:100%; height:auto` in a 3px container is 3x2 as in browsers (the cascade records the specified `height:auto`
+    /// as `PaintStyle::has_height`, which overrides the attribute hint; armed: 3x8).
     #[test]
-    fn img_autowidth_aspect_attr_hint_height_auto_known_defect() {
+    fn img_autowidth_aspect_attr_hint_height_auto() {
         let b = img_natural_png(6, 4);
-        assert_eq!(img_density_probe(&format!("<div style=\"width:3px\"><img id=\"d\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["d"]), "d:3x8:6x4");
+        assert_eq!(img_density_probe(&format!("<div style=\"width:3px\"><img id=\"d\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["d"]), "d:3x2:6x4");
     }
 
     /// AETHERIMGAUTOWIDTHASPECT (SR1234): an img with no decoded image (a broken data: PNG, no alt) sizes as before: the 16x16
@@ -19514,6 +19514,114 @@ hello!</pre>
     #[test]
     fn img_autowidth_aspect_video_source_unchanged() {
         assert_eq!(img_autowidth_box("<video id=\"v\"><source src=\"a.mp4\"><source src=\"b.webm\"></video><br><video id=\"w\"></video>", &["v", "w"]), "v:300x150;w:300x150");
+    }
+
+    // ---- AETHERIMGATTRHINTHEIGHTAUTO (LEDGER SR1239): an author `height:auto` / `width:auto` overrides the width / height attribute hints, the attributes give the ratio before load, a column-flex img stretches (named tail block) ----
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `ids`' boxes (`id:WxH`, rounded to 0.01) on a file:// page whose `loading=lazy`
+    /// imgs are never fetched (SR681's pending harness: the lazy pass starts no fetch on a file page), so they stay Pending.
+    fn img_attr_hint_pending_box(body: &str, ids: &[&str]) -> String {
+        let html = format!("<!doctype html><html><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("file:///imgattrhint.html", &html, true);
+        e.render_frame();
+        let r = |v: f64| (v * 100.0).round() / 100.0;
+        ids.iter().map(|k| { let (_, _, w, h) = imgalt_rect(&mut e, k); format!("{k}:{}x{}", r(w), r(h)) }).collect::<Vec<_>>().join(";")
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): the responsive pair (`width=12 height=8` + `max-width:100%;height:auto`) on a 6x4
+    /// image in a 3px container is 3x2 (HTML §15.4.3: the attributes are presentational hints the author's `height:auto`
+    /// overrides; armed: 3x8), inline and block-level.
+    #[test]
+    fn img_attr_hint_pair_3px() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<div style=\"width:3px\"><img id=\"i\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div><div style=\"width:3px\"><img id=\"k\" width=\"12\" height=\"8\" style=\"display:block;max-width:100%;height:auto\" src=\"{b}\"></div>"), &["i", "k"]),
+            "i:3x2:6x4;k:3x2:6x4"
+        );
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): the same pair in a 400px container is the attribute size, 12x8 (before and after).
+    #[test]
+    fn img_attr_hint_pair_400px() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<div style=\"width:400px\"><img id=\"p\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["p"]), "p:12x8:6x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `height:auto` alone with both attributes keeps 12x8 (the width hint stays, the
+    /// height follows the 6x4 ratio: 8; before and after).
+    #[test]
+    fn img_attr_hint_height_auto_alone() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"a\" width=\"12\" height=\"8\" style=\"height:auto\" src=\"{b}\">"), &["a"]), "a:12x8:6x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): CSS `width:6px; height:auto` with attributes 12x8 is 6x4 (armed: 6x8, the attribute
+    /// height pinned).
+    #[test]
+    fn img_attr_hint_css_width_height_auto() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"c\" width=\"12\" height=\"8\" style=\"width:6px;height:auto\" src=\"{b}\">"), &["c"]), "c:6x4:6x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): the attributes alone (no author CSS) are as given, 12x8, inline and block (before and
+    /// after).
+    #[test]
+    fn img_attr_hint_attrs_only() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"o\" width=\"12\" height=\"8\" src=\"{b}\"><img id=\"g\" style=\"display:block\" width=\"12\" height=\"8\" src=\"{b}\">"), &["o", "g"]),
+            "o:12x8:6x4;g:12x8:6x4"
+        );
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `width:auto` overrides the width hint too: attributes 12x8 on a 4x4 image
+    /// with `width:auto` keep the height 8 and take the width from the image's own 1:1 ratio, 8x8 (armed: 12x8).
+    #[test]
+    fn img_attr_hint_width_auto_overrides() {
+        let b = img_natural_png(4, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"w\" width=\"12\" height=\"8\" style=\"width:auto\" src=\"{b}\">"), &["w"]), "w:8x8:4x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an UNLOADED (pending) img with the pair in 3px reserves 3x2 before load, the
+    /// attributes' ratio (the UA `aspect-ratio: auto attr(width) / attr(height)`; armed: 3x8), and its loaded 6x4 twin lays
+    /// out the same 3x2: no shift when it loads.
+    #[test]
+    fn img_attr_hint_unloaded_reserves() {
+        assert_eq!(
+            img_attr_hint_pending_box("<div style=\"width:3px\"><img id=\"u\" loading=\"lazy\" src=\"x.png\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\"></div>", &["u"]),
+            "u:3x2"
+        );
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_autowidth_box(&format!("<div style=\"width:3px\"><img id=\"u\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["u"]), "u:3x2");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an unloaded INLINE img with both attributes and no author CSS reserves exactly what
+    /// it did, 12x8 (before and after).
+    #[test]
+    fn img_attr_hint_unloaded_inline_unchanged() {
+        assert_eq!(img_attr_hint_pending_box("<img id=\"n\" loading=\"lazy\" src=\"x.png\" width=\"12\" height=\"8\">", &["n"]), "n:12x8");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): THE NAMED BEHAVIOUR CHANGE: an unloaded BLOCK-level img with both attributes is now
+    /// pinned to them, 12x8, as a loaded one is (SR1234's pin, reached before load; browsers 12x8; armed: 400x8, the block
+    /// builder's placeholder width).
+    #[test]
+    fn img_attr_hint_unloaded_block_pinned() {
+        assert_eq!(img_attr_hint_pending_box("<img id=\"bk\" loading=\"lazy\" src=\"x.png\" style=\"display:block\" width=\"12\" height=\"8\">", &["bk"]), "bk:12x8");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): a 6x4 img in a 400px column flex container stretches on the cross axis and keeps
+    /// its ratio, 400x266.67 (267 snapped; css-align-3 §6.1 normal = stretch, css-flexbox-1 §9.4 step 11, §9.8, §9.2 3B; armed:
+    /// 6x4). Controls: `align-items:flex-start` 6x4, a width attribute 12x8, a row flex container 6x4.
+    #[test]
+    fn img_attr_hint_flex_column_stretch() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_autowidth_box(&format!("<div style=\"display:flex;flex-direction:column;width:400px\"><img id=\"s\" src=\"{b}\"></div><div style=\"display:flex;flex-direction:column;align-items:flex-start;width:400px\"><img id=\"fs\" src=\"{b}\"></div><div style=\"display:flex;flex-direction:column;width:400px\"><img id=\"wa\" width=\"12\" src=\"{b}\"></div><div style=\"display:flex;width:400px\"><img id=\"rw\" src=\"{b}\"></div>"), &["s", "fs", "wa", "rw"]),
+            "s:400x267;fs:6x4;wa:12x8;rw:6x4"
+        );
     }
 }
 
