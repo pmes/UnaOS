@@ -107,21 +107,20 @@ pub fn paint_in(st: &EditorState, l: Layout, order: PixelOrder, labels: Option<&
 // THE PREVIEW
 // ---------------------------------------------------------------------------------------------------------------------
 
-struct OneFrame(Option<Still>);
+struct OneFrame(Option<Still>, bool); // STRIAPROXYSAVEFRAME (SR10142): .1 = an attached proxy decodes (the preview); false for a saved frame
 
 impl RenderSink for OneFrame {
     fn frame(&mut self, _out_t: i64, width: u32, height: u32, rgba: &[u8]) {
         self.0 = Some(Still { width, height, rgba: rgba.to_vec() });
     }
     fn pcm(&mut self, _out_t: i64, _rate: u32, _channels: u16, _interleaved: &[f32]) {}
-    fn proxy(&self) -> bool { true } // STRIAPROXYMEDIA (SR882): the preview decodes a source's attached proxy (file tail)
+    fn proxy(&self) -> bool { self.1 } // STRIAPROXYMEDIA (SR882): the preview decodes a source's attached proxy (file tail); STRIAPROXYSAVEFRAME (SR10142): a saved frame does not
 }
 
 /// The frame tick `t` shows: `stria::nle::render` of `t..t+1` over the video tracks (the audio is not this face's).
 /// `None` when nothing on the timeline sizes a frame there.
 pub fn preview(tl: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    let video = video_of(&tl.playing()); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
-    preview_in(&video, sources, t) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body (file tail)
+    preview_as(tl, sources, t, true) // STRIAPROXYSAVEFRAME (SR10142): the one projection and render (file tail), the preview's proxy on
 }
 
 /// NLE1's two-source fixture (`tests/nle.rs`): 25 fps, V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25 on both tracks,
@@ -3195,7 +3194,7 @@ impl Face {
 }
 
 // ---- STRIAEXPORTFRAME (LEDGER SR830): the playhead frame as a PNG (named tail block) ----
-// `frame [<path>]` saves the frame under the playhead: THE preview road (`preview`, one tick, the render's own frame size,
+// `frame [<path>]` saves the frame under the playhead: THE preview road (`preview_as`, the proxy off since SR10142, one tick, the render's own frame size,
 // never the face's scaled paint) through pixel_core's ONE PNG writer (`gneiss_pal::dsp::image::encode_rgba`, the one
 // `PngSequence` calls), written synchronously on the face's thread. The outcome is THE message (`last_error`): `frame: <file
 // name>` or `frame: <why>`; `frame_saved` keeps the path the last `frame` wrote for the witness. `nle frame` calls the same
@@ -3240,11 +3239,11 @@ pub fn frame_path(doc: Option<&std::path::Path>, tc: &str) -> std::path::PathBuf
     }
 }
 
-/// STRIAEXPORTFRAME (SR830): the frame tick `t` shows ([`preview`]) as one PNG ([`gneiss_pal::dsp::image::encode_rgba`]) at
+/// STRIAEXPORTFRAME (SR830): the frame tick `t` shows ([`preview_as`] with the proxy off, SR10142: an attached proxy never reaches the file) as one PNG ([`gneiss_pal::dsp::image::encode_rgba`]) at
 /// `path`; its size. Nothing is written when the render or the encoder refuses.
 pub fn save_frame(tl: &Timeline, sources: &Sources, t: i64, path: &std::path::Path) -> Result<(u32, u32), FrameError> {
     frame_format(path)?;
-    let still = preview(tl, sources, t).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?;
+    let still = preview_as(tl, sources, t, false).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?; // STRIAPROXYSAVEFRAME (SR10142): a saved frame reads the original (file tail)
     let png = gneiss_pal::dsp::image::encode_rgba(still.width, still.height, &still.rgba).map_err(FrameError::Png)?;
     std::fs::write(path, &png).map_err(|e| FrameError::Io(path.to_path_buf(), e))?;
     Ok((still.width, still.height))
@@ -5429,7 +5428,7 @@ pub fn pan_line(pan_cq8: i8) -> String {
 // shared `Sources` (`Sources::set_proxy`); the preview's sinks then decode it, an export never does. A proxy whose stamp no
 // longer matches its source is STALE and rebuilt; one that matches is reused. View-only: no undo step, the document clean.
 // Owed: NLE-PROXY-OFF, NLE-PROXY-ALL, NLE-PROXY-CANCEL, NLE-PROXY-AUTO, NLE-PROXY-WATCH, NLE-PROXY-ADOPT, NLE-PROXY-AUDIO,
-// NLE-PROXY-SAVEFRAME (a saved frame of a proxied reel, through `preview`, is the proxy's).
+// NLE-PROXY-SAVEFRAME built by SR10142 (a saved frame of a proxied reel reads the original: `save_frame` asks `preview_as` with the proxy off).
 
 /// STRIAPROXYMEDIA (LEDGER SR882): one proxy render running off the face's thread; the thread returns the frames encoded.
 pub struct ProxyJob {
@@ -15844,17 +15843,9 @@ impl Face {
 // `timeline` after a paint shows a stale preview until the next edit (edit through the undo road, as `programme`).
 
 /// STRIACLIPONKERNEL: the frame tick `t` shows over `video`, a timeline holding only video tracks and no clip off (the
-/// body `preview` calls after its copy). `None` when it has no track or nothing sizes a frame there.
+/// paint's road after its cached copy; SR10142: `frame_in` with the proxy on, as `preview`). `None` when it has no track or nothing sizes a frame there.
 pub fn preview_in(video: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    if video.tracks.is_empty() {
-        return Ok(None);
-    }
-    let mut sink = OneFrame(None);
-    match render(video, t..t + 1, sources, &mut sink) {
-        Ok(_) => Ok(sink.0),
-        Err(RenderError::NoSize) => Ok(None),
-        Err(e) => Err(e),
-    }
+    frame_in(video, sources, t, true) // STRIAPROXYSAVEFRAME (SR10142): the one render-a-tick body (file tail), the preview's proxy on
 }
 
 /// STRIACLIPONKERNEL: the video-only playing view the paint previews (see the block head); `video_views` counts rebuilds.
@@ -24083,4 +24074,31 @@ pub fn paint_loop_band(px: Vec<u8>, l: Layout, order: PixelOrder, span: Option<(
     let y1 = l.tracks_y as i64 - EXPORT_BAND_H as i64 - 1;
     c.rect(l.x_of(from), y1 - LOOP_BAND_H as i64, l.x_of(to) + 1, y1, view::GUIDE);
     c.px
+}
+
+// ---- STRIAPROXYSAVEFRAME (LEDGER SR10142): a saved frame reads the original, never the proxy (named tail block) ----
+// SR882's rule: only the preview decodes a source's attached proxy (`RenderSink::proxy`), so an export reads the original.
+// A saved frame (`frame`, `nle frame`: SR830's "export frame") is an export: `save_frame` asks `preview_as` with the proxy
+// off, while `preview` and the paint's `preview_in` ask with it on. ONE projection (`preview_as`), ONE render-a-tick body
+// (`frame_in`, the `OneFrame` sink carrying the flag): the bytes without a proxy attached are the same either way.
+
+/// STRIAPROXYSAVEFRAME (SR10142): the frame tick `t` shows over the timeline's video projection (the playing view, its one
+/// copy), an attached proxy decoding when `proxy` (the preview) and never otherwise (a saved frame).
+pub fn preview_as(tl: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
+    let video = video_of(&tl.playing()); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
+    frame_in(&video, sources, t, proxy) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body
+}
+
+/// STRIAPROXYSAVEFRAME (SR10142): the render-a-tick body (moved from `preview_in`): `video` holds only video tracks; `None`
+/// when it has no track or nothing sizes a frame there. `proxy` is the sink's answer to `RenderSink::proxy`.
+fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
+    if video.tracks.is_empty() {
+        return Ok(None);
+    }
+    let mut sink = OneFrame(None, proxy);
+    match render(video, t..t + 1, sources, &mut sink) {
+        Ok(_) => Ok(sink.0),
+        Err(RenderError::NoSize) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
