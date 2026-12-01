@@ -3261,8 +3261,8 @@ impl Timeline {
     /// STRIAFREEZEMARKS: the timeline with each set mark `m >= at` moved to `m + by` (marks before `at` stay), through
     /// [`Timeline::set_marks`].
     fn ripple_marks(&self, at: i64, by: i64) -> Result<Timeline, EditError> {
-        let mv = |m: Option<i64>| m.map(|x| if x >= at { x + by } else { x });
-        self.set_marks((mv(self.marks.0), mv(self.marks.1)))
+        let mv = |m: Option<i64>| m.map(|x| if by < 0 { left_tick(x, at, by) } else if x >= at { x + by } else { x }); // STRIARIPPLEALLMARKS (SR9838): a left shift maps through the markers' `left_tick` (file tail)
+        self.set_marks(collapse_out((mv(self.marks.0), mv(self.marks.1)))) // STRIARIPPLEALLMARKS (SR9838): a range collapsed by a left shift keeps its in mark and clears its out mark (file tail)
     }
 }
 
@@ -3569,7 +3569,7 @@ impl Timeline {
             }
         }
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
-        tl = tl.ripple_markers(edge, d); // STRIARIPPLEALLMARKERS (SR9823): the markers ride the signed shift; two on one tick refused by the validate below (file tail)
+        tl = tl.ripple_markers(edge, d).ripple_marks(edge, d)?; // STRIARIPPLEALLMARKERS (SR9823): the markers ride the signed shift; two on one tick refused by the validate below (file tail); STRIARIPPLEALLMARKS (SR9838): the export marks ride the same map (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -8303,5 +8303,115 @@ mod striarippleallmarkers_tests {
         st.select(0, 0).unwrap();
         assert_eq!(st.verb("rtrim-all out -6"), Some(Err(EditError::Marker)));
         assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal pushes nothing");
+    }
+}
+
+// ---- STRIARIPPLEALLMARKS (LEDGER SR9838): the export marks ride the all-track ripple trims (named tail block) ----
+// NLE-RIPPLE-ALL-MARKS. `ripple_all` (the one body of `ripple_all_in` / `ripple_all_out`, the `rtrim-all` words and the
+// ripple-all Shift-drag) now runs SR931's `ripple_marks(edge, d)` on the same working value as SR9823's markers, inside
+// the trim's ONE commit: one undo step restores clips, markers and export marks together. `ripple_marks` is signed now.
+// A lengthen (`d >= 1`, and every freeze) keeps SR931's rule unchanged: a set mark at or after `edge` moves by `d`, so an
+// out mark AT the old end moves with the lengthen. That differs from a range MARKER, whose range ending at `edge` stays
+// (SR9808's rule); the export marks keep their own one map rather than gain a second. A shorten (`d < 0`) removes the span
+// [edge + d, edge) and maps each set mark through SR9823's `left_tick`, the markers' own map: at or after `edge` moves
+// earlier by `-d`, inside the span lands on its start, at or before the start stays. The map is monotone, so in <= out
+// holds; when both land on one tick the range no longer bounds anything, and `collapse_out` keeps the in mark and clears
+// the out mark: editor.rs `marks_edit`'s rule for `extract-marks`. `set_marks` stays the one gate; it never sees a
+// negative mark (`edge + d` is the trimmed clip's new end, >= 0). Freeze passes `by >= 1`: its marks do not change.
+// The ripple-all drag's preview (view.rs) calls the same op, so the export marks ride in the preview too.
+// The one-track `ripple_trim` (`rtrim`) leaves the export marks, as it leaves the markers: the marks are timeline-wide,
+// and one track moving does not move the whole picture at that tick; nothing is owed for it.
+
+/// STRIARIPPLEALLMARKS: marks `m` with a collapsed range (in == out) turned into the in mark alone; any other `m` as is.
+fn collapse_out(m: (Option<i64>, Option<i64>)) -> (Option<i64>, Option<i64>) {
+    match m {
+        (Some(a), Some(b)) if a == b => (Some(a), None),
+        _ => m,
+    }
+}
+
+#[cfg(test)]
+mod striarippleallmarks_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), export marks `m`; clip 0 on each track is the other's twin,
+    /// so `ripple_all_*(0, 0, ..)` has edge 20.
+    fn fixture(m: (Option<i64>, Option<i64>)) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        tl.set_marks(m).unwrap()
+    }
+
+    #[test]
+    fn striarippleallmarks_shorten_maps_marks() {
+        let cases = [
+            ((Some(2), Some(35)), (Some(2), Some(29)), "in before stays, out after moves -6"),
+            ((Some(10), Some(18)), (Some(10), Some(14)), "an out mark inside the span lands on its start"),
+            ((Some(16), Some(25)), (Some(14), Some(19)), "an in mark inside lands on the start, out after moves"),
+            ((Some(20), Some(35)), (Some(14), Some(29)), "a mark at the old end moves"),
+            ((Some(2), Some(14)), (Some(2), Some(14)), "a mark at the span's start stays"),
+            ((None, Some(16)), (None, Some(14)), "one mark set, inside"),
+            ((Some(25), None), (Some(19), None), "one mark set, after"),
+            ((None, None), (None, None), "no marks"),
+        ];
+        for (m, want, why) in cases {
+            let tl = fixture(m);
+            assert_eq!(tl.ripple_all_out(0, 0, 14).unwrap().marks, want, "out: {why}");
+            assert_eq!(tl.ripple_all_in(0, 0, 6).unwrap().marks, want, "in: {why}");
+        }
+        std::println!("striarippleallmarks: rtrim-all -6 at edge 20 maps the export marks through left_tick");
+    }
+
+    #[test]
+    fn striarippleallmarks_collapse_clears_out() {
+        for m in [(Some(15), Some(18)), (Some(14), Some(17))] {
+            let r = fixture(m).ripple_all_out(0, 0, 14).unwrap();
+            assert_eq!(r.marks, (Some(14), None), "{m:?}: both land on 14, the in mark stays, the out mark clears");
+            assert_eq!(r.validate(), Ok(()));
+        }
+        std::println!("striarippleallmarks: marks 15..18 and 14..17, rtrim-all -6 at edge 20 -> in 14, out cleared");
+    }
+
+    #[test]
+    fn striarippleallmarks_lengthen_is_sr931s_rule() {
+        let cases = [
+            ((Some(2), Some(20)), (Some(2), Some(25)), "an out mark at the old end moves with the lengthen"),
+            ((Some(2), Some(19)), (Some(2), Some(19)), "both before stay"),
+            ((Some(20), Some(35)), (Some(25), Some(40)), "both at or after move"),
+        ];
+        for (m, want, why) in cases {
+            assert_eq!(fixture(m).ripple_all_out(0, 0, 25).unwrap().marks, want, "{why}");
+        }
+    }
+
+    #[test]
+    fn striarippleallmarks_freeze_unchanged() {
+        assert_eq!(fixture((Some(2), Some(35))).freeze_all(7, 50).unwrap().0.marks, (Some(2), Some(85)));
+        assert_eq!(fixture((Some(2), Some(7))).freeze_all(7, 50).unwrap().0.marks, (Some(2), Some(57)));
+    }
+
+    #[test]
+    fn striarippleallmarks_one_undo_step() {
+        let tl = fixture((Some(2), Some(35))).mark(25, "M1").unwrap();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the clips, the markers and the marks: one step");
+        assert_eq!(st.timeline.marks, (Some(2), Some(29)));
+        assert_eq!(st.timeline.markers[0].at, 19);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips, markers and marks together");
+        let clash = fixture((Some(2), Some(35))).mark(14, "M1").unwrap().mark(16, "M2").unwrap();
+        let mut st = crate::editor::EditorState::new(clash.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Err(EditError::Marker)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal moves neither the marks nor the undo depth");
     }
 }

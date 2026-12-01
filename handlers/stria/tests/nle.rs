@@ -28880,3 +28880,33 @@ fn striarippleallmarkers_face_collision_reads_on_the_message_row() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striarippleallmarkers: markers 7, 8; rtrim-all out -3 -> {}", EditError::Marker);
 }
+
+// ---- STRIARIPPLEALLMARKS (LEDGER SR9838): the export marks ride the all-track ripple trims (named tail block) ----
+
+/// `striarippleallmarkers_face`'s timeline (V1 clip 0 ends at 10, selected) with export marks `m` and no markers.
+fn striarippleallmarks_face(m: (Option<i64>, Option<i64>)) -> (Face, Timeline) {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[2] = Clip::new(SourceId(0), 38, 48, 20);
+    let tl = tl.set_marks(m).unwrap();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    (face, tl)
+}
+
+/// Rule: marks 2..20; `rtrim-all out -3` removes [7, 10): in 2 stays, out 20 moves to 17; ONE undo step restores 2..20.
+/// Marks 8..9 both land on 7: the in mark stays at 7 and the out mark clears (extract-marks' rule).
+#[test]
+fn striarippleallmarks_face_marks_ride() {
+    let (mut face, tl) = striarippleallmarks_face((Some(2), Some(20)));
+    assert!(face.verb("rtrim-all out -3"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.timeline.marks, (Some(2), Some(17)));
+    assert_eq!(face.state.undo_depth(), 1, "the clips and the marks: one step");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    let (mut face, _) = striarippleallmarks_face((Some(8), Some(9)));
+    assert!(face.verb("rtrim-all out -3"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.timeline.marks, (Some(7), None), "a collapsed range keeps its in mark");
+    println!("striarippleallmarks: marks 2..20; rtrim-all out -3 -> 2..17; undo -> 2..20; marks 8..9 -> in 7, out cleared");
+}
