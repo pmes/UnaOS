@@ -6543,7 +6543,7 @@ impl Face {
 impl Face {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal; `None` for any other word.
     fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
-        self.last_error = Some(self.state.undo_jump_word(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too
+        self.undo_jump_say(v)?; // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too; STRIAFACENOTEUNDO (SR10044): a landing on the note, a refusal on last_error (file tail)
         Some(true)
     }
 }
@@ -20130,5 +20130,25 @@ impl Face {
     fn track_gain_note(&mut self, line: Option<String>) {
         self.last_error = None;
         self.set_note(line);
+    }
+}
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line on the face note (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-UNDO: timeline_core `EditorState::undo_jump_word` returns ONE String for a landing and a
+// refusal. A landing steps n in 1..=depth entries, so the stacks always move; a refusal returns before any step. The face
+// reads the two depths around the one core call (never the line's wording): moved, the landing line goes to the note
+// through `track_gain_note` (`last_error` cleared); unmoved, the refusal stays on `last_error`. Text unchanged.
+impl Face {
+    /// STRIAFACENOTEUNDO: `undo <n>` / `redo <n>` through the one core rule, its line on the note or the error line;
+    /// `None` for any other word.
+    fn undo_jump_say(&mut self, v: &str) -> Option<()> {
+        let was = (self.state.undo_depth(), self.state.redo_depth());
+        let line = self.state.undo_jump_word(v)?;
+        if (self.state.undo_depth(), self.state.redo_depth()) == was {
+            self.last_error = Some(line);
+        } else {
+            self.track_gain_note(Some(line));
+        }
+        Some(())
     }
 }

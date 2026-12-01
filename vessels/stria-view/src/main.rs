@@ -2466,16 +2466,14 @@ mod striaundojump_tests {
     use super::*;
 
     /// `--do ...,undo:<n>` / `redo:<n>` are the face's `undo <n>` / `redo <n>`: n steps, the landing named on the message
-    /// line (the witness's `errors`).
+    /// line (the witness's `note`, SR10044).
     #[test]
     fn striaundojump_count_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut f, "at:12:0,split,undo:1");
-        assert_eq!(errors, vec!["undo 1: back to before \"split\"".to_string()]);
+        assert_eq!((drive(&mut f, "at:12:0,split,undo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("undo 1: back to before \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (0, 1));
-        let errors = drive(&mut f, "redo:1");
-        assert_eq!(errors, vec!["redo 1: forward to after \"split\"".to_string()]);
+        assert_eq!((drive(&mut f, "redo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("redo 1: forward to after \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (1, 0));
     }
 }
@@ -8587,5 +8585,23 @@ mod striafacenoteusers_tests {
         assert_eq!(drive(&mut face, "unmark,unmark"), vec!["unmark: no marker at 00:00:00:00".to_string()]);
         assert_eq!(note_json(&face), "");
         println!("striafacenoteusers witness: mark -> note; unmark of nothing -> errors");
+    }
+}
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenoteundo_tests {
+    use super::*;
+
+    /// `undo:1` that lands leaves no error and the line on the note; `undo:1` on an empty stack is an error, no note.
+    #[test]
+    fn striafacenoteundo_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut f, "at:12:0,split,undo:1"), Vec::<String>::new());
+        assert_eq!(f.note.as_deref(), Some("undo 1: back to before \"split\""));
+        assert_eq!(drive(&mut f, "undo:1"), vec!["undo: nothing to undo".to_string()]);
+        assert_eq!(f.note.as_deref(), None);
+        println!("striafacenoteundo witness: undo:1 landing -> note; undo:1 of nothing -> errors");
     }
 }
