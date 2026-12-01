@@ -7726,7 +7726,7 @@ mod striafillgapsbefore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let at = ids.iter().position(|i| i == "fill-gaps-before").expect("the Fill Gaps < button");
-        assert_eq!(ids.iter().position(|i| i == "fill-gaps"), Some(at - 1));
+        assert!(ids.iter().position(|i| i == "fill-gaps").is_some_and(|f| f < at)); // SR9837 (b): after Fill Gaps, the info arcs' buttons (SR9422..SR9441) between them on the fold (round 5's relative-order precedent)
         let TetraNode::Button { id, label, action } = &row[at] else { panic!("not a button") };
         assert_eq!((id.as_str(), label.as_str()), ("fill-gaps-before", "Fill Gaps <"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
