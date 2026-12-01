@@ -9392,9 +9392,11 @@ fn striacommitresult_splitevery_locked_keeps_the_set() {
     let locked = tl.set_track_lock(0, true).unwrap();
     let mut st = EditorState::new(locked.clone());
     st.select(0, 0).unwrap();
+    let edits = st.edits(); // round eleven: the set rebuilt from an unchanged timeline is the same set, but `settle` counts
     assert_eq!(st.verb("split-every 5"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
     assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the set kept");
+    assert_eq!(st.edits(), edits, "refused: no settled edit counted");
 }
 
 /// `heal` with A[0,10)@0 and A[10,20)@10 (a through edit) both selected joins them (unlocked: one clip, one step, the set
@@ -9414,9 +9416,11 @@ fn striacommitresult_heal_locked_keeps_the_set() {
     let mut st = EditorState::new(locked.clone());
     st.select(0, 0).unwrap();
     st.select_add(0, 1).unwrap();
+    let edits = st.edits(); // round eleven: the set re-found on an unchanged timeline is the same set, but `settle` counts
     assert_eq!(st.verb("heal"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
     assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]), "refused: the set kept");
+    assert_eq!(st.edits(), edits, "refused: no settled edit counted");
 }
 
 /// `track-clear` with A selected empties V1 and drops the selection (unlocked: V1 empty, one step, nothing selected); with
