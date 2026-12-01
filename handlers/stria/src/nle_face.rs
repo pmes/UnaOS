@@ -5889,7 +5889,7 @@ impl Face {
 // paint with the same key renders nothing and shows the still a render would give (render is deterministic per
 // (timeline, sources, t); the face's `Arc<Sources>` is fixed after `Face::new`), so every golden is byte-identical. A played
 // still drops the key (the next idle paint renders once, as before); a preview error drops it (an error re-reports every paint,
-// as before). A reel's summary is read once per SourceId. Owed: NLE-PERF-PREVIEW-CACHE-AUDIO, NLE-PERF-PREVIEW-PLAYED-KEY,
+// as before). A reel's summary is read once per SourceId, again after `seq_relink` reopens that reel (fold3 r5). Owed: NLE-PERF-PREVIEW-CACHE-AUDIO, NLE-PERF-PREVIEW-PLAYED-KEY,
 // NLE-PERF-MESSAGE-SHAPE.
 
 use timeline_core::SourceId;
@@ -5927,7 +5927,7 @@ impl PreviewCache {
     fn miss(&mut self) {
         self.key = None;
     }
-    /// Source `id`'s `Sources::summary`, read once per id.
+    /// Source `id`'s `Sources::summary`, read once per id (`Face::seq_relink` drops a reopened reel's entry).
     fn summary(&self, src: &Sources, id: SourceId) -> Option<String> {
         if let Some((_, s)) = self.summaries.lock().unwrap_or_else(|e| e.into_inner()).0.iter().find(|(i, _)| *i == id) {
             return s.clone();
@@ -14149,6 +14149,7 @@ impl Face {
         self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
         let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| format!("{SEQ_SOURCES_BUSY}; relink after it ends"))?; // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
         let abs = sources.seq_relink(&self.state.timeline, id, pat).map_err(|e| format!("{reel}: {e}"))?;
+        self.pcache.summaries.get_mut().unwrap_or_else(|e| e.into_inner()).0.retain(|(s, _)| *s != id); // fold3 r5 (SR9953 x SR918): the reopened reel's cached summary dropped by its SourceId, read again at the next reel line (no generation moves: SR9912)
         let want = match &self.doc_path {
             Some(doc) => crate::nle::seq_doc_rel_path(&abs, doc),
             None => abs,
