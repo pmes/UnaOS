@@ -415,6 +415,8 @@ pub struct Page {
     pub base_url: String,
     pub html: String,
     pub sheets: Vec<String>,
+    /// AETHERPARSERLINKLIVE (SR1241): each CSP-admitted parser `<link rel=stylesheet>` in document order: (fetched url, arrived); `sheets` holds the arrived texts in the same order.
+    pub sheet_urls: Vec<(String, bool)>,
     pub images: Vec<(String, image::RgbaImage)>,
     /// Script sources in DOCUMENT ORDER: inline bodies and fetched external
     /// `src` texts interleaved as they appear (execution order matters).
@@ -1118,7 +1120,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         }
     }
     // Sheets in document order (the cascade's order), failures dropped.
-    let sheets: Vec<String> = sheet_texts.into_iter().flatten().collect();
+    let sheet_urls: Vec<(String, bool)> = sheet_links.iter().zip(&sheet_texts).map(|(l, t)| (l.url.clone(), t.is_some())).collect(); let sheets: Vec<String> = sheet_texts.into_iter().flatten().collect();
     let mut scripts = Vec::new();
     let mut script_nodes = Vec::new();
     let mut script_urls = Vec::new();
@@ -1130,7 +1132,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         }
     }
     let favicon = favicon_url(&base, &html);
-    Ok(Page { base_url: base, html, sheets, images, scripts, script_nodes, script_urls, favicon, pdf: None })
+    Ok(Page { base_url: base, html, sheets, sheet_urls, images, scripts, script_nodes, script_urls, favicon, pdf: None })
 }
 
 #[cfg(test)]
