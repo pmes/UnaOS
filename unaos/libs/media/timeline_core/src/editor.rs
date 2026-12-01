@@ -13109,8 +13109,8 @@ mod striamarkerrenumber_tests {
 // No new fn: the parser, the refusal text, the clamp and the commit are the parents'.
 // ---- STRIAPLAYHEADSNAP (LEDGER SR9500): playhead-snap seeks the nearest clip edge or marker (named tail block) ----
 // A view word (no commit: no undo step, the document is not dirtied, the selection untouched): `playhead-snap` moves the
-// playhead to the NEAREST target of SR894's two jump lists merged (`jump_targets(Jump::Cut)`, every clip edge, and
-// `jump_targets(Jump::Marker)`, the markers; a marker past `timeline.end()` is skipped as `jump` skips it), a tie the
+// playhead to the NEAREST target of every clip edge and the markers (`jump_targets(Jump::Marker)`; a marker past
+// `timeline.end()` is skipped as `jump` skips it; SR10230: never the cut list's drag-only tick 0 or export marks), a tie the
 // earlier, through `seek`. The jump words step in one direction from one list; this picks by distance from both. A still
 // playhead is worded by the face from `playhead_snap_target`'s Err: already on a target, or no target at all.
 
@@ -13124,13 +13124,11 @@ impl EditorState {
     /// earlier. Err: `already on an edge or a marker`, or `no clip edge or marker to snap to`.
     pub fn playhead_snap_target(&self) -> Result<i64, &'static str> {
         let (ph, end) = (self.playhead, self.timeline.end().max(0));
-        let markers: Vec<i64> = self.jump_targets(Jump::Marker).into_iter().filter(|&x| x <= end).collect();
-        // No clip and no marker in range: nothing to snap to. The cut list's fixed targets (tick 0, SR836) are not an
-        // edge or a marker, so an empty timeline never words the playhead as already on one.
-        if markers.is_empty() && self.timeline.tracks.iter().all(|tr| tr.clips.is_empty()) {
-            return Err("no clip edge or marker to snap to");
-        }
-        let t: Vec<i64> = self.jump_targets(Jump::Cut).into_iter().chain(markers).filter(|&x| x <= end).collect();
+        // SR10230: the word's own targets, every clip edge and every marker in range; `jump_targets(Jump::Cut)` also holds
+        // SR836's drag-only targets (tick 0, the export marks), which are neither, so the playhead is never "already on" one
+        // and never moved to one (the fuller form of e76da9298, reverted on exec-rmbp-rednotes).
+        let edges = self.timeline.tracks.iter().flat_map(|tr| tr.clips.iter().flat_map(|c| [c.at, c.end()]));
+        let t: Vec<i64> = edges.chain(self.jump_targets(Jump::Marker)).filter(|&x| x <= end).collect();
         if t.contains(&ph) {
             return Err("already on an edge or a marker");
         }
@@ -13187,6 +13185,30 @@ mod striaplayheadsnap_tests {
         assert_eq!(e.verb("playhead-snap"), Some(Ok(())));
         assert_eq!(e.playhead, 0);
         assert!(!playhead_snap_word("playhead snap") && playhead_snap_word(" playhead-snap "));
+    }
+
+    /// SR10230: the first clip at 10, no marker at 0: a playhead at tick 0 (a drag snap target, SR836, but no edge) moves
+    /// to 10, and a playhead on an export mark at 30 (also only a drag target) moves to the nearest edge, 35.
+    #[test]
+    fn striaplayheadsnap_tick_zero_and_marks_are_not_edges() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 25, 10)];
+        let mut tl = tl.mark(20, "M").unwrap();
+        tl.marks = (Some(30), Some(31));
+        let mut s = EditorState::new(tl);
+        assert_eq!(s.playhead, 0);
+        assert_eq!(s.playhead_snap_target(), Ok(10));
+        assert_eq!(s.verb("playhead-snap"), Some(Ok(())));
+        assert_eq!(s.playhead, 10);
+        s.seek(30);
+        assert_eq!(s.playhead_snap_target(), Ok(35));
+        s.seek(31);
+        assert_eq!(s.playhead_snap_target(), Ok(35));
+        s.seek(20);
+        assert_eq!(s.playhead_snap_target(), Err("already on an edge or a marker"));
+        assert_eq!(s.undo_depth(), 0);
     }
 }
 // ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): select-same-attrs on one family (named tail block) ----
