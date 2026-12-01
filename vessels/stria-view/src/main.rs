@@ -8571,3 +8571,23 @@ mod striaselectkind_tests {
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
 }
+// ---- STRIACLIPINFOHOVERLEAVE (LEDGER SR9909): `aux:move` clears the editor's pointer, so `clip-info` refuses (named tail block) ----
+#[cfg(test)]
+mod striaclipinfohoverleave_tests {
+    use super::*;
+
+    /// On the two-Surface tree (editor Surface 1, aux 0), `move:<x>:<y>` over B then `aux:move:5:5` leaves no pointer, so
+    /// `clip-info` with nothing selected refuses `clip-info: no clip selected`. Written, not run.
+    #[test]
+    fn striaclipinfohoverleave_aux_move_clears_the_pointer() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surface(1);
+        let l = f.layout();
+        let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut f, &format!("move:{x}:{y},aux:move:5:5,clip-info"), Some((1, 0)), &mut presses);
+        assert!(errors.iter().any(|e| e.contains("clip-info: no clip selected")), "{errors:?}");
+        assert!(f.pointer().is_none(), "the aux Surface's move cleared the editor's pointer");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}

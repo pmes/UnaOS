@@ -248,6 +248,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
+        if let Some(r) = self.pointer_leave(msg) { return r; } // STRIACLIPINFOHOVERLEAVE (SR9909): another Surface's pointer message clears the face's pointer (file tail)
         if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); self.note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
         let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
@@ -566,7 +567,7 @@ impl Face {
         let (w, h) = self.canvas;
         Layout::of_role(self.pointer_role(), w, h, &self.state).anchor(self.view, self.state.playhead).with_headers(self.headers, &self.state).with_rows(self.pointer_role(), self.row_h()).with_row0(self.row0) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail)
     }
-    /// The last pointer position the surface reported.
+    /// The last pointer position the surface reported (cleared by another Surface's pointer message: `Face::pointer_leave`).
     pub fn pointer(&self) -> Option<(f64, f64)> {
         self.pointer
     }
@@ -18121,7 +18122,7 @@ impl Face {
 // With nothing selected, `clip-info` names the clip under THE pointer (`Face::hovered_clip`: THE `Layout::hit` through
 // `Face::layout` at the last reported position, nothing during a live drag) under the head `clip-info (hover)`, through the
 // parent's one note fn `clip_info_note`; no clip under it: the parent's refusal stands. No dwell (an explicit word). Owed
-// NLE-CLIP-INFO-HOVER-LEAVE (the face gets no pointer-leave message: the last position off the tracks still names a clip).
+// NLE-CLIP-INFO-HOVER-LEAVE built by SR9909 (`Face::pointer_leave`); owed NLE-CLIP-INFO-HOVER-LEAVE-BUS (a window leave has no bandy message).
 
 impl Face {
     /// STRIACLIPINFOHOVER: the hovered clip's `clip-info (hover)` note; `None` with no pointer, a live drag, or no clip under it.
@@ -20109,6 +20110,34 @@ impl Face {
             }
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
+        Some(true)
+    }
+}
+// ---- STRIACLIPINFOHOVERLEAVE (LEDGER SR9909): another Surface's pointer message clears the face's pointer (named tail block) ----
+// NLE-CLIP-INFO-HOVER-LEAVE: `Face.pointer` is the last position the face's own Surface reported, and `takes` drops every
+// other Surface's pointer message, so a pointer gone to the preview, bin or aux Surface left `hovered_clip` (and the
+// `clip-info (hover)` road, the reel hover line, `track-info`'s hover, the band cursor, the wheel anchor) on a stale spot.
+// `Face::on`'s first call is [`Face::pointer_leave`]: a pointer message (not a resize) stamped with another Surface clears
+// `pointer`, unless a drag or a source scrub is live (those write `pointer` from the preview Surface themselves). When a
+// dwelt reel hover line goes out it runs `self.on(msg)` once more and asks the repaint. That recursion ends after one step:
+// the cleared field makes the second call's `pointer_leave` return `None`, so the message goes on down the usual road.
+// Owed: NLE-CLIP-INFO-HOVER-LEAVE-BUS (bandy carries no window-leave message: a pointer that leaves for no Surface keeps
+// its last position until bandy sends one).
+
+impl Face {
+    /// STRIACLIPINFOHOVERLEAVE: another Surface's pointer message clears the face's pointer (`Some(true)` when a dwelt
+    /// hover line went out; the message was handed on once); `None` hands the message on unchanged.
+    fn pointer_leave(&mut self, msg: &SMessage) -> Option<bool> {
+        let (want, got) = (self.surface?, msg.surface()?);
+        if got == want || self.pointer.is_none() || self.drag.is_some() || self.src_scrub.is_some() || matches!(msg, SMessage::BrowserResize(..)) {
+            return None;
+        }
+        let was = self.hovered_clip();
+        self.pointer = None;
+        if !(self.hover_moved(was) && self.labels.is_some()) {
+            return None;
+        }
+        let _ = self.on(msg);
         Some(true)
     }
 }

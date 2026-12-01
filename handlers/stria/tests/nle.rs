@@ -28816,3 +28816,28 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACLIPINFOHOVERLEAVE (LEDGER SR9909): another Surface's pointer message clears the face's pointer (named tail block) ----
+/// On a split face (preview Surface 0, tracks Surface 1) a move on the tracks over B makes `clip-info` the hover note; a
+/// preview resize keeps the pointer; a move on the preview Surface clears it, so `clip-info` refuses again. No undo step,
+/// not dirty. Written, not run.
+#[test]
+fn striaclipinfohoverleave_another_surface_clears_the_pointer() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).on_surfaces(0, 1);
+    let l = face.layout();
+    let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 1));
+    assert_eq!((face.pointer(), face.hovered_clip()), (Some((x, y)), Some((0, 1))), "the tracks Surface's pointer over B");
+    assert!(face.verb("clip-info"));
+    assert!(face.last_error.take().is_none());
+    assert!(face.note.take().is_some_and(|n| n.starts_with("clip-info (hover): B on V1")));
+    let (pw, ph) = face.split().unwrap().preview_canvas;
+    face.on(&bandy::SMessage::BrowserResize(pw, ph, 0));
+    assert_eq!(face.pointer(), Some((x, y)), "a resize is not a pointer message");
+    face.on(&bandy::SMessage::BrowserMouseMove(5.0, 5.0, 0));
+    assert_eq!((face.pointer(), face.hovered_clip()), (None, None), "the pointer went to the preview Surface");
+    assert!(face.verb("clip-info"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-info: no clip selected"), None));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false), "no edit");
+    println!("striaclipinfohoverleave: a preview Surface move cleared the tracks pointer");
+}
