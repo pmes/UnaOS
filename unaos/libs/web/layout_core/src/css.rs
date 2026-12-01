@@ -321,7 +321,7 @@ impl<H: Host> SpecifiedStyle<H> {
         // min wins over max in taffy, and blocks carry a UA min-height
         // default — a specified max must clear it (an explicit min-* below
         // still overrides, it folds after).
-        if let Some(v) = self.max_width {
+        if let Some(v) = self.max_width.or_else(|| self.paint.pct_math.as_ref().and_then(|m| m[2].as_ref()).map(|_| Dimension::percent(1.0))) { // AETHERCSSOMMINMAXUSED (SR1227): a deferred %-math max-width folds as a provisional 100% so pass 1 sees a max-width; `passes` pass 2 writes its resolved length
             node_style.max_size.width = lpa(v);
             node_style.min_size.width = LengthPercentageAuto::auto();
         }
