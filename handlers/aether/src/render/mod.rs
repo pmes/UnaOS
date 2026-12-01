@@ -1078,7 +1078,7 @@ pub(crate) fn is_stacking_context(layout: &LayoutTree, id: NodeId) -> bool {
     if matches!(kind, 3 | 4) || (kind != 0 && z.is_some()) {
         return true;
     }
-    if p.opacity.is_some_and(|o| o < 1.0) || p.isolate == Some(true) { // SR1268: css-compositing-1 §3.4 isolation: isolate
+    if p.opacity.is_some_and(|o| o < 1.0) || p.isolate == Some(true) || p.stacking_hint() { // SR1299: will-change / contain / mix-blend-mode; SR1268: css-compositing-1 §3.4 isolation: isolate
         return true;
     }
     // css-transforms-1 §3 / css-masking-1 §5: a transform or a clip-path other than none.

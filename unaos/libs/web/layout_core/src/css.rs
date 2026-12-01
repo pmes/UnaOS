@@ -873,7 +873,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         },
         // css-sizing-4 §5: `auto` | `<ratio>` | `auto && <ratio>`.
         "aspect-ratio" => match parse_aspect_ratio(value) {
-            Some(r) => style.aspect_ratio = Some(r),
+            Some(r) => { style.aspect_ratio = Some(r); style.paint.aspect_auto = Some(ratio_has_auto(value)); } // AETHERLAYOUTREMAINDERS (SR1299): `auto && <ratio>`
             None => {
                 if !is_neutral_keyword(value) {
                     H::record_css(&format!("aspect-ratio-value:{}", clip(value)));
@@ -922,7 +922,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             }
         },
         // css-will-change-1 §2: a hint a UA may ignore.
-        "will-change" => {}
+        "will-change" => style.paint.will_change = Some(will_change_bits(value)), // AETHERLAYOUTREMAINDERS (SR1299): §2: a property that would make a stacking context / containing block makes one
         // AETHERSTYLE3 (SR103): css-contain-3 §3 — query containers (the host's second cascade evaluates
         // `@container` against their sizes) and size containment (`fold_into`).
         // AETHERSTYLE3C (SR122): `normal | [ [ size | inline-size ] || scroll-state ]` (css-conditional-5 §2.1).
@@ -972,7 +972,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                     _ => {}
                 }
             }
-            style.paint.contain_size = Some(size);
+            style.paint.contain_size = Some(size); style.paint.contain_cb = Some(contain_makes_cb(value)); // AETHERLAYOUTREMAINDERS (SR1299): layout / paint containment
             if paint {
                 style.paint.clip = Some(true);
             }
@@ -1740,6 +1740,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         }
         "accent-color" => { if let Some(c) = accent_color_value::<H>(value) { style.paint.accent_color = Some(c); } } // AETHERCSSCOLORMIXOKLCH (SR1268)
         "isolation" => match value.trim().to_ascii_lowercase().as_str() { "isolate" => style.paint.isolate = Some(true), "auto" | "initial" | "unset" | "revert" => style.paint.isolate = Some(false), "inherit" => {} other => H::record_css(&format!("isolation-value:{}", clip(other))) }, // SR1268: css-compositing-1 §3.4
+        "mix-blend-mode" => match value.trim().to_ascii_lowercase().as_str() { "inherit" => {} "normal" | "initial" | "unset" | "revert" => style.paint.blend = Some(false), _ => style.paint.blend = Some(true) }, // AETHERLAYOUTREMAINDERS (SR1299): css-compositing-1 §3.2 (a stacking context; blending owed)
         "outline-offset" => {
             if let Some(px) = parse_px(value, cx) {
                 style.paint.outline_offset = Some(px);
@@ -2468,6 +2469,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         scrollbar_gutter, scroll_smooth, snap_type, snap_align, snap_stop, scroll_padding, col_span,
         deco_clone, text_combine, scroll_margin, container_scroll,
         outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme, accent_color, isolate,
+        will_change, contain_cb, blend, aspect_auto, // AETHERLAYOUTREMAINDERS (SR1299)
     );
     clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name, list_image); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
@@ -4005,7 +4007,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "margin-top", "margin-right", "margin-bottom", "margin-left",
     "position", "z-index", "top", "right", "bottom", "left",
     "aspect-ratio", "transform", "translate", "rotate", "scale", "transform-origin", "transform-style", "backface-visibility", "perspective", "perspective-origin", "transform-box",
-    "clip-path", "will-change", "container-type", "container-name", "contain",
+    "clip-path", "will-change", "container-type", "container-name", "contain", "mix-blend-mode", // SR1299: mix-blend-mode
     "writing-mode", "text-combine-upright", "text-orientation",
     "column-count", "column-width", "column-fill", "column-rule-width", "column-rule-style", "column-rule-color", "column-span", "box-decoration-break",
     "filter", "backdrop-filter", "break-before", "break-after", "break-inside",
@@ -5809,4 +5811,30 @@ fn accent_color_value<H: Host>(v: &str) -> Option<Option<(u8, u8, u8)>> {
             None
         }
     }
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): `aspect-ratio: auto && <ratio>`, will-change, layout / paint containment (named tail block) ----
+
+/// AETHERLAYOUTREMAINDERS (SR1299): whether an `aspect-ratio` value carries `auto` beside a ratio (css-sizing-4 §5.1).
+fn ratio_has_auto(value: &str) -> bool {
+    let v = value.to_ascii_lowercase();
+    v.split_whitespace().any(|t| t == "auto") && v.split_whitespace().any(|t| t != "auto")
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-will-change-1 §2: bit 1 = a named property would make a stacking context (transform
+/// and its individual properties, perspective, opacity, filter, backdrop-filter, clip-path, mask, isolation, mix-blend-mode,
+/// contain), bit 2 = it would make a containing block for fixed / absolute boxes (transform family, perspective, filter,
+/// backdrop-filter, contain); `auto` and other properties 0.
+fn will_change_bits(value: &str) -> u8 {
+    value.split(',').map(|t| t.trim().to_ascii_lowercase()).fold(0u8, |b, t| b | match t.as_str() {
+        "transform" | "translate" | "rotate" | "scale" | "perspective" | "filter" | "backdrop-filter" | "contain" => 3,
+        "opacity" | "clip-path" | "mask" | "isolation" | "mix-blend-mode" => 1,
+        _ => 0,
+    })
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-contain-2 §3.3 / §3.5: layout or paint containment (`layout`, `paint`, `strict`,
+/// `content`) makes the box a containing block for absolute and fixed descendants and a stacking context.
+fn contain_makes_cb(value: &str) -> bool {
+    value.split_whitespace().any(|k| matches!(k.to_ascii_lowercase().as_str(), "layout" | "paint" | "strict" | "content"))
 }

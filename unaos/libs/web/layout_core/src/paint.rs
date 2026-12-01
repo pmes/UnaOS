@@ -287,6 +287,10 @@ pub struct PaintStyle<H: Host> {
     pub color_scheme: Option<u8>, pub sys_color: Option<u8>, pub sys_background: Option<u8>, pub sys_border: Option<(u8, u8)>, // SR1046: system colour keyword slots (index into SYSTEM_COLORS; border = (index, side mask)), resolved by tree::system_color_pass
     /// AETHERCSSBORDERCOLORSTORED (SR1058): a border colour declared on a side with no entry (style none here), kept per side [top, right, bottom, left] as (colour or the grey carrier, currentcolor) for the road that creates the side later (`border-width`, a style longhand, the merge onto an earlier rule's sides).
     pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>,
+    /// AETHERLAYOUTREMAINDERS (SR1299): `will-change` bits (1 a stacking context, 2 a fixed / absolute containing block), layout or
+    /// paint containment (a containing block and a stacking context), `mix-blend-mode` other than normal (a stacking context;
+    /// blending not painted), `aspect-ratio: auto && <ratio>` (a replaced box's natural ratio wins).
+    pub will_change: Option<u8>, pub contain_cb: Option<bool>, pub blend: Option<bool>, pub aspect_auto: Option<bool>,
 }
 
 
@@ -402,6 +406,7 @@ impl<H: Host> Default for PaintStyle<H> {
             currentcolor: 0,
             color_scheme: None, sys_color: None, sys_background: None, sys_border: None,
             border_pending: None,
+            will_change: None, contain_cb: None, blend: None, aspect_auto: None, // AETHERLAYOUTREMAINDERS (SR1299)
         }
     }
 }
@@ -1272,4 +1277,21 @@ pub fn image_set_options(url: &str) -> Option<Vec<(f32, Option<&str>, &str)>> {
             Some((d, (t != "*").then_some(t), it.next()?))
         })
         .collect()
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): the will-change / containment / blend stacking and containing-block facts (named tail block) ----
+
+impl<H: Host> PaintStyle<H> {
+    /// AETHERLAYOUTREMAINDERS (SR1299): the box makes a stacking context through `will-change` (css-will-change-1 §2), layout /
+    /// paint containment (css-contain-2 §3.3, §3.5) or `mix-blend-mode` other than normal (css-compositing-1 §3.2): read by the
+    /// painter's ONE stacking predicate beside opacity / isolation.
+    pub fn stacking_hint(&self) -> bool {
+        self.will_change.is_some_and(|b| b & 1 != 0) || self.blend == Some(true) || self.contain_cb == Some(true)
+    }
+
+    /// AETHERLAYOUTREMAINDERS (SR1299): the box contains fixed descendants through `will-change: transform | filter | perspective`
+    /// or layout / paint containment (css-transforms-1 §2, css-contain-2 §3.3).
+    pub fn cb_hint(&self) -> bool {
+        self.will_change.is_some_and(|b| b & 2 != 0) || self.contain_cb == Some(true)
+    }
 }

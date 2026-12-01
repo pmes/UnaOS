@@ -3002,7 +3002,7 @@ fn record_fixed<H: Host>(tree: &mut LayoutTree<H>, saved: &[FixedSaved]) {
 /// [`fixed_viewport`] measures its parent's area; None when `parent` itself is positioned (taffy already lays the
 /// box against it).
 pub fn abs_containing_block<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<(f32, f32, f32, f32)> {
-    let positioned = |n: taffy::NodeId| matches!(tree.paint_map.get(&n).and_then(|p| p.position_kind), Some(1..=4));
+    let positioned = |n: taffy::NodeId| matches!(tree.paint_map.get(&n).and_then(|p| p.position_kind), Some(1..=4)) || tree.paint_map.get(&n).is_some_and(|p| p.contain_cb == Some(true)); // AETHERLAYOUTREMAINDERS (SR1299): contain layout / paint is a containing block
     if positioned(parent) {
         return None;
     }
@@ -4354,7 +4354,7 @@ fn img_pin_style<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Styl
         return false;
     }
     let attr = |n: &str| node.attr(n).and_then(|v| v.trim().parse::<f32>().ok()).is_some();
-    let wa = replaced_auto_width::<H>(tree, id, st);
+    let wa = replaced_auto_width::<H>(tree, id, st); img_auto_ratio(tree, id, st); // AETHERLAYOUTREMAINDERS (SR1299): `aspect-ratio: auto <ratio>` yields to the natural ratio
     if st.size.height == Dimension::auto() && attr("height") && tree.paint_map.get(&id).and_then(|p| p.has_height) != Some(false) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `height:auto` overrides the hint
         st.size.height = Dimension::length(h);
     }
@@ -4438,7 +4438,7 @@ fn grid_replaced_items<H: Host>(tree: &mut LayoutTree<H>, parent: taffy::NodeId,
 fn fixed_transform_cb<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<Option<(f32, f32, f32, f32)>> {
     let mut cur = Some(parent);
     while let Some(n) = cur {
-        let tf = |p: &crate::paint::PaintStyle<H>| p.transform.as_ref().is_some_and(|t| !t.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some() || p.filter.as_ref().is_some_and(|f| f.is_some());
+        let tf = |p: &crate::paint::PaintStyle<H>| p.transform.as_ref().is_some_and(|t| !t.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some() || p.filter.as_ref().is_some_and(|f| f.is_some()) || p.cb_hint(); // AETHERLAYOUTREMAINDERS (SR1299): will-change / contain
         if tree.paint_map.get(&n).is_some_and(tf) {
             if n == parent {
                 return Some(None);
@@ -4472,7 +4472,7 @@ fn abs_static_out<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Vec<(taffy::Nod
             continue;
         }
         let Some(parent) = tree.taffy.parent(id) else { continue };
-        if inline::is_ifc_root(tree, parent) {
+        if inline::is_ifc_root(tree, parent) { abs_static_inline(tree, id, parent, &st, saved); // AETHERLAYOUTREMAINDERS (SR1299): the line's top at its inline place
             continue;
         }
         let flex = tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true) || tree.taffy.style(parent).is_ok_and(|s| s.display == Display::Grid);
@@ -4567,5 +4567,33 @@ fn flex_dir_rtl<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
         let mut st = st.clone();
         st.direction = d;
         let _ = tree.taffy.set_style(id, st);
+    }
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): the inline static position, `aspect-ratio: auto <ratio>` on an img (named tail block) ----
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-position-3 §3.4: an inset-less absolute / fixed box `id` among the inline content of
+/// IFC root `parent` takes no line space and sits at its static position: its inline place (taffy's row x, as
+/// [`abs_static_out`]'s block case) and the TOP of the line box holding it (`InlineLayout::lines`, root content-box space;
+/// taffy's own y set the empty box on the baseline, 8px low). Goes `Absolute` with those insets (padding-box relative) on
+/// [`abs_static_out`]'s saved list, which [`abs_static_restore`] puts back.
+fn abs_static_inline<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, parent: taffy::NodeId, st: &Style, saved: &mut Vec<(taffy::NodeId, Style)>) {
+    let (Ok(l), Ok(pl)) = (tree.taffy.layout(id).copied(), tree.taffy.layout(parent).copied()) else { return };
+    let cy = l.location.y - pl.border.top - pl.padding.top;
+    let Some(top) = tree.inline.get(&parent).and_then(|il| il.lines.iter().rev().find(|ln| ln.0 <= cy + 0.01).or(il.lines.first()).map(|ln| ln.0)) else { return };
+    let mut n = st.clone();
+    n.position = Position::Absolute;
+    n.inset.left = LengthPercentageAuto::length(l.location.x - pl.border.left - l.margin.left);
+    n.inset.top = LengthPercentageAuto::length(pl.padding.top + top);
+    saved.push((id, st.clone()));
+    let _ = tree.taffy.set_style(id, n);
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-sizing-4 §5.1: `aspect-ratio: auto <ratio>` on a replaced element uses its natural ratio
+/// once it has one: a loaded img (it reaches [`img_pin_style`] through `media_info`) drops the author ratio; before load the
+/// given ratio stands (the fold's `Style::aspect_ratio`).
+fn img_auto_ratio<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Style) {
+    if tree.paint_map.get(&id).and_then(|p| p.aspect_auto) == Some(true) {
+        st.aspect_ratio = None;
     }
 }
