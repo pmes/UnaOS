@@ -3362,15 +3362,15 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some((filter, order, time, find, count)) = source_list_args(rest.trim()) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, time, count or find", rest.trim()));
+        let Some(((filter, order, time, find, count), rev)) = source_list_args(rest.trim()).zip(source_list_reverse_of(rest.trim())) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find", rest.trim()));
             return Some(true);
         };
         if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
-        let counts = source_list_sorted(self.source_clip_counts(filter, find), order); if count { self.note = Some(self.source_list_count_note(&counts, filter, order, time, find)); return Some(true); }
+        let counts = source_list_sorted(self.source_clip_counts(filter, find), order, rev); if count { self.note = Some(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev)); return Some(true); }
         let n = counts.len();
         if n == 0 {
-            self.note = Some(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)));
+            self.note = Some(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev));
             return Some(true);
         }
         let mut list = counts
@@ -3386,7 +3386,7 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)));
+        self.note = Some(source_list_head_reversed(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)), filter, order, rev));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
@@ -3437,16 +3437,16 @@ fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool, Optio
     if sorts > 1 {
         return None;
     }
-    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w) && !source_list_is_count(w)).collect::<Vec<_>>().join(" ");
+    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w) && !source_list_is_count(w) && !source_list_is_reverse(w)).collect::<Vec<_>>().join(" ");
     Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?, find, source_list_count(&words)?))
 }
 
 /// STRIASOURCELISTSORT: the walk's (reel, count) list, most clips first when `by_clips` (stable: ties keep bin order).
-fn source_list_sorted(mut v: Vec<(String, usize, i64)>, order: SourceOrder) -> Vec<(String, usize, i64)> {
+fn source_list_sorted(mut v: Vec<(String, usize, i64)>, order: SourceOrder, rev: bool) -> Vec<(String, usize, i64)> {
     if order == SourceOrder::ByClips {
         v.sort_by(|a, b| b.1.cmp(&a.1));
     }
-    source_list_by_time(source_list_by_name(v, order), order)
+    source_list_reversed(source_list_by_time(source_list_by_name(v, order), order), rev)
 }
 
 /// STRIASOURCELISTSORT: `source_list_head`, with ` by-clips` after the form (before its first `:`) when `by_clips`.
@@ -3657,4 +3657,50 @@ fn source_list_by_time(mut v: Vec<(String, usize, i64)>, order: SourceOrder) -> 
         v.sort_by(|a, b| b.2.cmp(&a.2));
     }
     v
+}
+
+// ---- STRIASOURCELISTREVERSE (LEDGER SR9709): `source-list ... reverse`, the worded order backwards (named tail block) ----
+// `reverse` is one more flag token of the `source-list` argument (at most one, anywhere before `find`; after `find` it is
+// text), read as `time` / `count` are (an is-fn and a count-fn) by a sibling of the ONE parser zipped on its one call line,
+// so the parser's tuple is not widened. The ONE sort fn (`source_list_sorted`) chains the reversal AFTER every sort, so
+// ties reverse too: no order token lists the bin backwards, `by-time` shortest first, `by-clips` fewest first, `by-name`
+// Z to A. With `count` it is taken and changes nothing in the totals. The head names `reverse` after the order word
+// (head order: filter, order, reverse, time, count, find). A view word: no undo step, not dirty.
+
+/// STRIASOURCELISTREVERSE: whether a `source-list` argument word is the `reverse` token.
+fn source_list_is_reverse(w: &str) -> bool {
+    w == "reverse"
+}
+
+/// STRIASOURCELISTREVERSE: whether the argument asks for the order backwards (`Some(false)` none, `Some(true)` one); a
+/// second `reverse` refuses; words after `find` are its text (the same cut as `source_list_args`, `source_list_find_cut`).
+fn source_list_reverse_of(arg: &str) -> Option<bool> {
+    match source_list_find_cut(arg).0.split_whitespace().filter(|w| source_list_is_reverse(w)).count() {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// STRIASOURCELISTREVERSE: the sorted (reel, count, len) list backwards when `rev`; run after every sort, so ties reverse too.
+fn source_list_reversed(mut v: Vec<(String, usize, i64)>, rev: bool) -> Vec<(String, usize, i64)> {
+    if rev {
+        v.reverse();
+    }
+    v
+}
+
+/// STRIASOURCELISTREVERSE: a whole `source-list` note with ` reverse` after the order word when `rev`. It relies on the
+/// prefix invariant: every note the word writes begins with `source_list_head_by(filter, 0, order)` (the form, no `:`), and
+/// `time` / `count` / `find` / `: <n> sources` come after it; a note that does not begin with it passes through unchanged
+/// (never a panic). Fold swap: thread `rev` through the head chain (`source_list_head_by` and its callers) instead.
+fn source_list_head_reversed(note: String, filter: Option<bool>, order: SourceOrder, rev: bool) -> String {
+    if !rev {
+        return note;
+    }
+    let p = source_list_head_by(filter, 0, order);
+    match note.strip_prefix(p.as_str()) {
+        Some(rest) => format!("{p} reverse{rest}"),
+        None => note,
+    }
 }

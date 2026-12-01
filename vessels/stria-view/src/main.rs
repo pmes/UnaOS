@@ -1286,3 +1286,32 @@ mod striasourcelistbytime_tests {
         println!("striasourcelistbytime: --do source-list:by-time / :used:by-time / :used:by-time:time -> {:?}", face.message_text());
     }
 }
+
+// ---- STRIASOURCELISTREVERSE (LEDGER SR9709): `--do source-list:...:reverse` through the existing arms (named tail block) ----
+#[cfg(test)]
+mod striasourcelistreverse_tests {
+    use super::*;
+
+    /// On the synthetic cut (A on 4 clips of 10 ticks, B on 2, 25 fps) plus an unplayed C, `--do source-list:reverse`
+    /// (the two-part arm) notes `source-list reverse: C unused, B 2 clips, A 4 clips`, `--do source-list:by-time:reverse`
+    /// (three-part) the same under `source-list by-time reverse` and `--do source-list:used:by-time:reverse` (four-part)
+    /// `source-list used by-time reverse: 2 sources: B 2 clips, A 4 clips`; none meets an error, pushes an undo step or
+    /// changes the timeline.
+    #[test]
+    fn striasourcelistreverse_do_reverse() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.add_source("C", 50);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:reverse");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list reverse: C unused, B 2 clips, A 4 clips"));
+        let errors = drive(&mut face, "source-list:by-time:reverse");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list by-time reverse: C unused, B 2 clips, A 4 clips"));
+        let errors = drive(&mut face, "source-list:used:by-time:reverse");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list used by-time reverse: 2 sources: B 2 clips, A 4 clips"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelistreverse: --do source-list:reverse / :by-time:reverse / :used:by-time:reverse -> {:?}", face.message_text());
+    }
+}
