@@ -1044,7 +1044,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
         } else {
             for c in tree.taffy.children(t).unwrap_or_default() {
                 if let Ok(cl) = tree.taffy.layout(c) {
-                    work.push((c, x + cl.location.x, y + cl.location.y, pin));
+                    let cs = layout_core::col_shift(tree, c); work.push((c, x + cl.location.x + cs.0, y + cl.location.y + cs.1, pin));
                 }
             }
         }
@@ -1142,7 +1142,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     // AETHERWPT4 (SR142): the cascaded value (every author sheet and the style attribute), inherited from the parent
     // for an inherited property the element does not declare — CSSOM §9's resolved value for the properties the
     // layout report does not compute.
-    if let Some(v) = cascaded_value(el, prop) {
+    if let Some(v) = crate::css::anim::applied_value(NodeId(el), prop) { return v; } if let Some(v) = cascaded_value(el, prop) {
         return if matches!(prop, "min-width" | "max-width" | "min-height" | "max-height") { minmax_computed(el, &v) } else { v }; // AETHERCSSOMMINMAXUSED (SR1227)
     }
     let inline = inline_block(el).get(prop);
