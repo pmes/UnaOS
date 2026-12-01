@@ -587,7 +587,7 @@ impl Face {
         let (shift, nosnap) = (mods & bandy::MOD_SHIFT != 0, view::press_nosnap(mods & bandy::MOD_ALT != 0, self.snap_off));
         self.drag = Drag::begin_with(&mut self.state, l, x, y, shift, nosnap, mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0).map(|d| d.rolled(&self.state, self.roll_tool)).map(|d| d.synced(self.ripple_all)); // STRIAROLLMORE (SR954): the roll tool turns a trim-handle drag into a roll of its cut; STRIARIPPLETHREE (SR9034): the ripple-all tool turns a ripple drag into the all-tracks ripple
         if let Some(d) = self.drag.filter(|d| d.kind == DragKind::Scrub) {
-            self.state.seek(d.origin_tick); self.scrub_burst(ph); // STRIAAUDIOSCRUB (SR865): a ruler scrub step plays its frame through the play road (file tail)
+            self.ruler_press_seek(d, x, y); self.scrub_burst(ph); // STRIAAUDIOSCRUB (SR865): a ruler scrub step plays its frame through the play road (file tail); STRIARULERPRESSSNAP (SR10028): the press seeks the Scrub drag's snapped tick, as the first move would (file tail)
         }
         dropped || self.state.selection != sel || self.state.set != set || self.state.playhead != ph
     }
@@ -20271,5 +20271,97 @@ mod striarulerclicksnap_tests {
         assert!(f.on(&SMessage::BrowserClick(l.x_of(20) as f64 - 5.0, y, 0)));
         assert_eq!(f.state.playhead, 20);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.dragging().is_none()), (0, false, true));
+    }
+}
+
+// ---- STRIARULERPRESSSNAP (LEDGER SR10028): a ruler press seeks the Scrub drag's snapped tick (named tail block) ----
+// SR9965 owed NLE-RULER-PRESS-SNAP: a button press on the timeline ruler begins a Scrub drag and `Face::press` seeked its
+// raw `origin_tick`, while the first move (`Face::hover`) and the release (`Face::release`) seek the tick the drag's own
+// snap gives (`Drag::update` -> `snap_delta`'s Scrub arm, read by `Drag::scrub_tick`), so the playhead jumped on the first
+// move. The press now updates its own stored drag at the press point and seeks that same tick: the playhead, the drag's
+// delta and its guide agree from the press on, and the guide paints from the press as it does on the first move. Alt or
+// the `snap` word off leave the drag unsnapped (delta 0): the raw origin, as before. The release re-updates at the release
+// point (unchanged). Fold fact: the still-click head guard in `snap_delta` (SR9999 / its edge child) names trim, slide and
+// edge kinds only; Scrub is not in it, so a still ruler press snaps, which is wanted here (a ruler press is a seek, not an
+// edit). The kernel Player's `edit_press` stores its begun drag unupdated (owed NLE-RULER-PRESS-SNAP-KERNEL).
+
+impl Face {
+    /// A ruler press seeks: the Scrub drag `d` (a copy of the stored one) updated at its press point `(x, y)` and stored
+    /// back, then the playhead to its `Drag::scrub_tick` (one fn, so `press` borrows `self` once for the seek).
+    fn ruler_press_seek(&mut self, d: Drag, x: f64, y: f64) {
+        let mut d = d;
+        d.update(&self.state, x, y);
+        self.drag = Some(d);
+        self.state.seek(d.scrub_tick().unwrap_or(d.origin_tick));
+    }
+}
+
+#[cfg(test)]
+mod striarulerpresssnap_tests {
+    use super::*;
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    /// synth_fixture at 320x160 (zoom 8, no headers): the ruler targets are ticks 0, 10, 20, 25 and 35; `y` is a ruler row.
+    fn ruled() -> (Face, Layout, f64) {
+        let (tl, src) = synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let l = f.layout();
+        (f, l, l.ruler_y as f64 + 1.0)
+    }
+
+    /// A ruler press within `SNAP_PX` of a target seeks it at the press (hand-worked: x 155 is raw 19, 5 px from 20), the
+    /// drag's delta and guide agree; the release keeps it; no undo step.
+    #[test]
+    fn striarulerpresssnap_press_seeks_snapped() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        assert_eq!(l.hit(&f.state.timeline, x, y), Hit::Ruler(19));
+        assert!(f.on(&btn(true, x, y, 0)));
+        assert_eq!(f.state.playhead, 20, "snapped at the press");
+        assert_eq!(f.dragging().map(|d| (d.kind, d.delta, d.guide)), Some((DragKind::Scrub, 1, Some(20))));
+        assert!(f.on(&btn(false, x, y, 0)));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (20, 0, false));
+    }
+
+    /// With no target in range the press seeks the raw tick (hand-worked: x 180 is raw 22, 20 px from 20 and 25).
+    #[test]
+    fn striarulerpresssnap_press_raw_out_of_range() {
+        let (mut f, l, y) = ruled();
+        assert!(f.on(&btn(true, l.x_of(22) as f64 + 4.0, y, 0)));
+        assert_eq!(f.state.playhead, 22);
+        assert_eq!(f.dragging().map(|d| (d.delta, d.guide)), Some((0, None)));
+    }
+
+    /// Alt, or the `snap` word off, leaves the press raw.
+    #[test]
+    fn striarulerpresssnap_alt_and_snap_off_raw() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        assert!(f.on(&btn(true, x, y, bandy::MOD_ALT)));
+        assert_eq!(f.state.playhead, 19, "Alt: raw");
+        assert_eq!(f.dragging().map(|d| d.guide), Some(None));
+        f.on(&btn(false, x, y, bandy::MOD_ALT));
+        assert!(f.verb("snap"));
+        f.state.seek(0);
+        assert!(f.on(&btn(true, x, y, 0)));
+        assert_eq!(f.state.playhead, 19, "snap off: raw");
+    }
+
+    /// After a snapped press a move scrubs on to the next target and the release keeps it (hand-worked: x 196 is raw 24,
+    /// 4 px from 25).
+    #[test]
+    fn striarulerpresssnap_move_after_press() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        f.on(&btn(true, x, y, 0));
+        assert_eq!(f.state.playhead, 20);
+        let x2 = l.x_of(25) as f64 - 4.0;
+        assert!(f.on(&SMessage::BrowserMouseMove(x2, y, 0)));
+        assert_eq!(f.state.playhead, 25);
+        assert!(f.on(&btn(false, x2, y, 0)));
+        assert_eq!((f.state.playhead, f.state.undo_depth()), (25, 0));
     }
 }
