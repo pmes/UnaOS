@@ -2135,12 +2135,12 @@ fn striatrackorderkeys_tl(d1: i64, d2: i64) -> Timeline {
     tl
 }
 
-/// Rule: the implied crossfade takes the FIRST video track's transition, so swapping two video tracks whose transitions on
+/// Rule: the implied crossfade takes the TOPMOST video track's transition, so swapping two video tracks whose transitions on
 /// the paired cut differ is refused by name (`EditError::Crossfade`), both ways; equal transitions swap.
 #[test]
 fn striatrackorderkeys_swap_that_retimes_a_crossfade_is_refused() {
     let tl = striatrackorderkeys_tl(2, 4);
-    assert_eq!(tl.audio_crossfade(2, 1).map(|x| x.dur), Some(2));
+    assert_eq!(tl.audio_crossfade(2, 1).map(|x| x.dur), Some(4)); // STRIAXFADEPAIRTOP (SR9977): V2 (the top) pairs, not V1
     let before = tl.clone();
     assert_eq!(tl.swap_track(1, true), Err(EditError::Crossfade));
     assert_eq!(tl.swap_track(0, false), Err(EditError::Crossfade));
@@ -9208,4 +9208,40 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!(st.verb("select-audio"), Some(Err(EditError::NoClip)), "A1 is empty");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+// ---- STRIAXFADEPAIRTOP (LEDGER SR9977): the implied fade pairs with the topmost video track (named tail block) ----
+
+/// Rule: V1 (dissolve 2) and V2 (dissolve 4) both pair A1's cut at 10; the implied crossfade takes V2's, the top one
+/// `schedule::top` shows; with V2's dissolve gone, V1's pairs.
+#[test]
+fn striaxfadepairtop_crossfade_takes_the_top_video_track() {
+    let tl = striatrackorderkeys_tl(2, 4);
+    assert_eq!(tl.audio_crossfade(2, 1).map(|x| x.dur), Some(4));
+    let x = tl.crossfade_at(2, 1).expect("an implied crossfade");
+    assert_eq!((x.at, x.dur, x.curve, x.partner), (10, 4, timeline_core::Curve::Linear, timeline_core::Partner::Clip));
+    let low = tl.remove_transition(1, 10).unwrap();
+    assert_eq!(low.audio_crossfade(2, 1).map(|x| x.dur), Some(2));
+    assert_eq!(low.crossfade_at(2, 1).map(|x| x.dur), Some(2));
+}
+
+/// Rule: V1, V2, A1 each A[0, 10)@0; V1 fades from / to black over 2, V2 over 4: the audio's fade from and to silence
+/// take V2's (the top) length.
+#[test]
+fn striaxfadepairtop_black_fades_take_the_top_video_track() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    for kind in [Kind::Video, Kind::Video, Kind::Audio] {
+        let t = tl.add_track(kind);
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0)];
+    }
+    let dissolve = timeline_core::TransitionKind::Dissolve;
+    for (v, d) in [(0, 2), (1, 4)] {
+        tl = tl.add_transition_from_black(v, 0, dissolve, d).unwrap();
+        tl = tl.add_transition_to_black(v, 10, dissolve, d).unwrap();
+    }
+    let x = tl.crossfade_at(2, 0).expect("a fade from silence");
+    assert_eq!((x.at, x.dur, x.partner), (0, 4, timeline_core::Partner::Silence));
+    let y = tl.fade_to_silence(2, 0).expect("a fade to silence");
+    assert_eq!((y.at, y.dur, y.partner), (10, 4, timeline_core::Partner::Silence));
 }

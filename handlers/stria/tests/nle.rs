@@ -8551,7 +8551,7 @@ fn striatrackorderkeys_help_rows_name_the_chords() {
 }
 
 /// Rule: V1 and V2 both carry a dissolve on the cut at 10 whose clips pair with A1's cut, with different durations; the
-/// audio crossfade takes the first video track's, so swapping them is refused by name on the message row, unchanged.
+/// audio crossfade takes the topmost video track's, so swapping them is refused by name on the message row, unchanged.
 #[test]
 fn striatrackorderkeys_reorder_that_retimes_a_crossfade_is_refused() {
     let (mut tl, src) = synth_fixture();
@@ -8559,7 +8559,7 @@ fn striatrackorderkeys_reorder_that_retimes_a_crossfade_is_refused() {
     tl.tracks[v2].clips = tl.tracks[0].clips.clone();
     tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
     tl = tl.add_transition(v2, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
-    assert_eq!(tl.audio_crossfade(1, 1).map(|x| x.dur), Some(2), "the first video track's dissolve");
+    assert_eq!(tl.audio_crossfade(1, 1).map(|x| x.dur), Some(3), "the topmost video track's dissolve"); // STRIAXFADEPAIRTOP (SR9977)
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select_at(v2, 5).unwrap();
     assert!(striatrackorderkeys_key(&mut face, "Alt+Up"));
