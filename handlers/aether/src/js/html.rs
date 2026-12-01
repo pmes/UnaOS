@@ -2231,7 +2231,7 @@ pub fn img_update_data(el: usize) {
         crate::images::get(&abs).is_some()
     } else if crate::images::has(&abs) {
         true
-    } else if abs.starts_with("http://") || abs.starts_with("https://") { crate::images::unfail(&abs); // AETHERIMGLAZYBROKEN (SR1228): a src / srcset / picture mutation decides a new request: the lazy pass asks again
+    } else if abs.starts_with("http://") || abs.starts_with("https://") || abs.starts_with("blob:") { crate::images::unfail(&abs); // AETHERIMGLAZYBROKEN (SR1228): a src / srcset / picture mutation decides a new request: the lazy pass asks again
         if !dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) {
             crate::images::request_lazy(&abs);
         }

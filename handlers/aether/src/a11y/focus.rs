@@ -55,7 +55,7 @@ fn is_details_summary(n: &NodeRef) -> bool {
 
 /// An editing host (`contenteditable` other than "false").
 fn editing_host(n: &NodeRef) -> bool {
-    attr(n, "contenteditable").is_some_and(|v| !v.trim().eq_ignore_ascii_case("false"))
+    editing_host_of(n).is_some_and(|(h, _)| &h == n) // AETHERCONTENTEDITABLEBLOB (SR1271): HTML §6.8.1 — the element is the host of its editable content (an editable child, an invalid value and a `false` island are not hosts)
 }
 
 /// Focusable by default, without a `tabindex` (HTML §6.6.2's table, as Chromium applies it).
@@ -269,4 +269,25 @@ pub fn scroll_into_view(engine: &mut AetherEngine, n: &NodeRef) {
         engine.damage_rects.push((0, 0, engine.width, engine.height));
         engine.needs_repaint = true;
     }
+}
+
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): the ONE editability walk — the editing host of a node and its plaintext-only state (named tail block) ----
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): HTML §6.8.1: the editing host `n` (an element, or a Text node's parent) belongs to, and
+/// whether its content is `plaintext-only`. `contenteditable` "" / "true" / "plaintext-only" is editable, "false" is not, absent
+/// or an invalid value inherits; the host is the outermost element of the editable run (a `false` island ends it). The focus
+/// rules, the engine's typing road and `document.execCommand` all ask here.
+pub(crate) fn editing_host_of(n: &NodeRef) -> Option<(NodeRef, bool)> {
+    let mut cur = if n.as_element().is_some() { Some(n.clone()) } else { n.parent() };
+    let (mut host, mut plain) = (None, None);
+    while let Some(c) = cur.filter(|c| c.as_element().is_some()) {
+        match attr(&c, "contenteditable").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("" | "true") => { plain.get_or_insert(false); host = Some(c.clone()); }
+            Some("plaintext-only") => { plain.get_or_insert(true); host = Some(c.clone()); }
+            Some("false") => break,
+            _ => {}
+        }
+        cur = c.parent();
+    }
+    host.map(|h| (h, plain.unwrap_or(false)))
 }

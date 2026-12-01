@@ -23023,26 +23023,25 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 30), want);
     }
 
-    /// (17) KNOWN DEFECT: typing into a clicked contenteditable. Chromium: `ce:insertText:x`. Today: nothing (no text, no
-    /// `input`). Cause: `editing_node` (handlers/aether/src/lib.rs:1123) keeps only `forms::is_text_editable` controls,
-    /// so `insert_text` (the `Event::Text` arm, lib.rs:904) has no target in an editing host. Owed
-    /// AETHER-CONTENTEDITABLE-TYPING.
+    /// (17) typing into a clicked contenteditable. Chromium: `ce:insertText:x`. AETHERCONTENTEDITABLEBLOB (SR1271): flipped — the
+    /// click focuses the editing host and `insert_text` types at the document caret (`js::window::host_edit`); before, the
+    /// engine's text-entry target was text controls only (`editing_node`).
     #[test]
-    fn audit_js_contenteditable_typing_known_defect() {
+    fn audit_js_contenteditable_typing() {
         let mut e = audit_js_page("", "<div id=\"ce\" contenteditable style=\"width:200px;height:40px\"></div>", "var ce = document.getElementById('ce'); ce.addEventListener('input', function (e) { L('ce:' + e.inputType + ':' + ce.textContent); })");
         click_id(&mut e, "ce");
         e.handle_event(crate::api::events::Event::Text("x".into()));
-        assert_eq!(live_loop_frames(&mut e, "never", 20), "");
+        assert_eq!(live_loop_frames(&mut e, "ce:insertText:x", 20), "ce:insertText:x");
     }
 
-    /// (17) KNOWN DEFECT: `document.execCommand('insertText')` into a focused contenteditable. Chromium: `ex:true:ayz`.
-    /// Today: ABSENT (`typeof document.execCommand` is "undefined"; the call throws TypeError). Cause: no
-    /// `execCommand` anywhere in handlers/aether/src (grep). Owed AETHER-EXECCOMMAND.
+    /// (17) `document.execCommand('insertText')` into a focused contenteditable. Chromium: `ex:true:ayz`.
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): flipped — execCommand inserts at the selection through the keys' `host_edit` (it
+    /// was absent: the call threw TypeError).
     #[test]
-    fn audit_js_exec_command_insert_text_known_defect() {
+    fn audit_js_exec_command_insert_text() {
         let mut e = audit_js_page("", "<div id=\"ce\" contenteditable style=\"width:200px;height:40px\">a</div>", "var ce = document.getElementById('ce'); ce.focus(); var r = document.createRange(); r.selectNodeContents(ce); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); L('ex:' + document.execCommand('insertText', false, 'yz') + ':' + ce.textContent)");
-        assert_eq!(live_loop_frames(&mut e, "throw:TypeError: undefined is not a function", 5), "throw:TypeError: undefined is not a function");
-        assert_eq!(audit_js_probe(&mut e, "typeof document.execCommand"), "undefined");
+        assert_eq!(live_loop_frames(&mut e, "ex:true:ayz", 5), "ex:true:ayz");
+        assert_eq!(audit_js_probe(&mut e, "typeof document.execCommand"), "function");
     }
 
     /// (18) `navigator.clipboard.writeText` exists and its promise settles (resolve or reject) without hanging.
@@ -23232,14 +23231,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 60), want);
     }
 
-    /// (27) KNOWN DEFECT: a Blob of SVG through URL.createObjectURL as an img src. Chromium: `url:blob:,load:3`. Today:
-    /// `url:blob:,error`. Cause: `images::get` (handlers/aether/src/images/mod.rs:32) decodes `data:` inline and looks
-    /// every other src up in the page image store; it never asks `api::blobstore::resolve` (api/blobstore.rs, which
-    /// fetch and script loading already use), so a `blob:` src is a store miss. Owed AETHER-IMG-BLOB-URL.
+    /// (27) a Blob of SVG through URL.createObjectURL as an img src. Chromium: `url:blob:,load:3`. AETHERCONTENTEDITABLEBLOB
+    /// (SR1271): flipped — `img_update_data` asks the one image road for a `blob:` src and `request_lazy` takes its bytes from
+    /// `api::blobstore::resolve` (this page's origin), decoded off-thread as network bytes (before: `url:blob:,error`).
     #[test]
-    fn audit_js_blob_object_url_img_known_defect() {
+    fn audit_js_blob_object_url_img() {
         let mut e = audit_js_page("", "", "var svg = '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"3\" height=\"2\"><rect width=\"3\" height=\"2\" fill=\"red\"/></svg>'; var img = new Image(); img.onload = function () { L('load:' + img.naturalWidth); }; img.onerror = function () { L('error'); }; img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })); L('url:' + img.src.slice(0, 5))");
-        assert_eq!(live_loop_frames(&mut e, "url:blob:,error", 60), "url:blob:,error");
+        assert_eq!(live_loop_frames(&mut e, "url:blob:,load:3", 60), "url:blob:,load:3");
     }
 
     /// (27) FileReader.readAsText of a Blob, and Blob.text().
@@ -25477,6 +25475,217 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 200, 150), (0, 0, 255), "the dialog's box");
         top_layer_doc_repaint(&mut e);
         assert_eq!(thread_state_diff(&e, &two), 0, "a one-rect repaint paints the same frame");
+    }
+
+    // ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): blob: image srcs, typing into an editing host, document.execCommand (named tail block) ----
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a script-made PNG Blob `b` (4x3 opaque red, inline base64 bytes: no network).
+    const IMG_BLOB_PNG: &str = "var bs = atob('iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAEklEQVR4nGP4z8DwHxkzEBQAAGHtF+mRbBMEAAAAAElFTkSuQmCC'), ba = new Uint8Array(bs.length); for (var k = 0; k < bs.length; k++) { ba[k] = bs.charCodeAt(k); } var b = new Blob([ba], { type: 'image/png' });";
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a blob: PNG src loads asynchronously (load, natural size, complete) and paints its pixels.
+    #[test]
+    fn img_blob_url_png_loads_paints() {
+        let setup = format!("{IMG_BLOB_PNG} var img = document.getElementById('i'); img.onload = function () {{ L('load:' + img.naturalWidth + 'x' + img.naturalHeight + ':' + img.complete); }}; img.onerror = function () {{ L('error'); }}; img.src = URL.createObjectURL(b); L('sync')");
+        let mut e = audit_js_page("", "<img id=\"i\" style=\"display:block\">", &setup);
+        assert_eq!(live_loop_frames(&mut e, "sync,load:4x3:true", 60), "sync,load:4x3:true");
+        live_loop_frames(&mut e, "never", 3);
+        let i = (e.width as usize + 1) * 4;
+        let s = e.surface();
+        assert_eq!((s[i + 2], s[i + 1], s[i]), (255, 0, 0), "the blob image paints");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a blob URL revoked before it is set as the src settles as an `error` (no network).
+    #[test]
+    fn img_blob_url_revoked_before_src_errors() {
+        let setup = format!("{IMG_BLOB_PNG} var u = URL.createObjectURL(b); URL.revokeObjectURL(u); var img = document.getElementById('i'); img.onload = function () {{ L('load'); }}; img.onerror = function () {{ L('error'); }}; img.src = u");
+        let mut e = audit_js_page("", "<img id=\"i\">", &setup);
+        assert_eq!(live_loop_frames(&mut e, "error", 60), "error");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a blob: srcset candidate is the selected source and loads through the same road.
+    #[test]
+    fn img_blob_url_srcset_candidate() {
+        let setup = format!("{IMG_BLOB_PNG} var img = document.getElementById('i'); img.onload = function () {{ L('load:' + img.naturalWidth); }}; img.onerror = function () {{ L('error'); }}; img.setAttribute('srcset', URL.createObjectURL(b) + ' 1x')");
+        let mut e = audit_js_page("", "<img id=\"i\">", &setup);
+        assert_eq!(live_loop_frames(&mut e, "load:4", 60), "load:4");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a page whose `#ce` logs each `beforeinput` / `input` as `type:inputType:data`, then `extra`.
+    fn ce_log_page(body: &str, extra: &str) -> crate::AetherEngine {
+        audit_js_page("", body, &format!("var ce = document.getElementById('ce'); ['beforeinput', 'input'].forEach(function (t) {{ ce.addEventListener(t, function (e) {{ L(t + ':' + e.inputType + ':' + e.data); }}); }}); {extra}"))
+    }
+
+    const CE_EMPTY: &str = "<div id=\"ce\" contenteditable style=\"width:200px;height:40px\"></div>";
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): "ab" typed into a clicked empty host: beforeinput then input per character, the host's
+    /// textContent and innerText already the new text inside the input listener.
+    #[test]
+    fn contenteditable_typing_events() {
+        let mut e = ce_log_page(CE_EMPTY, "ce.addEventListener('input', function () { L('text:' + ce.textContent + '|' + ce.innerText); })");
+        click_id(&mut e, "ce");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        let want = "beforeinput:insertText:a,input:insertText:a,text:a|a,beforeinput:insertText:b,input:insertText:b,text:ab|ab";
+        assert_eq!(live_loop_frames(&mut e, want, 5), want);
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ':' + ce.textContent"), "ce:ab");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a canceled `beforeinput` blocks that edit (the next one lands).
+    #[test]
+    fn contenteditable_typing_prevent_default_blocks() {
+        let mut e = ce_log_page(CE_EMPTY, "ce.addEventListener('beforeinput', function (e) { if (e.data === 'x') { e.preventDefault(); } })");
+        click_id(&mut e, "ce");
+        tcc_type(&mut e, "x");
+        tcc_type(&mut e, "y");
+        let want = "beforeinput:insertText:x,beforeinput:insertText:y,input:insertText:y";
+        assert_eq!(live_loop_frames(&mut e, want, 5), want);
+        assert_eq!(audit_js_probe(&mut e, "ce.textContent"), "y");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a page's canceled `keydown` (an app's own Backspace) stops the host's edit; a Ctrl shortcut
+    /// passes through untouched.
+    #[test]
+    fn contenteditable_typing_keydown_prevent_default_stops_edit() {
+        let mut e = ce_log_page("<div id=\"ce\" contenteditable style=\"width:200px;height:40px\">ab</div>", "ce.addEventListener('keydown', function (e) { if (e.key === 'Backspace') { e.preventDefault(); } })");
+        click_id(&mut e, "ce");
+        key(&mut e, "BackSpace");
+        key(&mut e, "Ctrl+b");
+        assert_eq!(live_loop_frames(&mut e, "never", 3), "");
+        assert_eq!(audit_js_probe(&mut e, "ce.textContent"), "ab");
+        tcc_type(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "ce.textContent"), "abc");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): Backspace removes the grapheme before the caret (deleteContentBackward, data null).
+    #[test]
+    fn contenteditable_typing_backspace() {
+        let mut e = ce_log_page(CE_EMPTY, "");
+        click_id(&mut e, "ce");
+        tcc_type(&mut e, "ab");
+        key(&mut e, "BackSpace");
+        let want = "beforeinput:insertText:ab,input:insertText:ab,beforeinput:deleteContentBackward:null,input:deleteContentBackward:null";
+        assert_eq!(live_loop_frames(&mut e, want, 5), want);
+        assert_eq!(audit_js_probe(&mut e, "ce.textContent"), "a");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): Enter in a rich host inserts a `<br>` (insertLineBreak) and typing continues after it.
+    #[test]
+    fn contenteditable_typing_enter_br_rich() {
+        let mut e = ce_log_page(CE_EMPTY, "");
+        click_id(&mut e, "ce");
+        tcc_type(&mut e, "a");
+        key(&mut e, "Return");
+        tcc_type(&mut e, "b");
+        let want = "beforeinput:insertText:a,input:insertText:a,beforeinput:insertLineBreak:null,input:insertLineBreak:null,beforeinput:insertText:b,input:insertText:b";
+        assert_eq!(live_loop_frames(&mut e, want, 5), want);
+        assert_eq!(audit_js_probe(&mut e, "ce.innerHTML"), "a<br>b");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): Enter in a `plaintext-only` host inserts a newline into the text.
+    #[test]
+    fn contenteditable_typing_enter_newline_plaintext() {
+        let mut e = ce_log_page("<div id=\"ce\" contenteditable=\"plaintext-only\" style=\"width:200px;height:40px\"></div>", "");
+        click_id(&mut e, "ce");
+        tcc_type(&mut e, "a");
+        key(&mut e, "Return");
+        tcc_type(&mut e, "b");
+        assert_eq!(audit_js_probe(&mut e, "ce.textContent.split('\\n').join('+') + ':' + ce.childNodes.length"), "a+b:1");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): ArrowLeft moves the caret one character back, so typing lands before the last one.
+    #[test]
+    fn contenteditable_typing_arrow_left_inserts_before_last() {
+        let mut e = ce_log_page(CE_EMPTY, "");
+        click_id(&mut e, "ce");
+        tcc_type(&mut e, "ab");
+        key(&mut e, "Left");
+        tcc_type(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "ce.textContent"), "acb");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a `contenteditable=false` island is not editable (a caret in it falls back to the host's end)
+    /// and an editable child is not a host of its own (HTML §6.8.1: the focusable host is the outermost element).
+    #[test]
+    fn contenteditable_typing_false_island_not_editable() {
+        let mut e = ce_log_page("<div id=\"ce\" contenteditable>a<span id=\"f\" contenteditable=\"false\">lock</span><b id=\"in\" contenteditable=\"true\">i</b></div>", "ce.focus(); getSelection().collapse(document.getElementById('f').firstChild, 2)");
+        let host = |e: &crate::AetherEngine, id: &str| crate::dom::a11y::focus::editing_host_of(&dom_by_id(e, id)).map(|(h, p)| (h.id().0, p));
+        assert_eq!(host(&e, "f"), None, "the island");
+        assert_eq!(host(&e, "in"), Some((dom_by_id(&e, "ce").id().0, false)), "an editable child's host is the outer host");
+        tcc_type(&mut e, "z");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').textContent + '|' + ce.textContent"), "lock|alockiz");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): Tab reaches an editing host and typing then edits it.
+    #[test]
+    fn contenteditable_typing_tab_reaches_host() {
+        let mut e = ce_log_page(&format!("<input id=\"a\">{CE_EMPTY}"), "document.getElementById('a').focus()");
+        key(&mut e, "Tab");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "ce");
+        tcc_type(&mut e, "t");
+        assert_eq!(audit_js_probe(&mut e, "ce.textContent + ':' + document.getElementById('a').value"), "t:");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a MutationObserver sees the typed text node (childList) and the next character
+    /// (characterData).
+    #[test]
+    fn contenteditable_typing_mutation_observer() {
+        let mut e = audit_js_page("", CE_EMPTY, "var ce = document.getElementById('ce'); new MutationObserver(function (rs) { rs.forEach(function (r) { L('mo:' + r.type); }); }).observe(ce, { childList: true, characterData: true, subtree: true })");
+        click_id(&mut e, "ce");
+        tcc_type(&mut e, "a");
+        live_loop_frames(&mut e, "mo:childList", 5);
+        tcc_type(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "mo:childList,mo:characterData", 10), "mo:childList,mo:characterData");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): the caret of a horizontal editing host paints (in the text colour) at the end of its text
+    /// once a click focuses it.
+    #[test]
+    fn contenteditable_typing_caret_paints_at_text_end() {
+        let mut e = audit_js_page("", "<div id=\"ce\" contenteditable style=\"width:200px;height:40px;font-size:20px;color:rgb(0,128,0);outline:none\">ab</div>", "");
+        live_loop_frames(&mut e, "never", 2);
+        let green = |e: &crate::AetherEngine| {
+            let (x, y, w, h) = e.box_of(&dom_by_id(e, "ce")).expect("box");
+            let s = e.surface();
+            let mut n = 0;
+            for yy in y as usize..(y + h) as usize {
+                for xx in x as usize..(x + w) as usize {
+                    let i = (yy * e.width as usize + xx) * 4;
+                    if (s[i + 2], s[i + 1], s[i]) == (0, 128, 0) {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        let before = green(&e);
+        click_id(&mut e, "ce");
+        live_loop_frames(&mut e, "never", 3);
+        let after = green(&e);
+        assert!(after >= before + 10, "the caret paints at the end of the text ({before} -> {after})");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): execCommand('insertText') on the focused host inserts, returns true and fires `input`
+    /// (no `beforeinput`, as browsers).
+    #[test]
+    fn exec_command_insert_text_returns_true() {
+        let mut e = ce_log_page("<div id=\"ce\" contenteditable>a</div>", "ce.focus(); L('ex:' + document.execCommand('insertText', false, 'x') + ':' + ce.textContent)");
+        assert_eq!(live_loop_frames(&mut e, "input:insertText:x,ex:true:ax", 5), "input:insertText:x,ex:true:ax");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): an unperformed command (bold) answers false and is ledgered; copy answers false.
+    #[test]
+    fn exec_command_bold_false_ledgered() {
+        let mut e = ce_log_page("<div id=\"ce\" contenteditable>a</div>", "ce.focus(); L('b:' + document.execCommand('bold') + ':' + document.execCommand('copy') + ':' + ce.innerHTML)");
+        assert_eq!(live_loop_frames(&mut e, "b:false:false:a", 5), "b:false:false:a");
+        assert!(crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Dom, "execCommand:bold"), "bold is ledgered");
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): queryCommandSupported / queryCommandEnabled answer truthfully (no focused host: only
+    /// selectAll is enabled).
+    #[test]
+    fn exec_command_query_supported() {
+        let mut e = audit_js_page("", "", "L([document.queryCommandSupported('insertText'), document.queryCommandSupported('bold'), document.queryCommandEnabled('insertText'), document.queryCommandEnabled('selectAll')].join('|'))");
+        assert_eq!(live_loop_frames(&mut e, "true|false|false|true", 5), "true|false|false|true");
     }
 }
 
