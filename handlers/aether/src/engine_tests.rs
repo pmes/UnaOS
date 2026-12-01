@@ -18366,6 +18366,117 @@ hello!</pre>
         e.js_engine.as_mut().unwrap().eval_string("var m = new Image(); m.onload = function () { L('ml'); }; m.onerror = function () { L('m'); }; m.src = '/missing.gif'; ''").unwrap();
         assert_eq!(live_loop_frames(&mut e, "lz,n,m", 500), "lz,n,m", "a 404 fires error");
     }
+
+    // ---- AETHERANIMATIONEVENTSSAMEFRAME (LEDGER SR1219): a frame's animation events go out in that frame, before its rAF callbacks; `finished` settles before `finish` (named tail block) ----
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): SR1216's live frames (`tick` + `render_frame`, 4 ms apart), answering each
+    /// frame's NEW entries of `window.log`. The fixtures log with `R(x)` (a push, no DOM write), so no relayout after the
+    /// rAF pass samples the timeline between frames and the frame an event lands in is exact.
+    fn anim_same_frame_diffs(e: &mut crate::AetherEngine, frames: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = 0usize;
+        for _ in 0..frames {
+            e.tick();
+            e.render_frame();
+            let all = e.js_engine.as_mut().unwrap().eval_string("log.join(',')").unwrap();
+            let items: Vec<&str> = all.split(',').filter(|x| !x.is_empty()).collect();
+            out.push(items[seen.min(items.len())..].join(","));
+            seen = items.len();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        out
+    }
+
+    const ANIM_SAME_FRAME_R: &str = "window.R = function (x) { log.push(x); }; ";
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): HTML §8.1.7.3: `transitionend` goes out at the frame's "update animations
+    /// and send events" step: after that frame's timer (`t`), before its rAF callback (`r`): the frame reads `t,te,r`
+    /// (armed: `te,t,r`, a frame late in the next script turn); it fires once (the script turn's poll finds nothing).
+    #[test]
+    fn animation_events_same_frame_transitionend_before_raf() {
+        let mut e = live_loop_engine(
+            "<style>#t { width: 100px; height: 10px; transition: width 30ms linear }</style>",
+            "<div id=\"t\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var t = document.getElementById('t'); t.addEventListener('transitionend', function () {{ R('te'); }}); t.style.width = '200px'; \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r'); loop(); }}); }})(); \
+              (function tl() {{ setTimeout(function () {{ R('t'); tl(); }}, 0); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 120);
+        let at: Vec<&String> = d.iter().filter(|f| f.split(',').any(|x| x == "te")).collect();
+        assert_eq!(at.len(), 1, "transitionend fires in exactly one frame: {d:?}");
+        assert_eq!(at[0], "t,te,r", "after the frame's timer, before its rAF callback: {d:?}");
+        assert_eq!(d.iter().map(|f| f.split(',').filter(|x| *x == "te").count()).sum::<usize>(), 1, "fired once: {d:?}");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): `animationstart` at the frame the animation first advances: frame 1 reads
+    /// `animationstart,r` (armed: frame 1 `r`, frame 2 `animationstart,r`).
+    #[test]
+    fn animation_events_same_frame_animationstart_first_frame() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } .a { animation: k 10s linear }</style>",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var t = document.getElementById('t'); t.addEventListener('animationstart', function (x) {{ R('as:' + x.animationName); }}); t.classList.add('a'); \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r'); loop(); }}); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 3);
+        assert_eq!(d, ["as:k,r", "r", "r"], "animationstart in the first frame, before its rAF callback, once");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): Web Animations 1 §4.4.15: `await a.finished` resumes BEFORE the `finish`
+    /// event's handler (armed: `fin,fp`), each once.
+    #[test]
+    fn animation_events_same_frame_finished_before_onfinish() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var a = document.getElementById('t').animate([{{ opacity: 0 }}, {{ opacity: 1 }}], {{ duration: 30 }}); \
+              (async function () {{ await a.finished; R('fp'); }})(); a.onfinish = function () {{ R('fin'); }}"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 120);
+        let all: Vec<&str> = d.iter().filter(|f| !f.is_empty()).map(String::as_str).collect();
+        assert_eq!(all, ["fp,fin"], "the promise's reaction, then the event, in one frame, once: {d:?}");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): a `transitionend` handler that starts the next transition: the rAF callback
+    /// of the SAME frame sees it running from its start value (`r:1:200`), and no frame ever shows the element with no
+    /// transition (armed: a stale `r:0:200` frame, then `te` a frame later).
+    #[test]
+    fn animation_events_same_frame_handler_new_transition_no_stale_frame() {
+        let mut e = live_loop_engine(
+            "<style>#t { width: 100px; height: 10px; transition: width 30ms linear }</style>",
+            "<div id=\"t\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var t = document.getElementById('t'); window.once = false; \
+              t.addEventListener('transitionend', function () {{ if (once) {{ return; }} once = true; R('te'); t.style.transition = 'width 10s linear'; t.style.width = '300px'; }}); \
+              t.style.width = '200px'; \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r:' + t.getAnimations().length + ':' + Math.round(parseFloat(getComputedStyle(t).width))); loop(); }}); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 120);
+        let at: Vec<&String> = d.iter().filter(|f| f.starts_with("te")).collect();
+        assert_eq!(at.len(), 1, "one transitionend: {d:?}");
+        assert_eq!(at[0], "te,r:1:200", "the next transition runs in the same frame, from 200px: {d:?}");
+        assert!(!d.iter().any(|f| f.contains("r:0:")), "no stale frame without a transition: {d:?}");
+    }
+
+    /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): pin, script-turn events: at the 3rd timer a WAAPI `cancel()` fires `cancel`
+    /// synchronously inside the call (`wc`, unchanged) and a running transition's `cancel()` queues `transitioncancel`,
+    /// sent at THIS frame's send-events step (`tcx` after the timer, before the rAF callback; before SR1219: the next
+    /// frame's script turn).
+    #[test]
+    fn animation_events_same_frame_script_turn_cancel_pinned() {
+        let mut e = live_loop_engine(
+            "<style>#tc { width: 100px; height: 10px; transition: width 10s linear }</style>",
+            "<div id=\"tc\"></div><div id=\"w\" style=\"height:10px\"></div>",
+            &format!("{ANIM_SAME_FRAME_R}var tc = document.getElementById('tc'); tc.addEventListener('transitioncancel', function () {{ R('tcx'); }}); tc.style.width = '200px'; \
+              var w = document.getElementById('w').animate([{{ opacity: 0 }}, {{ opacity: 1 }}], {{ duration: 10000 }}); w.oncancel = function () {{ R('wc'); }}; \
+              (function loop() {{ requestAnimationFrame(function () {{ R('r'); loop(); }}); }})(); \
+              window.n = 0; (function tl() {{ setTimeout(function () {{ R('t'); if (++n == 3) {{ R('call'); w.cancel(); tc.getAnimations()[0].cancel(); }} tl(); }}, 0); }})()"),
+        );
+        let d = anim_same_frame_diffs(&mut e, 6);
+        let at: Vec<&String> = d.iter().filter(|f| f.contains("call")).collect();
+        assert_eq!(at.len(), 1, "the call frame: {d:?}");
+        assert_eq!(at[0], "t,call,wc,tcx,r", "WAAPI cancel synchronous; the CSS cancel in the same frame's send-events step: {d:?}");
+        assert!(!d.iter().any(|f| f.split(',').filter(|x| *x == "tcx" || *x == "wc").count() > 0 && !f.contains("call")), "each once: {d:?}");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

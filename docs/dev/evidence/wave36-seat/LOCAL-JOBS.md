@@ -31,7 +31,7 @@ What the local seat does next, in order:
 3. Owed, named, not built: STRIA-STACK-LAYER-GRADE (a stack layer does not record its track, so SR957's per-clip grade cannot be looked up).
 4. Then the remaining 23 unfolded `exec-rmbp-stria*` branches and SR9138 onward, cut from `seat-merge-stria` until it is on trunk.
 
-## Update 2026-12-01 00:35Z: full host suites on trunk af5b6df2b
+## Update 2026-12-01 00:15Z: full host suites on trunk af5b6df2b
 
 Read-only audit after ~60 folds verified with filtered runs: `cargo test -p layout_core` 438/0, `cargo test -p aether --lib` 1128/0 (1 ignored by source), aether integration suites (28 targets) 210/1, css_core 17/0, font_core 64/0. The one red was a stale pin from SR767 (2026-11-17): `handlers/aether/tests/testroot.rs` checked the old bare font-index filename; fixed by the seat (the index is named after the font directory list). No red from the 2026-11-30 folds.
 
