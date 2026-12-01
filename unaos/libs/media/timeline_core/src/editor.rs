@@ -9890,7 +9890,7 @@ impl EditorState {
     /// alone); a set `duration: <lo>..<hi> on <n> clips`, or `duration: <len> on <n> clips` when every length is equal;
     /// `None` with nothing selected.
     pub fn duration_note(&self) -> Option<alloc::string::String> {
-        let lens: Vec<i64> = self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i).map(|c| c.len())).collect();
+        let lens: Vec<i64> = self.selection_lens(); // STRIACLIPDURNOTEALL (SR9818): the one walk (file tail)
         let (lo, hi) = (*lens.iter().min()?, *lens.iter().max()?);
         Some(match (lens.len(), self.timeline.fps()) {
             (1, Some(fps)) => alloc::format!("duration: {lo} ({})", edl::timecode(lo, fps)),
@@ -13483,5 +13483,14 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIACLIPDURNOTEALL (LEDGER SR9818): the selection's clip lengths, the one walk (named tail block) ----
+// The set's clip lengths in set order (a pick that names no clip is skipped): the walk `duration_note` words and the host
+// face compares before and after a word (`Face::duration_after`) to know a word changed the selection's lengths.
+impl EditorState {
+    /// STRIACLIPDURNOTEALL: every selected clip's length, in set order; empty with nothing selected.
+    pub fn selection_lens(&self) -> Vec<i64> {
+        self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i).map(|c| c.len())).collect()
     }
 }

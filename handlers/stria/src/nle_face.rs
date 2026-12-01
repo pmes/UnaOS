@@ -5214,7 +5214,9 @@ impl Face {
             return true;
         }
         let armed = self.state.arm_word(v);
+        let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
         let r = self.verb_unnamed(v);
+        self.duration_after(r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
         self.state.disarm_word(armed);
         r
     }
@@ -20110,5 +20112,29 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIACLIPDURNOTEALL (LEDGER SR9818): the length note after every word that changes the selection's clips (named tail block) ----
+// `Face::verb` (the one road words and bound keys share) reads the set, its lengths (timeline_core
+// `EditorState::selection_lens`, the walk `duration_note` words) and the note before `verb_unnamed`; after a taken word the
+// note becomes `EditorState::duration_note` (through `set_note`) when the lengths changed, the set did not (a selection move
+// is not a clip change), and the word left no refusal or success line in `last_error` and no note of its own (the opacity /
+// xfade / title / duration notes stand). View-only: no commit, no dirty. Known gap: the `undo <n>` / `redo <n>` and history
+// row words return before the hook in `Face::verb` and leave no length note.
+impl Face {
+    /// STRIACLIPDURNOTEALL: the selection set, its clip lengths and the note, read before a word.
+    fn duration_before(&self) -> (Vec<(usize, usize)>, Vec<i64>, Option<String>) {
+        (self.state.set.clone(), self.state.selection_lens(), self.note.clone())
+    }
+    /// STRIACLIPDURNOTEALL: after a taken word that changed the selection's lengths (set unchanged, no refusal, no note of
+    /// its own) the note is the length line.
+    fn duration_after(&mut self, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
+        let (set, lens, note) = before;
+        if taken && self.last_error.is_none() && self.note == note && self.state.set == set && self.state.selection_lens() != lens {
+            let line = self.state.duration_note();
+            if line.is_some() {
+                self.set_note(line);
+            }
+        }
     }
 }

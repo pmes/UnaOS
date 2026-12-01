@@ -9209,3 +9209,26 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIACLIPDURNOTEALL (LEDGER SR9818): the selection's clip lengths, the walk the length note words (named tail block) ----
+
+/// `selection_lens` is every selected clip's length in set order (empty with nothing selected); `duration_note` words the
+/// same walk; reading it pushes no undo step.
+#[test]
+fn striaclipdurnoteall_selection_lens() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    assert_eq!(st.selection_lens(), Vec::<i64>::new());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.selection_lens(), vec![10]);
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.selection_lens(), vec![10, 10]);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration 4"), Some(Ok(())));
+    st.select_add(0, 1).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.selection_lens(), vec![4, 10]);
+    assert_eq!(st.duration_note().as_deref(), Some("duration: 4..10 on 2 clips"));
+    assert_eq!(st.undo_depth(), d0, "a read");
+    println!("striaclipdurnoteall: selection_lens [] / [10] / [10, 10] / [4, 10]");
+}

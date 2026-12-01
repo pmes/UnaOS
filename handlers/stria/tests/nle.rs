@@ -28816,3 +28816,34 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACLIPDURNOTEALL (LEDGER SR9818): the length note after every word that changes the selection's clips (named tail block) ----
+
+/// With synth_fixture's B[0,10)@10 selected: `{` (a trim word with no note of its own) leaves the length note
+/// `duration: 9 (00:00:00:09)` and one undo step; a word that changes no length leaves no note; `undo` restores the length
+/// and the note names 10; a duration word keeps its own note; nothing selected, `{` is refused and no note is written.
+#[test]
+fn striaclipdurnoteall_note_after_a_length_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("{"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 9 (00:00:00:09)")));
+    assert_eq!(face.message_text().as_deref(), Some("duration: 9 (00:00:00:09)"));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "the word's own commit, no second step");
+    face.note = None;
+    assert!(face.verb("zoom+"));
+    assert_eq!((face.last_error.take(), face.note.clone()), (None, None), "no length changed: no note");
+    assert!(face.verb("undo"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 10 (00:00:00:10)")), "undo restores the length");
+    assert_eq!(face.state.undo_depth(), d0);
+    assert!(face.verb("duration+"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")), "the word's own note");
+    face.state.deselect();
+    face.note = None;
+    assert!(face.verb("{"));
+    assert!(face.last_error.take().is_some(), "nothing selected: a refusal");
+    assert_eq!(face.note, None, "a refusal writes no note");
+    println!("striaclipdurnoteall: {{ -> duration: 9; zoom+ -> none; undo -> duration: 10");
+}
