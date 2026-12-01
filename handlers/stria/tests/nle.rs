@@ -4677,3 +4677,46 @@ fn striaclippicknextkeys_chords_step_and_end() {
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
     println!("striaclippicknextkeys: {:?}", face.note);
 }
+
+// ---- STRIACLIPPICKHEREKEY (LEDGER SR9765): Alt+Shift+H fires clip-pick here (named tail block) ----
+
+#[test]
+fn striaclippickherekey_row() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    let (chord, act) = ("Alt+Shift+H", "clip-pick here");
+    let at = KEYS.iter().position(|r| *r == (chord, act)).expect(chord);
+    assert!(at < help_at, "{chord} before ?");
+    assert_eq!(KEYS.iter().find(|(k, _)| *k == chord), Some(&(chord, act)), "{chord}: the first spelling");
+    assert!(!VERBS.contains(&act), "{act} is no VERBS word");
+    assert_ne!(help_phrase(act), act, "{act} has its own phrase");
+    let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase(act)).expect(act);
+    assert!(row.0.split(" / ").any(|k| k == chord), "{chord} not in {:?}", row.0);
+    println!("striaclippickherekey: Alt+Shift+H here, before ?");
+}
+
+#[test]
+fn striaclippickherekey_chord_picks_the_playheads_clip() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (depth, dirty) = (face.state.undo_depth(), face.dirty());
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+H".into())), "a chord name as text is not taken");
+    face.state.playhead = 12;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+H".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 1))), "nothing selected: V1's clip under the playhead");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: B on V1 at 00:00:00:10, ")), "{:?}", face.note);
+    face.state.select(1, 0).unwrap();
+    face.state.playhead = 27;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+H".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((1, 2))), "the primary selection's track");
+    face.state.select(0, 0).unwrap();
+    face.state.playhead = 22;
+    face.note = None;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+H".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.state.selection, face.note.as_deref()), (Some("clip-pick: no clip on V1 at 00:00:00:22"), Some((0, 0)), None), "a gap: the selection kept");
+    assert!(face.verb("help") && face.help_shown());
+    face.state.playhead = 12;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+H".into())));
+    assert_eq!((face.help_shown(), face.state.selection), (false, Some((0, 0))), "while the help shows the chord only dismisses it");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, 12), "a view word: no edit, no step, the playhead as set");
+    println!("striaclippickherekey: {:?}", face.note);
+}

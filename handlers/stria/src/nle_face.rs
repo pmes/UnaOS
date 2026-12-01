@@ -396,6 +396,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+Shift+V", "clip-pick prev"), // STRIACLIPPICKNEXTKEYS (SR9749): GTK's Alt+Shift+V fires `clip-pick prev` (delivery through GTK read from code, not run)
     ("Alt+Shift+less", "clip-pick first"), // STRIACLIPPICKNEXTKEYS (SR9749): GTK's Alt+Shift+less (Alt+< on a US layout) fires `clip-pick first`; where `<` is unshifted (e.g. German) GTK sends `Alt+less`: owed NLE-CLIP-PICK-STEP-KEY-LAYOUT
     ("Alt+Shift+greater", "clip-pick last"), // STRIACLIPPICKNEXTKEYS (SR9749): GTK's Alt+Shift+greater (Alt+> on a US layout) fires `clip-pick last` (owed NLE-CLIP-PICK-STEP-KEY-LAYOUT)
+    ("Alt+Shift+H", "clip-pick here"), // STRIACLIPPICKHEREKEY (SR9765): GTK's Alt+Shift+H fires `clip-pick here` through the parent's clip_pick_key term (delivery through GTK read from code, not run; no Mac twin: owed NLE-CLIP-PICK-KEY-MAC)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2621,6 +2622,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("clip-pick prev", "pick the previous clip on the track"), // STRIACLIPPICKNEXTKEYS (SR9749): Alt+Shift+V
     ("clip-pick first", "pick the first clip on the track"), // STRIACLIPPICKNEXTKEYS (SR9749): Alt+Shift+less
     ("clip-pick last", "pick the last clip on the track"), // STRIACLIPPICKNEXTKEYS (SR9749): Alt+Shift+greater
+    ("clip-pick here", "pick the clip under the playhead on the track"), // STRIACLIPPICKHEREKEY (SR9765): Alt+Shift+H
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3620,3 +3622,15 @@ fn clip_pick_key(act: &str) -> bool {
 // greater pair is Alt+< / Alt+> on a US layout only: where `<` is an unshifted key (e.g. German) GTK sends `Alt+less`
 // and the chords differ (owed NLE-CLIP-PICK-STEP-KEY-LAYOUT). Owed NLE-CLIP-PICK-KEY-MAC, NLE-CLIP-PICK-KERNEL;
 // NLE-CLIP-PICK-KEY-MORE narrowed to `clip-pick <n>`, here, up, down, reel-nth and the named reel forms.
+
+// ---- STRIACLIPPICKHEREKEY (LEDGER SR9765): Alt+Shift+H fires clip-pick here (named tail block) ----
+// No new fn: one KEYS row (GTK's BrowserKey spelling `Alt+Shift+H`, H for here) names the action `clip-pick here`; the
+// parent's ONE `clip_pick_key` term on `Face::key`'s verb line sends it to `Face::verb`, whose one `clip_pick_word`
+// hands the word to `clip_pick_number` and so to `clip_pick_here` (SR9572): on the listed track the clip under the
+// playhead, by `Timeline::clip_at`. Refusals land in `last_error` by the parent's texts (a gap: `no clip on <label> at
+// <time>`; an empty track: `no clip on <label> (0 clips)`), the selection kept; a view word, no commit, no undo step, the
+// playhead untouched. Delivery through GTK is read from code, not run. Fold note: the near word `select-under`
+// (Ctrl+Alt+u, SR9231 on the striaselectmarks chain) selects what lies under the playhead through the VERBS road; it is
+// a different form (not the listed track's one clip with the clip-pick note), and the two chords do not collide.
+// Owed NLE-CLIP-PICK-KEY-MAC, NLE-CLIP-PICK-KERNEL; NLE-CLIP-PICK-KEY-MORE narrowed to `clip-pick <n>`, up, down,
+// reel-nth and the named reel forms.
