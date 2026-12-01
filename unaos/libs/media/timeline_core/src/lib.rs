@@ -7088,12 +7088,13 @@ impl Timeline {
 // the same sources (equal runs of one source): `crossfade_of` pairs by tick and source, so the audio swap would be pinned
 // by the very transition that rides with it (and swapping audio first is pinned by the ORIGINAL pairing in every case).
 // So an AUDIO participant's run op (`swap_runs`, or `reverse_run` for STRIACLIPREVERSESYNC SR9898) runs on a probe of the working value with the participating video tracks'
-// non-black transitions strictly inside the span hidden; they are put back after (the audio swap moves no video clip) and
-// `validate` is the gate on the restored value, where the derived crossfade pairs again on the new cut. A derived pairing
-// with a NON-participating video track, an explicit record, a fade to / from silence and every outer-edge pin still pin.
+// transitions that ride hidden (`sync_rides`: a plain one strictly inside the span, a black one on the span, STRIACLIPSYNCEDGESAMEREEL SR10163); they are put back after (the audio swap moves no video clip) and
+// `validate` is the gate on the restored value, where the derived crossfade and fade from / to silence pair again on the new clips. A derived pairing
+// with a NON-participating video track (a fade to / from silence under its black too), an explicit record and every outer-edge pin still pin.
 impl Timeline {
     /// STRIASWAPSYNCKEYS: `op` (participant `k`'s run op; STRIACLIPREVERSESYNC SR9898) on the sync op's working value `self`; `orig` is the op's input,
-    /// `track` / `lo..hi` its selected run, `partners` the op's other participating tracks (STRIACLIPSWAPLINKS SR10076: the mirrors or the link partners) (see the block).
+    /// `track` / `lo..hi` its selected run, `partners` the op's other participating tracks (STRIACLIPSWAPLINKS SR10076: the mirrors or the link partners) (see the block);
+    /// the participating video's riding records ([`sync_rides`], STRIACLIPSYNCEDGESAMEREEL SR10163) are hidden while `op` runs.
     #[allow(clippy::too_many_arguments)]
     fn run_carried(&self, orig: &Timeline, partners: &[(usize, usize)], track: usize, lo: usize, hi: usize, k: usize, op: impl FnOnce(&Timeline) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
         if self.tracks.get(k).is_none_or(|t| t.kind != Kind::Audio) {
@@ -7112,7 +7113,7 @@ impl Timeline {
             .collect();
         let mut probe = self.clone();
         for &v in &vids {
-            probe.tracks[v].transitions.retain(|x| x.from_black || x.to_black || x.at <= s || x.at >= e);
+            probe.tracks[v].transitions.retain(|x| !sync_rides(x, s, e)); // STRIACLIPSYNCEDGESAMEREEL (SR10163): the rule moved to `sync_rides`, a black record on the span hidden too (file tail)
         }
         let mut tl = op(&probe)?;
         for &v in &vids {
@@ -10250,7 +10251,7 @@ impl Timeline {
 // NLE-CLIP-REVERSE-SYNC. `sync_compose` is the swap sync form's compose MOVED out of `swap_runs_sync` (SR9279) to take the
 // participant's run op: every track whose clips mirror `lo..hi` of `track` (`swap_mirrors`, a run test) plus the track,
 // VIDEO first, on ONE working value, each through `run_carried` (SR9297's probe: an audio participant's op runs with the
-// participating video's inner non-black transitions hidden); the selected track's refusal as its bare op names it, a
+// participating video's riding transitions hidden, `sync_rides` SR10163); the selected track's refusal as its bare op names it, a
 // mirror's as `EditError::Swap`. `reverse_run_sync` is `reverse_run` composed that way: the mirroring audio run reverses
 // with its picture, its derived crossfades pair again on the mirrored cuts, and `reverse_pinned`'s inner DERIVED pin does
 // not fire inside the probe (the same mechanism that lifts the swap's). A track that does not mirror is left alone; the
@@ -10545,4 +10546,27 @@ mod striawitnessjsonescface_tests {
         assert!(j.contains(r#""unused":["A\u0001"]"#), "{j}");
         assert!(!j.bytes().any(|b| b < 0x20), "{j}");
     }
+}
+
+// ---- STRIACLIPSYNCEDGESAMEREEL (LEDGER SR10163): a black record on the span rides in the sync probe (named tail block) ----
+// NLE-CLIP-RUN-SYNC-EDGE-SAMEREEL. The sync words (`swap_runs_sync`, `reverse_run_sync`, `swap_runs_linked`) move the
+// video first, and every record on the span rides with that op: a plain one inside it, a from-black on a span clip's head
+// or a to-black on a span clip's tail (the outer edges SR9983 / SR9844, the swap's gap SR10104, the inner ones retargeted
+// or flipped). SR9297's probe (`run_carried`) kept every black record, so an audio participant's fade from / to silence
+// still paired by reel (`black_pair`) with the black over the video clip now there; when the span's two edge clips share a
+// reel the audio run was pinned (`Swap`), while two reels let it carry. The probe now hides the riding black records too;
+// `validate` on the restored value stays the gate, where the derived fade pairs again on the audio clip now at that edge.
+// A to-black at the span start or a from-black at its end belongs to a clip outside the run: it does not ride, it stays.
+
+/// STRIACLIPSYNCEDGESAMEREEL: true when video record `x` rides with a run op on span `s..e`, so SR9297's audio probe hides
+/// it: a from-black on `s..e` (its incoming a span clip), a to-black on `s + 1..=e` (its outgoing a span clip), a plain
+/// one strictly inside.
+fn sync_rides(x: &Transition, s: i64, e: i64) -> bool {
+    if x.from_black {
+        return s <= x.at && x.at < e;
+    }
+    if x.to_black {
+        return s < x.at && x.at <= e;
+    }
+    s < x.at && x.at < e
 }

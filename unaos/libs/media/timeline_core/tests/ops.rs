@@ -13511,3 +13511,74 @@ fn striasourceusedrate_rated_and_reversed_ranges() {
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
 }
+
+// ---- STRIACLIPSYNCEDGESAMEREEL (LEDGER SR10163): a black record on the span rides in the sync probe (named tail block) ----
+
+/// V1 = A1 = A[0,10)@0 | A[20,25)@10 (both edge clips on reel A) under a to-black 3 at 15 on V1, so A1's A[20,25) fades to
+/// silence at 15. The bare audio swap stays pinned; the sync swap (once refused `Swap`: the probe kept the to-black, which
+/// still paired by reel with V1's A[0,10)@5) carries: V1 == A1 == A[20,25)@0 | A[0,10)@5, the to-black stays at 15 and the
+/// fade to silence is on A1's A[0,10) now (hand-worked); from A1 the same value.
+#[test]
+fn striaclipsyncedgesamereel_swap_tail_fade_follows() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, _b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 25, 10)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition_to_black(0, 15, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let fade = Some(Crossfade { at: 15, dur: 3, curve: Curve::Linear, partner: Partner::Silence });
+    assert_eq!(g.fade_to_silence(1, 1), fade);
+    assert_eq!(g.swap_clips(1, 0), Err(EditError::Swap), "the bare audio swap: the fade to silence pins");
+    let s = g.swap_runs_sync(0, 0, 1, 2).unwrap();
+    let want = vec![Clip::new(a, 20, 25, 0), Clip::new(a, 0, 10, 5)];
+    assert_eq!((&s.tracks[0].clips, &s.tracks[1].clips), (&want, &want));
+    assert_eq!(s.tracks[0].transitions.iter().map(|x| x.at).collect::<Vec<_>>(), vec![15]);
+    assert_eq!(s.fade_to_silence(1, 1), fade, "the fade to silence is on A1's A[0,10) now");
+    assert_eq!(g.swap_runs_sync(1, 0, 1, 2).unwrap(), s, "from the audio track: the same value");
+    println!("striaclipsyncedgesamereel: same-reel sync swap carries the to-black and its fade to silence");
+}
+
+/// SR10105's case mirrored on A1: V1 = A1 = A[0,10)@0 | B[20,30)@10 | A[40,45)@33, a from-black 5 at 0 and a to-black 3 at
+/// 38 on V1. The sync reverse (once refused `Swap`) gives V1 == A1 == A[40,45)@0 | B@18 | A[0,10)@28, both blacks kept,
+/// A1's fade from silence {0, 5} on A[40,45) and its fade to silence {38, 3} on A[0,10) (hand-worked); from A1 the same;
+/// reversing again gives the original; `reverse-order sync` is ONE undo step and `undo` puts it back.
+#[test]
+fn striaclipsyncedgesamereel_reverse_edges_fade_follow() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::{Crossfade, Curve, Partner, TransitionKind};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition_from_black(0, 0, TransitionKind::Dissolve, 5).unwrap().add_transition_to_black(0, 38, TransitionKind::Dissolve, 3).unwrap();
+    assert_eq!(g.reverse_run(1, 0, 3), Err(EditError::Swap), "the bare audio reverse: the fades pin");
+    let s = g.reverse_run_sync(0, 0, 3).unwrap();
+    let want = vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 18), Clip::new(a, 0, 10, 28)];
+    assert_eq!((&s.tracks[0].clips, &s.tracks[1].clips), (&want, &want));
+    assert_eq!(s.tracks[0].transitions, g.tracks[0].transitions, "both blacks stay on the span edges");
+    assert_eq!(s.crossfade_at(1, 0), Some(Crossfade { at: 0, dur: 5, curve: Curve::Linear, partner: Partner::Silence }));
+    assert_eq!(s.fade_to_silence(1, 2), Some(Crossfade { at: 38, dur: 3, curve: Curve::Linear, partner: Partner::Silence }));
+    assert_eq!(g.reverse_run_sync(1, 0, 3).unwrap(), s, "from the audio track: the same value");
+    assert_eq!(s.reverse_run_sync(0, 0, 3).unwrap(), g, "and reverse back");
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order sync"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (1, &s));
+    assert_eq!(st.verb("undo"), Some(Ok(())));
+    assert_eq!(st.timeline, g, "undo puts it back");
+    println!("striaclipsyncedgesamereel: same-reel sync reverse keeps both fades on the span edges");
+}
+
+/// A black on a NON-participating video track still pins: the swap ground without V1's black, V2 = A[50,65)@0 (does not
+/// mirror the run) with a to-black 3 at 15; A1's A[20,25) fades to silence under V2's black (the topmost video pairs), so
+/// the sync swap refuses `Swap` (hand-worked).
+#[test]
+fn striaclipsyncedgesamereel_foreign_black_still_pins() {
+    let (mut tl, a, _b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 25, 10)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let k = tl.add_track(Kind::Video);
+    tl.tracks[k].clips = vec![Clip::new(a, 50, 65, 0)];
+    let g = tl.add_transition_to_black(k, 15, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert!(g.fade_to_silence(1, 1).is_some(), "A1's fade pairs with V2");
+    assert_eq!(g.swap_runs_sync(0, 0, 1, 2), Err(EditError::Swap), "V2 does not move: its black still pins");
+    println!("striaclipsyncedgesamereel: a foreign black still pins");
+}
