@@ -6113,6 +6113,7 @@ impl EditorState {
         let trim = |edge: &str, d: i64| Some(alloc::format!("trim {edge} {d:+}"));
         let on_transition = self.selected_transition().is_some();
         match v {
+            "clips-up" | "clips-down" => Some(self.landing_row(1, v == "clips-up").map_or_else(|| String::from(v), |l| format!("{v} to {l}"))), // STRIAUNDOHISTMOVETRACK (SR9943): a move to another track names its row (file tail)
             "kind" | "ease" | "size" => None,
             "[" if on_transition => Some(alloc::string::String::from("transition -1")),
             "]" if on_transition => Some(alloc::string::String::from("transition +1")),
@@ -13483,5 +13484,34 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIAUNDOHISTMOVETRACK (LEDGER SR9943): a move to another track names its row (named tail block) ----
+// SR9106's undo words named a move onto another track by its word or its tick delta only (`clips-up`, `drag move +0`).
+// ONE row rule, the face move note's (SR9419): a move names its landing track when every pick lands on one track
+// (`clips-up to V2`, `drag move +0 to V2 (2 clips)`), and no row when the picks land on several tracks. It reads the
+// model's own walk (`Timeline::nth_track`, the step rule `move_tracks` / `move_set_rows` commit) and label
+// (`Timeline::track_label`). [`EditorState::entry_word`]'s `clips-up` / `clips-down` arm and `Drag::word_on` (view.rs
+// tail) read it; `clips-to <label>` already names its row. Words stay under WORD_MAX: `drag move -1000 to V12 (3 clips)`
+// is 32 bytes, a longer one is clipped on a char boundary.
+impl EditorState {
+    /// The label of the one track every pick of the set lands on when moved `steps` tracks of its own kind (`up`: the
+    /// higher numbers); `None` when the picks land on several tracks, the set is empty, or a pick has no such track.
+    pub fn landing_row(&self, steps: usize, up: bool) -> Option<String> {
+        let mut rows = self.set.iter().map(|&(t, _)| self.timeline.nth_track(t, steps, up));
+        let first = rows.next()??;
+        rows.all(|r| r == Some(first)).then(|| self.timeline.track_label(first))
+    }
+    /// The row a move drag pressed on row `from` and released on row `to` lands on: `None` on its own row; a set (more
+    /// than one pick, as `Drag::finish` moves it) through [`EditorState::landing_row`]; one clip `to`'s label.
+    pub fn rows_word(&self, from: usize, to: usize) -> Option<String> {
+        if from == to {
+            return None;
+        }
+        if self.set.len() <= 1 {
+            return Some(self.timeline.track_label(to));
+        }
+        let (a, b) = (self.timeline.track_number(from)?, self.timeline.track_number(to)?);
+        self.landing_row(a.abs_diff(b), b > a)
     }
 }

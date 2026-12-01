@@ -2844,7 +2844,7 @@ impl Drag {
     /// THE commit of the gesture: one `trim`, `move_selected` / `move_set` or marquee selection (a scrub commits nothing),
     /// its undo entry named by the drag's kind ([`DragKind::word`]).
     pub fn finish(&self, st: &mut EditorState) -> Result<(), EditError> {
-        let armed = self.word().map_or(false, |w| st.arm_word(&w)); // STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
+        let armed = self.word_on(st).map_or(false, |w| st.arm_word(&w)); // STRIAUNDOHISTMOVETRACK (SR9943): a move onto another row names its row (file tail); STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
         let r = self.finish_unnamed(st);
         st.disarm_word(armed);
         r
@@ -10944,5 +10944,19 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIAUNDOHISTMOVETRACK (LEDGER SR9943): a move to another track names its row (named tail block) ----
+// [`Drag::finish`] arms this word: SR9106's [`Drag::word`] (kept unchanged), and for a move drag released on another row
+// ` to <row>` through editor.rs's ONE row rule `EditorState::rows_word` (`drag move +0 to V2`; a set landing on several
+// tracks names no row). A set's clip count is still added by `counted_word` after it.
+impl Drag {
+    /// The word this drag names its undo entry with, the landing row of a move onto another track included.
+    pub fn word_on(&self, st: &EditorState) -> Option<alloc::string::String> {
+        let w = self.word()?;
+        match st.rows_word(self.track, self.to_track) {
+            Some(row) if self.kind == DragKind::Move => Some(alloc::format!("{w} to {row}")),
+            _ => Some(w),
+        }
     }
 }

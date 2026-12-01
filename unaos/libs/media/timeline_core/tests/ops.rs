@@ -9209,3 +9209,42 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAUNDOHISTMOVETRACK (LEDGER SR9943): a move to another track names its row (named tail block) ----
+/// `clips-up` / `clips-down` name the track the selection lands on (`clips-up to V2`); a refused move adds no entry; a set
+/// landing on several tracks names no row (the bare word); `rows_word` names a drag's landing row; a 32-byte word reads
+/// whole. Written, not run.
+#[test]
+fn striaundohistmovetrack_clips_words_name_their_row() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 40)];
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.entry_word("clips-up").as_deref(), Some("clips-up to V2"));
+    assert_eq!(st.entry_word("clips-down").as_deref(), Some("clips-down"), "no track below V1: no row");
+    assert_eq!(st.rows_word(0, 0), None, "its own row");
+    assert_eq!(st.rows_word(0, 1).as_deref(), Some("V2"));
+    assert_eq!(st.verb("clips-up"), Some(Ok(())));
+    assert_eq!(st.history(1)[0].1, Some("clips-up to V2"));
+    assert_eq!(st.verb("clips-down"), Some(Ok(())));
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 clips-down to V1 | 1 clips-up to V2");
+    assert_eq!(st.verb("clips-down"), Some(Err(EditError::NoTrack)));
+    assert_eq!(st.undo_depth(), 2, "a refused move adds no entry");
+
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!(st.landing_row(1, true), None, "V1 -> V2 and V2 -> V3");
+    assert_eq!(st.verb("clips-up"), Some(Ok(())));
+    assert_eq!(st.history(1)[0].1, Some("clips-up"), "several landing tracks: no row");
+
+    let w = st.counted_word("drag move -1000 to V12");
+    assert_eq!(w, "drag move -1000 to V12 (2 clips)");
+    assert_eq!(w.len(), WORD_MAX, "32 bytes read whole; a longer word is clipped to its first 32");
+}

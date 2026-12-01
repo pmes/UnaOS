@@ -28816,3 +28816,29 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIAUNDOHISTMOVETRACK (LEDGER SR9943): a move drag onto another row names its row (named tail block) ----
+
+/// A move drag's undo entry names the track it lands on (`Drag::finish` arms `Drag::word_on`): one V1 clip dragged to V2
+/// `drag move +0 to V2`; two V1 clips `drag move +0 to V2 (2 clips)`; a V1 + A1 set dragged V1 -> V2 (the A1 clip lands on
+/// A2) names no row, `drag move +0 (2 clips)`; a drag along its row keeps `drag move +5 (2 clips)`. Written, not run.
+#[test]
+fn striaundohistmovetrack_drag_names_its_row() {
+    let (mut face, _) = striamovenotedrag_face(&[]);
+    striamovenotedrag_drag(&mut face, (0, 5), (1, 5));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.history(1)[0].1, Some("drag move +0 to V2"));
+    let (mut face, a) = striamovenotedrag_face(&[]);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 0, 10, 20));
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    striamovenotedrag_drag(&mut face, (0, 5), (1, 5));
+    assert_eq!(face.state.history(1)[0].1, Some("drag move +0 to V2 (2 clips)"));
+    let (mut face, _) = striamovenotedrag_face(&[(0, 0), (3, 0)]);
+    striamovenotedrag_drag(&mut face, (0, 5), (1, 5));
+    assert_eq!(face.state.history(1)[0].1, Some("drag move +0 (2 clips)"), "V2 and A2: no row");
+    let (mut face, a) = striamovenotedrag_face(&[]);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 0, 10, 20));
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    striamovenotedrag_drag(&mut face, (0, 5), (0, 10));
+    assert_eq!(face.state.history(1)[0].1, Some("drag move +5 (2 clips)"), "its own row: unchanged");
+    println!("striaundohistmovetrack: drag move +0 to V2; +0 to V2 (2 clips); V1+A1 +0 (2 clips); same row +5 (2 clips)");
+}
