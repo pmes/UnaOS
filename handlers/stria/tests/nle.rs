@@ -32960,3 +32960,27 @@ fn striaplaymarksloopruler_degenerate_spans() {
     assert_eq!(paint_loop_band(blank.clone(), l, PixelOrder::Rgba, None), blank, "not looping: nothing");
     println!("striaplaymarksloopruler: sub-pixel span {} px, clipped span {} px", LOOP_BAND_H, LOOP_BAND_H * l.w);
 }
+// ---- STRIATRACKDUPSTATE2 (LEDGER SR10079, re-cut of SR9896): track-dup leaves the copy unlinked (named tail block) ----
+
+/// On the synth fixture with V1's first clip linked to A1's: selecting it takes V1 and A1; `track-dup` copies V1 to a new
+/// V2 whose clips join no group, so the set stays the original pair (A1 now at row 2); undo and redo keep it there.
+#[test]
+fn striatrackdupstate_copy_unlinked_selection_kept() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl0 = tl0.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert_eq!(face.state.set, vec![(0, 0), (1, 0)]);
+    assert!(face.verb("track-dup"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[1].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![0, 0, 0], "the copy is unlinked");
+    assert_eq!(face.state.timeline.mates(0, 0), vec![(0, 0), (2, 0)]);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (2, 0)]), "the set stays on the originals");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "undo maps A1 back to row 1");
+    assert!(face.verb("redo"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (2, 0)]), "redo maps it to row 2");
+    println!("striatrackdupstate: V1 copied unlinked; the set follows undo / redo");
+}

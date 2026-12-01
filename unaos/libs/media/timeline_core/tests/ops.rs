@@ -11854,3 +11854,31 @@ fn striatrimmarksrate_rated_and_reversed_keep_the_marked_frames() {
     assert_eq!((st.undo_depth(), &st.timeline), (0, &off), "a refusal changes nothing");
     println!("striatrimmarksrate: 2x marks 3..7 -> A[6,14)@3; reversed marks 3..8 -> A[2,7)@3; 0.5x mark at 3 -> {}", EditError::OffGrid);
 }
+// ---- STRIATRACKDUPSTATE2 (LEDGER SR10079, re-cut of SR9896): the copied track unlinked, its state carried (named tail block) ----
+
+/// base() with A1 holding V1's two clips, each V1 clip linked to its A1 twin, and V1 muted, soloed, at -6 dB and locked:
+/// `dup_track(0)` carries the four flags onto the copy and clears the copy's link groups, the originals keeping theirs;
+/// `unlink_track` past the end is `NoTrack` and on an empty track returns the timeline as it was.
+#[test]
+fn striatrackdupstate_copy_unlinked_state_carried() {
+    let (mut tl, _, _) = base();
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let mut tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap().set_group(&[(0, 1), (1, 1)], 2).unwrap();
+    tl.tracks[0].muted = true;
+    tl.tracks[0].solo = true;
+    tl.tracks[0].gain_cdb = -600;
+    tl.tracks[0].locked = true;
+    let d = tl.dup_track(0).unwrap();
+    let flags = |t: &timeline_core::Track| (t.muted, t.solo, t.gain_cdb, t.locked);
+    assert_eq!(flags(&d.tracks[1]), (true, true, -600, true), "the clone carries mute, solo, gain and lock");
+    assert_eq!(d.tracks[1].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![0, 0], "the copy joins no link group");
+    assert_eq!(d.tracks[0].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![1, 2], "the original keeps its groups");
+    assert_eq!(d.tracks[2].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![1, 2], "A1 keeps its groups");
+    assert_eq!(d.mates(0, 0), vec![(0, 0), (2, 0)], "the original's group is V1 and A1, not the copy");
+    assert_eq!(d.mates(1, 0), vec![(1, 0)]);
+    assert_eq!(d.tracks[1].clips.iter().map(|c| timeline_core::Clip { group: 1, ..*c }).collect::<Vec<_>>()[0], d.tracks[0].clips[0], "every other clip field carried");
+    assert_eq!(tl.unlink_track(9), Err(EditError::NoTrack));
+    let (empty, _, _) = base();
+    assert_eq!(empty.unlink_track(1).unwrap(), empty, "an empty track: nothing to clear");
+    println!("striatrackdupstate: V1 copied unlinked, mute / solo / gain / lock carried");
+}
