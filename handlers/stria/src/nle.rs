@@ -2948,3 +2948,15 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
         _ => String::from(p),
     }
 }
+// ---- STRIABINMONITOR (LEDGER SR9919): what a bin row can feed the source monitor (named tail block) ----
+// The bin's Shift-release load (`nle_face` `Face::bin_load`) gives the source monitor the kinds a reel can feed. A demuxed
+// reel feeds what its media holds ([`Sources::holds`], unchanged: the bin's unused-reel click reads it); an open image
+// sequence reel has no `Media` but feeds video. A lost sequence reel (no open sequence) feeds nothing.
+
+impl Sources {
+    /// STRIABINMONITOR (SR9919): whether source `id` can feed a track of `kind`: its opened media holds that stream, or it
+    /// is an open image sequence reel and `kind` is video.
+    pub fn feeds(&self, id: SourceId, kind: Kind) -> bool {
+        self.holds(id, kind) || (kind == Kind::Video && self.seq(id).is_some())
+    }
+}

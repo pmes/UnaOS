@@ -6754,8 +6754,8 @@ impl Face {
 // The bin reaches every source: the wheel over the bin Surface moves its first shown row `BinSurface::top` one row per
 // [`WHEEL_STEP`] notch (down = later rows), clamped by timeline_core view's `bin_clamp`, and view's `paint_bin_from` /
 // `bin_hit_from` shift by that ONE offset. A reel that sits on no track yet is laid on the first track of a kind its media
-// holds (`Sources::holds`: video first, else audio) through `EditorState::place_at_playhead`, the road SR852's
-// `insert_reel` ends in (ONE commit, one undo step); a reel with no media opened keeps the word road and its refusal.
+// feeds (`Sources::feeds`: video first, else audio; an open sequence reel feeds video, SR10012) through `EditorState::place_at_playhead`, the road SR852's
+// `insert_reel` ends in (ONE commit, one undo step); a reel that feeds nothing keeps the word road and its refusal.
 
 impl Face {
     /// The wheel over the bin: `dy` accumulates (thousandths, the remainder kept) and each whole [`WHEEL_STEP`] moves the
@@ -6773,13 +6773,13 @@ impl Face {
     }
     /// A click on bin row `i` whose reel sits on no track: laid at the playhead on the first track of a kind its media
     /// holds (`Some(true)`; no such track: the word's refusal by name on the message line). `None` for a reel on a track
-    /// or one with no media opened (the word road decides).
+    /// or one that feeds no kind (no media opened, no open sequence: `Sources::feeds`; the word road decides).
     fn bin_unused(&mut self, i: usize, range: Option<(i64, i64)>) -> Option<bool> { // STRIABINTHREE (SR9025): the source range (None: the whole reel)
         let r = view::bin_rows(&self.state.timeline).into_iter().nth(i)?;
         if r.kind != view::BinKind::Unused {
             return None;
         }
-        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(r.src, *k)).collect();
+        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(r.src, *k)).collect(); // STRIABINMONITORUNUSEDLAY (SR10012): an open sequence reel feeds video (nle.rs SR9919 tail)
         if held.is_empty() {
             return None;
         }
@@ -9070,7 +9070,7 @@ impl Face {
         changed
     }
     /// The release on the bin: the drag ends. A thumb drag lays nothing (true: the grab's paint goes); a range drag of at
-    /// least `view::BIN_RANGE_MIN` px lays its row's range; anything else is the click at `(x, y)`.
+    /// least `view::BIN_RANGE_MIN` px lays its row's range (a lost sequence row refused by `Face::bin_lost_row`'s text); anything else is the click at `(x, y)`.
     fn bin_release(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -9078,7 +9078,7 @@ impl Face {
         match b.grab {
             Some(BinGrab::Thumb { .. }) => true,
             Some(BinGrab::Range { row, x0, .. }) if (x as i64 - x0).abs() >= view::BIN_RANGE_MIN => match view::bin_range(&self.state.timeline, b.canvas.0, row, x0 as f64, x) {
-                Some(range) => self.bin_lay(row, Some(range)),
+                Some(range) => self.bin_lost_lay(row, Some(range)), // STRIABINLOSTRANGE (SR10019): a lost row refused first (file tail)
                 None => self.bin_click(x, y),
             },
             _ => self.bin_click(x, y),
@@ -9093,11 +9093,11 @@ impl Face {
         let Some(word) = view::bin_range_word(&self.state.timeline, i, range) else { return false };
         self.verb(&word)
     }
-    /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px; unchanged otherwise.
+    /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (a lost sequence row paints none, `Face::bin_lost_row`); unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
             Some(b) => match b.grab {
-                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)),
+                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, file tail)
                 _ => px,
             },
             None => px,
@@ -9981,11 +9981,17 @@ fn preview_shown(st: &EditorState, sources: &Sources) -> Result<Option<Still>, R
 impl Face {
     /// A Shift release on the bin at `(x, y)`: that row's reel loaded into the source monitor (the kinds its media holds;
     /// none opened: the kinds of the tracks it sits on); false under the last row. Pushes nothing.
+    /// STRIABINMONITOR (SR9919): an open image sequence reel feeds video (`Sources::feeds`); a lost sequence row is
+    /// refused as `source: <reel>: lost: <why>` (SR9187's one text, `Face::bin_lost_at`), nothing loaded.
     fn bin_load(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let Some(i) = view::bin_hit_from(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
+        if let Some(e) = self.bin_lost_at(x, y) { // STRIABINMONITOR (SR9919): a lost sequence row is refused, nothing loaded
+            self.last_error = Some(format!("source: {e}"));
+            return true;
+        }
         let Some(src) = self.state.timeline.sources.get(i).map(|s| s.id) else { return false };
-        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(src, *k)).collect();
+        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(src, *k)).collect(); // STRIABINMONITOR (SR9919): a sequence reel feeds video (nle.rs tail)
         if let Err(e) = self.state.load_source(src, &kinds).map(|()| self.forget_source_play()) { // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh (file tail)
             self.last_error = Some(format!("source: {e}"));
         }
@@ -14748,8 +14754,8 @@ mod striaentryhint_tests {
 // The bin's painter (`view::paint_bin`) takes the face's facts lookup: an image sequence reel's row names THE reel line
 // (`nle::Sources::bin_facts` -> `summary_in`: range, size, rate), a document sequence that failed to open names `lost: <why>`
 // instead of passing for an ordinary row. A click on a lost row is refused on the message row by name: no edit, no undo
-// step, the document not dirtied (a clip with no media would only fail at the preview). The source monitor a bin load
-// would fill lives on a sibling lineage (NLE-BIN-MONITOR owed).
+// step, the document not dirtied (a clip with no media would only fail at the preview). The Shift-release load into the
+// source monitor refuses a lost row by the same text (STRIABINMONITOR SR9919, `Face::bin_load`).
 
 impl Face {
     /// STRIASEQBIN: source `id`'s bin facts (`nle::Sources::bin_facts`): a sequence reel's line, a lost reel's
@@ -14762,11 +14768,7 @@ impl Face {
     fn bin_lost_at(&self, x: f64, y: f64) -> Option<String> {
         let b = self.bin()?;
         let tl = &self.state.timeline;
-        let s = tl.sources.get(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>))?)?; // STRIABINSORT (SR9214): the shown order (file tail)
-        if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
-            return None;
-        }
-        self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
+        self.bin_lost_row(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>))?) // STRIABINSORT (SR9214): the shown order (file tail); STRIABINLOSTRANGE (SR10019): the rule by row (file tail)
     }
 }
 // ---- STRIASEQHOLESALL (LEDGER SR9194): `seq-retry all` and the reel line's mark counts (named tail block) ----
@@ -20577,3 +20579,34 @@ mod striabindragcancelmarks_tests {
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(3))));
     }
 }
+
+// ---- STRIABINMONITORUNUSEDLAY (LEDGER SR10012): the bin's plain click lays an unused sequence reel (named tail block) ----
+// No fn of its own: `Face::bin_unused` takes its kinds from SR9919's `nle::Sources::feeds`, so an unused open image sequence
+// reel's plain click (or row range) lays it on the first video track in ONE commit instead of falling to the word road.
+// ---- STRIABINLOSTRANGE (LEDGER SR10019): a row range on a lost sequence row is refused by the click's text (named tail block) ----
+// SR9187's lost rule, read by row: `Face::bin_lost_at` (the click, the Shift-load) hits its point then asks `bin_lost_row`;
+// the release of a row range drag (`Face::bin_release`) asks `bin_lost_row` for the pressed row before `bin_lay`, so a lost
+// sequence row's range is refused as `<reel>: lost: <why>` and lays nothing (no edit, no undo step, not dirty).
+
+impl Face {
+    /// STRIABINLOSTRANGE: the refusal for source row `i` when it is a lost sequence reel (`<reel>: lost: <why>`); `None`
+    /// for any other row (SR9187's rule, moved from `bin_lost_at`).
+    fn bin_lost_row(&self, i: usize) -> Option<String> {
+        let s = self.state.timeline.sources.get(i)?;
+        if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
+            return None;
+        }
+        self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
+    }
+    /// STRIABINLOSTRANGE: row `i`'s range through [`Face::bin_lay`], a lost sequence row refused on the message row first.
+    fn bin_lost_lay(&mut self, i: usize, range: Option<(i64, i64)>) -> bool {
+        if let Some(e) = self.bin_lost_row(i) {
+            self.last_error = Some(e);
+            return true;
+        }
+        self.bin_lay(i, range)
+    }
+}
+// ---- STRIABINLOSTRANGEPAINT (LEDGER SR10030): no range bar on a lost sequence row (named tail block) ----
+// No fn of its own: SR9025's `Face::bin_range_paint` guard asks SR10019's `Face::bin_lost_row` for the armed row, so a row
+// the release will refuse (`<reel>: lost: <why>`) paints no bar during its drag; every other row paints as before.

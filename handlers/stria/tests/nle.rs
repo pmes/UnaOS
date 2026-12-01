@@ -28816,3 +28816,195 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIABINMONITOR (LEDGER SR9919): the bin's Shift-release load of a sequence reel and of a lost row (named tail block) ----
+// A Shift release on a bin row loads its reel into the source monitor (SR9045 `Face::bin_load`). An open image sequence
+// reel now feeds video (`Sources::feeds`), so an unused one loads with the video kind and its insert lays on V1; a lost
+// document sequence row is refused as `source: <reel>: lost: <why>` (SR9187's one text) and nothing loads. Written, not run.
+
+fn striabinmonitor_shift_release(face: &mut Face, row: usize) -> bool {
+    let (x, y) = timeline_core::view::bin_point(row);
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_SHIFT, surface: 2 })
+}
+
+#[test]
+fn striabinmonitor_shift_load_gives_a_sequence_reel_video() {
+    let (face, _, pat) = striaseqimport_face("binmonitor-seq");
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None);
+    face.state.timeline.tracks[0].clips.clear();
+    face.state.deselect();
+    let tl0 = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(striabinmonitor_shift_release(&mut face, 0));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let m = face.state.source.as_ref().expect("the reel loaded");
+    assert_eq!((m.src, m.kinds.clone()), (SourceId(0), vec![Kind::Video]), "a sequence reel feeds video");
+    assert_eq!(face.state.source_tracks(), vec![0], "its insert lays on V1");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, depth), "a load pushes nothing");
+    println!("striabinmonitor: Shift release on an unused sequence reel SHOT -> loaded with kinds [Video], lays on V1");
+}
+
+#[test]
+fn striabinmonitor_shift_load_refuses_a_lost_row() {
+    let d = common::fresh_dir("striabinmonitor", "lost");
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    let opened = edl::parse(&edl::write(&tl, "lost").unwrap(), 25).unwrap();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&opened.sources[0]), Some(false));
+    let why = src.seq_lost_of("SEQ").expect("the refusal").to_string();
+    assert!(!src.feeds(SourceId(0), Kind::Video), "a lost reel feeds nothing");
+    let mut face = Face::new(EditorState::new(opened.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    let _ = face.last_error.take();
+    assert!(striabinmonitor_shift_release(&mut face, 0));
+    assert_eq!(face.last_error.take(), Some(format!("source: SEQ: lost: {why}")));
+    assert!(face.state.source.is_none(), "nothing loaded");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
+    assert!(!face.dirty());
+    println!("striabinmonitor: Shift release on a lost SEQPATH row -> source: SEQ: lost: {why}; nothing loaded");
+}
+
+#[test]
+fn striabinmonitor_movie_reel_feeds_what_it_holds() {
+    let (_, src) = synth_fixture();
+    for id in [SourceId(0), SourceId(1), SourceId(9)] {
+        for k in [Kind::Video, Kind::Audio] {
+            assert_eq!(src.feeds(id, k), src.holds(id, k), "{id:?} {k:?}");
+        }
+    }
+    assert!(!src.feeds(SourceId(9), Kind::Video), "an unknown id feeds nothing");
+}
+
+// ---- STRIABINMONITORUNUSEDLAY (LEDGER SR10012): the bin's plain click on an unused sequence reel lays it (named tail block) ----
+// `Face::bin_unused` reads SR9919's `Sources::feeds`, so a plain click on an unused open sequence reel lays it on the first
+// video track (ONE commit, one undo step) instead of the word road's `no such track`. Written, not run.
+
+/// A face whose one reel SHOT is an open sequence on no track, the playhead at 3; and the timeline before the click.
+fn striabinmonitorunusedlay_face(name: &str) -> (Face, Timeline) {
+    let (face, _, pat) = striaseqimport_face(name);
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None);
+    face.state.timeline.tracks[0].clips.clear();
+    face.state.deselect();
+    face.state.seek(3);
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+#[test]
+fn striabinmonitorunusedlay_click_lays_an_unused_sequence_reel() {
+    let (mut face, tl0) = striabinmonitorunusedlay_face("binunusedlay-click");
+    let depth = face.state.undo_depth();
+    assert!(striaseqbin_click(&mut face, 0));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let laid = Clip::new(SourceId(0), 0, 3, 3);
+    assert_eq!(face.state.timeline, tl0.place(0, laid, timeline_core::Mode::Insert).unwrap(), "laid on V1 at the playhead");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert_eq!((face.state.selected(), face.state.playhead), (Some(laid), 6));
+    assert!(face.dirty());
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striabinmonitorunusedlay: a click on the unused sequence reel SHOT lays 0..3 at 3 on V1, one undo step");
+}
+
+#[test]
+fn striabinmonitorunusedlay_no_video_track_refuses_by_the_word() {
+    let (mut face, _) = striabinmonitorunusedlay_face("binunusedlay-novideo");
+    face.state.timeline.tracks.clear();
+    face.state.timeline.add_track(Kind::Audio);
+    let tl0 = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(striaseqbin_click(&mut face, 0));
+    assert_eq!(face.last_error.take().as_deref(), Some("insert SHOT 0 3: no such track"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, depth), "nothing laid, no undo step");
+    println!("striabinmonitorunusedlay: no video track -> insert SHOT 0 3: no such track");
+}
+// ---- STRIABINLOSTRANGE (LEDGER SR10019): a row range release on a lost sequence row is refused by the click's text (named tail block) ----
+// A row range drag on the bin (SR9025 `Face::bin_release`) asks SR9187's lost rule by row (`Face::bin_lost_row`) before the
+// lay: a lost document sequence row is refused as `<reel>: lost: <why>`, nothing laid. Written, not run.
+
+/// A face over SEQ (3 ticks, on V1 unless `unused`) whose SEQPATH is a missing folder, the bin on Surface 2: (face, doc, why).
+fn striabinlostrange_face(name: &str, unused: bool) -> (Face, Timeline, String) {
+    let d = common::fresh_dir("striabinlostrange", name);
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    if unused {
+        tl.tracks[0].clips.clear();
+    }
+    let opened = edl::parse(&edl::write(&tl, "lost").unwrap(), 25).unwrap();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&opened.sources[0]), Some(false));
+    let why = src.seq_lost_of("SEQ").expect("the refusal").to_string();
+    let mut face = Face::new(EditorState::new(opened.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    let _ = face.last_error.take();
+    (face, opened, why)
+}
+
+/// A row range drag on bin row 0 from x 20 to x 316: press, move, release (no modifier).
+fn striabinlostrange_drag(face: &mut Face) -> bool {
+    let y = timeline_core::view::bin_point(0).1;
+    let w = face.bin().unwrap().canvas.0;
+    assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y, mods: 0, surface: 2 });
+    face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: 316.0, y, mods: 0, surface: 2 })
+}
+
+#[test]
+fn striabinlostrange_used_lost_row_range_is_refused() {
+    let (mut face, opened, why) = striabinlostrange_face("used", false);
+    assert!(striabinlostrange_drag(&mut face));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the click's one text");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no clip with no media, no undo step");
+    assert!(!face.dirty());
+    println!("striabinlostrange: a range drag on a used lost SEQ row -> SEQ: lost: {why}; nothing laid");
+}
+
+#[test]
+fn striabinlostrange_unused_lost_row_range_names_the_loss() {
+    let (mut face, opened, why) = striabinlostrange_face("unused", true);
+    assert!(striabinlostrange_drag(&mut face));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the loss named, not `insert SEQ ..: no such track`");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    assert!(!face.dirty());
+    println!("striabinlostrange: a range drag on an unused lost SEQ row -> SEQ: lost: {why}; nothing laid");
+}
+// ---- STRIABINLOSTRANGEPAINT (LEDGER SR10030): a row drag on a lost sequence row paints no range bar (named tail block) ----
+// SR9025's `Face::bin_range_paint` asks SR10019's `Face::bin_lost_row`: the bin's pixels during a range drag on a lost
+// document sequence row equal its pixels at rest, and the release still refuses. Written, not run.
+
+/// Press bin row 0 at x 20 and move to x 316 (SR10019's drag points): the bin during the drag equals `rest`; the release
+/// refuses by `SEQ: lost: <why>` and the bin is still `rest`.
+fn striabinlostrangepaint_drag_paints_nothing(face: &mut Face, why: &str) {
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    let y = timeline_core::view::bin_point(0).1;
+    let w = face.bin().unwrap().canvas.0;
+    assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y, mods: 0, surface: 2 });
+    face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2));
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "no range bar on a lost row");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 316.0, y, mods: 0, surface: 2 }));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the release's refusal unchanged");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "nothing paints at rest");
+}
+
+#[test]
+fn striabinlostrangepaint_lost_row_drag_paints_nothing() {
+    let (mut face, opened, why) = striabinlostrange_face("paintused", false);
+    striabinlostrangepaint_drag_paints_nothing(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangepaint: a range drag on a used lost SEQ row paints no bar; SEQ: lost: {why}");
+}
+
+#[test]
+fn striabinlostrangepaint_unused_lost_row_drag_paints_nothing() {
+    let (mut face, opened, why) = striabinlostrange_face("paintunused", true);
+    striabinlostrangepaint_drag_paints_nothing(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangepaint: a range drag on an unused lost SEQ row paints no bar; SEQ: lost: {why}");
+}
