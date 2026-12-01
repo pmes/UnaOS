@@ -167,13 +167,7 @@ impl EditorState {
     }
     /// THE one edit path: the op's value replaces the timeline, the old one goes on the undo stack.
     #[must_use] fn commit(&mut self, tl: Timeline) -> Result<(), EditError> { // STRIATRACKLOCK (SR9200): a Result, refused by the lock guard (EVERY sibling `self.commit(tl);` BECOMES `self.commit(tl)?;`)
-        self.timeline.lock_guard(&tl)?; let old = core::mem::replace(&mut self.timeline, tl); // STRIATRACKLOCK (SR9200): a locked track's clips / transitions / crossfades unchanged, else `EditError::Locked` (lib.rs tail)
-        self.undo.push(old); self.hist.pushed();
-        if self.undo.len() > UNDO_MAX {
-            self.undo.remove(0);
-        }
-        self.redo.clear(); self.commits = self.commits.wrapping_add(1); self.map_commit(); // STRIATRACKSMORE (SR955): a `None` track map for the new entry (file tail)
-        self.settle(); Ok(())
+        self.commit_mapped(tl, None) // STRIALOCKGUARDINDEX (SR9835): the body, with the identity track map (file tail)
     }
     /// Keep the selection and the playhead valid for the current timeline.
     fn settle(&mut self) { self.edits = self.edits.wrapping_add(1); // STRIACLIPOFFKERNEL (SR9245): every undo-road change settles here (file tail `edits`)
@@ -1515,7 +1509,7 @@ impl EditorState {
         let slot = self.timeline.track_slot(kind);
         let tl = self.timeline.insert_track(kind)?;
         self.retrack(|t| Some(if t >= slot { t + 1 } else { t }));
-        self.commit(tl)?; self.tag_map(TrackMap::Insert(slot)); // STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        self.commit_mapped(tl, Some(TrackMap::Insert(slot)))?; self.tag_map(TrackMap::Insert(slot)); // STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the insert (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
         Ok(())
     }
     /// Remove track `track` with its clips (one commit); its selected entries go, later ones move down one track.
@@ -1526,7 +1520,7 @@ impl EditorState {
             t if t > track => Some(t - 1),
             t => Some(t),
         });
-        self.commit(tl)?; self.tag_map(TrackMap::Remove(track)); // STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        self.commit_mapped(tl, Some(TrackMap::Remove(track)))?; self.tag_map(TrackMap::Remove(track)); // STRIALOCKGUARDINDEX (SR9835): a removed locked track is refused (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
         Ok(())
     }
     /// The track `track-` words name: `Some(Ok(index))`, `Some(Err(NoTrack))` for none, `None` when `v` is no `track-` word.
@@ -1837,7 +1831,7 @@ impl EditorState {
         let j = self.timeline.track_neighbour(track, up)?;
         let tl = self.timeline.swap_track(track, up)?;
         self.retrack_swap(track, j);
-        self.commit(tl)?;
+        self.commit_mapped(tl, Some(TrackMap::Swap(track, j)))?; // STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the swap (file tail)
         Ok(())
     }
     /// STRIATRACKREORDER: the selection, the set and the selected transition after tracks `a` and `b` swap.
@@ -10570,7 +10564,7 @@ impl EditorState {
         self.selection = self.selection.map(up);
         self.set = self.set.iter().map(|&p| up(p)).collect();
         self.transition = self.transition.map(up);
-        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
+        self.commit_mapped(tl, Some(TrackMap::Insert(track + 1)))?; // STRIACOMMITRESULT (SR9825): the lock refusal returned; STRIALOCKGUARDINDEX (SR9835): the copy is an insert after its original (file tail)
         Ok(())
     }
     /// STRIATRACKDUP: the `track-dup` word of [`EditorState::verb`]; `None` for any other word.
@@ -13471,5 +13465,27 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIALOCKGUARDINDEX (LEDGER SR9835): the one commit's body, the lock guard reading the edit's track map (named tail block) ----
+// `commit` is this fn's delegate with `None` (the identity: no track moved). The four track-list ops (`add_track`,
+// `remove_track`, `move_track`, `dup_track`) pass their SR955 `TrackMap`, so `Timeline::lock_guard_by` pairs each locked
+// track of the value before with its own track after (a removed locked track is refused `Locked`; a locked track that only
+// moved index passes). No state is kept: the map is an argument.
+impl EditorState {
+    /// THE one edit path with the track map of the edit (`None`: the identity): the guard, the undo push, `settle`.
+    #[must_use] fn commit_mapped(&mut self, tl: Timeline, map: Option<TrackMap>) -> Result<(), EditError> {
+        self.timeline.lock_guard_by(&tl, &|t| map.map_or(Some(t), |m| m.fwd(t)))?;
+        let old = core::mem::replace(&mut self.timeline, tl);
+        self.undo.push(old);
+        self.hist.pushed();
+        if self.undo.len() > UNDO_MAX {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.commits = self.commits.wrapping_add(1);
+        self.map_commit();
+        self.settle();
+        Ok(())
     }
 }

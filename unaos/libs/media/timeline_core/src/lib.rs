@@ -6168,14 +6168,7 @@ impl Timeline {
     }
     /// `Ok` when every track locked in `self` keeps its kind, clips, transitions and audio crossfades in `after`.
     pub fn lock_guard(&self, after: &Timeline) -> Result<(), EditError> {
-        for (i, t) in self.tracks.iter().enumerate().filter(|(_, t)| t.locked) {
-            let same = after.tracks.get(i).is_some_and(|u| u.kind == t.kind && u.clips == t.clips && u.transitions == t.transitions);
-            let xf = |tl: &Timeline| tl.audio_xfades.iter().filter(|x| x.track == i).copied().collect::<Vec<AudioXfade>>();
-            if !same || xf(self) != xf(after) {
-                return Err(EditError::Locked);
-            }
-        }
-        Ok(())
+        self.lock_guard_by(after, &|t| Some(t)) // STRIALOCKGUARDINDEX (SR9835): the one walk, pairing tracks by the identity map (file tail)
     }
 }
 
@@ -8077,5 +8070,83 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIALOCKGUARDINDEX (LEDGER SR9835): the lock guard pairs tracks through the edit's track map (named tail block) ----
+// A track's only identity is its index (`Track` carries no id), and the explicit audio crossfades are keyed by it too. An
+// edit that inserts, removes or swaps a track moves every later index, so the guard pairs each locked track of `self`
+// with track `to(i)` of `after` (the editor's SR955 `TrackMap::fwd`; the identity for every other edit). `None`: the
+// edit removed a locked track, refused `EditError::Locked`. Else the paired track keeps its kind, clips and transitions,
+// and its crossfades equal the locked track's with the track key set aside. Before this, the guard read index `i` on both
+// sides: an untouched locked track was refused after an insert or removal above it, and removing a locked track passed
+// when an identical neighbour slid into its index.
+impl Timeline {
+    /// `Ok` when every track locked in `self` keeps its kind, clips, transitions and audio crossfades as track `to(i)` of
+    /// `after`; a locked track `to` maps to `None` (removed) is `EditError::Locked`.
+    pub fn lock_guard_by(&self, after: &Timeline, to: &dyn Fn(usize) -> Option<usize>) -> Result<(), EditError> {
+        let xf = |tl: &Timeline, k: usize| tl.audio_xfades.iter().filter(|x| x.track == k).map(|x| AudioXfade { track: 0, ..*x }).collect::<Vec<AudioXfade>>();
+        for (i, t) in self.tracks.iter().enumerate().filter(|(_, t)| t.locked) {
+            let j = to(i).ok_or(EditError::Locked)?;
+            let same = after.tracks.get(j).is_some_and(|u| u.kind == t.kind && u.clips == t.clips && u.transitions == t.transitions);
+            if !same || xf(self, i) != xf(after, j) {
+                return Err(EditError::Locked);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod strialockguardindex_tests {
+    use super::*;
+    use crate::editor::TrackMap;
+
+    /// V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25 on both (SR9200's fixture), A1 locked.
+    fn two_locked_a1() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        tl.set_track_lock(1, true).unwrap()
+    }
+
+    /// M3: an untouched locked A1 passes every track-list op above or beside it with that op's map (the old index walk
+    /// refused each); the identity map gives the old verdicts.
+    #[test]
+    fn strialockguardindex_moved_locked_track_passes() {
+        let l = two_locked_a1();
+        let dup = l.dup_track(0).unwrap();
+        assert_eq!(l.lock_guard(&dup), Err(EditError::Locked), "by index: A1 reads V1's copy");
+        assert_eq!(l.lock_guard_by(&dup, &|t| TrackMap::Insert(1).fwd(t)), Ok(()));
+        let ins = l.insert_track(Kind::Video).unwrap();
+        assert_eq!(l.lock_guard_by(&ins, &|t| TrackMap::Insert(1).fwd(t)), Ok(()));
+        let rem = l.remove_track(0).unwrap();
+        assert_eq!(l.lock_guard(&rem), Err(EditError::Locked), "by index: no track 1 after");
+        assert_eq!(l.lock_guard_by(&rem, &|t| TrackMap::Remove(0).fwd(t)), Ok(()));
+        let three = l.insert_track(Kind::Audio).unwrap();
+        assert_eq!(three.tracks.len(), 3);
+        let sw = three.swap_track(1, false).unwrap();
+        assert_eq!(three.lock_guard_by(&sw, &|t| TrackMap::Swap(1, 2).fwd(t)), Ok(()), "a locked track swapped intact");
+        assert_eq!(l.lock_guard_by(&l.trim_in(1, 1, 2).unwrap(), &|t| Some(t)), l.lock_guard(&l.trim_in(1, 1, 2).unwrap()));
+        assert_eq!(l.lock_guard_by(&l.trim_in(0, 1, 2).unwrap(), &|t| Some(t)), Ok(()));
+    }
+
+    /// M3: a real change of the locked track after an insert above it still refuses; removing a locked track refuses,
+    /// also when an identical unlocked neighbour slides into its index (the old walk passed that).
+    #[test]
+    fn strialockguardindex_change_or_removal_refuses() {
+        let l = two_locked_a1();
+        let ins = l.insert_track(Kind::Video).unwrap().trim_in(2, 1, 2).unwrap();
+        assert_eq!(l.lock_guard_by(&ins, &|t| TrackMap::Insert(1).fwd(t)), Err(EditError::Locked));
+        assert_eq!(l.lock_guard_by(&l.remove_track(1).unwrap(), &|t| TrackMap::Remove(1).fwd(t)), Err(EditError::Locked));
+        let twins = l.set_track_lock(1, false).unwrap().dup_track(1).unwrap().set_track_lock(1, true).unwrap();
+        assert!(twins.tracks[1].locked && !twins.tracks[2].locked && twins.tracks[1].clips == twins.tracks[2].clips);
+        let gone = twins.remove_track(1).unwrap();
+        assert_eq!(twins.lock_guard(&gone), Ok(()), "by index: the identical A2 slid into A1's index");
+        assert_eq!(twins.lock_guard_by(&gone, &|t| TrackMap::Remove(1).fwd(t)), Err(EditError::Locked));
     }
 }

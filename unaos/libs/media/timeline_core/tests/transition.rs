@@ -1632,7 +1632,7 @@ fn striacommitresult_tl() -> Timeline {
     tl
 }
 
-/// One word per editor.rs fn whose dropped `commit` Result SR9825 returns (29 rows, each with its setup). Every row runs
+/// One word per editor.rs fn whose dropped `commit` Result SR9825 returns (28 rows, each with its setup; `track-dup` passes the lock since SR9835). Every row runs
 /// twice from the same setup: unlocked the word is `Ok` and changes the timeline (so a row that never reaches `commit`
 /// fails here); with EVERY track locked it is `Locked`, and the timeline, the undo depth, the primary and the set are
 /// unchanged (a behaviour change: each was a silent `Ok` that changed nothing).
@@ -1653,7 +1653,7 @@ fn striacommitresult_locked_track_refuses_every_word() {
         ok(s, "source B");
         s.source_seek(20).unwrap();
     }
-    let rows: [(&str, fn(&mut EditorState)); 29] = [
+    let rows: [(&str, fn(&mut EditorState)); 28] = [
         ("transition-all 4", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); }),
         ("transition-none", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); ok(s, "transition-all 4"); }),
         ("extend-in", |s| { s.select(0, 2).unwrap(); s.seek(50); }),
@@ -1675,7 +1675,6 @@ fn striacommitresult_locked_track_refuses_every_word() {
         ("align-here", |s| { s.select(0, 2).unwrap(); s.seek(45); }),
         ("reset-attrs", |s| { look(s); s.select(0, 0).unwrap(); }),
         ("gap-close-all", |s| s.select(0, 0).unwrap()),
-        ("track-dup", |s| s.select(0, 0).unwrap()),
         ("track-clear", |s| s.select(0, 0).unwrap()),
         ("gap-close-tracks", |s| s.deselect()),
         ("fill-gap", |s| s.select(0, 1).unwrap()),
@@ -1699,5 +1698,65 @@ fn striacommitresult_locked_track_refuses_every_word() {
         assert_eq!(st.verb(word), Some(Err(EditError::Locked)), "locked {word}");
         assert_eq!((st.timeline.clone(), st.undo_depth(), st.selection, st.set.clone()), before, "locked {word} changes nothing");
     }
-    println!("striacommitresult: 29 words Ok unlocked, Locked with every track locked, nothing changed");
+    println!("striacommitresult: 28 words Ok unlocked, Locked with every track locked, nothing changed");
+}
+// ---- STRIALOCKGUARDINDEX (LEDGER SR9835): the track-list words over a locked track (named tail block) ----
+
+/// With A1 locked on V1 + A1, `track-dup` on a V1 clip, `track+ video` and `track- V` each commit one undo step and A1's
+/// clips arrive intact at its new index; with EVERY track locked `track-dup` passes too (SR9825's row, moved here); a
+/// locked V2 moves with `track-up`.
+#[test]
+fn strialockguardindex_track_words_pass_a_locked_track() {
+    use timeline_core::editor::EditorState;
+    let a1 = striacommitresult_tl().tracks[1].clips.clone();
+    let locked = || {
+        let mut st = EditorState::new(striacommitresult_tl());
+        assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+        st
+    };
+    let mut st = locked();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())), "the copy goes after V1, A1 untouched");
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[2].locked, &st.timeline.tracks[2].clips), (3, true, &a1));
+    let mut st = locked();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.timeline.tracks[2].locked, &st.timeline.tracks[2].clips), (2, true, &a1));
+    let mut st = locked();
+    assert_eq!(st.verb("track- V"), Some(Ok(())), "removing V1 leaves A1 at index 0");
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[0].locked, &st.timeline.tracks[0].clips), (1, true, &a1));
+    let mut st = EditorState::new(striacommitresult_tl());
+    st.select(0, 0).unwrap();
+    for tr in st.timeline.tracks.iter_mut() {
+        tr.locked = true;
+    }
+    assert_eq!(st.verb("track-dup"), Some(Ok(())), "every track locked: the copy changes none of them");
+    let mut st = EditorState::new(striacommitresult_tl());
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    st.timeline.tracks[1].clips = st.timeline.tracks[0].clips.clone();
+    st.timeline.tracks[0].clips.clear();
+    assert_eq!(st.verb("track-lock V2"), Some(Ok(())));
+    let v2 = st.timeline.tracks[1].clips.clone();
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("track-up"), Some(Ok(())), "a locked V2 swapped intact");
+    assert_eq!((st.timeline.tracks[0].locked, &st.timeline.tracks[0].clips), (true, &v2));
+    println!("strialockguardindex: track-dup / track+ / track- / track-up pass a locked track that only moves");
+}
+
+/// A1 locked and an identical unlocked A2 (`track-dup` before the lock): `track- A` removes A1 and is refused `Locked`,
+/// timeline and undo depth unchanged (before SR9835 the index walk read A2 in A1's slot and the delete passed); `track- A2`
+/// passes.
+#[test]
+fn strialockguardindex_removing_a_locked_track_refuses() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(striacommitresult_tl());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+    assert!(st.timeline.tracks[1].locked && !st.timeline.tracks[2].locked);
+    let before = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("track- A"), Some(Err(EditError::Locked)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), before, "refused: nothing moved");
+    assert_eq!(st.verb("track- A2"), Some(Ok(())), "the unlocked twin goes");
+    assert!(st.timeline.tracks[1].locked && st.timeline.tracks.len() == 2);
+    println!("strialockguardindex: removing a locked track refuses even with an identical neighbour");
 }
