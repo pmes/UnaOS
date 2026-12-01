@@ -1276,3 +1276,25 @@ mod striakeyboundmulti_tests {
         println!("striakeyboundmulti witness: key-bound:multi -> 15 actions with more than one key");
     }
 }
+
+// ---- STRIAKEYBOUNDHIDDEN (LEDGER SR9735): `key-bound:hidden` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundhidden_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDHIDDEN M3: `--do key-bound:hidden` and `--do key-bound:hidden find cut` reach the face whole through
+    /// the existing two-part arm and list by action the keys the notes do not show; not dirty.
+    #[test]
+    fn striakeyboundhidden_witness_hidden() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:hidden");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.take().as_deref(), Some("key-bound hidden: 7 keys not shown: delete, home, end, nudge-, nudge+, cut-, cut+"));
+        drive(&mut face, "key-bound:hidden find cut");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound hidden find cut: 2 keys not shown: cut-, cut+"));
+        assert!(!face.dirty());
+        println!("striakeyboundhidden witness: key-bound:hidden -> 7 keys not shown");
+    }
+}

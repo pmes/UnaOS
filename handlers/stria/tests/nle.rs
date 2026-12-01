@@ -4932,3 +4932,57 @@ fn striakeyboundmulti_notes_the_actions_with_more_than_one_key() {
     assert_eq!(f.state.timeline, tl0, "key-bound multi pushed no undo step");
     println!("striakeyboundmulti: 15 actions with more than one key; slip 2; zoom 1; '-' 4; mark none; zzz none held");
 }
+
+// ---- STRIAKEYBOUNDHIDDEN (LEDGER SR9735): key-bound hidden lists the keys the notes do not show (named tail block) ----
+
+/// `key-bound hidden` lists by action the private-use keys the key-bound notes do not show (7: the parent's one walk
+/// replayed over KEYS), in table order; `key-bound hidden find <text>` keeps the actions holding the text, with true
+/// notes for every holding key shown and for no key holding it; refusals name every form; the parent chain's notes
+/// unchanged; a view word.
+#[test]
+fn striakeyboundhidden_lists_the_keys_not_shown() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound hidden find", "key-bound: name the text to find (key-bound hidden find <text>)"),
+        ("key-bound HIDDEN find   ", "key-bound: name the text to find (key-bound hidden find <text>)"),
+        ("key-bound hidden all", "key-bound: hidden takes nothing or find <text> ('all')"),
+        ("key-bound hidden multi", "key-bound: hidden takes nothing or find <text> ('multi')"),
+        ("key-bound multi hidden", "key-bound: multi takes nothing or find <text> ('hidden')"),
+        ("key-bound count hidden", "key-bound: count takes nothing or find <text> ('hidden')"),
+        ("key-bound hiddenx", "key-bound: 'hiddenx' is not a modifier set"),
+        ("key-bound multi find", "key-bound: name the text to find (key-bound multi find <text>)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let all = "key-bound hidden: 7 keys not shown: delete, home, end, nudge-, nudge+, cut-, cut+";
+    for (w, want) in [
+        ("key-bound hidden", all),
+        ("key-bound  HIDDEN  ", all),
+        ("key-bound hidden find cut", "key-bound hidden find cut: 2 keys not shown: cut-, cut+"),
+        ("key-bound hidden  find   DEL", "key-bound hidden find DEL: 1 key not shown: delete"),
+        ("key-bound hidden find e", "key-bound hidden find e: 5 keys not shown: delete, home, end, nudge-, nudge+"),
+        ("key-bound hidden find -", "key-bound hidden find -: 2 keys not shown: nudge-, cut-"),
+        ("key-bound hidden find mark", "key-bound hidden find mark: every key holding 'mark' is shown"),
+        ("key-bound hidden find play", "key-bound hidden find play: every key holding 'play' is shown"),
+        ("key-bound hidden find zzz", "key-bound hidden find zzz: no key holds 'zzz'"),
+        ("key-bound find hidden", "key-bound find hidden: none"),
+        ("key-bound multi find slip", "key-bound multi find slip: 2 actions with more than one key: slip-10 2, slip+10 2"),
+        ("key-bound unbound find mark", "key-bound unbound find mark: 3 words with no key: unmark, marker colour, marker range"),
+        ("key-bound count", "key-bound count: 50 keys bound to 39 actions, 7 not shown"),
+        ("key-bound sets", "key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound hidden pushed no undo step");
+    println!("striakeyboundhidden: 7 keys not shown; cut 2; DEL 1; e 5; '-' 2; mark all shown; zzz none held");
+}
