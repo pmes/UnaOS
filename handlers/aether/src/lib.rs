@@ -719,7 +719,7 @@ impl AetherEngine {
         loop {
             if let Some(n) = layout.node_map.get(&tid) {
                 if n.is_element() {
-                    return Some((n.clone(), over_text));
+                    return Some((js::svg_dom::hit_into(n.clone(), x, y), over_text)); // AETHERSVGDOMGEOMETRY (SR1297): continued into an inline svg to the shape under the point
                 }
                 if let Some(p) = n.parent().filter(|p| p.is_element()) {
                     return Some((p, over_text));

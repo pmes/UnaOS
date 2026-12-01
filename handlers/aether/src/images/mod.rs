@@ -874,3 +874,12 @@ fn svg_fontdb() -> (std::sync::Arc<resvg::usvg::fontdb::Database>, String) {
     })
     .clone()
 }
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): usvg's tree of an inline svg's markup, the geometry script and the pointer read (named tail block) ----
+
+/// AETHERSVGDOMGEOMETRY (SR1297): `markup` (the painter's serialization, `render::svg_inline_markup`) parsed by usvg with
+/// [`svg_options`] (the host fonts for `<text>`): the tree [`decode_svg`] rasterizes, kept for getBBox, the CTMs and hit tests.
+#[cfg(feature = "svg")]
+pub fn svg_tree(markup: &str) -> Option<resvg::usvg::Tree> {
+    resvg::usvg::Tree::from_data(markup.as_bytes(), &svg_options(markup.as_bytes())).ok()
+}

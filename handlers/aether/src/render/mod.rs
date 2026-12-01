@@ -5809,12 +5809,12 @@ fn paint_svg_inline(
     if cw < 1.0 || ch < 1.0 {
         return;
     }
-    let (w, h) = (cw as u32, ch as u32);
+    let (w, h) = (cw as u32, ch as u32); svg_note_paint(node, inh); // AETHERSVGDOMGEOMETRY (SR1297): the font the geometry tree's <text> takes
     let key = {
         use std::hash::{Hash, Hasher};
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         let arena = std::rc::Rc::as_ptr(node.arena()) as usize;
-        (arena, node.id().0, crate::js::cssom::svg_css_key(), crate::images::page_base(), inh.color, inh.family, inh.font_size.to_bits(), inh.weight, inh.italic, w, h).hash(&mut hs);
+        (arena, node.id().0, crate::js::cssom::svg_css_key(), crate::images::page_base(), inh.color, inh.family, inh.font_size.to_bits(), inh.weight, inh.italic, w, h, svg_live_key(node, true)).hash(&mut hs); // AETHERSVGDOMGEOMETRY (SR1297): animated values and the hover chain inside
         hs.finish()
     };
     let img = match SVG_MEMO.with(|m| m.borrow().get(&key).cloned()) {
@@ -5848,7 +5848,7 @@ fn svg_inline_markup(node: &crate::dom::NodeRef, inh: &Inherited, w: u32, h: u32
     };
     let css = crate::js::cssom::svg_page_css() || node.ancestors().any(|a| style_sets(&a)); // an ancestor's style attribute (`fill` on a button) reads too
     let mut scratch = html_core::Document::new();
-    let root = svg_copy_styled(&mut scratch, node, css, true);
+    let root = svg_copy_styled(&mut scratch, node, css, true); svg_geom_ids(&mut scratch, root); // AETHERSVGDOMGEOMETRY (SR1297): usvg names every node
     let mut style = format!("font-size:{}px;font-family:{};font-weight:{};font-style:{}", inh.font_size, svg_font_family(inh.family), inh.weight, if inh.italic { "italic" } else { "normal" });
     if css {
         for p in SVG_INHERITED {
@@ -5904,7 +5904,7 @@ fn svg_copy_styled(scratch: &mut html_core::Document, orig: &crate::dom::NodeRef
         .map(|&i| {
             let n = orig.node_at(i);
             let props = if css { SVG_INHERITED.iter().chain(SVG_OWN.iter()).collect::<Vec<_>>() } else { Vec::new() };
-            props.into_iter().filter_map(|p| crate::js::cssom::svg_cascaded(&n, p).map(|v| format!("{p}:{v}"))).collect::<Vec<_>>().join(";")
+            props.into_iter().filter_map(|p| crate::js::cssom::svg_cascaded(&n, p).map(|v| format!("{p}:{v}"))).collect::<Vec<_>>().join(";") + &svg_anim_decls(&n) // AETHERSVGDOMGEOMETRY (SR1297): the animated opacity / transform
         })
         .collect();
     let copy = orig.with_doc(|d, id| crate::dom::import_tree(scratch, d, id, false));
@@ -5962,4 +5962,300 @@ fn svg_font_family(id: u16) -> String {
 fn floats_last(layout: &LayoutTree, mut kids: Vec<NodeId>) -> Vec<NodeId> {
     kids.sort_by_key(|k| layout.paint_map.get(k).is_some_and(|p| p.float.is_some_and(|f| f != 0) && !p.position_kind.is_some_and(|q| q != 0)));
     kids
+}
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): the geometry script and the pointer read from an inline svg — usvg's tree of the painter's own markup keyed back to DOM nodes, the hit walk, animated values in the raster (named tail block) ----
+
+thread_local! {
+    /// AETHERSVGDOMGEOMETRY (SR1297): outer svg (arena, node) -> the `Inherited` it was last painted with (the font a `<text>`
+    /// bbox takes); 512 at most.
+    static SVG_INH: std::cell::RefCell<std::collections::HashMap<(usize, usize), Inherited>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// SR1297: [`svg_geom`]'s key -> the parsed tree and its id -> DOM node map; cleared at 64 entries.
+    #[cfg(feature = "svg")]
+    static SVG_GEOM: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<SvgGeom>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+#[cfg(test)]
+thread_local! { static SVG_GEOM_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// SR1297 test hook: the geometry trees parsed since the last reset.
+#[cfg(test)]
+pub(crate) fn svg_geom_parses(reset: bool) -> usize {
+    SVG_GEOM_PARSES.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_svg_geom_parse() { SVG_GEOM_PARSES.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_svg_geom_parse() {}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): notes the `Inherited` outer svg `node` was painted with.
+fn svg_note_paint(node: &crate::dom::NodeRef, inh: &Inherited) {
+    SVG_INH.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 512 {
+            m.clear();
+        }
+        m.insert((std::rc::Rc::as_ptr(node.arena()) as usize, node.id().0), *inh);
+    });
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): every id-less element of the scratch copy at `root` gets `id="aether-svg-<k>"` (k = its
+/// pre-order index, the zip [`svg_copy_styled`] keeps with the originals), so usvg names each node; only the scratch copy
+/// carries these ids, never the page DOM.
+fn svg_geom_ids(scratch: &mut html_core::Document, root: html_core::NodeId) {
+    let all: Vec<html_core::NodeId> = std::iter::once(root).chain(scratch.descendants(root)).collect();
+    for (k, c) in all.into_iter().enumerate() {
+        if scratch.element(c).is_some_and(|e| e.attr("id").is_none_or(str::is_empty)) {
+            svg_set_attr(scratch, c, html_core::Namespace::None, "id", &format!("aether-svg-{k}"));
+        }
+    }
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): the outermost `<svg>` of an SVG-namespace element (itself when it is one); None outside svg.
+pub(crate) fn svg_outer(el: &crate::dom::NodeRef) -> Option<crate::dom::NodeRef> {
+    let svgns = |n: &crate::dom::NodeRef| n.with_doc(|d, id| d.element(id).is_some_and(|e| e.ns == html_core::Namespace::Svg));
+    std::iter::once(el.clone()).chain(el.ancestors()).take_while(svgns).filter(|n| n.local_name().as_deref() == Some("svg")).last()
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): what moves an svg's raster and geometry besides the DOM and the sheets: the animated
+/// values of its descendants ([`svg_anim_decls`]) when a CSS animation runs inside it, and the hovered descendants (a
+/// `:hover` rule; cssom's cascade cache is dropped when they change, `svg_hover_sync`) when `hover` (the painter's key; the
+/// geometry's leaves hover out). 0 for a static, unhovered svg.
+fn svg_live_key(svg: &crate::dom::NodeRef, hover: bool) -> u64 {
+    use css_core::matching::Element;
+    use std::hash::{Hash, Hasher};
+    let keys = crate::css::anim::with_timeline(|t| t.keys());
+    let (anim, hovered): (bool, Vec<usize>) = svg.with_doc(|d, root| {
+        let desc: Vec<html_core::NodeId> = d.descendants(root).collect();
+        let hovered = std::iter::once(root).chain(desc.iter().copied()).filter(|&i| hover && d.element(i).is_some() && crate::dom::El::new(d, i).state(css_core::selectors::ElementState::Hover)).map(|i| i.0).collect();
+        (keys.iter().any(|k| desc.contains(k)), hovered)
+    });
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    hovered.hash(&mut hs);
+    if hover {
+        crate::js::cssom::svg_hover_sync(svg.id().0, hs.finish());
+    }
+    if anim {
+        svg.descendants().for_each(|n| svg_anim_decls(&n).hash(&mut hs));
+    }
+    if hovered.is_empty() && !anim { 0 } else { hs.finish() }
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): `n`'s live values for its copy's style: `;opacity:<v>` while an animation runs it and
+/// `;transform:matrix(a b c d e f)` (`cssom::svg_anim_matrix`: the running value, else the CSS `transform`, about its
+/// `transform-origin` in the svg viewport); empty for the outer svg (its box paints its own transform) and for the rest.
+fn svg_anim_decls(n: &crate::dom::NodeRef) -> String {
+    if !crate::js::cssom::svg_in_page(n) || svg_outer(n).is_none_or(|o| o.id() == n.id()) {
+        return String::new();
+    }
+    let mut s = crate::css::anim::applied_value(n.id(), "opacity").map(|v| format!(";opacity:{v}")).unwrap_or_default();
+    if let Some(m) = crate::js::cssom::svg_anim_matrix(n.id().0) {
+        s.push_str(&format!(";transform:matrix({} {} {} {} {} {});transform-origin:0 0", m[0], m[1], m[2], m[3], m[4], m[5])); // the origin is in the matrix: usvg must not apply a copied `transform-origin` again
+    }
+    s
+}
+
+/// SR1297: an outer svg's parsed geometry: usvg's tree of [`svg_inline_markup`] and every element's key (its own id, else
+/// the synthetic id [`svg_geom_ids`] gave its copy) -> the DOM node.
+#[cfg(feature = "svg")]
+struct SvgGeom {
+    tree: resvg::usvg::Tree,
+    ids: std::collections::HashMap<String, crate::dom::NodeRef>,
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): outer svg `svg`'s geometry: its markup as the painter serializes it (the content box from
+/// cssom's layout, the last paint's font else the root's) parsed by `images::svg_tree`, cached in [`SVG_GEOM`] under (node,
+/// `svg_css_key` (DOM version, CSSOM edits), [`svg_live_key`], font, box size): an unchanged svg is parsed once however
+/// often the pointer asks.
+#[cfg(feature = "svg")]
+fn svg_geom(svg: &crate::dom::NodeRef) -> Option<std::rc::Rc<SvgGeom>> {
+    use std::hash::{Hash, Hasher};
+    let (_, _, cw, ch) = crate::js::cssom::svg_content_box(svg.id().0)?;
+    let (w, h) = (cw.round().max(1.0) as u32, ch.round().max(1.0) as u32);
+    let arena = std::rc::Rc::as_ptr(svg.arena()) as usize;
+    let inh = SVG_INH.with(|m| m.borrow().get(&(arena, svg.id().0)).copied()).unwrap_or_else(root_inherited);
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    (arena, svg.id().0, crate::js::cssom::svg_css_key(), svg_live_key(svg, false), inh.family, inh.font_size.to_bits(), w, h).hash(&mut hs);
+    let key = hs.finish();
+    if let Some(g) = SVG_GEOM.with(|m| m.borrow().get(&key).cloned()) {
+        return Some(g);
+    }
+    count_svg_geom_parse();
+    let tree = crate::images::svg_tree(&svg_inline_markup(svg, &inh, w, h))?;
+    let ids = svg
+        .inclusive_descendants()
+        .enumerate()
+        .filter_map(|(k, n)| {
+            let id = n.as_element()?.attributes.borrow().get("id").filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("aether-svg-{k}"));
+            Some((id, n))
+        })
+        .collect();
+    let g = std::rc::Rc::new(SvgGeom { tree, ids });
+    SVG_GEOM.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 64 {
+            m.clear();
+        }
+        m.insert(key, g.clone());
+    });
+    Some(g)
+}
+
+/// SR1297: `el`'s node in `g`'s tree (None for one usvg dropped: a zero-size shape, `display: none`, defs content).
+#[cfg(feature = "svg")]
+fn svg_find<'a>(g: &'a SvgGeom, el: &crate::dom::NodeRef) -> Option<&'a resvg::usvg::Node> {
+    g.tree.node_by_id(g.ids.iter().find(|(_, n)| n.id() == el.id())?.0)
+}
+
+/// SR1297: the outer svg's viewBox transform as usvg applied it (its `ViewBox` is private): read off a top-level `g` / `use`
+/// group (abs x own⁻¹) or a top-level untransformed node (abs), else the one id-less root group usvg wraps a viewBox in.
+#[cfg(feature = "svg")]
+fn svg_root_ts(g: &SvgGeom, svg: &crate::dom::NodeRef) -> resvg::usvg::Transform {
+    use resvg::usvg::Node;
+    let attr = |n: &crate::dom::NodeRef, a: &str| n.as_element().is_some_and(|e| e.attributes.borrow().get(a).is_some());
+    svg.children()
+        .filter(|c| c.is_element())
+        .find_map(|c| match svg_find(g, &c)? {
+            Node::Group(gr) => gr.transform().invert().map(|i| gr.abs_transform().pre_concat(i)),
+            n => (!attr(&c, "transform")).then(|| n.abs_transform()),
+        })
+        .or_else(|| match g.tree.root().children() {
+            [Node::Group(gr)] if gr.id().is_empty() && attr(svg, "viewBox") => Some(gr.transform()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): element `el`'s geometry from its outer svg's tree, for `js::svg_dom`: `bbox` (getBBox:
+/// user space, fill geometry), `abox` (the fill box in svg content-box px), `ctm` (a..f to the content box; the outer svg:
+/// its viewBox transform), `path` (the flattened outline in user space, a NaN pair opening each subpath), `fill` / `stroke`
+/// (1 when user-space point (`x`, `y`) is inside). None for a node usvg dropped.
+#[cfg(feature = "svg")]
+pub(crate) fn svg_geometry(el: &crate::dom::NodeRef, op: &str, x: f32, y: f32) -> Option<Vec<f64>> {
+    use resvg::usvg::Node;
+    let svg = svg_outer(el)?;
+    let g = svg_geom(&svg)?;
+    let m = |t: resvg::usvg::Transform| [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].into_iter().map(f64::from).collect::<Vec<_>>();
+    let r = |r: resvg::usvg::Rect| vec![r.x() as f64, r.y() as f64, r.width() as f64, r.height() as f64];
+    if el.id() == svg.id() {
+        return (op == "ctm").then(|| m(svg_root_ts(&g, &svg)));
+    }
+    let n = svg_find(&g, el)?;
+    let path = if let Node::Path(p) = n { Some(p) } else { None };
+    Some(match op {
+        "bbox" => r(n.bounding_box()),
+        "abox" => r(n.abs_bounding_box()),
+        "ctm" => m(n.abs_transform()),
+        "path" => svg_flatten(path?.data()).iter().flat_map(|s| [f32::NAN, f32::NAN].into_iter().chain(s.iter().flat_map(|p| [p.0, p.1]))).map(f64::from).collect(),
+        "fill" => vec![svg_path_hit(path?, (x, y), true, None) as u8 as f64],
+        "stroke" => vec![svg_path_hit(path?, (x, y), false, Some(path?.stroke().map_or(0.5, |s| s.width().get() / 2.0))) as u8 as f64],
+        _ => return None,
+    })
+}
+#[cfg(not(feature = "svg"))]
+pub(crate) fn svg_geometry(_el: &crate::dom::NodeRef, _op: &str, _x: f32, _y: f32) -> Option<Vec<f64>> {
+    None
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): the DOM element under content-box point (`x`, `y`) of outer svg `svg`: its tree walked in
+/// reverse paint order; a visible path is hit by its fill (when filled) or its stroke band, text and images by their box; a
+/// hit inside a `use` instance targets the `use`; a target `ok` refuses (`pointer-events: none`) lets the walk go on.
+#[cfg(feature = "svg")]
+pub(crate) fn svg_hit(svg: &crate::dom::NodeRef, x: f32, y: f32, ok: &dyn Fn(&crate::dom::NodeRef) -> bool) -> Option<crate::dom::NodeRef> {
+    let g = svg_geom(svg)?;
+    svg_hit_group(&g, g.tree.root(), (x, y), None, ok)
+}
+#[cfg(not(feature = "svg"))]
+pub(crate) fn svg_hit(_svg: &crate::dom::NodeRef, _x: f32, _y: f32, _ok: &dyn Fn(&crate::dom::NodeRef) -> bool) -> Option<crate::dom::NodeRef> {
+    None
+}
+
+/// SR1297: [`svg_hit`] over group `grp`'s children, `owner` the `use` element whose instance this is.
+#[cfg(feature = "svg")]
+fn svg_hit_group<'a>(g: &'a SvgGeom, grp: &'a resvg::usvg::Group, pt: (f32, f32), owner: Option<&'a crate::dom::NodeRef>, ok: &dyn Fn(&crate::dom::NodeRef) -> bool) -> Option<crate::dom::NodeRef> {
+    use resvg::usvg::Node;
+    for n in grp.children().iter().rev() {
+        let el = g.ids.get(n.id());
+        let b = n.abs_bounding_box();
+        let hit = match n {
+            Node::Group(c) => {
+                match svg_hit_group(g, c, pt, owner.or(el.filter(|e| e.local_name().as_deref() == Some("use"))), ok) {
+                    Some(t) => return Some(t),
+                    None => continue,
+                }
+            }
+            Node::Path(p) => p.is_visible() && p.abs_transform().invert().is_some_and(|i| {
+                let mut q = resvg::usvg::tiny_skia_path::Point::from_xy(pt.0, pt.1);
+                i.map_point(&mut q);
+                svg_path_hit(p, (q.x, q.y), p.fill().is_some(), p.stroke().map(|s| s.width().get() / 2.0))
+            }),
+            Node::Image(i) => i.is_visible() && pt.0 >= b.left() && pt.0 < b.right() && pt.1 >= b.top() && pt.1 < b.bottom(),
+            Node::Text(_) => pt.0 >= b.left() && pt.0 < b.right() && pt.1 >= b.top() && pt.1 < b.bottom(),
+        };
+        if let Some(t) = owner.or(el).filter(|t| hit && ok(*t)) {
+            return Some(t.clone());
+        }
+    }
+    None
+}
+
+/// SR1297: whether path-space point (`x`, `y`) is inside `p`'s fill (its fill rule over the flattened outline) when `fill`, or
+/// within `stroke` (half the width) of its outline.
+#[cfg(feature = "svg")]
+fn svg_path_hit(p: &resvg::usvg::Path, (x, y): (f32, f32), fill: bool, stroke: Option<f32>) -> bool {
+    let segs = svg_flatten(p.data());
+    if fill {
+        let mut w = 0i32;
+        for s in &segs {
+            for (i, &a) in s.iter().enumerate() {
+                let b = s[(i + 1) % s.len()];
+                if (a.1 <= y) != (b.1 <= y) && a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0) > x {
+                    w += if b.1 > a.1 { 1 } else { -1 };
+                }
+            }
+        }
+        let even = p.fill().is_some_and(|f| f.rule() == resvg::usvg::FillRule::EvenOdd);
+        if if even { w % 2 != 0 } else { w != 0 } {
+            return true;
+        }
+    }
+    let dist = |a: (f32, f32), b: (f32, f32)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = dx * dx + dy * dy;
+        let t = if l > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+        (a.0 + t * dx - x).hypot(a.1 + t * dy - y)
+    };
+    stroke.is_some_and(|hw| segs.iter().any(|s| s.windows(2).any(|q| dist(q[0], q[1]) <= hw)))
+}
+
+/// SR1297: `p` as polylines, one per subpath (a close returns to its start); curves at 32 segments each.
+#[cfg(feature = "svg")]
+fn svg_flatten(p: &resvg::usvg::tiny_skia_path::Path) -> Vec<Vec<(f32, f32)>> {
+    use resvg::usvg::tiny_skia_path::PathSegment as S;
+    let (mut out, mut cur, mut start): (Vec<Vec<(f32, f32)>>, Vec<(f32, f32)>, (f32, f32)) = (Vec::new(), Vec::new(), (0.0, 0.0));
+    let ts = (1..=32).map(|i| i as f32 / 32.0);
+    for s in p.segments() {
+        let l = cur.last().copied().unwrap_or(start);
+        match s {
+            S::MoveTo(q) => {
+                if cur.len() > 1 {
+                    out.push(std::mem::take(&mut cur));
+                }
+                start = (q.x, q.y);
+                cur = vec![start];
+            }
+            S::LineTo(q) => cur.push((q.x, q.y)),
+            S::QuadTo(c, q) => cur.extend(ts.clone().map(|t| {
+                let u = 1.0 - t;
+                (u * u * l.0 + 2.0 * u * t * c.x + t * t * q.x, u * u * l.1 + 2.0 * u * t * c.y + t * t * q.y)
+            })),
+            S::CubicTo(a, b, q) => cur.extend(ts.clone().map(|t| {
+                let u = 1.0 - t;
+                (u * u * u * l.0 + 3.0 * u * u * t * a.x + 3.0 * u * t * t * b.x + t * t * t * q.x, u * u * u * l.1 + 3.0 * u * u * t * a.y + 3.0 * u * t * t * b.y + t * t * t * q.y)
+            })),
+            S::Close => cur.push(start),
+        }
+    }
+    if cur.len() > 1 {
+        out.push(cur);
+    }
+    out
 }

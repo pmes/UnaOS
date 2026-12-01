@@ -1105,6 +1105,7 @@ fn initial_value(p: &str) -> &'static str {
         "justify-content" | "align-content" | "align-items" | "align-self" | "justify-items" | "justify-self" => "normal",
         "direction" => "ltr", "unicode-bidi" => "normal",
         "pointer-events" => "auto",
+        "fill" => "rgb(0, 0, 0)", "stroke" => "none", "stroke-width" => "1px", // AETHERSVGDOMGEOMETRY (SR1297): SVG 2 §13 initial values
         "letter-spacing" | "word-spacing" | "row-gap" | "column-gap" => "normal",
         "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" => "auto", "font-synthesis-position" => "none", "font-variant" | "font-variant-caps" => "normal",
         "min-width" | "min-height" | "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius" => "0px",
@@ -1134,7 +1135,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
             return "none".into();
         }
     }
-    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } } if prop == "transform" { if let Some(v) = transform_computed(el) { return v; } } // AETHERHITRECTTRANSFORM (SR1266): the computed matrix
+    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } } if prop == "transform" { if let Some(v) = transform_computed(el).or_else(|| svg_transform_computed(el)) { return v; } } // AETHERHITRECTTRANSFORM (SR1266): the computed matrix
     if matches!(prop, "width" | "height") {
         if let Some(v) = with_layout(|f| size_used(f, el, prop == "width")) { // AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's used size for a box (block-level or atomic inline), else the computed value below
             return format!("{}px", trim_num(v as f64));
@@ -1144,7 +1145,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     // for an inherited property the element does not declare — CSSOM §9's resolved value for the properties the
     // layout report does not compute.
     if let Some(v) = crate::css::anim::applied_value(NodeId(el), prop) { return v; } if let Some(v) = cascaded_value(el, prop) {
-        return if matches!(prop, "min-width" | "max-width" | "min-height" | "max-height") { minmax_computed(el, &v) } else { v }; // AETHERCSSOMMINMAXUSED (SR1227)
+        return if matches!(prop, "min-width" | "max-width" | "min-height" | "max-height") { minmax_computed(el, &v) } else { svg_computed(prop, v) }; // AETHERCSSOMMINMAXUSED (SR1227); AETHERSVGDOMGEOMETRY (SR1297): SVG paint values as Chromium serializes them
     }
     let inline = inline_block(el).get(prop);
     if !inline.is_empty() {
@@ -1195,7 +1196,7 @@ fn cascaded_declared(el: usize, prop: &str) -> Option<String> {
 /// undeclared inherited property take the parent's computed value, `initial` the initial value, `unset` / `revert`
 /// either by whether the property inherits. A value that still holds `var()` is left to the fallback path.
 fn cascaded_value(el: usize, prop: &str) -> Option<String> {
-    let declared = cascaded_declared(el, prop);
+    let declared = cascaded_declared(el, prop).or_else(|| svg_presentation(el, prop)); // AETHERSVGDOMGEOMETRY (SR1297): an SVG presentation attribute, below every author declaration
     let parent = || with_doc(|d| d.parent_element(NodeId(el)).map(|p| p.0)).filter(|p| with_doc(|d| d.element(NodeId(*p)).is_some()));
     let inherits = css_core::container::inherited_property(prop);
     let from_parent = || parent().map(|p| computed_value(p, prop)).filter(|v| !v.is_empty());
@@ -1576,7 +1577,7 @@ fn hit_test(x: f64, y: f64) -> Vec<usize> {
         out.retain(|e| *e != r);
         out.push(r);
     }
-    out
+    super::svg_dom::hits_into(out, x, y) // AETHERSVGDOMGEOMETRY (SR1297): the shape under the point inside an svg first
 }
 
 fn point_args(vm: &mut Vm, ctx: &CallCtx, what: &str) -> JsResult<(f64, f64)> {
@@ -4229,4 +4230,132 @@ pub(crate) fn svg_sheet_sets(s: &str) -> bool {
 /// SR1287: what the page's styling of an svg can change with: (DOM version, CSSOM rule edits) — the painter's memo key part.
 pub(crate) fn svg_css_key() -> (u64, u64) {
     (page(|p| p.version), STYLE_OM_RULES.with(|c| c.get()))
+}
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): an svg's content box for its geometry, SVG presentation attributes in the cascade, the transform of an unboxed svg element (named tail block) ----
+
+thread_local! {
+    /// SR1297: ((DOM version, CSSOM rule edits), whether any page sheet names `transform`).
+    static SVG_TF_GATE: std::cell::Cell<Option<((u64, u64), bool)>> = const { std::cell::Cell::new(None) };
+    /// SR1297: outer svg -> the fingerprint of its hovered descendants at its last paint (`render::svg_live_key`).
+    static SVG_HOVER: std::cell::RefCell<HashMap<usize, u64>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): element `el`'s content box in client coordinates (its border box through [`bounding`],
+/// less the taffy border and padding): the origin and size an inline svg's geometry is laid in. None without a box.
+pub(crate) fn svg_content_box(el: usize) -> Option<(f64, f64, f64, f64)> {
+    let (p, b) = with_layout(|f| f.tids.get(&NodeId(el)).and_then(|t| f.tree.taffy.layout(*t).ok()).map(|l| (l.padding, l.border)))?;
+    let (x, y, w, h) = bounding(el);
+    let (l, t) = ((p.left + b.left) as f64, (p.top + b.top) as f64);
+    Some((x + l, y + t, w - l - (p.right + b.right) as f64, h - t - (p.bottom + b.bottom) as f64))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): whether `n` is in the page's document (the painter asks before reading the page's timeline).
+pub(crate) fn svg_in_page(n: &crate::dom::NodeRef) -> bool {
+    page(|p| p.doc.as_ref().is_some_and(|d| d.same_document(n)))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): SVG 2 §6.6, a presentation attribute on an SVG element is an author declaration of zero
+/// specificity placed before every other: [`cascaded_value`] asks it only when no sheet or style attribute declares `prop`.
+fn svg_presentation(el: usize, prop: &str) -> Option<String> {
+    const PRES: [&str; 14] = [
+        "fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "fill-rule", "visibility", "display", "pointer-events",
+    ];
+    if !PRES.contains(&prop) {
+        return None;
+    }
+    with_doc(|d| d.element(NodeId(el)).filter(|e| e.ns == html_core::Namespace::Svg).and_then(|e| e.attr(prop)).map(|v| v.trim().to_string()))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): an SVG paint value as Chromium's getComputedStyle serializes it: `fill` / `stroke` colours as
+/// `rgb()`, a unitless `stroke-width` / `stroke-dashoffset` in px, `stroke-dasharray` as `Npx, Npx`; the rest unchanged.
+fn svg_computed(prop: &str, v: String) -> String {
+    let px = |t: &str| t.parse::<f64>().map(|n| format!("{}px", trim_num(n))).unwrap_or_else(|_| t.to_string());
+    match prop {
+        "fill" | "stroke" => css_core::color::parse_color(&css_core::parser::parse_component_values(&v)).map(|c| color_string(&c)).unwrap_or(v),
+        "stroke-width" | "stroke-dashoffset" => px(v.trim()),
+        "stroke-dasharray" if v.trim() != "none" => v.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).map(px).collect::<Vec<_>>().join(", "),
+        _ => v,
+    }
+}
+
+/// SR1297: whether `el`'s `transform` / `transform-origin` cascade is worth reading: a page sheet (once per [`svg_css_key`]) or
+/// `el`'s style attribute names `transform`.
+fn svg_tf_css(el: usize) -> bool {
+    let key = svg_css_key();
+    let g = match SVG_TF_GATE.with(|c| c.get()).filter(|e| e.0 == key) {
+        Some((_, g)) => g,
+        None => {
+            let g = current_sheets().iter().any(|s| s.contains("transform"));
+            SVG_TF_GATE.with(|c| c.set(Some((key, g))));
+            g
+        }
+    };
+    g || with_doc(|d| d.element(NodeId(el)).and_then(|e| e.attr("style")).is_some_and(|v| v.contains("transform")))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): SVG element `el`'s CSS transform list as a matrix (origin 0 0): the list a running animation
+/// applies (`Timeline::effect_values` over `anim::base_value`, `commit_values`'s road without its CSS-text round trip, which
+/// keeps 3 decimals), else its cascaded `transform` parsed by `parse_transform_list`; built by `PaintStyle::transform_matrix`.
+/// None when neither sets one.
+fn svg_tf_list(el: usize) -> Option<[f32; 6]> {
+    let (now, cx) = (crate::css::anim::now_ms(), crate::css::parse_cx());
+    let base = |q: &str| crate::css::anim::base_value(NodeId(el), q);
+    let live = crate::css::anim::with_timeline(|t| {
+        let ops = |id| t.effect_values::<crate::layout::AetherHost>(id, now, &base, &cx)?.into_iter().find_map(|(k, v)| match v {
+            layout_core::anim::AnimValue::Transform(ops) if k == "transform" => Some(ops),
+            _ => None,
+        });
+        t.animation_ids(Some(&NodeId(el))).into_iter().filter_map(ops).last()
+    });
+    let ops = match live {
+        Some(ops) => ops,
+        None => layout_core::css::parse_transform_list(&svg_tf_css(el).then(|| cascaded_declared(el, "transform")).flatten()?, &cx)?,
+    };
+    let mut p = crate::layout::PaintStyle::default();
+    p.transform = Some(ops);
+    p.transform_origin = Some([[0.0, 0.0], [0.0, 0.0]]);
+    Some(p.transform_matrix(0.0, 0.0).unwrap_or(layout_core::paint::IDENTITY))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): getComputedStyle's `transform` of an unboxed SVG element (a shape inside an inline svg):
+/// [`svg_tf_list`] serialized as [`transform_computed`] serializes a box's.
+fn svg_transform_computed(el: usize) -> Option<String> {
+    if !with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.ns == html_core::Namespace::Svg)) {
+        return None;
+    }
+    let num = |v: &f32| format!("{}", (*v as f64 * 1e6).round() / 1e6 + 0.0);
+    Some(format!("matrix({})", svg_tf_list(el)?.iter().map(num).collect::<Vec<_>>().join(", ")))
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): the matrix the painter writes for SVG element `el`: [`svg_tf_list`] about its
+/// `transform-origin` under SVG's initial `transform-box: view-box` (keywords, percentages and lengths of the outer svg's
+/// viewBox size, else its content box; Chromium 158: `center` on a 200px svg is `100px 100px`).
+pub(crate) fn svg_anim_matrix(el: usize) -> Option<[f32; 6]> {
+    let [a, b, c, d, e, f] = svg_tf_list(el)?;
+    let Some(v) = svg_tf_css(el).then(|| cascaded_declared(el, "transform-origin")).flatten() else { return Some([a, b, c, d, e, f]) };
+    let svg = crate::render::svg_outer(&dom::node_ref(el));
+    let vb: Vec<f32> = svg.as_ref().and_then(|s| s.as_element()?.attributes.borrow().get("viewBox").map(str::to_string)).map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|t| t.parse().ok()).collect()).unwrap_or_default();
+    let full = if vb.len() == 4 { (vb[2], vb[3]) } else { svg.and_then(|s| svg_content_box(s.id().0)).map_or((0.0, 0.0), |r| (r.2 as f32, r.3 as f32)) };
+    let mut t: Vec<&str> = v.split_whitespace().collect();
+    if matches!(t.first(), Some(&("top" | "bottom"))) {
+        t.insert(0, "center");
+    }
+    let at = |i: usize, full: f32| match t.get(i).copied().unwrap_or("center") {
+        "left" | "top" => 0.0,
+        "center" => full / 2.0,
+        "right" | "bottom" => full,
+        s => s.strip_suffix('%').and_then(|n| n.parse::<f32>().ok()).map(|p| p * full / 100.0).unwrap_or_else(|| s.trim_end_matches("px").parse().unwrap_or(0.0)),
+    };
+    let (ox, oy) = (at(0, full.0), at(1, full.1));
+    Some([a, b, c, d, e + ox - (a * ox + c * oy), f + oy - (b * ox + d * oy)])
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): a `:hover` rule on a shape: when outer svg `svg`'s hovered descendants (fingerprint `k`)
+/// changed since its last paint, the per-DOM-version cascade cache ([`cascaded_declared`], which matches `:hover` against the
+/// engine's hover chain) is dropped so the painter reads the hovered values.
+pub(crate) fn svg_hover_sync(svg: usize, k: u64) {
+    if SVG_HOVER.with(|m| m.borrow_mut().insert(svg, k).is_some_and(|o| o != k)) {
+        CASCADED.with(|c| *c.borrow_mut() = None);
+    }
 }

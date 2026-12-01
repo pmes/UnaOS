@@ -91,6 +91,7 @@ pub mod mse;
 pub mod ports;
 pub mod range;
 pub mod reflect;
+pub mod svg_dom; // AETHERSVGDOMGEOMETRY (SR1297): the SVG DOM: per-tag interfaces, geometry, reflectors, the svg hit descent
 mod reflect_table;
 pub mod shadow;
 /// AETHERWPT3 (SR138): constructable stylesheets and adoptedStyleSheets (CSSOM §6.1).
