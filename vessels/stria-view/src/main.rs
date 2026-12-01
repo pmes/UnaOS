@@ -3274,8 +3274,10 @@ mod striamarkerjumpkeysnext_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
         assert!(row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker colour")).is_some_and(|i| i + 1 < n - 1), "marker colour before help"); // STRIAMARKEREVERY (SR9459): position-based, later buttons sit between it and help
-        let at = row.iter().position(|b| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker range")).is_some_and(|i| i < n - 1 && matches!(bi1, TetraNode::Button { id, .. } if id == "marker colour")).expect("a marker colour button"), "marker range right after marker colour, before help"); assert!(at + 2 < n, "marker colour and marker range before help"); // STRIAMARKERCLEARMARKS (SR9457): position-relative, survives later buttons
-        let pos = |w: &str| row.iter().position(|b| matches!(bat+1, TetraNode::Button { id, .. } if id == w)).expect("a button"); assert!(pos("marker range") + 1 == pos("marker range") && pos("marker range") < n - 1); // STRIAKEYFOR (SR9450): position-relative (buttons were added after them); STRIAMARKERCLEARMARKS (SR9457): marker range right after marker colour
+        assert!(row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker range")).is_some_and(|i| i < n - 1 && matches!(&row[i - 1], TetraNode::Button { id, .. } if id == "marker colour")), "marker range right after marker colour, before help");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "marker colour")).expect("a marker colour button"); assert!(at + 2 < n, "marker colour and marker range before help"); // STRIAMARKERCLEARMARKS (SR9457): position-relative, survives later buttons
+        assert!(matches!(&row[at + 1], TetraNode::Button { id, .. } if id == "marker range")); // STRIAMARKERCLEARMARKS (SR9457): marker range right after marker colour
+        let pos = |w: &str| row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).expect("a button"); assert!(pos("marker colour") + 1 == pos("marker range") && pos("marker range") < n - 1); // STRIAKEYFOR (SR9450): position-relative (buttons were added after them)
         assert!(pos("marker range") < pos("help"));
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
@@ -5858,7 +5860,7 @@ mod striaalignclips_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let i = ids.iter().position(|x| x == "unused").expect("unused button"); assert_eq!(&ids[i7..i + 5], &["align-start".to_string(), "align-end".to_string(), "align-here".to_string(), "align-end-here".to_string(), "butt".to_string(), "fill-gaps".to_string(), "fill-gaps-before".to_string()]); assert_eq!(ids[n - 1], "help"); // STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` before help; STRIAALIGNMORE (SR9325): `align-here` sits between these and help; STRIAFILLGAPSALL (SR9420): fill-gaps sits between fill-gap-before and help; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before sits before help; STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it
+        assert_eq!(&ids[n - 7..], &["align-start".to_string(), "align-end".to_string(), "align-here".to_string(), "align-end-here".to_string(), "butt".to_string(), "fill-gaps".to_string(), "fill-gaps-before".to_string(), "help".to_string()]); // STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` before help; STRIAALIGNMORE (SR9325): `align-here` sits between these and help; STRIAFILLGAPSALL (SR9420): fill-gaps sits between fill-gap-before and help; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before sits before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-start");
@@ -7589,7 +7591,7 @@ mod striamarkerinfo_tests {
         assert!(matches!(&row[info], TetraNode::Button { label, .. } if label == "Marker ?"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "marker-info").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-info"));
+        assert!(matches!(token(&mut face, "marker-info").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-info"));
         assert!(face.verb("mark"));
         let _ = face.last_error.take();
         let depth = face.state.undo_depth();
@@ -7870,7 +7872,7 @@ mod striaselectmarkerclips_tests {
         assert!(matches!(&row[sel], TetraNode::Button { label, .. } if label == "Select At Markers"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "select-at-markers").as_deref(), Some([SMessage::Input { text, .. }]) if text == "select-at-markers"));
+        assert!(matches!(token(&mut face, "select-at-markers").as_deref(), Some([SMessage::Input { text, .. }]) if text == "select-at-markers"));
         assert!(face.verb("select-at-markers"));
         assert_eq!(face.last_error.take().as_deref(), Some("select-at-markers: no marker"));
         assert!(face.verb("mark"));
@@ -7926,7 +7928,7 @@ mod striamarkerlist_tests {
         assert!(matches!(&row[list], TetraNode::Button { label, .. } if label == "Markers ?"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "marker-list").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-list"));
+        assert!(matches!(token(&mut face, "marker-list").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-list"));
         assert!(face.verb("mark"));
         let _ = face.last_error.take();
         let depth = face.state.undo_depth();
@@ -8454,6 +8456,8 @@ mod striaselectsamefamily_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(face.message_text().is_some_and(|m| m.starts_with("select-same-attrs gain: ")), "{:?}", face.message_text());
         println!("striaselectsamefamily: --do select-same-attrs:gain -> {:?}", face.message_text());
+    }
+}
 
 // ---- STRIADESELECTTRACK (LEDGER SR9506): `deselect-track` through `--do` (named tail block) ----
 #[cfg(test)]
@@ -8471,6 +8475,8 @@ mod striadeselecttrack_tests {
         assert_eq!(f.note.as_deref(), Some("deselect-track: 3 clips on V1 dropped, 3 kept"));
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
         assert_eq!(f.state.undo_depth(), 0, "a view word");
+    }
+}
 
 // ---- STRIACLIPPICK (LEDGER SR9509): the `Pick Clip` button and `clip-pick:<n>` through `--do` (named tail block) ----
 #[cfg(test)]
@@ -8495,6 +8501,8 @@ mod striaclippick_tests {
         let text = row.iter().find_map(|b| match b { TetraNode::Button { id, action: SMessage::Input { text, .. }, .. } if id == "clip-pick" => Some(text.clone()), _ => None });
         assert_eq!(text.as_deref(), Some("clip-pick 1"));
         assert!(f.verb("clip-pick 1") && f.last_error.is_none() && f.state.selection == Some((0, 0)));
+    }
+}
 
 // ---- STRIASOURCESELECT (LEDGER SR9510): `--do source-select:<name>` and the Select Source button (named tail block) ----
 #[cfg(test)]
@@ -8521,6 +8529,9 @@ mod striasourceselect_tests {
         let at = |w: &str| ids.iter().position(|x| x == w);
         assert!(at("source-list").is_some() && at("source-list") < at("source-select") && at("source-select") < at("help"));
         println!("striasourceselect: --do source-select:B -> {:?}", face.state.set);
+    }
+}
+
 // ---- STRIAMARKERPICK (LEDGER SR9511): the Pick Marker button and the `marker-pick:<n>` token (named tail block) ----
 
 #[cfg(test)]
@@ -8540,8 +8551,8 @@ mod striamarkerpick_tests {
         assert!(matches!(&row[pick], TetraNode::Button { id, label, .. } if id == "marker-pick" && label == "Pick Marker"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(matches!(token(&face, "marker-pick:2").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick 2"));
-        assert!(matches!(token(&face, "marker-pick").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick"));
+        assert!(matches!(token(&mut face, "marker-pick:2").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick 2"));
+        assert!(matches!(token(&mut face, "marker-pick").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-pick"));
         face.state.timeline = face.state.timeline.mark(10, "M1").unwrap().mark(20, "M2").unwrap();
         let depth = face.state.undo_depth();
         let errors = drive(&mut face, "marker-pick:2");
@@ -8550,6 +8561,8 @@ mod striamarkerpick_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-info: M2 at 00:00:00:20, 2 of 2"));
         assert_eq!(face.state.undo_depth(), depth);
         println!("striamarkerpick witness: {}", face.message_text().unwrap_or_default());
+    }
+}
 
 // ---- STRIASELECTKIND (LEDGER SR9505): `select-video` / `select-audio` through `--do` (named tail block) ----
 #[cfg(test)]

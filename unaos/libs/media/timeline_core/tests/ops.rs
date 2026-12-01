@@ -9146,6 +9146,7 @@ fn striaselectsamefamily_matches_one_family() {
     assert_eq!(st.verb("select-same-attrs gain fades"), Some(Err(EditError::Attrs)));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striaselectsamefamily: gain 3, fades 4, opacity refused, the -6 dB gain refused");
+}
 
 // ---- STRIADESELECTTRACK (LEDGER SR9506): `deselect_track` narrows the set off the primary's track (named tail block) ----
 
@@ -9175,6 +9176,8 @@ fn striadeselecttrack_linked_mate_stays_dropped() {
     assert_eq!(st.set, vec![(0, 0), (1, 0)], "the pair");
     assert_eq!(st.deselect_track(), Ok((1, 1)));
     assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "the V1 mate is not handed back");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
 
 // ---- STRIASELECTKIND (LEDGER SR9505): `select-video` / `select-audio` select every clip of one track kind (named tail block) ----
 

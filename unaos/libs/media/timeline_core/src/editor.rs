@@ -13270,6 +13270,9 @@ fn same_refusal(f: crate::MatchAttrs) -> EditError {
         EditError::SameFades
     } else {
         EditError::SameOpacity
+    }
+}
+
 // ---- STRIADESELECTTRACK (LEDGER SR9506): the deselect-track narrowing (named tail block) ----
 // `deselect_track` drops from the set every clip on the primary's track and keeps the rest; the new primary is the first
 // remaining pick. It narrows the set IN PLACE, like `select_alone`, and does not rebuild it through `select_many`:
@@ -13288,6 +13291,8 @@ impl EditorState {
         self.set.retain(|&(k, _)| k != t);
         self.selection = self.set.first().copied();
         Ok((n - kept, kept))
+    }
+}
 
 // ---- STRIAMARKERTRIMMARKS (LEDGER SR9512): marker-trim-marks shortens the straddling range markers to the marks (named tail block) ----
 // `marker-trim-marks` shortens every range marker that straddles an export mark (the parent's ONE rule [`marker_side`]
@@ -13339,7 +13344,7 @@ impl EditorState {
         if trimmed == 0 {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?;
         Ok((trimmed, left))
     }
     /// STRIAMARKERTRIMMARKS (SR9512): the word of [`EditorState::verb`]; `None` for any other word.
@@ -13417,6 +13422,8 @@ mod striamarkertrimmarks_tests {
         assert_eq!(spans(&s), alloc::vec![(6, 10), (8, 6), (10, 0), (25, 0)]);
         assert_eq!((s.undo_depth(), s.marker_straddles()), (depth + 1, 1));
         assert!(!marker_trim_marks_word("marker-trim") && marker_trim_marks_word(" marker-trim-marks "));
+    }
+}
 
 // ---- STRIAMARKERPICK (LEDGER SR9511): the jump's landing limit, named (named tail block) ----
 // `EditorState::jump` lands only on a target at most `jump_end()` (a marker past the end is skipped, never landed clamped
@@ -13449,6 +13456,9 @@ mod striamarkerpick_tests {
         st.timeline = st.timeline.mark(40, "M1").unwrap();
         assert!(!st.jump(Jump::Marker, true), "a marker past jump_end is not landed");
         assert_eq!(st.playhead, 0);
+    }
+}
+
 // ---- STRIASELECTKIND (LEDGER SR9505): select every clip of one track kind (named tail block) ----
 // `select-video` / `select-audio` select every clip on every video (audio) track through THE select-set road
 // (`select_many(picks, false)`); the primary is the first pick in track then time order (`set.first()`). `select_add`

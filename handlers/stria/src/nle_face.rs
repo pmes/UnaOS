@@ -19851,6 +19851,8 @@ mod striaviewtransition_tests {
         assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:00:00 .. 00:00:01:14, row 1"));
         assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (0, 0, 0, 0, None));
         println!("striaviewtransition: {:?}", f.note);
+    }
+}
 
 // ---- STRIASAVENOTE (LEDGER SR9508): the save leaves a note (named tail block) ----
 // NLE-SAVE-NOTE. A successful `save` (the word, Ctrl+s / Meta+s, the button, the witness token) leaves the face note
@@ -19873,6 +19875,8 @@ impl Face {
     /// rule `doc-info` and the save note share (lifted from STRIADOCINFO's `doc_info_word`).
     fn doc_info_name(&self) -> String {
         self.doc_path.as_deref().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "untitled".to_string())
+    }
+}
 
 // ---- STRIADESELECTTRACK (LEDGER SR9506): the deselect-track view word's note (named tail block) ----
 // `deselect-track` drops every clip on the primary's track from the selected set through timeline_core's ONE narrowing
@@ -19897,6 +19901,10 @@ impl Face {
             (Err(EditError::OneTrack), Some(label)) => self.last_error = Some(format!("{v}: every selected clip is on {label}")),
             _ => self.last_error = Some(format!("{v}: nothing selected")),
         }
+        Some(true)
+    }
+}
+
 // ---- STRIACLIPPICK (LEDGER SR9509): the clip-pick word selects the n-th clip of clip-list's track (named tail block) ----
 // `clip-pick <n>` selects the n-th clip (1-based, in time order) of the track `clip-list` lists (the ONE track rule,
 // `Face::clip_list_track`, lifted out of the parent's word) through THE select road `EditorState::select` (the linked
@@ -19959,6 +19967,9 @@ impl Face {
         let note = clip_info_note(tl, "clip-pick", t, tl.tracks[t].clips[i]);
         self.last_error = None;
         self.note = Some(note);
+        Some(true)
+    }
+}
 
 // ---- STRIASOURCESELECT (LEDGER SR9510): `source-select <name>`, every clip of the named source selected (named tail block) ----
 // A view word (no undo step, not dirty, the playhead and the marks untouched). The name is a source's reel as
@@ -20000,6 +20011,8 @@ impl Face {
             _ => format!("source-select {name}: {n} clips selected"),
         });
         Some(true)
+    }
+}
 
 // ---- STRIAMARKERTRIMMARKS (LEDGER SR9512): the marker-trim-marks word's note and refusals (named tail block) ----
 // `marker-trim-marks` (the Trim Markers To Marks button) is timeline_core's `EditorState::verb` word (ONE commit); `verb`
@@ -20037,6 +20050,8 @@ fn trim_left(k: usize) -> String {
         0 => String::new(),
         1 => String::from(", 1 left (its start is taken)"),
         _ => format!(", {k} left (their starts are taken)"),
+    }
+}
 
 // ---- STRIAMARKERPICK (LEDGER SR9511): the marker-pick view word lands on the n-th marker (named tail block) ----
 // `marker-pick <n>` (the Pick Marker button sends `marker-pick 1`) is a face view word: no `EditorState::verb` call, no
@@ -20085,6 +20100,8 @@ impl Face {
         }
         self.state.seek(x);
         self.marker_info_verb("marker-info")
+    }
+}
 
 // ---- STRIASELECTKIND (LEDGER SR9505): the select-video / select-audio words' note (named tail block) ----
 // Both words run through timeline_core's ONE verb dispatch (`EditorState::select_kind`); a success is the face note

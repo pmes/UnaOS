@@ -11131,7 +11131,7 @@ fn striacropmore_keys_step_the_crop() {
 fn strialinkmore_face_alone_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert!(VERBS.iter().position(|v| *v == "alone").map(|i| icontains&4VERBSi + 3])Some(&"alone") && VERBS.contains(&"select-linked") && VERBS.last() == Some(&"clip-info")[..]), "alone, select-linked, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help (a PIN: SR9419's `selection` also landed there); STRIAPLAYHEADINFO (SR9438): survives later words before help; STRIACLIPLIST (SR9485): by position, later words survive
+    assert!(["alone", "select-linked", "selection", "clip-info", "selection-list"].iter().map(|w| VERBS.iter().position(|v| v == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && VERBS.last() == Some(&"help"), "alone, select-linked, selection, clip-info, selection-list in order, help last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help (a PIN: SR9419's `selection` also landed there); STRIAPLAYHEADINFO (SR9438): survives later words before help; STRIACLIPLIST (SR9485): by position, later words survive
     assert!(VERBS.contains(&"alone") && VERBS.last() == Some(&"help"), "alone, help last");
     assert!(face.verb("alone"));
     assert_eq!(face.last_error.take().as_deref(), Some("alone: no such clip"), "nothing selected, on the message row");
@@ -23448,7 +23448,7 @@ fn striamarktrack_face_notes_the_track_span() {
 fn strialinkselect_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
-    assert!(VERBS.iter().position(|v| *v == "select-linked").map(|i| ii + 2])Some(&["select-linked", "selection", "clip-infoselection-list"].iter().map(|w| VERBS.iter().position(|v| v == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && VERBS.last() == Some(&"")[..]), "select-linked, selection, selection-list in order, clip-info last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help; STRIACLIPLIST (SR9485): by position, later words survive
+    assert!(["select-linked", "selection", "clip-info", "selection-list"].iter().map(|w| VERBS.iter().position(|v| v == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && VERBS.last() == Some(&"help"), "select-linked, selection, clip-info, selection-list in order, help last"); // STRIACLIPINFO (SR9422): clip-info now sits between select-linked and help; STRIACLIPLIST (SR9485): by position, later words survive
     assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last");
     assert!(VERBS.contains(&"select-linked") && VERBS.last() == Some(&"help"), "select-linked, help last"); // STRIAPLAYHEADINFO (SR9438): survives later words before help
     face.state.select(0, 2).unwrap();
@@ -26522,7 +26522,7 @@ fn striaplayaroundframes_limit_follows_fps() {
     assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
     f.last_error = None;
     assert!(f.verb("play-around 60f"));
-    assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
+    assert_eq!((f.last_error.clone(), f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
     println!("striaplayaroundframes: at 2 fps 61f refused; 60f played 0..35");
 }
 // ---- STRIAATTRSSHOWWHICH (LEDGER SR9447): the face's `attrs` note names the differing family (named tail block) ----
@@ -27137,7 +27137,7 @@ fn striaplayaroundtc_refuses_without_integer_fps() {
     assert_eq!((f.playing, f.state.playhead, f.around()), (false, 20, None));
     f.last_error = None;
     assert!(f.verb("play-around 00:00:30:00"));
-    assert_eq!((f.last_error, f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
+    assert_eq!((f.last_error.clone(), f.playing, f.state.playhead, f.around()), (None, true, 0, Some((35, 20))));
     println!("striaplayaroundtc: at 1001/30000 a timecode refused, 1 played; at 2 fps 00:00:30:01 refused, 00:00:30:00 played 0..35");
 }
 // ---- STRIATRACKINFOHOVER (LEDGER SR9467): `track-info` describes the row under the pointer (named tail block) ----
@@ -28559,6 +28559,7 @@ fn striadeselecttrack_face_word() {
     assert_eq!(striadeselecttrack_fire(&mut face).as_deref(), Some("deselect-track: nothing selected"));
     assert_eq!(face.state.set, Vec::<(usize, usize)>::new());
     println!("striadeselecttrack: 3 dropped / 3 kept, one-track refusal, singular, nothing selected");
+}
 
 // ---- STRIACLIPPICK (LEDGER SR9509): the clip-pick word selects the n-th clip of clip-list's track (named tail block) ----
 #[test]
@@ -28617,6 +28618,7 @@ fn striaclippick_refusals() {
     assert!(face.verb("clip-pick 1"));
     assert_eq!((face.last_error.take().as_deref(), face.state.selection), (Some("clip-pick: no such track"), None), "no video track, nothing selected");
     println!("striaclippick: refusals name the count");
+}
 
 // ---- STRIASOURCESELECT (LEDGER SR9510): `source-select <name>`, every clip of the named source selected (named tail block) ----
 
@@ -28659,6 +28661,7 @@ fn striasourceselect_face_note() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     println!("striasourceselect: A 4 clips primary (0,0); a / Z / C refused; first of two A reels 1 clip");
+}
 
 // ---- STRIAMARKERTRIMMARKS (LEDGER SR9512): marker-trim-marks shortens the straddling range markers to the marks (named tail block) ----
 
@@ -28705,6 +28708,8 @@ fn striamarkertrimmarks_face_trims_and_notes() {
     assert!(f.verb("marker-trim-marks"));
     assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no marker trimmed, 1 left (its start is taken)"));
     println!("striamarkertrimmarks: no marks refused, 10..30 -> 2 trimmed, again refused; taken start -> 1 trimmed 1 left, again refused");
+}
+
 // ---- STRIAMARKERPICK (LEDGER SR9511): marker-pick on the face, the landing and the refusals (named tail block) ----
 
 /// `marker-pick` sits before `help`; `marker-pick <n>` moves the playhead to the n-th marker in time order through the
@@ -28768,6 +28773,8 @@ fn striamarkerpick_refusals() {
     assert_eq!(f.note.take().as_deref(), Some("marker-info: M2 at 20, 2 of 3"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerpick: refusals worded, the playhead kept");
+}
+
 // ---- STRIASELECTKIND (LEDGER SR9505): the `select-video` / `select-audio` words' note (named tail block) ----
 /// The note and what the word leaves alone (no undo step, not dirty, the timeline and playhead).
 fn striaselectkind_note(face: &mut Face, v: &str) -> Option<String> {
