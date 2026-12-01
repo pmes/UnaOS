@@ -8496,7 +8496,7 @@ impl Timeline {
     /// STRIAGAPTRACKSLINK: the linked clip `close_gaps_tracks` would part (see [`Timeline::link_split`]); `None` when no
     /// group would part or the guard-free fold itself refuses.
     pub fn close_gaps_tracks_split(&self) -> Option<(usize, usize)> {
-        self.close_gaps_all_once().and_then(|after| self.link_split(&after))
+        self.close_gaps_all_once(false).and_then(|after| self.link_split(&after)) // fold3 round three: SR9829 threaded `keep`; the plain all-tracks close is keep = false
     }
 }
 
