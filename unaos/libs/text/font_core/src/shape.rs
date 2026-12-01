@@ -650,8 +650,8 @@ pub fn shape_fallback(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Dir
     shape_fallback_with(fonts, text, opts, dir, &[])
 }
 
-/// [`shape_fallback`] with user features `extra` (FONTSCRAFT, B640).
-pub fn shape_fallback_with(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag]) -> Vec<(usize, GlyphPos)> {
+/// [`shape_fallback`] with user features `extra` (FONTSCRAFT, B640); AETHERFONTFACEURANGESHAPING (SR1260): a font draws a cluster only where `usable(font index, char)`.
+pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool) -> Vec<(usize, GlyphPos)> {
     let mut out = Vec::new();
     if text.is_empty() || fonts.is_empty() {
         return out;
@@ -659,8 +659,8 @@ pub fn shape_fallback_with(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir
     let pick = |s: usize, e: usize| -> usize {
         let need = |c: char| !ucd::is_default_ignorable(c);
         fonts
-            .iter()
-            .position(|f| text[s..e].chars().filter(|&c| need(c)).all(|c| f.glyph_index(c) != 0))
+            .iter().enumerate()
+            .position(|(i, f)| text[s..e].chars().filter(|&c| need(c)).all(|c| f.glyph_index(c) != 0 && usable(i, c)))
             .unwrap_or(0)
     };
     let bidi = BidiInfo::new(text, dir);
@@ -815,4 +815,11 @@ pub fn draw_text(
         pen += g.x_advance as f32 * scale;
     }
     pen - x
+}
+
+// ---- AETHERFONTFACEURANGESHAPING (LEDGER SR1260): the unmasked fallback is the masked one with every font usable (named tail block) ----
+
+/// [`shape_fallback`] with user features `extra` (FONTSCRAFT, B640).
+pub fn shape_fallback_with(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag]) -> Vec<(usize, GlyphPos)> {
+    shape_fallback_masked(fonts, text, opts, dir, extra, &|_, _| true)
 }

@@ -257,9 +257,9 @@ impl AetherEngine {
                 }
             }
             let mut lt = layout::build_tree(&snap, w as f32, h as f32);
-            crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut lt, &sheets)); // AETHERFONTFACECSSINSERTEDNET (SR1249): a nested frame's snapshot cascade never fetches a font
+            render::css_image_ask_off(|| crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut lt, &sheets))); // AETHERFONTFACECSSINSERTEDNET (SR1249): a nested frame's snapshot cascade never fetches a font; AETHERLISTSTYLECONTENTIMAGE (SR1258): nor asks a generated image
             let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
-            render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+            render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
             frames::clear_aliases();
             frames::set_child_surface(&cnode, frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) });
         }
@@ -796,7 +796,7 @@ impl AetherEngine {
         if let Some(nav) = js::take_form_submission() {
             self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
-        let cursor = match &target {
+        let _ = self.cursor_image(); let cursor = match &target { // AETHERCSSIMAGESETCURSOR (SR1259): the hover update asks the hovered url cursor (only hovered cursors fetch)
             Some(t) => css::cursor_for(t, hit.as_ref().is_some_and(|(_, text)| *text)),
             None => "default".to_string(),
         };
@@ -2926,3 +2926,32 @@ impl AetherEngine {
         render::textarea_upstream_at(l, node, &adv, &forms::control_value(node), at, self.textarea_point_row(&adv, y, by, self.control_insets(node).1))
     }
 }
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): the url cursor over the hovered element (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERCSSIMAGESETCURSOR (SR1259): css-ui-4 §5.1: the image and hotspot of the url cursor over the hovered element: the
+    /// nearest element on the hover path whose own `cursor` declared candidates (layout_core `PaintStyle::cursor_urls`; a
+    /// keyword-only cursor, or a link's UA `pointer` as `css::cursor_for` reads it, stops the walk), then its first candidate
+    /// whose image is in the store (a miss is asked once through `render::css_image_res`) and at most 128x128 (browsers'
+    /// cap). None = the keyword `cursor()` stands. Delivery to the shell is owed (AETHER-CURSOR-URL-DELIVER: the bus
+    /// carries a cursor name).
+    pub fn cursor_image(&self) -> Option<(std::rc::Rc<image::RgbaImage>, (u32, u32))> {
+        let _pg = js::scope(&self.js_engine);
+        let tree = self.layout_tree.as_ref()?;
+        let set: Vec<(&crate::dom::NodeRef, &[(String, f32, f32)])> =
+            tree.paint_map.iter().filter_map(|(id, p)| Some((tree.node_map.get(id)?, p.cursor_urls.as_deref()?))).collect();
+        if set.iter().all(|s| s.1.is_empty()) {
+            return None;
+        }
+        let urls = self.hover_path.iter().find_map(|n| match set.iter().find(|s| s.0 == n) {
+            Some(s) => Some(s.1),
+            None => n.as_element().filter(|e| matches!(e.name.local.as_ref(), "a" | "area") && e.attributes.borrow().get("href").is_some()).map(|_| &[][..]),
+        })?;
+        urls.iter().find_map(|(u, x, y)| {
+            let img = render::css_image_res(u)?.0;
+            (img.width() <= 128 && img.height() <= 128).then_some((img, (*x as u32, *y as u32)))
+        })
+    }
+}
+
