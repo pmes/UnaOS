@@ -35739,3 +35739,163 @@ fn striaselectmorelock_face_skips_a_locked_track() {
     assert!(!face.dirty() && face.state.timeline == tl, "view words: the document is not dirtied");
     println!("striaselectmorelock: locked A1 skipped by under / marks; select-invert there -> {}", EditError::Select);
 }
+
+// ---- STRIANORMALIZERATEONE (LEDGER SR10164): take_kept reads its window from played_ns (named tail block) ----
+
+/// Rule: a kept-pitch clip's window is `played_src`'s kept arm, `src_in..src_out`, at any rate and reversed or not; its
+/// `played_ns` is the window `take_kept` now reads (hand-worked at 25 fps: tick 3 = 120 ms = 5760 samples at 48000 Hz).
+/// Written, not run.
+#[test]
+fn strianormalizerateone_kept_window_is_played_src() {
+    use timeline_core::{Clip, SourceId};
+    let a = SourceId(0);
+    let kept = |q: u32, rev: bool| Clip { keep_pitch: true, ..Clip::new(a, 0, 3, 0).at_rate(q).reversed(rev) };
+    let tb = timeline_core::Timeline::new(25).tb;
+    for (q, rev) in [(0x2_0000u32, false), (0x8000, false), (0x1_8000, false), (0x2_0000, true)] {
+        let c = kept(q, rev);
+        assert_eq!(stria::nle::played_src(&c), 0..3, "rate {q:#x} rev {rev}: the kept window");
+        assert_eq!(stria::nle::played_ns(tb, &c), 0..120_000_000, "rate {q:#x} rev {rev}: 0..120 ms");
+        assert_eq!(stria::nle::played_ns(tb, &c), tb.to_ns(c.src_in)..tb.to_ns(c.src_out), "rate {q:#x} rev {rev}: the window take_kept read before");
+    }
+    println!("strianormalizerateone: kept clips at 2x, 0.5x, 1.5x and reversed 2x read the window 0..3");
+}
+
+// ---- STRIABINRANGECLAMPMOVE (LEDGER SR10174): a range move past the strip ends asks no repaint (named tail block) ----
+// SR10150's `Face::bin_bar` returns the bar as painted: x clamped to `view::bin_strip`, a bar of no width none. A move that
+// leaves the painted bar as it was returns false. Written, not run; hand-worked on a 320 px bin canvas, strip (20, 316):
+// press x 100 on live row B; 330 -> 100..316 (true); 340, 316 -> 100..316 (false); 300 -> 100..300 (true); 10 -> 20..100
+// (true); 5, 20 -> 20..100 (false); release at 5 lays the range (span 95). Press x 10 on the swatch (`bin_hit` takes any
+// x in 0..w), move 15: span 5 but both ends clamp to 20, no bar (false); release at 15 is the click (the range is empty).
+
+#[test]
+fn striabinrangeclampmove_move_past_strip_asks_no_repaint() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.deselect();
+    face.state.seek(15);
+    let y = timeline_core::view::bin_point(1).1;
+    assert_eq!(timeline_core::view::bin_strip(face.bin().unwrap().canvas.0), (20, 316), "hand-worked strip");
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 100.0, y, mods: 0, surface: 2 });
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(330.0, y, 2)), "past the right end: the bar shows, 100..316");
+    let p = face.paint_role(stria::nle_face::Role::Bin);
+    assert!(p != rest, "the bar paints");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(340.0, y, 2)), "further right: the same painted bar");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2)), "on the end: the same painted bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == p, "the pixels equal the first bar");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(300.0, y, 2)), "inside the strip: the bar shrinks");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) != p, "a shorter bar");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(10.0, y, 2)), "past the left end: the bar is 20..100");
+    let p2 = face.paint_role(stria::nle_face::Role::Bin);
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(5.0, y, 2)), "further left: the same painted bar");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(20.0, y, 2)), "on the left end: the same painted bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == p2, "the pixels equal the left bar");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 5.0, y, mods: 0, surface: 2 }), "the release lays the range");
+    assert_eq!(face.state.undo_depth(), 1, "one lay");
+    let q = face.paint_role(stria::nle_face::Role::Bin);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 10.0, y, mods: 0, surface: 2 });
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(15.0, y, 2)), "span 5 on the swatch: clamped to no width, no bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == q, "no bar paints");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 15.0, y, mods: 0, surface: 2 }), "the release is the click");
+    assert_eq!(face.state.undo_depth(), 2, "the click's one lay");
+    println!("striabinrangeclampmove: moves past the strip ends that leave the painted bar ask no repaint; a no-width bar is none");
+}
+
+// ---- STRIASEQAUTOSAVEOPEN (LEDGER SR10177): recover opens a recovered sequence reel the Sources lack (named tail block) ----
+// `recover` runs SR9196's `seq_follow`, whose filter also takes a reel new since the recover that names a pattern and is
+// not open, so a new face recovering `seq SHOT <pat>@12` shows the reel at once. Written, not run; numbers hand-worked.
+
+/// The parent's case up to the autosave: (the doc, the pattern, the autosave text, a NEW face on the document).
+fn striaseqautosaveopen_crashed(name: &str) -> (std::path::PathBuf, String, String, Face) {
+    let (face, tl, pat) = striaseqimport_face(name);
+    let doc = common::fresh_dir("striaseqautosaveopen", name).join("seq.edl");
+    std::fs::write(&doc, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(doc.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    for _ in 0..AUTOSAVE_SECS * 25 {
+        let _ = face.autosave_tick();
+    }
+    let text = std::fs::read_to_string(autosave_path(&doc)).expect("tick 1500 (60 s at 25 fps) writes");
+    let g = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    (doc, pat, text, g)
+}
+
+#[test]
+fn striaseqautosaveopen_recover_opens_the_reel() {
+    let (_doc, pat, text, mut g) = striaseqautosaveopen_crashed("open");
+    assert!(text.contains(&format!("* UNA SEQPATH SHOT \"{pat}\" 4x4\n")), "{text}");
+    assert!(g.verb("recover"));
+    assert_eq!(g.last_error, None);
+    assert_eq!(g.state.undo_depth(), 1, "one undo step; the follow commits nothing");
+    let c = g.state.timeline.tracks[0].clips[0];
+    // Hand-worked: 3 files 7..=9 at 4x4, the model's rate 12 (striaseqimport_rate_rides_the_pattern's line).
+    assert_eq!(g.clip_reel_line(c).as_deref(), Some("SHOT: seq 7..=9 4x4 @12"), "the reel is open after recover, no save and reopen");
+    println!("striaseqautosaveopen: new face, recover -> `SHOT: seq 7..=9 4x4 @12`");
+}
+
+#[test]
+fn striaseqautosaveopen_lost_files_named() {
+    let (_doc, pat, _text, mut g) = striaseqautosaveopen_crashed("lost");
+    let dir = pat.strip_suffix("/frame_%04d.png").unwrap().to_string();
+    for n in 7..=9 {
+        std::fs::remove_file(format!("{dir}/frame_{n:04}.png")).unwrap();
+    }
+    assert!(g.verb("recover"));
+    assert_eq!(g.last_error, Some(format!("recover: SHOT: demux: image sequence {pat}: no file matches")), "the refused open named; the recover stands");
+    assert_eq!(g.state.undo_depth(), 1);
+    assert!(g.state.timeline.source_by_reel("SHOT").is_some_and(|s| s.seq_path.as_deref() == Some(pat.as_str())));
+    println!("striaseqautosaveopen: files gone -> recover stands, `recover: SHOT: demux: image sequence <pat>: no file matches`");
+}
+
+// ---- STRIADUPTOBLACKHOSTWIT (LEDGER SR10186): copy-here through the face over a picked clip whole that fades to black (named tail block) ----
+// SR10112 (STRIACLIPDUPTOBLACKOVER) was editor tests only. These drive the bare `copy-here` through `Face::verb`, whose
+// fall-through reaches timeline_core's ONE dispatch (`dup_to`), on SR10050's helper `striaclipdupfromblackpasthost_face`
+// with its from-black at 20 swapped for a to-black of 2 at X's end (25). W's copy covers X whole: X is overwritten and the
+// fade moves whole to X's copy's tail. No face fn names the word and `commit_landed` moves the set onto the copies, so a
+// landing leaves no note and no error; ONE undo step. Numbers hand-worked from SR10112's editor tests; written, not run.
+
+/// SR10050's helper at `playhead`, the from-black at 20 swapped for a to-black of 2 at 25; the timeline before the word.
+fn striaduptoblackhostwit_face(playhead: i64) -> (Face, Timeline) {
+    use timeline_core::TransitionKind;
+    let (mut face, _) = striaclipdupfromblackpasthost_face(playhead);
+    face.state.timeline = face.state.timeline.remove_transition(0, 20).unwrap().add_transition_to_black(0, 25, TransitionKind::Dissolve, 2).unwrap();
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+/// Playhead 15: W's copy at 15..25 lies exactly over X (20..25); X is gone from the lane and the fade moves to X's copy's
+/// tail at 40.
+#[test]
+fn striaduptoblackhostwit_whole_cover_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaduptoblackhostwit_face(15);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 15), Clip::new(b, 0, 5, 35)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 40, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaduptoblackhostwit: copy-here at 15 -> X overwritten whole, to-black at 40, one undo");
+}
+
+/// Playhead 18 with Y = A20..25 at 27 (not picked): W's copy at 18..28 runs past X's end into Y, which keeps A21..25 at
+/// 28; the fade moves to X's copy's tail at 43.
+#[test]
+fn striaduptoblackhostwit_past_end_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, _) = striaduptoblackhostwit_face(18);
+    face.state.timeline.tracks[0].clips.push(Clip::new(a, 20, 25, 27));
+    let tl0 = face.state.timeline.clone();
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 18), Clip::new(a, 21, 25, 28), Clip::new(b, 0, 5, 38)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 43, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaduptoblackhostwit: copy-here at 18 -> Y keeps A21..25 at 28, to-black at 43, one undo");
+}

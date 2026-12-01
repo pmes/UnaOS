@@ -1423,10 +1423,9 @@ impl Sources {
             Some(k) => (&prefix[..=k], &prefix[k + 1..]),
             None => ("", prefix),
         };
-        let entries = std::fs::read_dir(if dir.is_empty() { "." } else { dir }).map_err(|e| refuse(format!("{e}")))?;
+        let names = dir_names(std::path::Path::new(if dir.is_empty() { "." } else { dir })).map_err(|e| refuse(format!("{e}")))?; // STRIASEQDIRNAMES (SR10171): the one folder walk, the face's too (file tail)
         let (mut first, mut last) = (u64::MAX, 0u64); let mut found = 0u64; // STRIASEQFACE (SR9088): the files that match (file tail)
-        for e in entries.flatten() {
-            let Ok(name) = e.file_name().into_string() else { continue };
+        for name in names {
             let Some(n) = timeline_core::seq::number(stem, width, suffix, &name) else { continue }; (first, last) = (first.min(n), last.max(n)); found += 1; // STRIAKSEQ (SR9065): the name rule is timeline_core's, the Player's too; STRIASEQFACE (SR9088)
         }
         if first == u64::MAX {
@@ -3024,8 +3023,9 @@ fn take_kept(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: 
     let chn = ch.max(1) as usize;
     let n = n.max(0);
     let oc = samples(tl.tb.to_ns(c.at), rate);
-    let s_in = samples(tl.tb.to_ns(c.src_in), rate);
-    let s_out = samples(tl.tb.to_ns(c.src_out), rate);
+    let window = played_ns(tl.tb, &c); // STRIANORMALIZERATEONE (SR10164): the kept window `played_src` states (file tail)
+    let s_in = samples(window.start, rate);
+    let s_out = samples(window.end, rate);
     let o = samples(tl.tb.to_ns(run.out_t), rate);
     let live = slot.as_mut().and_then(|a| a.kept.take()).filter(|k| k.q == q && k.oc == oc && k.s_in == s_in && k.out_next == o);
     let (mut k, skip) = match live {
@@ -3245,9 +3245,12 @@ impl MixMeters {
 // `normalize` measured every clip over `src_in..src_out`; the mix plays a rated clip's runs for `Clip::len` ticks at
 // `rated_hz`, so they cover len x rate source ticks from the run's start: forward from `src_in` (`take_rated`, past
 // `src_out` when span / rate is not whole), reversed from `reverse_lo` = `src_at(end - 1)` (`take_reversed`); a kept-pitch
-// clip is clamped to its window (`take_kept`). `played_src` states that span; it MUST stay equal to what `take_rated`
-// (the eff-rate read from the layer's `src_t`), `take_reversed` (its `lo` from schedule.rs `AudioRun::reverse_lo`) and
-// `take_kept` (its `s_out` clamp) read on their own. Owed: NLE-NORMALIZE-RATE-ONE (the mix reads this fn instead).
+// clip is clamped to its window (`take_kept`). `played_src` states that span. `take_kept` reads its window from
+// `played_ns` (STRIANORMALIZERATEONE SR10164): one rule. `take_rated` and `take_reversed` state no span: each run reads
+// from its own start (the layer's `src_t`, or schedule.rs `AudioRun::reverse_lo`) for its own `n` samples at `rated_hz`,
+// and `played_src` is their union at tick grain. Across split runs they differ by a sub-tick at forward 1.5x (round eight
+// test `fold3r8_played_src_reversed_rated_split_runs`), and `rated_hz` rounds to 1 Hz; clamping those two roads to
+// `played_src` would change bytes and waits with NLE-RATE-PLAYS-PAST-OUT.
 
 /// STRIANORMALIZERATE (SR10136): the source ticks clip `c`'s audio plays in the mix: `src_in..src_out` at 1x, for an
 /// empty clip and for a kept-pitch clip; else `lo .. lo + ceil(len x rate)` with `lo` = `src_in` forward, `src_at(end - 1)`
@@ -3267,4 +3270,49 @@ pub fn played_src(c: &timeline_core::Clip) -> std::ops::Range<i64> {
 pub fn played_ns(tb: Timebase, c: &timeline_core::Clip) -> std::ops::Range<i64> {
     let s = played_src(c);
     tb.to_ns(s.start)..tb.to_ns(s.end)
+}
+// ---- STRIASEQDIRNAMES (LEDGER SR10171): the ONE folder walk the sequence import and the Seq File offer share (named tail block) ----
+// [`Sources::add_sequence`] and the face's Seq File offer (`nle_face` `seq_scan_offer`) list a folder through this ONE walk,
+// so the offer cannot name a run the import will not read by a different name filter. An unreadable folder is the
+// caller's: add_sequence refuses with the io text, the face offers nothing. Owed NLE-SEQ-DIR-NAMES-LIFT, BUILT here.
+
+/// STRIASEQDIRNAMES (SR10171): the entry names directly in `dir`, in the order `read_dir` gives them; an entry that
+/// cannot be read is skipped, a name that is not UTF-8 is skipped; `Err` when the folder cannot be read.
+pub(crate) fn dir_names(dir: &std::path::Path) -> std::io::Result<impl Iterator<Item = String>> {
+    let rd = std::fs::read_dir(dir)?;
+    Ok(rd.flatten().filter_map(|e| e.file_name().into_string().ok()))
+}
+
+#[cfg(test)]
+mod striaseqdirnames_tests {
+    use super::*;
+
+    /// The crate's own src folder (read, nothing written): the walk holds nle.rs and nle_face.rs and, as a sorted set,
+    /// equals a direct `read_dir` walk of the same folder.
+    #[test]
+    fn striaseqdirnames_lists_the_folder() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut got: Vec<String> = dir_names(&src).unwrap().collect();
+        got.sort();
+        let mut want: Vec<String> = std::fs::read_dir(&src).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+        want.sort();
+        assert_eq!(got, want);
+        assert!(got.iter().any(|n| n == "nle.rs"), "{got:?}");
+        assert!(got.iter().any(|n| n == "nle_face.rs"), "{got:?}");
+    }
+
+    /// A missing folder: the walk is `Err`, and add_sequence refuses with the io text of the same read_dir on the same
+    /// path string, as before the lift (by reading; nothing is written).
+    #[test]
+    fn striaseqdirnames_unreadable_folder() {
+        let dir = format!("{}/no-such-folder-striaseqdirnames/", env!("CARGO_MANIFEST_DIR"));
+        assert!(dir_names(std::path::Path::new(&dir)).is_err());
+        let io = std::fs::read_dir(&dir).unwrap_err().to_string();
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SEQ", 4);
+        let mut src = Sources::new(&tl);
+        let p = format!("{dir}frame_%04d.png");
+        let e = src.add_sequence(s, &p).unwrap_err().to_string();
+        assert_eq!(e, format!("demux: image sequence {p}: {io}"));
+    }
 }

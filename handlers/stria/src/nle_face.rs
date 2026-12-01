@@ -3522,7 +3522,12 @@ impl Thumbs {
         let mut done = 0u32;
         self.pending = false; self.begin_paint(); // STRIATHUMBNAILSTHREE (SR9044): the wanted keys roll and the map trims back (file tail)
         loop {
-            let want = view::thumb_want(tl, &l, &|s, t| self.map.get(&(s, t)).map(|e| e.1.as_ref().map(|st| st.width as i64)));
+            let marked = std::cell::RefCell::new(std::mem::take(&mut self.wanted)); // STRIATHUMBSTRIPWANT (SR10173): SR9044's lost `want` marking, 0644ff7c6's shape (seat ruling 11): each key this paint asks about is marked wanted, then the same keyed test (file tail)
+            let want = view::thumb_want(tl, &l, &|s, t| {
+                marked.borrow_mut().insert((s, t));
+                self.map.get(&(s, t)).map(|e| e.1.as_ref().map(|st| st.width as i64))
+            });
+            self.wanted = marked.into_inner();
             let Some((src, tick)) = want else { break };
             if done >= THUMBS_PER_PAINT || (done > 0 && t0.elapsed() > Duration::from_millis(THUMB_BUDGET_MS)) {
                 self.pending = true;
@@ -5248,11 +5253,13 @@ impl Face {
         }
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tl = timeline_core::edl::parse(&text, self.state.timeline.fps().unwrap_or(25)).map_err(|e| format!("{}: {e}", path.display()))?;
+        let before = self.state.timeline.sources.clone(); // STRIASEQAUTOSAVEOPEN (SR10177): the reels before the recover, for SR9196's follow (file tail)
         if !self.state.restore_result(tl.clone()).map_err(|e| recover_refusal(&self.state.timeline, &tl, e))? { // STRIARESTORELOCK (SR9836): the lock refusal named, the autosave kept (file tail)
             return Err("the autosave matches the timeline".into());
         }
         self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0 };
         self.view_state_recovered(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the recovered through-marks flag and source monitor applied to the face (file tail)
+        self.seq_follow(&before, "recover"); // STRIASEQAUTOSAVEOPEN (SR10177): a recovered sequence reel opened through the one follow, `Sources::seq_reopen`; its refusal replaces a monitor refusal, a snapshot refusal yields to it (file tail)
         self.install_snapshots(&text, &path); // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the autosave's kept versions merged into the store, no commit (file tail)
         Ok(())
     }
@@ -9151,7 +9158,7 @@ impl Face {
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         moved
     }
-    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when the first shown row changed, or a range move changed the bar it paints (`Face::bin_bar`: none under `view::BIN_RANGE_MIN` or on a lost sequence row).
+    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when the first shown row changed, or a range move changed the bar it paints (`Face::bin_bar`: none under `view::BIN_RANGE_MIN` or on a lost sequence row; x clamped to the strip).
     fn bin_move(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -9195,7 +9202,7 @@ impl Face {
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
             Some(b) => match self.bin_bar(b.grab) { // STRIABINRANGEMINMOVE (SR10150): the bar's one rule (file tail)
-                Some((row, x0, x)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, in `Face::bin_bar`, file tail)
+                Some((row, a, b2)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (a, b2)), // STRIABINRANGECLAMPMOVE (SR10174): the span as `bin_bar` clamps it; STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, in `Face::bin_bar`, file tail)
                 _ => px,
             },
             None => px,
@@ -9804,7 +9811,7 @@ impl Face {
 // tiles than the cap (SR949's filmstrip on a wide canvas or many rows) evicted tiles that same paint wanted, so every paint
 // re-decoded THUMBS_PER_PAINT of them, `pending` never cleared and `serve`'s clock decoded forever. RULE (the same map,
 // `thumb_for` and budget; seq untouched, so "a hit refreshes nothing" stays true):
-// * `fill` and `fill_strip` mark every visible key they test (`want`, in place of the bare `contains_key`) into `wanted`.
+// * `fill`'s one loop marks every key `view::thumb_want` tests into `wanted` (`want`'s semantics, SR10173; `fill_strip` is gone).
 // * `insert` evicts the oldest key that is NOT `spared` (wanted by this paint or kept from the last one); none such: no
 //   eviction, the map holds the visible set past the cap.
 // * `begin_paint` (the first line of `fill`) rolls the sets (`kept` = the last paint's `wanted`) and trims the map back to
@@ -14932,10 +14939,10 @@ impl Face {
         self.seq_follow(&before, v);
         Some(true)
     }
-    /// STRIASEQRELINKUNDO: reopen every untitled reel in both `before` and the model whose `seq_path` changed; refusals
+    /// STRIASEQRELINKUNDO: reopen every untitled reel in both `before` and the model whose `seq_path` changed, and (STRIASEQAUTOSAVEOPEN SR10177) every untitled reel new since `before` that names a pattern and is not open as a sequence; refusals
     /// joined `; ` on `last_error` as `<v>: <reel>: <why>`.
     fn seq_follow(&mut self, before: &[timeline_core::Source], v: &str) {
-        let moved: Vec<timeline_core::Source> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && before.iter().any(|b| b.id == s.id && b.seq_path != s.seq_path)).cloned().collect();
+        let moved: Vec<timeline_core::Source> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && (before.iter().any(|b| b.id == s.id && b.seq_path != s.seq_path) || (s.seq_path.is_some() && !self.sources.is_seq(s.id) && before.iter().all(|b| b.id != s.id)))).cloned().collect(); // STRIASEQAUTOSAVEOPEN (SR10177): or a reel new since `before` that names a pattern the Sources do not hold open (file tail)
         if moved.is_empty() {
             return;
         }
@@ -15148,8 +15155,9 @@ impl Face {
 pub const IN_USAGE: &str = "in [<timecode|frames>]";
 /// STRIAENTRYUSAGE (SR9210): `out`'s usage (bare `out` marks at the playhead, again clears).
 pub const OUT_USAGE: &str = "out [<timecode|frames>]";
-/// STRIAENTRYUSAGE (SR9210): the end of a hint that does not fit the row.
-const ENTRY_ELLIPSIS: char = '…';
+/// STRIAENTRYUSAGE (SR9210): the end of a hint that does not fit the row. NLE-CLIP-NAME-ELIDE-FOLD (SR10169): the core's
+/// one char, [`view::ELLIPSIS`].
+const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
 
 /// STRIAENTRYUSAGE (SR9210): `; usage: <row>` for a word with an [`ENTRY_USAGE`] row, else empty.
 fn usage_tail(word: &str) -> String {
@@ -15157,19 +15165,10 @@ fn usage_tail(word: &str) -> String {
 }
 
 /// STRIAENTRYUSAGE (SR9210): `s` when it is at most `w` px wide in `style`, else its longest head that fits with
-/// [`ENTRY_ELLIPSIS`] after it (the ellipsis alone when nothing does).
+/// [`ENTRY_ELLIPSIS`] after it (the ellipsis alone when nothing does). NLE-CLIP-NAME-ELIDE-FOLD (SR10169): through the
+/// core's one [`view::elide`] over the shaper's width.
 fn elide_hint(style: &TextStyle, s: &str, w: f32) -> String {
-    if style.width(s) <= w {
-        return s.to_string();
-    }
-    let mut head: Vec<char> = s.chars().collect();
-    loop {
-        let t = format!("{}{ENTRY_ELLIPSIS}", head.iter().collect::<String>().trim_end());
-        if head.is_empty() || style.width(&t) <= w {
-            return t;
-        }
-        head.pop();
-    }
+    view::elide(s, w, |t| style.width(t))
 }
 
 impl Face {
@@ -21460,15 +21459,7 @@ mod striaseqfacedialog_tests {
 // wrapping. No run, or no document: the line is SR9961's, byte for byte. A view word still: nothing is committed.
 // While a run is offered the open entry line wins the message row; the run's place, the counts and the press-again cycle
 // show on the dim entry hint after it (NLE-SEQ-FACE-DIALOG-SCAN-COUNT, BUILT by STRIASEQFACEDIALOGSCANCOUNT SR10032).
-// The folder reader `dir_names` repeats add_sequence's three steps (owed NLE-SEQ-DIR-NAMES-LIFT). No lock: face-thread fields.
-
-/// STRIASEQFACEDIALOGSCAN (SR10014): the entry names directly in `dir`, in the order `read_dir` gives them. It repeats
-/// `nle::Sources::add_sequence`'s three steps (`read_dir`, `flatten`, `into_string`): an unreadable folder gives an empty
-/// list, an entry that cannot be read is skipped, and a name that is not UTF-8 is skipped.
-fn dir_names(dir: &std::path::Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
-}
+// The folder reader is nle's `dir_names`, the walk add_sequence reads too (NLE-SEQ-DIR-NAMES-LIFT, BUILT by STRIASEQDIRNAMES SR10171). No lock: face-thread fields.
 
 /// STRIASEQFACEDIALOGSCAN (SR10014): a run's pattern as the `seq` word reads it: `<stem>%0<width>d<suffix>`, `%d` at width 0.
 fn seq_run_pattern(stem: &str, width: usize, suffix: &str) -> String {
@@ -21483,7 +21474,7 @@ impl Face {
     /// STRIASEQFACEDIALOGSCAN (SR10014): the pattern the Seq File press offers for `dir`: the run after the one the open
     /// entry line holds as `seq <reel> <dir>/<pattern>` (wrapping), else the first run; `None` when `dir` holds no run. With the run's index, the run count and the run's file count (STRIASEQFACEDIALOGSCANCOUNT SR10032).
     fn seq_scan_offer(&self, dir: &std::path::Path, reel: &str) -> Option<(String, usize, usize, u64)> {
-        let names = dir_names(dir);
+        let names: Vec<String> = crate::nle::dir_names(dir).map(|n| n.collect()).unwrap_or_default(); // STRIASEQDIRNAMES (SR10171): nle's one walk; an unreadable folder offers nothing
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let pats: Vec<(String, u64)> = timeline_core::seq::dir_runs(&refs).iter().map(|r| (seq_run_pattern(&r.0, r.1, &r.2), r.3)).collect(); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): each pattern with its file count
         if pats.is_empty() {
@@ -23598,7 +23589,7 @@ impl Face {
 // decode ahead of the heads the view now shows. RULES:
 // * MARK: a served face's `fill` ends (both its exits) in `Thumbs::end_paint`: ONE `view::thumb_want` call whose `have` records
 //   every key it tests and answers each as asked, so the one want rule walks the whole visible set; the keys go into SR9044's
-//   `wanted` (the `want` marking SR9019's fold lost, restored on a served face only; an unserved face stays as it was).
+//   `wanted` (every face also marks in `fill`'s loop since SR10173; a served face marks through both, the same visible set).
 // * CANCEL: `bg_cancel` sets `Bg.gone` to the in-flight heads not in THIS paint's `wanted` (a key one paint off the view is
 //   skipped, and asked again if it comes back).
 // * SKIP: the worker reads `gone` before each head decode (`bg_skip`); a gone head is dropped with its sources clone before the
@@ -24313,15 +24304,17 @@ fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<
 // ---- STRIABINRANGEMINMOVE (LEDGER SR10150): a range move repaints only when its bar changes (named tail block) ----
 // SR9025's range-min rule and SR10019's lost rule, lifted from SR10030's `bin_range_paint` guard into ONE fn, `Face::bin_bar`,
 // which the painter and `Face::bin_move` both ask: a move under `view::BIN_RANGE_MIN` (or on a lost row) paints no bar, so it
-// returns false. Owed NLE-BIN-RANGE-CLAMP-MOVE: a bar move past the strip ends (clamped by `paint_bin_range`) still returns true.
+// returns false. A bar move past the strip ends returns false too: `bin_bar` clamps to `view::bin_strip` (NLE-BIN-RANGE-CLAMP-MOVE BUILT by SR10174).
 
 impl Face {
-    /// The range bar grab `g` paints: (row, x0, x) for a row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (not lost, `Face::bin_lost_row`); None otherwise.
+    /// The range bar grab `g` paints: (row, a, b), the drag's x span sorted and clamped to `view::bin_strip` (as `view::paint_bin_range` paints it), for a row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (not lost, `Face::bin_lost_row`); None otherwise, and None for a span the strip clamps to no width.
     fn bin_bar(&self, g: Option<BinGrab>) -> Option<(usize, i64, i64)> {
-        match g {
-            Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => Some((row, x0, x)),
+        let (lx, rx) = view::bin_strip(self.bin().map_or(0, |b| b.canvas.0)); // STRIABINRANGECLAMPMOVE (SR10174): view's strip, the one bounds
+        let bar = match g {
+            Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => Some((row, x0.min(x).max(lx).min(rx), x0.max(x).max(lx).min(rx))), // STRIABINRANGECLAMPMOVE (SR10174): the bar as painted; max / min, not clamp: no panic on a strip of no width
             _ => None,
-        }
+        };
+        bar.filter(|&(_, a, b)| b > a) // STRIABINRANGECLAMPMOVE (SR10174): a bar the strip clamps to no width paints nothing
     }
 }
 
@@ -24334,5 +24327,86 @@ impl Face {
 // it back: the model keeps the text, as an open does, and every later reader (the next open's `seq_doc_resolve`,
 // `seq_reopen` on undo / redo, `media_doc_paths`) joins it onto that same folder. Before, a reel imported in the lost
 // session (`seq`) recovered with no pattern and the next save dropped it. `autosave.written` still holds the live
-// timeline (pending / tick compare unchanged). Owed: NLE-SEQ-AUTOSAVE-OPEN (`recover` opens no sequence reel the face's
-// Sources lack: no picture for it until the document is saved and reopened).
+// timeline (pending / tick compare unchanged). NLE-SEQ-AUTOSAVE-OPEN BUILT by SR10177 (`recover` runs SR9196's
+// `seq_follow`, which opens a recovered sequence reel the face's Sources lack: file tail).
+// ---- STRIAELIDEFOLD (LEDGER SR10169): the entry hint elides through the core's one rule (named tail block) ----
+// NLE-CLIP-NAME-ELIDE-FOLD: `elide_hint` is a one-line call into `view::elide` over the shaper's width and
+// `ENTRY_ELLIPSIS` reads `view::ELLIPSIS`; the hint and the `words` note paint the same strings as before.
+
+#[cfg(test)]
+mod striaelidefold_tests {
+    use super::*;
+
+    /// Hand-worked with one px per char, s = "in [<timecode|frames>]" (22 chars): at 22 it fits whole; at 10 the head
+    /// "in [<time" + U+2026 is 10 wide; at 4 the head "in " trims to "in" + U+2026 (3 wide). Written, not run.
+    #[test]
+    fn striaelidefold_hint_rides_core() {
+        assert_eq!(ENTRY_ELLIPSIS, '\u{2026}');
+        let s = "in [<timecode|frames>]";
+        let f = |x: &str| x.chars().count() as f32;
+        assert_eq!(view::elide(s, 22.0, f), s);
+        assert_eq!(view::elide(s, 10.0, f), "in [<time\u{2026}");
+        assert_eq!(view::elide(s, 4.0, f), "in\u{2026}");
+        let st = TextStyle::new(&["sans"], 11.0);
+        for w in [f32::MAX, st.width(s) / 2.0] {
+            assert_eq!(elide_hint(&st, s, w), view::elide(s, w, |t| st.width(t)), "{w}");
+        }
+    }
+}
+// ---- STRIATHUMBSTRIPWANT (LEDGER SR10173): every face's fill marks the keys its paint wants (named tail block) ----
+// SR9044's `want` marking was lost at SR9019's fold: `fill`'s `have` closure only read the map, and SR9935's `end_paint`
+// marks a served face only, so an unserved face's `wanted` stayed empty and `insert` evicted oldest-first, visible or not.
+// `fill`'s one loop now lends `wanted` to `view::thumb_want`'s `have` closure (a RefCell: the closure is `&dyn Fn`), the
+// shape of 0644ff7c6 (STRIAREPAIRFACE ruling 11, the seat line): every head / tile key the paint asks about is marked, then
+// the same keyed test. `end_paint` is unchanged: a served face marks through both, the same visible set.
+
+#[cfg(test)]
+mod striathumbstripwant_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    /// Hand-worked (written, not run): Layout 320x160, one video track (zoom 8, t0 0): clip A (src a, 0..10 at 0) body x
+    /// 1..79, clip B (src b, 0..10 at 10) body x 81..159; no media, so each head caches None with no decode.
+    #[test]
+    fn striathumbstripwant_unserved_paint_spares_a_wanted_head() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("a", 10);
+        let b = tl.add_source("b", 10);
+        let v = tl.add_track(Kind::Video);
+        tl.tracks[v].clips.push(Clip::new(a, 0, 10, 0));
+        tl.tracks[v].clips.push(Clip::new(b, 0, 10, 10));
+        let sources = Sources::new(&tl);
+        let st = EditorState::new(tl.clone());
+        let l = Layout::of(320, 160, &st);
+        let mut t = Thumbs::default();
+        t.insert((a, 0), None);
+        t.fill(&tl, &sources, l);
+        let both: std::collections::BTreeSet<(SourceId, i64)> = [(a, 0), (b, 0)].into_iter().collect();
+        assert_eq!(t.wanted, both, "paint 1 marked both heads it asked about");
+        t.map.remove(&(b, 0));
+        let junk = SourceId(9);
+        for i in 0..255 {
+            t.insert((junk, i), None);
+        }
+        assert_eq!(t.map.len(), THUMB_CACHE, "A is the oldest of 256");
+        t.fill(&tl, &sources, l);
+        assert_eq!(t.map.len(), THUMB_CACHE);
+        assert!(t.map.contains_key(&(a, 0)), "the head on screen in both paints was spared");
+        assert!(t.map.contains_key(&(b, 0)));
+        assert!(!t.map.contains_key(&(junk, 0)), "the oldest unwanted key went instead");
+        assert_eq!(t.decodes, 0, "no media: no decode");
+        println!("striathumbstripwant: map {} with A spared, (9,0) evicted", t.map.len());
+    }
+}
+
+// ---- STRIASEQAUTOSAVEOPEN (LEDGER SR10177): recover opens a recovered sequence reel (named tail block) ----
+// No fn of its own. `recover_from` keeps the model's reels before its one commit and then runs SR9196's `seq_follow`
+// (word `recover`), the one reopen road: `Sources::seq_reopen` -> `add_doc_sequence` -> `add_sequence`, the opener the
+// `seq` word uses, the pattern read against the document's folder (SR10161's base). `seq_follow`'s filter now also takes
+// an untitled reel absent from `before` that names a pattern and is not open as a sequence, for every caller: an undo or
+// redo that brings back such a reel (undo of `purge-unused` over a reel lost at open) tries its pattern again and names a
+// refusal `undo: <reel>: <why>`. A refusal on recover reads `recover: <reel>: <why>` and the recover stands; it replaces a
+// source-monitor refusal (`view_state_recovered` runs first) and a snapshot refusal yields to it (`install_snapshots`
+// writes only when none stands). Busy Sources owe the follow (SR9936). A same-session recover reopens a reel already open
+// at that pattern, once per recover. The lock guard (SR9836) is untouched; a refused recover follows nothing.
+// Owed: NLE-SEQ-SNAPSHOT-RESTORE-OPEN (`snapshot-restore` of a version holding a sequence reel the Sources lack opens nothing).
