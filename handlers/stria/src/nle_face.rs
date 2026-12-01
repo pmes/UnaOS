@@ -236,7 +236,7 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
-        if let Some(r) = self.marker_join_here_verb(v) { return r; } if let Some(r) = self.marker_split_here_verb(v) { return r; } if let Some(r) = self.marker_trim_here_verb(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
+        if let Some(r) = self.marker_join_all_verb(v) { return r; } if let Some(r) = self.marker_join_here_verb(v) { return r; } if let Some(r) = self.marker_split_here_verb(v) { return r; } if let Some(r) = self.marker_trim_here_verb(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } // STRIAMARKERJOINALL (SR9743): `marker-join-here all`, first (file tail); STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail)
         let r = match v {
             "play" => {
                 self.playing = !self.playing;
@@ -3528,6 +3528,31 @@ impl Face {
             (Err(EditError::Marker), Some(_), Some(x)) if x.len == 0 => self.last_error = Some(format!("marker-join-here: {} is a point marker", x.name)),
             (Err(e), _, _) => self.last_error = Some(format!("marker-join-here: {e}")),
             (Ok(()), _, _) => {}
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERJOINALL (LEDGER SR9743): the marker-join-here all word's note and refusal (named tail block) ----
+// `marker-join-here all` (the `--do marker-join-here:all` token) is timeline_core's `EditorState::verb` word (ONE
+// commit); the face reads THE walk `timeline_core::editor::marker_join_all_walk` before it to count: a success is the
+// face `note` (`marker-join-here all: <k> markers into <r> markers`, k the markers in the joined runs, each noun
+// pluralised), a refusal is `last_error` (`no range markers butt`, `<e>`).
+
+impl Face {
+    /// The `marker-join-here all` word through the one dispatch, with its note or refusal; `None` for any other word.
+    fn marker_join_all_verb(&mut self, v: &str) -> Option<bool> {
+        if !timeline_core::editor::marker_join_all_word(v) {
+            return None;
+        }
+        let (_, k, r) = timeline_core::editor::marker_join_all_walk(&self.state.timeline);
+        match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
+            Ok(()) => {
+                let noun = |n: usize| if n == 1 { "marker" } else { "markers" };
+                self.note = Some(format!("marker-join-here all: {k} {} into {r} {}", noun(k), noun(r)));
+            }
+            Err(EditError::Marker) => self.last_error = Some(String::from("marker-join-here all: no range markers butt")),
+            Err(e) => self.last_error = Some(format!("marker-join-here all: {e}")),
         }
         Some(true)
     }

@@ -305,7 +305,7 @@ impl EditorState {
 /// NLE6KEYSLABELS (rmbp-ledger B968): `zoom0` puts the zoom back to [`ZOOM_DEFAULT`] (the kernel's `0` key).
 impl EditorState {
     pub fn verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let ph = self.playhead; if let Some(r) = self.marker_join_here_verb(v) { return Some(r); } if let Some(r) = self.marker_split_here_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_here_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
+        let ph = self.playhead; if let Some(r) = self.marker_join_all_verb(v) { return Some(r); } if let Some(r) = self.marker_join_here_verb(v) { return Some(r); } if let Some(r) = self.marker_split_here_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_here_verb(v) { return Some(r); } if let Some(r) = self.size_verb(v) { return Some(r); } if let Some(r) = self.look_verb(v) { return Some(r); } if let Some(r) = self.marker_verb(v) { return Some(r); } if let Some(r) = self.jump_verb(v) { return Some(r); } if let Some(r) = self.marker_style_verb(v) { return Some(r); } if let Some(r) = self.marker_clips_verb(v) { return Some(r); } if let Some(r) = self.marker_selection_verb(v) { return Some(r); } if let Some(r) = self.marker_clear_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_keep_marks_verb(v) { return Some(r); } if let Some(r) = self.marker_trim_marks_verb(v) { return Some(r); } // STRIAMARKERJOINALL (SR9743): `marker-join-here all`, first (file tail); STRIAMARKERJOINHERE (SR9587): `marker-join-here` (file tail); STRIAMARKERSPLITHERE (SR9568): `marker-split-here` (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` (file tail); NLESIZEPOLICYUI (SR402): the `size` words (file tail)
         Some(match v {
             "prev" => {
                 self.nudge(-1);
@@ -2230,13 +2230,7 @@ impl EditorState {
     /// commit). Refused `EditError::Marker`: none covers, no marker starts at its end, or that one is a point marker.
     pub fn marker_join_here(&mut self) -> Result<(), EditError> {
         let (m, _) = self.marker_covering().ok_or(EditError::Marker)?;
-        let end = m.at + m.len;
-        let next = self.timeline.marker_at(end).cloned().ok_or(EditError::Marker)?;
-        if next.len == 0 {
-            return Err(EditError::Marker);
-        }
-        let tl = self.timeline.unmark(end).ok_or(EditError::Marker)?;
-        let tl = tl.range_marker(m.at, m.len + next.len).ok_or(EditError::Marker)?;
+        let tl = marker_join_step(&self.timeline, m.at)?; // STRIAMARKERJOINALL (SR9743): the join lifted into THE one pure step (file tail)
         self.commit(tl);
         Ok(())
     }
@@ -2304,5 +2298,139 @@ mod striamarkerjoinhere_tests {
         assert_eq!(s.undo_depth(), depth, "no refusal commits");
         assert!(marker_join_here_word(" marker-join-here ") && !marker_join_here_word("marker-join-here x") && !marker_join_here_word("marker-join"));
         assert_eq!(s.verb("marker-join"), None, "not an editor word");
+    }
+}
+
+// ---- STRIAMARKERJOINALL (LEDGER SR9743): marker-join-here all joins every run of butting range markers, one commit (named tail block) ----
+// SR9587's join (THE unmark op `Timeline::unmark` then THE range op `Timeline::range_marker`) is lifted into the one pure
+// step `marker_join_step`, called by `EditorState::marker_join_here` and by the one walk `marker_join_all_walk`. The
+// walk folds the step on one working value left to right, so a run of N butting range markers collapses into its
+// leftmost (start, name and colour kept); `EditorState::marker_join_all` commits it ONCE. Refused `EditError::Marker`,
+// nothing committed, when no range marker butts another. The playhead does not move.
+
+/// STRIAMARKERJOINALL (SR9743): the range marker at tick `at` joined with the range marker starting exactly at its end
+/// (the first's start, name and colour kept, the second removed). Refused `EditError::Marker`: no marker at `at`, it
+/// is a point marker, no marker starts at its end, or that one is a point marker.
+pub fn marker_join_step(tl: &Timeline, at: i64) -> Result<Timeline, EditError> {
+    let m = tl.marker_at(at).cloned().ok_or(EditError::Marker)?;
+    if m.len == 0 {
+        return Err(EditError::Marker);
+    }
+    let end = m.at + m.len;
+    let next = tl.marker_at(end).cloned().ok_or(EditError::Marker)?;
+    if next.len == 0 {
+        return Err(EditError::Marker);
+    }
+    let tl = tl.unmark(end).ok_or(EditError::Marker)?;
+    tl.range_marker(m.at, m.len + next.len).ok_or(EditError::Marker)
+}
+
+/// STRIAMARKERJOINALL (SR9743): `marker-join-here all` (whitespace-separated, trimmed).
+pub fn marker_join_all_word(v: &str) -> bool {
+    let mut w = v.split_ascii_whitespace();
+    matches!((w.next(), w.next(), w.next()), (Some("marker-join-here"), Some("all"), None))
+}
+
+/// STRIAMARKERJOINALL (SR9743): THE walk: [`marker_join_step`] folded on one working value left to right by index; at
+/// each index the step repeats (re-reading the list) while the marker there butts the next, so a run of N collapses
+/// into its leftmost. The index keeps naming the same marker: neither op moves a tick and the removed marker starts
+/// later, so no tick ever holds two markers. Where two range markers end on one butting marker's tick, the
+/// earlier-starting one takes the join; this differs from `marker-join-here`'s choice (the latest-starting covering
+/// marker) because the walk has no playhead to choose by. Returns (the working value, the markers in the joined runs
+/// (consumed plus kept), the runs).
+pub fn marker_join_all_walk(tl: &Timeline) -> (Timeline, usize, usize) {
+    let mut w = tl.clone();
+    let (mut joins, mut runs, mut i) = (0usize, 0usize, 0usize);
+    while i < w.markers.len() {
+        let at = w.markers[i].at;
+        let mut joined = false;
+        while let Ok(next) = marker_join_step(&w, at) {
+            w = next;
+            joins += 1;
+            joined = true;
+        }
+        if joined {
+            runs += 1;
+        }
+        i += 1;
+    }
+    (w, joins + runs, runs)
+}
+
+impl EditorState {
+    /// STRIAMARKERJOINALL (SR9743): every run of butting range markers joined by [`marker_join_all_walk`] (ONE commit);
+    /// (the markers in the joined runs, the runs). Refused `EditError::Marker`, nothing committed: no range marker butts.
+    pub fn marker_join_all(&mut self) -> Result<(usize, usize), EditError> {
+        let (tl, k, r) = marker_join_all_walk(&self.timeline);
+        if r == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok((k, r))
+    }
+    /// STRIAMARKERJOINALL (SR9743): the word of [`EditorState::verb`]; `None` for any other word.
+    fn marker_join_all_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        if !marker_join_all_word(v) {
+            return None;
+        }
+        Some(self.marker_join_all().map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod striamarkerjoinall_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn cells(s: &EditorState) -> Vec<(i64, i64, alloc::string::String, u8)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect()
+    }
+
+    fn cell(at: i64, len: i64, name: &str, colour: u8) -> (i64, i64, alloc::string::String, u8) {
+        (at, len, alloc::string::String::from(name), colour)
+    }
+
+    /// STRIAMARKERJOINALL M3: A 0..2 + B 2..4; point P 6; C 10..12 colour 4 + D 12..14 + E 14..16; F 20..22 alone;
+    /// G 30..32 before point Q 32 -> A 0..4 and C 10..16 colour 4, (5, 2), ONE undo step, undo restores, playhead kept.
+    #[test]
+    fn striamarkerjoinall_joins_every_run() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().range_marker(0, 2).unwrap().colour_marker(0, 1).unwrap().mark(2, "B").unwrap().range_marker(2, 2).unwrap().mark(6, "P").unwrap().mark(10, "C").unwrap().range_marker(10, 2).unwrap().colour_marker(10, 4).unwrap().mark(12, "D").unwrap().range_marker(12, 2).unwrap().colour_marker(12, 5).unwrap().mark(14, "E").unwrap().range_marker(14, 2).unwrap().mark(20, "F").unwrap().range_marker(20, 2).unwrap().mark(30, "G").unwrap().range_marker(30, 2).unwrap().mark(32, "Q").unwrap();
+        let mut s = EditorState::new(tl);
+        s.playhead = 7;
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(marker_join_all_walk(&s.timeline).1, 5);
+        assert_eq!(s.marker_join_all(), Ok((5, 2)));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 4, "A", 1), cell(6, 0, "P", 0), cell(10, 6, "C", 4), cell(20, 2, "F", 0), cell(30, 2, "G", 0), cell(32, 0, "Q", 0)]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert_eq!(s.playhead, 7, "the playhead does not move");
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        assert_eq!(s.verb("marker-join-here all"), Some(Ok(())));
+        assert_eq!(s.undo_depth(), depth + 1);
+    }
+
+    /// STRIAMARKERJOINALL M3: A 0..5, X 3..5, B 5..8 -> the earlier-starting A takes B, X kept; nothing butting is
+    /// refused `Marker` with nothing committed; the word is exact; the lifted step keeps `marker_join_here`'s refusals.
+    #[test]
+    fn striamarkerjoinall_overlap_and_refusal() {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let tl = tl.mark(0, "A").unwrap().range_marker(0, 5).unwrap().mark(3, "X").unwrap().range_marker(3, 2).unwrap().mark(5, "B").unwrap().range_marker(5, 3).unwrap();
+        let mut s = EditorState::new(tl);
+        assert_eq!(s.marker_join_all(), Ok((2, 1)));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 8, "A", 0), cell(3, 2, "X", 0)]);
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_join_all(), Err(EditError::Marker));
+        assert_eq!(s.verb("marker-join-here all"), Some(Err(EditError::Marker)));
+        assert_eq!(s.undo_depth(), depth, "no refusal commits");
+        assert!(marker_join_all_word(" marker-join-here  all ") && !marker_join_all_word("marker-join-here") && !marker_join_all_word("marker-join-here all x") && !marker_join_all_word("marker-join-here-all"));
+        assert_eq!(s.verb("marker-join-here x"), None, "not an editor word");
+        assert_eq!(marker_join_step(&s.timeline, 3), Err(EditError::Marker), "nothing starts where X ends");
+        assert_eq!(marker_join_step(&s.timeline, 4), Err(EditError::Marker), "no marker at 4");
+        s.playhead = 4;
+        assert_eq!(s.marker_join_here(), Err(EditError::Marker), "the covering X has nothing at its end");
     }
 }
