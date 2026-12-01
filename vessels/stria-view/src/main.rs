@@ -10395,3 +10395,39 @@ mod striabinlostrangepaintwit_tests {
         println!("striabinlostrangepaintwit witness: --split --bin --do binpress:20:27,binmove:168:27 on live row B -> bin pixels change");
     }
 }
+
+// ---- STRIAGAPSNOTEWITNESS (LEDGER SR10114): the close-gaps keep notes ride the witness's `"note"` field (named tail block) ----
+#[cfg(test)]
+mod striagapsnotewitness_tests {
+    use super::*;
+
+    /// On the synth fixture with a to-black at 20 and a from-black at 25 on V1 (V1 and A1 each gapped 20..25, one sync
+    /// gap), each keep form's success line is SR990's `"note"` field, not an error: `close-gaps:keep` (V1 selected) and
+    /// `close-gaps:keep:sync` keep the faded gap (an equal value: no commit), `close-gaps:keep:all` keeps V1's gap and
+    /// closes A1's (one commit). A taken `zoom+` between the forms clears the note, so each line is the form's own.
+    /// Numbers hand-worked from `synth_fixture` (clips at 0..10, 10..20, 25..35 on both tracks).
+    #[test]
+    fn striagapsnotewitness_keep_notes_on_note_field() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+        let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(note_json(&face), "");
+        assert!(drive(&mut face, "at:12:0,close-gaps:keep").is_empty());
+        assert_eq!(note_json(&face), r#","note":"close-gaps keep: closed 0 gaps, kept 1""#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.clone(), 0));
+        assert!(drive(&mut face, "zoom+").is_empty());
+        assert_eq!(note_json(&face), "");
+        assert!(drive(&mut face, "close-gaps:keep:sync").is_empty());
+        assert_eq!(note_json(&face), r#","note":"close-gaps keep sync: closed 0 gaps, kept 1 gap""#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.clone(), 0));
+        assert!(drive(&mut face, "zoom+").is_empty());
+        assert_eq!(note_json(&face), "");
+        assert!(drive(&mut face, "close-gaps:keep:all").is_empty());
+        assert_eq!(note_json(&face), r#","note":"close-gaps keep all: closed 1 gap, kept 1 gap""#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.close_gaps_keep_all().unwrap(), 1));
+        assert!(drive(&mut face, "zoom+").is_empty());
+        assert_eq!(note_json(&face), "");
+        println!("striagapsnotewitness: close-gaps:keep / :keep:sync / :keep:all ride \"note\"; zoom+ clears it between them");
+    }
+}
