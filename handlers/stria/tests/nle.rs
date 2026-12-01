@@ -4789,3 +4789,54 @@ fn striaplayheadsnapendscount_face_lists_an_end() {
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
     println!("striaplayheadsnapendscount: at 23 list first -> earlier 0, list last marker -> later 25, last list -> later 35, list first selection -> no selected clip edge; at 25 list marker last -> on; first count and count last marker refused");
 }
+
+// ---- STRIAPLAYHEADSNAPKEYS (LEDGER SR9733): the playhead-snap chords on the face (named tail block) ----
+
+/// STRIAPLAYHEADSNAPKEYS M3: on the synth fixture (edges 0 / 10 / 20 / 25 / 35) GTK's `Alt+Shift+S` snaps to the nearest
+/// target, `Ctrl+Shift+Down` / `Ctrl+Shift+Up` to the nearest later / earlier, `Ctrl+Shift+End` / `Ctrl+Shift+Home` to the
+/// last / first, each with the typed word's note; on the first again is the word's refusal with the playhead kept; a chord
+/// sent as text is not taken; plain `Shift+Up` stays unbound; no undo step, no edit; each chord's help row has its phrase.
+#[test]
+fn striaplayheadsnapkeys_chords_snap_the_playhead() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    f.state.seek(13);
+    assert!(key(&mut f, "Alt+Shift+S"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:00:10, 00:00:00:03 earlier"));
+    assert_eq!(f.state.playhead, 10);
+    f.state.timeline = f.state.timeline.mark(30, "M").unwrap();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(27);
+    assert!(!f.on(&bandy::SMessage::BrowserText("Ctrl+Shift+Down".into())), "a chord is a key name, not text");
+    assert_eq!(f.state.playhead, 27);
+    assert!(key(&mut f, "Ctrl+Shift+Down"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:05, 00:00:00:03 later"));
+    assert_eq!(f.state.playhead, 30);
+    assert!(key(&mut f, "Ctrl+Shift+Up"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:00, 00:00:00:05 earlier"));
+    assert_eq!(f.state.playhead, 25);
+    assert!(key(&mut f, "Ctrl+Shift+End"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:10, 00:00:00:10 later"));
+    assert_eq!(f.state.playhead, 35);
+    assert!(key(&mut f, "Ctrl+Shift+Home"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:00:00, 00:00:01:10 earlier"));
+    assert_eq!(f.state.playhead, 0);
+    assert!(key(&mut f, "Ctrl+Shift+Home"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on an edge, a marker or a mark"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.playhead, 0, "the playhead kept");
+    assert!(!key(&mut f, "Shift+Up"), "plain Shift+Up stays free for extending a selection");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view key: no undo step, no edit");
+    let rows = help_rows();
+    for (k, w) in [("Alt+Shift+S", "playhead-snap"), ("Ctrl+Shift+Up", "playhead-snap earlier"), ("Ctrl+Shift+Down", "playhead-snap later"), ("Ctrl+Shift+Home", "playhead-snap first"), ("Ctrl+Shift+End", "playhead-snap last")] {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        let p = help_phrase(w);
+        assert!(!p.is_empty() && p != w, "{w}: a phrase, not the word");
+        assert!(HELP.iter().any(|(a, _)| *a == w));
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, p);
+    }
+    println!("striaplayheadsnapkeys: Alt+Shift+S 13 -> 10; Ctrl+Shift+Down 27 -> 30, Up -> 25, End -> 35, Home -> 0, again refused; help rows={}", rows.len());
+}

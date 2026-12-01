@@ -396,6 +396,11 @@ pub const KEYS: &[(&str, &str)] = &[
     (";", "marker-"),
     ("'", "marker+"),
     ("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last"), // STRIAMARKEREDGEKEYS (SR9377): GTK's Ctrl+Alt+Home / Ctrl+Alt+End seek the first / last marker through the VERBS words (SR9354)
+    ("Alt+Shift+S", "playhead-snap"), // STRIAPLAYHEADSNAPKEYS (SR9733): GTK's Alt+Shift+S / Ctrl+Shift+Up / Down / Home / End send the playhead-snap forms through the one verb (file tail)
+    ("Ctrl+Shift+Up", "playhead-snap earlier"),
+    ("Ctrl+Shift+Down", "playhead-snap later"),
+    ("Ctrl+Shift+Home", "playhead-snap first"),
+    ("Ctrl+Shift+End", "playhead-snap last"),
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -505,7 +510,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || timeline_core::editor::playhead_snap_ends_parts(act).is_some() { // STRIAPLAYHEADSNAPKEYS (SR9733): every playhead-snap form rides the one verb (THE parser decides; file tail); NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2618,6 +2623,11 @@ pub const HELP: &[(&str, &str)] = &[
     ("cut-", "go to the previous clip edge"),
     ("cut+", "go to the next clip edge"),
     ("marker-first", "go to the first marker"), ("marker-last", "go to the last marker"), // STRIAMARKEREDGEKEYS (SR9377)
+    ("playhead-snap", "snap the playhead to the nearest clip edge, marker or mark"), // STRIAPLAYHEADSNAPKEYS (SR9733)
+    ("playhead-snap earlier", "snap the playhead to the nearest target earlier"),
+    ("playhead-snap later", "snap the playhead to the nearest target later"),
+    ("playhead-snap first", "snap the playhead to the first clip edge, marker or mark"),
+    ("playhead-snap last", "snap the playhead to the last clip edge, marker or mark"),
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3478,3 +3488,11 @@ impl Face {
 // item's wording, `playhead-snap list first: earlier 00:00:00:00 clip edge`, `on <names>` on the playhead, `no <noun>` for
 // an empty kind; never a refusal. `count` beside an end is the bad argument (`..., or first / last with at most a kind,
 // where or list`): a count of one end means nothing. Nothing moves, no undo step. No new fn here.
+
+// ---- STRIAPLAYHEADSNAPKEYS (LEDGER SR9733): the playhead-snap chords (named tail block) ----
+// GTK's `Alt+Shift+S` / `Ctrl+Shift+Up` / `Ctrl+Shift+Down` / `Ctrl+Shift+Home` / `Ctrl+Shift+End` (BrowserKey names,
+// never text) are KEYS rows whose actions are the chain's words `playhead-snap`, `playhead-snap earlier` / `later` /
+// `first` / `last`. `Face::key` sends an action to `Face::verb` when THE parser `playhead_snap_ends_parts` takes it (one
+// term on the dispatch line), so each chord gets the typed word's move note or refusal from `Face::playhead_snap_verb`.
+// Each has a HELP phrase. Plain Shift+arrows / Home / End stay free for extending a selection. AppKit sends no such chord
+// (owed NLE-PLAYHEAD-SNAP-KEYS-APPKIT); the kernel Player's EDIT_KEYS is untouched (owed NLE-PLAYHEAD-SNAP-KERNEL). No new fn here.
