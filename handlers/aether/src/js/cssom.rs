@@ -1074,8 +1074,7 @@ pub fn client_rects(el: usize) -> Vec<(f64, f64, f64, f64)> {
     })
 }
 
-fn bounding(el: usize) -> (f64, f64, f64, f64) {
-    let rects = client_rects(el);
+pub(super) fn union_of(rects: Vec<(f64, f64, f64, f64)>) -> (f64, f64, f64, f64) { // AETHERRANGERECTSCARETPOINT (SR1284): bounding's union, shared with Range.getBoundingClientRect ([`bounding`] at the tail)
     let rects: Vec<_> = if rects.len() > 1 { rects.into_iter().filter(|r| r.2 > 0.0 || r.3 > 0.0).collect() } else { rects };
     if rects.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
@@ -1135,6 +1134,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
             return "none".into();
         }
     }
+    if prop == "font-stretch" { return font_stretch_computed(el); } // AETHERRANGERECTSCARETPOINT (SR1284): the percentage, as Chromium computes it
     if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } } if prop == "transform" { if let Some(v) = transform_computed(el).or_else(|| svg_transform_computed(el)) { return v; } } if let Some(v) = overflow_aspect_computed(el, prop) { return v; } // AETHERHITRECTTRANSFORM (SR1266): the computed matrix; AETHERLAYOUTREMAINDERS (SR1299): the overflow pair, aspect-ratio
     if matches!(prop, "width" | "height") {
         if let Some(v) = with_layout(|f| size_used(f, el, prop == "width")) { // AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's used size for a box (block-level or atomic inline), else the computed value below
@@ -1314,12 +1314,7 @@ fn get_bounding_client_rect(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 fn get_client_rects(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let rects = client_rects(el);
-    let vals: Vec<Value> = rects.into_iter().map(|r| rect_obj(vm, r, false)).collect();
-    let arr = vm.new_array(vals);
-    let p = iface("DOMRectList").unwrap().proto;
-    vm.heap.get_mut(arr).proto = Some(p);
-    Ok(Value::Object(arr))
+    Ok(rect_list(vm, client_rects(el))) // AETHERRANGERECTSCARETPOINT (SR1284): the one DOMRectList builder (Range.getClientRects too)
 }
 
 fn box_metric(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -4445,4 +4440,172 @@ fn offset_fragments(v: &[(f32, f32, f32, f32)]) -> Option<(f32, f32, f32, f32)> 
     let x1 = live.iter().map(|r| r.0 + r.2).fold(f32::NEG_INFINITY, f32::max);
     let y1 = live.iter().map(|r| r.1 + r.3).fold(f32::NEG_INFINITY, f32::max);
     Some((x, y, x1 - x0, y1 - y0))
+}
+
+// ---- AETHERRANGERECTSCARETPOINT (LEDGER SR1284): Range rects and caret-from-point on the painter's range plan and painted text boxes; computed font-stretch (named tail block) ----
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): an element's bounding client rect (the union of its client rects).
+fn bounding(el: usize) -> (f64, f64, f64, f64) {
+    union_of(client_rects(el))
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): a DOMRectList of `rects` (an Array whose prototype is DOMRectList.prototype).
+pub(super) fn rect_list(vm: &mut Vm, rects: Vec<(f64, f64, f64, f64)>) -> Value {
+    let vals: Vec<Value> = rects.into_iter().map(|r| rect_obj(vm, r, false)).collect();
+    let arr = vm.new_array(vals);
+    let p = iface("DOMRectList").unwrap().proto;
+    vm.heap.get_mut(arr).proto = Some(p);
+    Value::Object(arr)
+}
+
+pub(super) fn rect_value(vm: &mut Vm, r: (f64, f64, f64, f64)) -> Value {
+    rect_obj(vm, r, false)
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): one text fragment of the script-side layout ([`with_layout`]) where it shows NOW,
+/// in viewport px: the painted box (x, line top / bottom, font) of the same fragment when the last frame painted it
+/// (render::TextBox, the record press_at's hit reads), else the layout's own fragment box (`adv` None: an unpainted or
+/// stale frame — a span inside it is interpolated by character, AETHER-RANGE-RECTS-UNPAINTED owes glyph precision).
+struct Placed {
+    ifc: taffy::NodeId,
+    frag: usize,
+    node: taffy::NodeId,
+    dom: usize,
+    x: f32,
+    w: f32,
+    top: f32,
+    bottom: f32,
+    adv: Option<crate::fonts::lines::Advancer>,
+}
+
+/// Every text fragment of `f`'s tree, placed (built once per call): per DOM Text node, the k-th painted box (by fragment
+/// index) pairs with the k-th fragment of that node in this tree when their widths agree within 0.5px.
+fn placed(f: &Flushed, scroll: (f64, f64)) -> Vec<Placed> {
+    let mut painted: HashMap<usize, Vec<crate::render::TextBox>> = HashMap::new();
+    for b in crate::render::text_boxes() {
+        painted.entry(b.dom).or_default().push(b);
+    }
+    for v in painted.values_mut() {
+        v.sort_by_key(|b| b.frag);
+    }
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    let (sx, sy) = (scroll.0 as f32, scroll.1 as f32);
+    layout_core::hit::text_boxes(&f.tree)
+        .into_iter()
+        .map(|c| {
+            let dom = f.tree.node_map.get(&c.node).map_or(usize::MAX, |n| n.id().0);
+            let k = seen.entry(dom).or_insert(0);
+            *k += 1;
+            let p = painted.get(&dom).and_then(|v| v.get(*k - 1)).filter(|b| (b.w - c.w).abs() < 0.5);
+            match p {
+                Some(b) => {
+                    let (dx, dy) = (b.scroll.0 as f32 - sx, b.scroll.1 as f32 - sy);
+                    Placed { ifc: c.ifc, frag: c.frag, node: c.node, dom, x: b.x + dx, w: c.w, top: b.top + dy, bottom: b.bottom + dy, adv: Some(b.adv) }
+                }
+                None => Placed { ifc: c.ifc, frag: c.frag, node: c.node, dom, x: c.x - sx, w: c.w, top: c.top - sy, bottom: c.bottom - sy, adv: None },
+            }
+        })
+        .collect()
+}
+
+/// The pen-relative x extent of bytes [s, e) of placed fragment `p` (text `text`): the painter's span, else by character.
+fn span_in(p: &Placed, text: &str, s: usize, e: usize) -> (f32, f32) {
+    match &p.adv {
+        Some(a) => crate::selection::frag_span(a, text, s, e),
+        None => {
+            let n = text.chars().count().max(1) as f32;
+            let at = |b: usize| p.w * text[..b.min(text.len())].chars().count() as f32 / n;
+            (at(s), at(e))
+        }
+    }
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): CSSOM View §6.4 (Range getClientRects): the client rects of the Text parts of the range (start, end) —
+/// one per selected fragment part, through the painter's own range plan (`selection::plan_range`); a range collapsed in
+/// a Text node gives one zero-width rect at its caret, the line box tall (what Chromium answers: caret-anchored popups).
+pub(super) fn range_text_rects(s: (usize, u32), e: (usize, u32)) -> Vec<(f64, f64, f64, f64)> {
+    use crate::layout::inline::Frag;
+    let collapsed = s == e;
+    let (mut a, mut b) = (crate::selection::Point { node: s.0, offset: s.1 }, crate::selection::Point { node: e.0, offset: e.1 });
+    let mut at_end = false;
+    if collapsed {
+        let len = with_doc(|d| matches!(d.data(NodeId(s.0)), html_core::NodeData::Text(_)).then(|| crate::selection::node_length(d, s.0))).unwrap_or(0);
+        if len == 0 {
+            return Vec::new();
+        }
+        if s.1 < len { b.offset = s.1 + 1 } else { a.offset = len - 1; at_end = true; }
+    }
+    let sel = crate::selection::Selection { anchor: a, focus: b };
+    let scroll = page(|p| p.scroll);
+    with_layout(|f| {
+        let mut plans: HashMap<taffy::NodeId, HashMap<usize, crate::selection::FragSel>> = HashMap::new();
+        let mut out = Vec::new();
+        for p in placed(f, scroll) {
+            let plan = plans.entry(p.ifc).or_insert_with(|| crate::selection::plan_range(&f.tree, p.ifc, sel));
+            let Some(fs) = plan.get(&p.frag).filter(|fs| fs.end > fs.start) else { continue };
+            let Some(Frag::Text { text, .. }) = f.tree.inline.get(&p.ifc).and_then(|il| il.frags.get(p.frag)) else { continue };
+            let (x0, x1) = span_in(&p, text, fs.start, fs.end);
+            let (x0, x1) = if collapsed { let c = if at_end { x1 } else { x0 }; (c, c) } else { (x0, x1) };
+            out.push(((p.x + x0) as f64, p.top as f64, (x1 - x0) as f64, (p.bottom - p.top) as f64));
+            if collapsed {
+                break;
+            }
+        }
+        out
+    })
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): CSSOM View §6.1 caretPositionFromPoint's (node, offset) at viewport (x, y):
+/// None outside the viewport or over no box ([`hit_test`], its pointer-events / visibility filter); a text control's
+/// host element and 0 (Chromium's answer for the shadow-included case; AETHER-CARET-FROM-POINT-SHADOW owed); over an
+/// img its parent and the img's index (+1 past its middle); else the ONE text hit press_at places a caret with
+/// (`layout_core::hit::hit`, through `selection::caret_x` on painted boxes, by character on unpainted ones) over the
+/// placed fragments whose parent element is not excluded; no text at all: (that element, 0).
+pub(super) fn caret_at(x: f64, y: f64) -> Option<(usize, u32)> {
+    let el = *hit_test(x, y).first()?;
+    let tag = with_doc(|d| dom::local_name_in(d, el));
+    if matches!(tag.as_str(), "input" | "textarea") {
+        return Some((el, 0));
+    }
+    if tag == "img" {
+        let past = client_rects(el).first().is_some_and(|r| x > r.0 + r.2 / 2.0);
+        return dom::parent_of(el).map(|p| (p, super::range::index_of(el) + past as u32));
+    }
+    let scroll = page(|p| p.scroll);
+    let boxes = with_layout(|f| placed(f, scroll));
+    let mut excluded: HashMap<usize, bool> = HashMap::new();
+    for p in &boxes {
+        if let Some(par) = dom::parent_of(p.dom) {
+            excluded.entry(par).or_insert_with(|| computed_value(par, "pointer-events") == "none" || computed_value(par, "visibility") == "hidden");
+        }
+    }
+    let keep: Vec<&Placed> = boxes.iter().filter(|p| !dom::parent_of(p.dom).is_some_and(|par| excluded.get(&par) == Some(&true))).collect();
+    let hit = with_layout(|f| {
+        let core: Vec<layout_core::hit::TextBox> = keep.iter().map(|p| layout_core::hit::TextBox { ifc: p.ifc, frag: p.frag, node: p.node, x: p.x, w: p.w, top: p.top, bottom: p.bottom }).collect();
+        let caret = |i: usize, text: &str, b: usize| span_in(keep[i], text, b, b).0;
+        layout_core::hit::hit(&f.tree, &core, |_| (x as f32, y as f32), caret, |n| n.id().0).map(|h| (h.point.node, h.point.offset))
+    });
+    Some(hit.unwrap_or((el, 0)))
+}
+
+/// The natives' entry: the point arguments (elementFromPoint's checks) and the page's own document, then [`caret_at`].
+pub(super) fn caret_hit(vm: &mut Vm, ctx: &CallCtx, what: &str) -> JsResult<Option<(usize, u32)>> {
+    let (x, y) = point_args(vm, ctx, what)?;
+    Ok(if this_main_doc(vm, ctx) { caret_at(x, y) } else { None })
+}
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): css-fonts-4 §2.3: computed `font-stretch` is a percentage (Chromium: condensed
+/// "75%", semi-condensed "87.5%"); a declared percentage passes through.
+fn font_stretch_computed(el: usize) -> String {
+    let v = cascaded_value(el, "font-stretch").unwrap_or_default();
+    let v = v.trim();
+    if v.ends_with('%') && layout_core::css::parse_font_stretch(v).is_some() {
+        return v.to_string();
+    }
+    match layout_core::css::parse_font_stretch(v).unwrap_or(100) {
+        63 => "62.5%".into(),
+        88 => "87.5%".into(),
+        113 => "112.5%".into(),
+        p => format!("{p}%"),
+    }
 }

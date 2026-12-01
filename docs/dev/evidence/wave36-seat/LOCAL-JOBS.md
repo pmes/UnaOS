@@ -242,3 +242,11 @@ launch flags). Of 688 audit facts, 678 agreed; the table is `audit-oracle-SR1285
   leave the flow in `layout_core` (`inline.rs`, `tree.rs`, `blockwidth.rs`, `collapse.rs`, `paint.rs` gains
   `PaintStyle::flow_root`). L16: the ring-3 painter (`unaos/crates/user-aether/src/paint.rs` ~:440) still paints
   in tree order; port the host's `floats_last` ordering (owed AETHER-LAYOUT-FLOAT-PAINT-ORDER-KERNEL).
+
+## 2026-12-01 17:30Z CORRECTION (supersedes L10, L12, L16 above)
+
+L10, L12 and L16 asked the local seat to PORT host painter features to the ring-3 painter. That is building one
+capability twice, against BP-handlers-4, BP-shape-2 and R104. They are withdrawn. The job is one paint core under
+`unaos/libs/web/` linked by both faces; it is in `docs/dev/QUEUE.md` (2026-12-01 row). Do not port anything by hand.
+L9, L11, L13, L14, L15 stand (build user-aether on both arches against trunk; shared-core functions; the shell's press
+and key-release routing, which is a face arm).

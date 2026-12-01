@@ -411,3 +411,57 @@ fn lone_atomic_shrink<H: Host>(tree: &mut LayoutTree<H>, k: NodeId, block: bool,
     saved.push((k, kst));
     let _ = tree.taffy.set_style(k, n);
 }
+
+// ---- AETHERRANGERECTSCARETPOINT (LEDGER SR1284): an auto-width float wider than its container shrinks to fit (named tail block) ----
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): CSS 2.2 §10.3.5: a float with `width: auto` is shrink-to-fit,
+/// min(max(preferred minimum, available), preferred). The builder hands a float to taffy as `width: auto` + align-self
+/// START (css.rs `float`), whose column fit answered its max-content even in a narrower container (the audit's 107 in a
+/// 0-wide box). After the taffy pass(es), like [`auto_overflow`]: each float with no author width (`PaintStyle::has_width`)
+/// and with children (a replaced / empty float keeps its size) whose margin box is wider than its container's content
+/// box takes max(`min_content` (its border box), available) for one more pass; a float that fits is untouched. A float
+/// under `overflow-wrap: break-word` / `anywhere` keeps today's road: css.rs stores both as one code and `min_content`
+/// takes their split opportunities, right for anywhere and wrong for break-word (owed AETHER-LAYOUT-FLOAT-SHRINK-
+/// BREAK-WORD). The original style joins the same [`Saved`], so [`restore`] and the kept-tree undo give its `auto` back.
+pub(crate) fn float_shrink<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Saved, min_content: &dyn Fn(&LayoutTree<H>, NodeId) -> f32) -> bool {
+    let mut changed = false;
+    let mut stack = vec![tree.root_node];
+    while let Some(id) = stack.pop() {
+        let kids = tree.taffy.children(id).unwrap_or_default();
+        stack.extend(kids.iter().copied());
+        let Ok(pl) = tree.taffy.layout(id).copied() else { continue };
+        let cb = pl.size.width - pl.padding.left - pl.padding.right - pl.border.left - pl.border.right;
+        for k in kids {
+            let floats = tree.paint_map.get(&k).is_some_and(|p| p.float.is_some_and(|f| f != 0) && p.has_width != Some(true));
+            if !floats || tree.taffy.children(k).unwrap_or_default().is_empty() || wraps_anywhere(tree, k) {
+                continue;
+            }
+            let Ok(kl) = tree.taffy.layout(k).copied() else { continue };
+            let margins = kl.margin.left + kl.margin.right;
+            let w = min_content(tree, k).max(cb - margins);
+            if kl.size.width + margins <= cb + 0.01 || w >= kl.size.width - 0.01 {
+                continue;
+            }
+            let Ok(kst) = tree.taffy.style(k).cloned() else { continue };
+            let edges = kl.padding.left + kl.padding.right + kl.border.left + kl.border.right;
+            let mut n = kst.clone();
+            n.size.width = Dimension::length(if n.box_sizing == taffy::style::BoxSizing::BorderBox { w } else { (w - edges).max(0.0) });
+            saved.push((k, kst));
+            let _ = tree.taffy.set_style(k, n);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Whether box `k` inherits `overflow-wrap` code 1 (break-word / anywhere) from itself or an ancestor.
+fn wraps_anywhere<H: Host>(tree: &LayoutTree<H>, k: NodeId) -> bool {
+    let mut cur = Some(k);
+    while let Some(c) = cur {
+        if let Some(v) = tree.paint_map.get(&c).and_then(|p| p.overflow_wrap) {
+            return v == 1;
+        }
+        cur = tree.taffy.parent(c);
+    }
+    false
+}
