@@ -28841,3 +28841,33 @@ fn striafreezemix_face_refuses_inside_a_transition() {
     assert_eq!(face.state.undo_depth(), 1);
     println!("striafreezemix: freeze at 12 inside a 4-tick dissolve -> refused by name; at 10 -> the hold");
 }
+
+// ---- STRIAFREEZELOOK (LEDGER SR9862): the hold keeps the frozen clip's look on the face's preview (named tail block) ----
+
+/// synth_fixture (V1 A[13,23)@0 | B@10 | A@25) with V1's first clip cropped to its left half: `freeze` at 5 lays a hold whose
+/// preview (`nle_face::preview`, THE frame road) on ticks 5 / 30 / 54 is the cropped picture tick 5 showed before the freeze,
+/// not the uncropped one; one undo step.
+#[test]
+fn striafreezelook_face_holds_the_cropped_picture() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, preview, synth_fixture};
+    use timeline_core::Crop;
+    let (tl, src) = synth_fixture();
+    let (_, frames) = synth_fixture();
+    let whole = preview(&tl, &frames, 5).unwrap().expect("a frame at 5");
+    let tl = tl.set_crop(0, 0, Crop { l: 0, t: 0, r: 500, b: 0 }).unwrap();
+    let cropped = preview(&tl, &frames, 5).unwrap().expect("a cropped frame at 5");
+    assert_ne!(cropped, whole, "the crop shows");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    assert!(face.verb("freeze"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let fr = face.state.timeline.clone();
+    assert_eq!(fr.tracks[0].clips[1].crop, Crop { l: 0, t: 0, r: 500, b: 0 }, "the hold keeps the crop");
+    for t in [5, 30, 54] {
+        let got = preview(&fr, &frames, t).unwrap().expect("a hold frame");
+        assert_eq!(got, cropped, "tick {t} shows the cropped frozen frame");
+        assert_ne!(got, whole, "tick {t} is not the uncropped frame");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striafreezelook: freeze at 5 on a left-half crop -> the hold previews cropped on 5 / 30 / 54; one undo");
+}

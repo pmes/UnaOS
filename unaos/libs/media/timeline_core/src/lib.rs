@@ -2732,7 +2732,7 @@ impl Timeline {
         let (track, ci) = crate::schedule::top(self, Kind::Video, t).ok_or(EditError::NoClip)?;
         let c = self.tracks[track].clips[ci];
         let f = c.src_at(t);
-        let hold = Clip::new(c.src, f, f + 1, t).at_rate(hold_rate(ticks)); if hold.len() != ticks { return Err(EditError::Hold); } // STRIAFREEZELEN (SR916): an inexact hold refused by name
+        let hold = c.held(f, t).at_rate(hold_rate(ticks)); if hold.len() != ticks { return Err(EditError::Hold); } // STRIAFREEZELEN (SR916): an inexact hold refused by name; STRIAFREEZELOOK (SR9862): the frozen clip's value, timing replaced (file tail)
         Ok((self.place(track, hold, Mode::Insert)?, track))
     }
 }
@@ -8180,5 +8180,185 @@ mod striafreezemix_tests {
         st.seek(20);
         assert_eq!(st.verb("freeze"), Some(Ok(())));
         assert_eq!(st.undo_depth(), 1, "the cut tick holds in one commit");
+    }
+}
+// ---- STRIAFREEZELOOK (LEDGER SR9862): the hold is the frozen clip's value, timing replaced (named tail block) ----
+// NLE-FREEZE-LOOK. `Timeline::freeze` once built its hold with `Clip::new`, which carries only the source and the frame, so
+// a freeze on a cropped, graded, placed or half-opaque clip held the uncropped, ungraded, whole-frame, opaque picture: not
+// what the preview showed. The hold is now [`Clip::held`]: the frozen clip's VALUE by struct update, its timing replaced
+// (source window = the one frame `f..f+1`, `at` = the playhead; the caller's `at_rate(hold_rate(n))` sets the rate). The
+// key clock (`key_tick` / `src_tick` / `pan_at`: `src_in + (t - at)`) is relative to the clip's own start, so copied keys
+// would ANIMATE across a hold: keyed opacity and placement collapse to their value at the frozen tick through THE one
+// evaluators (`Clip::opacity_at`, `Clip::xform_at`) and their keys are cleared. Reset: the fades (they belong to the clip's
+// head / tail, which `split_at`'s two halves keep), the sound keys `gain_env` / `pan_keys` (clock-bound; never heard on a
+// video track), `reverse` (a one-tick span shows `f` either way), `off` (a hold is shown) and `group` (a hold is a new clip
+// the person made, never a third link member on one track; the split halves keep their group as before). Kept: `src`,
+// `crop`, `grade`, `gain_cdb`, `pan_cq8`, `label`, `name`. A default-look clip gives the hold `Clip::new` gave, field by field.
+// The kernel Player reads a hold's look only through timeline_core (`grade_at`, `schedule::step_opacity`, `place_step`, its
+// crop road): no vplay.rs edit.
+
+impl Clip {
+    // A NEW `Clip` FIELD MUST BE SORTED HERE (kept by `..*self`, collapsed, or reset) and in `striafreezelook_every_field_sorted`.
+    /// STRIAFREEZELOOK: this clip held on source tick `f` from timeline tick `t` (the caller sets the hold rate): its picture
+    /// state kept, keyed opacity / placement collapsed to their value at `t`, the head / tail and clock-bound fields reset.
+    pub fn held(&self, f: i64, t: i64) -> Clip {
+        Clip { src_in: f, src_out: f + 1, at: t, opacity: self.opacity_at(t), opacity_keys: OpacityKeys::NONE, xform: self.xform_at(t), xkeys: XKeys::NONE, fade_in: 0, fade_out: 0, gain_env: GainEnv::EMPTY, pan_keys: PanKeys::EMPTY, reverse: false, off: false, group: 0, ..*self }
+    }
+}
+
+#[cfg(test)]
+mod striafreezelook_tests {
+    extern crate std;
+    use super::*;
+
+    const HALF_LEFT: Crop = Crop { l: 0, t: 0, r: 500, b: 0 };
+    const WARM: Grade = Grade { brightness: 100, contrast: -50, saturation: 200 };
+    const CORNER: Xform = Xform { x: 100, y: 100, s: 500 };
+
+    /// V1: A[0,20)@0 (cropped to its left half, opacity 50, graded, placed, labelled, named, grouped) and B[0,10)@30; A1: A[0,20)@0.
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        let looked = Clip { crop: HALF_LEFT, opacity: 50, grade: WARM, xform: CORNER, label: 3, name: ClipName::new("take").unwrap(), group: 7, ..Clip::new(a, 0, 20, 0) };
+        tl.tracks[0].clips = alloc::vec![looked, Clip::new(b, 0, 10, 30)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl
+    }
+
+    #[test]
+    fn striafreezelook_hold_keeps_the_look() {
+        let tl = fixture();
+        let (fr, track) = tl.freeze(7, 50).unwrap();
+        assert_eq!(track, 0);
+        let h = fr.tracks[0].clips[1];
+        assert_eq!((h.src_in, h.src_out, h.at, h.rate_q16, h.len()), (7, 8, 7, 1311, 50), "the timing is the hold's");
+        assert_eq!(h.crop, HALF_LEFT, "the crop is kept: the left half, as the preview showed");
+        assert_eq!(h.opacity, 50, "the opacity is kept");
+        assert_eq!(h.grade, WARM, "the grade is kept");
+        assert_eq!(h.xform, CORNER, "the placement is kept");
+        assert_eq!(h.label, 3, "the label is kept");
+        assert_eq!(h.name.as_str(), "take", "the name is kept");
+        assert_eq!(h.group, 0, "a hold is a new clip: no link group");
+        assert_eq!((fr.tracks[0].clips[0].group, fr.tracks[0].clips[2].group), (7, 7), "the split halves keep their group");
+        assert!((7..57).all(|t| h.src_at(t) == 7 && h.opacity_at(t) == 50 && h.xform_at(t) == CORNER), "a still picture");
+        std::println!("striafreezelook: freeze at 7 on a cropped / 50 % / graded / placed clip -> the hold keeps all four");
+    }
+
+    #[test]
+    fn striafreezelook_keys_collapse_to_the_frozen_tick() {
+        let mut tl = fixture();
+        let c = &mut tl.tracks[0].clips[0];
+        c.opacity_keys = OpacityKeys::NONE.with(0, 0).unwrap().with(20, 100).unwrap();
+        c.xkeys = XKeys::NONE.with(0, Xform::NONE).unwrap().with(20, CORNER).unwrap();
+        let frozen = tl.tracks[0].clips[0];
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        let h = fr.tracks[0].clips[1];
+        assert_eq!(h.opacity, frozen.opacity_at(7), "the keyed opacity at the frozen tick");
+        assert_ne!(h.opacity, OPAQUE, "the keys moved the opacity at 7");
+        assert_eq!(h.xform, frozen.xform_at(7), "the keyed placement at the frozen tick");
+        assert_ne!(h.xform, Xform::NONE, "the keys moved the placement at 7");
+        assert_eq!((h.opacity_keys, h.xkeys), (OpacityKeys::NONE, XKeys::NONE), "the keys are cleared");
+        assert!((7..57).all(|t| h.opacity_at(t) == h.opacity && h.xform_at(t) == h.xform), "the hold does not animate");
+        std::println!("striafreezelook: keyed opacity {} and placement {:?} at 7 held constant", h.opacity, h.xform);
+    }
+
+    #[test]
+    fn striafreezelook_every_field_sorted() {
+        // A full literal: a new `Clip` field fails to compile here until it is sorted below and in `Clip::held`.
+        let c = Clip {
+            src: SourceId(1),
+            src_in: 4,
+            src_out: 24,
+            at: 10,
+            gain_cdb: -300,
+            fade_in: 2,
+            fade_out: 3,
+            rate_q16: 0x2_0000,
+            crop: HALF_LEFT,
+            opacity: 50,
+            group: 7,
+            grade: WARM,
+            pan_cq8: -40,
+            xform: CORNER,
+            xkeys: XKeys::NONE.with(4, Xform::PIP).unwrap(),
+            opacity_keys: OpacityKeys::NONE.with(4, 30).unwrap(),
+            pan_keys: PanKeys::EMPTY.with(4, 60).unwrap(),
+            gain_env: GainEnv::EMPTY.with(4, -600).unwrap(),
+            reverse: true,
+            off: true,
+            label: 3,
+            name: ClipName::new("take").unwrap(),
+        };
+        let t = 12;
+        let f = c.src_at(t);
+        let h = c.held(f, t).at_rate(hold_rate(50));
+        // identity: kept.
+        assert_eq!(h.src, c.src);
+        assert_eq!(h.label, c.label);
+        assert_eq!(h.name, c.name);
+        // timing: replaced.
+        assert_eq!((h.src_in, h.src_out, h.at, h.rate_q16), (f, f + 1, t, hold_rate(50)));
+        assert!(!h.reverse, "reset: a one-tick span shows f either way");
+        // picture: kept, or collapsed to the value at `t` with the keys cleared.
+        assert_eq!(h.crop, c.crop);
+        assert_eq!(h.grade, c.grade);
+        assert_eq!((h.opacity, h.opacity_keys), (c.opacity_at(t), OpacityKeys::NONE));
+        assert_eq!(h.opacity, 30, "the one point's percent");
+        assert_eq!((h.xform, h.xkeys), (c.xform_at(t), XKeys::NONE));
+        assert_eq!(h.xform, Xform::PIP, "the one point's placement");
+        // sound: the statics kept, the head / tail and the clock-bound keys reset.
+        assert_eq!((h.gain_cdb, h.pan_cq8), (c.gain_cdb, c.pan_cq8));
+        assert_eq!((h.fade_in, h.fade_out), (0, 0));
+        assert_eq!(h.gain_env, GainEnv::EMPTY);
+        assert_eq!(h.pan_keys, PanKeys::EMPTY);
+        // switches: reset.
+        assert!(!h.off, "a hold is shown");
+        assert_eq!(h.group, 0, "a hold is a new clip: no link group");
+        std::println!("striafreezelook: every Clip field sorted (kept / replaced / collapsed / reset)");
+    }
+
+    #[test]
+    fn striafreezelook_default_look_unchanged() {
+        let mut tl = fixture();
+        let a = tl.tracks[0].clips[0].src;
+        tl.tracks[0].clips[0] = Clip::new(a, 0, 20, 0);
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        assert_eq!(fr.tracks[0].clips[1], Clip::new(a, 7, 8, 7).at_rate(hold_rate(50)), "a default-look clip holds as before");
+    }
+
+    #[test]
+    fn striafreezelook_freeze_all_keeps_the_look() {
+        let tl = fixture();
+        let (fr, track) = tl.freeze_all(7, 50).unwrap();
+        let h = fr.tracks[track].clips[1];
+        assert_eq!((h.crop, h.opacity, h.grade, h.xform, h.group), (HALF_LEFT, 50, WARM, CORNER, 0));
+        assert_eq!(fr.tracks[1].clips[1].at, 57, "A1 takes the gap");
+    }
+
+    #[test]
+    fn striafreezelook_edl_round_trip() {
+        let mut tl = fixture();
+        tl.tracks.remove(1);
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        let s = crate::edl::write(&fr, "LOOK").unwrap();
+        assert_eq!(s.matches("M2 ").count(), 1, "{s}");
+        let back = crate::edl::parse(&s, 25).unwrap();
+        assert_eq!(back, fr, "{s}");
+        assert_eq!(crate::edl::write(&back, "LOOK").unwrap(), s, "write(parse(write)) byte-identical");
+    }
+
+    #[test]
+    fn striafreezelook_one_undo_step() {
+        let tl = fixture();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.seek(7);
+        assert_eq!(st.verb("freeze"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.timeline.tracks[0].clips[1].crop, HALF_LEFT);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores the whole timeline");
     }
 }
