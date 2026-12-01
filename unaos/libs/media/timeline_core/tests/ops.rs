@@ -13075,6 +13075,6 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     let kept = tl.set_keep_pitch(0, 0, true).unwrap();
     assert!(kept.tracks[0].clips[0].keep_pitch, "the 1x clip carries the flag");
     assert!(tl.freeze(5, 25).is_ok(), "the same freeze on a tape-pitch clip lays the hold");
-    assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "the hold keeps the flag at a rate below the stretch's range");
+    assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
