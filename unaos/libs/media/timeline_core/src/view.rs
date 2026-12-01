@@ -9131,7 +9131,7 @@ mod tick_mark_tests {
 // ---- STRIADRAGNOTETC (LEDGER SR9190): the transition edge drag's note and the note's tick formatter (named tail block) ----
 // SR9170's `Drag::finish_note` said nothing for a transition edge drag (owed NLE-DRAG-NOTES-TRANSITION) and printed its ticks
 // bare. It now takes ONE tick formatter (timeline_core holds no face state: the face passes the unit it shows; the kernel
-// Player, and the host face until the `tc` unit of SR872 / SR908 / SR9018 folds, pass [`note_ticks`]), and a transition edge
+// Player passes [`note_ticks`]; the host face its `tc` unit through [`tc_readout`], plain ticks off: SR9969), and a transition edge
 // says `transition-in|out: <len> -> <len>` read before the commit. The landed length is ONE fn, [`Drag::transition_dur`],
 // that `finish_transition` commits and the note names.
 

@@ -28956,3 +28956,37 @@ fn striapointnavopacity_face_alt_period() {
     assert_eq!(face.state.playhead, 14);
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
 }
+
+// ---- STRIADRAGNOTESTCHOST (LEDGER SR9969): the drag note's tick in the face's tc unit (named tail block) ----
+
+/// M3: SR9113's fixture drag (V1's B[0,10)@10, the point at source tick 2 dragged 2 ticks right, landing at timeline tick
+/// 14 at 25 fps) under each tc unit, a fresh face each: the note's tick reads in the unit (off and frames plain ticks); the
+/// words around it are unchanged; `tc` adds no undo step and the drag is one.
+#[test]
+fn striadragnotestchost_face_opacity_note_follows_the_unit() {
+    for (unit, note) in [
+        ("tc off", "opacity key: 40 % at 14"),
+        ("tc timecode", "opacity key: 40 % at 00:00:00:14"),
+        ("tc frames", "opacity key: 40 % at 14"),
+        ("tc seconds", "opacity key: 40 % at 0.56 s"),
+    ] {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.select(0, 1).unwrap();
+        face.state.seek(12);
+        assert!(face.verb("opacity-key 40"));
+        face.state.seek(18);
+        assert!(face.verb("opacity-key 80"));
+        assert!(face.verb(unit));
+        assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 2), "{unit}: a view word");
+        let z = face.layout().zoom as f64;
+        let (x, y) = striaopacitydragpt_point(&face, 0, 12);
+        face.on(&nle3eslipdrag_btn(true, x, y, 0));
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::OpacityKey), "{unit}");
+        face.on(&bandy::SMessage::BrowserMouseMove(x + 2.0 * z, y, 0));
+        face.on(&nle3eslipdrag_btn(false, x + 2.0 * z, y, 0));
+        assert_eq!(face.state.selected().unwrap().opacity_keys.iter().collect::<Vec<_>>(), vec![(4, 40), (8, 80)], "{unit}");
+        assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (3, None, Some(note)), "{unit}");
+        println!("striadragnotestchost: {unit} -> {note}");
+    }
+}
