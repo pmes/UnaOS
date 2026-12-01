@@ -28877,3 +28877,49 @@ fn striabinmonitor_movie_reel_feeds_what_it_holds() {
     }
     assert!(!src.feeds(SourceId(9), Kind::Video), "an unknown id feeds nothing");
 }
+
+// ---- STRIABINMONITORUNUSEDLAY (LEDGER SR10012): the bin's plain click on an unused sequence reel lays it (named tail block) ----
+// `Face::bin_unused` reads SR9919's `Sources::feeds`, so a plain click on an unused open sequence reel lays it on the first
+// video track (ONE commit, one undo step) instead of the word road's `no such track`. Written, not run.
+
+/// A face whose one reel SHOT is an open sequence on no track, the playhead at 3; and the timeline before the click.
+fn striabinmonitorunusedlay_face(name: &str) -> (Face, Timeline) {
+    let (face, _, pat) = striaseqimport_face(name);
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None);
+    face.state.timeline.tracks[0].clips.clear();
+    face.state.deselect();
+    face.state.seek(3);
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+#[test]
+fn striabinmonitorunusedlay_click_lays_an_unused_sequence_reel() {
+    let (mut face, tl0) = striabinmonitorunusedlay_face("binunusedlay-click");
+    let depth = face.state.undo_depth();
+    assert!(striaseqbin_click(&mut face, 0));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let laid = Clip::new(SourceId(0), 0, 3, 3);
+    assert_eq!(face.state.timeline, tl0.place(0, laid, timeline_core::Mode::Insert).unwrap(), "laid on V1 at the playhead");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert_eq!((face.state.selected(), face.state.playhead), (Some(laid), 6));
+    assert!(face.dirty());
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striabinmonitorunusedlay: a click on the unused sequence reel SHOT lays 0..3 at 3 on V1, one undo step");
+}
+
+#[test]
+fn striabinmonitorunusedlay_no_video_track_refuses_by_the_word() {
+    let (mut face, _) = striabinmonitorunusedlay_face("binunusedlay-novideo");
+    face.state.timeline.tracks.clear();
+    face.state.timeline.add_track(Kind::Audio);
+    let tl0 = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(striaseqbin_click(&mut face, 0));
+    assert_eq!(face.last_error.take().as_deref(), Some("insert SHOT 0 3: no such track"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, depth), "nothing laid, no undo step");
+    println!("striabinmonitorunusedlay: no video track -> insert SHOT 0 3: no such track");
+}

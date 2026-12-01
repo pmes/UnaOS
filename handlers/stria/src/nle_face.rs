@@ -6752,8 +6752,8 @@ impl Face {
 // The bin reaches every source: the wheel over the bin Surface moves its first shown row `BinSurface::top` one row per
 // [`WHEEL_STEP`] notch (down = later rows), clamped by timeline_core view's `bin_clamp`, and view's `paint_bin_from` /
 // `bin_hit_from` shift by that ONE offset. A reel that sits on no track yet is laid on the first track of a kind its media
-// holds (`Sources::holds`: video first, else audio) through `EditorState::place_at_playhead`, the road SR852's
-// `insert_reel` ends in (ONE commit, one undo step); a reel with no media opened keeps the word road and its refusal.
+// feeds (`Sources::feeds`: video first, else audio; an open sequence reel feeds video, SR10012) through `EditorState::place_at_playhead`, the road SR852's
+// `insert_reel` ends in (ONE commit, one undo step); a reel that feeds nothing keeps the word road and its refusal.
 
 impl Face {
     /// The wheel over the bin: `dy` accumulates (thousandths, the remainder kept) and each whole [`WHEEL_STEP`] moves the
@@ -6771,13 +6771,13 @@ impl Face {
     }
     /// A click on bin row `i` whose reel sits on no track: laid at the playhead on the first track of a kind its media
     /// holds (`Some(true)`; no such track: the word's refusal by name on the message line). `None` for a reel on a track
-    /// or one with no media opened (the word road decides).
+    /// or one that feeds no kind (no media opened, no open sequence: `Sources::feeds`; the word road decides).
     fn bin_unused(&mut self, i: usize, range: Option<(i64, i64)>) -> Option<bool> { // STRIABINTHREE (SR9025): the source range (None: the whole reel)
         let r = view::bin_rows(&self.state.timeline).into_iter().nth(i)?;
         if r.kind != view::BinKind::Unused {
             return None;
         }
-        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(r.src, *k)).collect();
+        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(r.src, *k)).collect(); // STRIABINMONITORUNUSEDLAY (SR10012): an open sequence reel feeds video (nle.rs SR9919 tail)
         if held.is_empty() {
             return None;
         }
@@ -20118,3 +20118,6 @@ impl Face {
         Some(true)
     }
 }
+// ---- STRIABINMONITORUNUSEDLAY (LEDGER SR10012): the bin's plain click lays an unused sequence reel (named tail block) ----
+// No fn of its own: `Face::bin_unused` takes its kinds from SR9919's `nle::Sources::feeds`, so an unused open image sequence
+// reel's plain click (or row range) lays it on the first video track in ONE commit instead of falling to the word road.
