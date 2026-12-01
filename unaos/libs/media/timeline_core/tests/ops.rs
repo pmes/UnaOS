@@ -9243,8 +9243,8 @@ fn striaclipdurationrate_fast_clip_by_timeline_ticks() {
 }
 
 /// A 0.5x clip 0..10@0 (len 20): 24 ticks take 12 source ticks; 21 has no source span (off the 0.5x grid) and is refused
-/// `Rate`, nothing changed. NLE-CLIP-DURATION-STEP-RATE (owed): `duration+` steps one tick, so on this clip it is refused
-/// `Rate` every time.
+/// `Rate`, nothing changed. `duration+` steps to the next frame-grid length, 22 (src_out 11), one commit
+/// (STRIACLIPDURATIONSTEPRATE SR9854).
 #[test]
 fn striaclipdurationrate_slow_clip_on_and_off_grid() {
     use timeline_core::editor::EditorState;
@@ -9260,9 +9260,9 @@ fn striaclipdurationrate_slow_clip_on_and_off_grid() {
     let mut st = EditorState::new(tl.clone());
     st.select(0, 0).unwrap();
     assert_eq!(st.verb("duration 21"), Some(Err(EditError::Rate)));
-    assert_eq!(st.verb("duration+"), Some(Err(EditError::Rate)), "the owed step gap");
-    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
-    println!("striaclipdurationrate: 0.5x 24 -> src_out 12; 21 and duration+ refused {}", EditError::Rate);
+    assert_eq!(st.verb("duration+"), Some(Ok(())), "the next frame-grid length");
+    assert_eq!((st.timeline.tracks[0].clips[0].src_out, st.undo_depth()), (11, 1));
+    println!("striaclipdurationrate: 0.5x 24 -> src_out 12; 21 refused {}; duration+ -> 22", EditError::Rate);
 }
 
 /// A reversed clip shows `src_in` at its end, so its length moves `src_in` and keeps `at` (the parent's `trim_out` moved
@@ -9308,4 +9308,92 @@ fn striaclipdurationrate_editor_words_one_commit() {
     assert_eq!(st.verb("duration+"), Some(Ok(())));
     assert_eq!((st.selected().map(|c| (c.len(), c.src_out)), st.undo_depth()), (Some((11, 62)), 1));
     println!("striaclipdurationrate: duration 15 one commit; duration+ -> 11");
+}
+
+// ---- STRIACLIPDURATIONSTEPRATE (LEDGER SR9854): a slow clip's duration step to the next frame-grid length (named tail block) ----
+
+/// One video track holding `clip` (source A, 200 ticks), validated.
+fn striaclipdurationsteprate_one(clip: impl Fn(SourceId) -> Clip) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 200);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![clip(a)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// The parent's 0.5x clip 0..10@0 (len 20): `duration+` is len 22 (src_out 11), one undo step, and the note words it;
+/// `duration-` twice from there is len 18 (src_out 9); a 0.5x clip 0..1 (len 2) cannot step below one source frame:
+/// `duration-` is `Duration`, unchanged, no undo step.
+#[test]
+fn striaclipdurationsteprate_slow_steps_on_grid() {
+    use timeline_core::editor::EditorState;
+    let tl = striaclipdurationsteprate_one(|a| Clip::new(a, 0, 10, 0).at_rate(0x8000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration+"), Some(Ok(())));
+    assert_eq!((st.selected().map(|c| (c.src_out, c.len())), st.undo_depth()), (Some((11, 22)), 1));
+    assert_eq!(st.duration_note().as_deref(), Some("duration: 22 (00:00:00:22)"));
+    assert_eq!(st.verb("duration-"), Some(Ok(())));
+    assert_eq!(st.verb("duration-"), Some(Ok(())));
+    assert_eq!((st.selected().map(|c| (c.src_out, c.len())), st.undo_depth()), (Some((9, 18)), 3));
+    let one = striaclipdurationsteprate_one(|a| Clip::new(a, 0, 1, 0).at_rate(0x8000));
+    assert_eq!(one.tracks[0].clips[0].len(), 2);
+    let mut st = EditorState::new(one.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration-"), Some(Err(EditError::Duration)), "below one source frame");
+    assert_eq!((&st.timeline, st.undo_depth()), (&one, 0));
+    println!("striaclipdurationsteprate: 0.5x 20 -> 22 -> 18; 0..1 duration- refused {}", EditError::Duration);
+}
+
+/// At 0.4x (0x6666) 0..10 is len 26; `duration+` is len 28 (src_out 11), never `Rate`.
+#[test]
+fn striaclipdurationsteprate_odd_slow_rate() {
+    use timeline_core::editor::EditorState;
+    let tl = striaclipdurationsteprate_one(|a| Clip::new(a, 0, 10, 0).at_rate(0x6666));
+    assert_eq!(tl.tracks[0].clips[0].len(), 26);
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration+"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| (c.src_out, c.len())), Some((11, 28)));
+    println!("striaclipdurationsteprate: 0.4x 26 -> 28");
+}
+
+/// A reversed 0.5x clip 10..20@0 (len 20) steps on the side the parent's `rated_duration` picks (its start shows
+/// `src_out`, its end `src_in`): `duration+` is 9..20@0 len 22, `duration-` from the original 11..20@0 len 18.
+#[test]
+fn striaclipdurationsteprate_reversed_slow() {
+    use timeline_core::editor::EditorState;
+    let tl = striaclipdurationsteprate_one(|a| Clip::new(a, 10, 20, 0).at_rate(0x8000).reversed(true));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration+"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| (c.src_in, c.src_out, c.at, c.len())), Some((9, 20, 0, 22)));
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration-"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| (c.src_in, c.src_out, c.at, c.len())), Some((11, 20, 0, 18)));
+    println!("striaclipdurationsteprate: reversed 0.5x 20 -> 9..20 (22) / 11..20 (18)");
+}
+
+/// At 1x and faster the step stays one tick: on the parent's fast track the 2x clip B `duration+` is len 11 (src_out 62)
+/// and the 1x clip A `duration-` is the parent's `trim_out(0, 0, 9)`; a reversed 1x clip 10..20@0 `duration-` is 11..20@0.
+#[test]
+fn striaclipdurationsteprate_one_tick_pinned() {
+    use timeline_core::editor::EditorState;
+    let tl = striaclipdurationrate_fast_track();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("duration+"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| (c.len(), c.src_out)), Some((11, 62)));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration-"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.trim_out(0, 0, 9).unwrap());
+    let rev = striaclipdurationsteprate_one(|a| Clip::new(a, 10, 20, 0).reversed(true));
+    let mut st = EditorState::new(rev);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("duration-"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| (c.src_in, c.src_out, c.at, c.len())), Some((11, 20, 0, 9)));
+    println!("striaclipdurationsteprate: 2x 10 -> 11; 1x 10 -> 9; reversed 1x 10 -> 9");
 }
