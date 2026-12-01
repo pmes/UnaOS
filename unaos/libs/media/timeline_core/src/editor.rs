@@ -1750,8 +1750,7 @@ impl EditorState {
     /// Unlink the selected clips (one commit; none linked commits nothing).
     pub fn unlink_selected(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
-        let tl = &self.timeline;
-        if !self.set.iter().any(|&(t, i)| tl.tracks.get(t).and_then(|tr| tr.clips.get(i)).is_some_and(|c| c.group != 0)) {
+        if self.linked_count() == 0 { // STRIALINKNOTECOUNTUNLINK (SR9884): the one linked rule, SR9394's linked_count
             return Ok(());
         }
         let tl = self.timeline.set_group(&self.set, 0)?;
