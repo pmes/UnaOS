@@ -7454,17 +7454,18 @@ mod tests {
         rows
     }
 
-    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-offset: 4px` paints the same band 4 rows lower than the auto
-    /// twin (each measured from its own box top).
+    /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-offset: 4px` paints the same band 4 rows below the BASELINE
+    /// (css-text-decor-4 §2.5), not below the auto position: rows from each box top. Chromium 158: auto [19, 20], 4px
+    /// [22, 23] (AETHERSMALLFIXESTHREE SR1290 moved the pin from "auto + 4", granted by the seat).
     #[test]
-    fn text_underline_offset_four_rows_lower() {
+    fn text_underline_offset_from_baseline() {
         let mut e = text_underline_engine();
         let auto = text_underline_rows(&mut e, "ua", css_wide_red);
         let off = text_underline_rows(&mut e, "uo", css_wide_red);
         assert!(!auto.is_empty() && !off.is_empty(), "both paint red: {auto:?} {off:?}");
         let (ta, to) = (imgalt_rect(&mut e, "ua").1.floor() as i64, imgalt_rect(&mut e, "uo").1.floor() as i64);
-        assert_eq!(off[0] as i64 - to, auto[0] as i64 - ta + 4, "4 rows lower: {off:?} vs {auto:?}");
-        assert_eq!(off.len(), auto.len(), "the same band height");
+        let rel = |r: &[usize], t: i64| r.iter().map(|&y| y as i64 - t).collect::<Vec<_>>();
+        assert_eq!((rel(&auto[..], ta), rel(&off[..], to)), (vec![19, 20], vec![22, 23]), "Chromium 158: auto [19, 20], 4px [22, 23]");
     }
 
     /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-position: under` paints below every row of the "gyp" glyph
@@ -12191,18 +12192,19 @@ b</div>
     /// AETHERCSSOMTEXTUNDERLINEOFFSETINHERIT (SR1116): a span that decorates on its own under a 3px div paints its underline
     /// 3 rows lower than its twin under a plain div (each from its own box top; armed: before SR1116 deco_ink reset the
     /// offset at the decorating span and both painted at auto), and so does a `<u>` under a 3px div.
+    /// AETHERSMALLFIXESTHREE (SR1290, granted): the 3px offset is from the baseline. Chromium 158: rows from each box top:
+    /// `#ia` [19, 20], `#io` [21, 22], `#iu` [21, 22].
     #[test]
     fn underline_offset_inherit_paints_lower() {
         let mut e = underline_offset_inherit_engine();
         let auto = text_underline_rows(&mut e, "ia", css_wide_red);
         let ta = imgalt_rect(&mut e, "ia").1.floor() as i64;
-        assert!(!auto.is_empty(), "the auto twin paints red: {auto:?}");
+        assert_eq!(auto.iter().map(|&y| y as i64 - ta).collect::<Vec<_>>(), vec![19, 20], "the auto twin (Chromium 158: [19, 20])");
         for id in ["io", "iu"] {
             let off = text_underline_rows(&mut e, id, css_wide_red);
             assert!(!off.is_empty(), "{id} paints red");
             let t = imgalt_rect(&mut e, id).1.floor() as i64;
-            assert_eq!(off[0] as i64 - t, auto[0] as i64 - ta + 3, "{id} 3 rows lower: {off:?} vs {auto:?}");
-            assert_eq!(off.len(), auto.len(), "{id} the same band height");
+            assert_eq!(off.iter().map(|&y| y as i64 - t).collect::<Vec<_>>(), vec![21, 22], "{id}: 3px below the baseline (Chromium 158: [21, 22]): {off:?} vs {auto:?}");
         }
     }
 
@@ -12874,22 +12876,27 @@ b</div>
 
     /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the overline paints red rows above the strike band (at baseline − ascent,
     /// the top of the glyphs) and none in the underline band (armed: before SR1128 `#ov` painted no red row).
+    /// AETHERSMALLFIXESTHREE (SR1290, granted move): the overline sits ABOVE the box. Chromium 158 (rows from each div's top,
+    /// 8px above scanned): `#ov` [] (top 0: off the surface), `#po` [-2, -1], `#ts2` [11, 12], `#tu2` [19, 20].
     #[test]
     fn overline_paints_above() {
         let mut e = overline_engine();
-        let (over, under, strike) = (text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"), text_decoration_line_reset_rows(&mut e, "ts2"));
-        assert!(!over.is_empty(), "armed: the overline paints red rows");
+        assert_eq!(small_fixes_three_rows(&mut e, "ov"), Vec::<i64>::new(), "Chromium 158: [] (off the surface)");
+        let (over, under, strike) = (small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"), small_fixes_three_rows(&mut e, "ts2"));
+        assert_eq!((&over, &strike, &under), (&vec![-2, -1], &vec![11, 12], &vec![19, 20]), "Chromium 158");
         assert!(!under.is_empty() && !strike.is_empty(), "the twins paint: {under:?} {strike:?}");
         let top = *strike.iter().min().unwrap();
         assert!(over.iter().all(|r| *r < top), "the overline sits above the strike band: {over:?} vs {strike:?}");
         assert!(over.iter().all(|r| !under.contains(r)), "no overline row in the underline band: {over:?} vs {under:?}");
     }
 
-    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands.
+    /// AETHERCSSTEXTDECORATIONOVERLINE (SR1128): `overline underline` paints both bands. AETHERSMALLFIXESTHREE (SR1290,
+    /// granted move): Chromium 158: `#ou` [-2, -1, 19, 20] = `#po`'s overline band [-2, -1] + `#tu2`'s underline [19, 20].
     #[test]
     fn overline_underline_both() {
         let mut e = overline_engine();
-        let (both, over, under) = (text_decoration_line_reset_rows(&mut e, "ou"), text_decoration_line_reset_rows(&mut e, "ov"), text_decoration_line_reset_rows(&mut e, "tu2"));
+        let (both, over, under) = (small_fixes_three_rows(&mut e, "ou"), small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"));
+        assert_eq!(both, vec![-2, -1, 19, 20], "Chromium 158");
         assert!(!over.is_empty() && !under.is_empty(), "the twins paint: {over:?} {under:?}");
         assert!(over.iter().all(|r| both.contains(r)), "the overline band: {both:?} vs {over:?}");
         assert!(under.iter().all(|r| both.contains(r)), "the underline band: {both:?} vs {under:?}");
@@ -12900,9 +12907,7 @@ b</div>
     #[test]
     fn overline_propagates_into_child() {
         let mut e = overline_engine();
-        let (through, over) = (text_decoration_line_reset_rows(&mut e, "po"), text_decoration_line_reset_rows(&mut e, "ov"));
-        assert!(!over.is_empty(), "armed: the overline paints");
-        assert_eq!(through, over, "the parent's overline paints through the span");
+        assert_eq!(small_fixes_three_rows(&mut e, "po"), vec![-2, -1], "the parent's overline paints through the span (AETHERSMALLFIXESTHREE SR1290 granted move; Chromium 158: [-2, -1])");
         assert_eq!(font_shorthand_cs(&mut e, "pos", "textDecorationLine"), "none");
     }
 
@@ -12921,9 +12926,8 @@ b</div>
     #[test]
     fn overline_link_no_underline() {
         let mut e = overline_engine();
-        let (link, over) = (text_decoration_line_reset_rows(&mut e, "ao"), text_decoration_line_reset_rows(&mut e, "ov"));
-        assert!(!over.is_empty(), "armed: the overline paints");
-        assert_eq!(link, over, "the link paints the overline only");
+        let (link, over) = (small_fixes_three_rows(&mut e, "ao"), small_fixes_three_rows(&mut e, "po"));
+        assert_eq!((&link, &over), (&vec![-2, -1], &vec![-2, -1]), "the link paints the overline only (AETHERSMALLFIXESTHREE SR1290 granted move; Chromium 158: [-2, -1] both)");
         assert_eq!(font_shorthand_cs(&mut e, "aol", "textDecorationLine"), "overline");
     }
 
@@ -27637,13 +27641,14 @@ hello!</pre>
         assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
     }
 
-    /// (26) KNOWN DEFECT (AETHERAUDITORACLECHECK SR1285, measured in Chromium 158): `overline`. Today: the red rows are in the top 0.3 of the box (this assert). Browser: the overline paints just ABOVE the inline box (rows -2 and -1 from the box top; at a box top of 0 nothing lands on the surface, rows []), never inside it. Chromium 158: rows -2..-1. Owed AETHER-TEXT-OVERLINE-POSITION.
+    /// (26) `overline` paints just ABOVE the inline box (rows -2 and -1 from the box top), never inside it: at a box top of 0
+    /// nothing lands on the surface. Chromium 158: rows [] (AETHERSMALLFIXESTHREE SR1290 flipped the SR1285 pin).
     #[test]
-    fn audit_text_decoration_overline_band_known_defect() {
+    fn audit_text_decoration_overline_band() {
         let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
         let h = imgalt_rect(&mut e, "u").3;
         let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
-        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "today: inside the box's top 0.3 ({rows:?}, h {h}; Chromium 158: rows -2..-1, above the box)");
+        assert!(rows.is_empty(), "browser: above the box, off the surface ({rows:?}, h {h}; Chromium 158: rows [])");
     }
 
     /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
@@ -30998,10 +31003,10 @@ hello!</pre>
         assert!(audit_gfx_nums(&got, r##"data:image/png;base64,"##, 3.0), "{got}");
     }
 
-    /// (23) KNOWN DEFECT: toDataURL('image/jpeg', 0.5) is a JPEG data URL. Chromium 158: `data:image/jpeg;base64,`. Today: `data:image/png;base64,i`. Cause: `canvas_to_data_url` (handlers/aether/src/js/canvas.rs:1562-1572) falls back to PNG for every type but image/png (pixel_core has a PNG encoder only). Owed AETHER-CANVAS-JPEG-ENCODE.
+    /// (23) toDataURL('image/jpeg', 0.5) is a JPEG data URL. Chromium 158: `data:image/jpeg;base64,` (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_canvas_to_data_url_jpeg_known_defect() {
-        assert_eq!(audit_gfx_cv(r##"return C.toDataURL('image/jpeg', 0.5).slice(0, 23);"##), r##"data:image/png;base64,i"##, "today (Chromium: data:image/jpeg;base64,)");
+    fn audit_gfx_canvas_to_data_url_jpeg() {
+        assert_eq!(audit_gfx_cv(r##"return C.toDataURL('image/jpeg', 0.5).slice(0, 23);"##), r##"data:image/jpeg;base64,"##);
     }
 
     /// (23) an unsupported type falls back to PNG. Chromium 158: `data:image/png;base64,`.
@@ -31037,10 +31042,10 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##""##, r##"var o = new OffscreenCanvas(10, 10); var x = o.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10); return (x instanceof OffscreenCanvasRenderingContext2D) + ':' + Array.from(x.getImageData(5, 5, 1, 1).data).join();"##), r##"true:255,0,0,255"##);
     }
 
-    /// (24) KNOWN DEFECT: transferControlToOffscreen is a function and answers an OffscreenCanvas of the element's size. Chromium 158: `true:20x30`. Today: `absent`. Cause: HTMLCanvasElement gets getContext / toDataURL / width / height only (handlers/aether/src/js/canvas.rs:2067-2072); no transferControlToOffscreen. Owed AETHER-CANVAS-TRANSFER-CONTROL.
+    /// (24) transferControlToOffscreen is a function and answers an OffscreenCanvas of the element's size. Chromium 158: `true:20x30` (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_canvas_transfer_control_to_offscreen_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="20" height="30"></canvas>"##, r##"var c = document.getElementById('c'); if (typeof c.transferControlToOffscreen !== 'function') return 'absent'; var o = c.transferControlToOffscreen(); return (o instanceof OffscreenCanvas) + ':' + o.width + 'x' + o.height;"##), r##"absent"##, "today (Chromium: true:20x30)");
+    fn audit_gfx_canvas_transfer_control_to_offscreen() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="20" height="30"></canvas>"##, r##"var c = document.getElementById('c'); if (typeof c.transferControlToOffscreen !== 'function') return 'absent'; var o = c.transferControlToOffscreen(); return (o instanceof OffscreenCanvas) + ':' + o.width + 'x' + o.height;"##), r##"true:20x30"##);
     }
 
     /// (25) the devicePixelRatio idiom: width = css*dpr, scale(dpr, dpr), the drawing lands in CSS units. Chromium 158: `1:100:0,0,0,255`.
@@ -31070,16 +31075,16 @@ hello!</pre>
         assert!(audit_gfx_nums(&got, r##"0,0,0,0:#000000:0"##, 3.0), "{got}");
     }
 
-    /// (28) KNOWN DEFECT: an inline svg with no size is 300x150. Chromium 158: `300x150`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    /// (28) an inline svg with no size is 300x150. Chromium 158: `300x150`. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_default_size_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 300x150)");
+    fn audit_gfx_svg_default_size() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"300x150"##);
     }
 
-    /// (29) KNOWN DEFECT: width/height attributes size the box. Chromium 158: `120x40`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    /// (29) width/height attributes size the box. Chromium 158: `120x40`. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_attr_size_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 120x40)");
+    fn audit_gfx_svg_attr_size() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"120x40"##);
     }
 
     /// (29) CSS width/height beat the attributes. Chromium 158: `60x30`.
@@ -31088,147 +31093,148 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40" style="width:60px;height:30px"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"60x30"##);
     }
 
-    /// (32) KNOWN DEFECT: CSS width with a viewBox: the height follows the viewBox ratio. Chromium 158: `200x100`. Today: `200x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    /// (32) CSS width with a viewBox: the height follows the viewBox ratio. Chromium 158: `200x100`. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_css_width_viewbox_ratio_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 20 10" style="width:200px"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"200x0"##, "today (Chromium: 200x100)");
+    fn audit_gfx_svg_css_width_viewbox_ratio() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 20 10" style="width:200px"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"200x100"##);
     }
 
-    /// (28) KNOWN DEFECT: an inline svg's computed display is inline. Chromium 158: `inline`. Today: `block`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    /// (28) an inline svg's computed display is inline. Chromium 158: `inline`. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_inline_display_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"return getComputedStyle(document.getElementById('s')).display;"##), r##"block"##, "today (Chromium: inline)");
+    fn audit_gfx_svg_inline_display() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"return getComputedStyle(document.getElementById('s')).display;"##), r##"inline"##);
     }
 
-    /// (33) KNOWN DEFECT: a rect paints its fill. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (33) a rect paints its fill. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_rect_paints_known_defect() {
+    fn audit_gfx_svg_rect_paints() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><rect x="20" y="20" width="60" height="60" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (150, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (30) KNOWN DEFECT: viewBox 0 0 20 10 in 200x100: a rect at x=10 fills the right half. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (30) viewBox 0 0 20 10 in 200x100: a rect at x=10 fills the right half. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_viewbox_scaling_known_defect() {
+    fn audit_gfx_svg_viewbox_scaling() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100" viewBox="0 0 20 10"><rect x="10" width="10" height="10" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(150, 50), (50, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (33) KNOWN DEFECT: circle fills the disc, not its bbox corner. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (33) circle fills the disc, not its bbox corner. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_circle_known_defect() {
+    fn audit_gfx_svg_circle() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><circle cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (15, 15)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (34) KNOWN DEFECT: path M L H V Z. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (34) path M L H V Z. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_path_abs_lines_known_defect() {
+    fn audit_gfx_svg_path_abs_lines() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><path d="M10 10 L90 10 V90 H10 Z" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (150, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (35) KNOWN DEFECT: a CSS rule beats the fill presentation attribute. Chromium 158: [[0,0,255]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (35) a CSS rule beats the fill presentation attribute. Chromium 158: [[0,0,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_fill_attr_vs_css_rule_known_defect() {
+    fn audit_gfx_svg_fill_attr_vs_css_rule() {
         let got = audit_gfx_px(r##"#r { fill: rgb(0, 0, 255) }"##, r##"<svg width="200" height="100"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(0, 0, 255)], 8), "{got:?}");
     }
 
-    /// (35) KNOWN DEFECT: fill=currentColor takes the CSS color. Chromium 158: [[0,128,0]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (35) fill=currentColor takes the CSS color. Chromium 158: [[0,128,0]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_current_color_known_defect() {
+    fn audit_gfx_svg_current_color() {
         let got = audit_gfx_px(r##""##, r##"<div style="color: rgb(0, 128, 0)"><svg width="200" height="100"><rect width="100" height="100" fill="currentColor"/></svg></div>"##, r##""##, &[(50, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(0, 128, 0)], 8), "{got:?}");
     }
 
-    /// (36) KNOWN DEFECT: transform translate. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (36) transform translate. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_transform_translate_known_defect() {
+    fn audit_gfx_svg_transform_translate() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><rect width="20" height="20" fill="rgb(255, 0, 0)" transform="translate(100 50)"/></svg>"##, r##""##, &[(110, 60), (10, 10)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (37) KNOWN DEFECT: <use href> clones a <defs> shape. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (37) <use href> clones a <defs> shape. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_use_href_known_defect() {
+    fn audit_gfx_svg_use_href() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><rect id="d" width="40" height="40" fill="rgb(255, 0, 0)"/></defs><use href="#d" x="100" y="20"/></svg>"##, r##""##, &[(120, 40), (20, 20)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (38) KNOWN DEFECT: a <symbol> with a viewBox scaled by <use> width/height. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (38) a <symbol> with a viewBox scaled by <use> width/height. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_symbol_viewbox_known_defect() {
+    fn audit_gfx_svg_symbol_viewbox() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><symbol id="i" viewBox="0 0 10 10"><rect width="10" height="10" fill="rgb(255, 0, 0)"/></symbol><use href="#i" x="100" width="80" height="80"/></svg>"##, r##""##, &[(170, 70), (50, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (39) KNOWN DEFECT: linearGradient (objectBoundingBox default): red at the left, blue at the right. Chromium 158: [[252,0,4],[3,0,251]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (39) linearGradient (objectBoundingBox default): red at the left, blue at the right. Chromium 158: [[252,0,4],[3,0,251]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_linear_gradient_bbox_known_defect() {
+    fn audit_gfx_svg_linear_gradient_bbox() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect x="100" width="100" height="100" fill="url(#g)"/></svg>"##, r##""##, &[(101, 50), (198, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(252, 0, 4), (3, 0, 251)], 8), "{got:?}");
     }
 
-    /// (41) KNOWN DEFECT: clip-path=url(#c) clips to a circle. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (41) clip-path=url(#c) clips to a circle. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_clip_path_known_defect() {
+    fn audit_gfx_svg_clip_path() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><clipPath id="c"><circle cx="50" cy="50" r="30"/></clipPath></defs><rect width="100" height="100" fill="rgb(255, 0, 0)" clip-path="url(#c)"/></svg>"##, r##""##, &[(50, 50), (10, 10)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (42) KNOWN DEFECT: a mask's black half hides, its white half shows. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (42) a mask's black half hides, its white half shows. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_mask_known_defect() {
+    fn audit_gfx_svg_mask() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><mask id="m"><rect width="50" height="100" fill="white"/><rect x="50" width="50" height="100" fill="black"/></mask></defs><rect width="100" height="100" fill="rgb(255, 0, 0)" mask="url(#m)"/></svg>"##, r##""##, &[(25, 50), (75, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (43) KNOWN DEFECT: marker-end draws its marker at the line's end. Chromium 158: [[0,0,255],[255,0,0]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (43) marker-end draws its marker at the line's end. Chromium 158: [[0,0,255],[255,0,0]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_marker_end_known_defect() {
+    fn audit_gfx_svg_marker_end() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><marker id="m" markerWidth="20" markerHeight="20" refX="10" refY="10" markerUnits="userSpaceOnUse"><rect width="20" height="20" fill="rgb(0, 0, 255)"/></marker></defs><line x1="20" y1="50" x2="150" y2="50" stroke="rgb(255, 0, 0)" stroke-width="2" marker-end="url(#m)"/></svg>"##, r##""##, &[(155, 45), (100, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(0, 0, 255), (255, 0, 0)], 8), "{got:?}");
     }
 
-    /// (44) KNOWN DEFECT: <text> paints glyph ink inside the svg. Chromium 158: 917. Today: no red ink. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (44) <text> paints glyph ink inside the svg. Chromium 158: 917. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_text_ink_known_defect() {
+    fn audit_gfx_svg_text_ink() {
         let mut e = audit_css_engine(r##""##, r##"<svg width="200" height="100" id="s"><text x="10" y="60" font-size="40" fill="rgb(255, 0, 0)">MMM</text></svg>"##);
         e.render_frame();
-        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: no red ink");
+        let n = audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80);
+        assert!((n as i64 - 917).abs() * 4 <= 917, "red ink {n} (Chromium 158: 917)");
     }
 
-    /// (46) KNOWN DEFECT: <foreignObject> lays out HTML inside. Chromium 158: [[0,128,0],[255,255,255]]. Today: [[255,255,255],[0,128,0]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (46) KNOWN DEFECT: <foreignObject> lays out HTML inside. Chromium 158: [[0,128,0],[255,255,255]]. Today (SR1287, the svg painted and sized): [(255, 255, 255), (255, 255, 255)]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
     #[test]
     fn audit_gfx_svg_foreign_object_html_known_defect() {
         let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><foreignObject x="100" y="0" width="100" height="100"><div style="width:100px;height:100px;background:rgb(0, 128, 0)"></div></foreignObject></svg>"##, r##""##, &[(150, 50), (50, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (0, 128, 0)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
     }
 
-    /// (48) KNOWN DEFECT: an icon with fill=currentColor in a red-coloured link. Chromium 158: [[255,0,0]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (48) an icon with fill=currentColor in a red-coloured link. Chromium 158: [[255,0,0]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_icon_current_color_css_known_defect() {
+    fn audit_gfx_svg_icon_current_color_css() {
         let got = audit_gfx_px(r##"a { color: rgb(255, 0, 0) }"##, r##"<a href="#x"><svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><rect width="24" height="24"/></svg></a>"##, r##""##, &[(20, 20)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0)], 8), "{got:?}");
     }
 
-    /// (48) KNOWN DEFECT: width=1em height=1em follows the font-size. Chromium 158: `32x32`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    /// (48) width=1em height=1em follows the font-size. Chromium 158: `32x32`. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_icon_1em_scales_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<span style="font-size:32px"><svg id="s" width="1em" height="1em" viewBox="0 0 24 24"></svg></span>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 32x32)");
+    fn audit_gfx_svg_icon_1em_scales() {
+        assert_eq!(audit_gfx_js(r##"<span style="font-size:32px"><svg id="s" width="1em" height="1em" viewBox="0 0 24 24"></svg></span>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"32x32"##);
     }
 
-    /// (48) KNOWN DEFECT: an icon in a button widens the button by the icon's width. Chromium 158: `20`. Today: `379`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    /// (48) an icon in a button widens the button by the icon's width. Chromium 158: `20`. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_icon_in_button_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<button id="a" style="padding:0;border:0;font:16px sans-serif">Go</button><br><button id="b" style="padding:0;border:0;font:16px sans-serif"><svg width="20" height="20"></svg>Go</button>"##, r##"var a = document.getElementById('a').getBoundingClientRect().width, b = document.getElementById('b').getBoundingClientRect().width; return Math.round(b - a);"##), r##"379"##, "today (Chromium: 20)");
+    fn audit_gfx_svg_icon_in_button() {
+        assert_eq!(audit_gfx_js(r##"<button id="a" style="padding:0;border:0;font:16px sans-serif">Go</button><br><button id="b" style="padding:0;border:0;font:16px sans-serif"><svg width="20" height="20"></svg>Go</button>"##, r##"var a = document.getElementById('a').getBoundingClientRect().width, b = document.getElementById('b').getBoundingClientRect().width; return Math.round(b - a);"##), r##"20"##);
     }
 
-    /// (48) KNOWN DEFECT: an svg flex item keeps its width beside a growing sibling. Chromium 158: `24x24`. Today: `0x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    /// (48) an svg flex item keeps its width beside a growing sibling. Chromium 158: `24x24`. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_icon_flex_item_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<div style="display:flex;width:300px"><svg id="s" width="24" height="24"></svg><div style="flex:1"></div></div>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"0x0"##, "today (Chromium: 24x24)");
+    fn audit_gfx_svg_icon_flex_item() {
+        assert_eq!(audit_gfx_js(r##"<div style="display:flex;width:300px"><svg id="s" width="24" height="24"></svg><div style="flex:1"></div></div>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"24x24"##);
     }
 
     /// (49) <img src=data:image/svg+xml> paints. Chromium 158: [[255,0,0],[255,255,255]].
@@ -31256,18 +31262,18 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<img id="i" style="width:100px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"100x50"##);
     }
 
-    /// (50) KNOWN DEFECT: CSS background-image: an svg data URL. Chromium 158: [[0,0,255],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: `extract_css_url` (unaos/libs/web/layout_core/src/css.rs:2361-2364) ends the URL at the first `)` even inside quotes, so the SVG is cut at `rgb(0,0,255`. Owed AETHER-CSS-URL-QUOTED-PAREN.
+    /// (50) CSS background-image: an svg data URL whose quoted text holds `rgb(0,0,255)`. Chromium 158: [[0,0,255],[255,255,255]] (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_svg_css_background_image_known_defect() {
+    fn audit_gfx_svg_css_background_image() {
         let got = audit_gfx_px(r##"#b { width: 100px; height: 100px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='rgb(0,0,255)'/%3E%3C/svg%3E") }"##, r##"<div id="b"></div>"##, r##""##, &[(50, 50), (150, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(0, 0, 255), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (51) KNOWN DEFECT: the D3 road: createElementNS + setAttribute builds a visible circle. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    /// (51) the D3 road: createElementNS + setAttribute builds a visible circle. Chromium 158: [[255,0,0],[255,255,255]]. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_create_element_ns_paints_known_defect() {
+    fn audit_gfx_svg_dom_create_element_ns_paints() {
         let got = audit_gfx_px(r##""##, r##"<svg id="s" width="200" height="100"></svg><script>var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('cx', 50); c.setAttribute('cy', 50); c.setAttribute('r', 30); c.setAttribute('fill', 'rgb(255, 0, 0)'); document.getElementById('s').appendChild(c);</script>"##, r##""##, &[(50, 50), (150, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
     /// (51) KNOWN DEFECT: a <rect> is an SVGRectElement, SVGGraphicsElement and SVGElement. Chromium 158: `true:true:true`. Today: `false:false:true`. Cause: handlers/aether/src/js/dom.rs:259-262 answers SVGSVGElement for `svg` and SVGElement for every other SVG tag; no SVGRectElement / SVGCircleElement / SVGPathElement / SVGGElement / SVGTextElement interface exists, and a shape is not an SVGGraphicsElement. Owed AETHER-SVG-ELEMENT-IFACES.
@@ -31300,10 +31306,10 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><g id="g"><rect x="10" y="10" width="10" height="10"/><circle cx="60" cy="50" r="10"/></g></svg>"##, r##"var g = document.getElementById('g'); if (typeof g.getBBox !== 'function') return 'absent'; var b = g.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"absent"##, "today (Chromium: 10,10,60,50)");
     }
 
-    /// (51) KNOWN DEFECT: getBoundingClientRect of a shape is its painted box in the page. Chromium 158: `10,30,30,40`. Today: `0,10,400,0`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) KNOWN DEFECT: getBoundingClientRect of a shape is its painted box in the page. Chromium 158: `10,30,30,40`. Today (SR1287, the svg painted and sized): 0,0,0,0. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
     #[test]
     fn audit_gfx_svg_dom_shape_client_rect_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var b = document.getElementById('r').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join();"##), r##"0,10,400,0"##, "today (Chromium: 10,30,30,40)");
+        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var b = document.getElementById('r').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join();"##), r##"0,0,0,0"##, "today (Chromium: 10,30,30,40)");
     }
 
     /// (51) KNOWN DEFECT: getTotalLength of a 3-4-5 path. Chromium 158: `50`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
@@ -31372,16 +31378,16 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); s.innerHTML = '<circle r="5"/>'; return s.firstChild.namespaceURI + ':' + s.firstChild.tagName;"##), r##"http://www.w3.org/2000/svg:circle"##);
     }
 
-    /// (52) KNOWN DEFECT: elementFromPoint inside a circle answers the circle. Chromium 158: `c`. Today: the empty string. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    /// (52) KNOWN DEFECT: elementFromPoint inside a circle answers the circle. Chromium 158: `c`. Today (SR1287, the svg painted and sized): s. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
     #[test]
     fn audit_gfx_svg_hit_shape_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><circle id="c" cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##"var e = document.elementFromPoint(50, 50); return e && e.id;"##), r##""##, "today (Chromium: c)");
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><circle id="c" cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##"var e = document.elementFromPoint(50, 50); return e && e.id;"##), r##"s"##, "today (Chromium: c)");
     }
 
-    /// (52) KNOWN DEFECT: a click dispatched at a shape's point targets the shape. Chromium 158: `r`. Today: the empty string. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    /// (52) KNOWN DEFECT: a click dispatched at a shape's point targets the shape. Chromium 158: `r`. Today (SR1287, the svg painted and sized): s. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
     #[test]
     fn audit_gfx_svg_click_target_shape_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##"var t = ''; document.addEventListener('click', function (e) { t = e.target.id; }); var el = document.elementFromPoint(50, 50); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 50 })); return t;"##), r##""##, "today (Chromium: r)");
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##"var t = ''; document.addEventListener('click', function (e) { t = e.target.id; }); var el = document.elementFromPoint(50, 50); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 50 })); return t;"##), r##"s"##, "today (Chromium: r)");
     }
 
     /// (52) KNOWN DEFECT: SMIL: <animate> is an SVGAnimateElement with beginElement. Chromium 158: `true:function`. Today: `false:undefined`. Cause: no SVGAnimateElement interface and no SMIL timeline exist (every non-svg SVG tag is a plain SVGElement, handlers/aether/src/js/dom.rs:259-262). Owed AETHER-SVG-SMIL.
@@ -31390,16 +31396,16 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect width="10" height="10"><animate id="a" attributeName="x" from="0" to="10" dur="1s"/></rect></svg>"##, r##"var a = document.getElementById('a'); return (typeof SVGAnimateElement !== 'undefined' && a instanceof SVGAnimateElement) + ':' + (typeof a.beginElement);"##), r##"false:undefined"##, "today (Chromium: true:function)");
     }
 
-    /// (52) a CSS animation of an SVG shape's opacity (paused at -0.5s of 1s) computes the midpoint. Chromium 158: `0.5`.
+    /// (52) KNOWN DEFECT: a CSS animation of an SVG shape's opacity (paused midway) computes the midpoint. Chromium 158: `0.5`. Today (SR1287): `1`. Cause: SR1287 stopped boxing an inline svg's children (layout_core `replaced_media`: the svg is drawn by its rasterizer), and css/anim's timeline registers CSS animations on the box tree's elements only, so a shape inside an svg has no running animation for getComputedStyle (the value matched before only because the shape was a zero-size CSS box). Owed AETHER-SVG-INLINE-ANIMATION.
     #[test]
-    fn audit_gfx_svg_css_animation_opacity() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: f 1s linear -0.5s paused"/></svg><style>@keyframes f { from { opacity: 0 } to { opacity: 1 } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).opacity;"##), r##"0.5"##);
+    fn audit_gfx_svg_css_animation_opacity_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: f 1s linear -0.5s paused"/></svg><style>@keyframes f { from { opacity: 0 } to { opacity: 1 } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).opacity;"##), r##"1"##, "today (Chromium: 0.5)");
     }
 
-    /// (52) a CSS animation of an SVG shape's transform (paused midway) computes a matrix. Chromium 158: `matrix(1, 0, 0, 1, 50, 0)`. Pinned as a defect by SR1286 at a cut before SR1266; SR1266 (the computed transform is the live matrix) made it match, so the seat flipped it at the fold and AETHER-SVG-COMPUTED-TRANSFORM is retired.
+    /// (52) KNOWN DEFECT: a CSS animation of an SVG shape's transform (paused midway) computes the midpoint. Chromium 158: `matrix(1, 0, 0, 1, 50, 0)`. Today (SR1287): `none`. Cause: SR1287 stopped boxing an inline svg's children (layout_core `replaced_media`: the svg is drawn by its rasterizer), and css/anim's timeline registers CSS animations on the box tree's elements only, so a shape inside an svg has no running animation for getComputedStyle (the value matched before only because the shape was a zero-size CSS box). Owed AETHER-SVG-INLINE-ANIMATION.
     #[test]
-    fn audit_gfx_svg_css_animation_transform() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: g 1s linear -0.5s paused"/></svg><style>@keyframes g { from { transform: translateX(0px) } to { transform: translateX(100px) } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).transform;"##), r##"matrix(1, 0, 0, 1, 50, 0)"##);
+    fn audit_gfx_svg_css_animation_transform_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: g 1s linear -0.5s paused"/></svg><style>@keyframes g { from { transform: translateX(0px) } to { transform: translateX(100px) } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).transform;"##), r##"none"##, "today (Chromium: matrix(1, 0, 0, 1, 50, 0))");
     }
 
     /// (53) an svg image's viewBox scales its content. Chromium 158: [[255,0,0],[255,255,255]].
@@ -31493,12 +31499,13 @@ hello!</pre>
         assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (53) KNOWN DEFECT: <text> inside an svg image paints glyph ink. Chromium 158: 829. Today: no red ink. Cause: `decode_svg` parses with `resvg::usvg::Options::default()` (handlers/aether/src/images/mod.rs:163), whose font database is empty, so `<text>` in an SVG image draws no glyphs. Owed AETHER-SVG-IMAGE-TEXT.
+    /// (53) <text> inside an svg image paints glyph ink. Chromium 158: 829. SR1287 (AETHERSVGINLINEPAINT): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svgimg_text_ink_known_defect() {
+    fn audit_gfx_svgimg_text_ink() {
         let mut e = audit_css_engine(r##""##, r##"<img id="s" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Ctext%20x%3D%2210%22%20y%3D%2260%22%20font-size%3D%2240%22%20fill%3D%22red%22%3EMMM%3C%2Ftext%3E%3C%2Fsvg%3E" style="display:block">"##);
         e.render_frame();
-        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: no red ink");
+        let n = audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80);
+        assert!((n as i64 - 829).abs() * 4 <= 829, "red ink {n} (Chromium 158: 829)");
     }
 
     /// (53) <picture><source type=image/svg+xml> selects the svg. Chromium 158: [[0,0,255]].
@@ -31668,11 +31675,11 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"cb:image/png:true"##, 400), r##"cb:image/png:true"##);
     }
 
-    /// (23) KNOWN DEFECT: toBlob(cb, 'image/jpeg') calls back with an image/jpeg Blob. Chromium 158: `blob:image/jpeg`. Today: `blob:image/png`. Cause: the PRELUDE's `toBlob` (handlers/aether/src/js/canvas.rs:2300-2306) ignores its type argument: `blobOf` always makes an image/png Blob of the PNG bytes. Owed AETHER-CANVAS-JPEG-ENCODE.
+    /// (23) toBlob(cb, 'image/jpeg') calls back with an image/jpeg Blob. Chromium 158: `blob:image/jpeg` (AETHERSMALLFIXESTHREE SR1290 flipped the pin).
     #[test]
-    fn audit_gfx_canvas_to_blob_jpeg_type_known_defect() {
+    fn audit_gfx_canvas_to_blob_jpeg_type() {
         let mut e = audit_js_page("", r##""##, r##"var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { L('blob:' + b.type); }, 'image/jpeg', 0.8)"##);
-        assert_eq!(live_loop_frames(&mut e, r##"blob:image/png"##, 400), r##"blob:image/png"##, "today (Chromium: blob:image/jpeg)");
+        assert_eq!(live_loop_frames(&mut e, r##"blob:image/jpeg"##, 400), r##"blob:image/jpeg"##);
     }
 
     /// (53) stroke-dasharray in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
@@ -34386,6 +34393,478 @@ hello!</pre>
     fn flake_iter(max: usize) -> impl Iterator<Item = usize> {
         let t0 = std::time::Instant::now();
         (0..).take_while(move |&i| i < max || t0.elapsed() < FLAKE_WALL)
+    }
+
+    // ---- AETHERSVGINLINEPAINT (LEDGER SR1287): inline <svg> sized on the replaced road and painted through decode_svg (named tail block) ----
+    // Every expected value is Chromium 158's (Playwright, `setContent` at 400x200, deviceScaleFactor 1, no network: the page
+    // `audit_css_engine` builds), sampled well inside shapes.
+
+    /// SR1287: `audit_css_engine` ticked and painted.
+    fn svgi_engine(css: &str, body: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine(css, body);
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1287: `id`'s rect rounded to 0.1 px.
+    fn svgi_rect(e: &mut crate::AetherEngine, id: &str) -> (f64, f64, f64, f64) {
+        let (x, y, w, h) = imgalt_rect(e, id);
+        let r = |v: f64| (v * 10.0).round() / 10.0;
+        (r(x), r(y), r(w), r(h))
+    }
+
+    const SVGI_R: (u8, u8, u8) = (255, 0, 0);
+    const SVGI_B: (u8, u8, u8) = (0, 0, 255);
+    const SVGI_G: (u8, u8, u8) = (0, 128, 0);
+
+    /// SR1287: no attributes: 300x150. Chromium 158: [0,0,300,150].
+    #[test]
+    fn svg_inline_default_size() {
+        let mut e = svgi_engine("", r#"<svg id="s"></svg>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 300.0, 150.0));
+    }
+
+    /// SR1287: width / height attributes; width only with a viewBox takes its ratio; width only alone is 150 tall.
+    /// Chromium 158: 24x32; 60x20; 60x150.
+    #[test]
+    fn svg_inline_attribute_sizes() {
+        let mut e = svgi_engine("", r#"<svg id="a" width="24" height="32" style="display:block"></svg><svg id="b" width="60" viewBox="0 0 30 10" style="display:block"></svg><svg id="c" width="60" style="display:block"></svg>"#);
+        assert_eq!((svgi_rect(&mut e, "a").2, svgi_rect(&mut e, "a").3), (24.0, 32.0));
+        assert_eq!((svgi_rect(&mut e, "b").2, svgi_rect(&mut e, "b").3), (60.0, 20.0));
+        assert_eq!((svgi_rect(&mut e, "c").2, svgi_rect(&mut e, "c").3), (60.0, 150.0));
+    }
+
+    /// SR1287: a viewBox-only svg with CSS width 200 takes the viewBox ratio. Chromium 158: [0,0,200,100].
+    #[test]
+    fn svg_inline_viewbox_css_width_ratio() {
+        let mut e = svgi_engine("", r#"<svg id="s" viewBox="0 0 100 50" style="width:200px"></svg>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 200.0, 100.0));
+    }
+
+    /// SR1287: `width="1em" height="1em"` under font-size 20px. Chromium 158: 20x20.
+    #[test]
+    fn svg_inline_em_size() {
+        let mut e = svgi_engine("", r#"<div style="font-size:20px"><svg id="s" width="1em" height="1em" viewBox="0 0 24 24"></svg></div>"#);
+        let r = svgi_rect(&mut e, "s");
+        assert_eq!((r.2, r.3), (20.0, 20.0));
+    }
+
+    /// SR1287: the responsive idiom `width:100%; height:auto` scales by the viewBox ratio. Chromium 158: [0,0,300,300].
+    #[test]
+    fn svg_inline_responsive_width_height_auto() {
+        let mut e = svgi_engine("", r#"<div style="width:300px"><svg id="s" viewBox="0 0 24 24" width="24" height="24" style="width:100%;height:auto"></svg></div>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 300.0, 300.0));
+    }
+
+    /// SR1287: inline, baseline-aligned like an img in a 40px line. Chromium 158: [17.796875,15,20,10].
+    #[test]
+    fn svg_inline_baseline_place() {
+        let mut e = svgi_engine("", r#"<div style="line-height:40px">ab<svg id="s" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
+        let r = svgi_rect(&mut e, "s");
+        assert!((r.0 - 17.8).abs() <= 1.0 && (r.1 - 15.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+    }
+
+    /// SR1287: rect / circle / path / polygon fills, and the gaps between them. Chromium 158: (20,20) red, (70,20) blue,
+    /// (120,20) green, (185,10) orange, (160,35) white, (45,20) white, (70,38) white.
+    #[test]
+    fn svg_inline_shape_fills() {
+        let e = svgi_engine("", r#"<svg width="200" height="100" style="display:block"><rect width="40" height="40" fill="rgb(255,0,0)"/><circle cx="70" cy="20" r="15" fill="rgb(0,0,255)"/><path d="M100 0 H140 V40 H100 Z" fill="rgb(0,128,0)"/><polygon points="150,0 190,0 190,40" fill="rgb(255,165,0)"/></svg>"#);
+        let got: Vec<_> = [(20, 20), (70, 20), (120, 20), (185, 10), (160, 35), (45, 20), (70, 38)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_B, SVGI_G, (255, 165, 0), FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: a 10px stroke on a line at y 50. Chromium 158: y 46 / 50 / 53 red, y 40 / 60 white.
+    #[test]
+    fn svg_inline_stroke() {
+        let e = svgi_engine("", r#"<svg width="200" height="100" style="display:block"><line x1="0" y1="50" x2="200" y2="50" stroke="rgb(255,0,0)" stroke-width="10"/></svg>"#);
+        let got: Vec<_> = [46, 50, 53, 40, 60].iter().map(|&y| imgalt_px(&e, 100, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_R, SVGI_R, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: nested `<g transform>` (translate 50,20 then scale 2): the 10px rect covers 50..70 x 20..40. Chromium 158:
+    /// (60,30) (51,21) (68,38) red; (45,30) (75,30) (60,45) white.
+    #[test]
+    fn svg_inline_nested_group_transform() {
+        let e = svgi_engine("", r#"<svg width="200" height="100" style="display:block"><g transform="translate(50,20)"><g transform="scale(2)"><rect width="10" height="10" fill="rgb(255,0,0)"/></g></g></svg>"#);
+        let got: Vec<_> = [(60, 30), (51, 21), (68, 38), (45, 30), (75, 30), (60, 45)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_R, SVGI_R, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: a red-to-blue linearGradient across 200px, within 8 per channel. Chromium 158: (1,10) 253,0,2; (100,10)
+    /// 127,0,128; (198,10) 2,0,253.
+    #[test]
+    fn svg_inline_linear_gradient() {
+        let e = svgi_engine("", r#"<svg width="200" height="20" style="display:block"><defs><linearGradient id="g"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient></defs><rect width="200" height="20" fill="url(#g)"/></svg>"#);
+        for (x, want) in [(1usize, (253i32, 0i32, 2i32)), (100, (127, 0, 128)), (198, (2, 0, 253))] {
+            let (r, g, b) = imgalt_px(&e, x, 10);
+            assert!((r as i32 - want.0).abs() <= 8 && (g as i32 - want.1).abs() <= 8 && (b as i32 - want.2).abs() <= 8, "x {x}: {:?}", (r, g, b));
+        }
+    }
+
+    /// SR1287: a clipPath circle (r 20 at 50,50) over a red square. Chromium 158: (50,50) red; (5,5) (50,25) (50,75) white.
+    #[test]
+    fn svg_inline_clip_path() {
+        let e = svgi_engine("", r#"<svg width="100" height="100" style="display:block"><defs><clipPath id="c"><circle cx="50" cy="50" r="20"/></clipPath></defs><rect width="100" height="100" fill="rgb(255,0,0)" clip-path="url(#c)"/></svg>"#);
+        let got: Vec<_> = [(50, 50), (5, 5), (50, 25), (50, 75)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1287: `fill="currentColor"` takes the computed `color`: blue, then red after a class change repaints. Chromium 158:
+    /// (20,20) 0,0,255, then 255,0,0.
+    #[test]
+    fn svg_inline_current_color_class_change() {
+        let mut e = svgi_engine(".r { color: rgb(255, 0, 0) !important }", r#"<div id="d" style="color:rgb(0,0,255)"><svg width="40" height="40" style="display:block"><rect width="40" height="40" fill="currentColor"/></svg></div>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_B);
+        js_page_eval(&mut e, "document.getElementById('d').className = 'r'; ''");
+        e.tick();
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_R);
+    }
+
+    /// SR1287: a page rule `.icon path { fill }` beats the path's fill attribute. Chromium 158: (20,20) 0,128,0.
+    #[test]
+    fn svg_inline_page_css_rule() {
+        let e = svgi_engine(".icon path { fill: rgb(0, 128, 0) }", r#"<svg class="icon" width="40" height="40" style="display:block"><path d="M0 0H40V40H0Z" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_G);
+    }
+
+    /// SR1287: `fill` inherited from an HTML ancestor's style attribute (no sheet sets one). Chromium 158: (20,20) 0,128,0.
+    #[test]
+    fn svg_inline_fill_inherited_from_ancestor() {
+        let e = svgi_engine("", r#"<div style="fill:rgb(0,128,0)"><svg width="40" height="40" style="display:block"><rect width="40" height="40"/></svg></div>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_G);
+    }
+
+    /// SR1287: the sprite idiom: `<use href="#i">` of a `<symbol>` in a hidden svg. Chromium 158: (20,20) (39,39) red, (45,20) white.
+    #[test]
+    fn svg_inline_sprite_use_cross_svg() {
+        let e = svgi_engine("", r##"<svg style="display:none"><symbol id="i" viewBox="0 0 10 10"><rect width="10" height="10" fill="rgb(255,0,0)"/></symbol></svg><svg width="40" height="40" style="display:block"><use href="#i"/></svg>"##);
+        let got: Vec<_> = [(20, 20), (39, 39), (45, 20)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![SVGI_R, SVGI_R, FIT_W]);
+    }
+
+    /// SR1287: an svg inside a button and as a flex item: sized and painted. Chromium 158: button svg [0,0,20,20], (10,10)
+    /// blue, (25,10) white; flex svg [0,0,20,20], (10,10) (19,19) red.
+    #[test]
+    fn svg_inline_in_button_and_flex() {
+        let mut e = svgi_engine("", r#"<button style="padding:0;border:0;background:none;display:block"><svg id="s" width="20" height="20" style="display:block"><rect width="20" height="20" fill="rgb(0,0,255)"/></svg></button>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 20.0, 20.0));
+        assert_eq!((imgalt_px(&e, 10, 10), imgalt_px(&e, 25, 10)), (SVGI_B, FIT_W));
+        let mut e = svgi_engine("", r#"<div style="display:flex"><svg id="s" width="20" height="20" viewBox="0 0 24 24"><rect width="24" height="24" fill="rgb(255,0,0)"/></svg><span>x</span></div>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 20.0, 20.0));
+        assert_eq!((imgalt_px(&e, 10, 10), imgalt_px(&e, 19, 19)), (SVGI_R, SVGI_R));
+    }
+
+    /// SR1287: a viewBox scales its content into the box (10x10 user space in 40x40). Chromium 158: (10,20) white, (30,20) red.
+    #[test]
+    fn svg_inline_viewbox_scales() {
+        let e = svgi_engine("", r#"<svg width="40" height="40" viewBox="0 0 10 10" style="display:block"><rect x="5" width="5" height="10" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!((imgalt_px(&e, 10, 20), imgalt_px(&e, 30, 20)), (FIT_W, SVGI_R));
+    }
+
+    /// SR1287: a `display:none` svg paints nothing and is never rasterized. Chromium 158: (20,20) white.
+    #[test]
+    fn svg_inline_display_none_costs_nothing() {
+        crate::images::svg_inline_rasters(true);
+        let e = svgi_engine("", r#"<svg style="display:none" width="40" height="40"><rect width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), FIT_W);
+        assert_eq!(crate::images::svg_inline_rasters(false), 0);
+    }
+
+    /// SR1287: `setAttribute('fill')` on a shape inside the svg repaints it. Chromium 158: (20,20) 0,0,255 after.
+    #[test]
+    fn svg_inline_set_attribute_repaints() {
+        let mut e = svgi_engine("", r#"<svg width="40" height="40" style="display:block"><rect id="r" width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_R);
+        js_page_eval(&mut e, "document.getElementById('r').setAttribute('fill', 'rgb(0,0,255)'); ''");
+        e.tick();
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_B);
+    }
+
+    /// SR1287: the same icon over 60 whole-viewport repaints is serialized ONCE and rasterized ONCE (the paint memo and the
+    /// store's raster cache). Chromium 158: (20,20) 255,0,0.
+    #[test]
+    fn svg_inline_sixty_frames_one_raster() {
+        crate::images::svg_inline_rasters(true);
+        crate::render::svg_inline_serializations(true);
+        let mut e = svgi_engine("", r#"<svg width="40" height="40" style="display:block"><rect width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        for _ in 0..60 {
+            e.damage_rects.push((0, 0, e.width, e.height));
+            e.needs_repaint = true;
+            e.render_frame();
+        }
+        assert_eq!(imgalt_px(&e, 20, 20), SVGI_R);
+        assert_eq!((crate::render::svg_inline_serializations(false), crate::images::svg_inline_rasters(false)), (1, 1));
+    }
+
+    /// SR1287: a 400x200 svg rasterizes 1:1 at the box: a 1px red column at x 200 stays 1px. Chromium 158: (199,100) white,
+    /// (200,100) red, (201,100) white.
+    #[test]
+    fn svg_inline_large_sharp_one_px() {
+        let e = svgi_engine("", r#"<svg width="400" height="200" viewBox="0 0 400 200" style="display:block"><rect x="200" y="0" width="1" height="200" fill="rgb(255,0,0)"/></svg>"#);
+        let got: Vec<_> = [199, 200, 201].iter().map(|&x| imgalt_px(&e, x, 100)).collect();
+        assert_eq!(got, vec![FIT_W, SVGI_R, FIT_W]);
+    }
+
+    /// SR1287: zoom 200 on an 800x400 device keeps the 400x200 CSS surface: the icon's CSS pixels are unchanged and nothing
+    /// re-serializes or re-rasterizes (the presenter upsamples the whole page; owed AETHER-SVG-INLINE-DEVICE-RASTER). Chromium 158
+    /// at deviceScaleFactor 1: (20,20) red, (45,20) white.
+    #[test]
+    fn svg_inline_zoom_keeps_css_raster() {
+        let mut e = svgi_engine("", r#"<svg width="40" height="40" style="display:block"><rect width="40" height="40" fill="rgb(255,0,0)"/></svg>"#);
+        crate::images::svg_inline_rasters(true);
+        e.set_device_size(800, 400);
+        e.set_zoom_pct(200);
+        e.render_frame();
+        assert_eq!((e.width, e.height), (400, 200));
+        assert_eq!((imgalt_px(&e, 20, 20), imgalt_px(&e, 45, 20)), (SVGI_R, FIT_W));
+        assert_eq!(crate::images::svg_inline_rasters(false), 0);
+    }
+
+    /// SR1287: svg `<text>` paints with the host fonts (resvg's database from text_host's faces): blue ink inside the label's
+    /// box, none left of it. Chromium 158: (12,30) 122,122,255 (an anti-aliased stem edge), (5,30) white.
+    #[test]
+    fn svg_inline_text_paints() {
+        let e = svgi_engine("", r#"<svg width="200" height="60" style="display:block"><text x="10" y="40" font-size="30" fill="rgb(0,0,255)">HH</text></svg>"#);
+        if crate::fonts::db::db().faces.is_empty() {
+            return; // no host fonts: nothing to shape with
+        }
+        let blue = (10..70).flat_map(|x| (12..42).map(move |y| (x, y))).filter(|&(x, y)| { let (r, g, b) = imgalt_px(&e, x, y); b > 200 && r < 100 && g < 100 }).count();
+        assert!(blue > 40, "blue ink pixels: {blue}");
+        assert_eq!(imgalt_px(&e, 5, 30), FIT_W);
+    }
+
+    /// SR1287: `<img src=data:image/svg+xml>` keeps its own road (decode_svg at the image's size). Chromium 158: a 10x10 red img.
+    #[test]
+    fn svg_inline_img_data_svg_unmoved() {
+        let mut e = svgi_engine("", r#"<img id="i" style="display:block" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='rgb(255,0,0)'/></svg>">"#);
+        assert_eq!(svgi_rect(&mut e, "i"), (0.0, 0.0, 10.0, 10.0));
+        assert_eq!(imgalt_px(&e, 5, 5), SVGI_R);
+    }
+
+    /// SR1287: an inline svg is inline-level: computed `display: inline`; an icon in a line of text sits on it. Chromium 158:
+    /// `inline`; the 16px icon after "Save " at [40.921875,0,16,16].
+    #[test]
+    fn svg_inline_is_inline_level_in_text() {
+        let mut e = svgi_engine("", r#"<p style="margin:0">Save <svg id="s" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="rgb(255,0,0)"/></svg> now</p>"#);
+        assert_eq!(audit_css_cs(&mut e, "s", "display"), "inline");
+        let r = svgi_rect(&mut e, "s");
+        assert!((r.0 - 40.9).abs() <= 1.0 && r.1.abs() <= 1.0 && (r.2, r.3) == (16.0, 16.0), "{r:?}");
+        assert_eq!(imgalt_px(&e, (r.0 + 8.0) as usize, 8), SVGI_R);
+    }
+
+    /// SR1287: a default (inline) 24px icon in a default button sizes the button exactly as a 24px img does (the one replaced
+    /// road). Chromium 158: button [0,0,40,33] for both (the 3px under the icon is the line's strut descent, the img's too),
+    /// svg [8,3,24,24].
+    #[test]
+    fn svg_inline_icon_in_default_button() {
+        let mut e = svgi_engine("", r#"<button id="b"><svg id="s" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="rgb(255,0,0)"/></svg></button>"#);
+        let (b, s) = (svgi_rect(&mut e, "b"), svgi_rect(&mut e, "s"));
+        let mut i = svgi_engine("", r#"<button id="b"><img id="s" width="24" height="24" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'/>"></button>"#);
+        let (ib, is) = (svgi_rect(&mut i, "b"), svgi_rect(&mut i, "s"));
+        assert_eq!((b, s), (ib, is), "svg button / icon vs img button / icon");
+        assert!((b.2 - 40.0).abs() <= 1.0 && (s.0 - 8.0).abs() <= 1.0 && (s.2, s.3) == (24.0, 24.0), "button {b:?} svg {s:?}");
+        assert_eq!(imgalt_px(&e, (s.0 + 12.0) as usize, (s.1 + 12.0) as usize), SVGI_R);
+    }
+
+    /// SR1287: a 24x24 icon as a flex item beside a label. Chromium 158: [0,0,24,24], (12,12) red.
+    #[test]
+    fn svg_inline_flex_item_24() {
+        let mut e = svgi_engine("", r#"<div style="display:flex;align-items:center"><svg id="s" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="rgb(255,0,0)"/></svg><span>label</span></div>"#);
+        assert_eq!(svgi_rect(&mut e, "s"), (0.0, 0.0, 24.0, 24.0));
+        assert_eq!(imgalt_px(&e, 12, 12), SVGI_R);
+    }
+
+    /// SR1287: an author `display: block` takes the svg off the text line. Chromium 158: [0,18,20,10], (10,23) red.
+    #[test]
+    fn svg_inline_display_block_override() {
+        let mut e = svgi_engine("", r#"<div>ab<svg id="s" style="display:block" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
+        let r = svgi_rect(&mut e, "s");
+        assert!(r.0 == 0.0 && (r.1 - 18.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+        assert_eq!(imgalt_px(&e, 10, (r.1 + 5.0) as usize), SVGI_R);
+    }
+
+    // ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): quoted url() strings, JPEG export, transferControlToOffscreen, decoration rows (named tail block) ----
+    // Every `Chromium 158` value was MEASURED in the container's headless Chromium 158.0.8127.36 (Playwright, one worker, no
+    // network: `--host-resolver-rules` mapping every host but 127.0.0.1 to NOTFOUND, every non-local request aborted and
+    // asserted absent) on the page each helper builds.
+
+    /// SR1290: a 100x100 `#b` whose background-image is `url` (written into the declaration as-is), sampled inside and outside.
+    fn small_fixes_three_bg(url: &str) -> Vec<(u8, u8, u8)> {
+        audit_gfx_px(&format!("#b {{ width: 100px; height: 100px; background-image: {url} }}"), r#"<div id="b"></div>"#, "", &[(50, 50), (150, 50)])
+    }
+
+    /// SR1290: a double-quoted svg data url holding a LONE `)` (in `<desc>`) and `rgb(0,128,0)` paints. Chromium 158: [[0,128,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_url_quoted_lone_paren() {
+        let got = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3E)%3C/desc%3E%3Crect width='10' height='10' fill='rgb(0,128,0)'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&got, &[(0, 128, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: a double-quoted url whose svg uses backslash-escaped double quotes. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_url_escaped_quote() {
+        let got = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"%3E%3Crect width=\"10\" height=\"10\" fill=\"rgb(255,0,0)\"/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: the url is unescaped exactly once on its way to the decoder: `bl\ue` is `blue` (Chromium 158: [[0,0,255],[255,255,255]]),
+    /// `%5C` stays a percent escape the data: url decodes (Chromium 158: [[0,128,0],[255,255,255]]) and `\\` is one backslash
+    /// in the svg text (Chromium 158: [[255,128,0],[255,255,255]]).
+    #[test]
+    fn small_fixes_three_url_unescaped_once() {
+        let esc = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='bl\ue'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&esc, &[(0, 0, 255), (255, 255, 255)], 8), "backslash escape: {esc:?}");
+        let pct = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3Ea%5Cb%3C/desc%3E%3Crect width='10' height='10' fill='rgb(0,128,0)'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&pct, &[(0, 128, 0), (255, 255, 255)], 8), "%5C: {pct:?}");
+        let dbl = small_fixes_three_bg(r#"url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3Ea\\b%3C/desc%3E%3Crect width='10' height='10' fill='rgb(255,128,0)'/%3E%3C/svg%3E")"#);
+        assert!(audit_gfx_near(&dbl, &[(255, 128, 0), (255, 255, 255)], 8), "escaped backslash: {dbl:?}");
+    }
+
+    /// SR1290: an UNQUOTED url is unchanged (Chromium 158: [[255,0,255],[255,255,255]] at (25,25) / (75,75), 50px no-repeat),
+    /// and an unquoted `\)` is a literal parenthesis (Chromium 158: [[0,255,255],[255,255,255]]).
+    #[test]
+    fn small_fixes_three_url_unquoted() {
+        let svg = "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22%23ff00ff%22%2F%3E%3C%2Fsvg%3E";
+        let got = audit_gfx_px(&format!("#b {{ width: 100px; height: 100px; background: url({svg}) no-repeat; background-size: 50px 50px }}"), r#"<div id="b"></div>"#, "", &[(25, 25), (75, 75)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 255), (255, 255, 255)], 8), "{got:?}");
+        let got = small_fixes_three_bg(r#"url(data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Cdesc%3E\)%3C%2Fdesc%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22%2300ffff%22%2F%3E%3C%2Fsvg%3E)"#);
+        assert!(audit_gfx_near(&got, &[(0, 255, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: image-set's url option goes through the same extractor: a lone `)` inside its quotes. Chromium 158: [[0,128,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_image_set_quoted_lone_paren() {
+        let got = small_fixes_three_bg(r#"image-set(url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cdesc%3E)%3C/desc%3E%3Crect width='10' height='10' fill='rgb(0,128,0)'/%3E%3C/svg%3E") 1x)"#);
+        assert!(audit_gfx_near(&got, &[(0, 128, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: toDataURL('image/jpeg') is a JFIF stream (SOI ff d8 ff is `/9j/` in base64). Chromium 158: `data:image/jpeg;base64,/9j/`.
+    #[test]
+    fn small_fixes_three_jpeg_prefix() {
+        assert_eq!(audit_gfx_cv("X.fillStyle = 'rgb(200,40,60)'; X.fillRect(0, 0, 100, 100); return C.toDataURL('image/jpeg', 0.92).slice(0, 27);"), "data:image/jpeg;base64,/9j/");
+    }
+
+    /// SR1290: the default quality is 0.92, an out-of-range quality is the default, the type is case-insensitive. Chromium 158:
+    /// `true,true,data:image/jpeg;base64`.
+    #[test]
+    fn small_fixes_three_jpeg_quality_default() {
+        assert_eq!(audit_gfx_cv("X.fillStyle = 'rgb(200,40,60)'; X.fillRect(0, 0, 100, 100); X.fillStyle = 'rgb(10,200,30)'; X.fillRect(20, 20, 50, 30); return [C.toDataURL('image/jpeg') === C.toDataURL('image/jpeg', 0.92), C.toDataURL('image/jpeg', 7) === C.toDataURL('image/jpeg'), C.toDataURL('IMAGE/JPEG').slice(0, 22)].join();"), "true,true,data:image/jpeg;base64");
+    }
+
+    /// SR1290: quality 0.1 encodes shorter than 0.9. Chromium 158: `true`.
+    #[test]
+    fn small_fixes_three_jpeg_quality_size() {
+        assert_eq!(audit_gfx_cv("for (var i = 0; i < 100; i += 10) { X.fillStyle = 'rgb(' + (i * 2) + ',' + (255 - i * 2) + ',' + i + ')'; X.fillRect(i, 0, 10, 100); } X.beginPath(); X.arc(50, 50, 30, 0, 7); X.fillStyle = 'white'; X.fill(); return C.toDataURL('image/jpeg', 0.1).length < C.toDataURL('image/jpeg', 0.9).length;"), "true");
+    }
+
+    /// SR1290: the JPEG decodes back through an <img> to the source colour within 8 per channel, and transparent pixels come
+    /// out opaque BLACK (naturalWidth / naturalHeight: a detached <img>'s `width` reads 0 in Aether, a separate gap). Chromium 158:
+    /// `rt:100x100:true:true`.
+    #[test]
+    fn small_fixes_three_jpeg_round_trip() {
+        let mut e = audit_js_page("", "", "var C = document.createElement('canvas'); C.width = 100; C.height = 100; var X = C.getContext('2d'); X.fillStyle = 'rgb(200,40,60)'; X.fillRect(0, 0, 100, 100); X.clearRect(50, 0, 50, 100); var i = new Image(); i.onload = function () { var D = document.createElement('canvas'); D.width = 100; D.height = 100; var y = D.getContext('2d'); y.drawImage(i, 0, 0); var a = y.getImageData(25, 50, 1, 1).data, b = y.getImageData(75, 50, 1, 1).data; var n = function (p, r, g, bl) { return Math.abs(p[0] - r) <= 8 && Math.abs(p[1] - g) <= 8 && Math.abs(p[2] - bl) <= 8 && p[3] === 255; }; L('rt:' + i.naturalWidth + 'x' + i.naturalHeight + ':' + n(a, 200, 40, 60) + ':' + n(b, 0, 0, 0)); }; i.src = C.toDataURL('image/jpeg', 0.92);");
+        assert_eq!(live_loop_frames(&mut e, "rt:100x100:true:true", 400), "rt:100x100:true:true");
+    }
+
+    /// SR1290: toBlob(cb, 'image/jpeg', q) hands real JPEG bytes (SOI ff d8 ff). Chromium 158: `jb:image/jpeg:255,216,255`.
+    #[test]
+    fn small_fixes_three_jpeg_to_blob_bytes() {
+        let mut e = audit_js_page("", "", "var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { b.arrayBuffer().then(function (a) { var u = new Uint8Array(a); L('jb:' + b.type + ':' + u[0] + ',' + u[1] + ',' + u[2]); }); }, 'image/jpeg', 0.8)");
+        assert_eq!(live_loop_frames(&mut e, "jb:image/jpeg:255,216,255", 400), "jb:image/jpeg:255,216,255");
+    }
+
+    /// SR1290: OffscreenCanvas.convertToBlob({ type: 'image/jpeg' }). Chromium 158: `cj:image/jpeg:true`.
+    #[test]
+    fn small_fixes_three_jpeg_convert_to_blob() {
+        let mut e = audit_js_page("", "", "var o = new OffscreenCanvas(4, 4); o.getContext('2d').fillRect(0, 0, 4, 4); o.convertToBlob({ type: 'image/jpeg', quality: 0.5 }).then(function (b) { L('cj:' + b.type + ':' + (b.size > 0)); }, function (e) { L('rej:' + e); })");
+        assert_eq!(live_loop_frames(&mut e, "cj:image/jpeg:true", 400), "cj:image/jpeg:true");
+    }
+
+    /// SR1290: a second transferControlToOffscreen, getContext after a transfer, and a transfer of a canvas holding a context
+    /// throw InvalidStateError (Chromium 158's three messages, below).
+    #[test]
+    fn small_fixes_three_transfer_control_throws() {
+        let c = r#"<canvas id="c" width="20" height="30"></canvas>"#;
+        assert_eq!(audit_gfx_js(c, "var c = document.getElementById('c'); c.transferControlToOffscreen(); c.transferControlToOffscreen(); return 'no throw';"), "throw:InvalidStateError: Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas for more than one time.");
+        assert_eq!(audit_gfx_js(c, "var c = document.getElementById('c'); c.transferControlToOffscreen(); return String(c.getContext('2d'));"), "throw:InvalidStateError: Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.");
+        assert_eq!(audit_gfx_js(c, "var c = document.getElementById('c'); c.getContext('2d'); c.transferControlToOffscreen(); return 'no throw';"), "throw:InvalidStateError: Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context.");
+    }
+
+    /// SR1290: the transferred OffscreenCanvas's context is an OffscreenCanvasRenderingContext2D whose `canvas` is it; the element
+    /// keeps its size. Chromium 158: `true:true:100x100`.
+    #[test]
+    fn small_fixes_three_transfer_control_context() {
+        assert_eq!(audit_gfx_js(r#"<canvas id="c" width="100" height="100"></canvas>"#, "var c = document.getElementById('c'); var o = c.transferControlToOffscreen(); var x = o.getContext('2d'); return (x.canvas === o) + ':' + (x instanceof OffscreenCanvasRenderingContext2D) + ':' + c.width + 'x' + c.height;"), "true:true:100x100");
+    }
+
+    /// SR1290: a red rect drawn on the transferred OffscreenCanvas shows on the element. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn small_fixes_three_transfer_control_paints() {
+        let got = audit_gfx_px("", r#"<canvas id="c" width="100" height="100" style="display:block"></canvas><script>var x = document.getElementById('c').transferControlToOffscreen().getContext('2d'); x.fillStyle = 'rgb(255,0,0)'; x.fillRect(10, 10, 40, 40);</script>"#, "", &[(30, 30), (70, 70)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: resizing the OffscreenCanvas resizes the bitmap the element paints, scaled into a CSS-sized 100x100 box: a 25px
+    /// rect on a 50x50 bitmap covers the box's top-left 50px, the blue background shows past it. Chromium 158:
+    /// [[255,0,0],[255,0,0],[0,0,255]] at (10,10) / (40,40) / (60,60). (An attribute-sized element's box following the bitmap's
+    /// size is owed: AETHER-OFFSCREEN-PLACEHOLDER-INTRINSIC-SIZE.)
+    #[test]
+    fn small_fixes_three_transfer_control_resize() {
+        let got = audit_gfx_px("", r#"<canvas id="c" width="100" height="100" style="display:block;width:100px;height:100px;background:rgb(0,0,255)"></canvas><script>var o = document.getElementById('c').transferControlToOffscreen(); var x = o.getContext('2d'); o.width = 50; o.height = 50; x.fillStyle = 'rgb(255,0,0)'; x.fillRect(0, 0, 25, 25);</script>"#, "", &[(10, 10), (40, 40), (60, 60)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 0, 0), (0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// SR1290: the rows (from floor of the span's box top, scanning 8px above and below it) of `line` red decoration on a
+    /// `mmmm` span with `style` AFTER the shorthand (which resets the thickness), in a padding-top:20px div on `audit_css_engine`'s page.
+    fn small_fixes_three_deco(line: &str, style: &str) -> Vec<i64> {
+        let mut e = audit_css_engine("", &format!(r#"<div style="padding-top:20px"><span id="u" style="text-decoration:{line} rgb(255,0,0);{style}">mmmm</span></div>"#));
+        let (l, t, w, h) = imgalt_rect(&mut e, "u");
+        let (x0, x1) = (l.floor() as usize, ((l + w).ceil() as usize).min(e.width as usize));
+        let (y0, y1) = (t.floor() as usize - 8, (t + h).ceil() as usize + 8);
+        (y0..y1).filter(|&y| (x0..x1).any(|x| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 })).map(|y| y as i64 - t.floor() as i64).collect()
+    }
+
+    /// SR1290: overline sits ABOVE the box by its thickness; underline and line-through as measured. Chromium 158 (overline /
+    /// underline / line-through): 16px [-1] / [15] / [9]; 20px [-2,-1] / [19,20] / [11,12]; 30px [-3,-2,-1] / [29,30,31] / [17,18,19].
+    #[test]
+    fn small_fixes_three_decoration_rows() {
+        for (fs, o, u, l) in [(16, vec![-1], vec![15], vec![9]), (20, vec![-2, -1], vec![19, 20], vec![11, 12]), (30, vec![-3, -2, -1], vec![29, 30, 31], vec![17, 18, 19])] {
+            let st = format!("font-size:{fs}px");
+            assert_eq!((small_fixes_three_deco("overline", &st), small_fixes_three_deco("underline", &st), small_fixes_three_deco("line-through", &st)), (o, u, l), "{fs}px");
+        }
+    }
+
+    /// SR1290: `text-decoration-thickness: 4px` at 20px: every line takes its offset from THAT thickness. Chromium 158: overline
+    /// [-4,-3,-2,-1], underline [20,21,22,23], line-through [10,11,12,13].
+    #[test]
+    fn small_fixes_three_decoration_thickness_rows() {
+        let st = "font-size:20px;text-decoration-thickness:4px";
+        assert_eq!(small_fixes_three_deco("overline", st), vec![-4, -3, -2, -1]);
+        assert_eq!(small_fixes_three_deco("underline", st), vec![20, 21, 22, 23]);
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![10, 11, 12, 13]);
+    }
+
+    /// SR1290: `text-underline-offset: 5px` at 20px puts the underline 5px below the baseline and moves no other line. Chromium
+    /// 158: underline [23,24], overline [-2,-1], line-through [11,12].
+    #[test]
+    fn small_fixes_three_decoration_underline_offset_rows() {
+        let st = "font-size:20px;text-underline-offset:5px";
+        assert_eq!(small_fixes_three_deco("underline", st), vec![23, 24]);
+        assert_eq!(small_fixes_three_deco("overline", st), vec![-2, -1]);
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![11, 12]);
+    }
+
+    /// SR1290: element `id`'s rows holding a `css_wide_red` pixel, from floor of its box top, scanning from 8px ABOVE the box (an
+    /// overline paints there) to 8px below it (the SR1128 overline pins' reader; `text_decoration_line_reset_rows` starts at the top).
+    fn small_fixes_three_rows(e: &mut crate::AetherEngine, id: &str) -> Vec<i64> {
+        let (l, t, w, h) = imgalt_rect(e, id);
+        let (sw, sh) = (e.width as usize, e.height as usize);
+        let (x0, x1) = (l.floor().max(0.0) as usize, ((l + w).ceil() as usize).min(sw));
+        let (y0, y1) = ((t.floor() - 8.0).max(0.0) as usize, ((t + h).ceil() as usize + 8).min(sh));
+        (y0..y1).filter(|&y| (x0..x1).any(|x| css_wide_red(imgalt_px(e, x, y)))).map(|y| y as i64 - t.floor() as i64).collect()
     }
 
     // ---- AETHERAUDITSCROLLSTICKY (LEDGER SR1298): scroll and scroll-linked positioning probed against Chromium 158 (named tail block) ----

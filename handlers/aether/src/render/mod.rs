@@ -699,8 +699,8 @@ fn draw_decorations(
         for (a, b, y, h) in deco_rects(deco.style, x0, x1, underline_top(face, size, &deco, baseline, &m, t), t) { hline(a, b, y, h); }
     }
     if deco.line_through {
-        for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.line_through_offset, t) { hline(a, b, y, h); }
-    } if deco.overline { for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.overline_offset, t) { hline(a, b, y, h); } }
+        for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - deco.thickness.map_or(m.line_through_offset, |t| -(-(m.overline_offset / 3.0) - t / 2.0 + 0.5).floor()), t) { hline(a, b, y, h); }
+    } if deco.overline { for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.overline_offset - t, t) { hline(a, b, y, h); } }
 }
 
 /// How one background (or mask) layer maps onto a box: the painted image
@@ -2876,6 +2876,8 @@ fn frame_walk(
                     }
                 }
 
+                if tag == "svg" { paint_svg_inline(dom_node, &inherited, layout_box, box_sx, box_sy, surface, width, height, damage_rects, clip); } // AETHERSVGINLINEPAINT (SR1287): the subtree rasterized through images::decode_svg at the content box
+
                 if tag == "video" || tag == "audio" {
                     if let Some(media) = crate::media::paint_for(dom_node) {
                         let (pad, bord) = (layout_box.padding, layout_box.border);
@@ -4743,10 +4745,10 @@ fn wavy_path(x0: f32, x1: f32, y: f32, t: f32) -> Vec<(f32, f32, f32, f32)> {
 /// `baseline`, used thickness `t`. The base is `text-underline-position`: `under` (2) sits below the face's descent
 /// (`fonts::line_metrics`, whole px) by `t`, clear of g / j / p / y; auto and from-font (the face's post table is not
 /// consulted, as `fonts::decoration_metrics` documents: AETHER-CSS-TEXT-UNDERLINE-POSITION-FROM-FONT owed) are the auto
-/// gap `m.underline_offset`. `text-underline-offset` adds its length to that base (Blink's additive form, recalled:
+/// gap `m.underline_offset`. A set `text-underline-offset` replaces the auto gap and counts from the baseline (SR1290, measured in Chromium 158; was recalled:
 /// AETHER-CSS-TEXT-UNDERLINE-GEOMETRY-MEASURE owed); auto adds nothing.
 fn underline_top(face: &Font, size: f32, deco: &Deco, baseline: f32, m: &crate::fonts::DecoMetrics, t: f32) -> f32 {
-    let base = if deco.ul_pos == 2 { baseline + crate::fonts::line_metrics(face, size).1 + t } else { baseline + m.underline_offset };
+    let base = if deco.ul_pos == 2 { baseline + crate::fonts::line_metrics(face, size).1 + t } else if deco.ul_offset.is_some() { baseline } else { baseline + deco.thickness.map_or(m.underline_offset, |t| (t / 2.0).ceil().max(1.0)) }; // SR1290: Chromium 158: a set offset is from the baseline; an explicit thickness sets the auto gap
     base + deco.ul_offset.unwrap_or(0.0)
 }
 
@@ -5763,3 +5765,189 @@ pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<image::RgbaImage>,
     css_image(&u).map(|i| (i, d))
 }
 
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): an inline <svg> serialized from a styled copy of its subtree, rasterized by images::decode_svg at its content box, blitted by paint_img_object_fit (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): the inherited SVG presentation properties the root takes from its nearest HTML ancestor that
+/// declares each, and every element from its own cascade (with [`SVG_OWN`]), when the page's sheets set any (`svg_page_css`).
+const SVG_INHERITED: [&str; 10] = [
+    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset",
+];
+/// SR1287: the non-inherited (or not SVG-only) presentation properties read from an element's own cascade.
+const SVG_OWN: [&str; 13] = [
+    "opacity", "display", "visibility", "stop-color", "stop-opacity", "transform", "color", "clip-rule", "font-size", "font-family", "font-weight", "font-style", "text-anchor",
+];
+
+thread_local! {
+    /// SR1287: (svg node, DOM version, CSSOM edits, page, colour, font, box size) -> the raster, so an unchanged icon's repaint
+    /// is one lookup (no serialization); cleared at 512 entries.
+    static SVG_MEMO: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<image::RgbaImage>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+#[cfg(test)]
+thread_local! { static SVG_SERIALIZED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// SR1287 test hook: the inline svg serializations since the last reset.
+#[cfg(test)]
+pub(crate) fn svg_inline_serializations(reset: bool) -> usize {
+    SVG_SERIALIZED.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_svg_serialization() { SVG_SERIALIZED.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_svg_serialization() {}
+
+/// AETHERSVGINLINEPAINT (SR1287): an inline `<svg>`'s replaced content: its subtree serialized ([`svg_inline_markup`]) at the
+/// content box rounded to surface pixels (the engine's surface is CSS px: 1:1), rasterized and cached by
+/// `images::svg_inline_raster`, and blitted by [`paint_img_object_fit`] (`contain`: a box-size raster lands 1:1, a capped one
+/// scales). Memoized per [`SVG_MEMO`] key. Inner shapes have no boxes: a click inside targets the svg (owed AETHER-SVG-HIT-TEST).
+#[allow(clippy::too_many_arguments)]
+fn paint_svg_inline(
+    node: &crate::dom::NodeRef, inh: &Inherited, layout_box: &taffy::Layout, box_sx: f32, box_sy: f32, surface: &mut [u8], width: u32,
+    height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    let (pad, bord) = (layout_box.padding, layout_box.border);
+    let cw = (layout_box.size.width - pad.left - pad.right - bord.left - bord.right).round();
+    let ch = (layout_box.size.height - pad.top - pad.bottom - bord.top - bord.bottom).round();
+    if cw < 1.0 || ch < 1.0 {
+        return;
+    }
+    let (w, h) = (cw as u32, ch as u32);
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        let arena = std::rc::Rc::as_ptr(node.arena()) as usize;
+        (arena, node.id().0, crate::js::cssom::svg_css_key(), crate::images::page_base(), inh.color, inh.family, inh.font_size.to_bits(), inh.weight, inh.italic, w, h).hash(&mut hs);
+        hs.finish()
+    };
+    let img = match SVG_MEMO.with(|m| m.borrow().get(&key).cloned()) {
+        Some(img) => img,
+        None => {
+            count_svg_serialization();
+            let img = crate::images::svg_inline_raster(&svg_inline_markup(node, inh, w, h), w, h);
+            SVG_MEMO.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.len() >= 512 {
+                    m.clear();
+                }
+                m.insert(key, img.clone());
+            });
+            img
+        }
+    };
+    paint_img_object_fit(Some(1), None, &img, layout_box, box_sx, box_sy, surface, width, height, damage_rects, clip);
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): the svg markup resvg reads: a copy of the subtree in a scratch document ([`svg_copy_styled`],
+/// the page DOM untouched), its root sized `w` x `h` px with `color` = the computed colour (currentColor), the element's font,
+/// the inherited presentation properties of its HTML ancestors, `xmlns` / `xmlns:xlink`; every cross-svg `<use href="#id">`
+/// target (a sprite's `<symbol>`) copied into a leading `<defs>` (16 at most); serialized by html_core's `outer_html`.
+fn svg_inline_markup(node: &crate::dom::NodeRef, inh: &Inherited, w: u32, h: u32) -> String {
+    use html_core::Namespace;
+    let style_sets = |a: &crate::dom::NodeRef| {
+        let Some(e) = a.as_element() else { return false };
+        let v = e.attributes.borrow().get("style").map(str::to_ascii_lowercase);
+        v.is_some_and(|v| crate::js::cssom::svg_sheet_sets(&v))
+    };
+    let css = crate::js::cssom::svg_page_css() || node.ancestors().any(|a| style_sets(&a)); // an ancestor's style attribute (`fill` on a button) reads too
+    let mut scratch = html_core::Document::new();
+    let root = svg_copy_styled(&mut scratch, node, css, true);
+    let mut style = format!("font-size:{}px;font-family:{};font-weight:{};font-style:{}", inh.font_size, svg_font_family(inh.family), inh.weight, if inh.italic { "italic" } else { "normal" });
+    if css {
+        for p in SVG_INHERITED {
+            if let Some(v) = node.ancestors().find_map(|a| crate::js::cssom::svg_cascaded(&a, p).filter(|v| !matches!(v.as_str(), "inherit" | "unset"))) {
+                style.push_str(&format!(";{p}:{v}"));
+            }
+        }
+    }
+    let own = scratch.element(root).and_then(|e| e.attr("style")).unwrap_or("").to_string();
+    let (r, g, b) = inh.color;
+    let attrs = [
+        (Namespace::None, "style", svg_style(&format!("{style};{own}"))),
+        (Namespace::None, "width", w.to_string()),
+        (Namespace::None, "height", h.to_string()),
+        (Namespace::None, "color", format!("rgb({r},{g},{b})")),
+        (Namespace::Xmlns, "xmlns", "http://www.w3.org/2000/svg".to_string()),
+        (Namespace::Xmlns, "xlink", "http://www.w3.org/1999/xlink".to_string()),
+    ];
+    for (ns, local, v) in attrs {
+        svg_set_attr(&mut scratch, root, ns, local, &v);
+    }
+    let (mut defs, mut tried) = (None, Vec::<String>::new());
+    for _ in 0..16 {
+        let want = scratch.descendants(root).find_map(|n| {
+            let e = scratch.element(n).filter(|e| e.local == "use")?;
+            let id = e.attrs.iter().find(|a| a.local == "href" && matches!(a.ns, Namespace::None | Namespace::XLink))?.value.strip_prefix('#')?.to_string();
+            (!tried.contains(&id) && scratch.query_first(root, |d, m| d.element_id(m) == Some(id.as_str())).is_none()).then_some(id)
+        });
+        let Some(id) = want else { break };
+        let target = node.with_doc(|d, _| d.query_first(html_core::Document::ROOT, |d, m| d.element_id(m) == Some(id.as_str())));
+        tried.push(id);
+        let Some(target) = target else { continue };
+        let copy = svg_copy_styled(&mut scratch, &node.node_at(target), css, false);
+        let d = *defs.get_or_insert_with(|| {
+            let d = scratch.create_element(Namespace::Svg, "defs", Vec::new());
+            let first = scratch.first_child(root);
+            scratch.insert_before(root, d, first);
+            d
+        });
+        scratch.append(d, copy);
+    }
+    html_core::serialize::outer_html(&scratch, root, Default::default()).replace("&nbsp;", "&#160;")
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): `orig`'s subtree copied into `scratch` (`dom::import_tree`, pre-order, so the copies zip with
+/// the originals); with `css`, each element's style becomes its own style + its cascaded presentation declarations (page rules
+/// win over attributes, as in CSS). For the svg `root` its own width / height / min / max declarations are dropped (the box
+/// already holds them).
+fn svg_copy_styled(scratch: &mut html_core::Document, orig: &crate::dom::NodeRef, css: bool, root: bool) -> html_core::NodeId {
+    let ids: Vec<html_core::NodeId> = orig.with_doc(|d, id| std::iter::once(id).chain(d.descendants(id)).collect());
+    let decls: Vec<String> = ids
+        .iter()
+        .map(|&i| {
+            let n = orig.node_at(i);
+            let props = if css { SVG_INHERITED.iter().chain(SVG_OWN.iter()).collect::<Vec<_>>() } else { Vec::new() };
+            props.into_iter().filter_map(|p| crate::js::cssom::svg_cascaded(&n, p).map(|v| format!("{p}:{v}"))).collect::<Vec<_>>().join(";")
+        })
+        .collect();
+    let copy = orig.with_doc(|d, id| crate::dom::import_tree(scratch, d, id, false));
+    let copies: Vec<html_core::NodeId> = std::iter::once(copy).chain(scratch.descendants(copy)).collect();
+    for (k, (&c, s)) in copies.iter().zip(decls.iter()).enumerate() {
+        let Some(old) = scratch.element(c).map(|e| e.attr("style").unwrap_or("").to_string()) else { continue };
+        let old = if root && k == 0 {
+            old.split(';').filter(|d| !matches!(d.split(':').next().unwrap_or("").trim().to_ascii_lowercase().as_str(), "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height")).collect::<Vec<_>>().join(";")
+        } else {
+            old
+        };
+        if !s.is_empty() || (root && k == 0) {
+            svg_set_attr(scratch, c, html_core::Namespace::None, "style", &svg_style(&format!("{old};{s}")));
+        }
+    }
+    copy
+}
+
+/// SR1287: a style attribute with its empty declarations dropped: resvg's tokenizer (simplecss) stops at the first `;` that
+/// opens no declaration, so `;fill:red` or `a:b;;fill:red` would lose everything after it.
+fn svg_style(s: &str) -> String {
+    s.split(';').map(str::trim).filter(|d| !d.is_empty()).collect::<Vec<_>>().join(";")
+}
+
+/// SR1287: sets (or adds) attribute `ns`:`local` on element `id` of the scratch document.
+fn svg_set_attr(d: &mut html_core::Document, id: html_core::NodeId, ns: html_core::Namespace, local: &str, value: &str) {
+    let Some(e) = d.element_mut(id) else { return };
+    match e.attrs.iter_mut().find(|a| a.ns == ns && a.local == local) {
+        Some(a) => a.value = value.to_string(),
+        None => e.attrs.push(html_core::Attribute { prefix: None, ns, local: local.to_string(), value: value.to_string() }),
+    }
+}
+
+/// SR1287: the element's font-family list for resvg: each named family as the installed family text_host resolves it to, the
+/// generics as keywords (resvg's database maps them: `images::svg_fontdb`).
+fn svg_font_family(id: u16) -> String {
+    let host = crate::fonts::db::db();
+    let list: Vec<crate::fonts::Family> = crate::fonts::family_list(id)
+        .into_iter()
+        .map(|f| match f {
+            crate::fonts::Family::Named(n) => crate::fonts::Family::Named(host.resolve_family(&n).unwrap_or(n)),
+            g => g,
+        })
+        .collect();
+    crate::fonts::serialize_family_list(&list)
+}

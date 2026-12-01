@@ -166,7 +166,7 @@ pub fn is_inline(name: &str) -> bool {
         name,
         "a" | "span" | "b" | "strong" | "i" | "em" | "u" | "s" | "code" | "small" | "big"
             | "sup" | "sub" | "label" | "abbr" | "cite" | "q" | "time" | "img" | "wbr" | "br"
-            | "video" | "audio" | "picture"
+            | "video" | "audio" | "picture" | "svg" // AETHERSVGINLINEPAINT (SR1287): an inline svg sits on the text line (computed display inline)
             | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt" | "acronym"
             | "bdi" | "bdo" | "data" | "output" | "nobr" | "font" | "ruby"
             | "td" | "th" | "button" | "input" | "select"
@@ -249,7 +249,7 @@ pub fn is_inline_node<N: DomNode>(node: &N) -> bool {
     }
     // Replaced media elements are inline boxes whatever their (never rendered) <source>
     // children are — testing those made a <video><source></video> a full-width block.
-    if matches!(tag.as_str(), "video" | "audio") {
+    if matches!(tag.as_str(), "video" | "audio" | "svg") { // AETHERSVGINLINEPAINT (SR1287): an svg's shape children never make it a block
         return true;
     }
     // An inline element that CONTAINS block-level children is broken around
@@ -353,7 +353,7 @@ pub fn build_taffy_tree<H: Host>(
     // <video>/<audio> are replaced elements: their <source>/<track>
     // children and fallback content never render; an <iframe>'s children are its fallback too
     // (HTML §4.8.5: never rendered when frames are supported — AETHERSUITE, SR131).
-    let replaced_media = node_tag.as_deref().is_some_and(|t| matches!(t, "video" | "audio" | "iframe"));
+    let replaced_media = node_tag.as_deref().is_some_and(|t| matches!(t, "video" | "audio" | "iframe" | "svg")); // AETHERSVGINLINEPAINT (SR1287): an svg's children are drawn by its rasterizer, never boxed
 
     let mut kids: Vec<(taffy::NodeId, bool)> = Vec::new();
     // A textarea's text is its VALUE, painted inside the control, not

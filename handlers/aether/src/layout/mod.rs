@@ -392,6 +392,7 @@ impl layout_core::Host for AetherHost {
                     let px = |n: &str| attrs.get(n).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 0.0);
                     return Some((px("width").unwrap_or(300.0), px("height").unwrap_or(150.0)));
                 }
+                "svg" => return svg_intrinsic(node), // AETHERSVGINLINEPAINT (SR1287): width / height / viewBox, else 300x150
                 _ => {}
             }
         }
@@ -712,4 +713,63 @@ fn box_children(n: &NodeRef) -> Vec<NodeRef> {
         }
     }
     out
+}
+
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): an inline <svg>'s natural size from width / height / viewBox (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): the replaced road's natural size of an inline `<svg>` (CSS Images 3 §4 over SVG 2 §8.2):
+/// `width` / `height` as a number, `Npx` or `Nem` (`%` and other units count as absent); the ratio is the viewBox's, else
+/// width / height. Both given: themselves; one given: the other by the ratio (no ratio: 300 / 150); viewBox only: 300 wide
+/// by the ratio (Chromium fills the container: owed AETHER-SVG-INLINE-RATIO-FILL); nothing: 300x150.
+fn svg_intrinsic(node: &NodeRef) -> Option<(f32, f32)> {
+    let el = node.as_element()?;
+    let (wa, ha, vb) = {
+        let a = el.attributes.borrow();
+        (a.get("width").map(str::to_string), a.get("height").map(str::to_string), a.get("viewBox").map(str::to_string))
+    };
+    let em = std::cell::OnceCell::new();
+    let len = |v: Option<String>| v.and_then(|v| svg_length(&v, || *em.get_or_init(|| svg_font_px(node))));
+    let (w, h) = (len(wa), len(ha));
+    let vb: Vec<f32> = vb.map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|t| t.parse().ok()).collect()).unwrap_or_default();
+    let ratio = (vb.len() == 4 && vb[2] > 0.0 && vb[3] > 0.0).then(|| vb[2] / vb[3]).or(w.zip(h).filter(|p| p.1 > 0.0).map(|(w, h)| w / h));
+    Some(match (w, h, ratio) {
+        (Some(w), Some(h), _) => (w, h),
+        (Some(w), None, Some(r)) => (w, w / r),
+        (Some(w), None, None) => (w, 150.0),
+        (None, Some(h), Some(r)) => (h * r, h),
+        (None, Some(h), None) => (300.0, h),
+        (None, None, Some(r)) => (300.0, 300.0 / r),
+        (None, None, None) => (300.0, 150.0),
+    })
+}
+
+/// SR1287: an svg `width` / `height` value in px: a number, `Npx`, or `Nem` against `em()`; None for `%` / other units.
+fn svg_length(v: &str, em: impl FnOnce() -> f32) -> Option<f32> {
+    let v = v.trim();
+    let n = |t: &str| t.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+    if let Some(t) = v.strip_suffix("px") { return n(t); }
+    if let Some(t) = v.strip_suffix("em").filter(|t| !t.ends_with('r')) { return n(t).map(|k| k * em()); }
+    n(v)
+}
+
+/// SR1287: the element's font-size for an `em` attribute: the cascaded font-size chain from the root down (`em` / `%`
+/// multiply, an absolute value through `css::parse_font_size`), 16px at the root. One author cascade per DOM version
+/// (cssom's `cascaded_declared` cache), only for an svg whose width / height is in em.
+fn svg_font_px(node: &NodeRef) -> f32 {
+    let mut chain: Vec<NodeRef> = std::iter::once(node.clone()).chain(NodeRef::ancestors(node)).collect();
+    chain.reverse();
+    let mut fs = 16.0f32;
+    for n in chain.iter().filter(|n| n.is_element()) {
+        let Some(v) = crate::js::cssom::svg_cascaded(n, "font-size") else { continue };
+        let v = v.trim();
+        let num = |t: &str| t.trim().parse::<f32>().ok();
+        if let Some(k) = v.strip_suffix("em").filter(|t| !t.ends_with('r')).and_then(num) {
+            fs *= k;
+        } else if let Some(k) = v.strip_suffix('%').and_then(num) {
+            fs *= k / 100.0;
+        } else if let Some(px) = crate::css::parse_font_size(v) {
+            fs = px;
+        }
+    }
+    fs
 }
