@@ -9209,3 +9209,228 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIACLIPBOARDSTALETRACK (LEDGER SR9831): the clipboard's tracks followed (named tail block) ----
+
+/// V1 + A1 at 25 fps, two clips on each over one 100-tick source.
+fn striaclipboardstaletrack_state() -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 20)];
+    }
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// `clipboard_track_now` follows each copied track through `track+` / `track-` and their undo / redo; the recorded index
+/// (paste's layout) does not move; a removed track is `None` and stays so after its removal is undone.
+#[test]
+fn striaclipboardstaletrack_track_now_add_remove() {
+    let mut st = striaclipboardstaletrack_state();
+    assert_eq!(st.clipboard_track_now(0), None, "an empty clipboard");
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1), st.clipboard_track_now(2)), (Some(0), Some(1), None));
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1)), (Some(0), Some(2)), "A1 moved to index 2");
+    assert_eq!((st.clipboard[0].0, st.clipboard[1].0), (0, 1), "the recorded indices (paste's layout) are untouched");
+    assert!(st.undo());
+    assert_eq!(st.clipboard_track_now(1), Some(1), "undo takes it back");
+    assert!(st.redo());
+    assert_eq!(st.clipboard_track_now(1), Some(2), "redo forward again");
+    assert_eq!(st.verb("track- A"), Some(Ok(())));
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1)), (Some(0), None), "A1 removed");
+    assert!(st.undo());
+    assert_eq!(st.clipboard_track_now(1), None, "gone stays gone, as the selection");
+}
+
+/// `track-down` (`retrack_swap`) and `track-dup` (`dup_track`) move the followed tracks as they move the selection.
+#[test]
+fn striaclipboardstaletrack_track_now_swap_dup() {
+    let mut st = striaclipboardstaletrack_state();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!(st.verb("track-down"), Some(Ok(())));
+    assert_eq!(st.clipboard_track_now(0), Some(1), "V1 swapped to index 1");
+    let mut st = striaclipboardstaletrack_state();
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.clipboard_track_now(0), Some(2), "the copy of V1 lands at 1, A1 moves to 2");
+}
+
+/// A writer that replaces the clipboard without the reset leaves the followed list out of step: `clipboard_track_now`
+/// answers the RECORDED index (SR9501's old note), never a followed index belonging to other entries.
+#[test]
+fn striaclipboardstaletrack_track_now_out_of_step() {
+    let mut st = striaclipboardstaletrack_state();
+    st.select(0, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    assert_eq!(st.clipboard_track_now(1), Some(2), "in step: followed");
+    let c = st.clipboard[1].2;
+    st.clipboard = vec![(1, Kind::Audio, c)];
+    assert_eq!(st.clipboard_track_now(0), Some(1), "another length: the recorded index");
+    let v = st.clipboard[0].2;
+    st.clipboard = vec![(1, Kind::Audio, c), (0, Kind::Video, v)];
+    assert_eq!((st.clipboard_track_now(0), st.clipboard_track_now(1)), (Some(1), Some(0)), "other recorded indices: the recorded ones");
+    st.clipboard.clear();
+    assert_eq!(st.clipboard_track_now(0), None, "emptied: no entry");
+}
+
+// ---- STRIACLIPBOARDSTALEPASTE (LEDGER SR9846): paste lays each copied clip by its track as it stands now (named tail block) ----
+
+/// SR9831's fixture with V1's and A1's first clip (`A 0..10 at 0`) copied: clipboard entries recorded at 0 and 1.
+fn striaclipboardstalepaste_copied() -> timeline_core::editor::EditorState {
+    let mut st = striaclipboardstaletrack_state();
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st
+}
+
+/// After `track+ video` (V1 0, V2 1, A1 2) paste lays the A1 clip on A1 (index 2), not on V2 (the old `Kind` refusal),
+/// with nothing selected and with V1 selected; one undo step each.
+#[test]
+fn striaclipboardstalepaste_paste_follows_track_add() {
+    let a = SourceId(0);
+    let mut st = striaclipboardstalepaste_copied();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    let tl1 = st.timeline.clone();
+    st.deselect();
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())), "nothing selected: the lowest copied track as it stands now");
+    assert_eq!((st.timeline.tracks[0].clips[2], st.timeline.tracks[2].clips[2]), (Clip::new(a, 0, 10, 40), Clip::new(a, 0, 10, 40)));
+    assert!(st.timeline.tracks[1].clips.is_empty(), "V2 untouched");
+    assert_eq!((st.set.clone(), st.undo_depth()), (vec![(0, 2), (2, 2)], 2));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl1, "one undo per paste");
+    st.select(0, 0).unwrap();
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())), "V1 selected: the same offsets as the tracks stand now");
+    assert_eq!((st.timeline.tracks[0].clips[2], st.timeline.tracks[2].clips[2]), (Clip::new(a, 0, 10, 40), Clip::new(a, 0, 10, 40)));
+    assert!(st.timeline.tracks[1].clips.is_empty());
+}
+
+/// `paste-insert` and `paste-over` ride the same read: after `track+ video` the A1 clip ripples / carves A1, V2 stays empty.
+#[test]
+fn striaclipboardstalepaste_paste_insert_over_follow() {
+    let a = SourceId(0);
+    let mut st = striaclipboardstalepaste_copied();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    let tl1 = st.timeline.clone();
+    st.deselect();
+    st.seek(5);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[2].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(a, 0, 10, 5), Clip::new(a, 5, 10, 15), Clip::new(a, 10, 20, 30)]);
+    assert!(st.timeline.tracks[1].clips.is_empty());
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl1);
+    st.deselect();
+    st.seek(5);
+    assert_eq!(st.verb("paste-over"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[2].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(a, 0, 10, 5), Clip::new(a, 10, 20, 20)]);
+    assert!(st.timeline.tracks[1].clips.is_empty());
+}
+
+/// A copied clip whose track was removed refuses every paste form `NoTrack` before anything is laid; the clipboard is
+/// untouched; the note names the count (pluralised; the tracks counted when more than one); still refused after the
+/// removal is undone (SR9831's gone-stays-gone).
+#[test]
+fn striaclipboardstalepaste_paste_refused_track_removed() {
+    let mut st = striaclipboardstalepaste_copied();
+    assert_eq!(st.paste_gone_note("paste"), None, "no copied track gone");
+    assert_eq!(st.verb("track- A"), Some(Ok(())));
+    let (tl1, clip1) = (st.timeline.clone(), st.clipboard.clone());
+    st.deselect();
+    st.seek(40);
+    for w in ["paste", "paste-insert", "paste-over"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::NoTrack)), "{w}");
+        assert_eq!(st.paste_gone_note(w).as_deref(), Some(format!("{w}: 1 copied clip came from a track that was removed").as_str()));
+    }
+    assert_eq!((&st.timeline, st.undo_depth(), &st.clipboard), (&tl1, 1, &clip1), "nothing laid, the clipboard intact");
+    assert_eq!((st.clipboard_gone(), st.paste_gone_note("copy"), st.paste_gone_note("clipboard-info")), ((1, 1), None, None));
+    assert!(st.undo());
+    assert_eq!(st.verb("paste"), Some(Err(EditError::NoTrack)), "gone stays gone after the removal is undone");
+
+    let mut st = striaclipboardstaletrack_state();
+    st.select(1, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!(st.verb("track- A"), Some(Ok(())));
+    assert_eq!(st.paste_gone_note("paste").as_deref(), Some("paste: 2 copied clips came from a track that was removed"));
+
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.add_track(Kind::Audio);
+    for t in 0..3 {
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0)];
+    }
+    let mut st = timeline_core::editor::EditorState::new(tl);
+    st.select(1, 0).unwrap();
+    st.select_add(2, 0).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.remove_track(2).unwrap();
+    st.remove_track(1).unwrap();
+    assert_eq!(st.clipboard_gone(), (2, 2));
+    assert_eq!(st.paste_gone_note("paste-insert").as_deref(), Some("paste-insert: 2 copied clips came from 2 tracks that were removed"));
+}
+
+/// A paste refused on a track of the other kind leaves the clipboard as it was: selecting the right track and pasting
+/// again needs no re-copy and no undo of the track op.
+#[test]
+fn striaclipboardstalepaste_refused_paste_keeps_clipboard() {
+    let a = SourceId(0);
+    let mut st = striaclipboardstaletrack_state();
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    let clip1 = st.clipboard.clone();
+    st.select(0, 0).unwrap();
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Err(EditError::Kind)), "V1 selected for an audio clip");
+    assert_eq!(st.clipboard, clip1, "the clipboard intact");
+    assert_eq!(st.clipboard_track_now(0), Some(2), "still followed");
+    st.select(2, 1).unwrap();
+    assert_eq!(st.verb("paste"), Some(Ok(())), "elsewhere, no re-copy");
+    assert_eq!(st.timeline.tracks[2].clips[2], Clip::new(a, 0, 10, 40));
+}
+
+/// SR9831's out-of-step fallback (a clipboard written without its reset) is the recorded index: paste lays exactly as
+/// before this block (the length-1 clipboard recorded at 1 meets V2 after `track+ video`: `Kind`; recorded at 2: A1).
+#[test]
+fn striaclipboardstalepaste_paste_out_of_step_recorded() {
+    let a = SourceId(0);
+    let mut st = striaclipboardstalepaste_copied();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    let c = st.clipboard[1].2;
+    st.clipboard = vec![(1, Kind::Audio, c)];
+    st.deselect();
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Err(EditError::Kind)), "out of step: the recorded index 1 (V2)");
+    st.clipboard = vec![(2, Kind::Audio, c)];
+    assert_eq!(st.verb("paste"), Some(Ok(())), "out of step: the recorded index 2 (A1)");
+    assert_eq!(st.timeline.tracks[2].clips[2], Clip::new(a, 0, 10, 40));
+}
+
+/// With no track op since the copy every followed track is the recorded one: the paste is `Timeline::paste` of the
+/// recorded layout, value for value.
+#[test]
+fn striaclipboardstalepaste_paste_no_track_op_unchanged() {
+    let a = SourceId(0);
+    let mut st = striaclipboardstalepaste_copied();
+    let tl0 = st.timeline.clone();
+    st.deselect();
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    let want = tl0.paste(&[(0, Kind::Video, Clip::new(a, 0, 10, 40)), (1, Kind::Audio, Clip::new(a, 0, 10, 40))]).unwrap();
+    assert_eq!(st.timeline, want);
+}
