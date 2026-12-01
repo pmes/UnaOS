@@ -150,7 +150,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 329] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "frame", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "preset", "export-skip", "export-clear", "export-list", "close-sync", "close-all", "gap", "pip", "crop", "history", "recover", "snap", "meters-reset", "track-up", "track-down", "info", "loudness", "link", "unlink", "track+ video", "track+ audio", "track-", "close-gaps", "copy", "cut", "paste", "paste-insert", "paste-over", "tc", "xfade", "zoom-fit", "zoom-sel", "insert", "overwrite", "roll-", "roll+", "mark", "unmark", "speed", "mute", "solo", "title", "gain-", "gain+", "gain", "fade-in", "fade-out", "track-gain", "opacity-", "opacity+", "bright-", "bright+", "contrast-", "contrast+", "sat-", "sat+", "normalize", "freeze", "pan-", "pan", "pan+", "proxy", "marker-", "marker+", "cut-", "cut+", "insert-marked", "overwrite-marked", "track-gain-", "track-gain+", "unlink-all", "link-av", "freeze-all", "xfade-curve", "proxy-off", "proxy-all", "scale-", "scale+", "roll-tool", "unmark all", "alone", "insert-all", "insert-marked-all", "target", "marker colour", "marker range", "ripple-all", "rspeed", "headers", "marker marks", "pip left", "export marker", "export markers", "pip right", "pip up", "pip down", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "pan-key", "pan-unkey", "env", "env-", "env+", "env-del", "pip key", "pip unkey", "title-size-", "title-size+", "title-align", "title-ink", "goto", "reverse", "dur-", "dur+", "env-curve", "opacity-key", "opacity-unkey", "seqrate", "export-up", "export-down", "seq", "seq-holes", "export-drop", "seq-retry", "seq-relink", "export-again", "export-presets", "clip-off", "swap-prev", "swap-next", "split-all", "split-sel", "match", "track-lock", "label", "opacity-ease", "dup", "dup-ripple", "select-fwd", "select-back", "select-track", "match-back", "bin-sort", "bin-filter", "find-prev", "find-next", "split-marks", "select-invert", "select-under", "select-same", "stats", "fade-both", "transition-all", "transition-none", "loop", "snapshots", "trim-marks", "select-marks", "reverse-order", "lift-marks", "extract-marks", "heal", "replace", "snapshot", "snapshot-restore", "mark-selection", "mark-clip", "crop-marks", "play-around", "through", "goto-sel", "move-here", "rows-", "rows+", "rows0", "transition-prev", "transition-next", "through-marks", "match-attrs", "duration-", "duration+", "align-start", "align-end", "goto-edit", "play-marks", "gap-prev", "gap-next", "gap-select", "gap-close", "reset-attrs", "used", "transitions", "in-", "in+", "out-", "out+", "marks-here", "clips-up", "clips-down", "copy-here", "goto-redo", "clip-center", "undo-all", "redo-all", "align-here", "loop-marks", "unused", "in--", "in++", "out--", "out++", "gap-close-all", "transition-first", "transition-last", "track-dup", "track-clear", "goto-saved", "markers", "align-end-here", "marks-all", "undo-saved", "marker-left", "marker-right", "mark-track", "select-linked", "purge-unused", "gap-close-tracks", "marker-first", "marker-last", "changed", "fill-gap", "track-clear-after", "track-clear-before", "rows-up", "rows-down", "attrs-copy", "attrs-paste", "gap-close-sync", "mark-markers", "fill-gap-before", "track-clear-marks", "used-prev", "used-next", "butt", "clip-center-marks", "goto-in", "goto-out", "redo-saved", "marker-clips", "attrs", "track-cut-marks", "gaps", "selection", "marker-selection", "fill-gaps", "clip-info", "track-info", "marks-info", "undo-info", "transition-info", "marker-info", "playhead-info", "sources-info", "fill-gaps-before", "key-for", "view-info", "doc-info", "marker-at-marks", "marker-clear-marks", "select-at-markers", "select-here", "marker-list", "words", "marker-every", "select-view", "marker-keep-marks", "transition-list", "gap-longest", "marker-snap", "select-same-attrs", "track-list", "selection-list", "source-list", "view-selection", "clip-list", "marker-renumber", "gap-shortest", "transition-pick", "key-of", "playhead-snap", "clipboard-info", "deselect-track", "clip-pick", "source-select", "marker-trim-marks", "marker-pick", "select-video", "select-audio", "help"]; // STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` step the selected clip's track one dB (timeline_core's verb; the message line in the file tail); STRIATRACKGAIN (SR864): `track-gain [<dB>]` the selected clip's track (timeline_core's `EditorState::verb`; bare = unity); STRIANORMALIZE (SR878): the selected clip's gain to its exact peak (file tail); STRIACLIPGAINFACE (SR838): the selected clip's gain / fades (timeline_core's `EditorState::verb`; file tail); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); STRIAGRADEFACE (SR899): the six grade step words (timeline_core editor.rs tail); STRIAPANFACE (SR897): `pan-` / `pan` / `pan+` step / centre the selected clip's pan (file tail); STRIAPROXYBUTTONS (SR930): `proxy-off` / `proxy-all` are the buttons' words for `proxy off` / `proxy all` (file tail); STRIAPROXYMEDIA (SR882): `proxy` renders the selected clip's source at half size once and previews from it (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIAEXPORTFRAME (SR830): `frame [<path>]` the playhead frame as a PNG (file tail); STRIATITLECLIP (SR828): title (file tail); STRIATRACKMUTESOLO (SR837): mute / solo the selected clip's track (timeline_core's verb), before help; STRIACLIPSPEED (SR829): speed (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAROLLEDIT (SR851): one-frame roll of the cut at the selected clip's out edge (timeline_core editor tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIAZOOMTOFIT (SR859): zoom-fit / zoom-sel (file tail); STRIAAUDIOCROSSFADE (SR860): xfade puts / takes the selected audio clip's head crossfade (timeline_core editor.rs tail); STRIATIMECODEDISPLAY (SR872): `tc` cycles the playhead readout (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAGAPCLOSE (SR857): `close-gaps` closes every gap on the selected track (timeline_core `EditorState::verb`; `gap <n>` an argument word, no button); STRIATRACKADDREMOVE (SR856): track add / remove (timeline_core's verb; file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` swap the selected clip's track with its same-kind neighbour (timeline_core editor.rs file tail); STRIAMETERCLIPVERB (SR902): meters-reset clears every clip latch and peak hold (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIASNAPTOGGLE (SR892): snap flips the drag snap default (file tail); STRIAAUTOSAVE (SR883): `recover` loads the autosave (file tail); STRIAUNDOHISTORY (SR876): history (file tail); STRIAFREEZEFRAME (SR880): freeze (timeline_core `EditorState::verb`); STRIACROPFACE (SR900): `crop` clears the selection's crop (timeline_core editor.rs file tail); STRIAPOSITIONSCALE (SR879): `pip` (timeline_core editor.rs tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAINSERTMARKS (SR905): insert / overwrite into the in / out marks (timeline_core); STRIALINKAUTO (SR911): `unlink-all` parts every link (timeline_core editor.rs tail); STRIAGAPSBLACK (SR909): bare `gap` opens one second at the playhead (before `close-gaps`; timeline_core `EditorState::verb`); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAFREEZELEN (SR916): `freeze [<len>]` / `freeze-all [<len>]` (every track ripples; timeline_core `freeze_words`); STRIAXFADECURVEBUTTON (SR925): xfade-curve swaps that crossfade's curve (timeline_core editor.rs tail); STRIALINKAUTOFUZZ (SR928): `link-av` links the V1 / A1 pairs, near ones too (timeline_core editor.rs tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail); STRIAXFORMPRESETS (SR938): `scale-` / `scale+` (timeline_core editor.rs tail); STRIAEXPORTPRESETSMORE (SR948): `preset` picks the face's export preset (file tail); STRIAROLLMORE (SR954): the roll tool on / off (file tail); STRIAMARKERSMORE (SR966): `unmark all` (file tail); STRIAGAPSMORE (SR969): `close-all` the Close All button's word for `close-gaps all` (before `gap`; file tail); STRIAINSERTMARKSKEYSNEXT (SR985): the all-tracks inserts and the target track (timeline_core); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); STRIAGAPSTHREE (SR9028): `close-sync` the Close Sync button's word for `close-gaps sync` (before `close-all`; file tail); STRIARIPPLETHREE (SR9034): the ripple-all tool on / off (file tail); STRIACLIPSPEEDTHREE (SR9031): rspeed (file tail); STRIATRACKSTHREE (SR9038): the header column (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAXFORMTHREE (SR9033): `pip left` / `pip right` / `pip up` / `pip down`, SR975's nudge words (timeline_core editor.rs tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (timeline_core); STRIAPANAUTOMATION (SR9050): `pan-key` / `pan-unkey` set / clear the selected clip's pan point at the playhead (timeline_core editor.rs tail); STRIAGAINENVELOPE (SR9047): the selected clip's gain envelope point at the playhead (timeline_core's verb; the note in the file tail); STRIAXFORMKEYSNAV (SR9069): `pip key` / `pip unkey` (timeline_core editor.rs SR9049 tail); STRIATITLESTYLEFACE (SR9077): the title step words (timeline_core `title_step`); STRIADROPFRAMEFACE (SR9078): `goto <timecode|frames>` seeks the playhead (file tail); STRIASPEEDREVERSE (SR9067): reverse (timeline_core's `EditorState::verb`); STRIAKDUR (SR9089): `dur-` / `dur+` step the clip's transition (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` toggles the selected clip's envelope curve (timeline_core's verb; the note in the file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIASEQFACE (SR9088): seqrate (file tail); STRIAEXPORTNAMES (SR9124): `export-up [<n>]` / `export-down [<n>]` move a waiting export entry (file tail); STRIASEQIMPORT (SR9122): seq (file tail); STRIASEQHOLES (SR9137): seq-holes (file tail); STRIAEXPORTREORDERKEY (SR9142): `export-drop [<n>]` removes a waiting export entry (file tail); STRIASEQSKIPFACE (SR9178): seq-retry (file tail); STRIASEQRELINK (SR9174): seq-relink (file tail); STRIAEXPORTAGAIN (SR9183): `export-again` replays the last ended export request (file tail); STRIAEXPORTPRESET (SR9198): `export-presets` lists the document's export presets; `export-preset save|run|drop <name>` are typed words (file tail); STRIACLIPDISABLE (SR9199): `clip-off` toggles the selection's switch (timeline_core editor.rs tail); STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` trade the selected clip with its neighbour (timeline_core's one verb dispatch); STRIARAZORALL (SR9205): `split-all` / `split-sel` cut every track / the selected clips at the playhead in one commit (timeline_core editor.rs tail); STRIAMATCHFRAME (SR9201): match (timeline_core); STRIATRACKLOCK (SR9200): `track-lock` toggles the selected clip's track lock (timeline_core's verb), before help; STRIACLIPLABEL (SR9203): `label` steps the selection's colour label (timeline_core's `label` word); STRIAOPACITYEASEFACE (SR9212): `opacity-ease` cycles the leave of the point at the playhead (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs); STRIASELECTFWD (SR9216): `select-fwd` / `select-back` / `select-track` select from the playhead or the track (timeline_core editor.rs tail); STRIAMATCHREVERSE (SR9224): match-back (timeline_core); STRIABINSORT (SR9214): bin-sort / bin-filter, the bin's view (file tail); STRIAFINDNEXT (SR9225): `find-prev` / `find-next` step the last find-clip text (file tail); STRIARAZORKEYS (SR9223): `split-marks` cuts every track at the export marks in one commit and selects the clips between (timeline_core editor.rs tail); STRIASELECTMORE (SR9231): `select-invert` / `select-under` / `select-same` (timeline_core editor.rs tail); STRIATIMELINEINFO (SR9228): `stats [<reel>]` names the document's facts on the note (file tail); STRIAFADEBOTH (SR9233): `fade-both [<n>]` both fades of the selection, bare clears (timeline_core's `EditorState::verb`); STRIATRANSITIONALLMORE (SR9236): `transition-all` / `transition-none` are transport buttons (file tail); STRIAPLAYLOOP (SR9253): `loop` on / off, a play wraps at the out mark (file tail); STRIASNAPSHOTFACE (SR9258): `snapshots` lists the kept names on the note (file tail); STRIATRIMMARKS (SR9256): `trim-marks` trims the selection (or every clip the marks cut) to the export marks; STRIASELECTMARKS (SR9262): `select-marks [touch]` selects inside the in / out marks (timeline_core editor.rs tail); STRIAREVERSEORDER (SR9260): `reverse-order` mirrors the selected run inside its span (timeline_core's one verb dispatch); STRIAEXTRACTMARKS (SR9263): `lift-marks` / `extract-marks` lift / extract the marked range on every track (timeline_core editor.rs tail); STRIACLIPHEAL (SR9261): `heal` joins the selected through edits (timeline_core's one dispatch); STRIACLIPREPLACE (SR9257): `replace` swaps the selected clip's source for the loaded one (timeline_core editor.rs tail); STRIASNAPSHOTPICK (SR9273): a bare `snapshot` keeps the next `snap-N`, a bare `snapshot-restore` puts back the newest (file tail); STRIAMARKSELECTION (SR9272): `mark-selection` / `mark-clip` set the export marks to the selection's / the shown clip's span (timeline_core editor.rs tail); STRIACROPMARKS (SR9275): `crop-marks` trims every clip to the export marks and lifts the clips wholly outside; STRIAPLAYAROUND (SR9278): `play-around` plays two seconds either side of the playhead and puts it back (file tail); STRIACLIPHEALMORE (SR9281): `through` selects every clip on a through edit, its count a note (file tail); STRIAGOTOSELECTION (SR9288): `goto-sel [end|next|prev]` seeks to the selection (file tail); STRIAMOVETOPLAYHEAD (SR9287): `move-here` moves the selection onto the playhead (timeline_core editor.rs tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIASELECTTRANSITIONS (SR9291): `transition-prev` / `transition-next` step the transition selection, the note names it (file tail); STRIATHROUGHMARK (SR9299): `through-marks` shows / hides the dashed tick on every through edit, a view word with no undo step (file tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIADURATIONFACE (SR9302): `duration-` / `duration+` step every selected clip one frame and the note names the length (file tail); STRIAALIGNCLIPS (SR9306): `align-start` / `align-end` align the selection to the primary clip (timeline_core's verb); STRIAGOTOEDIT (SR9305): `goto-edit` seeks to where the last edit changed the timeline (file tail); STRIAPLAYMARKS (SR9313): `play-marks` plays the marked range once and stops at the out mark (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIATRANSITIONSTEPMORE (SR9310): `transitions` notes the count and the kinds (file tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` step an export mark a frame, `marks-here` moves both to the playhead (file tail); STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` move the selection one track of its kind (timeline_core editor.rs tail); STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAGOTOREDO (SR9326): `goto-redo` seeks to where the next redo changes the timeline (file tail); STRIACLIPCENTER (SR9323): `clip-center` puts the selected clip's middle at the playhead (timeline_core editor.rs file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAALIGNMORE (SR9325): `align-here` moves the selection to the playhead (timeline_core's verb); STRIAPLAYMARKSLOOP (SR9328): `loop-marks` plays the marked range again and again until play, stop, a seek or a rate change (file tail); STRIAMARKSNUDGETEN (SR9338): `in--` / `in++` / `out--` / `out++` step an export mark ten frames (parent tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIATRANSITIONEDGEKEYS (SR9335): `transition-first` / `transition-last` are transport buttons (Alt+Home / Alt+End), the parent's edge words; STRIATRACKDUP (SR9320): `track-dup` copies the selected clip's track right after it (timeline_core editor.rs file tail); STRIATRACKCLEAR (SR9321): `track-clear [<row>]` empties the selected clip's track (timeline_core editor.rs file tail); STRIAGOTOSAVED (SR9344): `goto-saved` seeks to where the timeline differs from the saved one (file tail); STRIAMARKERSNOTE (SR9342): `markers` notes the count and the nearest markers (file tail); STRIAALIGNENDHERE (SR9348): `align-end-here` moves the selection's ends to the playhead (timeline_core's verb); STRIAMARKSALL (SR9352): `marks-all` sets the export marks to the whole programme (editor.rs tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` move the playhead's marker one tick (file tail); STRIAMARKTRACK (SR9353): `mark-track` sets the export marks to one track's span (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIASOURCEPURGE (SR9350): `purge-unused` removes the reels no clip plays (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIACHANGEDNOTE (SR9360): `changed` notes how the timeline differs from the saved one; STRIACLIPFILLGAP (SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (timeline_core editor.rs tail); STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before [<row>]` clear the clips starting at / after or ending at / before the playhead (timeline_core editor.rs file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAMARKBETWEENMARKERS (SR9376): `mark-markers` sets the export marks to the span between markers (file tail); STRIACLIPFILLGAPMORE (SR9379): `fill-gap-before` puts the selected clips' in edges on the previous clip's end, and both fill words act on the whole selection (timeline_core editor.rs tail); STRIATRACKCLEARMARKS (SR9380): `track-clear-marks [<row>]` clears the clips wholly between the export marks (timeline_core editor.rs file tail); STRIASOURCEUSEDNEXT (SR9387): `used-prev` / `used-next` step to the previous / next clip of the selection's source (file tail); STRIACLIPSBUTT (SR9386): `butt` closes the gaps between each track's selected clips (timeline_core's verb); STRIACLIPCENTERMARKS (SR9390): `clip-center-marks` centers the selection on the marks' middle (timeline_core editor.rs file tail); STRIAMARKSGOTO (SR9388): `goto-in` / `goto-out` seek the playhead to an export mark (editor.rs tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIATRACKCUTMARKS (SR9407): `track-cut-marks [<row>]` removes the clips wholly between the export marks and closes the span on one track (timeline_core editor.rs file tail); STRIAGAPSNOTE (SR9416): `gaps` notes the gap words' track's gaps and the common spans, read-only (file tail); STRIASELECTIONNOTE (SR9421): `selection` notes the selection (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAFILLGAPSALL (SR9420): `fill-gaps` fills every gap on the selection's track, its counts on the note (file tail); STRIACLIPINFO (SR9422): `clip-info` notes the primary selected clip (file tail); STRIATRACKINFO (SR9423): track-info (file tail); STRIAMARKSINFO (SR9425): `marks-info` describes the export marks on the note (file tail); STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIAMARKERINFO (SR9440): `marker-info` notes the playhead's or the nearest marker (file tail); STRIAPLAYHEADINFO (SR9438): `playhead-info` leaves the playhead note (file tail); STRIASOURCESINFO (SR9441): `sources-info` notes the source bin's count, unused count and length (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk over the selection's track; STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIADOCINFO (SR9455): `doc-info` names the document and where it stands against the save (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` drops a marker at the in / out marks (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` removes every marker inside the export marks (file tail); STRIASELECTMARKERCLIPS (SR9463): `select-at-markers` selects every clip starting on a marker (file tail); STRIASELECTHERE (SR9461): `select-here` selects every clip under the playhead (timeline_core editor.rs tail, its note at the file tail); STRIAMARKERLIST (SR9468): `marker-list` lists up to five markers around the playhead (file tail); STRIAWORDS (SR9471): `words [<text>]` lists the VERBS words containing the text (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` marks every N seconds over the range or timeline (file tail); STRIASELECTVIEW (SR9473): `select-view` selects the clips wholly in view (view only, file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` removes every marker outside the export marks (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail); STRIAGAPLONGEST (SR9476): `gap-longest` moves the playhead to the start of the longest gap of the gap words' track (file tail); STRIAMARKERSNAP (SR9477): `marker-snap` moves markers within one second of a clip edge onto it (file tail); STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` selects the primary clip and every clip with its gain / fades / opacity (timeline_core editor.rs tail); STRIATRACKLIST (SR9487): track-list (file tail); STRIASELECTIONLIST (SR9488): `selection-list` lists the selection (file tail); STRIASOURCELIST (SR9486): `source-list` notes each source's clip count in bin order (file tail); STRIAVIEWSELECTION (SR9490): `view-selection` brings the selection into view (view only, file tail); STRIACLIPLIST (SR9485): `clip-list` lists the clips around the playhead (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber` renames the auto-named markers M1, M2, .. in time order (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` moves the playhead to the start of the shortest gap of the gap words' track (file tail); STRIATRANSITIONPICK (SR9497): `transition-pick <n>` selects the n-th listed transition (file tail); STRIAKEYOF (SR9502): `key-of <key name>` notes the action a key fires (file tail); STRIAPLAYHEADSNAP (SR9500): `playhead-snap` seeks the nearest clip edge or marker (file tail); STRIACLIPBOARDNOTE (SR9501): `clipboard-info` notes what copy / cut put on the clipboard (file tail); STRIADESELECTTRACK (SR9506): deselect-track (file tail); STRIACLIPPICK (SR9509): `clip-pick <n>` selects the n-th clip of clip-list's track (file tail); STRIASOURCESELECT (SR9510): `source-select <name>` selects every clip of the named source (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` shortens every straddling range marker to the export marks (file tail); STRIAMARKERPICK (SR9511): `marker-pick <n>` moves the playhead to the n-th marker (file tail); STRIASELECTKIND (SR9505): select-video / select-audio (timeline_core editor.rs tail)
+pub const VERBS: [&str; 335] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "frame", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "preset", "export-skip", "export-clear", "export-list", "close-sync", "close-all", "gap", "pip", "crop", "history", "recover", "snap", "meters-reset", "track-up", "track-down", "info", "loudness", "link", "unlink", "track+ video", "track+ audio", "track-", "close-gaps", "copy", "cut", "paste", "paste-insert", "paste-over", "tc", "xfade", "zoom-fit", "zoom-sel", "insert", "overwrite", "roll-", "roll+", "mark", "unmark", "speed", "mute", "solo", "title", "gain-", "gain+", "gain", "fade-in", "fade-out", "track-gain", "opacity-", "opacity+", "bright-", "bright+", "contrast-", "contrast+", "sat-", "sat+", "normalize", "freeze", "pan-", "pan", "pan+", "proxy", "marker-", "marker+", "cut-", "cut+", "insert-marked", "overwrite-marked", "track-gain-", "track-gain+", "unlink-all", "link-av", "freeze-all", "xfade-curve", "proxy-off", "proxy-all", "scale-", "scale+", "roll-tool", "unmark all", "alone", "insert-all", "insert-marked-all", "target", "marker colour", "marker range", "ripple-all", "rspeed", "headers", "marker marks", "pip left", "export marker", "export markers", "pip right", "pip up", "pip down", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "pan-key", "pan-unkey", "env", "env-", "env+", "env-del", "pip key", "pip unkey", "title-size-", "title-size+", "title-align", "title-ink", "goto", "reverse", "dur-", "dur+", "env-curve", "opacity-key", "opacity-unkey", "seqrate", "export-up", "export-down", "seq", "seq-holes", "export-drop", "seq-retry", "seq-relink", "export-again", "export-presets", "clip-off", "swap-prev", "swap-next", "split-all", "split-sel", "match", "track-lock", "label", "opacity-ease", "dup", "dup-ripple", "select-fwd", "select-back", "select-track", "match-back", "bin-sort", "bin-filter", "find-prev", "find-next", "split-marks", "select-invert", "select-under", "select-same", "stats", "fade-both", "transition-all", "transition-none", "loop", "snapshots", "trim-marks", "select-marks", "reverse-order", "lift-marks", "extract-marks", "heal", "replace", "snapshot", "snapshot-restore", "mark-selection", "mark-clip", "crop-marks", "play-around", "through", "goto-sel", "move-here", "rows-", "rows+", "rows0", "transition-prev", "transition-next", "through-marks", "match-attrs", "duration-", "duration+", "align-start", "align-end", "goto-edit", "play-marks", "gap-prev", "gap-next", "gap-select", "gap-close", "reset-attrs", "used", "transitions", "in-", "in+", "out-", "out+", "marks-here", "clips-up", "clips-down", "copy-here", "goto-redo", "clip-center", "undo-all", "redo-all", "align-here", "loop-marks", "unused", "in--", "in++", "out--", "out++", "gap-close-all", "transition-first", "transition-last", "track-dup", "track-clear", "goto-saved", "markers", "align-end-here", "marks-all", "undo-saved", "marker-left", "marker-right", "mark-track", "select-linked", "purge-unused", "gap-close-tracks", "marker-first", "marker-last", "changed", "fill-gap", "track-clear-after", "track-clear-before", "rows-up", "rows-down", "attrs-copy", "attrs-paste", "gap-close-sync", "mark-markers", "fill-gap-before", "track-clear-marks", "used-prev", "used-next", "butt", "clip-center-marks", "goto-in", "goto-out", "redo-saved", "marker-clips", "attrs", "track-cut-marks", "gaps", "selection", "marker-selection", "fill-gaps", "clip-info", "track-info", "marks-info", "undo-info", "transition-info", "marker-info", "playhead-info", "sources-info", "fill-gaps-before", "key-for", "view-info", "doc-info", "marker-at-marks", "marker-clear-marks", "select-at-markers", "select-here", "marker-list", "words", "marker-every", "select-view", "marker-keep-marks", "transition-list", "gap-longest", "marker-snap", "select-same-attrs", "track-list", "selection-list", "source-list", "view-selection", "clip-list", "marker-renumber", "gap-shortest", "transition-pick", "key-of", "playhead-snap", "clipboard-info", "deselect-track", "clip-pick", "source-select", "marker-trim-marks", "marker-pick", "select-video", "select-audio", "swap-prev-sync", "swap-next-sync", "title-ink-edit", "title-size-edit", "seq-edit", "grade-slider", "help"]; // STRIATRACKGAINSTEP (SR901): `track-gain-` / `track-gain+` step the selected clip's track one dB (timeline_core's verb; the message line in the file tail); STRIATRACKGAIN (SR864): `track-gain [<dB>]` the selected clip's track (timeline_core's `EditorState::verb`; bare = unity); STRIANORMALIZE (SR878): the selected clip's gain to its exact peak (file tail); STRIACLIPGAINFACE (SR838): the selected clip's gain / fades (timeline_core's `EditorState::verb`; file tail); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); STRIAGRADEFACE (SR899): the six grade step words (timeline_core editor.rs tail); STRIAPANFACE (SR897): `pan-` / `pan` / `pan+` step / centre the selected clip's pan (file tail); STRIAPROXYBUTTONS (SR930): `proxy-off` / `proxy-all` are the buttons' words for `proxy off` / `proxy all` (file tail); STRIAPROXYMEDIA (SR882): `proxy` renders the selected clip's source at half size once and previews from it (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail); STRIAEXPORTFRAME (SR830): `frame [<path>]` the playhead frame as a PNG (file tail); STRIATITLECLIP (SR828): title (file tail); STRIATRACKMUTESOLO (SR837): mute / solo the selected clip's track (timeline_core's verb), before help; STRIACLIPSPEED (SR829): speed (file tail); STRIAMARKERS (SR835): `mark [<name>]` / `unmark` at the playhead (file tail); STRIAROLLEDIT (SR851): one-frame roll of the cut at the selected clip's out edge (timeline_core editor tail); STRIAINSERTOVERWRITE (SR852): insert / overwrite at the playhead (timeline_core); STRIAZOOMTOFIT (SR859): zoom-fit / zoom-sel (file tail); STRIAAUDIOCROSSFADE (SR860): xfade puts / takes the selected audio clip's head crossfade (timeline_core editor.rs tail); STRIATIMECODEDISPLAY (SR872): `tc` cycles the playhead readout (file tail); STRIACOPYPASTE (SR854): copy / cut / paste of the selection at the playhead (timeline_core editor.rs); STRIAGAPCLOSE (SR857): `close-gaps` closes every gap on the selected track (timeline_core `EditorState::verb`; `gap <n>` an argument word, no button); STRIATRACKADDREMOVE (SR856): track add / remove (timeline_core's verb; file tail); STRIACLIPLINK (SR863): `link` / `unlink` the selection's clip group (timeline_core editor.rs tail); STRIATRACKREORDER (SR877): `track-up` / `track-down` swap the selected clip's track with its same-kind neighbour (timeline_core editor.rs file tail); STRIAMETERCLIPVERB (SR902): meters-reset clears every clip latch and peak hold (file tail); STRIAPASTEINSERT (SR896): paste-insert / paste-over (timeline_core editor.rs); STRIASNAPTOGGLE (SR892): snap flips the drag snap default (file tail); STRIAAUTOSAVE (SR883): `recover` loads the autosave (file tail); STRIAUNDOHISTORY (SR876): history (file tail); STRIAFREEZEFRAME (SR880): freeze (timeline_core `EditorState::verb`); STRIACROPFACE (SR900): `crop` clears the selection's crop (timeline_core editor.rs file tail); STRIAPOSITIONSCALE (SR879): `pip` (timeline_core editor.rs tail); STRIAMARKERJUMP (SR894): `marker-` / `marker+` / `cut-` / `cut+` jump the playhead to the previous / next marker / clip edge (timeline_core editor.rs tail); STRIAINSERTMARKS (SR905): insert / overwrite into the in / out marks (timeline_core); STRIALINKAUTO (SR911): `unlink-all` parts every link (timeline_core editor.rs tail); STRIAGAPSBLACK (SR909): bare `gap` opens one second at the playhead (before `close-gaps`; timeline_core `EditorState::verb`); STRIAEXPORTQUEUESKIP (SR914): export-skip / export-clear (file tail); STRIAFREEZELEN (SR916): `freeze [<len>]` / `freeze-all [<len>]` (every track ripples; timeline_core `freeze_words`); STRIAXFADECURVEBUTTON (SR925): xfade-curve swaps that crossfade's curve (timeline_core editor.rs tail); STRIALINKAUTOFUZZ (SR928): `link-av` links the V1 / A1 pairs, near ones too (timeline_core editor.rs tail); STRIAEXPORTQUEUELIST (SR932): export-list (file tail); STRIAXFORMPRESETS (SR938): `scale-` / `scale+` (timeline_core editor.rs tail); STRIAEXPORTPRESETSMORE (SR948): `preset` picks the face's export preset (file tail); STRIAROLLMORE (SR954): the roll tool on / off (file tail); STRIAMARKERSMORE (SR966): `unmark all` (file tail); STRIAGAPSMORE (SR969): `close-all` the Close All button's word for `close-gaps all` (before `gap`; file tail); STRIAINSERTMARKSKEYSNEXT (SR985): the all-tracks inserts and the target track (timeline_core); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour [<name>]` / `marker range` style the playhead's marker (file tail); STRIAGAPSTHREE (SR9028): `close-sync` the Close Sync button's word for `close-gaps sync` (before `close-all`; file tail); STRIARIPPLETHREE (SR9034): the ripple-all tool on / off (file tail); STRIACLIPSPEEDTHREE (SR9031): rspeed (file tail); STRIATRACKSTHREE (SR9038): the header column (file tail); STRIAMARKERRANGES (SR9052): `marker marks` sets the export marks to the playhead's marker's range (file tail); STRIAXFORMTHREE (SR9033): `pip left` / `pip right` / `pip up` / `pip down`, SR975's nudge words (timeline_core editor.rs tail); STRIASOURCEVIEWER (SR9045): the source monitor's words (timeline_core); STRIAPANAUTOMATION (SR9050): `pan-key` / `pan-unkey` set / clear the selected clip's pan point at the playhead (timeline_core editor.rs tail); STRIAGAINENVELOPE (SR9047): the selected clip's gain envelope point at the playhead (timeline_core's verb; the note in the file tail); STRIAXFORMKEYSNAV (SR9069): `pip key` / `pip unkey` (timeline_core editor.rs SR9049 tail); STRIATITLESTYLEFACE (SR9077): the title step words (timeline_core `title_step`); STRIADROPFRAMEFACE (SR9078): `goto <timecode|frames>` seeks the playhead (file tail); STRIASPEEDREVERSE (SR9067): reverse (timeline_core's `EditorState::verb`); STRIAKDUR (SR9089): `dur-` / `dur+` step the clip's transition (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` toggles the selected clip's envelope curve (timeline_core's verb; the note in the file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAEXPORTRANGE (SR9075): `export marker` / `export markers` queue the marker ranges as export-queue entries (file tail); STRIASEQFACE (SR9088): seqrate (file tail); STRIAEXPORTNAMES (SR9124): `export-up [<n>]` / `export-down [<n>]` move a waiting export entry (file tail); STRIASEQIMPORT (SR9122): seq (file tail); STRIASEQHOLES (SR9137): seq-holes (file tail); STRIAEXPORTREORDERKEY (SR9142): `export-drop [<n>]` removes a waiting export entry (file tail); STRIASEQSKIPFACE (SR9178): seq-retry (file tail); STRIASEQRELINK (SR9174): seq-relink (file tail); STRIAEXPORTAGAIN (SR9183): `export-again` replays the last ended export request (file tail); STRIAEXPORTPRESET (SR9198): `export-presets` lists the document's export presets; `export-preset save|run|drop <name>` are typed words (file tail); STRIACLIPDISABLE (SR9199): `clip-off` toggles the selection's switch (timeline_core editor.rs tail); STRIACLIPSWAP (SR9204): `swap-prev` / `swap-next` trade the selected clip with its neighbour (timeline_core's one verb dispatch); STRIARAZORALL (SR9205): `split-all` / `split-sel` cut every track / the selected clips at the playhead in one commit (timeline_core editor.rs tail); STRIAMATCHFRAME (SR9201): match (timeline_core); STRIATRACKLOCK (SR9200): `track-lock` toggles the selected clip's track lock (timeline_core's verb), before help; STRIACLIPLABEL (SR9203): `label` steps the selection's colour label (timeline_core's `label` word); STRIAOPACITYEASEFACE (SR9212): `opacity-ease` cycles the leave of the point at the playhead (file tail); STRIACLIPDUP (SR9202): dup / dup-ripple lay the set's copies after its last clip (timeline_core editor.rs); STRIASELECTFWD (SR9216): `select-fwd` / `select-back` / `select-track` select from the playhead or the track (timeline_core editor.rs tail); STRIAMATCHREVERSE (SR9224): match-back (timeline_core); STRIABINSORT (SR9214): bin-sort / bin-filter, the bin's view (file tail); STRIAFINDNEXT (SR9225): `find-prev` / `find-next` step the last find-clip text (file tail); STRIARAZORKEYS (SR9223): `split-marks` cuts every track at the export marks in one commit and selects the clips between (timeline_core editor.rs tail); STRIASELECTMORE (SR9231): `select-invert` / `select-under` / `select-same` (timeline_core editor.rs tail); STRIATIMELINEINFO (SR9228): `stats [<reel>]` names the document's facts on the note (file tail); STRIAFADEBOTH (SR9233): `fade-both [<n>]` both fades of the selection, bare clears (timeline_core's `EditorState::verb`); STRIATRANSITIONALLMORE (SR9236): `transition-all` / `transition-none` are transport buttons (file tail); STRIAPLAYLOOP (SR9253): `loop` on / off, a play wraps at the out mark (file tail); STRIASNAPSHOTFACE (SR9258): `snapshots` lists the kept names on the note (file tail); STRIATRIMMARKS (SR9256): `trim-marks` trims the selection (or every clip the marks cut) to the export marks; STRIASELECTMARKS (SR9262): `select-marks [touch]` selects inside the in / out marks (timeline_core editor.rs tail); STRIAREVERSEORDER (SR9260): `reverse-order` mirrors the selected run inside its span (timeline_core's one verb dispatch); STRIAEXTRACTMARKS (SR9263): `lift-marks` / `extract-marks` lift / extract the marked range on every track (timeline_core editor.rs tail); STRIACLIPHEAL (SR9261): `heal` joins the selected through edits (timeline_core's one dispatch); STRIACLIPREPLACE (SR9257): `replace` swaps the selected clip's source for the loaded one (timeline_core editor.rs tail); STRIASNAPSHOTPICK (SR9273): a bare `snapshot` keeps the next `snap-N`, a bare `snapshot-restore` puts back the newest (file tail); STRIAMARKSELECTION (SR9272): `mark-selection` / `mark-clip` set the export marks to the selection's / the shown clip's span (timeline_core editor.rs tail); STRIACROPMARKS (SR9275): `crop-marks` trims every clip to the export marks and lifts the clips wholly outside; STRIAPLAYAROUND (SR9278): `play-around` plays two seconds either side of the playhead and puts it back (file tail); STRIACLIPHEALMORE (SR9281): `through` selects every clip on a through edit, its count a note (file tail); STRIAGOTOSELECTION (SR9288): `goto-sel [end|next|prev]` seeks to the selection (file tail); STRIAMOVETOPLAYHEAD (SR9287): `move-here` moves the selection onto the playhead (timeline_core editor.rs tail); STRIATRACKHEIGHT (SR9290): `rows-` / `rows+` / `rows0` step the face's row height ladder (view only, file tail); STRIASELECTTRANSITIONS (SR9291): `transition-prev` / `transition-next` step the transition selection, the note names it (file tail); STRIATHROUGHMARK (SR9299): `through-marks` shows / hides the dashed tick on every through edit, a view word with no undo step (file tail); STRIAMATCHATTRS (SR9295): `match-attrs` copies the primary clip's gain / fades / opacity onto the other selected clips (timeline_core editor.rs tail); STRIADURATIONFACE (SR9302): `duration-` / `duration+` step every selected clip one frame and the note names the length (file tail); STRIAALIGNCLIPS (SR9306): `align-start` / `align-end` align the selection to the primary clip (timeline_core's verb); STRIAGOTOEDIT (SR9305): `goto-edit` seeks to where the last edit changed the timeline (file tail); STRIAPLAYMARKS (SR9313): `play-marks` plays the marked range once and stops at the out mark (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIASOURCEUSED (SR9316): `used` selects the clips that play the selection's source range (file tail); STRIATRANSITIONSTEPMORE (SR9310): `transitions` notes the count and the kinds (file tail); STRIAMARKSNUDGE (SR9312): `in-` / `in+` / `out-` / `out+` step an export mark a frame, `marks-here` moves both to the playhead (file tail); STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` move the selection one track of its kind (timeline_core editor.rs tail); STRIAPASTEHERE (SR9318): `copy-here [insert]` a copy of the selection at the playhead (timeline_core editor.rs tail); STRIAGOTOREDO (SR9326): `goto-redo` seeks to where the next redo changes the timeline (file tail); STRIACLIPCENTER (SR9323): `clip-center` puts the selected clip's middle at the playhead (timeline_core editor.rs file tail); STRIAUNDOALL (SR9330): `undo-all` / `redo-all` walk the whole stack (timeline_core editor.rs tail); STRIAALIGNMORE (SR9325): `align-here` moves the selection to the playhead (timeline_core's verb); STRIAPLAYMARKSLOOP (SR9328): `loop-marks` plays the marked range again and again until play, stop, a seek or a rate change (file tail); STRIAMARKSNUDGETEN (SR9338): `in--` / `in++` / `out--` / `out++` step an export mark ten frames (parent tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIATRANSITIONEDGEKEYS (SR9335): `transition-first` / `transition-last` are transport buttons (Alt+Home / Alt+End), the parent's edge words; STRIATRACKDUP (SR9320): `track-dup` copies the selected clip's track right after it (timeline_core editor.rs file tail); STRIATRACKCLEAR (SR9321): `track-clear [<row>]` empties the selected clip's track (timeline_core editor.rs file tail); STRIAGOTOSAVED (SR9344): `goto-saved` seeks to where the timeline differs from the saved one (file tail); STRIAMARKERSNOTE (SR9342): `markers` notes the count and the nearest markers (file tail); STRIAALIGNENDHERE (SR9348): `align-end-here` moves the selection's ends to the playhead (timeline_core's verb); STRIAMARKSALL (SR9352): `marks-all` sets the export marks to the whole programme (editor.rs tail); STRIAUNDOSAVED (SR9347): `undo-saved` walks the undo stack back to the saved timeline (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` move the playhead's marker one tick (file tail); STRIAMARKTRACK (SR9353): `mark-track` sets the export marks to one track's span (timeline_core editor.rs tail); STRIALINKSELECT (SR9355): `select-linked` (timeline_core editor.rs tail); STRIASOURCEPURGE (SR9350): `purge-unused` removes the reels no clip plays (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAMARKEREDGE (SR9354): `marker-first` / `marker-last` seek the first / last marker (timeline_core editor.rs tail); STRIACHANGEDNOTE (SR9360): `changed` notes how the timeline differs from the saved one; STRIACLIPFILLGAP (SR9361): `fill-gap` puts the selected clip's out edge on the next clip's start (timeline_core editor.rs tail); STRIATRACKCLEARSIDE (SR9359): `track-clear-after` / `track-clear-before [<row>]` clear the clips starting at / after or ending at / before the playhead (timeline_core editor.rs file tail); STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the tracks band's first shown row (view only, refused by name at either end, file tail); STRIAATTRSCLIP (SR9358): `attrs-copy` / `attrs-paste [gain|fades|opacity]` carry clip attributes across selections (timeline_core editor.rs tail); STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAMARKBETWEENMARKERS (SR9376): `mark-markers` sets the export marks to the span between markers (file tail); STRIACLIPFILLGAPMORE (SR9379): `fill-gap-before` puts the selected clips' in edges on the previous clip's end, and both fill words act on the whole selection (timeline_core editor.rs tail); STRIATRACKCLEARMARKS (SR9380): `track-clear-marks [<row>]` clears the clips wholly between the export marks (timeline_core editor.rs file tail); STRIASOURCEUSEDNEXT (SR9387): `used-prev` / `used-next` step to the previous / next clip of the selection's source (file tail); STRIACLIPSBUTT (SR9386): `butt` closes the gaps between each track's selected clips (timeline_core's verb); STRIACLIPCENTERMARKS (SR9390): `clip-center-marks` centers the selection on the marks' middle (timeline_core editor.rs file tail); STRIAMARKSGOTO (SR9388): `goto-in` / `goto-out` seek the playhead to an export mark (editor.rs tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` walks the redo stack forward to the saved timeline (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` marks every clip start on the target track (file tail); STRIAATTRSSHOW (SR9403): `attrs` leaves a note with the primary clip's gain / fades / opacity and the slot's (timeline_core editor.rs tail); STRIATRACKCUTMARKS (SR9407): `track-cut-marks [<row>]` removes the clips wholly between the export marks and closes the span on one track (timeline_core editor.rs file tail); STRIAGAPSNOTE (SR9416): `gaps` notes the gap words' track's gaps and the common spans, read-only (file tail); STRIASELECTIONNOTE (SR9421): `selection` notes the selection (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` marks every selected clip start (file tail); STRIAFILLGAPSALL (SR9420): `fill-gaps` fills every gap on the selection's track, its counts on the note (file tail); STRIACLIPINFO (SR9422): `clip-info` notes the primary selected clip (file tail); STRIATRACKINFO (SR9423): track-info (file tail); STRIAMARKSINFO (SR9425): `marks-info` describes the export marks on the note (file tail); STRIAUNDOINFO (SR9434): `undo-info` names both depths and where the save sits (file tail); STRIATRANSITIONINFO (SR9439): `transition-info` notes the selected transition (file tail); STRIAMARKERINFO (SR9440): `marker-info` notes the playhead's or the nearest marker (file tail); STRIAPLAYHEADINFO (SR9438): `playhead-info` leaves the playhead note (file tail); STRIASOURCESINFO (SR9441): `sources-info` notes the source bin's count, unused count and length (file tail); STRIAFILLGAPSBEFORE (SR9446): `fill-gaps-before` the in-edge walk over the selection's track; STRIAKEYFOR (SR9450): `key-for <word>` notes the keys bound to a word (file tail); STRIAVIEWINFO (SR9449): `view-info` notes the shown time span and rows (view only, file tail); STRIADOCINFO (SR9455): `doc-info` names the document and where it stands against the save (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` drops a marker at the in / out marks (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` removes every marker inside the export marks (file tail); STRIASELECTMARKERCLIPS (SR9463): `select-at-markers` selects every clip starting on a marker (file tail); STRIASELECTHERE (SR9461): `select-here` selects every clip under the playhead (timeline_core editor.rs tail, its note at the file tail); STRIAMARKERLIST (SR9468): `marker-list` lists up to five markers around the playhead (file tail); STRIAWORDS (SR9471): `words [<text>]` lists the VERBS words containing the text (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` marks every N seconds over the range or timeline (file tail); STRIASELECTVIEW (SR9473): `select-view` selects the clips wholly in view (view only, file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` removes every marker outside the export marks (file tail); STRIATRANSITIONLIST (SR9478): `transition-list` lists a track's transitions (file tail); STRIAGAPLONGEST (SR9476): `gap-longest` moves the playhead to the start of the longest gap of the gap words' track (file tail); STRIAMARKERSNAP (SR9477): `marker-snap` moves markers within one second of a clip edge onto it (file tail); STRIASELECTSAMEATTRS (SR9480): `select-same-attrs` selects the primary clip and every clip with its gain / fades / opacity (timeline_core editor.rs tail); STRIATRACKLIST (SR9487): track-list (file tail); STRIASELECTIONLIST (SR9488): `selection-list` lists the selection (file tail); STRIASOURCELIST (SR9486): `source-list` notes each source's clip count in bin order (file tail); STRIAVIEWSELECTION (SR9490): `view-selection` brings the selection into view (view only, file tail); STRIACLIPLIST (SR9485): `clip-list` lists the clips around the playhead (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber` renames the auto-named markers M1, M2, .. in time order (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` moves the playhead to the start of the shortest gap of the gap words' track (file tail); STRIATRANSITIONPICK (SR9497): `transition-pick <n>` selects the n-th listed transition (file tail); STRIAKEYOF (SR9502): `key-of <key name>` notes the action a key fires (file tail); STRIAPLAYHEADSNAP (SR9500): `playhead-snap` seeks the nearest clip edge or marker (file tail); STRIACLIPBOARDNOTE (SR9501): `clipboard-info` notes what copy / cut put on the clipboard (file tail); STRIADESELECTTRACK (SR9506): deselect-track (file tail); STRIACLIPPICK (SR9509): `clip-pick <n>` selects the n-th clip of clip-list's track (file tail); STRIASOURCESELECT (SR9510): `source-select <name>` selects every clip of the named source (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks` shortens every straddling range marker to the export marks (file tail); STRIAMARKERPICK (SR9511): `marker-pick <n>` moves the playhead to the n-th marker (file tail); STRIASELECTKIND (SR9505): select-video / select-audio (timeline_core editor.rs tail); STRIATITLESIZEFIELD (SR9940): `title-size-edit` opens the entry line on the selected title's size and alignment (parent tail); STRIASEQFACEDIALOG (SR9961): `seq-edit` opens the entry line on a seq import (file tail); STRIAGRADESLIDER (SR9986): grade-slider arms the grade slider (file tail; fold: compose with the union's retitle-edit, duration-ripple, duration+ripple, pitch, relink-edit, swap-prev-sync, swap-next-sync, title-ink-edit)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -234,13 +234,16 @@ pub struct Face {
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
+    bin_carried: bool, // STRIABINDRAGCANCELMARKS (SR10039): the live source drag began as a bin carry; cleared when it begins otherwise and when a carry ends (file tail)
+    track_grab: Option<usize>, // STRIATRACKORDERDRAG (SR9988): the track whose header the button holds (the header drag; file tail)
+    grade_slider: GradeSlider, // STRIAGRADESLIDER (SR9986): the armed grade slider and its live drag (view state: off by default, file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false, bin_carried: false, track_grab: None, grade_slider: GradeSlider::default() }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -248,6 +251,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
+        self.drop_stale_grab(msg); // STRIATRACKORDERDRAGSTALE (SR10022): any press, whichever road takes it, drops a stale header hold (file tail)
         if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if !self.takes(msg) { return false; } if let Some(r) = self.history_pick(msg) { return r; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); SR9837 COMPOSED: SR973's history_pick runs before SR9026's clear_note and before SR9243's laid_clear, which since STRIANOTEONE clears the same `note` (it reads the note a press picks from, then clears it and re-dispatches); SR9837 COMPOSED: SR9114 / SR9080 / SR9081's source scrub, ruler and drag inputs ahead of SR9126's xform_split_pointer (its base, orig 0e032735f, had none of them; it takes every move on the split preview Surface)
         let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
@@ -275,6 +279,8 @@ impl Face {
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     fn verb_unnamed(&mut self, v: &str) -> bool {
+        if let Some(r) = self.title_ink_edit_word(v) { return r; } // STRIATITLEINKFIELD (SR9976): the Ink Field button opens the entry line on the selected title's ink (file tail)
+        if let Some(r) = self.seq_edit_word(v) { return r; } // STRIASEQFACEDIALOG (SR9961): the Seq File button opens the entry line on a seq import (file tail)
         if let Some(r) = self.select_kind_word(v) { return r; } if let Some(r) = self.marker_trim_marks_verb(v) { return r; } if let Some(r) = self.source_select_word(v) { return r; } if let Some(r) = self.clip_pick_word(v) { return r; } if let Some(r) = self.deselect_track_word(v) { return r; } if let Some(r) = self.clipboard_note_word(v) { return r; } if let Some(r) = self.playhead_snap_verb(v) { return r; } if let Some(r) = self.key_of_verb(v) { return r; } if let Some(r) = self.marker_renumber_verb(v) { return r; } if let Some(r) = self.select_here_kind_word(v) { return r; } if let Some(r) = self.clip_list_word(v) { return r; } if let Some(r) = self.view_selection_word(v) { return r; } if let Some(r) = self.source_list_word(v) { return r; } if let Some(r) = self.selection_list_word(v) { return r; } if let Some(r) = self.track_list_word(v) { return r; } if let Some(r) = self.marker_snap_verb(v) { return r; } if let Some(r) = self.marker_keep_marks_verb(v) { return r; } if let Some(r) = self.razor_note_word(v) { return r; } if let Some(r) = self.select_view_word(v) { return r; } if let Some(r) = self.marker_every_verb(v) { return r; } if let Some(r) = self.words_verb(v) { return r; } if let Some(r) = self.select_here_word(v) { return r; } if let Some(r) = self.marker_clear_marks_verb(v) { return r; } if let Some(r) = self.marker_at_marks_verb(v) { return r; } if let Some(r) = self.doc_info_word(v) { return r; } if let Some(r) = self.view_info_word(v) { return r; } if let Some(r) = self.key_for_verb(v) { return r; } if let Some(r) = self.sources_info_word(v) { return r; } if let Some(r) = self.playhead_info_word(v) { return r; } if let Some(r) = self.undo_info_word(v) { return r; } if let Some(r) = self.marks_info_word(v) { return r; } if let Some(r) = self.fill_gaps_word(v) { return r; } if let Some(r) = self.move_note_word(v) { return r; } if let Some(r) = self.marker_selection_verb(v) { return r; } if let Some(r) = self.gaps_word(v) { return r; } if let Some(r) = self.redo_saved_word(v) { return r; } if let Some(r) = self.used_step_word(v) { return r; } if let Some(r) = self.changed_word(v) { return r; } if let Some(r) = self.purge_word(v) { return r; } if let Some(r) = self.undo_saved_word(v) { return r; } if let Some(r) = self.center_word(v) { return r; } if let Some(r) = self.goto_saved_word(v) { return r; } if let Some(r) = self.mark_span_note(v) { return r; } if let Some(r) = self.unused_word(v) { return r; } if let Some(r) = self.goto_redo_word(v) { return r; } if let Some(r) = self.marks_step_word(v) { return r; } if let Some(r) = self.transitions_word(v) { return r; } if let Some(r) = self.used_word(v) { return r; } if let Some(r) = self.match_attrs_word(v) { return r; } if let Some(r) = self.undo_count_word(v) { return r; } if let Some(r) = self.gap_word(v) { return r; } if let Some(r) = self.marks_play_word(v) { return r; } if let Some(r) = self.goto_edit_word(v) { return r; } if let Some(r) = self.duration_word(v) { return r; } if let Some(r) = self.short_word(v) { return r; } if let Some(r) = self.through_marks_word(v) { return r; } if let Some(r) = self.transition_seek_word(v) { return r; } if let Some(r) = self.rows_word(v) { return r; } if let Some(r) = self.goto_sel_word(v) { return r; } if let Some(r) = self.through_word(v) { return r; } if let Some(r) = self.around_word(v) { return r; } if let Some(r) = self.loop_word(v) { return r; } if let Some(r) = self.snapshot_word(v) { return r; } if let Some(r) = self.transition_all_note_word(v) { return r; } if let Some(r) = self.timeline_info_word(v) { return r; } if let Some(r) = self.label_word(v) { return r; } if let Some(r) = self.link_note_word(v) { return r; } if let Some(r) = self.select_word(v) { return r; } if let Some(r) = self.find_step_word(v) { return r; } if let Some(r) = self.track_lock_word(v) { return r; } if let Some(r) = self.binsort_verb(v) { return r; } if let Some(r) = self.transition_all_word(v) { return r; } if let Some(r) = self.find_clip_word(v) { return r; } if let Some(r) = self.keys_verb(v) { return r; } if let Some(r) = self.relink_verb(v) { return r; } if let Some(r) = self.sequndo_verb(v) { return r; } if let Some(r) = self.seqrelink_verb(v) { return r; } if let Some(r) = self.env_curve_face_verb(v) { return r; } if let Some(r) = self.transition_step_note(v) { return r; } if let Some(r) = self.env_face_verb(v) { return r; } if let Some(r) = self.normalize_lufs_verb(v) { return r; } if let Some(r) = self.opacity_key_word(v) { return r; } if let Some(r) = self.target_verb(v) { return r; } if let Some(r) = self.proxy_words(v) { return r; } if let Some(r) = self.opacity_word(v) { return r; } if let Some(r) = self.meter_reset_verb(v) { return r; } if let Some(r) = self.normalize_verb(v) { return r; } if let Some(r) = self.proxy_verb(v) { return r; } if let Some(r) = self.gaps_note_verb(v) { return r; } if let Some(r) = self.track_order_word(v) { return r; } if let Some(r) = self.laid_verb(v) { return r; } if let Some(r) = self.xform_note_verb(v) { return r; } if let Some(r) = self.preset_verb(v) { return r; } if let Some(r) = self.transition_len_verb(v) { return r; } if let Some(r) = self.track_flag_face_verb(v) { return r; } if let Some(r) = self.headers_verb(v) { return r; } if let Some(r) = self.seqimport_verb(v) { return r; } if let Some(r) = self.seqretry_verb(v) { return r; } if let Some(r) = self.seqholes_verb(v) { return r; } if let Some(r) = self.seqrate_verb(v) { return r; } if let Some(r) = self.marker_clips_verb(v) { return r; } if let Some(r) = self.selection_note_word(v) { return r; } if let Some(r) = self.clip_info_word(v) { return r; } if let Some(r) = self.track_info_word(v) { return r; } if let Some(r) = self.transition_pick_word(v) { return r; } if let Some(r) = self.transition_list_word(v) { return r; } if let Some(r) = self.transition_info_word(v) { return r; } if let Some(r) = self.select_at_markers_verb(v) { return r; } if let Some(r) = self.marker_pick_verb(v) { return r; } if let Some(r) = self.marker_list_verb(v) { return r; } if let Some(r) = self.marker_info_verb(v) { return r; } if let Some(r) = self.transition_verb(v) { return r; } if let Some(r) = self.info_verb(v) { return r; } if let Some(r) = self.save_verb(v) { return r; } if let Some(r) = self.snap_verb(v) { return r; } if let Some(r) = self.export_marker_verb(v) { return r; } if let Some(r) = self.export_verb(v) { return r; } if let Some(r) = self.mark_verb(v) { return r; } if let Some(r) = self.frame_verb(v) { return r; } if let Some(r) = self.clip_audio_verb(v) { return r; } if let Some(r) = self.marker_verb(v) { return r; } if let Some(r) = self.fit_verb(v) { return r; } if let Some(r) = self.tc_verb(v) { return r; } if let Some(r) = self.nudge_verb(v) { return r; } if let Some(r) = self.track_remove_verb(v) { return r; } if let Some(r) = self.loudness_verb(v) { return r; } if let Some(r) = self.help_search_verb(v) { return r; } if let Some(r) = self.autosave_verb(v) { return r; } if let Some(r) = self.pan_face_verb(v) { return r; } if let Some(r) = self.track_gain_face_verb(v) { return r; } if let Some(r) = self.export_queue_verb(v) { return r; } if let Some(r) = self.jump_verb(v) { return r; } if let Some(r) = self.roll_tool_verb(v) { return r; } if let Some(r) = self.marker_style_verb(v) { return r; } if let Some(r) = self.ripple_all_verb(v) { return r; } if let Some(r) = self.marker_marks_verb(v) { return r; } if let Some(r) = self.goto_verb(v) { return r; } if let Some(r) = self.tc_amount_verb(v) { return r; } if let Some(r) = self.export_again_verb(v) { return r; } if let Some(r) = self.export_preset_verb(v) { return r; } if let Some(r) = self.markers_verb(v) { return r; } if let Some(r) = self.marker_step_verb(v) { return r; } if let Some(r) = self.mark_markers_verb(v) { return r; } // STRIANORMALIZE (SR878): the normalize word (file tail); STRIACLIPGAINFACE (SR838): the gain / fade words and their message (file tail); STRIATRACKGAINSTEP (SR901): the track gain words and their message (file tail); STRIAOPACITYFACE (SR898): the opacity step words name the percent (file tail); STRIAPANFACE (SR897): the pan words and their readout (file tail); STRIATRACKORDERKEYS (SR922): the track words name the move (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKADDREMOVE (SR856): `track-` names what went (file tail); STRIAGAPSBLACK (SR909): the close-gaps note of removed black fades (file tail); STRIAINSERTMARKSKEYSNEXT (SR985): `target` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); STRIATRACKGAINTHREE (SR9024): mute / solo and their note (file tail); STRIATRACKSTHREE (SR9038): `headers` (file tail); STRIAMARKERRANGES (SR9052): `marker marks` (file tail); STRIAOPACITYKEYS (SR9048): `opacity-key` / `opacity-unkey` and their note (file tail); STRIAGAINENVELOPE (SR9047): the env words and their note (file tail); STRIAGAINENVCURVE (SR9083): `env-curve` and its note (file tail); STRIAEXPORTRANGE (SR9075): `export marker(s)` before `export` takes the words (file tail); STRIASEQFACE (SR9088): the `seqrate` word (file tail); STRIASEQIMPORT (SR9122): the `seq` word (file tail); STRIASEQSKIPFACE (SR9178): the `seq-retry` word (file tail); STRIAEXPORTAGAIN (SR9183): export-again (file tail); STRIAKEYSLIVE (SR9195): `keys-save` / `keys-load` (file tail); STRIASEQRELINKUNDO (SR9196): undo / redo, then the open sequence files follow the model (file tail); STRIAEXPORTPRESET (SR9198): export-presets / export-preset save|run|drop <name> (file tail); STRIACLIPFIND (SR9211): `find-clip <text>` selects and steps through the clips of a reel (file tail); STRIATRANSITIONALL (SR9217): a refused `transition-all` names its first refused cut (file tail); STRIABINSORT (SR9214): the bin's view words (file tail); STRIATRACKLOCKALL (SR9226): every `track-lock` word names the locked tracks on the note (file tail); STRIAFINDNEXT (SR9225): `find-next` / `find-prev` (file tail); STRIACLIPLABELMORE (SR9227): the label words and their note (file tail); STRIASELECTMORE (SR9231): the select words name what they selected on the note (file tail); STRIATIMELINEINFO (SR9228): `stats [<reel>]` on the note, no commit (file tail); STRIATRANSITIONALLMORE (SR9236): both transition-all words write their count note (file tail); STRIASNAPSHOT (SR9239): the snapshot words and their note (file tail); STRIAPLAYAROUND (SR9278): the bounded play-around word (file tail); STRIACLIPHEALMORE (SR9281): `through` and its count note (file tail); STRIAGOTOSELECTION (SR9288): `goto-sel` and its note (file tail); STRIATRACKHEIGHT (SR9290): the row height view words, no undo step (file tail); STRIATHROUGHMARK (SR9299): the `through-marks` view toggle and its note (file tail); STRIASELECTSHORT (SR9296): `select-short` / `select-gaps-short` and their note (file tail); STRIADURATIONFACE (SR9302): the duration words and the length note (file tail); STRIAGOTOEDIT (SR9305): `goto-edit` and its note (file tail); STRIAPLAYMARKS (SR9313): the marked range on the same bound (file tail); STRIAGAPWORDSKEYS (SR9307): the gap words and their note (file tail); STRIAUNDOCOUNT (SR9311): undo / redo name the two depths or refuse by name (file tail); STRIASOURCEUSED (SR9316): `used [all]` and its note (file tail); STRIAMARKSNUDGE (SR9312): the marks step words and their note (file tail); STRIAGOTOREDO (SR9326): `goto-redo` and its note (file tail); STRIAMARKSELECTIONNOTE (SR9333): the mark words name the span they set (file tail); STRIAGOTOSAVED (SR9344): `goto-saved` and its note (file tail); STRIAMARKERSNOTE (SR9342): the markers note (file tail); STRIACLIPCENTERMORE (SR9346): `clip-center` and its note (file tail); STRIAUNDOSAVED (SR9347): `undo-saved` refuses or walks back to the save (file tail); STRIAMARKERSTEP (SR9343): `marker-left` / `marker-right` (file tail); STRIACHANGEDNOTE (SR9360): `changed` and its note (file tail); STRIAMARKBETWEENMARKERS (SR9376): the span note (file tail); STRIASOURCEUSEDNEXT (SR9387): `used-next` / `used-prev` and their note (file tail); STRIAUNDOSAVEDREDO (SR9392): `redo-saved` refuses or walks forward to the save (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips`, first (file tail); STRIALINKNOTE (SR9394): the link words' selection note (file tail); STRIAGAPSNOTE (SR9416): the `gaps` note, read-only (file tail); STRIASELECTIONNOTE (SR9421): the selection word's note (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIAMOVEHOPNOTE (SR9419): `clips-up` / `clips-down` / `clips-to` leave a note (file tail); STRIACLIPINFO (SR9422): the clip-info note (file tail); STRIATRACKINFO (SR9423): the track note (file tail); STRIAMARKSINFO (SR9425): the marks-info view word (file tail); STRIAUNDOINFO (SR9434): `undo-info` leaves the history note (file tail); STRIATRANSITIONINFO (SR9439): the selected transition's note (file tail); STRIAMARKERINFO (SR9440): `marker-info` (file tail); STRIAPLAYHEADINFO (SR9438): the playhead note (file tail); STRIASOURCESINFO (SR9441): `sources-info` and its note (file tail); STRIAVIEWINFO (SR9449): the shown span and rows note, view only (file tail); STRIADOCINFO (SR9455): `doc-info` leaves the document note (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks`, first (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks`, first (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTHERE (SR9461): the select-here note (file tail); STRIAMARKERLIST (SR9468): `marker-list` (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>`, first (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIASELECTVIEW (SR9473): select the clips wholly in view, view only (file tail); STRIARAZORNOTE (SR9469): split-all / split-sel name what they cut (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks`, first (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRANSITIONLIST (SR9478): a track's transitions on the note (file tail); STRIAMARKERSNAP (SR9477): `marker-snap`, first (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRACKLIST (SR9487): the track list note (file tail); STRIASELECTIONLIST (SR9488): the selection-list word's note (file tail); STRIAVIEWSELECTION (SR9490): bring the selection into view, view only (file tail); STRIACLIPLIST (SR9485): the clip-list note (file tail); STRIASELECTHEREKIND (SR9496): `select-here video|audio` (file tail); STRIAMARKERRENUMBER (SR9494): `marker-renumber`, first (file tail); STRIAMARKEREVERY (SR9459): `marker-every <seconds>` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIATRANSITIONPICK (SR9497): the n-th listed transition (file tail); STRIAPLAYHEADSNAP (SR9500): `playhead-snap`, first (file tail); STRIAMARKERSNAP (SR9477): `marker-snap` (file tail); STRIAMARKERMARKS (SR9458): `marker-at-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection`, first (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIACLIPBOARDNOTE (SR9501): the clipboard-info note (file tail); STRIADESELECTTRACK (SR9506): the deselect-track note (file tail); STRIACLIPPICK (SR9509): the clip-pick word (file tail); STRIASOURCESELECT (SR9510): `source-select <name>` and its note (file tail); STRIAMARKERTRIMMARKS (SR9512): `marker-trim-marks`, first (file tail); STRIAMARKERKEEPMARKS (SR9479): `marker-keep-marks` (file tail); STRIAMARKERCLEARMARKS (SR9457): `marker-clear-marks` (file tail); STRIAMARKERSELECTION (SR9418): `marker-selection` (file tail); STRIAMARKERCLIPS (SR9396): `marker-clips` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `marker colour` / `marker range` (file tail); NLEHOSTSAVE (SR677): the save verb (file tail); STRIAMARKERPICK (SR9511): `marker-pick <n>` (file tail); STRIASELECTKIND (SR9505): the select-kind note (file tail); SR9837 COMPOSED: SR9227's label_word and SR9394's link_note_word ahead of SR9231's select_word (its `select-` catch-all was written on a base with no select-label / select-linked)
         let r = match v {
             "play" => {
@@ -302,7 +308,7 @@ impl Face {
         if let Some(r) = self.meter_clip_reset(x, y) { return r; } if let Some(r) = self.pick_header(x, y) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } // STRIATRACKSTHREE (SR9038): a header names bare `track-`'s track (file tail)
         let l = self.layout();
         match l.hit(&self.state.timeline, x, y) {
-            Hit::Ruler(t) => self.state.seek(t),
+            Hit::Ruler(t) => self.state.seek(self.ruler_click_tick(l, x, y, t)), // STRIARULERCLICKSNAP (SR9965): a bare ruler click snaps as the ruler scrub does (file tail)
             Hit::Clip(row, idx, t) => {
                 self.state.seek(t);
                 let _ = self.state.select(row, idx);
@@ -577,8 +583,13 @@ impl Face {
     /// (Shift adds to the set, Alt / Option turns snapping off; STRIARIPPLETRIM SR850: Shift on the selected clip's trim handle ripples the trim, so a shift-drag begun on that handle no longer moves the set).
     fn press(&mut self, x: f64, y: f64, mods: u8) -> bool {
         self.buttons = true;
+        self.track_grab = None; // STRIATRACKORDERDRAGESC (SR10005): every press drops a stale header hold before any early return (file tail)
         self.pointer = Some((x, y)); if self.snap_off && view::snap_badge_hit(&self.layout(), x, y) { self.drag = None; return self.verb("snap"); } // STRIAKSNAPSHOW (SR9104): a press on the snap-off badge turns snap on, no scrub (timeline_core view.rs tail)
+        self.state.magnets = if view::press_nosnap(mods & bandy::MOD_ALT != 0, self.snap_off) { Vec::new() } else { view::magnets_of(&self.state, &self.peaks) }; // STRIASNAPMAGNETAUDIO (SR9989): a snapping press finds the audio onsets, a no-snap press clears them (timeline_core view.rs tail)
+        if let Some(r) = self.press_grade_slider(x, y, mods) { return r; } // STRIAGRADESLIDER (SR9986): the armed grade slider takes a press on the selected video clip's body (file tail)
+        if let Some(r) = self.press_track_gain(x, y, mods) { return r; } // STRIATRACKGAINDRAGHOSTORDER (SR10043): the gain badge before the lane begins, as begin_grab's first line (file tail)
         if self.meter_clip_at(x, y).is_some() { return false; } if let Some(r) = self.press_source(x, y, mods) { return r; } if let Some(r) = self.press_transition_edge(x, y, mods) { return r; } if let Some(r) = self.pick_transition(x, y) { return r; } if let Some(r) = self.press_gain_env(x, y, mods) { return r; } if let Some(r) = self.press_opacity_key(x, y, mods) { return r; } // STRIASOURCEDRAG (SR9081): a press on the loaded source's preview band begins the source drag (file tail); STRIAGAINENVDRAG (SR9082): the selected audio clip's envelope point or line (file tail); STRIAOPACITYDRAGPT (SR9113): the selected video clip's opacity point or curve (file tail)
+        if let Some(r) = self.press_track_header(x, y) { return r; } // STRIATRACKORDERDRAG (SR9988): a press on a track header holds it for the header drag, no marquee (file tail)
         if let Some(r) = self.press_grab(x, y, mods) { return r; } // STRIAKGAINENV (SR9111): timeline_core's ONE press order before begin_with: the transition edge, the widget pick, the envelope (file tail)
         let l = self.layout();
         let dropped = self.drag.take().is_some();
@@ -586,13 +597,15 @@ impl Face {
         let (shift, nosnap) = (mods & bandy::MOD_SHIFT != 0, view::press_nosnap(mods & bandy::MOD_ALT != 0, self.snap_off));
         self.drag = Drag::begin_with(&mut self.state, l, x, y, shift, nosnap, mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0).map(|d| d.rolled(&self.state, self.roll_tool)).map(|d| d.synced(self.ripple_all)); // STRIAROLLMORE (SR954): the roll tool turns a trim-handle drag into a roll of its cut; STRIARIPPLETHREE (SR9034): the ripple-all tool turns a ripple drag into the all-tracks ripple
         if let Some(d) = self.drag.filter(|d| d.kind == DragKind::Scrub) {
-            self.state.seek(d.origin_tick); self.scrub_burst(ph); // STRIAAUDIOSCRUB (SR865): a ruler scrub step plays its frame through the play road (file tail)
+            self.ruler_press_seek(d, x, y); self.scrub_burst(ph); // STRIAAUDIOSCRUB (SR865): a ruler scrub step plays its frame through the play road (file tail); STRIARULERPRESSSNAP (SR10028): the press seeks the Scrub drag's snapped tick, as the first move would (file tail)
         }
         dropped || self.state.selection != sel || self.state.set != set || self.state.playhead != ph
     }
     /// The button came up: a drag that moved commits once; otherwise it is the click it always was.
     fn release(&mut self, x: f64, y: f64) -> bool {
         self.pointer = Some((x, y));
+        if let Some(r) = self.release_track_header(x, y) { return r; } // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
+        if let Some(r) = self.release_grade_slider(x, y) { return r; } // STRIAGRADESLIDER (SR9986): a live grade slider drag commits once (file tail)
         let Some(mut d) = self.drag.take() else { return if view::snap_badge_hit(&self.layout(), x, y) { true } else { self.click(x, y) } }; // STRIAKSNAPSHOW (SR9104): the badge press's release is no ruler click (a plain ruler press is a Scrub drag)
         d.update(&self.state, x, y); self.note = None; // STRIADRAGLIVE (SR9491): the live line goes; a commit's note replaces it (file tail)
         if !d.moved() { if let Some(r) = self.release_gain_env_del(&d) { return r; } if let Some(r) = self.release_opacity_key_del(&d) { return r; } // STRIAGAINENVDEL (SR9110): a Shift-click on an envelope point removes it (file tail); STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removes it (file tail)
@@ -609,7 +622,9 @@ impl Face {
     }
     /// The pointer moved: a live drag follows it.
     fn hover(&mut self, x: f64, y: f64) -> bool {
-        let hc = self.xform_hover_corner(); if let Some(r) = self.hover_message(x, y) { return r || self.xform_hover_corner() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
+        if let Some(r) = self.hover_track_header(x, y) { return r; } // STRIATRACKORDERDRAGPAINT (SR10021): a held header's move words the drop (file tail)
+        if let Some(r) = self.hover_grade_slider(x) { return r; } // STRIAGRADESLIDER (SR9986): a live grade slider drag follows the pointer's x (file tail)
+        let hc = self.hover_key(); if let Some(r) = self.hover_message(x, y) { return r || self.hover_key() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIACROPDRAGHANDLES (SR9984): or the hovered crop grab (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
         let Some(d) = self.drag.as_mut() else { return false };
         let before = (d.delta, d.to_track, d.at, d.guide);
         d.update(&self.state, x, y);
@@ -652,6 +667,7 @@ impl Face {
             return false;
         }
         let Some(act) = self.bound(k) else { return false }; // STRIAKEYBOARDMAP (SR886): the face's key overlay first, then KEYS (file tail)
+        self.help_cancel_grab(act); // STRIATRACKORDERDRAGSTALE (SR10022): Escape dismissing the help drops a held header too (file tail)
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } if let Some(r) = self.entry_open(act) { return r; } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
         if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") || toptail_key(act) || swap_sync_key(act) { // STRIACROPMORE (SR960): the crop chords' SR900 step words; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAKXFORMKEYS (LEDGER SR9073): the key words through the face's one verb road; STRIATOPTAILKEYS (SR9232): the top / tail / extend words, the same road; STRIASWAPSYNCKEYS (SR9297): the sync swap words (file tail)
             return self.verb(act);
@@ -673,7 +689,7 @@ impl Face {
                 Ok(())
             }
             "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.mark_toggle_word(act).unwrap_or_else(|| self.state.verb(act).unwrap_or(Err(EditError::NoClip))), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (editor.rs tail)
-            "cancel" => return self.find_cancel() | (self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail)
+            "cancel" => return self.bin_carry_cancel() | self.find_cancel() | (self.drag.take().is_some() || self.drop_track_grab() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail); STRIABINDRAGCANCELMARKS (SR10039): a live bin carry's monitor back to the reel's kept marks first (file tail); STRIATRACKORDERDRAGESC (SR10005): a held header next (file tail)
             _ => return false,
         };
         if let Err(e) = r {
@@ -1717,7 +1733,7 @@ impl Face {
     /// tracks Surface's).
     pub fn paint_role(&mut self, role: Role) -> Vec<u8> {
         if role == Role::Bin { return self.paint_bin(); } let l = self.layout_for(role).with_message(self.labels.is_some()).with_through_marks(self.through_marks); self.wave_fill(); // STRIAINFOREELSTRIP (SR747): the message row of its own (timeline_core view.rs tail); STRIAPROJECTBIN (SR885): the bin's own painter (file tail); STRIATHROUGHMARK (SR9299): the through edits' ticks when the word has them on (timeline_core view.rs tail)
-        let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail); STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail); STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail); STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
+        let shown = self.drag_shown.get(self.drag.as_ref(), &self.state).or_else(|| self.crop_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.xform_drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)).or_else(|| self.grade_slider.drag.as_ref().and_then(|d| d.shown(&self.state)).map(Arc::new)); self.slip_refresh(role, shown.as_deref()); // STRIAGRADESLIDER (SR9986): a live grade slider drag shows its clip at the reached grade (file tail); STRIAPERFDRAGSHOWN (SR936): the drag preview replayed only when the drag or the state it reads changes (timeline_core view.rs tail); STRIACROPMORE (SR960): a live crop drag shows its clip uncropped (timeline_core view.rs tail); STRIAXFORMTHREE (SR9033): a live placement drag shows its clip at the dragged rect (timeline_core view.rs tail); STRIASLIPVIEW (SR858): a Slip drag's first / last frame pair (file tail)
         let st = shown.as_deref().unwrap_or(&self.state); self.peaks.thumbs.fill(&st.timeline, &self.sources, l); // STRIATHUMBNAILS (SR839): the visible video heads decoded before the paint, THUMBS_PER_PAINT / THUMB_BUDGET_MS at most (file tail)
         let reel = st.source_reel(); // SR9837 round eight: the preview key is what `preview_shown` renders: the loaded source's reel at the source playhead, else the timeline at its playhead
         let (key_tl, key_t) = reel.as_ref().map_or((&st.timeline, st.playhead), |v| (v, st.shown_tick()));
@@ -1731,11 +1747,12 @@ impl Face {
             };
         }
         self.stack_paint = self.stack_cache(st, role); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
-        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail)
+        let crop_hover = self.crop_hover(st, l, role); // STRIACROPDRAGHANDLES (SR9984): the crop grab a press at the pointer would begin (file tail)
+        let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_hover(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), crop_hover.as_ref()), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail); STRIACROPDRAGHANDLES (SR9984): the crop grab under the pointer, its rect and handle (timeline_core view.rs tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
-        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail)
+        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(self.paint_track_drop(px, l), l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail); STRIATRACKORDERDRAGPAINT (SR10021): the held header's drop line, under the help (file tail)
     }
     /// Every Surface's blit: [`Face::frame`] alone on one Surface; split, the preview's then the tracks'.
     pub fn frames(&mut self) -> Vec<SMessage> {
@@ -1847,6 +1864,7 @@ impl Face {
     /// The face opened from `path` (`None`: no document, `save` refuses).
     pub fn with_doc(mut self, path: Option<&std::path::Path>) -> Face {
         self.doc_path = path.map(std::path::Path::to_path_buf); self.offer_autosave(); self.offer_kept_autosave();
+        self.note_unreachable_presets(); // STRIAEXPORTPRESETEDLCOLON (SR9970): presets a --do token cannot reach named at open (file tail)
         self
     }
     /// The path the document was opened from.
@@ -3236,7 +3254,7 @@ impl Face {
         match save_frame(&self.state.timeline, &self.sources, ph, &path) {
             Ok(_) => {
                 let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                self.last_error = Some(format!("frame: {name}"));
+                self.track_gain_note(Some(format!("frame: {name}"))); // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
                 self.frame_saved = Some(path);
             }
             Err(e) => {
@@ -3246,9 +3264,9 @@ impl Face {
         }
         Some(true)
     }
-    /// The message while it is a `frame` line (`frame: <name>` or `frame: <why>`).
+    /// The message while it is a `frame` line (`frame: <why>` on `last_error`, `frame: <name>` on the note since SR9938).
     pub fn frame_message(&self) -> Option<&str> {
-        self.last_error.as_deref().filter(|m| m.starts_with("frame: "))
+        self.last_error.as_deref().filter(|m| m.starts_with("frame: ")).or_else(|| self.note.as_deref().filter(|m| m.starts_with("frame: "))) // STRIAFACENOTEUSERS (SR9938): a saved frame's line is the note
     }
     /// The file the last `frame` verb wrote (`None` on a fresh face or after a refused `frame`).
     pub fn frame_saved(&self) -> Option<&std::path::Path> {
@@ -3592,7 +3610,7 @@ pub fn speed_verb(st: &mut EditorState, v: &str) -> Result<(), EditError> {
 
 // ---- STRIAMARKERS (LEDGER SR835): the marker words' message line (named tail block) ----
 // `mark [<name>]` / `unmark` (the Mark / Unmark buttons, the `m` key) are timeline_core's `EditorState::verb` words (ONE commit
-// each); the face only words THE message (`last_error`) around them: `marked <name> at <tc>`, `unmarked <name> at <tc>`,
+// each); the face only words THE message around them (a success on the face note since SR9938, a refusal on `last_error`): `marked <name> at <tc>`, `unmarked <name> at <tc>`,
 // `mark: <name> is already at <tc>`, `unmark: no marker at <tc>` (tc the playhead's `HH:MM:SS:FF`, its tick when the rate is
 // not an integer fps).
 
@@ -3606,7 +3624,8 @@ impl Face {
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone()); let count = self.state.timeline.markers.len(); // STRIAMARKERRENAME (SR895): the count `unmark all` reports
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         let now = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
-        self.last_error = Some(match (word, r, before) {
+        let ok = r.is_ok(); // STRIAFACENOTEUSERS (SR9938): a success goes to the note (file tail)
+        let line = match (word, r, before) {
             (timeline_core::editor::MarkerWord::Mark(Some(_)), Ok(()), Some(b)) => format!("renamed {b} to {} at {tc}", now.clone().unwrap_or_default()), // STRIAMARKERRENAME (SR895)
             (timeline_core::editor::MarkerWord::Mark(_), Ok(()), _) => format!("marked {} at {tc}", now.unwrap_or_default()),
             (timeline_core::editor::MarkerWord::Unmark, Ok(()), b) => format!("unmarked {} at {tc}", b.unwrap_or_default()),
@@ -3615,7 +3634,12 @@ impl Face {
             (timeline_core::editor::MarkerWord::UnmarkAll, Ok(()), _) => format!("unmarked {count} markers"), // STRIAMARKERRENAME (SR895)
             (timeline_core::editor::MarkerWord::UnmarkAll, Err(EditError::Marker), _) => "unmark all: no markers".to_string(), // STRIAMARKERRENAME (SR895)
             (_, Err(e), _) => format!("{}: {e}", v.trim()),
-        });
+        };
+        if ok { // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
+            self.track_gain_note(Some(line));
+        } else {
+            self.last_error = Some(line);
+        }
         Some(true)
     }
 }
@@ -4109,10 +4133,13 @@ impl Face {
     }
     fn finish_loudness(&mut self) {
         let Some(mut j) = self.loudness.take() else { return };
-        self.last_error = Some(match j.handle.take().map(|h| h.join()) {
+        let joined = j.handle.take().map(|h| h.join()); // STRIAFACENOTEJOBS (SR10033): the join taken first so its outcome is known
+        let ok = matches!(&joined, Some(Ok(Ok(_)))) && !j.watch.cancel.load(Relaxed); // STRIAFACENOTEJOBS (SR10033): a reading (Ok), not cancelled
+        self.last_error = Some(match joined { // STRIAFACENOTEJOBS (SR10033)
             Some(Ok(_)) if j.watch.cancel.load(Relaxed) => "loudness: cancelled".to_string(), Some(Ok(r)) => loudness_reading_line(&r, &j.range), // STRIALOUDNESSNEXT (SR995): the range and true peak after the LUFS (file tail); STRIALOUDNESSCANCEL (SR903): the job's own flag names the cancel, as the export's
             _ => "loudness: the measure thread panicked".to_string(),
         }); let c = self.loudness_stale(&j); self.stale_say(&c); // STRIANORMALIZESTALE (SR9168): a measure cloned before a reload of a reel it read says so (file tail)
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a reading and its clause move to the face note (file tail)
     }
 }
 
@@ -4914,7 +4941,7 @@ impl Face {
             return false;
         }
         j.shown = line.clone();
-        self.last_error = Some(line);
+        self.track_gain_note(Some(line)); // STRIAFACENOTEJOBS (SR10033): a progress line is the face note (file tail)
         true
     }
 }
@@ -5024,10 +5051,8 @@ impl Face {
         let mut w = v.split_ascii_whitespace();
         w.next().filter(|w| *w == "normalize")?;
         let toks: Vec<&str> = w.collect(); let os = if toks.contains(&"tp") { crate::nle::TRUE_PEAK_OS } else { 1 }; let mut rest = toks.into_iter().filter(|t| *t != "tp"); let (arg, extra) = (rest.next(), rest.next()); // STRIANORMALIZEMORE (SR963): a `tp` token measures the true (oversampled) peak (file tail)
-        self.last_error = Some(match self.normalize(arg, extra, os) {
-            Ok(line) | Err(line) => format!("normalize: {line}"),
-        });
-        Some(true)
+        let r = self.normalize(arg, extra, os); // STRIAFACENOTEJOBS (SR10033): the outcome first (one &mut borrow at a time)
+        Some(self.normalize_lufs_say(r)) // STRIAFACENOTEJOBS (SR10033): a success or `measuring` on the note, a refusal on last_error (SR9054's one writer)
     }
     /// The rule behind [`Face::normalize_verb`]: `Ok` the success line, `Err` the refusal (the timeline unmoved).
     fn normalize(&mut self, arg: Option<&str>, extra: Option<&str>, os: u32) -> Result<String, String> {
@@ -5174,7 +5199,7 @@ impl Face {
         let newer = autosave_newer(&doc, 0); // STRIAAUTOSAVEMORE (SR972): the one mtime rule (file tail)
         if newer {
             let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
-            self.last_error = Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)));
+            self.set_note(Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)))); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note; a refusal at open stays on last_error
         }
     }
     /// STRIAAUTOSAVE (SR883): the `recover` word; a refusal is `recover: <why>` on the message row.
@@ -5210,12 +5235,14 @@ impl Face {
 // (`verb_unnamed`), so every undo step a face word commits carries that word, the face's own roads too (a selected
 // transition's `delete` / `[` / `]`, the `in` / `out` marks); the outer word wins over the editor word it calls (`slip+`, not
 // `slip 1`). `history` is view-only: the last `HISTORY_N` undo entries, newest first, as ONE line on the message row
-// (`last_error`, THE message: `serve` logs it, stria-view lists it under `errors`); it commits nothing and dirties nothing.
+// (the face note alone, STRIAFACENOTEHISTORY SR10051: `serve` no longer warns on it); it commits nothing and dirties nothing.
 impl Face {
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
+        if let Some(r) = self.grade_slider_verb(v) { return r; } // STRIAGRADESLIDER (SR9986): `grade-slider [bright|contrast|sat|off]` arms the grade slider (file tail)
+        let v = swap_sync_button_alias(v); // STRIACLIPSWAPSYNCBUTTON (SR9968): the button words read as `swap-prev sync` / `swap-next sync`, before the undo entry is named (file tail)
         if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.history_rows_verb(v) { return r; } if v == "history" {
-            self.last_error = Some(self.state.history_line(timeline_core::editor::HISTORY_N)); self.note = self.last_error.clone().map(|l| self.with_redo(l, timeline_core::editor::HISTORY_N)); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail)
+            self.history_note(timeline_core::editor::HISTORY_N); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone (file tail)
             return true;
         }
         let armed = self.state.arm_word(v);
@@ -5438,8 +5465,11 @@ impl Face {
             return Some(true);
         }
         let reel = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
-        let line = self.proxy_start(c.src, &reel).unwrap_or_else(|e| e);
+        let r = self.proxy_start(c.src, &reel); // STRIAFACENOTEJOBS (SR10033): the start's outcome kept
+        let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
+        let line = r.unwrap_or_else(|e| e); // STRIAFACENOTEJOBS (SR10033)
         self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a start (reused / building) is the face note (file tail)
         Some(true)
     }
     /// Reuse a fresh proxy (`reused <path>`) or start the job (`building (new|stale) -> <path>`); refused by name: `no source
@@ -5512,7 +5542,10 @@ impl Face {
             Some(Ok(Err(e))) => Err(if j.cancel.load(Relaxed) { format!("cancelled at {}/{} frames", j.done.load(Relaxed), j.total.load(Relaxed)) } else { e }), // STRIAPROXYOFF (SR915): Esc's stop by name
             _ => Err("the proxy thread panicked".to_string()),
         };
-        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e))); self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
+        let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
+        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e)));
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a finished build is the face note (file tail)
+        self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
     }
 }
 
@@ -5520,8 +5553,8 @@ impl Face {
 // The split editor's third Surface, [`BIN_SURFACE`]: timeline_core view's `paint_bin` (one row per source: the reel, its
 // duration as timecode, the kind read from the tracks its clips sit on) and `bin_hit`. A click on a row is SR852's word
 // `insert <reel> 0 <duration>` (`view::bin_word`) through [`Face::verb`]: the reel's whole range at the playhead on the first
-// track holding it, ONE commit and one undo step, a refusal on the message line by name. Drag-to-timeline is owed
-// (NLE-BIN-DRAG): a `Drag` is one Surface's frozen layout and cannot cross onto the tracks Surface.
+// track holding it, ONE commit and one undo step, a refusal on the message line by name. A row dragged up off the bin
+// onto the tracks becomes SR9081's source drag (NLE-BIN-DRAG: STRIABINDRAG SR9981, file tail).
 
 /// The split editor's bin Surface (the sources list).
 pub const BIN_SURFACE: &str = "stria.nle.bin";
@@ -5557,6 +5590,7 @@ impl Face {
         if msg.surface() != Some(b.n) {
             return None;
         }
+        if let Some(r) = self.bin_carry(msg) { return Some(r); } // STRIABINDRAG (SR9981): a row dragged up onto the tracks is the source drag (file tail)
         let set = |f: &mut Face, b: BinSurface| f.split = Some(Split { bin: Some(b), ..s });
         Some(match *msg {
             SMessage::BrowserResize(w, h, _) => {
@@ -6078,7 +6112,7 @@ impl Face {
         let arg = v.strip_prefix("history ")?.trim();
         let max = timeline_core::editor::UNDO_MAX;
         self.last_error = Some(match arg.parse::<usize>() {
-            Ok(n) if (1..=max).contains(&n) => { let s = self.state.history_line(n); self.note = Some(self.with_redo(s.clone(), n)); s } // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail)
+            Ok(n) if (1..=max).contains(&n) => return self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
             _ => format!("history: {arg:?} is not a count 1..={max}"),
         });
         Some(true)
@@ -6157,7 +6191,7 @@ impl Face {
 // ---- STRIATRACKORDERKEYS (LEDGER SR922): track-up / track-down name the move on the message row (named tail block) ----
 // `Alt+Up` / `Alt+Down` (KEYS rows, HELP phrases) and the two transport words reach `Face::verb`, whose first line hands them
 // here: the ONE dispatch (`EditorState::verb` -> `move_track`, one commit) runs, a refusal is `<word>: <why>` as before, and a
-// move is named on the message row from the state after it (`EditorState::track_move_line`: `track-up: V2 above V1`).
+// move is named on the message row from the state after it (`EditorState::track_move_line`: `track-up: V2 above V1`; the face note since SR9938).
 impl Face {
     /// The `track-up` / `track-down` words; `None` for any other word.
     fn track_order_word(&mut self, v: &str) -> Option<bool> {
@@ -6167,7 +6201,7 @@ impl Face {
             _ => return None,
         };
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
-            Ok(()) => self.last_error = self.state.track_move_line(up),
+            Ok(()) => self.track_gain_note(self.state.track_move_line(up)), // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
@@ -6228,6 +6262,7 @@ impl Face {
         }
         let line = if self.sources.clear_proxy(c.src) { "off (the preview reads the original)" } else { "no proxy attached" };
         self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.job_say(true); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the face note; the refusals above returned (file tail)
     }
     /// `proxy all`: every source whose reel has a path, in source order, through [`Face::proxy_next`].
     fn proxy_all(&mut self) {
@@ -6241,22 +6276,26 @@ impl Face {
             return;
         }
         self.last_error = Some(format!("proxy: all: {} reels", queue.len()));
+        self.job_say(true); // STRIAFACENOTEJOBS (SR10033): the queue's head is the face note (file tail)
         self.proxy_queue = queue;
         self.proxy_next();
     }
     /// Run the queue's next reels through SR882's `proxy_start` until one starts a job or the queue empties; each step is
     /// appended to the message line as `; <reel>: <outcome>` (`proxy: <reel>: <outcome>` when the line is empty).
     fn proxy_next(&mut self) {
-        let mut line = self.last_error.take();
+        let (mut line, mut ok) = self.proxy_line_take(); // STRIAFACENOTEJOBS (SR10033): the head from last_error or a proxy note (file tail)
         while self.proxy.is_none() && !self.proxy_queue.is_empty() {
             let (src, reel) = self.proxy_queue.remove(0);
-            let r = self.proxy_start(src, &reel).unwrap_or_else(|e| e);
+            let r = self.proxy_start(src, &reel); // STRIAFACENOTEJOBS (SR10033)
+            ok &= r.is_ok(); // STRIAFACENOTEJOBS (SR10033): one refused start keeps the chain on last_error
+            let r = r.unwrap_or_else(|e| e); // STRIAFACENOTEJOBS (SR10033)
             line = Some(match line {
                 Some(l) => format!("{l}; {reel}: {r}"),
                 None => format!("proxy: {reel}: {r}"),
             });
         }
         self.last_error = line;
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): an all-success chain headed by a note is the face note (file tail)
     }
     /// Esc's proxy arm: ask the running job to stop (its next frame refuses) and drop the `proxy all` queue; false when
     /// no job runs.
@@ -6292,12 +6331,14 @@ impl Face {
         if attached.is_empty() && refused.is_empty() {
             return;
         }
+        let ok = refused.is_empty(); // STRIAFACENOTEPROXYWORDS (SR10045): any refused reel keeps the line on last_error
         let mut line = format!("proxy: attached {}", if attached.is_empty() { "none".to_string() } else { attached.join(", ") });
         for r in refused {
             line.push_str("; ");
             line.push_str(&r);
         }
         self.last_error = Some(line);
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): an all-attached line is the face note (file tail)
     }
 }
 
@@ -6443,8 +6484,10 @@ impl Face {
         }
         self.proxy_queue.retain(|(s, _)| *s != src);
         let tail = self.purge_files(src); // STRIAPROXYMORE (SR979): the one file removal (file tail)
-        let line = self.last_error.take().unwrap_or_else(|| "proxy:".to_string());
+        let (line, ok) = self.proxy_line_take(); // STRIAFACENOTEPROXYWORDS (SR10045): proxy_off's line from last_error or the note (file tail)
+        let line = line.unwrap_or_else(|| "proxy:".to_string()); // STRIAFACENOTEPROXYWORDS (SR10045)
         self.last_error = Some(format!("{line}; {tail}"));
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge is the face note (file tail)
     }
     /// The reels whose source has an attached proxy, in source order (the witness's `"proxy"` field).
     pub fn proxy_reels(&self) -> Vec<String> {
@@ -6494,16 +6537,19 @@ impl Face {
             return;
         }
         let mut parts = Vec::new();
+        let mut ok = true; // STRIAFACENOTEPROXYWORDS (SR10045): no busy part yet
         for (src, reel) in sources {
             if running == Some(src) {
                 let (d, t) = progress.unwrap_or((0, 0));
                 parts.push(format!("{reel}: busy ({d}/{t}): Esc cancels the build"));
+                ok = false; // STRIAFACENOTEPROXYWORDS (SR10045): a busy part keeps the line on last_error
                 continue;
             }
             let off = if self.sources.clear_proxy(src) { "off, " } else { "" };
             parts.push(format!("{reel}: {off}{}", self.purge_files(src)));
         }
         self.last_error = Some(format!("proxy: purge all: {}", parts.join("; ")));
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge all is the face note (file tail)
     }
 }
 
@@ -6542,7 +6588,7 @@ impl Face {
 impl Face {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal; `None` for any other word.
     fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
-        self.last_error = Some(self.state.undo_jump_word(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too
+        self.undo_jump_say(v)?; // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too; STRIAFACENOTEUNDO (SR10044): a landing on the note, a refusal on last_error (file tail)
         Some(true)
     }
 }
@@ -6757,8 +6803,8 @@ impl Face {
 // The bin reaches every source: the wheel over the bin Surface moves its first shown row `BinSurface::top` one row per
 // [`WHEEL_STEP`] notch (down = later rows), clamped by timeline_core view's `bin_clamp`, and view's `paint_bin_from` /
 // `bin_hit_from` shift by that ONE offset. A reel that sits on no track yet is laid on the first track of a kind its media
-// holds (`Sources::holds`: video first, else audio) through `EditorState::place_at_playhead`, the road SR852's
-// `insert_reel` ends in (ONE commit, one undo step); a reel with no media opened keeps the word road and its refusal.
+// feeds (`Sources::feeds`: video first, else audio; an open sequence reel feeds video, SR10012) through `EditorState::place_at_playhead`, the road SR852's
+// `insert_reel` ends in (ONE commit, one undo step); a reel that feeds nothing keeps the word road and its refusal.
 
 impl Face {
     /// The wheel over the bin: `dy` accumulates (thousandths, the remainder kept) and each whole [`WHEEL_STEP`] moves the
@@ -6776,13 +6822,13 @@ impl Face {
     }
     /// A click on bin row `i` whose reel sits on no track: laid at the playhead on the first track of a kind its media
     /// holds (`Some(true)`; no such track: the word's refusal by name on the message line). `None` for a reel on a track
-    /// or one with no media opened (the word road decides).
+    /// or one that feeds no kind (no media opened, no open sequence: `Sources::feeds`; the word road decides).
     fn bin_unused(&mut self, i: usize, range: Option<(i64, i64)>) -> Option<bool> { // STRIABINTHREE (SR9025): the source range (None: the whole reel)
         let r = view::bin_rows(&self.state.timeline).into_iter().nth(i)?;
         if r.kind != view::BinKind::Unused {
             return None;
         }
-        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(r.src, *k)).collect();
+        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(r.src, *k)).collect(); // STRIABINMONITORUNUSEDLAY (SR10012): an open sequence reel feeds video (nle.rs SR9919 tail)
         if held.is_empty() {
             return None;
         }
@@ -7720,7 +7766,7 @@ pub fn autosave_newer(doc: &std::path::Path, generation: usize) -> bool {
 
 impl Face {
     /// STRIAAUTOSAVEMORE (SR972): offer the kept autosave newer than the document: its own line, or appended to SR883's
-    /// offer (`...; <kept> too: the word recover 1 loads it`); any other standing message is left alone.
+    /// offer (`...; <kept> too: the word recover 1 loads it`); any other standing note is left alone.
     fn offer_kept_autosave(&mut self) {
         let Some(doc) = self.doc_path.clone() else { return };
         if !autosave_newer(&doc, 1) {
@@ -7728,12 +7774,12 @@ impl Face {
         }
         let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let keep = autosave_keep_path(&doc);
-        let line = match self.last_error.take() {
+        let line = match self.note.take() { // STRIAFACENOTEAUTOSAVE (SR10053): the offer rides the note
             None => format!("autosave: {} is newer than {}; the word recover 1 loads it", name(&keep), name(&doc)),
-            Some(offer) if offer.starts_with("autosave: ") => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)),
+            Some(offer) if autosave_newer(&doc, 0) => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)), // STRIAFACENOTEAUTOSAVE (SR10053): SR883's offer stands by the mtime rule, never by its wording
             Some(other) => other,
         };
-        self.last_error = Some(line);
+        self.set_note(Some(line)); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note
     }
 }
 // ---- STRIAEXPORTQUEUEMORE (LEDGER SR971): the queue's range / audio on the list, the Esc and running counts (named tail block) ----
@@ -7816,6 +7862,7 @@ impl Face {
                 }
                 SMessage::BrowserKey(k) if k == "Escape" => {
                     self.crop_drag = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => None,
@@ -8866,8 +8913,8 @@ impl Face {
 // ---- STRIAUNDOTHREE (LEDGER SR9027): redo entries on the noted history line, picked by pointer (named tail block) ----
 // The history words' note (SR973) carries the redo entries after the undo line: `history: 1 split || redo: r1 delete | r2
 // slip+` (the top n redo entries, next first, from timeline_core's ONE name store through `EditorState::redo_history`);
-// with an empty redo stack the note is the history line unchanged. `last_error` keeps SR876's line (serve's log, stria-
-// view's errors). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
+// with an empty redo stack the note is the history line unchanged. The line rides the note alone (SR10051: `last_error` is
+// cleared, so serve does not warn and stria-view lists it under note). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
 // named on the message line; a press elsewhere in the redo part is taken and moves nothing. Owed: NLE-UNDO-PICK-SPLIT.
 
 /// STRIAUNDOTHREE (SR9027): the separator between the undo line and the redo entries on the note.
@@ -9067,7 +9114,7 @@ impl Face {
         changed
     }
     /// The release on the bin: the drag ends. A thumb drag lays nothing (true: the grab's paint goes); a range drag of at
-    /// least `view::BIN_RANGE_MIN` px lays its row's range; anything else is the click at `(x, y)`.
+    /// least `view::BIN_RANGE_MIN` px lays its row's range (a lost sequence row refused by `Face::bin_lost_row`'s text); anything else is the click at `(x, y)`.
     fn bin_release(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -9075,7 +9122,7 @@ impl Face {
         match b.grab {
             Some(BinGrab::Thumb { .. }) => true,
             Some(BinGrab::Range { row, x0, .. }) if (x as i64 - x0).abs() >= view::BIN_RANGE_MIN => match view::bin_range(&self.state.timeline, b.canvas.0, row, x0 as f64, x) {
-                Some(range) => self.bin_lay(row, Some(range)),
+                Some(range) => self.bin_lost_lay(row, Some(range)), // STRIABINLOSTRANGE (SR10019): a lost row refused first (file tail)
                 None => self.bin_click(x, y),
             },
             _ => self.bin_click(x, y),
@@ -9090,11 +9137,11 @@ impl Face {
         let Some(word) = view::bin_range_word(&self.state.timeline, i, range) else { return false };
         self.verb(&word)
     }
-    /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px; unchanged otherwise.
+    /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (a lost sequence row paints none, `Face::bin_lost_row`); unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
             Some(b) => match b.grab {
-                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)),
+                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, file tail)
                 _ => px,
             },
             None => px,
@@ -9270,9 +9317,7 @@ impl Face {
             Ok(Some(_)) if !stands => Err("the selection moved".to_string()),
             Ok(Some(NormalizeRead::Peak(peak))) => self.normalize_finish(peak, j.target, j.os), Ok(Some(NormalizeRead::Lufs(l))) => { let r = self.normalize_lufs_finish(l, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::LufsMany(rs))) => { let r = self.normalize_lufs_many_finish(j.lufs.as_ref(), rs, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::PeakMany(ps))) => self.normalize_peak_many_finish(j.lufs.as_ref(), ps, j.target, j.os), // STRIANORMALIZELUFSMORE (SR9086): a selection's readings set every gain in one commit (file tail); STRIANORMALIZELUFS (SR9054): a loudness reading sets the gain through its own finish (file tail)
         };
-        self.last_error = Some(match r {
-            Ok(line) | Err(line) => format!("normalize: {line}"),
-        });
+        self.normalize_lufs_say(r); // STRIAFACENOTEJOBS (SR10033): a success on the note, a refusal or cancel on last_error (SR9054's one writer)
         self.stale_say(&stale); true // STRIANORMALIZESTALE (SR9168): the clause after the outcome (file tail)
     }
 }
@@ -9834,8 +9879,8 @@ impl Face {
 // placement through [`placement_note`], SR938's line; a refusal is `last_error` as `xform-drag: <e>`), Escape drops it;
 // the one-Surface face keeps its `pointer` through them as `press` / `release` do. Anything else (no drag, a press off a
 // placed rect, the help shown) returns `None`: the old road, unchanged. At the fold this call follows SR962's meter click
-// and precedes SR960's `crop_drag_on` on the same line; SR960's `CropDrag::begin` refuses a placed primary (the seat's
-// fold guard), so a placed clip's press is this drag's and an unplaced clip's picture edge is the crop drag's.
+// and follows SR960's `crop_drag_on` on the same line; `CropDrag::begin` does not look at the placement, so a press it takes
+// (a picture edge, or inside a cropped clip's rect, placed or not) is the crop drag's and the rest of a placed rect is this drag's.
 // NLE-XFORM-NUDGE-BUTTON: `pip left` / `pip right` / `pip up` / `pip down` are VERBS words (their buttons in stria-view),
 // SR975's nudge words through the one `Face::verb` road (`xform_note_verb`).
 
@@ -9882,6 +9927,7 @@ impl Face {
                 }
                 SMessage::BrowserKey(k) if k == "Escape" => {
                     self.xform_drag = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => None,
@@ -9978,11 +10024,17 @@ fn preview_shown(st: &EditorState, sources: &Sources) -> Result<Option<Still>, R
 impl Face {
     /// A Shift release on the bin at `(x, y)`: that row's reel loaded into the source monitor (the kinds its media holds;
     /// none opened: the kinds of the tracks it sits on); false under the last row. Pushes nothing.
+    /// STRIABINMONITOR (SR9919): an open image sequence reel feeds video (`Sources::feeds`); a lost sequence row is
+    /// refused as `source: <reel>: lost: <why>` (SR9187's one text, `Face::bin_lost_at`), nothing loaded.
     fn bin_load(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let Some(i) = view::bin_hit_from_in(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) else { return false };
+        if let Some(e) = self.bin_lost_at(x, y) { // STRIABINMONITOR (SR9919): a lost sequence row is refused, nothing loaded
+            self.last_error = Some(format!("source: {e}"));
+            return true;
+        }
         let Some(src) = self.state.timeline.sources.get(i).map(|s| s.id) else { return false };
-        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(src, *k)).collect();
+        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(src, *k)).collect(); // STRIABINMONITOR (SR9919): a sequence reel feeds video (nle.rs tail)
         if let Err(e) = self.state.load_source(src, &kinds).map(|()| self.forget_source_play()) { // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh (file tail)
             self.last_error = Some(format!("source: {e}"));
         }
@@ -10072,8 +10124,8 @@ mod striasourceviewer_tests {
 // readings move one-for-one with the gain (BS.1770's relative gate is scale-free; only the -70 LUFS absolute gate is
 // not). The gain goes through SR838's one road (`set_selected_gain`: validate, one commit, one undo step), the scan
 // through SR9035's (`scan.thread`: off the face's thread under `serve`, joined by `normalize_tick`). The success line is
-// the face note (`Face.note`, read by `message_text` after `last_error`); `measuring` and every refusal ride
-// `last_error` as SR878's lines do. A host-face word: the kernel Player never sees it (the gain is the `* UNA GAIN` it reads).
+// the face note (`Face.note`, read by `message_text` after `last_error`), and so is `measuring` (SR10033); every refusal
+// rides `last_error` as SR878's lines do. A host-face word: the kernel Player never sees it (the gain is the `* UNA GAIN` it reads).
 
 /// STRIANORMALIZELUFS (SR9054): the target when the word names none, centi-LU (-23 LUFS, EBU R128).
 pub const NORMALIZE_LUFS_TARGET_CDB: i32 = -2300;
@@ -10111,7 +10163,7 @@ impl Face {
         Some(self.normalize_lufs_say(r))
     }
     /// The rule behind [`Face::normalize_lufs_verb`]: `Ok` the success line (or `measuring` for a served face's scan,
-    /// `Err` with that word so it rides `last_error`), `Err` a refusal (the timeline unmoved).
+    /// `Ok` too, so it rides the face note since SR10033), `Err` a refusal (the timeline unmoved).
     fn normalize_lufs(&mut self, arg: Option<&str>, extra: Option<&str>) -> Result<String, String> {
         if let Some(x) = extra {
             return Err(format!("{x} is not a LUFS level"));
@@ -10138,7 +10190,7 @@ impl Face {
         let (tl, sources) = (self.state.timeline.clone(), self.sources.clone()); let run = LufsRun::new(&[((track, index), c)], true); let w = run.watches[0].clone(); // STRIANORMALIZELUFSMORE (SR9086): the measure's watch, SR903's stop and progress (file tail)
         let handle = std::thread::spawn(move || normalize_lufs_read(&tl, track, index, &sources, Some(w), target).map(|r| r.map(NormalizeRead::Lufs)).map_err(|e| e.to_string())); // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail); STRIANORMALIZELUFSMORE (SR9086): watched
         self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen }); // STRIANORMALIZELUFSMORE (SR9086): the run rides the job
-        Err(NORMALIZE_SCANNING.to_string())
+        Ok(NORMALIZE_SCANNING.to_string()) // STRIAFACENOTEJOBS (SR10033): `measuring` is a progress line, the face note
     }
     /// The gain from a loudness reading `r` set through SR838's one road, and its line: `lufs <l> LUFS, true peak <t>
     /// dBTP -> gain <g>`, ` (true-peak bound)` when the ceiling set it.
@@ -10406,7 +10458,7 @@ impl Face {
         match self.state.verb(v) {
             Some(Ok(())) => {
                 let ph = self.state.playhead;
-                self.note = self.state.selected().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.src_tick(ph))), c.gain_env.points().len()));
+                self.note = self.state.selected().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.key_tick(ph))), c.gain_env.points().len()));
             }
             Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
             None => return None,
@@ -10462,9 +10514,9 @@ mod striakmeter_tests {
 
 impl Face {
     /// STRIATITLESTYLEFACE: after an Ok word `v`, a title step word's note (`title style: 15 centre FFFFFF`); any other word
-    /// leaves the note alone.
+    /// leaves the note alone (STRIATITLEINKFIELDNOTE (SR10000): a typed `title-style [<pairs>]` writes the same note).
     fn title_style_note(&mut self, v: &str) {
-        if !timeline_core::editor::TITLE_STEP_WORDS.contains(&v) {
+        if !timeline_core::editor::TITLE_STEP_WORDS.contains(&v) && !title_style_typed(v) { // STRIATITLEINKFIELDNOTE (SR10000): a typed `title-style` notes too (file tail)
             return;
         }
         if let Ok(s) = self.state.selected_title_style() {
@@ -10624,7 +10676,7 @@ impl Face {
         if x < 0.0 || x >= l.w as f64 || y < y0 as f64 || y >= y1 as f64 {
             return None;
         }
-        let dur = self.state.timeline.source(src)?.duration; let prev = self.state.shown_tick(); if button { self.src_scrub = Some(role); } self.src_snap_press(msg); // STRIASOURCESCRUBSNAP (SR9184): Alt at the press (or a bare click) turns the snap off (file tail); STRIASOURCESCRUB (SR9114): a button press starts a source scrub (file tail)
+        let dur = self.state.timeline.source(src)?.duration; let prev = self.state.shown_tick(); if button { self.src_scrub = Some(role); } self.src_snap_press(msg); // STRIASOURCESCRUBSNAP (SR9184): Alt at the press inverts the snap default, a bare click snaps by the default (SR9990) (file tail); STRIASOURCESCRUB (SR9114): a button press starts a source scrub (file tail)
         if button {
             self.buttons = true;
         }
@@ -10814,6 +10866,7 @@ impl Face {
     }
     /// The source drag at `(x, y)` (the pointer Surface's pixels), a live drag dropped uncommitted; `None` with nothing loaded.
     fn begin_source_drag(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        self.bin_carried = false; // STRIABINDRAGCANCELMARKS (SR10039): every source drag starts as no bin carry (file tail)
         let d = Drag::begin_source(&self.state, self.layout(), x, y, mods & bandy::MOD_SHIFT != 0, mods & bandy::MOD_ALT != 0)?;
         self.drag = Some(d);
         Some(true)
@@ -11187,7 +11240,7 @@ impl Face {
     /// The note after an envelope drag's commit.
     fn gain_env_drag_note(&mut self, land: Option<(i64, i32)>) {
         let (Some((s, v)), Some(c)) = (land, self.state.selected()) else { return };
-        self.note = Some(format!("env: {} at {}, {} points", db_words(v), c.at + (s - c.src_in), c.gain_env.points().len()));
+        self.note = Some(format!("env: {} at {}, {} points", db_words(v), c.key_at(s), c.gain_env.points().len()));
     }
 }
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): Esc cancels the clip measure, its progress line, and normalize over a selection in one undo step (named tail block) ----
@@ -11255,7 +11308,7 @@ impl Face {
             return false;
         }
         run.shown = line.clone();
-        self.last_error = Some(line);
+        self.track_gain_note(Some(line)); // STRIAFACENOTEJOBS (SR10033): a progress line is the face note (file tail)
         true
     }
     /// The selected audio clips (`EditorState.set`, video clips skipped) when there are two or more; else `None`.
@@ -11299,7 +11352,7 @@ impl Face {
             Ok(Some(NormalizeRead::LufsMany(rs)))
         });
         self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen });
-        Some(Err(NORMALIZE_SCANNING.to_string()))
+        Some(Ok(NORMALIZE_SCANNING.to_string())) // STRIAFACENOTEJOBS (SR10033): `measuring` is a progress line, the face note
     }
     /// The dBFS `normalize` over a selection (NLE-NORMALIZE-PEAK-MULTI): `None` unless two or more audio clips are
     /// selected; each clip's own exact peak at the mix's rate (SR9035's `peak_mix`, `os` SR963's oversampling).
@@ -11619,7 +11672,7 @@ mod striapacetail_tests {
 // while open it takes `BrowserText` (appended), `BackSpace`, `Return` / `KP_Enter` (closes, fires the trimmed line through
 // `Face::verb`; a word the face does not take is `last_error`) and `Escape` (closes); every other key is taken and ignored.
 // It shows on the message row (`message_text`) as `<text>_`, labels on only, so every labels-off golden is byte-identical.
-// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
+// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE (BUILT by SR9991: `src_rate_amount` in `tc_amount_verb`), NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
 
 /// STRIAGOTOMORE (SR9097): the tick `goto <a>` names: a signed `a` is relative to the playhead `ph`, else absolute.
 fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
@@ -11644,7 +11697,7 @@ impl Face {
             return None;
         }
         match timeline_core::edl::tc_delta(x, &self.state.timeline) {
-            Ok(d) => Some(self.verb(&format!("{word} {d}"))),
+            Ok(d) => Some(self.verb(&format!("{word} {}", self.src_rate_amount(&w, d)))), // STRIATCENTRYSRCRATE (SR9991): slip / rtrim amounts as the selected clip's source ticks (file tail)
             Err(m) => {
                 self.last_error = Some(format!("{}: {m}{}", w[0], usage_tail(w[0]))); // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
                 Some(true)
@@ -11675,6 +11728,7 @@ impl Face {
                 "BackSpace" => Some(self.entry_delete(true)), // STRIAENTRYMORE (SR9118): the char before the caret (file tail)
                 "Escape" => {
                     self.entry = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => Some(false),
@@ -11998,7 +12052,7 @@ impl Face {
         let (env, s) = d.gain_env_removal(&self.state)?;
         let c = self.state.selected()?;
         match self.state.set_selected_gain_env(env) {
-            Ok(()) => self.note = Some(format!("env: removed at {}, {} points", c.at + (s - c.src_in), env.points().len())),
+            Ok(()) => self.note = Some(format!("env: removed at {}, {} points", c.key_at(s), env.points().len())),
             Err(e) => self.last_error = Some(format!("drag: {e}")),
         }
         Some(true)
@@ -12045,7 +12099,7 @@ impl Face {
             if self.xform_at.is_none() || matches!(msg, SMessage::BrowserResize(..)) {
                 return None;
             }
-            let lit = self.xform_preview_corner().is_some();
+            let lit = self.preview_key() != (None, 0); // STRIACROPDRAGHANDLES (SR9984): a lit placement corner or crop grab (file tail)
             self.xform_at = None;
             if !lit {
                 return None;
@@ -12058,12 +12112,12 @@ impl Face {
         }
         match *msg {
             SMessage::BrowserMouseMove(x, y, _) => {
-                let before = self.xform_preview_corner();
+                let before = self.preview_key(); // STRIACROPDRAGHANDLES (SR9984): the placement corner and the crop grab (file tail)
                 self.xform_at = Some((x, y));
-                if self.xform_drag.is_some() {
+                if self.xform_drag.is_some() || self.crop_drag.is_some() { // STRIACROPDRAGHANDLES (SR9984): a live crop drag's move goes on to `crop_drag_on` (swallowed here since SR9126) (file tail)
                     return None;
                 }
-                Some(self.xform_preview_corner() != before)
+                Some(self.preview_key() != before) // STRIACROPDRAGHANDLES (SR9984): the placement corner or the crop grab changed (file tail)
             }
             SMessage::BrowserButton { x, y, .. } => {
                 self.xform_at = Some((x, y));
@@ -12373,6 +12427,8 @@ struct EntryEd {
     back: Option<(usize, String)>,
     /// While Tab cycles: the typed prefix and the match index shown.
     tab: Option<(String, usize)>,
+    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the line the Seq File press opened, the offered run's index, the run count and its file count.
+    seq_offer: Option<(String, usize, usize, u64)>,
 }
 
 /// AppKit's private-use key characters as the GTK key names the entry reads; `None` for any other char.
@@ -12852,7 +12908,7 @@ mod striasourcememory_tests {
 // `last_error` as `seq: <why>`; bare `seq` (the button) prints the usage. Not an `EditorState::verb` word: the kernel
 // Player opens no sequence.
 
-/// STRIASEQIMPORT (SR9122): the `seq` word's usage line (bare `seq`, the Seq button; the import dialog is owed).
+/// STRIASEQIMPORT (SR9122): the `seq` word's usage line (bare `seq`, the Seq button; the picker is `seq-edit`, STRIASEQFACEDIALOG SR9961).
 pub const SEQ_USAGE: &str = "seq <reel> <pattern>[@rate]";
 
 impl Face {
@@ -12981,7 +13037,7 @@ impl Face {
 // ---- STRIAOPACITYDRAGDEL (LEDGER SR9138): a Shift-click on an opacity point removes it (named tail block) ----
 // The unmoved release of a Shift press on a point of the selected video clip's painted opacity curve (timeline_core's
 // `Drag::opacity_key_removal`) is ONE `set_selected_opacity_keys` of the points without it; the NOTE reads `opacity key
-// cleared at <tick>` (the `opacity-unkey` word's own note, SR9048; the point's timeline tick); a refusal stays `drag:
+// cleared at <tick>` (the `opacity-unkey` word's own note, SR9048; the point's timeline tick, `Clip::key_at`: SR10017); a refusal stays `drag:
 // <EditError>` on `last_error`.
 impl Face {
     /// The release was a Shift-click on an opacity point (`Some(true)`, committed or refused); `None` for any other.
@@ -12989,7 +13045,7 @@ impl Face {
         let (keys, s) = d.opacity_key_removal(&self.state)?;
         let c = self.state.selected()?;
         match self.state.set_selected_opacity_keys(keys) {
-            Ok(()) => self.note = Some(format!("opacity key cleared at {}", c.at + (s - c.src_in))),
+            Ok(()) => self.note = Some(format!("opacity key cleared at {}", c.key_at(s))), // STRIAOPACITYUNKEYNOTERATE (SR10017): the tick that shows the point, where it painted (file tail)
             Err(e) => self.last_error = Some(format!("drag: {e}")),
         }
         Some(true)
@@ -13278,7 +13334,7 @@ impl Face {
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 // NLE-XFORM-HOVER-CURSOR on the face: the bus already carries `SMessage::BrowserCursorChanged` (a css-ui-4 keyword), and the
 // Surface widget on both backends applies it (quartzite image_view: GTK `set_cursor_from_name`, AppKit `set_page_cursor`).
-// [`Face::cursor_changed`] reads the cursor at the pointer the hover already keeps: a live placement drag's grab, else the
+// [`Face::cursor_changed`] reads the cursor at the pointer the hover already keeps (a crop grab first: STRIACROPHOVERCURSOR, file tail): a live placement drag's grab, else the
 // press rule (`view::XformDrag::begin`) at `xform_at` (the split preview Surface's) or `pointer` (one Surface), named by
 // `view::XformDrag::cursor`; anything else (the help, the tracks Surface, no still, no placed selected clip) is `default`.
 // `serve` fires it after each message only when it changed. Nothing is painted. Owed: NLE-XFORM-HOVER-LEAVE,
@@ -13291,6 +13347,7 @@ impl Face {
         if let Some(d) = self.drag { return d.cursor(); } if let Some(d) = self.xform_drag { // STRIABANDCURSORS (SR9167): a live band drag names its own grab (file tail)
             return d.cursor();
         }
+        if let Some(d) = self.crop_drag { return d.cursor(); } // STRIACROPHOVERCURSOR (SR9971): a live crop drag names its grab (file tail)
         if self.help {
             return "default";
         }
@@ -13302,6 +13359,7 @@ impl Face {
         };
         let (Some((x, y)), Some(s)) = (at, self.still.as_ref()) else { return self.band_cursor(role) }; // STRIABANDCURSORS (SR9167): off the preview, the band's press rule (file tail)
         let l = self.layout_for(role).with_message(self.labels.is_some());
+        if let Some(d) = self.crop_hover(&self.state, l, role) { return d.cursor(); } // STRIACROPHOVERCURSOR (SR9971): the press order: a crop grab before the placement's (file tail)
         view::XformDrag::begin(&self.state, l, s.width, s.height, x, y).map_or_else(|| self.band_cursor(role), |d| d.cursor()) // STRIABANDCURSORS (SR9167): off the placed rect, the band's press rule (file tail)
     }
     /// STRIAXFORMALIGNMORE (SR9148): the `BrowserCursorChanged` to fire when the cursor keyword changed since the last one
@@ -13783,7 +13841,7 @@ impl Face {
 // band's press rule at the pointer the hover keeps ([`Drag::press_at`] on the layout `press` uses: the face's press order on a
 // the pure press halves (SR9191), so a hover selects nothing), named by [`Drag::cursor`]; a live band drag names its own grab; `serve`'s clock
 // branch fires a changed cursor after a played tick. Owed: NLE-BAND-CURSOR-MODS (the move message carries no modifier bits),
-// NLE-BAND-CURSOR-ROLL (no roll drag in the model), NLE-BAND-CURSOR-KERNEL; NLE-BAND-CURSOR-TRANSITION-PICK and
+// NLE-BAND-CURSOR-ROLL BUILT by SR9980 (the roll tool's cursor), NLE-BAND-CURSOR-KERNEL; NLE-BAND-CURSOR-TRANSITION-PICK and
 // NLE-BAND-CURSOR-COST BUILT by SR9191 (the pure press halves: no clone per read; a widget's middle `pointer`).
 
 impl Face {
@@ -13794,7 +13852,7 @@ impl Face {
             return "default";
         }
         let Some((x, y)) = self.pointer else { return "default" };
-        Drag::cursor_at(&self.state, self.layout(), x, y) // STRIABANDCURSORCOST (SR9191): the pure press rule, `pointer` on a widget's middle
+        Drag::cursor_rolled_at(&self.state, self.layout(), x, y, self.roll_tool) // STRIABANDCURSORCOST (SR9191): the pure press rule, `pointer` on a widget's middle; STRIABANDCURSORROLL (SR9980): the roll tool's cursor
     }
 }
 // ---- STRIAENTRYWORDS (LEDGER SR9169): Tab completes the fixed argument words, each row reading its parser's list (named tail block) ----
@@ -14270,11 +14328,11 @@ impl Face {
 // `paint_source_ruler` paints); timeline_core's ONE snap rule `view::snap_to` is called over the strip's layout re-based so
 // its x_of is the identity in strip pixels (`zoom: 1, t0: 0`), and the px it returns maps back to the earliest target there
 // (snap_to's own tie rule). Alt at the press turns the snap off for that scrub, as on the timeline (`Drag.snap`); a bare
-// click (a surface sending no buttons) is no scrub and seeks unsnapped. While a live scrub holds a snap
+// click (a surface sending no buttons) is no scrub and seeks snapped by the `snap` default, no guide. While a live scrub holds a snap
 // [`Face::paint_source_snap`] paints a 1 px GUIDE line at the snapped x over the strip and the [`SRC_RULER_H`] band rows
 // above it; no snap, no scrub or nothing loaded: nothing painted, so every golden stays byte-identical.
 
-/// STRIASOURCESCRUBSNAP (SR9184): the live source scrub's snap state: `off` under Alt at the press (or a bare click), and
+/// STRIASOURCESCRUBSNAP (SR9184): the live source scrub's snap state: `off` under Alt at the press (or the `snap` default off), and
 /// the source tick the last step snapped to (`None`: no snap holds).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SrcSnap {
@@ -14283,10 +14341,10 @@ pub struct SrcSnap {
 }
 
 impl Face {
-    /// A strip press: the snap is on for a `BrowserButton` press without Alt, off otherwise; no guide yet.
+    /// A strip press: the snap is off when Alt != `snap_off` (`view::press_nosnap`; a click carries no Alt); no guide yet.
     fn src_snap_press(&mut self, msg: &SMessage) {
-        let on = matches!(*msg, SMessage::BrowserButton { mods, .. } if mods & bandy::MOD_ALT == 0);
-        self.src_snap = SrcSnap { off: !on, guide: None };
+        let alt = matches!(*msg, SMessage::BrowserButton { mods, .. } if mods & bandy::MOD_ALT != 0);
+        self.src_snap = SrcSnap { off: view::press_nosnap(alt, self.snap_off), guide: None };
     }
     /// The tick a source scrub step at pointer `x` on layout `l` (a reel of `dur` ticks) seeks: the target `view::snap_to`
     /// finds within `SNAP_PX` of `x` among the reel ends and the set marks (the guide set to it), else `raw` (no guide).
@@ -14390,12 +14448,12 @@ mod striasourcescrubsnap_tests {
         assert_eq!((at(&f), f.src_snap.guide), (Some(10), Some(10)));
     }
 
-    /// A bare click (a surface sending no buttons) is no scrub: it seeks the raw tick.
+    /// A bare click (a surface sending no buttons) is no scrub: it seeks snapped by the `snap` default (SR9990).
     #[test]
-    fn striasourcescrubsnap_bare_click_seeks_unsnapped() {
+    fn striasourcescrubsnap_bare_click_seeks_snapped() {
         let (mut f, y) = marked();
         assert!(f.on(&SMessage::BrowserClick(60.0, y, 0)));
-        assert_eq!((at(&f), f.src_snap.guide, f.src_scrub), (Some(9), None, None));
+        assert_eq!((at(&f), f.src_snap.guide, f.src_scrub), (Some(10), Some(10), None)); // STRIASOURCESCRUBSNAPCLICK (SR9990): raw 9, 4 px from the in mark (file tail)
     }
 
     /// The guide paints on the strip and the band rows above it only while a live scrub holds a snap; after the release the
@@ -14674,8 +14732,9 @@ fn hint_list<S: AsRef<str>>(m: &[S]) -> Option<String> {
 
 impl Face {
     /// STRIAENTRYHINT (SR9193): what the word under the entry's caret can be (see the block comment); `None` while the
-    /// entry is closed or holds nothing but whitespace, and when nothing is known.
+    /// entry is closed or holds nothing but whitespace, and when nothing is known; first the Seq File offer's run note (STRIASEQFACEDIALOGSCANCOUNT SR10032, file tail).
     pub fn entry_hint(&self) -> Option<String> {
+        if let Some(h) = self.seq_offer_hint() { return Some(h); } // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's place and the press-again cycle while the entry holds the offered line (file tail)
         let e = self.entry.as_deref().filter(|e| !e.trim().is_empty())?;
         let n = e.chars().count();
         let at = self.entry_ed.caret.unwrap_or(n).min(n);
@@ -14743,8 +14802,8 @@ mod striaentryhint_tests {
 // The bin's painter (`view::paint_bin`) takes the face's facts lookup: an image sequence reel's row names THE reel line
 // (`nle::Sources::bin_facts` -> `summary_in`: range, size, rate), a document sequence that failed to open names `lost: <why>`
 // instead of passing for an ordinary row. A click on a lost row is refused on the message row by name: no edit, no undo
-// step, the document not dirtied (a clip with no media would only fail at the preview). The source monitor a bin load
-// would fill lives on a sibling lineage (NLE-BIN-MONITOR owed).
+// step, the document not dirtied (a clip with no media would only fail at the preview). The Shift-release load into the
+// source monitor refuses a lost row by the same text (STRIABINMONITOR SR9919, `Face::bin_load`).
 
 impl Face {
     /// STRIASEQBIN: source `id`'s bin facts (`nle::Sources::bin_facts`): a sequence reel's line, a lost reel's
@@ -14757,11 +14816,7 @@ impl Face {
     fn bin_lost_at(&self, x: f64, y: f64) -> Option<String> {
         let b = self.bin()?;
         let tl = &self.state.timeline;
-        let s = tl.sources.get(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>))?)?; // STRIABINSORT (SR9214): the shown order (file tail)
-        if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
-            return None;
-        }
-        self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
+        self.bin_lost_row(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>))?) // STRIABINSORT (SR9214): the shown order (file tail); STRIABINLOSTRANGE (SR10019): the rule by row (file tail)
     }
 }
 // ---- STRIASEQHOLESALL (LEDGER SR9194): `seq-retry all` and the reel line's mark counts (named tail block) ----
@@ -15567,7 +15622,7 @@ impl Face {
 /// The save word's name check: a name holding `:` or `,` is refused by name (stria-view's `--do` splits its script on `,`
 /// and each token on `:`, so such a preset could never be run or dropped by token); `None` for a name it can carry.
 fn preset_name_refusal(name: &str) -> Option<String> {
-    if name.contains(':') || name.contains(',') {
+    if timeline_core::preset_name_unreachable(name) { // STRIAEXPORTPRESETEDLCOLON (SR9970): THE rule, timeline_core lib.rs tail
         return Some(format!("export-preset save: a preset name may not hold ':' or ',' ({name}): the witness's --do splits on them"));
     }
     None
@@ -15806,14 +15861,14 @@ impl Face {
 // ---- STRIADRAGPREVIEWCOST (LEDGER SR9282): the drag's preview reads the one cached view (named tail block) ----
 // A live drag's shown state is a fresh `EditorState` (its edit count collides with the face's), so the one cached
 // video-only view (`preview_programme`) is keyed on the drag itself too: the `Drag` with its pixel-only fields
-// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads. One view per change of the drag.
+// normalised plus the selection and set `Drag::shown` copies and `Drag::finish` reads, and for a Source drag the loaded source (view's `shown_source`, SR10038). One view per change of the drag.
 
 /// STRIADRAGPREVIEWCOST: the drag's part of the preview key (None in the key: no shown drag).
-type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>);
+type DragKey = (Drag, Option<(usize, usize)>, Vec<(usize, usize)>, Option<timeline_core::editor::SourceMon>); // STRIADRAGPREVIEWSOURCE (SR10038): the loaded source as `shown` copies it (file tail)
 
 /// STRIADRAGPREVIEWCOST: the key of `d`'s preview over `st`: a pointer move that leaves the delta and the row is the same key.
 fn drag_key(d: &Drag, st: &EditorState) -> DragKey {
-    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone())
+    (Drag { at: d.origin, guide: None, ..*d }, st.selection, st.set.clone(), view::shown_source(d, st)) // STRIADRAGPREVIEWSOURCE (SR10038): a source change mid source drag is a new key (file tail)
 }
 // ---- STRIAPLAYAROUND (LEDGER SR9278): the bounded play-around and its return (named tail block) ----
 // `play-around` (VERBS, the transport's Around button) plays from AROUND_SECS before the playhead to AROUND_SECS after it
@@ -18899,6 +18954,8 @@ impl Face {
             (DragKind::Slip, Some(r)) => format!("slip: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::TransitionIn | DragKind::TransitionOut, _) => format!("transition: {} long", self.drag_note_len(st.selected_transition()?.dur, false)),
+            (DragKind::TrackGain, _) => d.track_gain_note(&st.timeline)?, // STRIATRACKGAINDRAG (SR9987): timeline_core's line, live and finished
+            (DragKind::GainEnv, _) if d.at.1 != d.origin.1 && st.selected().is_some_and(|c| c.gain_env.is_empty()) => audio_line("gain", &st.selected()?, &[]), // STRIACLIPGAINDRAG (SR9982): a gain line drag reads `gain <dB>` (timeline_core view.rs tail)
             _ => return None,
         })
     }
@@ -20124,5 +20181,1682 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIABINDRAG (LEDGER SR9981): a bin row dragged onto the tracks becomes the source drag (named tail block) ----
+// SR885 / SR9025 owed NLE-BIN-DRAG. A press on a bin row arms SR9025's `BinGrab::Range`; the first move that leaves the
+// bin upward (y < 0: the witness tree is `VStack[preview, transport, tracks, bin]`, so the bin sits directly below the
+// tracks at the same x and bin (x, y) is tracks (x, y + canvas.1)) CARRIES it: SR9045's ONE load `Face::bin_load` puts
+// the row's reel in the source monitor (replacing a loaded source and its marks), its marks set to the range the bin
+// would lay (`view::bin_range` from the press x to the crossing x when at least `view::BIN_RANGE_MIN` px, else the reel's
+// kept marks as `bin_load` read them, unset edges 0 / duration: NLE-BIN-DRAG-KEPT-MARKS, SR10006), and SR9081's `Face::begin_source_drag` begins THE
+// drag model's `DragKind::Source` (Insert, as the bin click's `insert`). The platform's implicit grab keeps the moves and
+// the release on the bin Surface: while that drag lives they are the existing `hover` / `release` in tracks pixels, so the
+// tracks paint the reel laid at the drop and the release is ONE `EditorState::drop_source` (one commit, one undo step);
+// released back over the bin, nothing is laid and the reel stays loaded; either way the monitor's marks return to the reel's kept marks after the release (SR10020). A thumb grab or a move inside the bin is as before.
+
+impl Face {
+    /// A bin-Surface message for the carried drag (`Some(repaint)`): while a source drag lives, a move is its `hover` and
+    /// the release its `bin_carry_release` in tracks pixels; a move above the bin with a row armed begins the carry. `None` otherwise.
+    fn bin_carry(&mut self, msg: &SMessage) -> Option<bool> {
+        let th = self.canvas.1 as f64;
+        let live = self.drag.is_some_and(|d| d.kind == DragKind::Source);
+        match *msg {
+            SMessage::BrowserMouseMove(x, y, _) if live => Some(self.hover(x, y + th)),
+            SMessage::BrowserButton { down: false, x, y, .. } if live => Some(self.bin_carry_release(x, y + th)), // STRIABINDRAGRANGEMARKS (SR10020): then the monitor's marks back to the reel's kept marks (file tail)
+            SMessage::BrowserMouseMove(x, y, _) if y < 0.0 => self.bin_carry_begin(x, y),
+            _ => None,
+        }
+    }
+    /// The carry at bin point `(x, y)` (above the bin): the armed row's reel loaded through `bin_load` and marked with the
+    /// bin's range when ranged, else its kept marks, then the source drag at the tracks point. `None` with no row armed (a thumb grab, no grab); a refused
+    /// load ends the row's drag with the refusal on the message line and begins nothing.
+    fn bin_carry_begin(&mut self, x: f64, y: f64) -> Option<bool> {
+        let s = self.split?;
+        let b = s.bin?;
+        let Some(BinGrab::Range { row, x0, .. }) = b.grab else { return None };
+        let tl = &self.state.timeline;
+        let src = tl.sources.get(row).map(|r| r.id)?;
+        let ranged = (x as i64 - x0).abs() >= view::BIN_RANGE_MIN;
+        let range = if ranged { view::bin_range(tl, b.canvas.0, row, x0 as f64, x) } else { None }; // STRIABINDRAGKEPTMARKS (SR10006): a whole-reel carry keeps the reel's kept marks (file tail)
+        let y_row = view::bin_point(row).1 - view::bin_offset(view::bin_clamp(tl, b.canvas.1, b.top)) as f64;
+        self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
+        self.bin_load(x0 as f64, y_row);
+        if self.state.source.as_ref().map(|m| m.src) != Some(src) {
+            return Some(true);
+        }
+        if let Some(m) = self.state.source.as_mut() {
+            m.marks = range.map_or(m.marks, |(a, z)| (Some(a), Some(z)));
+        }
+        let th = self.canvas.1 as f64;
+        self.begin_source_drag(x, y + th, bandy::MOD_SHIFT)?;
+        self.bin_carried = true; // STRIABINDRAGCANCELMARKS (SR10039): this source drag is a bin carry (file tail)
+        self.hover(x, y + th);
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striabindrag_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    /// The split fixture (A, B on V1 / A1) with the bin on Surface 2.
+    fn binned() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
+    fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
+        let c = Clip::new(SourceId(1), a, z, at);
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+    }
+
+    /// Row B pressed and moved straight up onto V1 at tick 10 (B's start: the snap keeps it): the source drag lives with
+    /// B loaded and marked 0..50 and V1 under the pointer, nothing committed; the release inserts B 0..50 at 10 on V1 and
+    /// A1 in ONE undo step.
+    #[test]
+    fn striabindrag_row_carried_onto_v1_inserts_the_reel() {
+        let mut f = binned();
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        assert!(f.on(&mv((x, yt - th))));
+        assert_eq!(f.dragging().map(|d| (d.kind, d.to_track)), Some((DragKind::Source, 0)));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (None, None)))); // STRIABINDRAGKEPTMARKS (SR10006): B keeps no marks, so the carry sets none (0..50 at the drop)
+        assert_eq!(f.bin().unwrap().grab, None, "the range bar goes");
+        assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 50, 10));
+        assert_eq!((f.state.undo_depth(), f.dragging().is_none()), (1, true));
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// A drag along row B from the strip's start to its middle (SR9025's 0..25), then up onto V1 at tick 10: the carried
+    /// range is the one the bin would lay.
+    #[test]
+    fn striabindrag_ranged_row_carries_its_range() {
+        let mut f = binned();
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        let w = f.bin().unwrap().canvas.0;
+        assert_eq!(view::bin_range(&f.state.timeline, w, 1, 20.0, 168.0), Some((0, 25)));
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+        let (x, _) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.undo_depth(), 1);
+    }
+
+    /// Carried onto V1, then moved back over the bin and released there: nothing laid, no undo step, B left loaded.
+    #[test]
+    fn striabindrag_released_over_the_bin_lays_nothing() {
+        let mut f = binned();
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        f.on(&mv((x, yt - th)));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+        f.on(&mv((x + 30.0, yb)));
+        f.on(&button(false, (x + 30.0, yb)));
+        assert_eq!((&f.state.timeline, f.state.undo_depth(), f.dragging().is_none()), (&tl0, 0, true));
+        assert_eq!(f.state.source.as_ref().map(|m| m.src), Some(SourceId(1)));
+    }
+
+    /// A thumb grab moved above the bin carries nothing: no drag, nothing loaded.
+    #[test]
+    fn striabindrag_thumb_grab_does_not_carry() {
+        let mut f = binned();
+        assert!(f.on(&SMessage::BrowserResize(320, view::BIN_ROW_H, 2)));
+        let (y0, _) = view::bin_thumb(&f.state.timeline, view::BIN_ROW_H, 0).unwrap();
+        f.on(&button(true, (319.0, y0 as f64 + 1.0)));
+        f.on(&mv((319.0, -5.0)));
+        assert!(f.dragging().is_none());
+        assert!(f.state.source.is_none());
+    }
+}
+
+// ---- STRIABINDRAGKEPTMARKS (LEDGER SR10006): a whole-reel bin carry lays the reel's kept marks (named tail block) ----
+// SR9981 owed NLE-BIN-DRAG-KEPT-MARKS. `Face::bin_carry_begin` (STRIABINDRAG tail) no longer overwrites the marks SR9045's
+// `bin_load` read (SR9180's kept marks, through `load_source_at`) when the carry is not ranged: the monitor keeps mirroring
+// the document and SR9081's `drop_source` lays `source_marked` (in or 0 .. out or duration). A ranged carry still sets the
+// monitor's marks to its range for the drag (monitor only; after the release they return to the kept marks: SR10020). The bin click is unchanged: it still lays the
+// whole reel, so on a reel with kept marks the click and the carry now differ (NLE-BIN-CLICK-KEPT-MARKS owed).
+
+#[cfg(test)]
+mod striabindragkeptmarks_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    /// The split fixture (A, B on V1 / A1) with B keeping marks `m` on the document and the bin on Surface 2.
+    fn kept(m: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_source_marks(SourceId(1), m).unwrap();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
+    fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
+        let c = Clip::new(SourceId(1), a, z, at);
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+    }
+
+    /// B keeps 5..20; row B carried straight up onto V1 at tick 10: the monitor shows B's kept marks, the release inserts
+    /// B 5..20 at 10 on V1 and A1 in ONE undo step, and undo restores the timeline with B's marks kept.
+    #[test]
+    fn striabindragkeptmarks_whole_reel_carry_lays_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        assert!(f.on(&mv((x, yt - th))));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(5), Some(20)))));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.state.timeline, laid(&tl0, 5, 20, 10));
+        assert_eq!(f.state.undo_depth(), 1);
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// B keeps an in mark only (30): the carry lays B 30..50 (the unset out is the reel's end) and the monitor's marks
+    /// stay the document's, the out unset.
+    #[test]
+    fn striabindragkeptmarks_in_only_lays_to_the_reel_end() {
+        let mut f = kept((Some(30), None));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        f.on(&mv((x, yt - th)));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(30), None)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 30, 50, 10));
+        assert_eq!(f.state.undo_depth(), 1);
+    }
+
+    /// B keeps 5..20 but the row is dragged along (SR9025's 0..25) before it leaves the bin: the range wins and B 0..25
+    /// is laid at 10; B's kept marks on the document are untouched.
+    #[test]
+    fn striabindragkeptmarks_ranged_carry_lays_its_range() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+        let (x, _) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.timeline.source(SourceId(1)).map(|s| s.marks), Some((Some(5), Some(20))));
+    }
+}
+
+// ---- STRIABINDRAGRANGEMARKS (LEDGER SR10020): after a bin carry's release the monitor shows the reel's kept marks again (named tail block) ----
+// SR10006 owed NLE-BIN-DRAG-RANGE-MARKS. A ranged carry sets the monitor's marks to its range for the drag (SR9081's
+// `drop_source` and `Drag::shown` read only the monitor), and the parent left them there after the release, so the monitor
+// stopped mirroring the reel's kept marks on the document. `Face::bin_carry_release` runs the existing `release`, then puts
+// the monitor's marks back to the reel's kept marks (its document `Source.marks`, read as `load_source_at` reads them),
+// laid or not. The seat's direction: a drag never overwrites marks the person kept, so the document's marks are written
+// only by the mark words and a ranged lay keeps no marks by design; the drop stays ONE commit (one undo step). Keeping the
+// carried range as the reel's marks is the other direction, Peter's to ask for. Escape mid-carry returns the monitor to
+// the reel's kept marks too (NLE-BIN-DRAG-CANCEL-MARKS, SR10039: the shared "cancel" line's first link).
+
+impl Face {
+    /// The carried drag's release at tracks point `(x, y)`: the existing `release`, then the loaded monitor's marks set to
+    /// its reel's kept marks (none kept: none). Writes nothing on the document.
+    fn bin_carry_release(&mut self, x: f64, y: f64) -> bool {
+        let r = self.release(x, y);
+        self.bin_carry_kept_marks(); // STRIABINDRAGCANCELMARKS (SR10039): the restore moved verbatim to ONE tail fn the cancel also calls (file tail)
+        r
+    }
+}
+
+#[cfg(test)]
+mod striabindragrangemarks_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    /// The split fixture (A, B on V1 / A1) with B keeping marks `m` on the document and the bin on Surface 2.
+    fn kept(m: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_source_marks(SourceId(1), m).unwrap();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
+    fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
+        let c = Clip::new(SourceId(1), a, z, at);
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+    }
+
+    /// Row B dragged along (SR9025's 0..25), then up onto the tracks: the monitor holds the range for the drag.
+    fn carry_ranged(f: &mut Face) {
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+    }
+
+    /// B keeps 5..20; a ranged carry lays B 0..25 at 10 in ONE undo step, B's document marks stay 5..20 and the monitor
+    /// shows them again after the release.
+    #[test]
+    fn striabindragrangemarks_laid_carry_returns_the_monitor_to_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        carry_ranged(&mut f);
+        assert_eq!(f.state.timeline, tl0, "the drag writes nothing on the document");
+        let (x, yt) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.timeline.source(SourceId(1)).map(|s| s.marks), Some((Some(5), Some(20))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(5), Some(20))));
+        assert_eq!(f.state.undo_depth(), 1);
+    }
+
+    /// B keeps 5..20; a ranged carry released back over the bin lays nothing, takes no undo step and leaves the monitor
+    /// on B's kept marks.
+    #[test]
+    fn striabindragrangemarks_unlaid_carry_returns_the_monitor_to_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let yb = view::bin_point(1).1;
+        carry_ranged(&mut f);
+        f.on(&mv((198.0, yb)));
+        f.on(&button(false, (198.0, yb)));
+        assert_eq!((&f.state.timeline, f.state.undo_depth(), f.dragging().is_none()), (&tl0, 0, true));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(5), Some(20)))));
+    }
+
+    /// B keeps no marks; a ranged carry laid at 10 lays B 0..25 and the monitor shows no marks after the release.
+    #[test]
+    fn striabindragrangemarks_no_kept_marks_clears_the_monitor() {
+        let mut f = kept((None, None));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        carry_ranged(&mut f);
+        let (x, yt) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+    }
+}
+
+// ---- STRIABINDRAGCANCELMARKS (LEDGER SR10039): Escape mid-carry returns the monitor to the reel's kept marks (named tail block) ----
+// SR10020 owed NLE-BIN-DRAG-CANCEL-MARKS. Escape's cancel arm (`Face::key`'s "cancel", KEYS `Escape`) took a live bin
+// carry's drag and left the carried range on the monitor until the next load. A source drag is also begun from the preview,
+// where the monitor's marks may differ from the document by design (`EditorState::match_frame` writes the monitor only), so
+// the face marks a bin carry (`bin_carried`: cleared by `begin_source_drag`, set by `bin_carry_begin` after it, cleared
+// again when a carry ends). The cancel arm's FIRST link, `bin_carry_cancel` (a `|`: every existing link runs as before),
+// restores the reel's kept marks for a live bin carry only, through the ONE restore `bin_carry_kept_marks` that
+// `bin_carry_release` also calls. Nothing is written on the document: no commit, no undo step, no dirty. Owed
+// NLE-BIN-DRAG-CANCEL-CLICK: after Escape mid-carry the button-up still reaches the bin Surface, and over a bin row it is the
+// bin click (`bin_release` with no grab -> `bin_click`) and lays that row's whole reel; over the tracks it does nothing.
+
+impl Face {
+    /// The loaded monitor's marks set to its reel's kept marks (none kept: none); the carry is over. Writes nothing on the
+    /// document.
+    fn bin_carry_kept_marks(&mut self) {
+        let src = self.state.source.as_ref().map(|m| m.src);
+        let kept = src.map(|s| self.state.timeline.source(s).map_or((None, None), |t| t.marks));
+        if let (Some(m), Some(k)) = (self.state.source.as_mut(), kept) {
+            m.marks = k;
+        }
+        self.bin_carried = false;
+    }
+    /// Escape's share for a live bin carry: the monitor back to the reel's kept marks (`bin_carry_kept_marks`); true when a
+    /// bin carry was live. Takes no drag (the cancel arm's live-drag link does) and writes nothing on the document.
+    fn bin_carry_cancel(&mut self) -> bool {
+        let carry = self.bin_carried && self.drag.is_some_and(|d| d.kind == DragKind::Source);
+        if carry {
+            self.bin_carry_kept_marks();
+        }
+        carry
+    }
+}
+
+#[cfg(test)]
+mod striabindragcancelmarks_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    fn escape(f: &mut Face) -> bool {
+        f.on(&SMessage::BrowserKey("Escape".into()))
+    }
+
+    /// The split fixture (A, B on V1 / A1) with B keeping marks `m` on the document and the bin on Surface 2.
+    fn kept(m: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_source_marks(SourceId(1), m).unwrap();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// Row B dragged along (SR9025's 0..25), then up onto the tracks: the monitor holds the range for the drag.
+    fn carry_ranged(f: &mut Face) {
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+    }
+
+    /// B keeps 5..20; Escape mid-carry drops the drag uncommitted and the monitor shows B's kept marks again; the document
+    /// is untouched, no undo step, not dirty.
+    #[test]
+    fn striabindragcancelmarks_escape_returns_the_monitor_to_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        carry_ranged(&mut f);
+        assert!(escape(&mut f));
+        assert!(f.dragging().is_none());
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(5), Some(20)))));
+        assert_eq!((&f.state.timeline, f.state.undo_depth(), f.dirty()), (&tl0, 0, false));
+    }
+
+    /// B keeps no marks; Escape mid-carry leaves the monitor with no marks.
+    #[test]
+    fn striabindragcancelmarks_no_kept_marks_clears_the_monitor() {
+        let mut f = kept((None, None));
+        let tl0 = f.state.timeline.clone();
+        carry_ranged(&mut f);
+        assert!(escape(&mut f));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// After a carry released over the bin, the monitor's marks set by hand to 1..3 (monitor only, as `match_frame` leaves
+    /// them); a preview Surface source drag cancelled by Escape keeps them: only a bin carry is restored.
+    #[test]
+    fn striabindragcancelmarks_preview_drag_escape_keeps_the_monitor_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let yb = view::bin_point(1).1;
+        carry_ranged(&mut f);
+        f.on(&mv((198.0, yb)));
+        f.on(&button(false, (198.0, yb)));
+        assert!(f.dragging().is_none());
+        f.state.source.as_mut().unwrap().marks = (Some(1), Some(3));
+        assert!(f.on(&SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 }));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+        assert!(escape(&mut f));
+        assert!(f.dragging().is_none());
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(3))));
+    }
+}
+
+// ---- STRIABINMONITORUNUSEDLAY (LEDGER SR10012): the bin's plain click lays an unused sequence reel (named tail block) ----
+// No fn of its own: `Face::bin_unused` takes its kinds from SR9919's `nle::Sources::feeds`, so an unused open image sequence
+// reel's plain click (or row range) lays it on the first video track in ONE commit instead of falling to the word road.
+// ---- STRIABINLOSTRANGE (LEDGER SR10019): a row range on a lost sequence row is refused by the click's text (named tail block) ----
+// SR9187's lost rule, read by row: `Face::bin_lost_at` (the click, the Shift-load) hits its point then asks `bin_lost_row`;
+// the release of a row range drag (`Face::bin_release`) asks `bin_lost_row` for the pressed row before `bin_lay`, so a lost
+// sequence row's range is refused as `<reel>: lost: <why>` and lays nothing (no edit, no undo step, not dirty).
+
+impl Face {
+    /// STRIABINLOSTRANGE: the refusal for source row `i` when it is a lost sequence reel (`<reel>: lost: <why>`); `None`
+    /// for any other row (SR9187's rule, moved from `bin_lost_at`).
+    fn bin_lost_row(&self, i: usize) -> Option<String> {
+        let s = self.state.timeline.sources.get(i)?;
+        if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
+            return None;
+        }
+        self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
+    }
+    /// STRIABINLOSTRANGE: row `i`'s range through [`Face::bin_lay`], a lost sequence row refused on the message row first.
+    fn bin_lost_lay(&mut self, i: usize, range: Option<(i64, i64)>) -> bool {
+        if let Some(e) = self.bin_lost_row(i) {
+            self.last_error = Some(e);
+            return true;
+        }
+        self.bin_lay(i, range)
+    }
+}
+// ---- STRIABINLOSTRANGEPAINT (LEDGER SR10030): no range bar on a lost sequence row (named tail block) ----
+// No fn of its own: SR9025's `Face::bin_range_paint` guard asks SR10019's `Face::bin_lost_row` for the armed row, so a row
+// the release will refuse (`<reel>: lost: <why>`) paints no bar during its drag; every other row paints as before.
+// ---- STRIATRACKORDERDRAG (LEDGER SR9988): drag a track header onto another (named tail block) ----
+// NLE-TRACK-ORDER-DRAG: while the header column shows (SR9038), a press on a row's header (`Layout::header_at`) holds that
+// track (`track_grab`) instead of beginning a marquee; the release on ANOTHER header moves the held track to that slot
+// through timeline_core's `EditorState::move_track_to` (SR877's same-kind swaps, ONE commit, one undo step). A release on
+// the same header or off the column is the click it always was (`pick_header`: THE `target` word). The message row names
+// the move as SR922's line does, the tracks named as they were before it: `track drag: A1 below A2`; a refusal is
+// `track drag: <why>` (kinds differ, a locked track, an implied crossfade). The drop line and live note while held are
+// NLE-TRACK-ORDER-DRAG-PAINT (SR10021's block below); Escape drops the hold (NLE-TRACK-ORDER-DRAG-ESC, SR10005's block below).
+
+/// STRIATRACKORDERDRAG: the message row's word for the header drag.
+const TRACK_DRAG: &str = "track drag";
+
+impl Face {
+    /// A press on a header while the column shows: the track is held for the header drag and a live drag is dropped
+    /// (`Some(dropped)`); any other press clears the hold and goes on (`None`).
+    fn press_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
+        self.track_grab = None;
+        if !self.headers {
+            return None;
+        }
+        let row = self.layout().header_at(x, y)?;
+        self.track_grab = Some(row);
+        Some(self.drag.take().is_some())
+    }
+    /// The release of a held header on another header: the move (or its refusal) on the message row, `Some(true)`; a
+    /// release with no hold, on the same header or off the column goes on to the click (`None`).
+    fn release_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
+        let from = self.track_grab.take()?;
+        self.note = None; // STRIATRACKORDERDRAGPAINT (SR10021): the live note goes with the hold; the move or its refusal is on last_error (file tail)
+        let to = self.layout().header_at(x, y).filter(|&t| t != from)?;
+        let moved = self.track_drag_text(from, to); // STRIATRACKORDERDRAGPAINT (SR10021): the one wording the live note reads too (file tail)
+        self.last_error = Some(match self.state.move_track_to(from, to) {
+            Ok(()) => moved, // STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move
+            Err(e) => format!("{TRACK_DRAG}: {e}"),
+        });
+        Some(true)
+    }
+}
+// ---- STRIATRACKORDERDRAGESC (LEDGER SR10005): Escape drops a held header (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-ESC: the one cancel arm (`Face::key`'s "cancel", KEYS `Escape`) drops a held header right after a
+// live drag and before the export / measure / proxy cancels, so an Escape with a header held drops the hold and does not
+// cancel a running export; a second Escape does. Nothing is committed and no message is written; the release that follows
+// is the click it always was. `Face::press` clears a stale hold on its first lines, before any early return. Owed:
+// NLE-TRACK-ORDER-DRAG-STALE (a press taken by an `on` interceptor before `press` does not clear the hold, and Escape
+// dismissing help does not drop it): BUILT by SR10022's block below.
+
+impl Face {
+    /// Escape's share after a live drag: drop the held header; true when one was held (nothing committed, no message).
+    fn drop_track_grab(&mut self) -> bool {
+        if self.track_drop().is_some() { self.note = None; } // FOLD famorder (SR10021's fold note x the SR10022 / SR10040 clears): a dropped hold takes its live note with it
+        self.track_grab.take().is_some()
+    }
+}
+// ---- STRIATRACKORDERDRAGSTALE (LEDGER SR10022): every press and a help-dismissing Escape drop a stale header hold (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-STALE: `Face::on`'s first line drops a held header on every button press, on any Surface (the
+// button went down again, so the held header's release is lost), before the nine interceptors, `help_input` and the rest
+// can take the press; a press on a header then reaches `press_track_header`, which sets the fresh hold after this clear.
+// `Face::key` drops a held header when the bound action is "cancel" and the help shows, right before the help dismiss
+// returns; any other key that dismisses the help keeps the hold. Nothing is committed and no message is written. FOLD:
+// the parent's clear in `Face::press` (SR10005) is redundant after this block. Owed: NLE-TRACK-ORDER-DRAG-ESCMORE (an
+// Escape taken earlier, by `entry_input` closing the entry line or `crop_drag_on` / `xform_drag_on` dropping their drags,
+// keeps a held header): BUILT by SR10040's block below.
+
+impl Face {
+    /// Every button press, on any Surface, drops a stale header hold (nothing committed, no message).
+    fn drop_stale_grab(&mut self, msg: &SMessage) {
+        if matches!(msg, SMessage::BrowserButton { down: true, .. }) {
+            self.drop_track_grab();
+        }
+    }
+    /// With the help shown, the bound "cancel" action (KEYS `Escape`) drops a held header before the help dismiss.
+    fn help_cancel_grab(&mut self, act: &str) {
+        if self.help && act == "cancel" {
+            self.drop_track_grab();
+        }
+    }
+}
+// ---- STRIATRACKORDERDRAGESCMORE (LEDGER SR10040): an Escape taken by the entry line, the crop drag or the placement drag drops a held header (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-ESCMORE: three roads take the raw key "Escape" before `Face::key` can see it: `entry_input`
+// closing the entry line, `crop_drag_on` dropping a live crop drag and `xform_drag_on` dropping a live placement drag.
+// Each of those Escape arms calls SR10005's one `drop_track_grab` on its own line, so the Escape the road takes drops a
+// held header too, the same shape as SR10022's help drop (which reads the bound "cancel" action; these three read the raw
+// key, as the roads themselves do). The drop sits in the arms, not at `on`'s top: dropping on every Escape there would
+// empty the hold before `key`'s cancel arm and cancel a running export on the same Escape. Return values unchanged,
+// nothing committed, no message. No new fn. Owed: NLE-TRACK-ORDER-DRAG-ESCMORE-XFORM-TEST (no test drives the
+// placement-drag Escape with a held header: it needs a PiP placement fixture): BUILT by SR10047's test (nle.rs tail).
+// ---- STRIATRACKORDERDRAGPAINT (LEDGER SR10021): the held header's drop line and live note (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-PAINT: while a header is held (`track_grab`) and the pointer is over ANOTHER header of the same kind
+// (`Layout::header_at` through `Face::layout`, the query the release reads; a kind mismatch is `move_track_to`'s first
+// refusal, the one known without a trial), the face paints a drop line and the message row reads the release's own words
+// with ` ..` after them (STRIADRAGLIVE SR9491's live-line form): `track drag: A1 below A2 ..`. The line is the drag snap
+// guide's ink (`view::GUIDE`) as a 1 px horizontal rule (`Canvas::rect`, the shape of the placement drag's horizontal guide)
+// across the canvas width: at the top edge of the target row for a move up (`above`), on its bottom pixel row for a move
+// down (`below`). The target is derived from the hold and the pointer, no field of its own: with no header held nothing
+// paints and nothing is written, so every golden is byte-identical with no header held. The release clears the note and
+// words the move or its refusal on `last_error`; a press or Escape clears it through `clear_note` (acting inputs). Fold
+// note: a branch that adds a clear of `track_grab` (exec-rmbp-striatrackorderdragstale, SR10022) must clear `note` with
+// it when the live note shows. Owed: NLE-TRACK-ORDER-DRAG-PAINT-REFUSE (over a locked track or a target the implied
+// crossfade rule refuses, the line and the note still show and only the release says no), NLE-TRACK-ORDER-DRAG-PAINT-HELD
+// (the held header itself is not marked).
+
+impl Face {
+    /// The held header and the same-kind header under the pointer the release would move it to; `None` with no hold, the
+    /// pointer off the column, on the held header itself, or on a header of the other kind.
+    fn track_drop(&self) -> Option<(usize, usize)> {
+        let from = self.track_grab?;
+        let (x, y) = self.pointer?;
+        let tracks = &self.state.timeline.tracks;
+        let kind = tracks.get(from)?.kind;
+        let to = self.layout().header_at(x, y).filter(|&t| t != from && tracks.get(t).is_some_and(|tr| tr.kind == kind))?;
+        Some((from, to))
+    }
+    /// The header drag's words for moving `from` to `to`, the tracks named as they are before the move:
+    /// `track drag: A1 below A2` (the release's line and, with ` ..`, the live note).
+    fn track_drag_text(&self, from: usize, to: usize) -> String {
+        let tl = &self.state.timeline;
+        let (a, b) = (tl.track_name(from).unwrap_or_default(), tl.track_name(to).unwrap_or_default());
+        let rel = if to < from { "above" } else { "below" };
+        format!("{TRACK_DRAG}: {a} {rel} {b}")
+    }
+    /// A pointer move with a header held: the pointer follows and the live note is the drop target's words with ` ..`
+    /// (none off a target). Written on EVERY held move: `Face::on` clears `note` before each input (STRIATITLESTYLEFACE
+    /// SR9077), so a move that keeps its target keeps its note. `Some(target changed)`, the repaint; no hold: `None`.
+    fn hover_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
+        self.track_grab?;
+        let was = self.track_drop();
+        self.pointer = Some((x, y));
+        let now = self.track_drop();
+        self.note = now.map(|(from, to)| format!("{} ..", self.track_drag_text(from, to)));
+        Some(now != was)
+    }
+    /// The drop line over the painted canvas; `px` untouched with no drop target (see the block comment).
+    fn paint_track_drop(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
+        let Some((from, to)) = self.track_drop() else { return px };
+        let y = if to < from { l.row_y(to) } else { l.row_y(to) + l.row_h as i64 - 1 };
+        let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
+        c.rect(0, y, l.w as i64, y + 1, view::GUIDE);
+        c.px
+    }
+}
+
+// ---- STRIAFACENOTEUSERS (LEDGER SR9938): synchronous word successes on the face note (named tail block) ----
+// SR980 owed NLE-FACE-NOTE-USERS: success lines that rode `last_error` (the road `serve` warns on and the witness lists under
+// errors). `track-up` / `track-down` (SR922), the marker words (SR835 / SR895) and `frame` (SR830) now write their success
+// line, its text unchanged, through SR9243's one writer `set_note` with `last_error` cleared; a refusal stays on `last_error`.
+// FOLD NOTE: the fn below is SR9880 / SR9893's `track_gain_note`, same name, signature and body, written here because those
+// branches are not ancestors of this cut; the fold keeps ONE copy.
+impl Face {
+    /// STRIATRACKGAINMSG (SR9880): the success line of a track or clip gain word, built by its caller, on the note.
+    fn track_gain_note(&mut self, line: Option<String>) {
+        self.last_error = None;
+        self.set_note(line);
+    }
+}
+
+// ---- STRIAFACENOTEJOBS (LEDGER SR10033): job success and progress lines on the face note (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-JOBS: the loudness, normalize and proxy jobs put their start, progress and success lines in
+// `last_error`, the road `serve` warns on and the witness lists under errors. Those lines, text unchanged, now go through
+// SR9880 / SR9893's `track_gain_note`; a failure, refusal, `busy` or cancel stays on `last_error` (the code's own Result
+// decides). A `proxy all` chain moves only when its head was a success on the note and every start in it succeeded; the
+// watch reload's rebuild (no head) keeps `last_error`, so its watch note stands (owed NLE-FACE-NOTE-PROXYWATCH).
+impl Face {
+    /// A job's line already on `last_error` moves to the face note when `ok` (a success or progress line).
+    fn job_say(&mut self, ok: bool) {
+        if ok && self.last_error.is_some() {
+            let l = self.last_error.take();
+            self.track_gain_note(l);
+        }
+    }
+    /// `proxy_next`'s head (and `proxy_purge`'s, SR10045): a standing `last_error` (`false`: it stays there), else a `proxy: ` note taken (`true`), else
+    /// none (`false`: the watch path keeps today's road).
+    fn proxy_line_take(&mut self) -> (Option<String>, bool) {
+        if let Some(l) = self.last_error.take() {
+            return (Some(l), false);
+        }
+        if self.note.as_deref().is_some_and(|n| n.starts_with("proxy: ")) {
+            return (self.note.take(), true);
+        }
+        (None, false)
+    }
+}
+
+// ---- STRIAFACENOTEPROXYWORDS (LEDGER SR10045): the proxy words' lines on the face note (named tail block) ----
+// SR10033 owed NLE-FACE-NOTE-PROXYWORDS: `proxy off`, `proxy purge`, `proxy purge all` and the open-time auto-attach wrote
+// their lines in `last_error`. A line written on the word's completion path now moves, text unchanged, through SR10033's
+// `job_say` (`proxy_purge` takes `proxy_off`'s line as its head through `proxy_line_take`): `no proxy attached`, `no proxy
+// files` and `no source path` move as completed outcomes. Every early-return refusal (no clip, the source's own busy job,
+// no reels, the usage) and every composed line with a busy part or a refused reel stays on `last_error`. No new fn.
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line on the face note (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-UNDO: timeline_core `EditorState::undo_jump_word` returns ONE String for a landing and a
+// refusal. A landing steps n in 1..=depth entries, so the stacks always move; a refusal returns before any step. The face
+// reads the two depths around the one core call (never the line's wording): moved, the landing line goes to the note
+// through `track_gain_note` (`last_error` cleared); unmoved, the refusal stays on `last_error`. Text unchanged.
+impl Face {
+    /// STRIAFACENOTEUNDO: `undo <n>` / `redo <n>` through the one core rule, its line on the note or the error line;
+    /// `None` for any other word.
+    fn undo_jump_say(&mut self, v: &str) -> Option<()> {
+        let was = (self.state.undo_depth(), self.state.redo_depth());
+        let line = self.state.undo_jump_word(v)?;
+        if (self.state.undo_depth(), self.state.redo_depth()) == was {
+            self.last_error = Some(line);
+        } else {
+            self.track_gain_note(Some(line));
+        }
+        Some(())
+    }
+}
+
+// ---- STRIAFACENOTEHISTORY (LEDGER SR10051): the history line on the face note alone (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-HISTORY: `history` and `history <n>` wrote both fields, `last_error` the bare line and the note
+// SR9027's `with_redo` line, and `message_text` reads `last_error` first, so the row showed the bare line until `serve` / the
+// witness took it and a pick worked only after that. A success (the word's road, `history: nothing to undo` included) now
+// writes the note alone through `track_gain_note` (`last_error` cleared); the count refusal stays on `last_error`. Text unchanged.
+impl Face {
+    /// STRIAFACENOTEHISTORY: the top `n` undo entries (and the redo entries) on the note; always `Some(true)`.
+    fn history_note(&mut self, n: usize) -> Option<bool> {
+        let line = self.with_redo(self.state.history_line(n), n);
+        self.track_gain_note(Some(line));
+        Some(true)
+    }
+}
+
+// ---- STRIASOURCESCRUBSNAPCLICK (LEDGER SR9990): a bare strip click snaps (named tail block) ----
+// SR9184 owed NLE-SOURCE-SCRUB-SNAP-CLICK: a strip click on a surface sending no buttons ran the one snap road
+// (`Face::source_ruler_input` -> `Face::src_snap_tick`) but `Face::src_snap_press` turned the snap off for anything that
+// was not a `BrowserButton`. The press now reads the face's ONE snap default through timeline_core's `view::press_nosnap`
+// (Alt != `snap_off`), as the timeline press does: a click (no Alt) snaps unless the `snap` word turned the default off;
+// with `snap` off a plain source press no longer snaps and Alt snaps. A click is no live scrub, so no guide paints.
+
+#[cfg(test)]
+mod striasourcescrubsnapclick_tests {
+    use super::*;
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    fn at(f: &Face) -> Option<i64> {
+        f.state.source.as_ref().map(|m| m.at)
+    }
+
+    /// B (50 ticks) loaded with in 10 / out 40, the strip 320 px wide (6.4 px a tick: the targets at px 0, 64, 256, 313).
+    fn marked() -> (Face, f64) {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("source B"));
+        assert_eq!(f.state.source_seek(10), Ok(()));
+        assert!(f.verb("src-in"));
+        assert_eq!(f.state.source_seek(40), Ok(()));
+        assert!(f.verb("src-out"));
+        assert_eq!(f.state.source_seek(0), Ok(()));
+        let (y0, _) = src_ruler_band(f.layout_for(Role::Whole).with_message(false)).unwrap();
+        (f, y0 as f64 + 1.0)
+    }
+
+    /// A bare click snaps to the marks and the reel's start within `SNAP_PX`, starts no scrub and paints no guide.
+    #[test]
+    fn striasourcescrubsnapclick_click_snaps_without_a_guide() {
+        let (mut f, y) = marked();
+        let l = f.layout_for(Role::Whole).with_message(false);
+        let blank = vec![0u8; 320 * 160 * 4];
+        assert!(f.on(&SMessage::BrowserClick(60.0, y, 0)));
+        assert_eq!((at(&f), f.src_scrub), (Some(10), None), "raw 9, 4 px from the in mark");
+        assert_eq!(f.paint_source_snap(blank.clone(), l, &f.state), blank, "a click is no live scrub: no guide");
+        assert!(f.on(&SMessage::BrowserClick(252.0, y, 0)));
+        assert_eq!(at(&f), Some(40), "raw 39, 4 px from the out mark");
+        assert!(f.on(&SMessage::BrowserClick(3.0, y, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(0), Some(0)), "the reel's start");
+    }
+
+    /// With the `snap` word's default off a click seeks the raw tick; a plain press seeks raw and an Alt press snaps.
+    #[test]
+    fn striasourcescrubsnapclick_snap_off_clicks_raw() {
+        let (mut f, y) = marked();
+        assert!(f.verb("snap"));
+        assert!(f.on(&SMessage::BrowserClick(60.0, y, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(9), None));
+        assert!(f.on(&btn(true, 60.0, y, 0)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(9), None), "snap off: a plain press is raw");
+        assert!(f.on(&btn(false, 60.0, y, 0)));
+        assert!(f.on(&btn(true, 60.0, y, bandy::MOD_ALT)));
+        assert_eq!((at(&f), f.src_snap.guide), (Some(10), Some(10)), "snap off: Alt snaps");
+    }
+
+    /// A snapped click is a view act: no undo step, not dirty, the timeline playhead unmoved.
+    #[test]
+    fn striasourcescrubsnapclick_click_is_no_undo_step() {
+        let (mut f, y) = marked();
+        assert!(f.on(&SMessage::BrowserClick(60.0, y, 0)));
+        assert_eq!(at(&f), Some(10));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
+    }
+}
+
+// ---- STRIARULERCLICKSNAP (LEDGER SR9965): a bare ruler click snaps by the face's snap default (named tail block) ----
+// SR9990 owed NLE-RULER-CLICK-SNAP: a timeline ruler click on a surface sending no buttons (`BrowserClick` while
+// `!self.buttons`) reached `Face::click`'s `Hit::Ruler` arm and seeked the raw tick, while the button road's ruler press is
+// a Scrub drag whose release snaps (`Drag::update` -> `snap_delta`'s Scrub arm). The click now seeks the tick that same
+// scrub snap gives: timeline_core's `Drag::hit_with` (pure) + `Drag::update` + `Drag::scrub_tick`, with the face's ONE
+// snap default through `view::press_nosnap(false, snap_off)` (a click carries no Alt). The targets are the scrub's: clip
+// edges, tick 0 and the in / out marks (no playhead, no audio onsets: SR9989's onset list fills only on a press that snaps).
+// A click is no live drag, so no guide paints. Hazard for the witness: on a face zoomed under 7 px a tick a stria-view
+// `ruler:<t>` token can land on a target beside t (owed NLE-RULER-CLICK-SNAP-TOKEN).
+
+impl Face {
+    /// The tick a ruler click at `(x, y)` on `l` (raw tick `t`) seeks: on a surface sending no buttons, the ruler scrub's
+    /// own snap by the face's snap default; else `t`.
+    fn ruler_click_tick(&self, l: Layout, x: f64, y: f64, t: i64) -> i64 {
+        if self.buttons {
+            // A button surface's ruler press is a Scrub drag whose release snapped already; a release reaching `click` is
+            // raw by Alt or by no target in range, so it stays raw.
+            return t;
+        }
+        let Some(mut d) = Drag::hit_with(&self.state, l, x, y, false, view::press_nosnap(false, self.snap_off), false) else { return t };
+        d.update(&self.state, x, y);
+        d.scrub_tick().unwrap_or(t)
+    }
+}
+
+#[cfg(test)]
+mod striarulerclicksnap_tests {
+    use super::*;
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    /// synth_fixture at 320x160 (zoom 8, no headers): the ruler targets are ticks 0, 10, 20, 25 and 35; `y` is a ruler row.
+    fn ruled() -> (Face, Layout, f64) {
+        let (tl, src) = synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let l = f.layout();
+        (f, l, l.ruler_y as f64 + 1.0)
+    }
+
+    /// A bare ruler click snaps to a target within `SNAP_PX` (hand-worked: x 155 is raw 19, 5 px from 20; x 196 is raw 24,
+    /// 4 px from 25) and seeks raw with none in range (x 180 is raw 22, 20 px from 20 and 25).
+    #[test]
+    fn striarulerclicksnap_bare_click_snaps() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        assert_eq!(l.hit(&f.state.timeline, x, y), Hit::Ruler(19));
+        assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
+        assert_eq!(f.state.playhead, 20, "raw 19, 5 px from 20");
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(25) as f64 - 4.0, y, 0)));
+        assert_eq!(f.state.playhead, 25, "raw 24, 4 px from 25");
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(22) as f64 + 4.0, y, 0)));
+        assert_eq!(f.state.playhead, 22, "no target in range");
+    }
+
+    /// With the `snap` word's default off a bare ruler click seeks the raw tick.
+    #[test]
+    fn striarulerclicksnap_snap_off_clicks_raw() {
+        let (mut f, l, y) = ruled();
+        assert!(f.verb("snap"));
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(20) as f64 - 5.0, y, 0)));
+        assert_eq!(f.state.playhead, 19);
+    }
+
+    /// The button road is unchanged: a still press / release snaps through the Scrub drag's release; an Alt still press /
+    /// release stays raw (the `buttons` gate keeps `click` raw there).
+    #[test]
+    fn striarulerclicksnap_buttons_unchanged() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        f.on(&btn(true, x, y, 0));
+        assert!(f.on(&btn(false, x, y, 0)));
+        assert_eq!(f.state.playhead, 20, "the drag's snap, as before");
+        f.on(&btn(true, x, y, bandy::MOD_ALT));
+        assert!(f.on(&btn(false, x, y, bandy::MOD_ALT)));
+        assert_eq!(f.state.playhead, 19, "Alt: raw");
+    }
+
+    /// A snapped click is a view act: no undo step, not dirty, no drag left.
+    #[test]
+    fn striarulerclicksnap_click_is_no_undo_step() {
+        let (mut f, l, y) = ruled();
+        assert!(f.on(&SMessage::BrowserClick(l.x_of(20) as f64 - 5.0, y, 0)));
+        assert_eq!(f.state.playhead, 20);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.dragging().is_none()), (0, false, true));
+    }
+}
+
+// ---- STRIARULERPRESSSNAP (LEDGER SR10028): a ruler press seeks the Scrub drag's snapped tick (named tail block) ----
+// SR9965 owed NLE-RULER-PRESS-SNAP: a button press on the timeline ruler begins a Scrub drag and `Face::press` seeked its
+// raw `origin_tick`, while the first move (`Face::hover`) and the release (`Face::release`) seek the tick the drag's own
+// snap gives (`Drag::update` -> `snap_delta`'s Scrub arm, read by `Drag::scrub_tick`), so the playhead jumped on the first
+// move. The press now updates its own stored drag at the press point and seeks that same tick: the playhead, the drag's
+// delta and its guide agree from the press on, and the guide paints from the press as it does on the first move. Alt or
+// the `snap` word off leave the drag unsnapped (delta 0): the raw origin, as before. The release re-updates at the release
+// point (unchanged). Fold fact: the still-click head guard in `snap_delta` (SR9999 / its edge child) names trim, slide and
+// edge kinds only; Scrub is not in it, so a still ruler press snaps, which is wanted here (a ruler press is a seek, not an
+// edit). The kernel Player's `edit_press` stores its begun drag unupdated (owed NLE-RULER-PRESS-SNAP-KERNEL).
+
+impl Face {
+    /// A ruler press seeks: the Scrub drag `d` (a copy of the stored one) updated at its press point `(x, y)` and stored
+    /// back, then the playhead to its `Drag::scrub_tick` (one fn, so `press` borrows `self` once for the seek).
+    fn ruler_press_seek(&mut self, d: Drag, x: f64, y: f64) {
+        let mut d = d;
+        d.update(&self.state, x, y);
+        self.drag = Some(d);
+        self.state.seek(d.scrub_tick().unwrap_or(d.origin_tick));
+    }
+}
+
+#[cfg(test)]
+mod striarulerpresssnap_tests {
+    use super::*;
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    /// synth_fixture at 320x160 (zoom 8, no headers): the ruler targets are ticks 0, 10, 20, 25 and 35; `y` is a ruler row.
+    fn ruled() -> (Face, Layout, f64) {
+        let (tl, src) = synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let l = f.layout();
+        (f, l, l.ruler_y as f64 + 1.0)
+    }
+
+    /// A ruler press within `SNAP_PX` of a target seeks it at the press (hand-worked: x 155 is raw 19, 5 px from 20), the
+    /// drag's delta and guide agree; the release keeps it; no undo step.
+    #[test]
+    fn striarulerpresssnap_press_seeks_snapped() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        assert_eq!(l.hit(&f.state.timeline, x, y), Hit::Ruler(19));
+        assert!(f.on(&btn(true, x, y, 0)));
+        assert_eq!(f.state.playhead, 20, "snapped at the press");
+        assert_eq!(f.dragging().map(|d| (d.kind, d.delta, d.guide)), Some((DragKind::Scrub, 1, Some(20))));
+        assert!(f.on(&btn(false, x, y, 0)));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (20, 0, false));
+    }
+
+    /// With no target in range the press seeks the raw tick (hand-worked: x 180 is raw 22, 20 px from 20 and 25).
+    #[test]
+    fn striarulerpresssnap_press_raw_out_of_range() {
+        let (mut f, l, y) = ruled();
+        assert!(f.on(&btn(true, l.x_of(22) as f64 + 4.0, y, 0)));
+        assert_eq!(f.state.playhead, 22);
+        assert_eq!(f.dragging().map(|d| (d.delta, d.guide)), Some((0, None)));
+    }
+
+    /// Alt, or the `snap` word off, leaves the press raw.
+    #[test]
+    fn striarulerpresssnap_alt_and_snap_off_raw() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        assert!(f.on(&btn(true, x, y, bandy::MOD_ALT)));
+        assert_eq!(f.state.playhead, 19, "Alt: raw");
+        assert_eq!(f.dragging().map(|d| d.guide), Some(None));
+        f.on(&btn(false, x, y, bandy::MOD_ALT));
+        assert!(f.verb("snap"));
+        f.state.seek(0);
+        assert!(f.on(&btn(true, x, y, 0)));
+        assert_eq!(f.state.playhead, 19, "snap off: raw");
+    }
+
+    /// After a snapped press a move scrubs on to the next target and the release keeps it (hand-worked: x 196 is raw 24,
+    /// 4 px from 25).
+    #[test]
+    fn striarulerpresssnap_move_after_press() {
+        let (mut f, l, y) = ruled();
+        let x = l.x_of(20) as f64 - 5.0;
+        f.on(&btn(true, x, y, 0));
+        assert_eq!(f.state.playhead, 20);
+        let x2 = l.x_of(25) as f64 - 4.0;
+        assert!(f.on(&SMessage::BrowserMouseMove(x2, y, 0)));
+        assert_eq!(f.state.playhead, 25);
+        assert!(f.on(&btn(false, x2, y, 0)));
+        assert_eq!((f.state.playhead, f.state.undo_depth()), (25, 0));
+    }
+}
+// ---- STRIASNAPMAGNETAUDIO (LEDGER SR9989): a snapping press finds the audio onsets (named tail block) ----
+// `press` (one line, in place) fills `state.magnets` through timeline_core's `view::magnets_of` over the face's peak
+// tables when the press snaps (its own `view::press_nosnap` answer is off) and clears it when it does not, so a
+// no-snap press scans nothing and a stale list never serves a later drag. The snap itself is timeline_core's
+// (`view::snap_targets`); no word, key, button or witness field changes.
+
+#[cfg(test)]
+mod striasnapmagnetaudio_tests {
+    use super::*;
+
+    fn btn(down: bool, x: f64, y: f64, mods: u8) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods, surface: 0 }
+    }
+
+    /// NLE1's fixture; with `hit`, source A's table holds one onset at source tick 16 (bucket 64), on A1's first clip
+    /// (A[13,23)@0) at tick 3.
+    fn face(hit: bool) -> Face {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        if hit {
+            let mut b = vec![0u8; 200];
+            b[64] = 200;
+            let a = f.state.timeline.tracks[1].clips[0].src;
+            f.peaks.map.insert(a, Some(view::Peaks { per_sec: view::PEAKS_PER_SEC, buckets: b, chans: Vec::new(), lod: Vec::new() }));
+        }
+        f
+    }
+
+    /// M3: a snapping press on V1's B[0,10)@10 fills the onsets; moved 59 px left (raw 8 ticks) its in edge lands 3 px
+    /// from the onset at 3 and snaps to it (delta -7, the guide at 3). An Alt press clears the field and does not snap;
+    /// with no table the raw delta stands.
+    #[test]
+    fn striasnapmagnetaudio_face_press_fills_and_drag_snaps() {
+        let mut f = face(true);
+        let l = f.layout();
+        let (x, y) = (l.x_of(15) as f64 + 1.0, l.row_y(0) as f64 + l.row_h as f64 / 2.0);
+        let to = x - 59.0;
+        f.on(&btn(true, x, y, 0));
+        assert_eq!(f.state.magnets, vec![(1, 0, 3)]);
+        f.on(&SMessage::BrowserMouseMove(to, y, 0));
+        assert_eq!(f.dragging().map(|d| (d.kind, d.idx, d.delta, d.guide)), Some((DragKind::Move, 1, -7, Some(3))));
+        f.on(&btn(false, to, y, 0));
+        let mut f = face(true);
+        f.state.magnets = vec![(1, 0, 3)];
+        f.on(&btn(true, x, y, bandy::MOD_ALT));
+        assert!(f.state.magnets.is_empty(), "a no-snap press clears the onsets");
+        f.on(&SMessage::BrowserMouseMove(to, y, bandy::MOD_ALT));
+        assert_eq!(f.dragging().map(|d| (d.delta, d.guide)), Some((-8, None)));
+        let mut f = face(false);
+        f.on(&btn(true, x, y, 0));
+        assert!(f.state.magnets.is_empty(), "no table: no onsets");
+        f.on(&SMessage::BrowserMouseMove(to, y, 0));
+        assert_eq!(f.dragging().map(|d| (d.delta, d.guide)), Some((-8, None)));
+    }
+}
+// ---- STRIATITLEINKFIELD (LEDGER SR9976): the Ink Field button opens the entry line on the selected title's ink (named tail block) ----
+// NLE-TITLE-INK-FIELD: SR9077's `title-ink` only cycles four inks; SR9029's `title-style ink=RRGGBB` already takes any ink
+// through the ONE `EditorState::title_style` commit but had no field on the face. The word `title-ink-edit` (VERBS before
+// `help`, stria-view's Ink Field button) opens SR9097's entry line through `Face::entry_open` holding `title-style ink=<RRGGBB> `,
+// the selected title's current ink read by SR9077's `selected_title_style` and written by SR9029's `TitleStyle::words` (its
+// third word, so there is one hex writer). The person edits the six digits; Return fires the unchanged `title-style` word
+// through `Face::verb`, so the edit is one undo step (an unchanged ink no step; a bad hex the existing style refusal). No title
+// selected: `TITLE_INK_EDIT_REFUSAL` on the message row, the entry line untouched. A view word: no commit, the document not
+// dirtied. No key opens the field. NLE-TITLE-SIZE-FIELD (the same field for `size=` / `align=`) is BUILT by SR9940 below. NLE-TITLE-INK-FIELD-NOTE
+// (a typed `title-style` wrote no `title style:` note; only the step words did) is BUILT by SR10000 at the file tail.
+
+/// STRIATITLEINKFIELD (SR9976): the `title-ink-edit` refusal, for nothing selected (`NoClip`) and for a selected clip whose
+/// source is a media reel or missing (`NoSource`). The PRIMARY clip decides, as `title-style` does.
+pub const TITLE_INK_EDIT_REFUSAL: &str = "title-ink-edit: select a title clip first (the selected clip, if any, is not a title)";
+
+/// STRIATITLEINKFIELD (SR9976): the entry line `title-ink-edit` opens for a title style `s`: `title-style ink=<RRGGBB>`, the ink
+/// as `TitleStyle::words` writes it (its third word).
+pub fn title_ink_line(s: timeline_core::TitleStyle) -> String {
+    format!("title-style ink={}", s.words().rsplit(' ').next().unwrap_or(""))
+}
+
+impl Face {
+    /// STRIATITLEINKFIELD (SR9976): `title-ink-edit` opens the entry line on the selected title's ink (STRIATITLESIZEFIELD (SR9940): `title-size-edit` on its size and alignment); with no title selected
+    /// it is the word's refusal ([`TITLE_INK_EDIT_REFUSAL`] / [`TITLE_SIZE_EDIT_REFUSAL`]) in `last_error` and the line stays as it was. `None` for any other word.
+    fn title_ink_edit_word(&mut self, v: &str) -> Option<bool> {
+        if v != "title-ink-edit" && v != "title-size-edit" {
+            return None;
+        }
+        let (line, refusal): (fn(timeline_core::TitleStyle) -> String, &str) = if v == "title-size-edit" { (title_size_line, TITLE_SIZE_EDIT_REFUSAL) } else { (title_ink_line, TITLE_INK_EDIT_REFUSAL) }; // STRIATITLESIZEFIELD (SR9940): the word's line writer and refusal (file tail)
+        match self.state.selected_title_style() {
+            Ok(s) => {
+                self.last_error = None;
+                self.entry_open(&format!("enter {}", line(s)));
+            }
+            Err(_) => self.last_error = Some(String::from(refusal)),
+        }
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striatitleinkfield_tests {
+    use super::*;
+
+    /// The line names the ink as six upper-case hex digits after `ink=`, and `with_words` reads it back to the same ink.
+    #[test]
+    fn striatitleinkfield_title_ink_line() {
+        let d = timeline_core::TitleStyle::DEFAULT;
+        assert_eq!(title_ink_line(d), "title-style ink=FFFFFF");
+        let s = timeline_core::TitleStyle { ink: [0x12, 0xAB, 0x00], ..d };
+        assert_eq!(title_ink_line(s), "title-style ink=12AB00");
+        let back = d.with_words(title_ink_line(s).strip_prefix("title-style ").unwrap_or(""));
+        assert_eq!(back, Some(s), "the line reads back to the same style over the default");
+    }
+
+    /// The word sits before `help` (help last); on a fresh face (nothing selected) it is the refusal, the entry closed,
+    /// no undo step, the document not dirtied.
+    #[test]
+    fn striatitleinkfield_word_before_help_refuses_without_a_title() {
+        let at = VERBS.iter().position(|v| *v == "title-ink-edit").expect("a VERBS word");
+        assert!(at < VERBS.len() - 1 && VERBS.last() == Some(&"help"));
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(face.verb("title-ink-edit"));
+        assert_eq!(face.last_error.as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+        assert_eq!((face.entry(), face.state.undo_depth(), face.dirty()), (None, 0, false));
+    }
+}
+
+// ---- STRIATITLESIZEFIELD (LEDGER SR9940): the Size Field button opens the entry line on the selected title's size and alignment (named tail block) ----
+// NLE-TITLE-SIZE-FIELD: SR9976's `title-ink-edit` opened the entry line on the selected title's ink only; SR9029's
+// `title-style size=N align=A` already restyles a title's size and alignment through the ONE `EditorState::title_style`
+// commit. The word `title-size-edit` (VERBS before `help`, stria-view's Size Field button) rides SR9976's
+// `Face::title_ink_edit_word` and its one dispatch call: it opens the same entry line holding `title-style size=<n> align=<a> `,
+// the values as `TitleStyle::words` writes them (its first two words, so there is one writer). Return fires the unchanged
+// `title-style` word through `Face::verb`: one undo step, an unchanged style no step, a bad size or alignment the existing
+// style refusal. No title selected: `TITLE_SIZE_EDIT_REFUSAL` on the message row, the entry line untouched. A view word: no
+// commit, the document not dirtied. No key opens the field. NLE-TITLE-INK-FIELD-NOTE (a typed `title-style` wrote no
+// `title style:` note; only the step words did) is BUILT by SR10000 at the file tail.
+
+/// STRIATITLESIZEFIELD (SR9940): the `title-size-edit` refusal, for nothing selected (`NoClip`) and for a selected clip whose
+/// source is a media reel or missing (`NoSource`). The PRIMARY clip decides, as `title-style` does.
+pub const TITLE_SIZE_EDIT_REFUSAL: &str = "title-size-edit: select a title clip first (the selected clip, if any, is not a title)";
+
+/// STRIATITLESIZEFIELD (SR9940): the entry line `title-size-edit` opens for a title style `s`: `title-style size=<n> align=<a>`,
+/// the size and alignment as `TitleStyle::words` writes them (its first two words).
+pub fn title_size_line(s: timeline_core::TitleStyle) -> String {
+    let words = s.words();
+    let mut w = words.split(' ');
+    let (size, align) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+    format!("title-style size={size} align={align}")
+}
+
+#[cfg(test)]
+mod striatitlesizefield_tests {
+    use super::*;
+
+    /// The line names the size and the alignment after `size=` / `align=`, and `with_words` reads it back to the same style.
+    #[test]
+    fn striatitlesizefield_title_size_line() {
+        let d = timeline_core::TitleStyle::DEFAULT;
+        assert_eq!(title_size_line(d), "title-style size=10 align=centre");
+        let s = timeline_core::TitleStyle { size: 25, align: timeline_core::TitleAlign::Right, ..d };
+        assert_eq!(title_size_line(s), "title-style size=25 align=right");
+        let back = d.with_words(title_size_line(s).strip_prefix("title-style ").unwrap_or(""));
+        assert_eq!(back, Some(s), "the line reads back to the same style over the default");
+    }
+
+    /// The word sits before `help` (help last); on a fresh face (nothing selected) it is its own refusal, the entry closed,
+    /// no undo step, the document not dirtied.
+    #[test]
+    fn striatitlesizefield_word_before_help_refuses_without_a_title() {
+        let at = VERBS.iter().position(|v| *v == "title-size-edit").expect("a VERBS word");
+        assert!(at < VERBS.len() - 1 && VERBS.last() == Some(&"help"));
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(face.verb("title-size-edit"));
+        assert_eq!(face.last_error.as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+        assert_eq!((face.entry(), face.state.undo_depth(), face.dirty()), (None, 0, false));
+    }
+}
+
+// ---- STRIATITLEINKFIELDNOTE (LEDGER SR10000): a typed title-style writes the title style note (named tail block) ----
+// NLE-TITLE-INK-FIELD-NOTE: SR9077's `Face::title_style_note` wrote `title style: <size> <align> <RRGGBB>` after an Ok title
+// step word only, so a typed `title-style [<pairs>]` (and the Ink / Size Field entry line's Return, which fires that word)
+// left the message row bare. Its guard line now also lets [`title_style_typed`] through; the note's one writer and its
+// wording are unchanged. An unchanged style still writes the note and makes no undo step; a refusal writes none.
+
+/// STRIATITLEINKFIELDNOTE (SR10000): `v` is the typed `title-style` word: bare, or `title-style <pairs>` (the two forms
+/// timeline_core's `title_style_verb` reads).
+pub fn title_style_typed(v: &str) -> bool {
+    v == "title-style" || v.starts_with("title-style ")
+}
+
+#[cfg(test)]
+mod striatitleinkfieldnote_tests {
+    use super::*;
+
+    /// Bare and paired `title-style` are the typed word; a longer word, a step word and `title` are not.
+    #[test]
+    fn striatitleinkfieldnote_title_style_typed() {
+        assert!(title_style_typed("title-style"));
+        assert!(title_style_typed("title-style size=20"));
+        for v in ["title-styles", "title-size+", "title", "title-style-x", "title Hello"] {
+            assert!(!title_style_typed(v), "{v}");
+        }
+    }
+}
+
+// ---- STRIASEQFACEDIALOG (LEDGER SR9961): the Seq File button opens the entry line on a seq import (named tail block) ----
+// SR9122's row owed a picker behind the Seq button (NLE-SEQ-FACE-DIALOG, BUILT here). R108 allows a pane nothing
+// widget-shaped, so the picker is SR9097's ONE entry line: the face word `seq-edit` (VERBS, stria-view's Seq File button)
+// opens it through `entry_open` holding `seq <reel> <folder>/`. The reel is the first of `SEQ1`, `SEQ2`, ... no source
+// holds (`seq_free_reel`), and the user can type over it; the folder is the document's (`doc_path`'s parent, when it has
+// one), so only the file pattern is typed. No document: the line holds `seq <reel> ` and the pattern is typed whole.
+// Return fires SR9122's unchanged `seq` word (its ONE commit, its refusals by name); Escape closes. A view word: the press
+// commits nothing and leaves the document clean. A new word and button rather than the Seq button itself: the stria-view
+// pins hold one button per VERBS word, and bare `seq` keeps printing its usage. No lock: face-thread fields.
+// Owed: NLE-SEQ-FACE-DIALOG-SCAN (BUILT by STRIASEQFACEDIALOGSCAN SR10014: the press offers the folder's numbered runs),
+// NLE-SEQ-FACE-DIALOG-DOCREL (with no document the typed pattern is read against the working directory).
+
+/// STRIASEQFACEDIALOG (SR9961): the first of `SEQ1`, `SEQ2`, ... that no source of `tl` holds as its reel.
+fn seq_free_reel(tl: &Timeline) -> String {
+    (1u32..).map(|n| format!("SEQ{n}")).find(|r| tl.source_by_reel(r).is_none()).unwrap_or_default()
+}
+
+impl Face {
+    /// STRIASEQFACEDIALOG (SR9961): the `seq-edit` word (always taken, as `Some(true)`); `None` for any other word.
+    fn seq_edit_word(&mut self, v: &str) -> Option<bool> {
+        if v != "seq-edit" {
+            return None;
+        }
+        let reel = seq_free_reel(&self.state.timeline);
+        let folder = self.doc_path().and_then(std::path::Path::parent).filter(|p| !p.as_os_str().is_empty()).map(std::path::Path::to_path_buf);
+        let offer = folder.as_deref().and_then(|d| self.seq_scan_offer(d, &reel)); // STRIASEQFACEDIALOGSCAN (SR10014): the folder's run to offer, read before the line is replaced (file tail)
+        self.entry_open(&format!("enter seq {reel}"));
+        self.entry_ed.caret = None;
+        if let Some(d) = folder {
+            self.entry_insert(&format!("{}/{}", d.display(), offer.as_ref().map_or("", |o| o.0.as_str()))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
+        }
+        self.seq_offer_keep(offer.map(|o| (o.1, o.2, o.3))); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's index and counts for the entry hint, None with no offer (file tail)
+        self.last_error = None;
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striaseqfacedialog_tests {
+    use super::*;
+
+    /// `seq-edit` sits immediately before `help`; over the synth fixture (reels A and B, no document) it opens the entry
+    /// line holding `seq SEQ1 `, commits nothing and leaves the document clean.
+    #[test]
+    fn striaseqfacedialog_word_before_help_and_free_reel() {
+        let n = VERBS.len();
+        assert_eq!(&VERBS[n - 3..], &["seq-edit", "grade-slider", "help"]); // famtitle fold: SR9986's grade-slider composed after seq-edit
+        let (tl, src) = synth_fixture();
+        assert_eq!(seq_free_reel(&tl), "SEQ1");
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let depth = f.state.undo_depth();
+        assert!(f.verb("seq-edit"));
+        assert_eq!(f.last_error, None);
+        assert_eq!(f.entry(), Some("seq SEQ1 "));
+        assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
+        assert!(!f.dirty());
+    }
+}
+
+// ---- STRIASEQFACEDIALOGSCAN (LEDGER SR10014): the Seq File press offers the folder's numbered runs (named tail block) ----
+// SR9961's row owed offering the folder's numbered runs (NLE-SEQ-FACE-DIALOG-SCAN, BUILT here). With a document folder the
+// press opens the entry line holding `seq <reel> <folder>/<stem>%0<w>d<suffix>` (`%d` at width 0) for the folder's first
+// run (timeline_core `seq::dir_runs`: byte order of the stem, then the suffix; the largest run is not first), so Return
+// imports it as is through SR9122's unchanged `seq`. A press again while the line holds run i's offer offers run i + 1,
+// wrapping. No run, or no document: the line is SR9961's, byte for byte. A view word still: nothing is committed.
+// While a run is offered the open entry line wins the message row; the run's place, the counts and the press-again cycle
+// show on the dim entry hint after it (NLE-SEQ-FACE-DIALOG-SCAN-COUNT, BUILT by STRIASEQFACEDIALOGSCANCOUNT SR10032).
+// The folder reader `dir_names` repeats add_sequence's three steps (owed NLE-SEQ-DIR-NAMES-LIFT). No lock: face-thread fields.
+
+/// STRIASEQFACEDIALOGSCAN (SR10014): the entry names directly in `dir`, in the order `read_dir` gives them. It repeats
+/// `nle::Sources::add_sequence`'s three steps (`read_dir`, `flatten`, `into_string`): an unreadable folder gives an empty
+/// list, an entry that cannot be read is skipped, and a name that is not UTF-8 is skipped.
+fn dir_names(dir: &std::path::Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
+}
+
+/// STRIASEQFACEDIALOGSCAN (SR10014): a run's pattern as the `seq` word reads it: `<stem>%0<width>d<suffix>`, `%d` at width 0.
+fn seq_run_pattern(stem: &str, width: usize, suffix: &str) -> String {
+    if width == 0 {
+        format!("{stem}%d{suffix}")
+    } else {
+        format!("{stem}%0{width}d{suffix}")
+    }
+}
+
+impl Face {
+    /// STRIASEQFACEDIALOGSCAN (SR10014): the pattern the Seq File press offers for `dir`: the run after the one the open
+    /// entry line holds as `seq <reel> <dir>/<pattern>` (wrapping), else the first run; `None` when `dir` holds no run. With the run's index, the run count and the run's file count (STRIASEQFACEDIALOGSCANCOUNT SR10032).
+    fn seq_scan_offer(&self, dir: &std::path::Path, reel: &str) -> Option<(String, usize, usize, u64)> {
+        let names = dir_names(dir);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let pats: Vec<(String, u64)> = timeline_core::seq::dir_runs(&refs).iter().map(|r| (seq_run_pattern(&r.0, r.1, &r.2), r.3)).collect(); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): each pattern with its file count
+        if pats.is_empty() {
+            return None;
+        }
+        let base = format!("seq {reel} {}/", dir.display());
+        let shown = self.entry.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q.0 == p)); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the pattern of the pair
+        let i = shown.map_or(0, |k| (k + 1) % pats.len());
+        Some((pats[i].0.clone(), i, pats.len(), pats[i].1)) // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the index, run count and file count for the hint
+    }
+}
+
+#[cfg(test)]
+mod striaseqfacedialogscan_tests {
+    use super::*;
+
+    /// A run's pattern is spelt as the `seq` word reads it: `%0<w>d` padded, `%d` at width 0, the stem may be empty.
+    #[test]
+    fn striaseqfacedialogscan_pattern_spelling() {
+        assert_eq!(seq_run_pattern("frame_", 4, ".png"), "frame_%04d.png");
+        assert_eq!(seq_run_pattern("shot", 0, ".jpg"), "shot%d.jpg");
+        assert_eq!(seq_run_pattern("", 4, ".PNG"), "%04d.PNG");
+    }
+}
+
+// ---- STRIASEQFACEDIALOGSCANCOUNT (LEDGER SR10032): the offered run's count on the entry hint (named tail block) ----
+// SR10014's row owed showing the run count and the press-again cycle while a run is offered (NLE-SEQ-FACE-DIALOG-SCAN-COUNT,
+// BUILT here). The open entry line wins the message row, and for the offered `seq` line STRIAENTRYHINT's dim hint was empty,
+// so the note paints there, after the typed line on the same row: `run <i> of <n> runs, <f> files; Seq File again: the next`
+// (`1 run, <f> files` for a single run, where a press again re-offers it). The press keeps (the line it opened, the run's
+// index, the run count, the run's file count) in `EntryEd.seq_offer`; the note stands only while the entry holds exactly that
+// line, so a typed char, BackSpace, Tab or a recall falls back to SR9193's hint, and nothing paints with the entry closed:
+// every picture with the entry closed is byte-identical. A view note: no undo step, the document clean, last_error untouched.
+// On a narrow row a long folder path pushes the hint to an ellipsis or off the row, so the count can still be hidden (kept
+// owed NLE-ENTRY-HINT-ELIDE). No lock: face-thread fields.
+
+/// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the cycle phrase of the offered run's note, naming the button the person presses.
+const SEQ_OFFER_AGAIN: &str = "Seq File again: the next";
+
+/// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the note for run `i` (0-based) of `n` runs holding `files` files.
+fn seq_offer_text(i: usize, n: usize, files: u64) -> String {
+    let f = format!("{files} file{}", if files == 1 { "" } else { "s" });
+    if n <= 1 {
+        format!("1 run, {f}")
+    } else {
+        format!("run {} of {n} runs, {f}; {SEQ_OFFER_AGAIN}", i + 1)
+    }
+}
+
+impl Face {
+    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): keep the offer the Seq File press just opened (the entry line as it stands, with
+    /// `at` = (index, run count, file count)); `None` clears it.
+    fn seq_offer_keep(&mut self, at: Option<(usize, usize, u64)>) {
+        let line = self.entry.clone().unwrap_or_default();
+        self.entry_ed.seq_offer = at.map(|(i, n, f)| (line, i, n, f));
+    }
+    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's note while the open entry holds exactly the offered line;
+    /// `None` otherwise.
+    fn seq_offer_hint(&self) -> Option<String> {
+        let (line, i, n, f) = self.entry_ed.seq_offer.as_ref()?;
+        (self.entry.as_deref() == Some(line.as_str())).then(|| seq_offer_text(*i, *n, *f))
+    }
+}
+
+#[cfg(test)]
+mod striaseqfacedialogscancount_tests {
+    use super::*;
+
+    /// The note names the run's place, both counts (pluralised) and the button; one run has no cycle phrase.
+    #[test]
+    fn striaseqfacedialogscancount_text() {
+        assert_eq!(seq_offer_text(0, 2, 3), "run 1 of 2 runs, 3 files; Seq File again: the next");
+        assert_eq!(seq_offer_text(1, 3, 1), "run 2 of 3 runs, 1 file; Seq File again: the next");
+        assert_eq!(seq_offer_text(0, 1, 3), "1 run, 3 files");
+        assert!(seq_offer_text(0, 2, 2).ends_with(SEQ_OFFER_AGAIN));
+    }
+
+    /// The hint shows the note only while the entry holds the kept line: a typed char falls back (None for a seq line),
+    /// closed is None; nothing commits.
+    #[test]
+    fn striaseqfacedialogscancount_hint_only_on_the_offered_line() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.seq_offer_keep(Some((0, 2, 3)));
+        assert_eq!(f.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"));
+        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.pngx"));
+        assert_eq!(f.entry_hint(), None);
+        f.entry = None;
+        assert_eq!(f.entry_hint(), None);
+        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.seq_offer_keep(None);
+        assert_eq!(f.entry_hint(), None);
+        assert_eq!(f.state.undo_depth(), 0);
+    }
+}
+
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the armed grade slider (named tail block) ----
+// NLE-GRADE-SLIDER: `grade-slider` (a VERBS word, its `Grade Slider` button) arms the face's grade slider on one grade
+// value: bare it cycles off -> bright -> contrast -> sat -> off; `grade-slider bright|contrast|sat|off` sets it. It is
+// view-only (no commit, no undo step, the document stays clean); the note says `grade-slider: <value>`. While armed, a
+// press (no Shift / Ctrl / Super) on the SELECTED VIDEO clip's body between its trim handles begins timeline_core's
+// `view::GradeDrag` instead of a move: while the tool is armed a body press on the selected video clip no longer moves
+// it. The pointer's x steps that value (clamped to the grade range); the preview shows the clip at the reached grade
+// (`paint_role`'s `shown` chain); the note reads `grade-slider: bright <b> contrast <c> sat <s> ..` while held and
+// without ` ..` after the release's ONE commit (`GradeDrag::finish`: one undo step; a set moves each video member by the
+// primary's delta). A release that moved nothing is the click it always was. A refusal is `drag: <EditError>` in
+// `last_error`. The arm stays on until `grade-slider off`. Every other press is unchanged.
+
+/// STRIAGRADESLIDER (SR9986): the usage line of a misshapen `grade-slider` word.
+pub const GRADE_SLIDER_USAGE: &str = "grade-slider: grade-slider | grade-slider bright | grade-slider contrast | grade-slider sat | grade-slider off";
+
+/// STRIAGRADESLIDER (SR9986): the grade values' names, in `view::GradeDrag::ch` order.
+const GRADE_SLIDER_CH: [&str; 3] = ["bright", "contrast", "sat"];
+
+/// STRIAGRADESLIDER (SR9986): the armed value (`None`: off, the default) and the live drag.
+#[derive(Debug, Clone, Copy, Default)]
+struct GradeSlider {
+    ch: Option<u8>,
+    drag: Option<view::GradeDrag>,
+}
+
+/// STRIAGRADESLIDER (SR9986): the slider's note for grade `g`.
+fn grade_slider_line(g: timeline_core::Grade) -> String {
+    format!("grade-slider: bright {} contrast {} sat {}", g.brightness, g.contrast, g.saturation)
+}
+
+impl Face {
+    /// STRIAGRADESLIDER (SR9986): the `grade-slider` words (see the block head); `None` for any other word.
+    fn grade_slider_verb(&mut self, v: &str) -> Option<bool> {
+        let mut w = v.split_ascii_whitespace();
+        if w.next()? != "grade-slider" {
+            return None;
+        }
+        let arg: Vec<&str> = w.collect();
+        let ch = match arg.as_slice() {
+            [] => match self.grade_slider.ch {
+                None => Some(0),
+                Some(c) if c < 2 => Some(c + 1),
+                Some(_) => None,
+            },
+            ["off"] => None,
+            [name] => match GRADE_SLIDER_CH.iter().position(|n| n == name) {
+                Some(i) => Some(i as u8),
+                None => {
+                    self.set_note(None);
+                    self.last_error = Some(GRADE_SLIDER_USAGE.into());
+                    return Some(true);
+                }
+            },
+            _ => {
+                self.set_note(None);
+                self.last_error = Some(GRADE_SLIDER_USAGE.into());
+                return Some(true);
+            }
+        };
+        self.grade_slider.ch = ch;
+        self.grade_slider.drag = None;
+        self.last_error = None;
+        self.set_note(Some(format!("grade-slider: {}", ch.map_or("off", |c| GRADE_SLIDER_CH[c as usize]))));
+        Some(true)
+    }
+    /// STRIAGRADESLIDER (SR9986): a press while the slider is armed: a `view::GradeDrag` on the selected video clip's body
+    /// (`Some(true)`; a live timeline drag is dropped); `None` (the press goes on) when off, under Shift / Ctrl / Super, or
+    /// anywhere else.
+    fn press_grade_slider(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        let ch = self.grade_slider.ch?;
+        if mods & (bandy::MOD_SHIFT | bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 {
+            return None;
+        }
+        let d = view::GradeDrag::begin(&self.state, self.layout(), x, y, ch)?;
+        self.drag = None;
+        self.grade_slider.drag = Some(d);
+        Some(true)
+    }
+    /// STRIAGRADESLIDER (SR9986): a move while a grade slider drag is live: the value follows `x` and the note reads the
+    /// reached grade with ` ..` (`Some(repaint)`); `None` with no slider drag.
+    fn hover_grade_slider(&mut self, x: f64) -> Option<bool> {
+        let d = self.grade_slider.drag.as_mut()?;
+        let before = d.grade();
+        d.update(x);
+        let g = d.grade();
+        if g == before {
+            return Some(false);
+        }
+        self.set_note(Some(format!("{} ..", grade_slider_line(g))));
+        Some(true)
+    }
+    /// STRIAGRADESLIDER (SR9986): the release of a live grade slider drag: the ONE commit (`view::GradeDrag::finish`) and its
+    /// note, or `drag: <EditError>`; unmoved, the click it always was; `None` with no slider drag.
+    fn release_grade_slider(&mut self, x: f64, y: f64) -> Option<bool> {
+        let mut d = self.grade_slider.drag.take()?;
+        d.update(x);
+        self.set_note(None);
+        if !d.moved() {
+            return Some(self.click(x, y));
+        }
+        match d.finish(&mut self.state) {
+            Ok(()) => {
+                self.last_error = None;
+                self.drag_noted = true;
+                self.set_note(Some(grade_slider_line(d.grade())));
+            }
+            Err(e) => self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)),
+        }
+        Some(true)
+    }
+}
+// ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
+// timeline_core editor.rs `load_source_at` (reached by Alt+s `source`, Alt+f `match` and `source <reel>`) writes the loaded
+// source without `settle`, so `st.edits()` and SR9282's `drag_key` stayed equal mid source drag and `preview_programme` showed
+// the cached picture of the OLD reel's drop while the tracks band replayed (SR10027). `DragKey` now holds the loaded source
+// as `Drag::shown` copies it (view's `shown_source`, the one copy rule; `None` for every other drag). Cost, as a fact: a moved
+// source playhead during a source drag rebuilds the view once per step. No new fn.
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles on the preview picture (named tail block) ----
+// NLE-CROP-DRAG-HANDLES on the face: `paint_role`'s paint line hands [`Face::crop_hover`] to timeline_core's
+// `view::paint_crop_hover`: the crop drag a press at THE pointer would begin (`view::CropDrag::hover`, the press rule
+// `crop_drag_on` runs, over the painted state, the layout the press reads and the preview still's size), the pointer being
+// SR9107's `pointer` on one Surface and SR9126's `xform_at` on the split preview Surface. `Face::hover`'s first line compares
+// [`Face::hover_key`] and `xform_split_pointer` compares [`Face::preview_key`] before and after a move (the placement corner
+// and the crop grab together), so a bare move repaints only when one changed. Nothing on the tracks Surface, under the
+// help, or with a crop or placement drag live (the drag paints itself). A placed clip's picture edge shows crop handles too:
+// the press there is the crop drag's (`crop_drag_on` runs before `xform_drag_on`). Read-only: no undo step, no dirty.
+
+impl Face {
+    /// STRIACROPDRAGHANDLES (SR9984): the crop grab shown on `role`'s paint of `st` over layout `l`; `None` otherwise.
+    fn crop_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::CropDrag> {
+        if self.help || self.crop_drag.is_some() || self.xform_drag.is_some() {
+            return None;
+        }
+        let (x, y) = match role {
+            Role::Whole => self.pointer?,
+            Role::Preview => self.xform_at?,
+            _ => return None,
+        };
+        let s = self.still.as_ref()?;
+        view::CropDrag::hover(st, l, s.width, s.height, x, y)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): the sides [`Face::crop_hover`] grabs on `role`'s Surface now (0: no grab).
+    fn crop_hover_sides(&self, role: Role) -> u8 {
+        self.crop_hover(&self.state, self.layout_for(role).with_message(self.labels.is_some()), role).map_or(0, |d| d.sides)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): what the pointer's Surface lights now: the placement corner and the crop grab.
+    fn hover_key(&self) -> (Option<u8>, u8) {
+        (self.xform_hover_corner(), self.crop_hover_sides(self.pointer_role()))
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): what the split preview Surface lights now: the placement corner and the crop grab.
+    fn preview_key(&self) -> (Option<u8>, u8) {
+        (self.xform_preview_corner(), self.crop_hover_sides(Role::Preview))
+    }
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's cursor on the bus (named tail block) ----
+// NLE-CROP-HOVER-CURSOR on the face: [`Face::xform_cursor_now`] names the crop grab in the press order `Face::on` runs
+// (`crop_drag_on` before `xform_drag_on`): a live crop drag names its own grab, and before the placement's press rule the
+// crop drag a press at the pointer would begin ([`Face::crop_hover`], SR9984's `view::CropDrag::begin` at `pointer` /
+// `xform_at`) is named by `view::CropDrag::cursor` (an edge `ew-resize` / `ns-resize`, a corner its diagonal, a cropped
+// rect's inside `move`). `cursor_changed` and `serve` fire it unchanged. Nothing is painted, edited or dirtied. A placed
+// clip's handle within the crop grab of the picture's edge names the crop's cursor, because the press there crops
+// (NLE-CROP-XFORM-ORDER is Peter's question: if the placement goes first, this order moves with it). The kernel Player
+// has no crop drag and fires no cursor.
+// ---- STRIATRACKGAINDRAG (LEDGER SR9987): the track gain badge drag's note (named tail block) ----
+// timeline_core's `DragKind::TrackGain` (begun by `Drag::begin_track_gain` through `press_track_gain`, SR10043, committed by the generic
+// `Drag::finish`) words itself through `drag_note_text`'s one arm, `Drag::track_gain_note`: the live line
+// `track-gain: A1 -3.0 dB ..` while held, the same line as the note after the release. The face adds no fn.
+
+#[cfg(test)]
+mod striatrackgaindrag_tests {
+    use super::*;
+
+    /// M3: A1 at -6 dB; a press on its badge, 6 px up and the release set -3 dB in ONE undo step with the note
+    /// `track-gain: A1 -3.0 dB` (live with ` ..` before the release); a still click on the badge leaves the gain.
+    #[test]
+    fn striatrackgaindrag_face_drag_sets_gain_and_note() {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_track_gain(1, -600).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = (4.0, face.layout().row_y(1) as f64 + 4.0);
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
+        face.on(&SMessage::BrowserMouseMove(x, y - 6.0, 0));
+        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB .."));
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-600, 0), "nothing committed yet");
+        face.on(&SMessage::BrowserButton { down: false, x, y: y - 6.0, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1));
+        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB"));
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        face.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1), "a still click sets nothing");
+    }
+}
+// ---- STRIATRACKGAINDRAGHOSTORDER (LEDGER SR10043): the badge press first on the host (named tail block) ----
+// NLE-TRACK-GAIN-DRAG-HOSTORDER. With the header column off the gain badge sits on the lane, so before this a plain press
+// on it went to whichever earlier begin of `Face::press` lay under it: the selected audio clip's envelope line, the selected
+// video clip's opacity curve, a transition widget at the 24 px row (and a latched meter on a canvas under about 65 px wide),
+// while the kernel Player (`edit_begin` -> `Drag::begin_grab`) began the badge drag. `Face::press` now calls SR9987's ONE
+// `Drag::begin_track_gain` first, with `press_grab`'s modifier rule (Shift; Ctrl / Cmd the slip modifier), so the badge is
+// first on both faces; anywhere off a badge the press is the chain it always was.
+impl Face {
+    /// The press began a track gain badge drag (`Some(true)`); `None`: a modifier held, or off every badge.
+    fn press_track_gain(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        let (shift, slip) = (mods & bandy::MOD_SHIFT != 0, mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0);
+        let d = Drag::begin_track_gain(&self.state, self.layout(), x, y, shift, slip)?;
+        self.drag = Some(d);
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striatrackgaindraghostorder_tests {
+    use super::*;
+
+    /// A1 at -3 dB, its first clip selected with an envelope flat at +12 dB, and the point `(12, gain line)` on both the
+    /// badge and the envelope line.
+    fn badge_over_envelope() -> (Face, f64, f64) {
+        let (tl, src) = synth_fixture();
+        let env = timeline_core::GainEnv::EMPTY.with(13, 1200).unwrap().with(22, 1200).unwrap();
+        let tl = tl.set_gain_env(1, 0, env).unwrap().set_track_gain(1, -300).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.select(1, 0).unwrap();
+        let l = face.layout();
+        let (top, bottom) = view::gain_env_rows(&l, 1);
+        let (x, y) = (12.0, view::gain_y(1200, top, bottom) as f64);
+        let r = view::track_gain_badge_rect(&l, &face.state.timeline, 1).unwrap();
+        assert!(x >= r.0 as f64 && x < r.2 as f64 && y >= r.1 as f64 && y < r.3 as f64, "the point is on the badge");
+        let clip = face.state.timeline.tracks[1].clips[0];
+        assert!(view::env_grab(&l, 1, &clip, x, y).is_some(), "the point is on the envelope line");
+        (face, x, y)
+    }
+
+    /// M3: the plain press on the shared point begins the badge drag (it began the envelope drag before); 6 px up and the
+    /// release set 0 dB in ONE undo step with the envelope untouched; with the badge gone the same press is the envelope's.
+    #[test]
+    fn striatrackgaindraghostorder_badge_beats_the_envelope() {
+        let (mut face, x, y) = badge_over_envelope();
+        let env0 = face.state.timeline.tracks[1].clips[0].gain_env;
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
+        face.on(&SMessage::BrowserMouseMove(x, y - 6.0, 0));
+        face.on(&SMessage::BrowserButton { down: false, x, y: y - 6.0, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 1));
+        assert_eq!(face.state.timeline.tracks[1].clips[0].gain_env, env0, "the envelope untouched");
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv), "a 0 dB track paints no badge");
+    }
+
+    /// M3: a Shift press on the badge is not the badge's (`press_grab`'s modifier rule): it falls through the chain.
+    #[test]
+    fn striatrackgaindraghostorder_shift_falls_through() {
+        let (mut face, x, y) = badge_over_envelope();
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: bandy::MOD_SHIFT, surface: 0 });
+        assert_ne!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
+    }
+}
+// ---- STRIATCENTRYSRCRATE (LEDGER SR9991): slip / rtrim timecode amounts through the selected clip's rate (named tail block) ----
+// SR9097's `tc_amount_verb` reads a typed timecode as TIMELINE ticks and rewrote it to `slip <d>` / `rtrim in|out <d>`,
+// whose `d` is SOURCE ticks, so on a re-rated clip the edit moved another span than typed. Its `Ok(d)` arm now passes `d`
+// through `src_rate_amount`: `slip` and `rtrim` go through timeline_core's `EditorState::tc_src_delta` (the slip scaled
+// at the clip's rate, an edge through the existing `edge_delta`), every other word (`slide`, and the siblings' fade /
+// nudge / marker-move arms) keeps `d`. At 1x nothing changes; a plain integer amount never reaches here (source ticks).
+// FOLD NOTE: the SR9097 tail's "Owed:" comment line is edited in place by SR9902 (STRIATCENTRYNUDGE), SR9915
+// (STRIATCENTRYMARKER) and this arc: the fold keeps the union of the three edits on that one line. SR9904 (fade) and
+// SR9915 edit `tc_amount_verb`'s doc line and add arms; SR9904 edits the `match` line; none touches the `Ok(d)` line.
+impl Face {
+    /// STRIATCENTRYSRCRATE (SR9991): the integer a timecode amount `d` (timeline ticks) becomes for the word `w`:
+    /// the selected clip's source ticks for `slip` / `rtrim in|out`, `d` for any other word.
+    fn src_rate_amount(&self, w: &[&str], d: i64) -> i64 {
+        match w {
+            ["slip", _] => self.state.tc_src_delta(None, d),
+            ["rtrim", e, _] => self.state.tc_src_delta(Some(if *e == timeline_core::editor::EDGE_IN { Edge::In } else { Edge::Out }), d),
+            _ => d,
+        }
+    }
+}
+// ---- STRIACLIPSWAPSYNCBUTTON (LEDGER SR9968): the sync swap buttons' words (named tail block) ----
+// The stria-view buttons `Swap < Sync` / `Swap > Sync` send the VERBS words `swap-prev-sync` / `swap-next-sync`, read on
+// `Face::verb`'s first line as `swap-prev sync` / `swap-next sync` (SR930's `proxy_alias` way): timeline_core's one dispatch
+// (`EditorState::verb`, `swap_sync_word`, `swap_selected_by`), one commit, the undo entry and any refusal naming the sync
+// form as the SR9297 chords do. The alias sits on the face, not in a word fn: the swap word fn is timeline_core's.
+
+/// STRIACLIPSWAPSYNCBUTTON (LEDGER SR9968): a sync swap button word as the sync word it stands for; any other text unchanged.
+fn swap_sync_button_alias(v: &str) -> &str {
+    match v.trim() {
+        "swap-prev-sync" => "swap-prev sync",
+        "swap-next-sync" => "swap-next sync",
+        _ => v,
+    }
+}
+// ---- STRIAEXPORTPRESETEDLCOLON (LEDGER SR9970): presets a --do token cannot reach, named at open (named tail block) ----
+// SR9234 owed NLE-EXPORT-PRESET-EDLCOLON: the save word refuses a `:` / `,` name, but an EDL may still carry one (the
+// `* UNA EXPORT` grammar takes any non-empty name, so the document opens on the host and in the kernel Player alike). The
+// open road (`Face::with_doc`) adds ONE clause to its message row (`last_error`, after the autosave offers) naming each
+// preset whose name timeline_core's ONE rule `preset_name_unreachable` flags. Measured: the typed words split their name
+// on whitespace only (`export_preset_verb` takes the trimmed rest), so `export-preset run|drop <name>` still reach it; no
+// rename word exists, and the save word refuses the name. No commit, no undo step, no dirty document.
+
+/// STRIAEXPORTPRESETEDLCOLON (SR9970): the open clause's fixed text, after the quoted names.
+const PRESET_UNREACHABLE_NOTE: &str = "a --do token cannot reach a preset name holding ':' or ','; the typed words export-preset run|drop <name> still take it";
+
+impl Face {
+    /// The open road's clause: `export-presets: "<name>", ...: <PRESET_UNREACHABLE_NOTE>` joined after any message already
+    /// on the row; nothing when every preset name can be carried.
+    fn note_unreachable_presets(&mut self) {
+        let names: Vec<String> = self.state.timeline.export_presets.iter().filter(|p| timeline_core::preset_name_unreachable(&p.name)).map(|p| format!("\"{}\"", p.name)).collect();
+        if names.is_empty() {
+            return;
+        }
+        let clause = format!("export-presets: {}: {PRESET_UNREACHABLE_NOTE}", names.join(", "));
+        let line = match self.last_error.take() {
+            None => clause,
+            Some(offer) => format!("{offer}; {clause}"),
+        };
+        self.last_error = Some(line);
     }
 }

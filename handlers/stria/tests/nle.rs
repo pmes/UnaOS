@@ -3703,7 +3703,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
     let named = dir.join("named frame.png");
     assert!(face.verb(&format!("frame {}", named.display())));
     assert!(named.exists());
-    assert_eq!(face.last_error.take().as_deref(), Some("frame: named frame.png"));
+    assert_eq!(face.note.take().as_deref(), Some("frame: named frame.png"));
     assert!(face.verb("frame /nonexistent-striaexportframe/x.png"));
     let e = face.last_error.take().unwrap_or_default();
     assert!(e.starts_with("frame: /nonexistent-striaexportframe/x.png: "), "{e}");
@@ -3722,7 +3722,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
 /// `frame` is a transport word, before `help` (still the last).
 #[test]
 fn striaexportframe_frame_is_a_verb_before_help() {
-    assert_eq!(VERBS.len(), 329); // SR9837 (b): the exact count on the fold (329 words, SR9075's export marker restored); was: assert_eq!(VERBS.len(), 27);
+    assert_eq!(VERBS.len(), 335); // SR9837 (b): the exact count on the fold (329 words, SR9075's export marker restored); SR10073: 335 with famall's six (swap-prev-sync, swap-next-sync, title-ink-edit, title-size-edit, seq-edit, grade-slider); was: assert_eq!(VERBS.len(), 27);
     assert!(VERBS.contains(&"frame"));
     assert_eq!(VERBS.last(), Some(&"help"));
 }
@@ -4506,7 +4506,7 @@ fn striamarkers_face_words_messages_and_undo() {
     let mut f = striamarkers_face();
     f.state.seek(12);
     assert!(f.verb("mark"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:12"));
+    assert_eq!(f.note.take().as_deref(), Some("marked M1 at 00:00:00:12"));
     assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "M1".into(), colour: 0, len: 0 }]);
     assert_eq!(f.state.undo_depth(), 1);
     assert!(f.dirty(), "a marker dirties the document");
@@ -4515,14 +4515,14 @@ fn striamarkers_face_words_messages_and_undo() {
     assert_eq!((f.state.timeline.markers.len(), f.state.undo_depth()), (1, 1));
     f.state.seek(30);
     assert!(f.verb("mark Intro \"one\""));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked Intro \"one\" at 00:00:01:05"));
+    assert_eq!(f.note.take().as_deref(), Some("marked Intro \"one\" at 00:00:01:05"));
     assert_eq!(f.state.timeline.marker_at(30).map(|m| m.name.as_str()), Some("Intro \"one\""));
     assert!(f.verb("undo"));
     assert!(f.state.timeline.marker_at(30).is_none(), "undo removes the marker");
     assert!(f.verb("redo"));
     assert!(f.state.timeline.marker_at(30).is_some(), "redo restores it");
     assert!(f.verb("unmark"));
-    assert_eq!(f.last_error.take().as_deref(), Some("unmarked Intro \"one\" at 00:00:01:05"));
+    assert_eq!(f.note.take().as_deref(), Some("unmarked Intro \"one\" at 00:00:01:05"));
     assert!(f.verb("unmark"));
     assert_eq!(f.last_error.take().as_deref(), Some("unmark: no marker at 00:00:01:05"));
     f.state.seek(5);
@@ -4539,7 +4539,7 @@ fn striamarkers_face_words_messages_and_undo() {
 fn striamarkers_m_key_and_help_row() {
     let mut f = striamarkers_face();
     assert!(f.on(&bandy::SMessage::BrowserText("m".into())));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:00"));
+    assert_eq!(f.note.take().as_deref(), Some("marked M1 at 00:00:00:00"));
     assert_eq!(f.state.timeline.markers.len(), 1);
     assert!(!f.on(&bandy::SMessage::BrowserText("M".into())));
     assert!(KEYS.contains(&("m", "mark")) && VERBS.contains(&"mark") && VERBS.contains(&"unmark"));
@@ -5636,7 +5636,7 @@ fn strialoudnessreadout_face_line_is_the_render_measure() {
     assert!(face.loudness_pending());
     assert!(face.wait_loudness());
     let line = stria::nle_face::loudness_reading_line(&stria::nle::loudness_reading(&tl, 0..tl.end(), &synth_fixture().1, None), &None); // STRIALOUDNESSNEXT (SR995): the line carries the range and true peak
-    assert_eq!(face.last_error.take(), Some(line.clone()));
+    assert_eq!(face.note.take(), Some(line.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!face.loudness_pending());
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (undo, false, &tl));
     println!("strialoudnessreadout: whole timeline -> {line}");
@@ -5653,7 +5653,7 @@ fn strialoudnessreadout_marked_range_and_refusals() {
     let want = stria::nle::loudness_reading(&tl2, 5..30, &src2, None); // STRIALOUDNESSNEXT (SR995): all three readings
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    let line = face.last_error.take().expect("the line");
+    let line = face.note.take().expect("the line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(line, stria::nle_face::loudness_reading_line(&want, &Some(5..30))); // STRIALOUDNESSNEXT (SR995)
     assert!(line.ends_with(" ticks 5..30"), "{line}");
     let end = face.state.timeline.end();
@@ -5673,7 +5673,7 @@ fn strialoudnessreadout_no_audio_and_the_floor() {
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    assert_eq!(face.last_error.take().as_deref(), Some("loudness: no audio in the range"));
+    assert_eq!(face.note.take().as_deref(), Some("loudness: no audio in the range")); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let floor = stria::nle_face::loudness_line(&Ok(Some(gneiss_pal::dsp::audio::meter::LUFS_FLOOR)), &None);
     assert_eq!(floor, "loudness: -70.0 LUFS integrated (nothing above the -70 LUFS gate)");
     println!("strialoudnessreadout: video-only -> no audio; {floor}");
@@ -5895,7 +5895,7 @@ fn striahelpsearch_bare_help_toggles_off_a_filtered_help() {
 /// help; the filtered frame differs only below the ruler; labels off stays byte-identical; `help` is still the last of 26.
 #[test]
 fn striahelpsearch_bare_help_unchanged() {
-    assert_eq!((VERBS.len(), VERBS.last()), (329, Some(&"help"))); // SR9837 (b): the exact count on the fold (329 words); was: assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
+    assert_eq!((VERBS.len(), VERBS.last()), (335, Some(&"help"))); // SR9837 (b): the exact count on the fold (329 words); SR10073: 335 with famall's six; was: assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
     let mut fresh = nle5dkeyshelp_face(640, 480, true);
     assert!(fresh.verb("help"));
     let bare = fresh.paint();
@@ -6030,7 +6030,7 @@ fn striatrackreorder_track_up_is_one_commit_and_the_selection_follows() {
     let (mut face, tl) = striatrackreorder_face();
     let clip = face.state.selected().unwrap();
     assert!(face.verb("track-up"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-up: V2 above V1")); // STRIATRACKORDERKEYS (SR922): the move is named on the message row
+    assert_eq!(face.note.take().as_deref(), Some("track-up: V2 above V1")); // STRIATRACKORDERKEYS (SR922): the move is named on the message row
     assert_eq!(face.state.timeline, tl.swap_track(2, true).unwrap());
     assert_eq!(face.state.selection, Some((0, 0)), "the selection moved with the track");
     assert_eq!(face.state.set, vec![(0, 0)]);
@@ -6307,11 +6307,11 @@ fn strialoudnesscancel_progress_line() {
     assert!(face.verb("loudness"));
     let finished = stria::nle_face::loudness_reading_line(&stria::nle::loudness_reading(&tl2, 0..tl2.end(), &src2, None), &None); // STRIALOUDNESSNEXT (SR995)
     if face.loudness_tick() {
-        let line = face.last_error.take().expect("a line");
+        let line = face.note.take().expect("a line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         assert!(line.starts_with("loudness: measuring ") || line == finished, "{line}");
     }
     if face.wait_loudness() {
-        assert_eq!(face.last_error.take(), Some(finished.clone()));
+        assert_eq!(face.note.take(), Some(finished.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     }
     assert!(!face.loudness_pending());
     println!("strialoudnesscancel: progress line, then {finished}");
@@ -6425,9 +6425,9 @@ fn striamarkerrename_named_mark_on_a_taken_tick_renames() {
     let mut f = striamarkers_face();
     f.state.seek(12);
     assert!(f.verb("mark"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:12"));
+    assert_eq!(f.note.take().as_deref(), Some("marked M1 at 00:00:00:12"));
     assert!(f.verb("mark Intro"));
-    assert_eq!(f.last_error.take().as_deref(), Some("renamed M1 to Intro at 00:00:00:12"));
+    assert_eq!(f.note.take().as_deref(), Some("renamed M1 to Intro at 00:00:00:12"));
     assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "Intro".into(), colour: 0, len: 0 }]);
     assert_eq!(f.state.undo_depth(), 2);
     let edl = edl::write(&f.state.timeline, "T").unwrap();
@@ -6455,7 +6455,7 @@ fn striamarkerrename_unmark_all_in_one_commit() {
     f.last_error = None;
     assert_eq!(f.state.undo_depth(), 2);
     assert!(f.verb("unmark all"));
-    assert_eq!(f.last_error.take().as_deref(), Some("unmarked 2 markers"));
+    assert_eq!(f.note.take().as_deref(), Some("unmarked 2 markers"));
     assert!(f.state.timeline.markers.is_empty());
     assert_eq!(f.state.undo_depth(), 3);
     assert!(f.verb("undo"));
@@ -6858,7 +6858,7 @@ fn strianormalize_sets_gain_from_the_exact_peak_in_one_undo_step() {
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
     let peak_cdb = (2000.0 * (peak as f64).log10()).round() as i32;
     let line = format!("normalize: peak {} -> gain {}", stria::nle_face::db_words(peak_cdb), stria::nle_face::db_words(want));
-    assert_eq!(face.last_error.take(), Some(line.clone()));
+    assert_eq!(face.note.take(), Some(line.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.verb("normalize"));
     assert_eq!(face.state.undo_depth(), depth + 1, "the same gain commits nothing");
     assert!(face.verb("undo"));
@@ -6973,7 +6973,7 @@ fn striaautosave_every_n_edits_writes_the_sibling() {
     let auto = autosave_path(&doc);
     assert_eq!(auto, doc.with_file_name("cut.autosave.edl"));
     let doc_bytes = std::fs::read(&doc).unwrap();
-    assert!(face.last_error.is_none(), "no autosave: no offer");
+    assert!(face.note.is_none(), "no autosave: no offer"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert!(!face.autosave_pending(), "clean at open");
     for t in 1..AUTOSAVE_EDITS as i64 {
         striaautosave_split(&mut face, t);
@@ -7075,7 +7075,7 @@ fn striaautosave_reopen_offers_and_recover_applies_one_step() {
     std::fs::File::options().write(true).open(&doc).unwrap().set_modified(past).unwrap();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
     let offer = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it";
-    assert_eq!(face.last_error.as_deref(), Some(offer), "one message-row line at open");
+    assert_eq!(face.note.as_deref(), Some(offer), "one message-row line at open"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert_eq!(face.message_text().as_deref(), Some(offer));
     face.last_error = None;
     assert_eq!(face.state.timeline, tl0, "nothing is applied without the word");
@@ -7119,14 +7119,14 @@ fn striaautosave_older_autosave_is_not_offered() {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
     std::fs::File::options().write(true).open(&auto).unwrap().set_modified(past).unwrap();
     let face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
-    assert!(face.last_error.is_none(), "an autosave older than the document is not offered: {:?}", face.last_error);
+    assert!(face.note.is_none(), "an autosave older than the document is not offered: {:?}", face.note); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert_eq!(face.state.timeline, tl0);
 }
 
 // ---- STRIAUNDOHISTORY (LEDGER SR876): the face's `history` word on the message line (named tail block) ----
 
 /// `history` is the transport word before `help`; it puts the last undo entries, newest first, on the message line
-/// (`last_error`) and commits nothing (undo depth, timeline and `dirty` unchanged); a face word names its step with the
+/// (the face note alone, SR10051) and commits nothing (undo depth, timeline and `dirty` unchanged); a face word names its step with the
 /// face's word (`slip+`, not the `slip 1` it calls), and so do the face's own commit roads (a selected transition's `]`).
 #[test]
 fn striaundohistory_face_word() {
@@ -7135,7 +7135,7 @@ fn striaundohistory_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: nothing to undo"));
+    assert_eq!(face.note.take().as_deref(), Some("history: nothing to undo"));
     face.state.select(0, 1).unwrap();
     face.state.seek(15);
     assert!(face.verb("split"));
@@ -7143,13 +7143,13 @@ fn striaundohistory_face_word() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let (tl1, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 2 delete | 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 2 delete | 1 split"));
     assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty()), (true, depth, dirty));
     face.state.select(0, 0).unwrap();
     assert!(face.verb("slip+"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
 
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -7158,7 +7158,7 @@ fn striaundohistory_face_word() {
     assert!(face.verb("]"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("history: 1 transition +1")); // STRIAHISTORYNAMES (SR9106): the face's `]` names what it commits
     println!("striaundohistory: {line:?}");
 }
@@ -7562,24 +7562,24 @@ fn striaproxymedia_verb_builds_reuses_and_rebuilds() {
     let (proxy, stamp, work) = stria::nle_face::proxy_paths(&pa);
     assert_eq!(proxy, dir.join("A.proxy.mp4"));
     assert!(face.verb("proxy"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (new) -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: building (new) -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.proxying());
     assert!(face.verb("proxy") && face.last_error.take().is_some_and(|l| l.starts_with("proxy: busy (")), "one job at a time");
     assert!(face.wait_proxy());
     assert!(!face.proxying());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(proxy.is_file() && !work.exists() && stria::nle_face::proxy_fresh(&pa));
     let d = gneiss_pal::dsp::demux::Demuxer::open(std::fs::read(&proxy).unwrap()).unwrap();
     let v = d.tracks().iter().position(|t| t.kind == gneiss_pal::dsp::demux::TrackKind::Video).expect("a video track");
     assert_eq!((d.tracks()[v].width, d.tracks()[v].height, d.track_samples(v).count()), (32, 24, 50));
     assert!(face.verb("proxy"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: reused {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: reused {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     std::fs::write(&stamp, "0 0\n").unwrap();
     assert!(!stria::nle_face::proxy_fresh(&pa));
     assert!(face.verb("proxy"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (stale) -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: building (stale) -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(stria::nle_face::proxy_fresh(&pa));
     assert_eq!(face.state.timeline, tl, "view-only: the timeline is untouched");
     assert!(!face.dirty(), "view-only: the document stays clean");
@@ -8336,20 +8336,20 @@ fn striaundohistorydrag_drag_names_its_step() {
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.verb("history"));
     let mv = format!("drag move {:+}", face.state.selected().unwrap().at - 10); // STRIAHISTORYNAMES (SR9106): the drag's word carries its delta
-    assert_eq!(face.last_error.take(), Some(format!("history: 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 1 {mv}")));
     let l = face.layout();
     let at = face.state.selected().map(|c| c.at).unwrap();
     let (x, y) = l.point(0, at + 2);
     nle3eslipdrag_drag(&mut face, x, y, 40.0, bandy::MOD_CONTROL);
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
     assert!(face.verb("undo"));
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take(), Some(format!("history: 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 1 {mv} || redo: r1 drag slip +5"))); // STRIAFACENOTEHISTORY (SR10051): the note carries the redo entry
     assert!(face.verb("redo"));
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
 
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -8369,7 +8369,7 @@ fn striaundohistorydrag_drag_names_its_step() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 5);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("history: 1 drag transition out +1"));
     println!("striaundohistorydrag: {line:?}");
 }
@@ -8389,16 +8389,16 @@ fn striaundohistorydrag_history_count() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let (tl1, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
     assert_eq!(depth, 3);
-    for (v, want) in [
-        ("history 2", "history: 3 slip+ | 2 delete"),
-        ("history 1", "history: 3 slip+"),
-        ("history 99", "history: 3 slip+ | 2 delete | 1 split"),
-        ("history 0", "history: \"0\" is not a count 1..=256"),
-        ("history 257", "history: \"257\" is not a count 1..=256"),
-        ("history x", "history: \"x\" is not a count 1..=256"),
+    for (v, want, ok) in [
+        ("history 2", "history: 3 slip+ | 2 delete", true),
+        ("history 1", "history: 3 slip+", true),
+        ("history 99", "history: 3 slip+ | 2 delete | 1 split", true),
+        ("history 0", "history: \"0\" is not a count 1..=256", false),
+        ("history 257", "history: \"257\" is not a count 1..=256", false),
+        ("history x", "history: \"x\" is not a count 1..=256", false),
     ] {
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.last_error.take().as_deref(), Some(want), "{v}");
+        assert_eq!((face.note.take(), face.last_error.take()), if ok { (Some(want.to_string()), None) } else { (None, Some(want.to_string())) }, "{v}"); // STRIAFACENOTEHISTORY (SR10051): a success on the note, a refusal on last_error
         assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty()), (true, depth, dirty), "{v}");
     }
 }
@@ -8421,7 +8421,7 @@ fn striaautosavecap_foreign(name: &str) -> (Face, std::path::PathBuf, String) {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
     std::fs::File::options().write(true).open(&doc).unwrap().set_modified(past).unwrap();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
-    assert!(face.last_error.take().is_some_and(|l| l.starts_with("autosave: cut.autosave.edl is newer")), "offered at open");
+    assert!(face.note.take().is_some_and(|l| l.starts_with("autosave: cut.autosave.edl is newer")), "offered at open"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     (face, doc, old)
 }
 
@@ -8531,10 +8531,10 @@ fn striatrackorderkeys_alt_keys_move_and_name_the_move() {
     assert_eq!(face.state.selection, Some((0, 0)));
     assert_eq!(face.state.undo_depth(), 1, "ONE undo step");
     assert_eq!(face.message_text().as_deref(), Some("track-up: V2 above V1"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-up: V2 above V1"));
+    assert_eq!(face.note.take().as_deref(), Some("track-up: V2 above V1"));
     assert!(striatrackorderkeys_key(&mut face, "Alt+Down"));
     assert_eq!(face.state.timeline, tl);
-    assert_eq!(face.last_error.take().as_deref(), Some("track-down: V1 below V2"));
+    assert_eq!(face.note.take().as_deref(), Some("track-down: V1 below V2"));
     assert_eq!(face.state.undo_depth(), 2);
     println!("striatrackorderkeys: Alt+Up -> \"track-up: V2 above V1\", Alt+Down -> \"track-down: V1 below V2\"");
 }
@@ -8553,7 +8553,7 @@ fn striatrackorderkeys_help_rows_name_the_chords() {
 }
 
 /// Rule: V1 and V2 both carry a dissolve on the cut at 10 whose clips pair with A1's cut, with different durations; the
-/// audio crossfade takes the first video track's, so swapping them is refused by name on the message row, unchanged.
+/// audio crossfade takes the topmost video track's, so swapping them is refused by name on the message row, unchanged.
 #[test]
 fn striatrackorderkeys_reorder_that_retimes_a_crossfade_is_refused() {
     let (mut tl, src) = synth_fixture();
@@ -8561,7 +8561,7 @@ fn striatrackorderkeys_reorder_that_retimes_a_crossfade_is_refused() {
     tl.tracks[v2].clips = tl.tracks[0].clips.clone();
     tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
     tl = tl.add_transition(v2, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
-    assert_eq!(tl.audio_crossfade(1, 1).map(|x| x.dur), Some(2), "the first video track's dissolve");
+    assert_eq!(tl.audio_crossfade(1, 1).map(|x| x.dur), Some(3), "the topmost video track's dissolve"); // STRIAXFADEPAIRTOP (SR9977)
     let mut face = nlefaceexport_face(tl.clone(), src);
     face.state.select_at(v2, 5).unwrap();
     assert!(striatrackorderkeys_key(&mut face, "Alt+Up"));
@@ -8595,10 +8595,10 @@ fn striaproxyoff_off_detaches() {
     assert!(face.verb("proxy") && face.wait_proxy());
     assert!(face.has_proxy(a));
     assert!(face.verb("proxy off"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: off (the preview reads the original)"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: off (the preview reads the original)")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && stria::nle_face::proxy_paths(&pa).0.is_file(), "detached; the file stays");
     assert!(face.verb("proxy off"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: no proxy attached"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: no proxy attached")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert_eq!(face.state.timeline, tl, "view-only");
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -8612,16 +8612,16 @@ fn striaproxyoff_all_builds_in_order_then_reuses() {
     let (a, b) = (tl.sources[0].id, tl.sources[1].id);
     let (xa, xb) = (stria::nle_face::proxy_paths(&pa).0, stria::nle_face::proxy_paths(&pb).0);
     assert!(face.verb("proxy all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: building (new) -> {}", xa.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: all: 2 reels; A: building (new) -> {}", xa.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}; B: building (new) -> {}", xa.display(), xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}; B: building (new) -> {}", xa.display(), xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.proxying(), "B's job runs after A's");
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: B: 50 frames -> {}", xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: B: 50 frames -> {}", xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!face.proxying() && face.has_proxy(a) && face.has_proxy(b));
     assert!(stria::nle_face::proxy_fresh(&pa) && stria::nle_face::proxy_fresh(&pb));
     assert!(face.verb("proxy all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: reused {}", xa.display(), xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: reused {}", xa.display(), xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!face.proxying() && !face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyoff all: A then B built, then both reused");
@@ -8665,7 +8665,7 @@ fn striaproxyoff_fresh_proxy_attaches_at_open() {
     let (t2, s2) = synth_fixture();
     let mut fresh = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths.clone());
     assert!(fresh.has_proxy(a));
-    assert_eq!(fresh.last_error.take().as_deref(), Some("proxy: attached A"));
+    assert_eq!(fresh.note.take().as_deref(), Some("proxy: attached A")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     let (xa, stamp, _) = stria::nle_face::proxy_paths(&pa);
     let before = std::fs::read(&xa).unwrap();
     std::fs::write(&stamp, "0 0\n").unwrap();
@@ -8793,7 +8793,7 @@ fn striamarkerjumpkeys_message_names_where_it_landed() {
     let mut f = striamarkerjumpkeys_face();
     f.state.seek(30);
     assert!(f.verb("mark Intro"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked Intro at 00:00:01:05"));
+    assert_eq!(f.note.take().as_deref(), Some("marked Intro at 00:00:01:05"));
     let depth = f.state.undo_depth();
     f.state.seek(0);
     assert!(f.verb("marker+"));
@@ -9058,10 +9058,10 @@ fn striaproxybuttons_words_alias_the_arguments() {
     assert!(face.verb("proxy") && face.wait_proxy());
     assert_eq!(face.proxy_reels(), vec!["A".to_string()]);
     assert!(face.verb("proxy-off"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: off (the preview reads the original)"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: off (the preview reads the original)")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && face.proxy_reels().is_empty());
     assert!(face.verb("proxy-all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: building (new) -> {}", xa.display(), xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: building (new) -> {}", xa.display(), xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.wait_proxy());
     assert_eq!(face.proxy_reels(), vec!["A".to_string(), "B".to_string()]);
     assert!(!face.dirty());
@@ -9080,11 +9080,11 @@ fn striaproxybuttons_purge_removes_files() {
     assert!(face.verb("proxy") && face.wait_proxy());
     assert!(face.has_proxy(a) && xa.is_file() && stamp.is_file());
     assert!(face.verb("proxy purge"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: off (the preview reads the original); removed {}, {}", xa.display(), stamp.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: off (the preview reads the original); removed {}, {}", xa.display(), stamp.display()))); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && !xa.exists() && !stamp.exists() && !work.exists());
     assert!(pa.is_file(), "the source stays");
     assert!(face.verb("proxy purge"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: no proxy attached; no proxy files"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: A: no proxy attached; no proxy files")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert_eq!(face.state.timeline, tl, "view-only");
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -9111,7 +9111,7 @@ fn striaproxybuttons_purge_refusals() {
     assert_eq!(bare.last_error.take().as_deref(), Some("proxy: no clip selected"));
     bare.state.select(0, 0).unwrap();
     assert!(bare.verb("proxy purge"));
-    assert_eq!(bare.last_error.take().as_deref(), Some("proxy: A: no proxy attached; no source path"));
+    assert_eq!(bare.note.take().as_deref(), Some("proxy: A: no proxy attached; no source path")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxybuttons purge refusals: {line}");
 }
@@ -9318,17 +9318,17 @@ fn striaundojump_face() -> (Face, Timeline, Timeline) {
 fn striaundojump_steps_and_returns() {
     let (mut face, split, top) = striaundojump_face();
     assert!(face.verb("undo 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("undo 2: back to before \"delete\""));
+    assert_eq!(face.note.take().as_deref(), Some("undo 2: back to before \"delete\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.state.timeline, split);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip+")); // STRIAFACENOTEHISTORY (SR10051): the note carries the redo entries
     assert!(face.verb("redo 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("redo 2: forward to after \"slip+\""));
+    assert_eq!(face.note.take().as_deref(), Some("redo 2: forward to after \"slip+\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
     assert!(face.verb("undo 3"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("undo 3: back to before \"split\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 3));
     assert!(!face.dirty(), "undo 3 lands on the opened timeline");
@@ -9371,7 +9371,7 @@ fn striaundojump_history_key() {
     let (tl1, dirty) = (face.state.timeline.clone(), face.dirty());
     assert!(!face.on(&bandy::SMessage::BrowserKey("h".into())));
     assert!(face.on(&bandy::SMessage::BrowserText("h".into())));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 1 split"));
     assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty()), (true, 1, dirty));
 }
 
@@ -10303,6 +10303,7 @@ fn strialoudnessmore_band_follows_the_measure() {
     assert!(face.wait_loudness());
     assert_eq!(face.loudness_frac(), None);
     face.last_error = None;
+    face.note = None; // STRIAFACENOTEJOBS (SR10033): the reading is the note now; the idle golden needs it gone
     assert_eq!(stria::nle_face::fnv1a(&face.paint()), stria::nle_face::fnv1a(&idle), "no band once the measure is reported");
     println!("strialoudnessmore: band fraction {f:.3} while running, none after");
 }
@@ -10610,7 +10611,7 @@ fn strianormalizemore_normalize_tp_sets_gain_from_the_true_peak() {
         assert_eq!(face.state.undo_depth(), depth + 1, "{w}: one undo step");
         let peak_cdb = (2000.0 * (tp as f64).log10()).round() as i32;
         let line = format!("normalize: true peak {} -> gain {}", stria::nle_face::db_words(peak_cdb), stria::nle_face::db_words(want));
-        assert_eq!(face.last_error.take(), Some(line), "{w}");
+        assert_eq!(face.note.take(), Some(line), "{w}"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     }
     let (mut face, _) = strianormalize_face();
     assert!(face.verb("normalize tp x"));
@@ -10764,7 +10765,7 @@ fn striaclipspeedmore_face_rspeed_ripples_where_speed_overlaps() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let ats: Vec<(i64, i64, u32)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.end(), c.rate_q16)).collect();
     assert_eq!(ats, vec![(0, 20, 0x8000), (20, 30, 0x1_0000), (35, 45, 0x1_0000)]);
-    assert_eq!(face.state.timeline.tracks[1], tl.tracks[1], "the other track stays (NLE-SPEED-RIPPLE-LINKED owed)");
+    assert_eq!(face.state.timeline.tracks[1], tl.tracks[1], "the other track stays (no link mate here)");
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.state.undo());
     assert_eq!(face.state.timeline, tl, "undo restores");
@@ -10820,7 +10821,7 @@ fn striamarkersmore_alt_m_unmarks_all_and_help_row() {
     let depth = f.state.undo_depth();
     assert!(!f.on(&bandy::SMessage::BrowserText("Alt+m".into())), "a named key, not text");
     assert!(f.on(&bandy::SMessage::BrowserKey("Alt+m".into())));
-    assert_eq!(f.last_error.take().as_deref(), Some("unmarked 2 markers"));
+    assert_eq!(f.note.take().as_deref(), Some("unmarked 2 markers"));
     assert!(f.state.timeline.markers.is_empty());
     assert_eq!(f.state.undo_depth(), depth + 1);
     assert!(f.verb("undo"));
@@ -10862,7 +10863,7 @@ fn striaautosavemore_kept_newer_is_offered() {
     let (tl0, src, doc, tl1) = striaautosavemore_doc("kept", false, true);
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
     let offer = "autosave: cut.autosave.1.edl is newer than cut.edl; the word recover 1 loads it";
-    assert_eq!(face.last_error.take().as_deref(), Some(offer), "the kept file is offered at open");
+    assert_eq!(face.note.take().as_deref(), Some(offer), "the kept file is offered at open"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert_eq!(face.state.timeline, tl0, "nothing is applied without the word");
     assert_eq!(face.state.undo_depth(), 0);
     assert!(face.verb("recover 1"));
@@ -10878,7 +10879,7 @@ fn striaautosavemore_both_offered_on_one_line() {
     let (tl0, src, doc, tl1) = striaautosavemore_doc("both", true, true);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
     let offer = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it; cut.autosave.1.edl too: the word recover 1 loads it";
-    assert_eq!(face.last_error.take().as_deref(), Some(offer), "both offered on one message-row line");
+    assert_eq!(face.note.take().as_deref(), Some(offer), "both offered on one message-row line"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert!(face.verb("recover"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!(face.state.timeline, tl1, "bare recover still loads the autosave");
@@ -10891,7 +10892,7 @@ fn striaautosavemore_older_kept_not_offered() {
     let older = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
     std::fs::File::options().write(true).open(autosave_keep_path(&doc)).unwrap().set_modified(older).unwrap();
     let face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
-    assert!(face.last_error.is_none(), "a kept file older than the document is not offered: {:?}", face.last_error);
+    assert!(face.note.is_none(), "a kept file older than the document is not offered: {:?}", face.note); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     let (tl0, src, doc, _) = striaautosavemore_doc("standing", false, true);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.last_error = Some("an earlier message".into());
@@ -11169,10 +11170,10 @@ fn striaundomore_face(labels: bool) -> (stria::nle_face::Face, Timeline) {
     (face, split)
 }
 
-/// The `history` word through `Face::on`, its `last_error` taken as `serve` takes it: the line it showed.
+/// The `history` word through `Face::on`, its note read (kept for the picks; SR10051: the line rides the note alone): the line it showed.
 fn striaundomore_history(face: &mut stria::nle_face::Face) -> String {
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
-    let line = face.last_error.take().expect("the history line");
+    let line = face.note.clone().expect("the history line");
     assert_eq!(line, "history: 3 slip+ | 2 delete | 1 split");
     line
 }
@@ -11190,8 +11191,8 @@ fn striaundomore_press(face: &mut stria::nle_face::Face, x: f64, y: f64) -> bool
     face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 })
 }
 
-/// Rule: the history line stays on the message row after `last_error` is taken (the note); a move keeps it; a press on
-/// the entry `2 delete` runs SR934's `undo 2`, back to before "delete", named on the message line, and the note is gone.
+/// Rule: the history line stands on the message row (the note, SR10051: no `last_error` to take); a move keeps it; a press on
+/// the entry `2 delete` runs SR934's `undo 2`, back to before "delete", named on the message line, and the history note is gone.
 #[test]
 fn striaundomore_pick_lands_before_the_entry() {
     let (mut face, split) = striaundomore_face(true);
@@ -11201,7 +11202,7 @@ fn striaundomore_pick_lands_before_the_entry() {
     face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
     assert_eq!(face.message_text().as_deref(), Some(line.as_str()), "a move keeps the note");
     assert!(striaundomore_press(&mut face, x, y));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("undo 2: back to before \"delete\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.state.timeline, split);
@@ -11295,12 +11296,12 @@ fn striaproxymore_purge_all_removes_every_reel() {
     assert!(face.has_proxy(a) && face.has_proxy(b) && xa.is_file() && xb.is_file());
     let _ = face.last_error.take();
     assert!(face.verb("proxy purge all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: purge all: A: off, removed {}, {}; B: off, removed {}, {}", xa.display(), sa.display(), xb.display(), sb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: purge all: A: off, removed {}, {}; B: off, removed {}, {}", xa.display(), sa.display(), xb.display(), sb.display()))); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(!face.has_proxy(a) && !face.has_proxy(b));
     assert!(!xa.exists() && !sa.exists() && !wa.exists() && !xb.exists() && !sb.exists() && !wb.exists());
     assert!(pa.is_file() && pb.is_file(), "the sources stay");
     assert!(face.verb("proxy purge all"));
-    assert_eq!(face.last_error.take().as_deref(), Some("proxy: purge all: A: no proxy files; B: no proxy files"));
+    assert_eq!(face.note.take().as_deref(), Some("proxy: purge all: A: no proxy files; B: no proxy files")); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     assert!(face.proxy_reels().is_empty());
     assert_eq!(face.state.timeline, tl, "view-only");
     assert!(!face.dirty());
@@ -11334,7 +11335,7 @@ fn striaproxymore_purge_all_skips_the_running_job() {
     let mut bare = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false);
     for word in ["proxy purge all", "proxy purge-all"] {
         assert!(bare.verb(word));
-        assert_eq!(bare.last_error.take().as_deref(), Some("proxy: purge all: A: no source path; B: no source path"), "{word}");
+        assert_eq!(bare.note.take().as_deref(), Some("proxy: purge all: A: no source path; B: no source path"), "{word}"); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the note
     }
     assert!(!bare.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -12176,7 +12177,7 @@ fn strialoudnessnext_face_line_reads_range_and_peak() {
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    let line = face.last_error.take().expect("the line");
+    let line = face.note.take().expect("the line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let want = stria::nle::loudness_reading(&tl2, 0..tl2.end(), &src2, None);
     assert_eq!(line, stria::nle_face::loudness_reading_line(&want, &None));
     let r = want.unwrap().expect("a reading");
@@ -12434,8 +12435,8 @@ fn striatrackgainthree_face_track_gain_channel() {
 
 // ---- STRIAUNDOTHREE (LEDGER SR9027): redo entries on the noted history line, picked by pointer (named tail block) ----
 
-/// SR973's face after `undo 2` (the post-split timeline shown), then `history` through `Face::on` with `last_error`
-/// taken as `serve` takes it: (the face, the post-slip+ timeline, the note on the row).
+/// SR973's face after `undo 2` (the post-split timeline shown), then `history` through `Face::on` with no `last_error`
+/// (SR10051: the line rides the note alone): (the face, the post-slip+ timeline, the note on the row).
 fn striaundothree_face() -> (stria::nle_face::Face, Timeline, String) {
     let (mut face, split) = striaundomore_face(true);
     let top = face.state.timeline.clone();
@@ -12443,20 +12444,20 @@ fn striaundothree_face() -> (stria::nle_face::Face, Timeline, String) {
     face.last_error = None;
     assert_eq!(face.state.timeline, split);
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"), "last_error keeps SR876's line");
+    assert_eq!(face.last_error.take(), None, "the history line rides the note alone (SR10051)");
     let note = face.message_text().expect("the note on the row");
     (face, top, note)
 }
 
 /// Rule: with redo entries the note lists them after the undo line, next first; a press on `r2 slip+` runs SR934's
-/// `redo 2`, forward to after "slip+", and the note is gone.
+/// `redo 2`, forward to after "slip+", and the history note is gone.
 #[test]
 fn striaundothree_pick_redo() {
     let (mut face, top, note) = striaundothree_face();
     assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip+");
     let (x, y) = striaundomore_at(&face, &note, note.find("r2 slip+").unwrap());
     assert!(striaundomore_press(&mut face, x, y));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip+\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
@@ -12476,12 +12477,12 @@ fn striaundothree_redo_part_miss_and_undo_pick() {
     assert_eq!(face.message_text().as_deref(), Some(note.as_str()), "the note stands");
     let (x, y) = striaundomore_at(&face, &note, note.find("1 split").unwrap());
     assert!(striaundomore_press(&mut face, x, y));
-    assert_eq!(face.last_error.take().as_deref(), Some("undo 1: back to before \"split\""));
+    assert_eq!(face.note.take().as_deref(), Some("undo 1: back to before \"split\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 3));
 
     let (mut fresh, _split) = striaundomore_face(true);
     assert!(fresh.verb("history"));
-    let line = fresh.last_error.take();
+    let line = fresh.note.clone();
     assert_eq!(line.as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
     assert_eq!(fresh.message_text(), line, "no redo entries: the note is the history line");
 }
@@ -12513,7 +12514,7 @@ fn striaproxythree_changed_reel_reloads_and_the_proxy_follows() {
     assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (stale) -> {}", xa.display())));
     assert!(face.proxying() && !face.has_proxy(a), "the old proxy is detached while the new one builds");
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.has_proxy(a) && proxy_fresh(&pa));
     assert!(face.verb("proxy off"));
     face.last_error = None;
@@ -12720,12 +12721,12 @@ fn strianormalizethree_wait(face: &mut stria::nle_face::Face) {
 fn strianormalizethree_scan_runs_off_the_face_thread() {
     let (mut sync, _) = strianormalize_face();
     assert!(sync.verb("normalize"));
-    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.last_error.take());
+    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.note.take()); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let (mut face, _) = strianormalize_face();
     face.scan.thread = true;
     let depth = face.state.undo_depth();
     assert!(face.verb("normalize"));
-    assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)));
+    assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(face.state.selected().unwrap().gain_cdb, 0, "the gain waits for the scan");
     assert!(face.normalizing());
     assert!(face.verb("normalize"));
@@ -12733,7 +12734,7 @@ fn strianormalizethree_scan_runs_off_the_face_thread() {
     strianormalizethree_wait(&mut face);
     assert!(!face.normalizing());
     assert_eq!(face.state.selected().unwrap().gain_cdb, want_gain);
-    assert_eq!(face.last_error.take(), want_line);
+    assert_eq!(face.note.take(), want_line); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
     assert!(!face.normalize_tick(), "nothing left to report");
 }
@@ -13391,7 +13392,7 @@ fn striahistorysplit_pick_undo_on_preview() {
     assert_eq!(face.message_text().as_deref(), Some(line.as_str()));
     let (x, y) = striahistorysplit_at(&face, &line, line.find("2 delete").unwrap());
     assert!(striahistorysplit_press(&mut face, x, y, 0));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("undo 2: back to before \"delete\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.state.timeline, split);
@@ -13416,7 +13417,7 @@ fn striahistorysplit_pick_redo_and_miss_on_preview() {
     assert!(face.verb("undo 2"));
     face.last_error = None;
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
+    assert_eq!(face.last_error.take(), None, "the history line rides the note alone (SR10051)");
     let note = face.message_text().expect("the note on the row");
     assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip+");
     let (x, y) = striahistorysplit_at(&face, &note, note.find("|| redo").unwrap() + 4);
@@ -13425,7 +13426,7 @@ fn striahistorysplit_pick_redo_and_miss_on_preview() {
     assert_eq!(face.message_text().as_deref(), Some(note.as_str()), "the note stands");
     let (x, y) = striahistorysplit_at(&face, &note, note.find("r2 slip+").unwrap());
     assert!(striahistorysplit_press(&mut face, x, y, 0));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip+\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
@@ -13642,7 +13643,7 @@ fn strianormalizelufs_refusals_by_name() {
     assert_eq!((&face.state.timeline, face.state.undo_depth(), &face.note), (&tl, depth, &None));
     face.state.select(1, 0).unwrap();
     assert!(face.verb("normalize"));
-    assert!(face.last_error.take().is_some_and(|l| l.starts_with("normalize: peak ")), "the bare word is SR878's");
+    assert!(face.note.take().is_some_and(|l| l.starts_with("normalize: peak ")), "the bare word is SR878's"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
 }
 
 /// Rule: `clip_alone` keeps only the one clip, at unity, its marks cleared; `loudness_clip` is `loudness_reading` over it,
@@ -13678,7 +13679,7 @@ fn strianormalizelufs_scan_runs_off_the_face_thread() {
     face.scan.thread = true;
     let depth = face.state.undo_depth();
     assert!(face.verb("normalize lufs -20"));
-    assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)));
+    assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(face.state.selected().unwrap().gain_cdb, 0, "the gain waits for the scan");
     assert!(face.verb("normalize lufs -20"));
     assert_eq!(face.last_error.take(), Some("normalize: busy".to_string()));
@@ -13999,15 +14000,15 @@ fn striahistoryripple_face_set_drag_and_delete() {
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.verb("history"));
     let mv = format!("drag move {:+} (2 clips)", face.state.selected().unwrap().at - 10); // STRIAHISTORYNAMES (SR9106): the drag's word carries its delta
-    assert_eq!(face.last_error.take(), Some(format!("history: 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 1 {mv}")));
     assert_eq!(face.state.set.len(), 2, "the set follows its clips");
     assert!(face.verb("delete"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line, Some(format!("history: 2 delete (2 clips) | 1 {mv}")));
     assert!(face.verb("undo 1"));
-    assert_eq!(face.last_error.take().as_deref(), Some("undo 1: back to before \"delete (2 clips)\""));
+    assert_eq!(face.note.take().as_deref(), Some("undo 1: back to before \"delete (2 clips)\""));
     assert_eq!(face.state.undo_depth(), 1);
     println!("striahistoryripple: {line:?}");
 }
@@ -14754,7 +14755,7 @@ fn striaproxywatch_proxy_finished_before_a_reload_is_rebuilt() {
     assert_eq!(face.last_error.take(), Some(format!("proxy: A: built before the reel reloaded; rebuilds; A: building (stale) -> {}", xa.display())));
     assert!(!face.has_proxy(a), "the old file's proxy never attached");
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.has_proxy(a) && proxy_fresh(&pa));
     assert_eq!(face.state.timeline.sources, tl.sources);
     assert!(!face.dirty(), "a reload and a rebuild leave the document clean");
@@ -14950,7 +14951,7 @@ fn strianormalizelufsmore_progress_line_and_the_peak_scan() {
     let mut shown = 0;
     for _ in 0..2000 {
         if face.normalize_progress() {
-            let l = face.last_error.clone().unwrap();
+            let l = face.note.clone().unwrap(); // STRIAFACENOTEJOBS (SR10033): the job line is the note
             assert!(l.starts_with("normalize: measuring ") && l.ends_with("/20"), "{l}");
             shown += 1;
         }
@@ -14967,7 +14968,7 @@ fn strianormalizelufsmore_progress_line_and_the_peak_scan() {
     assert!(face.cancel_normalize(), "STRIANORMALIZEPEAKCANCEL (SR9120): and a stop hook");
     strianormalizethree_wait(&mut face); assert_eq!(face.last_error.take(), Some("normalize: cancelled".to_string())); let (mut face, _) = strianormalize_face(); face.scan.thread = true; assert!(face.verb("normalize")); // STRIANORMALIZEPEAKCANCEL (SR9120): a fresh scan still sets its gain
     strianormalizethree_wait(&mut face);
-    assert!(face.last_error.clone().unwrap().contains("-> gain"), "{:?}", face.last_error);
+    assert!(face.note.clone().unwrap().contains("-> gain"), "{:?}", face.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     println!("strianormalizelufsmore: {shown} progress lines");
 }
 
@@ -15021,7 +15022,7 @@ fn strianormalizelufsmore_every_selected_clip_one_undo_step() {
     assert!(face.verb("normalize"));
     assert_eq!(strianormalizelufsmore_gains(&face), (p0, p2));
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
-    assert_eq!(face.last_error, Some(format!("normalize: peak 2 clips -> gains {}, {}", stria::nle_face::db_words(p0), stria::nle_face::db_words(p2))));
+    assert_eq!(face.note, Some(format!("normalize: peak 2 clips -> gains {}, {}", stria::nle_face::db_words(p0), stria::nle_face::db_words(p2)))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     println!("strianormalizelufsmore: \"{line}\"");
 }
 
@@ -15036,7 +15037,7 @@ fn strianormalizelufsmore_multi_scan_off_thread() {
         let mut face = strianormalizelufsmore_multi_face(true);
         let depth = face.state.undo_depth();
         assert!(face.verb(word));
-        assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)), "{word}");
+        assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)), "{word}"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         assert_eq!(strianormalizelufsmore_gains(&face), (0, 0), "the gains wait for the scan");
         strianormalizethree_wait(&mut face);
         assert_eq!((strianormalizelufsmore_gains(&face), face.note.clone(), face.last_error.clone()), want, "{word}");
@@ -15659,7 +15660,7 @@ fn striahistorynames_face_words() {
     nle3eslipdrag_drag(&mut face, x, y, 40.0, bandy::MOD_CONTROL);
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 drag slip +5"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 1 drag slip +5"));
 
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -15670,7 +15671,7 @@ fn striahistorynames_face_words() {
     assert!(face.verb("kind"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("history: 2 kind W001 | 1 transition +1"));
     println!("striahistorynames: {line:?}");
 }
@@ -16131,7 +16132,7 @@ fn strianormalizepeakcancel_peak_progress_line() {
     let mut shown = 0;
     for _ in 0..2000 {
         if face.normalize_progress() {
-            let l = face.last_error.clone().unwrap();
+            let l = face.note.clone().unwrap(); // STRIAFACENOTEJOBS (SR10033): the job line is the note
             assert!(l.starts_with("normalize: measuring ") && l.ends_with("/20"), "{l}");
             shown += 1;
         }
@@ -16141,7 +16142,7 @@ fn strianormalizepeakcancel_peak_progress_line() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(shown >= 1, "at least the first count");
-    assert!(face.last_error.clone().unwrap().contains("-> gain"), "{:?}", face.last_error);
+    assert!(face.note.clone().unwrap().contains("-> gain"), "{:?}", face.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     println!("strianormalizepeakcancel: {shown} peak progress lines");
 }
 
@@ -17122,7 +17123,7 @@ fn striaexportreorderkey_drop_sits_before_help() {
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 
 /// The cursor keyword follows the press rule at the pointer: nothing to fire at rest; onto the top-left handle
-/// `nwse-resize` (once), the top-right `nesw-resize`, the body `move` (a press and a drag there keep it), off the rect
+/// `nwse-resize` (once), the top-right `ew-resize` (inside the picture's right-edge crop grab: SR9971), the body `move` (a press and a drag there keep it), off the rect
 /// `default`; on a split face the preview Surface's pointer names the handle and a tracks-Surface move resets `default`;
 /// nothing is edited.
 #[test]
@@ -17150,7 +17151,7 @@ fn striaxformalignmore_cursor_follows_the_handle() {
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the top-left handle");
     assert_eq!(cur(face.cursor_changed()), None, "fired once");
     face.on(&SMessage::BrowserMouseMove(x1 as f64, y0 as f64, 0));
-    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nesw-resize"), "the top-right handle");
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the top-right handle sits in the crop grab of the picture's right edge (the press order, SR9971)");
     let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
     face.on(&SMessage::BrowserMouseMove(cx, cy, 0));
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("move"), "the body");
@@ -18813,12 +18814,12 @@ fn strianormalizestale_normalize_finished_before_a_reload_says_so() {
     let mut sync = Face::new(EditorState::new(tl.clone()), stria::nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
     sync.state.select(1, 0).unwrap();
     assert!(sync.verb("normalize"));
-    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.last_error.take().expect("the sync line"));
+    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.note.take().expect("the sync line")); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     face.scan.thread = true;
     face.state.select(1, 0).unwrap();
     let depth = face.state.undo_depth();
     assert!(face.verb("normalize"));
-    assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)));
+    assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let new = synth_source(5000, 50, 25);
     std::fs::write(&pa, &new).unwrap();
     let note = striaproxywatch_reload(&mut face, "A");
@@ -18828,7 +18829,7 @@ fn strianormalizestale_normalize_finished_before_a_reload_says_so() {
     strianormalizethree_wait(&mut face);
     assert_eq!(face.state.selected().unwrap().gain_cdb, want_gain, "the gain is still set, from the old bytes");
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
-    assert_eq!(face.last_error.take(), Some(format!("{want_line}{}", strianormalizestale_clause("A"))));
+    assert_eq!(face.note.take(), Some(format!("{want_line}{}", strianormalizestale_clause("A")))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let _ = std::fs::remove_dir_all(&dir);
     println!("strianormalizestale normalize: {want_line}{}", strianormalizestale_clause("A"));
 }
@@ -18840,7 +18841,7 @@ fn strianormalizestale_reload_of_an_unread_reel_says_nothing() {
     let mut sync = Face::new(EditorState::new(tl.clone()), stria::nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
     sync.state.select(1, 0).unwrap();
     assert!(sync.verb("normalize"));
-    let want_line = sync.last_error.take().expect("the sync line");
+    let want_line = sync.note.take().expect("the sync line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     face.scan.thread = true;
     face.state.select(1, 0).unwrap();
     assert!(face.verb("normalize"));
@@ -18848,7 +18849,7 @@ fn strianormalizestale_reload_of_an_unread_reel_says_nothing() {
     let _ = striaproxywatch_reload(&mut face, "B");
     face.last_error = None;
     strianormalizethree_wait(&mut face);
-    assert_eq!(face.last_error.take(), Some(want_line), "B is not read by A's clip: no clause");
+    assert_eq!(face.note.take(), Some(want_line), "B is not read by A's clip: no clause"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let _ = std::fs::remove_dir_all(&dir);
     println!("strianormalizestale unread: B reloaded, A's reading carries no clause");
 }
@@ -18883,12 +18884,12 @@ fn strianormalizestale_loudness_started_before_a_reload_says_so() {
     let _ = striaproxywatch_reload(&mut face, "A");
     face.last_error = None;
     assert!(face.wait_loudness());
-    let line = face.last_error.take().expect("the measure's line");
+    let line = face.note.take().expect("the measure's line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(line.starts_with("loudness: "), "{line}");
     assert!(line.ends_with(&strianormalizestale_clause("A")), "{line}");
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    let line2 = face.last_error.take().expect("the second line");
+    let line2 = face.note.take().expect("the second line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!line2.contains("reloaded after the measure started"), "started after the reload: no clause: {line2}");
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -19499,7 +19500,7 @@ fn striastalewitness_normalize_reloaded_under_records_the_reel() {
     face.last_error = None;
     strianormalizethree_wait(&mut face);
     assert_eq!(face.scan_seen(), Some(("normalize", &["A".to_string()][..])));
-    let line = face.last_error.take().expect("the outcome's line");
+    let line = face.note.take().expect("the outcome's line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(line.ends_with("; A reloaded after the measure started (the reading is of the old bytes)"), "{line}");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striastalewitness normalize: {:?}", face.scan_seen());
@@ -19947,7 +19948,7 @@ fn striawitnesswait_clock_tick_joins_loudness() {
     striawitnesswait_until_idle(&mut face, "loudness");
     assert!(!face.busy("loudness"));
     assert_eq!(face.scan_seen(), Some(("loudness", &[][..])));
-    let line = face.last_error.take().expect("the measure's line");
+    let line = face.note.take().expect("the measure's line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(line.starts_with("loudness: "), "{line}");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striawitnesswait loudness: {line}");
@@ -22518,7 +22519,7 @@ fn striajumptcone_face_tc_is_the_core_rule() {
     assert_eq!(tc(&f, 10), "00:00:00:10");
     f.state.seek(12);
     assert!(f.verb("mark"));
-    assert_eq!(f.last_error.take(), Some(format!("marked M1 at {}", tc(&f, 12))));
+    assert_eq!(f.note.take(), Some(format!("marked M1 at {}", tc(&f, 12))));
     assert_eq!(tc(&f, 12), "00:00:00:12");
     println!("striajumptcone: mark / cut+ / marker colour timecodes are editor::jump_tc");
 }
@@ -28827,4 +28828,1897 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+
+// ---- STRIABINMONITOR (LEDGER SR9919): the bin's Shift-release load of a sequence reel and of a lost row (named tail block) ----
+// A Shift release on a bin row loads its reel into the source monitor (SR9045 `Face::bin_load`). An open image sequence
+// reel now feeds video (`Sources::feeds`), so an unused one loads with the video kind and its insert lays on V1; a lost
+// document sequence row is refused as `source: <reel>: lost: <why>` (SR9187's one text) and nothing loads. Written, not run.
+
+fn striabinmonitor_shift_release(face: &mut Face, row: usize) -> bool {
+    let (x, y) = timeline_core::view::bin_point(row);
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_SHIFT, surface: 2 })
+}
+
+#[test]
+fn striabinmonitor_shift_load_gives_a_sequence_reel_video() {
+    let (face, _, pat) = striaseqimport_face("binmonitor-seq");
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None);
+    face.state.timeline.tracks[0].clips.clear();
+    face.state.deselect();
+    let tl0 = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(striabinmonitor_shift_release(&mut face, 0));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let m = face.state.source.as_ref().expect("the reel loaded");
+    assert_eq!((m.src, m.kinds.clone()), (SourceId(0), vec![Kind::Video]), "a sequence reel feeds video");
+    assert_eq!(face.state.source_tracks(), vec![0], "its insert lays on V1");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, depth), "a load pushes nothing");
+    println!("striabinmonitor: Shift release on an unused sequence reel SHOT -> loaded with kinds [Video], lays on V1");
+}
+
+#[test]
+fn striabinmonitor_shift_load_refuses_a_lost_row() {
+    let d = common::fresh_dir("striabinmonitor", "lost");
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    let opened = edl::parse(&edl::write(&tl, "lost").unwrap(), 25).unwrap();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&opened.sources[0]), Some(false));
+    let why = src.seq_lost_of("SEQ").expect("the refusal").to_string();
+    assert!(!src.feeds(SourceId(0), Kind::Video), "a lost reel feeds nothing");
+    let mut face = Face::new(EditorState::new(opened.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    let _ = face.last_error.take();
+    assert!(striabinmonitor_shift_release(&mut face, 0));
+    assert_eq!(face.last_error.take(), Some(format!("source: SEQ: lost: {why}")));
+    assert!(face.state.source.is_none(), "nothing loaded");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
+    assert!(!face.dirty());
+    println!("striabinmonitor: Shift release on a lost SEQPATH row -> source: SEQ: lost: {why}; nothing loaded");
+}
+
+#[test]
+fn striabinmonitor_movie_reel_feeds_what_it_holds() {
+    let (_, src) = synth_fixture();
+    for id in [SourceId(0), SourceId(1), SourceId(9)] {
+        for k in [Kind::Video, Kind::Audio] {
+            assert_eq!(src.feeds(id, k), src.holds(id, k), "{id:?} {k:?}");
+        }
+    }
+    assert!(!src.feeds(SourceId(9), Kind::Video), "an unknown id feeds nothing");
+}
+
+// ---- STRIABINMONITORUNUSEDLAY (LEDGER SR10012): the bin's plain click on an unused sequence reel lays it (named tail block) ----
+// `Face::bin_unused` reads SR9919's `Sources::feeds`, so a plain click on an unused open sequence reel lays it on the first
+// video track (ONE commit, one undo step) instead of the word road's `no such track`. Written, not run.
+
+/// A face whose one reel SHOT is an open sequence on no track, the playhead at 3; and the timeline before the click.
+fn striabinmonitorunusedlay_face(name: &str) -> (Face, Timeline) {
+    let (face, _, pat) = striaseqimport_face(name);
+    let mut face = face.on_surfaces(0, 1).with_bin(2);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None);
+    face.state.timeline.tracks[0].clips.clear();
+    face.state.deselect();
+    face.state.seek(3);
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+#[test]
+fn striabinmonitorunusedlay_click_lays_an_unused_sequence_reel() {
+    let (mut face, tl0) = striabinmonitorunusedlay_face("binunusedlay-click");
+    let depth = face.state.undo_depth();
+    assert!(striaseqbin_click(&mut face, 0));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let laid = Clip::new(SourceId(0), 0, 3, 3);
+    assert_eq!(face.state.timeline, tl0.place(0, laid, timeline_core::Mode::Insert).unwrap(), "laid on V1 at the playhead");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert_eq!((face.state.selected(), face.state.playhead), (Some(laid), 6));
+    assert!(face.dirty());
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striabinmonitorunusedlay: a click on the unused sequence reel SHOT lays 0..3 at 3 on V1, one undo step");
+}
+
+#[test]
+fn striabinmonitorunusedlay_no_video_track_refuses_by_the_word() {
+    let (mut face, _) = striabinmonitorunusedlay_face("binunusedlay-novideo");
+    face.state.timeline.tracks.clear();
+    face.state.timeline.add_track(Kind::Audio);
+    let tl0 = face.state.timeline.clone();
+    let depth = face.state.undo_depth();
+    assert!(striaseqbin_click(&mut face, 0));
+    assert_eq!(face.last_error.take().as_deref(), Some("insert SHOT 0 3: no such track"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, depth), "nothing laid, no undo step");
+    println!("striabinmonitorunusedlay: no video track -> insert SHOT 0 3: no such track");
+}
+// ---- STRIABINLOSTRANGE (LEDGER SR10019): a row range release on a lost sequence row is refused by the click's text (named tail block) ----
+// A row range drag on the bin (SR9025 `Face::bin_release`) asks SR9187's lost rule by row (`Face::bin_lost_row`) before the
+// lay: a lost document sequence row is refused as `<reel>: lost: <why>`, nothing laid. Written, not run.
+
+/// A face over SEQ (3 ticks, on V1 unless `unused`) whose SEQPATH is a missing folder, the bin on Surface 2: (face, doc, why).
+fn striabinlostrange_face(name: &str, unused: bool) -> (Face, Timeline, String) {
+    let d = common::fresh_dir("striabinlostrange", name);
+    let gone = format!("{}/gone/frame_%04d.png", d.display());
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(gone.clone());
+    if unused {
+        tl.tracks[0].clips.clear();
+    }
+    let opened = edl::parse(&edl::write(&tl, "lost").unwrap(), 25).unwrap();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&opened.sources[0]), Some(false));
+    let why = src.seq_lost_of("SEQ").expect("the refusal").to_string();
+    let mut face = Face::new(EditorState::new(opened.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    let _ = face.last_error.take();
+    (face, opened, why)
+}
+
+/// A row range drag on bin row 0 from x 20 to x 316: press, move, release (no modifier).
+fn striabinlostrange_drag(face: &mut Face) -> bool {
+    let y = timeline_core::view::bin_point(0).1;
+    let w = face.bin().unwrap().canvas.0;
+    assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y, mods: 0, surface: 2 });
+    face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: 316.0, y, mods: 0, surface: 2 })
+}
+
+#[test]
+fn striabinlostrange_used_lost_row_range_is_refused() {
+    let (mut face, opened, why) = striabinlostrange_face("used", false);
+    assert!(striabinlostrange_drag(&mut face));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the click's one text");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no clip with no media, no undo step");
+    assert!(!face.dirty());
+    println!("striabinlostrange: a range drag on a used lost SEQ row -> SEQ: lost: {why}; nothing laid");
+}
+
+#[test]
+fn striabinlostrange_unused_lost_row_range_names_the_loss() {
+    let (mut face, opened, why) = striabinlostrange_face("unused", true);
+    assert!(striabinlostrange_drag(&mut face));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the loss named, not `insert SEQ ..: no such track`");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    assert!(!face.dirty());
+    println!("striabinlostrange: a range drag on an unused lost SEQ row -> SEQ: lost: {why}; nothing laid");
+}
+// ---- STRIABINLOSTRANGEPAINT (LEDGER SR10030): a row drag on a lost sequence row paints no range bar (named tail block) ----
+// SR9025's `Face::bin_range_paint` asks SR10019's `Face::bin_lost_row`: the bin's pixels during a range drag on a lost
+// document sequence row equal its pixels at rest, and the release still refuses. Written, not run.
+
+/// Press bin row 0 at x 20 and move to x 316 (SR10019's drag points): the bin during the drag equals `rest`; the release
+/// refuses by `SEQ: lost: <why>` and the bin is still `rest`.
+fn striabinlostrangepaint_drag_paints_nothing(face: &mut Face, why: &str) {
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    let y = timeline_core::view::bin_point(0).1;
+    let w = face.bin().unwrap().canvas.0;
+    assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y, mods: 0, surface: 2 });
+    face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2));
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "no range bar on a lost row");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 316.0, y, mods: 0, surface: 2 }));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the release's refusal unchanged");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "nothing paints at rest");
+}
+
+#[test]
+fn striabinlostrangepaint_lost_row_drag_paints_nothing() {
+    let (mut face, opened, why) = striabinlostrange_face("paintused", false);
+    striabinlostrangepaint_drag_paints_nothing(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangepaint: a range drag on a used lost SEQ row paints no bar; SEQ: lost: {why}");
+}
+
+#[test]
+fn striabinlostrangepaint_unused_lost_row_drag_paints_nothing() {
+    let (mut face, opened, why) = striabinlostrange_face("paintunused", true);
+    striabinlostrangepaint_drag_paints_nothing(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangepaint: a range drag on an unused lost SEQ row paints no bar; SEQ: lost: {why}");
+}
+
+// ---- STRIATRACKORDERDRAG (LEDGER SR9988): a header pressed and released on another header moves the track (named tail block) ----
+
+/// Headers on, `track+ audio` (A2 empty at row 2): A1's header pressed and released on A2's moves A1 there, its clips and
+/// the selection with it, ONE undo step, `track drag: A1 below A2` on the message row; V's header onto an audio header is
+/// refused by name with the timeline, the undo depth and the selection unchanged; a still press / release on a header
+/// is still the click that sets the insert target.
+#[test]
+fn striatrackorderdrag_header_drag_moves_track() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.state.select(1, 0).unwrap();
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.on(&button(false, 5.0, mid(2))));
+    assert_eq!(face.last_error.take().as_deref(), Some("track drag: A1 below A2"));
+    assert_eq!((&face.state.timeline.tracks[2].clips, face.state.timeline.tracks[1].clips.is_empty()), (&tl0.tracks[1].clips, true));
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((2, 0)), undo1 + 1), "the selection follows; one undo step");
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl1, "one undo restores");
+    face.state.select(1, 0).unwrap();
+    face.on(&button(true, 5.0, mid(0)));
+    assert!(face.on(&button(false, 5.0, mid(2))));
+    assert_eq!(face.last_error.take().as_deref(), Some("track drag: video and audio tracks do not mix"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.selection), (&tl1, undo1, Some((1, 0))), "refused: nothing committed, the selection kept");
+    face.on(&button(true, 5.0, mid(1)));
+    face.on(&button(false, 5.0, mid(1)));
+    assert_eq!(face.state.target, Some(1), "a still header press is the target click");
+    println!("striatrackorderdrag: A1's header onto A2's -> track drag: A1 below A2, one undo; V onto A refused; a still press targets A1");
+}
+
+// ---- STRIATRACKORDERDRAGESC (LEDGER SR10005): Escape drops a held header; every press clears a stale hold (named tail block) ----
+
+/// Headers on, `track+ audio`: A1's header pressed, then Escape drops the hold (taken, a repaint); the release over A2's
+/// header moves nothing (timeline and undo depth unchanged, no `track drag` line) and is the click it always was (the
+/// target goes to A2); a second Escape with nothing held or running is not taken.
+#[test]
+fn striatrackorderdragesc_escape_drops_the_held_header() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.on(&esc()), "Escape drops the held header");
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    assert!(!face.on(&esc()), "nothing held, nothing running: Escape is not taken");
+    println!("striatrackorderdragesc: A1's header held, Escape, released on A2 -> nothing moved, the click targets A2");
+}
+
+/// Headers on, `track+ audio`: A1's header pressed and its release never sent; snap off, a press on the snap badge
+/// returns early (snap on) and still clears the hold, so its release over A2's header moves nothing.
+#[test]
+fn striatrackorderdragesc_early_press_clears_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.verb("snap"));
+    assert!(!face.snap_on());
+    let (x0, y0, x1, y1) = timeline_core::view::snap_badge_rect(&face.layout());
+    assert!(face.on(&button(true, (x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0)));
+    assert!(face.snap_on(), "the badge press returned early: snap on");
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the stale hold was cleared: nothing moved");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    println!("striatrackorderdragesc: a header hold with its release lost, then a badge press -> the release on A2 moves nothing");
+}
+
+// ---- STRIATRACKORDERDRAGSTALE (LEDGER SR10022): every press and a help-dismissing Escape drop a stale header hold (named tail block) ----
+
+/// Headers on, `track+ audio`: A1's header pressed and its release never sent; the help shown, a press on A2's header is
+/// taken by the help (it never reaches `press`) and still drops the hold, so after the help hides the release over A2's
+/// header moves nothing. Written, not run.
+#[test]
+fn striatrackorderdragstale_intercepted_press_clears_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.verb("help"));
+    assert!(face.help_shown());
+    assert!(!face.on(&button(true, 5.0, mid(2))), "the help takes the press, no repaint");
+    assert!(face.verb("help"));
+    assert!(!face.help_shown());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the intercepted press dropped the hold: nothing moved");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    println!("striatrackorderdragstale: a header hold, a press the help took, released on A2 -> nothing moved");
+}
+
+/// Headers on, `track+ audio`: A1's header pressed, `?`'s help shown, Escape only dismisses the help and drops the hold;
+/// the release over A2's header moves nothing and is the click it always was (the target goes to A2). Written, not run.
+#[test]
+fn striatrackorderdragstale_help_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.verb("help"));
+    assert!(face.on(&esc()), "Escape dismisses the help");
+    assert!(!face.help_shown());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    println!("striatrackorderdragstale: A1's header held, help shown, Escape, released on A2 -> nothing moved, the click targets A2");
+}
+
+// ---- STRIATRACKORDERDRAGESCMORE (LEDGER SR10040): an Escape taken by the entry line, the crop drag or the placement drag drops a held header (named tail block) ----
+
+/// Headers on, `track+ audio`: A1's header pressed (held), `Ctrl+Return` opens the entry line, Escape closes it (taken by
+/// `entry_input`, `Face::key` never runs) and drops the hold too; the release over A2's header moves nothing and is the
+/// click it always was (the target goes to A2). Written, not run.
+#[test]
+fn striatrackorderdragescmore_entry_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert_eq!(face.entry(), Some(""), "the entry line is open");
+    assert!(face.on(&esc()), "Escape closes the entry line");
+    assert!(face.entry().is_none());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    println!("striatrackorderdragescmore: A1's header held, entry line opened, Escape, released on A2 -> nothing moved, the click targets A2");
+}
+
+/// Headers on, `track+ audio`, V1's first clip selected and painted: a press on the preview picture's left edge begins a
+/// crop drag; a press on A1's header (the crop drag still live) holds A1; Escape drops the crop drag (taken by
+/// `crop_drag_on`, `Face::key` never runs) and the hold too; the release over A2's header moves nothing. Written, not run.
+#[test]
+fn striatrackorderdragescmore_crop_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.state.select(0, 0).unwrap();
+    let _ = face.paint();
+    let s = face.still().expect("a preview still").clone();
+    let l = face.layout();
+    let q = SizePolicy::Letterbox.place(s.width as usize, s.height as usize, l.w as usize, l.preview_h as usize).dst;
+    let (qx, ym) = (q.x as f64, (q.y + q.h / 2) as f64);
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    assert!(face.on(&button(true, qx, ym)));
+    assert!(face.crop_dragging().is_some(), "a live crop drag");
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.on(&esc()), "Escape drops the crop drag");
+    assert!(face.crop_dragging().is_none());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    println!("striatrackorderdragescmore: a live crop drag, A1's header held, Escape, released on A2 -> nothing moved");
+}
+
+// ---- STRIATRACKORDERDRAGESCXFORMTEST (LEDGER SR10047): the placement drag's Escape drops a held header, a test (named tail block) ----
+
+/// Headers on, `track+ audio`, V1's clip at tick 12 placed (`pip off`, `scale 500`, SR9033's recipe): a press inside the
+/// placed rect begins a placement drag; a press on A1's header (the placement drag still live) holds A1; Escape drops the
+/// placement drag (taken by `xform_drag_on`, `Face::key` never runs) and the hold too; the release over A2's header moves
+/// nothing and is the click it always was (the target goes to A2). Written, not run.
+#[test]
+fn striatrackorderdragescxformtest_xform_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.state.select_at(0, 12).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("pip off"));
+    assert!(face.verb("scale 500"));
+    let _ = face.frame();
+    let lw = face.layout_for(Role::Whole).with_message(false);
+    let (sw, sh) = face.still().map(|s| (s.width, s.height)).expect("a preview still");
+    let q = SizePolicy::Letterbox.place(sw as usize, sh as usize, lw.w as usize, lw.preview_h as usize).dst;
+    let xf = face.state.selected().map(|c| c.xform).unwrap();
+    let (rx, ry) = (q.x as f64 + q.w as f64 * (xf.x as f64 + xf.s as f64 / 2.0) / 1000.0, q.y as f64 + q.h as f64 * (xf.y as f64 + xf.s as f64 / 2.0) / 1000.0);
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    assert!(face.on(&button(true, rx, ry)));
+    assert!(face.xform_dragging().is_some(), "a live placement drag");
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.xform_dragging().is_some(), "the header press leaves the placement drag live");
+    assert!(face.on(&esc()), "Escape drops the placement drag");
+    assert!(face.xform_dragging().is_none());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    println!("striatrackorderdragescxformtest: a live placement drag, A1's header held, Escape, released on A2 -> nothing moved, the click targets A2");
+}
+
+// ---- STRIATRACKORDERDRAGPAINT (LEDGER SR10021): the held header's drop line and live note (named tail block) ----
+
+/// The RGBA pixel at `(x, y)` of a `w`-wide paint.
+fn striatrackorderdragpaint_at(px: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
+    let i = (y * w + x) * 4;
+    [px[i], px[i + 1], px[i + 2], px[i + 3]]
+}
+
+/// Headers on, `track+ audio` (V1, A1, A2): A1's header pressed paints byte-identical to the rest (the pointer on its own
+/// header) and words nothing; moved over A2's header, a repaint is taken, the guide's ink runs on A2's bottom pixel row
+/// across the track area and the message reads `track drag: A1 below A2 ..` with nothing committed; over V1's header (the
+/// other kind) the line and the note go; back over A2 and released, the move is worded on `last_error` and the note is gone.
+#[test]
+fn striatrackorderdragpaint_drop_line_and_live_note() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let mv = |x: f64, y: f64| bandy::SMessage::BrowserMouseMove(x, y, 0);
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.last_error = None;
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    let below2 = (l.row_y(2) + l.row_h as i64 - 1) as usize;
+    let rest = face.paint();
+    face.on(&button(true, 5.0, mid(1)));
+    assert_eq!(face.paint(), rest, "held on its own header: nothing paints");
+    assert!(!face.message_text().unwrap_or_default().ends_with(" .."), "no live note yet");
+    assert!(face.on(&mv(5.0, mid(2))), "a new drop target repaints");
+    let held = face.paint();
+    assert_eq!(striatrackorderdragpaint_at(&held, 320, 100, below2), timeline_core::view::GUIDE, "the drop line on A2's bottom row");
+    assert_ne!(striatrackorderdragpaint_at(&rest, 320, 100, below2), timeline_core::view::GUIDE, "not painted at rest");
+    assert_eq!(face.message_text().as_deref(), Some("track drag: A1 below A2 .."));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "nothing committed while held");
+    assert!(!face.on(&mv(6.0, mid(2))), "the same target: no repaint");
+    assert_eq!(face.message_text().as_deref(), Some("track drag: A1 below A2 .."), "the same target keeps its note");
+    assert!(face.on(&mv(5.0, mid(0))), "onto V1's header: the target goes");
+    assert_eq!(face.paint(), rest, "the other kind: no drop line");
+    assert_eq!(face.note, None, "the other kind: no live note");
+    face.on(&mv(5.0, mid(2)));
+    assert!(face.on(&button(false, 5.0, mid(2))));
+    assert_eq!(face.last_error.take().as_deref(), Some("track drag: A1 below A2"));
+    assert_eq!((face.note.clone(), face.state.undo_depth()), (None, undo1 + 1), "the note goes with the release; one undo step");
+    println!("striatrackorderdragpaint: A1 held over A2 -> guide line on A2's foot, track drag: A1 below A2 ..; V1 shows nothing");
+}
+
+/// Headers on, `track+ audio`: A2's header held over A1's paints the line on A1's top row (a move up, `above`) and words
+/// `track drag: A2 above A1 ..`; Escape drops the hold, and the paint is the rest paint again with no note.
+#[test]
+fn striatrackorderdragpaint_escape_paints_rest() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.last_error = None;
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    let rest = face.paint();
+    face.on(&button(true, 5.0, mid(2)));
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(5.0, mid(1) + 4.0, 0)));
+    assert_eq!(striatrackorderdragpaint_at(&face.paint(), 320, 100, l.row_y(1) as usize), timeline_core::view::GUIDE, "the drop line on A1's top row");
+    assert_eq!(face.message_text().as_deref(), Some("track drag: A2 above A1 .."));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Escape".into())), "Escape drops the hold");
+    assert_eq!(face.note, None, "Escape clears the live note");
+    assert_eq!(face.paint(), rest, "no header held: the rest paint");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "nothing committed");
+    println!("striatrackorderdragpaint: A2 held over A1 -> line on A1's top, track drag: A2 above A1 ..; Escape -> the rest paint");
+}
+
+// ---- STRIAFACENOTEUSERS (LEDGER SR9938): synchronous word successes on the face note (named tail block) ----
+/// `track-up`, the marker words and `frame` write their success line (text unchanged) on the face note with `last_error`
+/// cleared; each refusal stays on `last_error` and leaves no note.
+#[test]
+fn striafacenoteusers_successes_on_note() {
+    let (mut face, _) = striatrackreorder_face();
+    assert!(face.verb("track-up"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("track-up: V2 above V1")));
+    face.state.select_at(0, 5).unwrap();
+    assert!(face.verb("track-up"));
+    assert_eq!((face.last_error.take(), face.note.take()), (Some(format!("track-up: {}", EditError::NoTrack)), None));
+    let mut f = striamarkers_face();
+    f.state.seek(12);
+    assert!(f.verb("mark"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("marked M1 at 00:00:00:12")));
+    assert!(f.verb("unmark"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("unmarked M1 at 00:00:00:12")));
+    assert!(f.verb("unmark"));
+    assert_eq!((f.last_error.take().as_deref(), f.note.take()), (Some("unmark: no marker at 00:00:00:12"), None));
+    assert!(f.verb("frame"));
+    assert_eq!((f.last_error.take().as_deref(), f.note.take()), (Some("frame: no file (no document path)"), None));
+    println!("striafacenoteusers: track-up / mark / unmark successes on the note; their refusals on last_error");
+}
+
+// ---- STRIAFACENOTEJOBS (LEDGER SR10033): job success and progress lines on the face note (named tail block) ----
+/// The loudness reading, the normalize gain line and the proxy build's start and finish are the face note with `last_error`
+/// cleared (text unchanged); a cancel, a refusal and `busy` stay on `last_error` and leave the note as it stood.
+#[test]
+fn striafacenotejobs_job_lines_on_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("loudness"));
+    assert!(face.wait_loudness());
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("loudness: ")));
+    assert!(face.verb("loudness"));
+    assert!(face.verb("loudness"));
+    assert!(face.wait_loudness());
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("loudness: cancelled"), None), "a cancel stays an error");
+    let (mut n, _) = strianormalize_face();
+    assert!(n.verb("normalize"));
+    assert!(n.last_error.is_none(), "{:?}", n.last_error);
+    assert!(n.note.take().is_some_and(|l| l.starts_with("normalize: peak ")));
+    assert!(n.verb("normalize 3"));
+    assert_eq!((n.last_error.take().as_deref(), n.note.take()), (Some("normalize: target above 0 dBFS"), None));
+    let (dir, _, _, mut p, _) = striaproxyoff_face("facenotejobs");
+    assert!(p.verb("proxy"));
+    assert_eq!((p.last_error.take().as_deref(), p.note.take()), (Some("proxy: no clip selected"), None));
+    p.state.select(0, 0).unwrap();
+    assert!(p.verb("proxy") && p.last_error.is_none());
+    assert!(p.note.take().is_some_and(|l| l.starts_with("proxy: A: building (new) -> ")));
+    assert!(p.wait_proxy());
+    assert!(p.last_error.is_none() && p.note.take().is_some_and(|l| l.starts_with("proxy: A: 50 frames -> ")));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striafacenotejobs: loudness / normalize / proxy successes on the note; cancel and refusals on last_error");
+}
+
+// ---- STRIAFACENOTEPROXYWORDS (LEDGER SR10045): the proxy words' lines on the face note (named tail block) ----
+/// `proxy off`, `proxy purge`, `proxy purge all` and the open-time auto-attach put their completion lines on the face note
+/// with `last_error` cleared (text unchanged); a refusal and a line with a busy part stay on `last_error`, the note untouched.
+#[test]
+fn striafacenoteproxywords_lines_on_note() {
+    let (dir, pa, pb, mut face, tl) = striaproxyoff_face("facenoteproxywords");
+    let a = tl.sources[0].id;
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.wait_proxy() && face.has_proxy(a));
+    let _ = face.note.take();
+    let paths = vec![("A".into(), pa.clone()), ("B".into(), pb.clone())];
+    let (t2, s2) = synth_fixture();
+    let mut fresh = Face::new(EditorState::new(t2), s2, (320, 160), PixelOrder::Rgba, false).with_reel_paths(paths);
+    assert_eq!((fresh.last_error.take(), fresh.note.take().as_deref()), (None, Some("proxy: attached A")), "an open-time attach is the note");
+    assert!(face.verb("proxy off"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("proxy: A: off (the preview reads the original)")));
+    assert!(face.verb("proxy off"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("proxy: A: no proxy attached")), "a completed outcome");
+    assert!(face.verb("proxy purge"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("proxy: A: no proxy attached; ")));
+    face.hold_proxy_at(Some(3));
+    assert!(face.verb("proxy") && face.proxying());
+    let _ = face.note.take();
+    assert!(face.verb("proxy purge all"));
+    let line = face.last_error.take().unwrap_or_default();
+    assert!(line.starts_with("proxy: purge all: A: busy ("), "{line}");
+    assert_eq!(face.note, None, "a busy part keeps the line on last_error");
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    let _ = face.last_error.take();
+    let (t3, s3) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(t3), s3, (320, 160), PixelOrder::Rgba, false);
+    for word in ["proxy off", "proxy purge"] {
+        assert!(bare.verb(word));
+        assert_eq!((bare.last_error.take().as_deref(), bare.note.take()), (Some("proxy: no clip selected"), None), "{word}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striafacenoteproxywords: off / purge / purge all / auto-attach completions on the note; refusals and busy on last_error");
+}
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line on the face note (named tail block) ----
+/// `undo <n>` / `redo <n>` that land write their line (text unchanged) on the face note with `last_error` cleared; a
+/// refused count moves nothing and stays on `last_error`, leaving no note.
+#[test]
+fn striafacenoteundo_landing_on_note() {
+    let (mut face, split, top) = striaundojump_face();
+    assert!(face.verb("undo 2"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("undo 2: back to before \"delete\"")));
+    assert_eq!(face.state.timeline, split);
+    assert!(face.verb("undo 9"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("undo: \"9\" is not a count 1..=1"), None));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
+    assert!(face.verb("redo 2"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("redo 2: forward to after \"slip+\"")));
+    assert_eq!(face.state.timeline, top);
+    assert!(face.verb("redo 1"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("redo: nothing to redo"), None));
+    println!("striafacenoteundo: undo 2 / redo 2 landings on the note; undo 9 / redo 1 refusals on last_error");
+}
+
+// ---- STRIAFACENOTEHISTORY (LEDGER SR10051): the history line on the face note alone (named tail block) ----
+/// `history` / `history <n>` write their line (text unchanged, SR9027's redo entries included) on the face note with
+/// `last_error` cleared, so the row shows it at once; the count refusal stays on `last_error` and leaves no note.
+#[test]
+fn striafacenotehistory_line_on_note() {
+    let (mut face, _split, _top) = striaundojump_face();
+    assert!(face.verb("history"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("history: 3 slip+ | 2 delete | 1 split")));
+    assert!(face.verb("undo 2"));
+    face.note = None;
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip+"));
+    assert_eq!(face.message_text(), face.note.clone(), "the row shows the note with nothing taken");
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history x".into() }));
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("history: \"x\" is not a count 1..=256"), None));
+    assert!(face.verb("history 1"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("history: 1 split || redo: r1 delete")));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
+    println!("striafacenotehistory: history / history 1 on the note; history x on last_error");
+}
+
+// ---- STRIAFACENOTEAUTOSAVE (LEDGER SR10053): the autosave offers on the face note (named tail block) ----
+/// The open-time offers (SR883's autosave, SR972's kept file, both joined) are the face note with `last_error` None; a
+/// refusal standing before `with_doc` stays on `last_error` and the offer stands beneath it on the note.
+#[test]
+fn striafacenoteautosave_offers_on_note() {
+    let (tl0, src, doc, _) = striaautosavemore_doc("noteauto", true, false);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    let offer = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it";
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some(offer)));
+    let (tl0, src, doc, _) = striaautosavemore_doc("noteboth", true, true);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    let both = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it; cut.autosave.1.edl too: the word recover 1 loads it";
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some(both)));
+    let (tl0, src, doc, _) = striaautosavemore_doc("notestanding", false, true);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.last_error = Some("an earlier message".into());
+    let mut face = face.with_doc(Some(doc.as_path()));
+    let kept = "autosave: cut.autosave.1.edl is newer than cut.edl; the word recover 1 loads it";
+    assert_eq!((face.last_error.take().as_deref(), face.note.take().as_deref()), (Some("an earlier message"), Some(kept)), "the refusal stays; the offer stands beneath it");
+    println!("striafacenoteautosave: both offers on the note; a standing refusal stays on last_error");
+}
+
+// ---- STRIASHIFTCLICKSNAPMOVE (LEDGER SR9962): a still click at zoom 4 stays a click, Shift or plain (named tail block) ----
+
+/// synth_fixture with A1 emptied, zoom 4, the playhead at 24 (V1's third clip starts at 25, 4 px off): a Shift press and
+/// release on that clip at one point adds it to the set and moves nothing; a plain press and release there selects it and
+/// moves nothing (before SR9962 both snapped the clip onto the playhead).
+#[test]
+fn striashiftclicksnapmove_face_still_click_at_zoom_four() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips.clear();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = 4;
+    face.state.seek(24);
+    let (x, y) = face.layout().point(0, 30);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "Shift still click");
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2)]));
+    face.state.deselect();
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "plain still click");
+    assert_eq!(face.state.selection, Some((0, 2)));
+    println!("striashiftclicksnapmove face: zoom 4, playhead 24 -> a still Shift / plain click on 25..35 moves nothing");
+}
+
+// ---- STRIASTILLCLICKSNAPTRIM (LEDGER SR9999): a still press on the selected clip's trim handle is never snapped into a trim (named tail block) ----
+
+/// synth_fixture with A1 emptied, V1's B (10..20) selected, zoom 4, the playhead at 21 (4 px off B's out 20): a Shift
+/// press and release on B's out handle at one point (a ripple) changes nothing; a plain press and release there is the
+/// click (the playhead to the tick under it, B kept selected) and trims nothing (before SR9999 both trimmed B to 21).
+#[test]
+fn striastillclicksnaptrim_face_still_handle_at_zoom_four() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips.clear();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = 4;
+    face.state.select(0, 1).unwrap();
+    face.state.seek(21);
+    let l = face.layout();
+    let (x, y) = (l.x_of(20) as f64 - 1.0, l.point(0, 19).1);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "Shift still press");
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 21));
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "plain still press");
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), l.tick_at(x)));
+    println!("striastillclicksnaptrim face: zoom 4, playhead 21 -> a still Shift / plain press on B's out handle trims nothing");
+}
+
+// ---- STRIASTILLCLICKSNAPEDGE (LEDGER SR10001): a still press on a transition or crossfade edge is never snapped into a length change (named tail block) ----
+
+/// synth_fixture with a 4-tick dissolve on V1's cut 10 (its right edge at 14), zoom 4, the playhead at 15 (4 px off the
+/// edge): a press and release on the widget's right edge zone at one point changes nothing (no length change, no undo
+/// step, no refusal) and the transition stays selected (before SR10001 the release made the dissolve 5 ticks).
+#[test]
+fn striastillclicksnapedge_face_still_edge_at_zoom_four() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = 4;
+    face.state.seek(15);
+    let l = face.layout();
+    let (_, y0, _, y1) = l.transition_rect(0, &tl.tracks[0].transitions[0]);
+    let (x, y) = (l.x_of(14) as f64 - 1.0, (y0 + y1) as f64 / 2.0);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TransitionOut));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "still edge press");
+    assert_eq!(face.state.transition, Some((0, 0)));
+    println!("striastillclicksnapedge face: zoom 4, playhead 15 -> a still press on the dissolve's right edge changes nothing");
+}
+
+// ---- STRIATITLEINKFIELD (LEDGER SR9976): the Ink Field button restyles the selected title's ink through the entry line (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). `title-ink-edit` opens `title-style ink=FFFFFF `; seven BackSpaces (the
+/// trailing space and the six digits), typing `FF0000` and Return make T1's ink FF0000 with its size and alignment kept, in
+/// one undo step; reopened it holds `ink=FF0000` and refired unchanged is no step; one undo restores FFFFFF; a bad hex is the
+/// existing style refusal with no step.
+#[test]
+fn striatitleinkfield_ink_through_the_entry() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::TitleStyle;
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    let style = |f: &Face| f.state.timeline.source_by_reel("T1").map(|s| s.title_style);
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT));
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-ink-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), face.state.undo_depth()), (Some("title-style ink=FFFFFF "), d), "the press commits nothing");
+    for _ in 0..7 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert!(face.on(&SMessage::BrowserText("FF0000".into())));
+    assert_eq!(face.entry(), Some("title-style ink=FF0000"));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let red = TitleStyle { ink: [0xFF, 0x00, 0x00], ..TitleStyle::DEFAULT };
+    assert_eq!((face.entry(), style(&face), face.state.undo_depth()), (None, Some(red), d + 1), "size and align kept, one step");
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.entry(), Some("title-style ink=FF0000 "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(red), d + 1), "an unchanged ink, no step");
+    assert!(face.verb("title-style ink=GG0000"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style ink=GG0000: no such title style")));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(red), d + 1), "a bad hex, no step");
+    assert!(face.state.undo());
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT), "one undo restores the old ink");
+    println!("striatitleinkfield: title-ink-edit -> FF0000 -> Return = ink FF0000, one undo step; unchanged no step; GG0000 refused");
+}
+
+/// Nothing selected, and a media clip selected (V1 clip 0): `title-ink-edit` is the one refusal on the message row; the
+/// entry stays closed and nothing commits.
+#[test]
+fn striatitleinkfield_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, TITLE_INK_EDIT_REFUSAL, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
+    println!("striatitleinkfield: no selection / a media clip -> {TITLE_INK_EDIT_REFUSAL}");
+}
+
+// ---- STRIATITLESIZEFIELD (LEDGER SR9940): the Size Field button restyles the selected title's size and alignment through the entry line (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). `title-size-edit` opens `title-style size=10 align=centre `; 21 BackSpaces
+/// (the trailing space and both pairs), typing `size=20 align=left` and Return make T1 size 20, left, its ink kept, in one
+/// undo step; reopened it holds `size=20 align=left` and refired unchanged is no step; a size off the range is the existing
+/// style refusal with no step; one undo restores the default.
+#[test]
+fn striatitlesizefield_size_through_the_entry() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::{TitleAlign, TitleStyle};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    let style = |f: &Face| f.state.timeline.source_by_reel("T1").map(|s| s.title_style);
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT));
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-size-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), face.state.undo_depth()), (Some("title-style size=10 align=centre "), d), "the press commits nothing");
+    for _ in 0..21 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert_eq!(face.entry(), Some("title-style "));
+    assert!(face.on(&SMessage::BrowserText("size=20 align=left".into())));
+    assert_eq!(face.entry(), Some("title-style size=20 align=left"));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let big = TitleStyle { size: 20, align: TitleAlign::Left, ..TitleStyle::DEFAULT };
+    assert_eq!((face.entry(), style(&face), face.state.undo_depth()), (None, Some(big), d + 1), "ink kept, one step");
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.entry(), Some("title-style size=20 align=left "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(big), d + 1), "an unchanged style, no step");
+    assert!(face.verb("title-style size=60"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style size=60: no such title style")));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(big), d + 1), "a size off the range, no step");
+    assert!(face.state.undo());
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT), "one undo restores the old size and alignment");
+    println!("striatitlesizefield: title-size-edit -> size=20 align=left -> Return = 20 left, one undo step; unchanged no step; size=60 refused");
+}
+
+/// Nothing selected, and a media clip selected (V1 clip 0): `title-size-edit` is its own refusal on the message row and
+/// `title-ink-edit` keeps its own; the entry stays closed and nothing commits.
+#[test]
+fn striatitlesizefield_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, TITLE_INK_EDIT_REFUSAL, TITLE_SIZE_EDIT_REFUSAL, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
+    println!("striatitlesizefield: no selection / a media clip -> {TITLE_SIZE_EDIT_REFUSAL}");
+}
+
+// ---- STRIATITLEINKFIELDNOTE (LEDGER SR10000): a typed title-style writes the title style note (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). A typed `title-style size=20 align=left` is one undo step and writes the
+/// note `title style: 20 left FFFFFF` the message row reads; refired unchanged it writes the same note with no step; a bad
+/// hex sent as an input is the style refusal with no note; bare `title-style` notes the default style.
+#[test]
+fn striatitleinkfieldnote_typed_word_notes() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    assert_eq!(face.note, None);
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-style size=20 align=left"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.undo_depth(), d + 1, "one undo step");
+    assert_eq!(face.note.as_deref(), Some("title style: 20 left FFFFFF"));
+    assert_eq!(face.message_text().as_deref(), Some("title style: 20 left FFFFFF"), "the message row reads the note");
+    face.note = None;
+    assert!(face.verb("title-style size=20 align=left"));
+    assert_eq!(face.state.undo_depth(), d + 1, "an unchanged style, no step");
+    assert_eq!(face.note.as_deref(), Some("title style: 20 left FFFFFF"), "an unchanged style still notes");
+    assert!(face.on(&SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "title-style ink=GG0000".into() }));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style ink=GG0000: no such title style")));
+    assert_eq!((face.note.as_deref(), face.state.undo_depth()), (None, d + 1), "a refusal, no note, no step");
+    assert!(face.verb("title-style"));
+    assert_eq!(face.note.as_deref(), Some("title style: 10 centre FFFFFF"), "bare resets and notes the default");
+    println!("striatitleinkfieldnote: typed title-style -> title style: 20 left FFFFFF; unchanged notes, no step; refusal no note");
+}
+
+/// The Size Field's Return fires the typed word, so it writes the note too; a media clip selected is the refusal, no note.
+#[test]
+fn striatitleinkfieldnote_entry_return_notes() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    assert!(face.verb("title-size-edit"));
+    for _ in 0..21 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert!(face.on(&SMessage::BrowserText("size=25 align=right".into())));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("title style: 25 right FFFFFF"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.on(&SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "title-style size=20".into() }));
+    assert_eq!(face.last_error.take().as_deref(), Some("title-style size=20: no such source"));
+    assert_eq!(face.note, None, "a refusal writes no note");
+    println!("striatitleinkfieldnote: Size Field Return -> title style: 25 right FFFFFF; a media clip refused, no note");
+}
+
+// ---- STRIASEQFACEDIALOG (LEDGER SR9961): the Seq File button opens the entry line on a seq import (named tail block) ----
+// `seq-edit` opens SR9097's entry line holding `seq <first free SEQn> <the document's folder>/`; Return fires SR9122's
+// unchanged `seq` word in ONE commit. Written, not run here.
+
+/// A document beside the three-file pattern: the press opens `seq SEQ1 <folder>/frame_%04d.png` (the folder's one run
+/// offered, STRIASEQFACEDIALOGSCAN SR10014) with nothing committed; Return imports the offer: reel SEQ1 (3 ticks) in one
+/// undo step, the entry line closed.
+#[test]
+fn striaseqfacedialog_folder_then_return_imports() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialog-folder");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let path = std::path::Path::new(&folder).join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.last_error, None);
+    let opened = format!("seq SEQ1 {folder}frame_%04d.png"); // STRIASEQFACEDIALOGSCAN (SR10014): the folder's run offered
+    assert!(opened.ends_with("/frame_%04d.png"), "{opened}"); // STRIASEQFACEDIALOGSCAN (SR10014): the offer after the folder
+    assert_eq!(face.entry(), Some(opened.as_str()));
+    assert_eq!(face.state.undo_depth(), 0, "the press commits nothing");
+    face.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SEQ1").expect("the new reel");
+    assert_eq!(s.duration, 3, "3 files, one per tick");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    assert!(face.dirty());
+    println!("striaseqfacedialog: \"{opened}\" + Return -> reel SEQ1 3 ticks, one commit");
+}
+
+/// A reel SEQ1 already held: the press opens `seq SEQ2 ` (no document, no folder); Escape closes it with no commit.
+#[test]
+fn striaseqfacedialog_taken_reel_and_escape() {
+    use bandy::SMessage;
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    tl.add_source("SEQ1", 10);
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some("seq SEQ2 "));
+    face.on(&SMessage::BrowserKey("Escape".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(!face.dirty());
+    println!("striaseqfacedialog: SEQ1 taken -> \"seq SEQ2 \"; Escape -> closed, no commit");
+}
+// ---- STRIASEQFACEDIALOGSCAN (LEDGER SR10014): the Seq File press offers the folder's numbered runs (named tail block) ----
+// With a document folder the press offers the folder's first numbered run as the pattern (timeline_core `seq::dir_runs`,
+// byte order of stem then suffix), a press again the next, wrapping; no run keeps SR9961's line. Written, not run here.
+
+/// The three-frame run plus two files `take_1.png` / `take_2.png` beside it: the press offers `frame_%04d.png`, a press
+/// again `take_%d.png`, a third wraps; nothing is committed by any press; Return imports the offered frame run.
+#[test]
+fn striaseqfacedialogscan_offer_cycles_then_imports() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialogscan-cycle");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let dir = std::path::Path::new(&folder);
+    std::fs::write(dir.join("take_1.png"), b"").unwrap();
+    std::fs::write(dir.join("take_2.png"), b"").unwrap();
+    let path = dir.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    let frames = format!("seq SEQ1 {folder}frame_%04d.png");
+    let takes = format!("seq SEQ1 {folder}take_%d.png");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(frames.as_str()), "the first run in byte order");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(takes.as_str()), "a press again offers the next run");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(frames.as_str()), "and wraps");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), 0, "no press commits");
+    assert!(!face.dirty());
+    face.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SEQ1").expect("the new reel");
+    assert_eq!(s.duration, 3, "3 files, one per tick");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    println!("striaseqfacedialogscan: frame_%04d.png -> take_%d.png -> frame_%04d.png; Return -> reel SEQ1 3 ticks, one commit");
+}
+
+/// A document folder holding no numbered run (only the document): the press opens SR9961's `seq SEQ1 <folder>/`.
+#[test]
+fn striaseqfacedialogscan_no_run_keeps_folder() {
+    let d = common::fresh_dir("striaseqfacedialogscan", "norun");
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    let opened = format!("seq SEQ1 {}/", d.display());
+    assert_eq!(face.entry(), Some(opened.as_str()));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaseqfacedialogscan: no run -> \"{opened}\"");
+}
+// ---- STRIASEQFACEDIALOGSCANCOUNT (LEDGER SR10032): the offered run's count on the entry hint (named tail block) ----
+// While the entry holds the line the Seq File press offered, the dim entry hint names the run's place, both counts and the
+// press-again cycle; a typed char, or no run, leaves SR9193's hint (None for a seq line). Written, not run here.
+
+/// SR10014's two-run fixture (frame_0007..9.png, take_1.png / take_2.png): the hint follows the cycle and wraps; a typed
+/// char drops it; nothing is committed.
+#[test]
+fn striaseqfacedialogscancount_hint_cycles() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialogscancount-cycle");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let dir = std::path::Path::new(&folder);
+    std::fs::write(dir.join("take_1.png"), b"").unwrap();
+    std::fs::write(dir.join("take_2.png"), b"").unwrap();
+    let path = dir.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint().as_deref(), Some("run 2 of 2 runs, 2 files; Seq File again: the next"));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"), "wraps");
+    face.on(&SMessage::BrowserText("x".into()));
+    assert_eq!(face.entry_hint(), None, "the line is no longer the offer");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), 0, "no press commits");
+    assert!(!face.dirty());
+    println!("striaseqfacedialogscancount: run 1 of 2 (3 files) -> run 2 of 2 (2 files) -> run 1 of 2; typed x -> no hint");
+}
+
+/// No run in the document folder, or no document: the press opens SR9961's line and the hint stays None.
+#[test]
+fn striaseqfacedialogscancount_no_run_no_hint() {
+    let d = common::fresh_dir("striaseqfacedialogscancount", "norun");
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint(), None, "no run, no note");
+    let mut bare = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    assert!(bare.verb("seq-edit"));
+    assert_eq!(bare.entry(), Some("seq SEQ1 "));
+    assert_eq!(bare.entry_hint(), None, "no document, no note");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaseqfacedialogscancount: no run / no document -> no hint");
+}
+
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the armed grade slider (named tail block) ----
+
+/// `grade-slider` sits before `help`; bare it cycles off -> bright -> contrast -> sat -> off, a name sets it, a wrong
+/// form is refused by the one usage line; none of it commits, dirties or moves the playhead.
+#[test]
+fn striagradeslider_word_cycles_and_refuses() {
+    let at = VERBS.iter().position(|x| *x == "grade-slider").expect("a VERBS word");
+    let help_at = VERBS.iter().position(|x| *x == "help").expect("help");
+    assert!(at < help_at && VERBS.last() == Some(&"help"), "grade-slider before help, help last");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    for want in ["bright", "contrast", "sat", "off", "bright"] {
+        assert!(face.verb("grade-slider"));
+        assert_eq!((face.last_error.clone(), face.note.clone()), (None, Some(format!("grade-slider: {want}"))));
+    }
+    assert!(face.verb("grade-slider sat"));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: sat"));
+    assert!(face.verb("grade-slider off"));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: off"));
+    for bad in ["grade-slider hue", "grade-slider bright sat"] {
+        assert!(face.verb(bad), "{bad}");
+        assert_eq!(face.last_error.take().as_deref(), Some(stria::nle_face::GRADE_SLIDER_USAGE), "{bad}");
+    }
+    assert!(!face.verb("grade-sliders"), "only the word itself");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.playhead), (&tl, 0, 0));
+    assert!(!face.dirty(), "a view word");
+    println!("striagradeslider: bright -> contrast -> sat -> off cycle, usage refusals, no commit");
+}
+
+/// Armed on bright, a press on the selected V1 clip's body and a half-swing right read `grade-slider: bright 500 ..`
+/// while held and commit ONE undo step on release; with the slider off the same press begins a move as before.
+#[test]
+fn striagradeslider_armed_drag_commits_once() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    let l = face.layout();
+    let (x0, x1) = (l.x_of(0), l.x_of(10));
+    let (x, y) = (((x0 + x1) / 2) as f64, l.row_y(0) as f64 + 20.0);
+    let half = timeline_core::view::pan_half(x0, x1) as f64;
+    let button = |down: bool, x: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    face.on(&button(true, x));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(stria::nle_face::DragKind::Move), "off: the body press moves");
+    face.on(&button(false, x));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(face.verb("grade-slider bright"));
+    face.on(&button(true, x));
+    assert!(face.dragging().is_none(), "armed: no timeline drag");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(x + half / 2.0, y, 0)));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: bright 500 contrast 0 sat 0 .."));
+    assert_eq!(face.state.undo_depth(), 0, "nothing committed while held");
+    face.on(&button(false, x + half / 2.0));
+    assert_eq!((face.state.timeline.tracks[0].clips[0].grade.brightness, face.state.undo_depth()), (500, 1));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("grade-slider: bright 500 contrast 0 sat 0")));
+    assert_eq!(face.state.timeline.tracks[0].clips[0].at, 0, "the clip did not move");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striagradeslider: off -> move; armed half swing -> bright 500, one undo step");
+}
+
+// ---- STRIADRAGSHOWNSCRUB (LEDGER SR9985): a scrub's preview kept across its steps (named tail block) ----
+
+/// synth_fixture: an Alt-press (no snap) on the ruler at tick 5 scrubs; three steps (ticks 9, 13, 17) each seek the
+/// playhead to the step's tick, and a paint after each replays the live drag's preview ONCE for the whole scrub (SR936's
+/// slot keys a scrub on whether it moved, timeline_core view.rs `shown_key`). The last paint's bytes equal a paint after
+/// `drag_shown_reset` (a fresh replay of the same scrub). Written, not run.
+#[test]
+fn striadragshownscrub_face_scrub_one_replay() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let l = face.layout();
+    let y = l.ruler_y as f64 + 2.0;
+    let x_at = |t: i64| l.x_of(t) as f64 + l.zoom as f64 / 2.0;
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x_at(5), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Scrub), "the ruler press scrubs");
+    let mut last = Vec::new();
+    for t in [9i64, 13, 17] {
+        face.on(&bandy::SMessage::BrowserMouseMove(x_at(t), y, 0));
+        let d = *face.dragging().expect("the scrub is live");
+        assert!(d.moved(), "tick {t}: the scrub moved");
+        assert_eq!(Some(face.state.playhead), d.scrub_tick(), "tick {t}: the step seeked the playhead");
+        last = face.paint();
+        assert_eq!(face.drag_replays(), 1, "tick {t}: one replay per scrub, not per step");
+    }
+    face.drag_shown_reset();
+    assert!(face.paint() == last, "the kept preview paints a fresh replay's bytes");
+    assert_eq!(face.drag_replays(), 2, "the reset's one replay");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x_at(17), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
+    println!("striadragshownscrub: 3 scrub steps = 1 replay, kept == fresh");
+}
+// ---- STRIADRAGSHOWNSQUEEZE (LEDGER SR10011): a squeeze step at equal zoom replays the drag preview (named tail block) ----
+
+/// synth_fixture at ZOOM_MIN: an Alt-press on the ruler at tick 5 scrubs, a step to tick 9 and a paint replay the live
+/// drag once; `zoom_at(-1, ..)` keeps the zoom and doubles the squeeze, and the next paint replays once more (SR936's slot
+/// keys `EditorState::scale`, timeline_core view.rs `DragShown::get`); a repaint is a hit, and its bytes equal a paint
+/// after `drag_shown_reset`. `zoom_at` is called directly: the wheel road during a drag was not measured. Written, not run.
+#[test]
+fn striadragshownsqueeze_face_squeeze_replays() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, ZOOM_MIN, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = ZOOM_MIN;
+    let l = face.layout();
+    let y = l.ruler_y as f64 + 2.0;
+    let x_at = |t: i64| l.x_of(t) as f64 + l.zoom as f64 / 2.0;
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x_at(5), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Scrub), "the ruler press scrubs");
+    face.on(&bandy::SMessage::BrowserMouseMove(x_at(9), y, 0));
+    assert!(face.dragging().is_some_and(|d| d.moved()), "the scrub moved");
+    face.paint();
+    assert_eq!(face.drag_replays(), 1, "the moved scrub's one replay");
+    assert!(face.zoom_at(-1, x_at(9)), "a zoom- step at ZOOM_MIN moves the scale");
+    assert_eq!(face.state.scale(), (ZOOM_MIN, 2), "the zoom held, the squeeze doubled");
+    face.paint();
+    assert_eq!(face.drag_replays(), 2, "a squeeze step at equal zoom replays");
+    let last = face.paint();
+    assert_eq!(face.drag_replays(), 2, "an unchanged scale is a hit");
+    face.drag_shown_reset();
+    assert!(face.paint() == last, "the kept preview paints a fresh replay's bytes");
+    assert_eq!(face.drag_replays(), 3, "the reset's one replay");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x_at(9), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
+    println!("striadragshownsqueeze: a squeeze step at equal zoom = 1 replay, kept == fresh");
+}
+
+// ---- STRIADRAGSHOWNSOURCE (LEDGER SR10027): a source change during a source drag replays the drag preview (named tail block) ----
+
+/// synth_fixture with reel 1 loaded for video and audio: an Alt-press in the preview band begins a source drag, a move onto
+/// V1 at tick 15 and a paint replay it once; the Alt+u key (KEYS `unload`, through `Face::key`, no drag gate) unloads the
+/// source with the drag still live, and the next paint replays once more (timeline_core view.rs `DragShown::get` keys the
+/// loaded source for a Source drag); the release lays nothing and words the refusal. Written, not run.
+#[test]
+fn striadragshownsource_face_unload_key_replays() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    let tl0 = face.state.timeline.clone();
+    let l = face.layout();
+    assert!(10 < l.ruler_y, "the press is in the preview band");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the preview band press drags the source");
+    let (x, y) = l.point(0, 15);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    face.paint();
+    assert_eq!(face.drag_replays(), 1, "the moved source drag's one replay");
+    face.on(&bandy::SMessage::BrowserKey("Alt+u".into()));
+    assert!(face.state.source.is_none(), "Alt+u unloads mid-drag");
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the drag stays live");
+    face.paint();
+    assert_eq!(face.drag_replays(), 2, "a source change during a source drag replays");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing loaded: nothing laid");
+    assert!(face.last_error.is_some(), "the release words the refusal");
+    println!("striadragshownsource: an unload mid-drag = 1 replay, the release refused");
+}
+// ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
+
+/// synth_fixture with reel 1 (B) loaded, the playhead at 20: an Alt-press in the preview band begins a source drag and a
+/// move onto V1 at tick 15 rebuilds the paint's video-only view once (its still the drag's shown timeline at 20); loading
+/// reel 0 (A) mid-drag leaves the edit count and SR9282's selection / set equal, and the next paint rebuilds the view once
+/// more (nle_face.rs `drag_key` holds view's `shown_source`), its still A's drop, not B's; a repaint is a hit. Written, not run.
+#[test]
+fn striadragpreviewsource_face_source_change_rebuilds_picture() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, preview, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let (_, fresh) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    face.state.seek(20);
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 1, "no drag: one view");
+    let l = face.layout();
+    assert!(10 < l.ruler_y, "the press is in the preview band");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the preview band press drags the source");
+    let (x, y) = l.point(0, 15);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 2, "the moved source drag's one view");
+    let shown_b = face.dragging().and_then(|d| d.shown(&face.state)).expect("B's drop is shown");
+    let want_b = preview(&shown_b.timeline, &fresh, 20).unwrap();
+    assert_eq!(face.still(), want_b.as_ref(), "the picture is B's drop");
+    let edits = face.state.edits();
+    assert_eq!(face.state.load_source(SourceId(0), &[Kind::Video, Kind::Audio]), Ok(()));
+    assert_eq!(face.state.edits(), edits, "a load is not an edit");
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the drag stays live");
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 3, "a source change during a source drag rebuilds the picture");
+    let shown_a = face.dragging().and_then(|d| d.shown(&face.state)).expect("A's drop is shown");
+    let want_a = preview(&shown_a.timeline, &fresh, 20).unwrap();
+    assert_ne!(want_a, want_b, "A's frame at 20 is not B's");
+    assert_eq!(face.still(), want_a.as_ref(), "the picture is A's drop");
+    face.paint_role(Role::Whole);
+    assert_eq!(face.preview_views(), 3, "an unchanged source is a hit");
+    println!("striadragpreviewsource: a source change mid-drag = 1 view, the picture A's drop");
+}
+
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles drawn before a press (named tail block) ----
+
+/// STRIACROPDRAGHANDLES (SR9984): on one Surface a bare move onto the preview picture's left edge repaints and the face
+/// paints the grab's handle there in SELECT; a move to the uncropped picture's middle repaints it away; a further middle
+/// move asks no repaint; the hover edits nothing.
+#[test]
+fn striacropdraghandles_face_hover_repaints() {
+    let (mut face, (qx, _, qw, _), ym) = striacropmore_face();
+    let plain = face.paint();
+    let w = face.layout().w as usize;
+    let o = (ym as usize * w + qx as usize) * 4;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the left edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &timeline_core::view::SELECT, "the left edge's handle");
+    assert!(face.crop_dragging().is_none(), "no press, no drag");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0, ym, 0)), "off the edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &plain[o..o + 4], "the handle gone");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0 + 1.0, ym, 0)), "a middle move: nothing to repaint");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, depth, false), "hover edits nothing");
+    println!("striacropdraghandles: left-edge hover lit at ({qx}, {ym}), gone in the middle");
+}
+
+/// STRIACROPDRAGHANDLES (SR9984): split, a preview-Surface move onto the picture's left edge repaints and the preview
+/// Surface paints the handle; a tracks-Surface move unlights it with a repaint.
+#[test]
+fn striacropdraghandles_split_preview_hover() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1);
+    face.state.select(0, 0).unwrap();
+    let _ = face.frames();
+    let s = face.still().expect("a preview still").clone();
+    let l = face.layout_for(stria::nle_face::Role::Preview);
+    let q = SizePolicy::Letterbox.place(s.width as usize, s.height as usize, l.w as usize, l.preview_h as usize).dst;
+    let (qx, ym) = (q.x as f64, (q.y + q.h / 2) as f64);
+    let o = ((q.y + q.h / 2) * l.w as usize + q.x) * 4;
+    let plain = face.paint_role(stria::nle_face::Role::Preview);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the preview picture's left edge: repaint");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &timeline_core::view::SELECT);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(5.0, 100.0, 1)), "a tracks-Surface move unlights it");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &plain[o..o + 4]);
+    assert_eq!(face.state.undo_depth(), 0);
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's cursor on the bus (named tail block) ----
+
+/// STRIACROPHOVERCURSOR (SR9971): on one Surface the cursor names the crop grab a press at the pointer would take: the
+/// picture's left edge `ew-resize` (once), its top edge `ns-resize`, the top-left corner `nwse-resize`, the top-right
+/// corner `nesw-resize`; a press on the left edge begins the crop drag and a move to the middle keeps `ew-resize`;
+/// Escape drops it; nothing is edited.
+#[test]
+fn striacrophovercursor_face_cursor_names_the_crop_grab() {
+    use bandy::SMessage;
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (mut face, (qx, qy, qw, _), ym) = striacropmore_face();
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    face.on(&SMessage::BrowserMouseMove(qx, ym, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the left edge");
+    assert_eq!(cur(face.cursor_changed()), None, "fired once");
+    face.on(&SMessage::BrowserMouseMove(qx + qw / 2.0, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ns-resize"), "the top edge");
+    face.on(&SMessage::BrowserMouseMove(qx, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the top-left corner");
+    face.on(&SMessage::BrowserMouseMove(qx + qw - 1.0, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nesw-resize"), "the top-right corner");
+    face.on(&SMessage::BrowserMouseMove(qx, ym, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"));
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: qx, y: ym, mods: 0, surface: 0 }));
+    assert_eq!(face.crop_dragging().map(|d| d.sides), Some(1), "a press on the left edge begins the crop drag");
+    face.on(&SMessage::BrowserMouseMove(qx + qw / 2.0, ym, 0));
+    assert_eq!(cur(face.cursor_changed()), None, "the live crop drag keeps `ew-resize`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert!(face.crop_dragging().is_none());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "the cursor edits nothing");
+    println!("striacrophovercursor: the left edge at ({qx}, {ym}) names ew-resize, held through the drag");
+}
+
+// ---- STRIABANDCURSORROLL (LEDGER SR9980): the band cursor names the roll tool's drag (named tail block) ----
+
+/// Rule: synth_fixture at 320 x 160 (V1 clips x 0..80, 80..160 butted), clip 0 selected: its out handle reads `ew-resize`;
+/// turning the roll tool on fires `col-resize` with no pointer move; a press there begins the roll drag and a move fires
+/// nothing (the live roll keeps `col-resize`); Escape edits nothing; the tool off reads `ew-resize` again. No undo step.
+#[test]
+fn striabandcursorroll_band_cursor_names_the_roll() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let tl = face.state.timeline.clone();
+    face.on(&SMessage::BrowserMouseMove(78.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the out handle, tool off: the trim");
+    assert!(face.verb("roll-tool"));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("col-resize"), "the tool on: the same spot names the roll");
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: 78.0, y: 90.0, mods: 0, surface: 0 }));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.idx, d.roll)), Some((timeline_core::view::DragKind::TrimOut, 0, true)));
+    face.on(&SMessage::BrowserMouseMove(86.0, 90.0, 0));
+    assert_eq!(cur(face.cursor_changed()), None, "the live roll drag keeps `col-resize`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert_eq!(face.state.timeline, tl, "the cancelled roll edits nothing");
+    face.on(&SMessage::BrowserMouseMove(78.0, 90.0, 0));
+    let _ = face.cursor_changed();
+    assert!(face.verb("roll-tool"));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the tool off: the trim again");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striabandcursorroll: out handle ew-resize -> roll-tool -> col-resize, live roll keeps it, tool off ew-resize");
+}
+
+// ---- STRIAWAVEFORMLANEROOM (LEDGER SR9993): a taller row shows more lanes (named tail block) ----
+
+/// STRIAWAVEFORMLANEROOM (SR9993): `PEAK_FILE_VERSION` is 2; a version 1 file (six folded lanes for a source of more than
+/// six channels) is refused, so every existing peak cache file rescans once.
+#[test]
+fn striawaveformlaneroom_v1_cache_rescans() {
+    use stria::nle::{PEAK_FILE_VERSION, peak_file_bytes, peak_file_parse};
+    use timeline_core::view::{PEAKS_PER_SEC, Peaks};
+    assert_eq!(PEAK_FILE_VERSION, 2);
+    let lane = |b: Vec<u8>| Peaks { per_sec: PEAKS_PER_SEC, buckets: b, chans: Vec::new(), lod: Vec::new() };
+    let mut p = Peaks { chans: (0..8u8).map(|k| lane(vec![k * 20; 50])).collect(), ..lane(vec![140; 50]) };
+    p.finish();
+    let bytes = peak_file_bytes(&p, 10, 20);
+    assert_eq!(peak_file_parse(&bytes, 10, 20, PEAKS_PER_SEC), Some(p), "a version 2 file of eight lanes reads back");
+    let mut v1 = bytes.clone();
+    v1[8..12].copy_from_slice(&1u32.to_le_bytes());
+    assert!(peak_file_parse(&v1, 10, 20, PEAKS_PER_SEC).is_none(), "a version 1 file rescans");
+    println!("striawaveformlaneroom: cache v{PEAK_FILE_VERSION}, eight lanes {} bytes, v1 refused", bytes.len());
+}
+// ---- STRIAOPACITYUNKEYNOTERATE (LEDGER SR10017): the Shift-click removal note on the clip's own clock (named tail block) ----
+
+/// synth_fixture with V1's B (reel B 0..10 at 10) re-made by `f` and given the points (src `p`, 40 %) and (src 8, 80 %),
+/// selected, on a fresh face (undo depth 0).
+fn striaopacityunkeynoterate_face(f: impl Fn(Clip) -> Clip, p: i64) -> (Face, Timeline) {
+    let (mut tl, src) = synth_fixture();
+    let keys = timeline_core::OpacityKeys::NONE.with(p, 40).unwrap().with(8, 80).unwrap();
+    let b = tl.tracks[0].clips[1].src;
+    tl.tracks[0].clips[1] = f(Clip::new(b, 0, 10, 10)).with_opacity_keys(keys);
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    (face, tl)
+}
+
+/// M3 (written, not run; numbers hand-worked): B at 2x covers 10..15; its point src 4 paints at `key_at(4)` = 10 + 2 = 12.
+/// A Shift-click there is ONE commit removing it, and the note names 12 (the 1x shift named 14); undo restores.
+#[test]
+fn striaopacityunkeynoterate_two_x() {
+    let (mut face, tl) = striaopacityunkeynoterate_face(|c| c.at_rate(0x2_0000), 4);
+    let pts = |f: &Face| f.state.selected().unwrap().opacity_keys.iter().collect::<Vec<_>>();
+    assert_eq!(face.state.selected().unwrap().key_at(4), 12);
+    let (x, y) = striaopacitydragpt_point(&face, 0, 12);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.additive)), Some((DragKind::Move, true)));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!(pts(&face), vec![(8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (1, None, Some("opacity key cleared at 12")));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaopacityunkeynoterate: 2x B, Shift-click on src 4 notes 12 (key_at)");
+}
+
+/// M3 (written, not run; numbers hand-worked): B reversed at 1x; its point src 2 paints at `key_at(2)` = 10 + (9 - 2) = 17.
+/// A Shift-click there removes it, and the note names 17 (the 1x shift named 12).
+#[test]
+fn striaopacityunkeynoterate_reversed() {
+    let (mut face, _) = striaopacityunkeynoterate_face(|c| c.reversed(true), 2);
+    let pts = |f: &Face| f.state.selected().unwrap().opacity_keys.iter().collect::<Vec<_>>();
+    assert_eq!(face.state.selected().unwrap().key_at(2), 17);
+    let (x, y) = striaopacitydragpt_point(&face, 0, 17);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!(pts(&face), vec![(8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (1, None, Some("opacity key cleared at 17")));
+    println!("striaopacityunkeynoterate: reversed B, Shift-click on src 2 notes 17 (key_at)");
+}
+
+// ---- STRIAPANAUTOPTSHAREHOST (LEDGER SR10035): the host press on a pan point lying on the envelope line (named tail block) ----
+
+/// On A2's clip (1, 1) (B[0,10)@10) with a 0 dB envelope (source 3 and 7) and a centred pan point at source 5 (tick 15), a
+/// plain press through `Face::press` on the point's mark (within `ENV_GRAB` of the envelope line) begins `PanPoint`, not
+/// `GainEnv`: the release moves the pan in ONE undo step and adds no gain point; with no pan point the same press is the
+/// envelope's. Written, not run.
+#[test]
+fn striapanautoptsharehost_face_press_on_pan_point_on_the_envelope_line() {
+    use timeline_core::GainEnv;
+    use timeline_core::view::{ENV_GRAB, pan_curve_y};
+    let (tl, src) = synth_fixture();
+    let env = GainEnv::EMPTY.with(3, 0).unwrap().with(7, 0).unwrap();
+    let bare = tl.set_gain_env(1, 1, env).unwrap();
+    let keyed = bare.set_pan_key(1, 1, 5, 0).unwrap();
+    let mut face = Face::new(EditorState::new(keyed), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 1).unwrap();
+    let l = face.layout();
+    let (x, y) = (l.x_of(15) as f64, pan_curve_y(&l, 1, 0) as f64);
+    let (top, bottom) = gain_env_rows(&l, 1);
+    assert!((gain_y(0, top, bottom) as f64 - y).abs() <= ENV_GRAB, "the 0 dB line lies on the centred pan mark");
+    let d0 = face.state.undo_depth();
+    face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::PanPoint), "the pan point beats the envelope line");
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 7.0, 0));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y: y - 7.0, mods: 0, surface: 0 });
+    let c = face.state.timeline.tracks[1].clips[1];
+    assert_eq!((c.gain_env, face.state.undo_depth()), (env, d0 + 1), "no gain point added; one undo step");
+    let pts = c.pan_keys.points().to_vec();
+    assert_eq!((pts.len(), pts[0].0), (1, 5));
+    assert_ne!(pts[0].1, 0, "the pan moved");
+    let (_, src2) = synth_fixture();
+    let mut plain = Face::new(EditorState::new(bare), src2, (320, 160), PixelOrder::Rgba, false);
+    plain.state.select(1, 1).unwrap();
+    plain.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    assert_eq!(plain.dragging().map(|d| d.kind), Some(DragKind::GainEnv), "no pan point: the envelope takes the press");
+    println!("striapanautoptsharehost face: pan point on the line -> PanPoint; no point -> GainEnv");
+}
+
+// ---- STRIACLIPGAINDRAG (LEDGER SR9982): drag the selected audio clip's gain line (named tail block) ----
+use stria::nle_face::db_words as striaclipgaindrag_db_words;
+use timeline_core::view::gain_cdb_at as striaclipgaindrag_gain_cdb_at;
+
+/// A face on the synth fixture with A1's A[13,23)@0 selected at -6 dB (one undo step, the word's line taken).
+fn striaclipgaindrag_face() -> (Face, Timeline) {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gain -6"));
+    face.last_error = None;
+    face.note = None;
+    let tl6 = face.state.timeline.clone();
+    (face, tl6)
+}
+
+/// M3: a press on the -6 dB clip's painted gain line dragged 5 px up is ONE commit of the moved row's dB, the envelope
+/// still empty, the note `gain <dB>` and no error; nothing commits during the drag; undo restores -6 dB.
+#[test]
+fn striaclipgaindrag_face_drag_sets_gain_one_undo() {
+    let (mut face, tl6) = striaclipgaindrag_face();
+    assert_eq!((face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (-600, 1));
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    let (top, bottom) = gain_env_rows(&face.layout(), 1);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    assert_eq!(face.state.undo_depth(), 1, "nothing committed during the drag");
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.gain_cdb, c.gain_env.is_empty(), face.state.undo_depth()), (v, true, 2));
+    let want = format!("gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some(want.as_str())));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl6, "undo restores -6 dB");
+    println!("striaclipgaindrag face: -6 dB line up 5 px -> {want}, one undo");
+}
+
+/// M3: a click on the gain line (no travel) commits nothing and says no gain note.
+#[test]
+fn striaclipgaindrag_face_click_commits_nothing() {
+    let (mut face, tl6) = striaclipgaindrag_face();
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl6, 1));
+    assert!(face.note.as_deref().is_none_or(|n| !n.starts_with("gain")), "no gain note for a click");
+    println!("striaclipgaindrag face: a click on the line commits nothing");
+}
+
+// ---- STRIACLIPGAINDRAGWORD (LEDGER SR9994): a gain line drag's undo entry names its gain (named tail block) ----
+
+/// M3: the face's drag of the -6 dB clip's gain line 5 px up names its undo entry (the second) `drag gain <dB> dB`, the
+/// note's dB.
+#[test]
+fn striaclipgaindragword_face_history_names_gain() {
+    let (mut face, _) = striaclipgaindrag_face();
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    let (top, bottom) = gain_env_rows(&face.layout(), 1);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let want = format!("drag gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!(face.state.history(1), vec![(2, Some(want.as_str()))], "above the word's own entry");
+    println!("striaclipgaindragword face: history -> {want}");
+}
+
+// ---- STRIACLIPGAINDRAGENV (LEDGER SR10002): the flat gain line of an enveloped clip drags its gain (named tail block) ----
+
+/// M3: the -6 dB clip given one point (source tick 14, +18 dB: its curve held far above the flat line): a press on the
+/// flat line at tick 5 dragged 5 px up is ONE commit of the moved row's dB, the envelope byte-identical, the undo entry
+/// `drag gain <dB>` above the envelope's and the word's; undo restores the enveloped -6 dB clip.
+#[test]
+fn striaclipgaindragenv_face_flat_line_drags_gain() {
+    let (mut face, _) = striaclipgaindrag_face();
+    let env = timeline_core::GainEnv::EMPTY.with(14, 1800).unwrap();
+    face.state.set_selected_gain_env(env).unwrap();
+    let tl_env = face.state.timeline.clone();
+    let l = face.layout();
+    let (top, bottom) = gain_env_rows(&l, 1);
+    let (x, y) = (l.x_of(5) as f64 + 0.5, gain_y(-600, top, bottom) as f64 + 0.5);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.gain_cdb, c.gain_env, face.state.undo_depth()), (v, env, 3));
+    let want = format!("drag gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!(face.state.history(1), vec![(3, Some(want.as_str()))]);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl_env, "undo restores the enveloped -6 dB clip");
+    println!("striaclipgaindragenv face: enveloped -6 dB flat line up 5 px -> {want}, points kept");
+}
+
+// ---- STRIALINKRATE (LEDGER SR9866): the face's trim words carry a link mate of another speed by timeline ticks (named tail block) ----
+#[test]
+fn strialinkrate_face_trim_word() {
+    let (mut tl, src) = synth_fixture();
+    let a = tl.tracks[1].clips[2].src;
+    tl.tracks[1].clips[2] = Clip::new(a, 23, 28, 25).at_rate(0x8000);
+    let tl = tl.set_group(&[(0, 2), (1, 2)], 1).unwrap();
+    let tl0 = tl.clone();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 2).unwrap();
+    let _ = face.verb("{");
+    assert!(face.last_error.take().is_some_and(|e| e.contains("cannot move its edge by that many ticks")), "a step the 0.5x mate cannot land");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing committed");
+    let _ = face.verb("rtrim out -2");
+    assert_eq!(face.last_error.take(), None);
+    let want = tl0.ripple_trim_out(0, 2, 31).unwrap().ripple_trim_out(1, 2, 27).unwrap();
+    assert_eq!(face.state.timeline, want, "picture and sound trimmed together");
+    assert_eq!((face.state.timeline.tracks[0].clips[2].end(), face.state.timeline.tracks[1].clips[2].end()), (33, 33));
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("strialinkrate: linked pair at 1x / 0.5x ends at {}", face.state.timeline.tracks[1].clips[2].end());
+}
+
+// ---- STRIALINKRATESLIP (LEDGER SR10016): the face's slip word carries a link mate of another speed by timeline ticks (named tail block) ----
+#[test]
+fn strialinkrateslip_face_slip_word() {
+    let (mut tl, src) = synth_fixture();
+    let a = tl.tracks[1].clips[2].src;
+    tl.tracks[1].clips[2] = Clip::new(a, 23, 28, 25).at_rate(0x8000);
+    let tl = tl.set_group(&[(0, 2), (1, 2)], 1).unwrap();
+    let tl0 = tl.clone();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 2).unwrap();
+    let _ = face.verb("slip 1");
+    assert!(face.last_error.take().is_some_and(|e| e.contains("trim or slip by a step it can land")), "a span the 0.5x mate cannot land");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing committed");
+    let _ = face.verb("slip 2");
+    assert_eq!(face.last_error.take(), None);
+    let want = tl0.slip(0, 2, 2).unwrap().slip(1, 2, 1).unwrap();
+    assert_eq!(face.state.timeline, want, "picture and sound slipped the same two ticks");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("strialinkrateslip: linked pair at 1x / 0.5x slipped to src_in {} / {}", face.state.timeline.tracks[0].clips[2].src_in, face.state.timeline.tracks[1].clips[2].src_in);
+}
+
+// ---- STRIATCENTRYSRCRATE (LEDGER SR9991): slip / rtrim timecode amounts through the selected clip's rate (named tail block) ----
+
+/// On a 2x clip (B[0,10)@10 re-rated: length 5, ends at 15) a typed timecode after `slip` / `rtrim` moves the typed
+/// TIMELINE span: `slip 00:00:00:01` is the editor's `slip 2`, then `rtrim out -00:00:00:01` is `rtrim out -2` (hand-worked:
+/// 2 + floor(4 * 2) - 12); a plain integer still means source ticks (`slip 1` is `slip 1`). Written, not run.
+#[test]
+fn striatcentrysrcrate_tc_amounts_through_the_rate() {
+    let (mut face, mut twin, _) = nle3eslipface_pair();
+    face.state.timeline = face.state.timeline.set_rate(0, 1, 0x2_0000).unwrap();
+    twin.timeline = twin.timeline.set_rate(0, 1, 0x2_0000).unwrap();
+    assert!(face.verb("slip 00:00:00:01"));
+    assert_eq!(twin.verb("slip 2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.verb("rtrim out -00:00:00:01"));
+    assert_eq!(twin.verb("rtrim out -2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.verb("slip 1"));
+    assert_eq!(twin.verb("slip 1"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    println!("striatcentrysrcrate: slip / rtrim timecodes move the typed span on a 2x clip");
+}
+
+// ---- STRIATCNTSCNEW (LEDGER SR9992): a new timeline from NTSC media (named tail block) ----
+
+/// STRIATCNTSCNEW: a 30-frame reel at 1001/30000 s a frame (29.97) opened as its own timeline at fps 25 takes the NTSC base
+/// 30000/1001 (one tick per frame), lays its clip at it and writes as a drop-frame EDL; a 25 fps reel keeps `1/25`.
+#[test]
+fn striatcntscnew_from_media_ntsc() {
+    let mut t = gneiss_pal::dsp::demux::build::test_pattern_track(1, 64, 48, 30, 30, 10);
+    for (i, s) in t.samples.iter_mut().enumerate() {
+        s.dts = i as i64 * 1001;
+        s.pts = i as i64 * 1001;
+        s.duration = 1001;
+    }
+    let file = gneiss_pal::dsp::demux::build::mp4(&[t], &gneiss_pal::dsp::demux::build::Mp4Options::default());
+    let (tl, _) = Sources::from_media("N", &file, 25).unwrap().expect("an MP4 is media");
+    assert_eq!(tl.tb, timeline_core::Timebase { num: 1001, den: 30000 }, "29.97 video overrides the caller's fps");
+    assert_eq!(tl.tracks[0].clips, vec![Clip::new(SourceId(0), 0, 30, 0)], "30 frames are 30 NTSC ticks");
+    let text = edl::write(&tl, "N").expect("an NTSC 30 base writes");
+    assert!(text.contains("FCM: DROP FRAME"), "{text}");
+    let (plain, _) = Sources::from_media("P", &synth_source(0, 50, 25), 25).unwrap().unwrap();
+    assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "a 25 fps reel keeps 1/25");
+    println!("striatcntscnew: 29.97 reel at fps 25 -> 1001/30000, clip 0..30, FCM: DROP FRAME; 25 fps reel -> 1/25");
+}
+
+// ---- STRIASPEEDRIPPLELINKED (LEDGER SR9975): rspeed on a linked clip carries its mate (named tail block) ----
+
+/// STRIASPEEDRIPPLELINKED: on the synth fixture with V1's and A1's first clips linked (group 1), `rspeed 0.5` (THE editor
+/// verb through the face's fall-through) re-rates and ripples BOTH tracks: each is (0,20),(20,30),(35,45) in one undo
+/// step; the bare `rspeed` button (1x -> 2x) carries the mate the same: each track (0,5),(5,15),(20,30).
+#[test]
+fn striaspeedripplelinked_face_rspeed_linked() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let spans = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| (c.at, c.end())).collect::<Vec<(i64, i64)>>();
+    assert!(face.verb("rspeed 0.5"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 20), (20, 30), (35, 45)], "track {k}");
+        assert_eq!(face.state.timeline.tracks[k].clips[0].rate_q16, 0x8000, "track {k} re-rated");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl, "undo restores both tracks");
+    assert!(face.verb("rspeed"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (5, 15), (20, 30)], "button, track {k}");
+    }
+    println!("striaspeedripplelinked: rspeed 0.5 and the button ripple V1 and A1 together");
+}
+// ---- STRIASPEEDLINKED (LEDGER SR9997): plain speed carries the link mate (named tail block) ----
+
+/// STRIASPEEDLINKED: on the synth fixture with V1's and A1's first clips linked (group 1), `speed 2` (the face's word,
+/// `speed_verb` -> `EditorState::set_speed`) re-rates BOTH first clips to (0,5) (hand-worked) with no ripple, the later
+/// clips staying (10,20),(25,35), in one undo step; the bare `speed` button (1x -> 2x) carries the mate the same.
+#[test]
+fn striaspeedlinked_face_speed_linked() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let spans = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| (c.at, c.end())).collect::<Vec<(i64, i64)>>();
+    assert!(face.verb("speed 2"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (10, 20), (25, 35)], "track {k}");
+        assert_eq!(face.state.timeline.tracks[k].clips[0].rate_q16, 0x2_0000, "track {k} re-rated");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl, "undo restores both tracks");
+    assert!(face.verb("speed"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (10, 20), (25, 35)], "button, track {k}");
+    }
+    println!("striaspeedlinked: speed 2 and the button re-rate V1 and A1 together, no ripple");
+}
+
+// ---- STRIACLIPDUPFROMBLACKPASTHOST (LEDGER SR10050): copy-here through the face over a picked clip's from-black head (named tail block) ----
+// SR10034 (STRIACLIPDUPFROMBLACKINSIDE) and SR10042 (STRIACLIPDUPFROMBLACKPAST) were editor tests only. These drive the bare
+// `copy-here` through `Face::verb`, whose fall-through reaches timeline_core's ONE dispatch (`dup_to`), on the editor tests'
+// layout: V1 W = A0..10 at 0, X = B0..5 at 20 with a from-black of 2 at 20, both selected. No face fn names the word, so a
+// landing leaves no note and no error; the fade moves whole to X's copy's head in ONE undo step. Numbers hand-worked.
+
+/// The face on the editor tests' layout with W and X selected and the playhead at `playhead`; the timeline before the word.
+fn striaclipdupfromblackpasthost_face(playhead: i64) -> (Face, Timeline) {
+    use timeline_core::TransitionKind;
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 10, 0), Clip::new(SourceId(1), 0, 5, 20)];
+    tl.tracks[1].clips.clear(); // the seat's ruling: A1 cleared so the face's layout equals the editor tests' one-track layout
+    let tl = tl.add_transition_from_black(0, 20, TransitionKind::Dissolve, 2).unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    face.state.seek(playhead);
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+/// Playhead 13 (SR10042's layout): W's copy at 13..23 covers X's head and ends past its fade (20..22), inside X; X's
+/// remnant B3..5 starts at 23 on a plain cut and the fade moves whole to X's copy at 33.
+#[test]
+fn striaclipdupfromblackpasthost_past_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(13);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 13), Clip::new(b, 3, 5, 23), Clip::new(b, 0, 5, 33)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 33, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 13 -> remnant B3..5 at 23, fade at 33, one undo");
+}
+
+/// Playhead 11 (SR10034's layout): W's copy at 11..21 ends inside X's fade; X's head piece B1..5 starts at 21 and the
+/// fade moves whole to X's copy at 31.
+#[test]
+fn striaclipdupfromblackpasthost_inside_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(11);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 11), Clip::new(b, 1, 5, 21), Clip::new(b, 0, 5, 31)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 31, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 11 -> head piece B1..5 at 21, fade at 31, one undo");
+}
+// ---- STRIACLIPDUPFROMBLACKHOSTREFUSAL (LEDGER SR10057): the face's refusal text for copy-here over a picked clip's from-black head (named tail block) ----
+// SR10050 drove the two landings through the face; these drive two refused cases on the same helper's layout. A refused
+// `copy-here` writes timeline_core's `refusal_note` (`<word>: <EditError>`) plus `refusal_usage` (empty: the bare word has
+// no argument) to `last_error` and sets no note; the ONE commit never runs, so the timeline and undo depth stay. The texts
+// are written from lib.rs's Display arms as they read today. The whole cover (playhead 15) is NOT here: SR10052 lands it,
+// and its face witness is NLE-CLIP-DUP-FROMBLACK-OVER-HOST. Numbers hand-worked.
+
+/// Playhead 13 with Z = A20..23 at 30 (SR10042's butted layout): Z ends at 33, X's copy's head, so `dup_unfade` keeps the
+/// fade on X; W's copy at 13..23 carves X to B3..5 and `moved_cut` finds no head with X's source edge: refused `Transition`.
+#[test]
+fn striaclipdupfromblackhostrefusal_butted_copy_head() {
+    let (mut face, _) = striaclipdupfromblackpasthost_face(13);
+    face.state.timeline.tracks[0].clips.push(Clip::new(SourceId(0), 20, 23, 30));
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is not on a cut of a video track"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged, the fade still on the original");
+    println!("striaclipdupfromblackhostrefusal: butted copy head at 33 -> copy-here: transition is not on a cut of a video track");
+}
+
+/// Playhead 21: W's copy at 21..31 starts inside X's fade (20..22); the carve leaves X's head piece B0..1 at 20 under the
+/// 2-tick fade from black, which `validate_transitions` refuses `Handle`.
+#[test]
+fn striaclipdupfromblackhostrefusal_starts_inside_fade() {
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(21);
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is longer than a clip's handle"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged");
+    println!("striaclipdupfromblackhostrefusal: start inside the fade at 21 -> copy-here: transition is longer than a clip's handle");
+}
+
+// ---- STRIACLIPSWAPSYNCBUTTON (LEDGER SR9968): the sync swap buttons' words on the face (named tail block) ----
+
+/// `swap-prev-sync` / `swap-next-sync` are VERBS words side by side before `help` (still last); with B[0,10)@10 selected
+/// on the fixture (V1 and A1 hold the same clips) `swap-next-sync` is `swap-next sync`: B to 25 on BOTH tracks, one undo
+/// step named by the sync form, the selection follows; `undo` puts it back; with nothing selected `swap-prev-sync` is
+/// refused on the message row naming `swap-prev sync`, unchanged.
+#[test]
+fn striaclipswapsyncbutton_face_button_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let i = VERBS.iter().position(|v| *v == "swap-prev-sync").expect("swap-prev-sync in VERBS");
+    assert_eq!(VERBS[i + 1], "swap-next-sync");
+    assert!(VERBS.iter().position(|v| *v == "help").is_some_and(|h| i + 1 < h), "before help");
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("swap-next-sync"));
+    assert_eq!(face.last_error.take(), None);
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)];
+    assert_eq!((&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips), (&want, &want));
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 2)), 1));
+    assert!(face.state.history(1).first().and_then(|e| e.1).is_some_and(|w| w.starts_with("swap-next sync")), "the undo entry names the sync form");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("swap-prev-sync"));
+    let msg = face.last_error.take().expect("refused");
+    assert!(msg.starts_with(&format!("swap-prev sync: {}", timeline_core::EditError::NoClip)), "{msg}");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "refused, unchanged");
+    println!("striaclipswapsyncbutton: swap-next-sync moved B to 25 on V1 and A1; swap-prev-sync bare -> {msg}");
+}
+
+// ---- STRIAEXPORTPRESETEDLCOLON (LEDGER SR9970): a `:` / `,` preset name read from an EDL, named at open (named tail block) ----
+
+/// A document holding presets named `a:b` and `x,y` (and `ok`) still opens: the presets are there, the open road's message
+/// row names the two a `--do` token cannot reach (not `ok`), no undo step, not dirty; the typed word then drops `a:b`.
+#[test]
+fn striaexportpresetedlcolon_open_names_unreachable_presets() {
+    let (tl0, src) = synth_fixture();
+    let p = |name: &str| timeline_core::ExportPreset { name: name.to_string(), dir: "/out".to_string(), fmt: "png".to_string(), audio: "wav".to_string(), range: timeline_core::PresetRange::Whole };
+    let tl0 = tl0.put_export_preset(p("a:b")).unwrap().put_export_preset(p("ok")).unwrap().put_export_preset(p("x,y")).unwrap();
+    let path = common::fresh_dir("striaexportpresetedlcolon", "open").join("cut.edl");
+    std::fs::write(&path, edl::write(&tl0, "cut").unwrap()).unwrap();
+    let opened = edl::parse(&std::fs::read_to_string(&path).unwrap(), 25).expect("the document still opens");
+    assert_eq!(opened.export_presets, tl0.export_presets);
+    let mut face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert_eq!(face.last_error.as_deref(), Some("export-presets: \"a:b\", \"x,y\": a --do token cannot reach a preset name holding ':' or ','; the typed words export-preset run|drop <name> still take it"));
+    assert!(face.state.timeline.export_preset("a:b").is_some() && face.state.timeline.export_preset("x,y").is_some());
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false), "the note commits nothing");
+    face.last_error = None;
+    assert!(face.verb("export-preset drop a:b"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.note.as_deref(), Some("export-preset: dropped a:b"));
+    assert!(face.state.timeline.export_preset("a:b").is_none());
+    assert_eq!((face.state.undo_depth(), face.dirty()), (1, true));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    println!("striaexportpresetedlcolon: a ':' / ',' preset name opens, is named at open, and the typed word drops it");
 }

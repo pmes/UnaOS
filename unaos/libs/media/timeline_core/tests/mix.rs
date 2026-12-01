@@ -1104,3 +1104,214 @@ fn striakpankeys_top_audio_is_the_heard_clip() {
     assert_eq!(top(&tl, Kind::Video, 30), Some((v, 0)));
     println!("striakpankeys: top audio at 7 = (1, 0), at 30 = None");
 }
+// ---- STRIAPANRATE (LEDGER SR10008): pan points on the clip's own clock (named tail block) ----
+
+/// A 0..20 at 0 on A1 (unkeyed); B = source B's 0..10 at tick 10 on A2 at `rate_q16`, reversed when `rev`, with pan points
+/// (0, -90) and (8, 70): the curve is `-90 + 20 s` on source ticks 0..8, held 70 after.
+fn striapanrate_b(rate_q16: u32, rev: bool) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Audio);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
+    tl.tracks[1].clips = vec![Clip::new(b, 0, 10, 10).at_rate(rate_q16).reversed(rev)];
+    tl.set_pan_key(1, 0, 0, -90).unwrap().set_pan_key(1, 0, 8, 70).unwrap()
+}
+
+/// The pan is read on the source tick the clip plays (`key_tick`) and its points are shown at the first tick that plays
+/// them (`key_at`, kept where the clip `covers` it): 2x, reversed 1x, reversed 2x and a 4x skipped last step; the mix runs
+/// carry the rated pan at both edges (hand-worked numbers; written, not run).
+#[test]
+fn striapanrate_heard_and_shown() {
+    let tl = striapanrate_b(0x2_0000, false);
+    let c = tl.tracks[1].clips[0];
+    assert_eq!((c.at, c.end()), (10, 15), "2x: five ticks");
+    assert_eq!((c.pan_at(12), c.pan_at(14)), (-10, 70), "2x: ticks 12 / 14 play source 4 / 8");
+    assert_eq!(c.pan_point_ticks().collect::<Vec<_>>(), vec![10, 14], "2x: the (8, 70) point shows at 14, not 18");
+    let runs = audio_runs(&tl, 10..15, &Gop).unwrap();
+    let r = runs.iter().find(|r| r.out_t == 12).expect("a run from 12");
+    let l = r.layers.iter().find(|l| l.track == 1).expect("the B layer");
+    assert_eq!((r.len, l.pan_cq8, l.pan_to), (1, -10, 30), "2x: the run from 12 pans by source 4 to source 6");
+
+    let c = striapanrate_b(0x1_0000, true).tracks[1].clips[0];
+    assert_eq!(c.pan_at(12), 50, "reversed 1x: tick 12 plays source 7");
+    assert_eq!(c.pan_point_ticks().collect::<Vec<_>>(), vec![19, 11], "reversed 1x: in the points' order");
+
+    let c = striapanrate_b(0x2_0000, true).tracks[1].clips[0];
+    assert_eq!(c.pan_at(11), 50, "reversed 2x: tick 11 plays source 7");
+    assert_eq!(c.pan_point_ticks().collect::<Vec<_>>(), vec![14, 11], "reversed 2x: source 0, skipped at the last step, shows on 14");
+
+    let c = Clip::new(SourceId(0), 0, 10, 10).at_rate(0x4_0000);
+    assert_eq!(c.shown_ticks([9]).collect::<Vec<_>>(), vec![12], "4x: source 9, skipped at the last step, shows on the last tick 12");
+    assert_eq!(c.shown_ticks([8]).collect::<Vec<_>>(), vec![12]);
+    println!("striapanrate: pan read and shown on the clip's own clock (hand-worked numbers)");
+}
+
+/// `pan-key` sets the point on the source tick the playhead plays (2x and reversed 1x), one undo step; `pan next` stops on
+/// the tick that plays a point (written, not run).
+#[test]
+fn striapanrate_words_set_the_shown_tick() {
+    let mut st = EditorState::new(striapanrate_b(0x2_0000, false));
+    st.select(1, 0).unwrap();
+    st.seek(13);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan-key"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (6, 30), (8, 70)], "2x: tick 13 plays source 6");
+    assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
+    st.seek(10);
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!(st.playhead, 13, "2x: the new point at source 6 shows at 13");
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "2x: the (8, 70) point shows at 14");
+
+    let mut st = EditorState::new(striapanrate_b(0x1_0000, true));
+    st.select(1, 0).unwrap();
+    st.seek(12);
+    assert_eq!(st.verb("pan-key R 50"), Some(Ok(())));
+    assert!(st.timeline.tracks[1].clips[0].pan_keys.points().iter().any(|q| q.0 == 7), "reversed 1x: tick 12 plays source 7");
+}
+
+/// 2x: a press on the (8, 70) plus mark at tick 14 grabs it, one tick left lands it on source `key_tick(13)` = 6, committed
+/// ONCE (written, not run).
+#[test]
+fn striapanrate_drag_at_2x() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_curve_y};
+    let mut st = EditorState::new(striapanrate_b(0x2_0000, false));
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(14) as f64, pan_curve_y(&l, 1, 70) as f64);
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::PanPoint);
+    d.update(&st, l.x_of(13) as f64, y);
+    assert_eq!(d.delta, -2, "one timeline tick at 2x is two source ticks");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (6, 70)]);
+    assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
+}
+// ---- STRIAPANRATEEDGE (LEDGER SR10024): a point skipped at the last step (named tail block) ----
+
+/// 2x B (source 0..10 at 10, end 15): source 9 is skipped at the last step (`key_at` 15 = `end()`) and shows on the last
+/// tick 14; ticks outside the source window show nothing (2x `key_at(-1)` is 10); at 1x `shown_at` is `key_at`
+/// (hand-worked numbers; written, not run).
+#[test]
+fn striapanrateedge_shown_rule() {
+    let c = striapanrate_b(0x2_0000, false).tracks[1].clips[0];
+    assert_eq!((c.key_at(9), c.key_shown(9), c.shown_at(9)), (15, 14, Some(14)), "2x: the last-step skip on the last tick");
+    assert_eq!((c.shown_at(10), c.shown_at(-1)), (None, None), "outside the source window");
+    assert_eq!(c.key_at(-1), 10, "the handle tick the window test drops");
+    assert_eq!(c.shown_ticks([9, 8]).collect::<Vec<_>>(), vec![14, 14]);
+    let c = striapanrate_b(0x1_0000, false).tracks[1].clips[0];
+    for k in 0..10 {
+        assert_eq!(c.shown_at(k), Some(c.key_at(k)), "1x: source {k}");
+    }
+}
+
+/// 2x B with points (0, -90) and (9, 70): the (9, 70) point shows on 14, `pan next` from 12 stops there (no undo step),
+/// a press on its plus mark grabs it and two ticks left lands it on `key_tick(13)` = 6, ONE undo step (hand-worked
+/// numbers; written, not run).
+#[test]
+fn striapanrateedge_point_nav_and_grab() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_curve_y};
+    let mut tl = striapanrate_b(0x2_0000, false);
+    tl = tl.clear_pan_key(1, 0, 8).unwrap().set_pan_key(1, 0, 9, 70).unwrap();
+    assert_eq!(tl.tracks[1].clips[0].pan_point_ticks().collect::<Vec<_>>(), vec![10, 14]);
+    let mut st = EditorState::new(tl);
+    st.select(1, 0).unwrap();
+    st.seek(12);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!((st.playhead, st.undo_depth()), (14, d0), "2x: the skipped point shows on the last tick");
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(14) as f64, pan_curve_y(&l, 1, 70) as f64);
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::PanPoint);
+    d.update(&st, l.x_of(12) as f64, y);
+    assert_eq!(d.delta, -3, "key_tick(15 - 2) = 6, from 9");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (6, 70)]);
+    assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
+}
+// ---- STRIARATELANDINGZERO (LEDGER SR10037): a point dragged with no travel stays put (named tail block) ----
+
+/// `Clip::key_moved`: no travel keeps the point; any other travel is `key_tick(key_at(k) + dt)`. 2x B (source 0..10 at 10):
+/// source 5 is skipped (`key_at(5)` = 13 plays 6); reversed 2x source 4 (`key_at(4)` = 13 plays 3); at 1x the old landing
+/// is the identity (hand-worked numbers; written, not run).
+#[test]
+fn striaratelandingzero_key_moved() {
+    let c = striapanrate_b(0x2_0000, false).tracks[1].clips[0];
+    assert_eq!((c.key_at(5), c.key_tick(c.key_at(5)), c.key_moved(5, 0)), (13, 6, 5), "2x: the old landing moved 5 to 6");
+    assert_eq!((c.key_moved(5, 1), c.key_moved(5, -1)), (8, 4), "2x: travel is unchanged");
+    let c = striapanrate_b(0x2_0000, true).tracks[1].clips[0];
+    assert_eq!((c.key_at(4), c.key_tick(c.key_at(4)), c.key_moved(4, 0)), (13, 3, 4), "reversed 2x: the old landing moved 4 to 3");
+    let c = striapanrate_b(0x1_0000, false).tracks[1].clips[0];
+    for k in 0..10 {
+        assert_eq!((c.key_moved(k, 0), c.key_tick(c.key_at(k))), (k, k), "1x: source {k}");
+    }
+}
+
+/// 2x B with points (0, -90), (5, 40) and (8, 70): the (5, 40) point shows at 13; a press there with no travel is no drag
+/// (delta 0, not moved) and its release leaves the points and the undo depth; a drag one tick right lands on
+/// `key_moved(5, 1)` = 8, clamped below the (8, 70) neighbour to 7, ONE undo step (hand-worked numbers; written, not run).
+#[test]
+fn striaratelandingzero_pan_press_no_travel() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_curve_y};
+    let tl = striapanrate_b(0x2_0000, false).set_pan_key(1, 0, 5, 40).unwrap();
+    let pts = vec![(0i64, -90i8), (5, 40), (8, 70)];
+    assert_eq!(tl.tracks[1].clips[0].pan_keys.points().to_vec(), pts);
+    let mut st = EditorState::new(tl);
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(13) as f64, pan_curve_y(&l, 1, 40) as f64);
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::PanPoint);
+    d.update(&st, x, y);
+    assert_eq!((d.delta, d.moved()), (0, false), "2x: no travel, no move (before: delta 1, 5 to 6)");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!((st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), st.undo_depth()), (pts, d0));
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    d.update(&st, l.x_of(14) as f64, y);
+    assert_eq!(d.delta, 2, "key_moved(5, 1) = 8, clamped to 7 by the (8, 70) point");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (7, 40), (8, 70)]);
+    assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
+}
+
+// ---- STRIAPANAUTOPTSHARE (LEDGER SR9973): a pan point beats the envelope line in the one press order (named tail block) ----
+
+/// On A2 keyed with a centred point at source 4 and a 0 dB gain envelope, a plain press on the point's mark (within
+/// `ENV_GRAB` of the envelope line) is not `begin_grab`'s: `begin_with` begins the pan point drag and its release is one
+/// undo step that adds no gain point; the same press with no pan point there is the envelope's; the two radii are one.
+/// Written, not run.
+#[test]
+fn striapanautoptshare_pan_point_beats_the_envelope_line() {
+    use timeline_core::GainEnv;
+    use timeline_core::view::{Drag, DragKind, ENV_GRAB, Grab, Layout, PAN_PT_HIT, gain_env_rows, gain_y, pan_curve_y};
+    assert_eq!(PAN_PT_HIT as f64, ENV_GRAB);
+    let env = GainEnv::EMPTY.with(2, 0).unwrap().with(6, 0).unwrap();
+    let mut st = EditorState::new(keyed().set_pan_key(1, 0, 4, 0).unwrap().set_gain_env(1, 0, env).unwrap());
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(9) as f64, pan_curve_y(&l, 1, 0) as f64);
+    let (top, bottom) = gain_env_rows(&l, 1);
+    let line = gain_y(st.timeline.tracks[1].clips[0].gain_cdb, top, bottom) as f64;
+    assert!((line - y).abs() <= ENV_GRAB, "the 0 dB line lies on the centred pan mark");
+    assert_eq!(Drag::begin_grab(&mut st, l, x, y, false, false, false), None, "the pan point is begin_with's");
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!((d.kind, d.track, d.idx), (DragKind::PanPoint, 1, 0));
+    d.update(&st, x, y - 7.0);
+    assert_eq!(d.finish(&mut st), Ok(()));
+    let c = st.timeline.tracks[1].clips[0];
+    assert_eq!((c.gain_env, st.undo_depth()), (env, d0 + 1), "no gain point added; one undo step");
+    assert_eq!(c.pan_keys.points().len(), 3);
+    let mut bare = EditorState::new(keyed().set_gain_env(1, 0, env).unwrap());
+    bare.select(1, 0).unwrap();
+    match Drag::begin_grab(&mut bare, l, x, y, false, false, false) {
+        Some(Grab::Drag(g)) => assert_eq!(g.kind, DragKind::GainEnv),
+        g => panic!("the envelope: {g:?}"),
+    }
+    println!("striapanautoptshare: pan point at the line -> PanPoint; no point -> GainEnv");
+}

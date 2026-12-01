@@ -310,11 +310,12 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs tail)
     c.rect(0, ry, w as i64, ty, RULER);
     let t_end = if l.band_on(ry, ty) { l.tick_at(w as f64) + 1 } else { l.t0 - 1 }; // STRIAPERFCANVASFILL (SR919): an off-canvas ruler runs no tick
+    let every = ruler_label_every(&l, tl, fps, t_end, labels.as_deref()); // STRIAZOOMFITRULERLABELS (SR9960): the squeezed label stride, measured once per paint (file tail)
     for t in l.ruler_ticks(t_end, fps) { // STRIAZOOMFITTHREE (SR9040): every tick, or whole seconds when squeezed (file tail)
         let x = l.x_of(t);
         if ruler_second(tl, t, fps) { // STRIATCTHREE (SR9030): a drop-frame base marks where the label's second changes (file tail)
             c.rect(x, ry + RULER_H as i64 / 2, x + 1, ty, TICK);
-            if let Some(text) = labels.as_mut().filter(|_| l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64) {
+            if let Some(text) = labels.as_mut().filter(|_| ruler_labelled(&l, t, fps, every)) { // STRIAZOOMFITRULERLABELS (SR9960): squeezed, every k-th long mark on a stride the whole timecode fits (file tail)
                 text.text(&mut c, &ruler_tc(tl, t, fps), x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail)
             }
         } else if l.zoom >= 4 {
@@ -602,6 +603,7 @@ pub enum DragKind {
     GainEnv, // STRIAGAINENVDRAG (SR9082): a point of the selected audio clip's gain envelope (Drag::begin_gain_env, file tail)
     Pan, PanPoint, // STRIAPANDRAGPT (SR9112): a pan point of the selected keyed AUDIO clip (`EditorState::move_pan_key`; `delta` is the source-tick change, the pan change is the pointer's y travel) (file tail); STRIAPANNEXT (SR994): the selected AUDIO clip's pan grip (`EditorState::set_selected_pan`; `delta` is the pan change in cq8, not ticks) (file tail)
     OpacityKey, // STRIAOPACITYDRAGPT (SR9113): a point (or the curve) of the selected video clip's opacity keys (Drag::begin_opacity_key, file tail)
+    TrackGain, // STRIATRACKGAINDRAG (SR9987): a track's painted gain badge (`EditorState::set_track_gain_at`; `origin_tick` is the gain at the press and `delta` the gain change, both centi-dB, not ticks) (file tail)
 }
 
 /// One pointer drag: begun by a press, updated by moves, committed ONCE on release ([`Drag::finish`]). It reads the
@@ -688,6 +690,7 @@ impl Drag {
     /// The pointer is at `(x, y)`: the tick delta (snapped), and for a move of one clip the row under it when that
     /// track's kind matches.
     pub fn update(&mut self, st: &EditorState, x: f64, y: f64) {
+        if self.kind == DragKind::TrackGain { return self.track_gain_update(x, y); } // STRIATRACKGAINDRAG (SR9987): the pointer's y travel is the gain (file tail)
         if self.kind == DragKind::PanPoint { return self.pan_point_update(st, x, y); } if self.kind == DragKind::Pan { return self.pan_update(st, x, y); } self.at = (x, y); // STRIAPANDRAGPT (SR9112): a point drag reads tick and pan (file tail); STRIAPANNEXT (SR994): a pan drag reads the pointer as pan (file tail)
         self.delta = self.layout.tick_at(x) - self.origin_tick;
         self.guide = None; if self.kind == DragKind::Source { return self.update_source(st, x, y); } // STRIASOURCEDRAG (SR9081): the drop tick and row (file tail)
@@ -722,6 +725,7 @@ impl Drag {
                 return Ok(());
             }
             DragKind::Scrub => return Ok(()), DragKind::TransitionIn | DragKind::TransitionOut => return self.finish_transition(st), DragKind::XfadeIn | DragKind::XfadeOut => return self.finish_xfade(st), DragKind::Source => return self.finish_source(st), DragKind::GainEnv => return self.finish_gain_env(st), DragKind::OpacityKey => return self.finish_opacity_key(st), // STRIASOURCEDRAG (SR9081): the drop is one place (file tail); STRIAGAINENVDRAG (SR9082): the envelope's ONE commit (file tail); STRIAOPACITYDRAGPT (SR9113): the opacity points' ONE commit (file tail)
+            DragKind::TrackGain => return self.finish_track_gain(st), // STRIATRACKGAINDRAG (SR9987): the track gain's ONE commit, the selection untouched (file tail)
             _ => {}
         }
         if self.toggle { st.select_add(self.track, self.idx)?; } else if st.selection != Some((self.track, self.idx)) { // STRIAMULTISELECTNEXT (SR998): a shift-pressed member becomes primary only now, the set kept
@@ -762,7 +766,7 @@ pub const SNAP_PX: f64 = 6.0;
 pub const MARQUEE_MIN: f64 = 3.0;
 
 /// Where a moving edge may snap: every clip's `at` and `end` on any track except the `exclude`d clips', plus the
-/// playhead when `playhead`; sorted, deduped; STRIASNAPDRAG (SR836): tick 0 and the set in / out marks.
+/// playhead when `playhead`; sorted, deduped; STRIASNAPDRAG (SR836): tick 0 and the set in / out marks; STRIASNAPMAGNETAUDIO (SR9989): the audio onsets of `st.magnets` except the `exclude`d clips'.
 pub fn snap_targets(st: &EditorState, exclude: &[(usize, usize)], playhead: bool) -> Vec<i64> {
     let mut v = Vec::new();
     for (t, tr) in st.timeline.tracks.iter().enumerate() {
@@ -777,6 +781,7 @@ pub fn snap_targets(st: &EditorState, exclude: &[(usize, usize)], playhead: bool
         v.push(st.playhead);
     }
     v.extend(fixed_targets(&st.timeline)); // STRIASNAPDRAG (SR836): tick 0 and the set in / out marks (file tail)
+    v.extend(magnet_targets(st, exclude)); // STRIASNAPMAGNETAUDIO (SR9989): the audio onsets a snapping press found (file tail)
     v.sort_unstable();
     v.dedup();
     v
@@ -797,14 +802,16 @@ pub fn snap_to(l: &Layout, targets: &[i64], x: f64) -> Option<i64> {
 
 impl Drag {
     /// Snap the delta: each moving edge sits at pixel `x_of(edge) + (x - origin.x)` (a scrub's is the pointer); the
-    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps.
+    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps. A move, trim, ripple, roll, slide, transition edge or crossfade edge still on its press tick never snaps (SR9962, SR9999, SR10001).
     fn snap_delta(&mut self, st: &EditorState, x: f64) {
+        if matches!(self.kind, DragKind::TrimIn | DragKind::TrimOut | DragKind::Slide | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::XfadeIn | DragKind::XfadeOut) && self.layout.tick_at(x) == self.origin_tick { return; } // STRIASTILLCLICKSNAPTRIM (SR9999): a trim / ripple / roll / slide press still on its tick is a click, never snapped into a trim (at the head: the ripple returns before the trim arm); STRIASTILLCLICKSNAPEDGE (SR10001): a transition / crossfade edge press too (the edge arms return after this line)
         let l = self.layout;
         let dx = x - self.origin.0;
         let one = [(self.track, self.idx)];
         let slide_ex: Vec<(usize, usize)>;
         let (edges, exclude, playhead): (Vec<i64>, &[(usize, usize)], bool) = match self.kind {
             DragKind::Marquee | DragKind::Slip | DragKind::Pan | DragKind::PanPoint => return, DragKind::OpacityKey => return self.snap_opacity_key(st, x), DragKind::GainEnv => return self.snap_gain_env(st, x), DragKind::TransitionIn | DragKind::TransitionOut => return self.snap_transition(st, x), DragKind::TrimIn | DragKind::TrimOut if self.ripple => return self.snap_ripple(st, x), DragKind::XfadeIn | DragKind::XfadeOut => return self.snap_xfade(st, x), // STRIARIPPLEMORE (SR953): a ripple snaps the edge that moves (file tail); STRIAGAINENVDEL (SR9110): an envelope point snaps to the playhead (file tail); STRIAPANDRAGPT (SR9112): pan and pan-point drags never snap (`update` returns before this; the match is exhaustive); STRIAOPACITYDRAGDEL (SR9138): an opacity point snaps to the playhead (file tail)
+            DragKind::TrackGain => return, // STRIATRACKGAINDRAG (SR9987): a track gain drag never snaps (`update` returns before this; the match is exhaustive)
             DragKind::Scrub | DragKind::Source => { // STRIASOURCEDRAG (SR9081): the drop tick snaps as the scrub's pointer does
                 if let Some(t) = snap_to(&l, &snap_targets(st, &[], false), x) {
                     self.delta = t - self.origin_tick;
@@ -817,6 +824,7 @@ impl Drag {
                 { slide_ex = self.trim_exclude(); (vec![if self.kind == DragKind::TrimIn { c.at } else { c.end() }], &slide_ex, true) } // STRIAROLLMORE (SR954): a roll also excludes the butted next clip
             }
             DragKind::Move => {
+                if self.layout.tick_at(x) == self.origin_tick { return; } // STRIASHIFTCLICKSNAPMOVE (SR9962): a press still on its tick is a click, never snapped into a move (only this snap is skipped; `update` still follows the row)
                 let set: &[(usize, usize)] = if st.set.len() > 1 { &st.set } else { &one };
                 let edges = set
                     .iter()
@@ -1446,7 +1454,7 @@ mod waveform_tests {
 // moved that into this view so both faces share it. The ONE target list, [`snap_targets`], also takes the timeline's start
 // and the export marks (`Timeline::marks`, NLE5DRANGESAVE SR723) when set, so every snapping drag (move, trims, slide,
 // scrub, transition edges) on the host face and the kernel band gains them at once. Owed: NLE-SNAP-MARKERS (SR835's
-// markers here once landed), NLE-SNAP-TOGGLE, NLE-SNAP-MAGNET-AUDIO.
+// markers here once landed), NLE-SNAP-TOGGLE, NLE-SNAP-MAGNET-AUDIO (built by SR9989).
 
 /// The targets every drag has whatever moves: tick 0 and each set in / out mark.
 fn fixed_targets(tl: &Timeline) -> impl Iterator<Item = i64> {
@@ -2836,6 +2844,7 @@ impl DragKind {
             DragKind::Slip => Some("drag slip"),
             DragKind::Slide => Some("drag slide"),
             DragKind::XfadeIn => Some("drag crossfade in"), DragKind::XfadeOut => Some("drag crossfade out"), DragKind::Source => Some("drag source"), DragKind::GainEnv => Some("drag gain point"), DragKind::Pan | DragKind::PanPoint => Some("drag pan"), DragKind::OpacityKey => Some("drag opacity point"), // fold: the kinds siblings added
+            DragKind::TrackGain => Some("drag track gain"), // STRIATRACKGAINDRAG (SR9987)
             DragKind::Marquee | DragKind::Scrub => None,
         }
     }
@@ -2845,7 +2854,7 @@ impl Drag {
     /// THE commit of the gesture: one `trim`, `move_selected` / `move_set` or marquee selection (a scrub commits nothing),
     /// its undo entry named by the drag's kind ([`DragKind::word`]).
     pub fn finish(&self, st: &mut EditorState) -> Result<(), EditError> {
-        let armed = self.word().map_or(false, |w| st.arm_word(&w)); // STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
+        let armed = self.word_in(st).map_or(false, |w| st.arm_word(&w)); // STRIACLIPGAINDRAGWORD (SR9994): a gain line drag names its gain (file tail); STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
         let r = self.finish_unnamed(st);
         st.disarm_word(armed);
         r
@@ -2887,12 +2896,12 @@ fn link_exclude(st: &EditorState, kind: DragKind, track: usize, idx: usize, excl
 // ---- STRIAPERFDRAGSHOWN (LEDGER SR936): the drag preview kept until the drag or the state it reads changes (named tail block) ----
 
 /// STRIAPERFDRAGSHOWN (SR936): [`Drag::shown`] kept across paints. The key is the drag and the five fields of the state
-/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom`); while they are equal the kept preview is handed out
+/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom` with `squeeze`, as [`EditorState::scale`]), and for a Source drag the loaded `source` too ([`shown_source`], STRIADRAGSHOWNSOURCE SR10027); while they are equal the kept preview is handed out
 /// (a refcount bump), else `Drag::shown` replays ONCE and the result (a refusal's `None` too) is kept. `replays` counts
-/// the replays (the tests' witness, not a wall time).
+/// the replays (the tests' witness, not a wall time). STRIADRAGSHOWNSCRUB (SR9985): a scrub keys on whether it moved, not its step or the playhead ([`shown_key`]).
 #[derive(Debug, Default)]
 pub struct DragShown {
-    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, u32)>,
+    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, (u32, u32), Option<crate::editor::SourceMon>)>, // STRIADRAGSHOWNSQUEEZE (SR10011): the scale, zoom and squeeze (file tail); STRIADRAGSHOWNSOURCE (SR10027): a Source drag's loaded source (file tail)
     shown: Option<alloc::sync::Arc<EditorState>>,
     pub replays: u64,
 }
@@ -2904,14 +2913,14 @@ impl DragShown {
             self.clear();
             return None;
         };
-        if let Some((kd, tl, sel, set, ph, zoom)) = &self.key {
-            if kd == d && *sel == st.selection && *ph == st.playhead && *zoom == st.zoom && *set == st.set && *tl == st.timeline {
-                return self.shown.clone();
+        if let Some((kd, tl, sel, set, ph, zoom, src)) = &self.key {
+            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.scale() && *set == st.set && *tl == st.timeline && *src == shown_source(d, st) { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): a squeeze step at equal zoom misses (file tail); STRIADRAGSHOWNSOURCE (SR10027): a source change during a source drag misses (file tail)
+                return self.kept(d, st); // STRIADRAGSHOWNSCRUB (SR9985): a scrub hit takes the playhead (file tail)
             }
         }
         self.replays += 1;
         self.shown = d.shown(st).map(alloc::sync::Arc::new);
-        self.key = Some((*d, st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.zoom));
+        self.key = Some((shown_key(d), st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.scale(), shown_source(d, st))); // STRIADRAGSHOWNSCRUB (SR9985): the normalised drag (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): the scale kept (file tail); STRIADRAGSHOWNSOURCE (SR10027): the source kept (file tail)
         self.shown.clone()
     }
     /// Forget the kept preview (the next [`DragShown::get`] replays); `replays` is kept.
@@ -4915,10 +4924,7 @@ impl Layout {
         if sq == 1 {
             return (self.t0..=t_end).step_by(1);
         }
-        let mut s = fps.max(1);
-        while s * (self.zoom.max(1) as i64) < RULER_STEP_MIN * sq {
-            s *= 2;
-        }
+        let s = self.ruler_stride(fps, RULER_STEP_MIN); // STRIAZOOMFITRULERLABELS (SR9960): the one power-of-two stride rule, moved to the file tail
         let start = -((-self.t0).div_euclid(s)) * s;
         (start..=t_end).step_by(s as usize)
     }
@@ -4951,7 +4957,7 @@ impl Layout {
         if self.left == 0 || x < 0.0 || x >= self.left as f64 || y < self.tracks_y as f64 || y >= self.h as f64 {
             return None;
         }
-        let row = ((y - self.tracks_y as f64) / self.row_h as f64) as usize;
+        let row = self.row0 + ((y - self.tracks_y as f64) / self.row_h as f64) as usize; // STRIATRACKORDERDRAG (SR9988): the first shown row, as `hit` reads it (a scrolled header click named the wrong track)
         (row < self.rows).then_some(row)
     }
 }
@@ -5276,14 +5282,14 @@ mod striaxformthree_tests {
 
 /// STRIAWAVEFORMSTEREO (SR9051): the per-channel tables of a multi-channel `interleaved` (empty for mono), each through
 /// THE ONE [`peaks_of`] (`channels` 1, so its own `chans` is empty). STRIAWAVEMULTI (SR9071): one lane per channel up to
-/// [`WAVE_LANES`]; past the cap the LAST lane folds the remaining channels (per frame the sample of largest |x|, the
+/// [`WAVE_LANES_MAX`] (STRIAWAVEFORMLANEROOM SR9993); past the cap the LAST lane folds the remaining channels (per frame the sample of largest |x|, the
 /// value `peaks_of`'s max |x| folds). Two channels: [L, R], as before.
 fn sides_of(rate: u32, channels: u16, interleaved: &[f32], per_sec: u32) -> Vec<Peaks> {
     let ch = channels as usize;
     if ch < 2 {
         return Vec::new();
     }
-    let lanes = ch.min(WAVE_LANES);
+    let lanes = ch.min(WAVE_LANES_MAX); // STRIAWAVEFORMLANEROOM (SR9993): up to ten lanes kept, the painter shows what the body has room for (file tail)
     let frames = interleaved.len() / ch;
     let mut cols: Vec<Vec<f32>> = (0..lanes).map(|_| Vec::with_capacity(frames)).collect();
     for f in interleaved.chunks_exact(ch) {
@@ -5384,12 +5390,12 @@ impl PeakSource for Side<'_> {
 
 /// STRIAWAVEFORMSTEREO (SR9051): a stereo table's two envelopes: `body` split at `y0 + (y1 - y0) / 2`, L painted by THE
 /// ONE [`paint_peaks`] in the upper half, R in the lower half. STRIAWAVEMULTI (SR9071): `n` lanes, lane `i` in
-/// `y0 + h * i / n .. y0 + h * (i + 1) / n` (`h` the body height; `n` 2 is the split above, byte-identical).
+/// `y0 + h * i / n .. y0 + h * (i + 1) / n` (`h` the body height; `n` 2 is the split above, byte-identical). STRIAWAVEFORMLANEROOM (SR9993): `n` is [`lanes_shown`]; lanes past the room overlay the last strip (their max: the fold).
 fn paint_sides(c: &mut Canvas, l: &Layout, body: (i64, i64, i64, i64), clip: &crate::Clip, tb: crate::Timebase, src: &dyn PeakSource, p: &Peaks) {
     let (x0, y0, x1, y1) = body;
-    let (h, n) = (y1 - y0, p.chans.len() as i64);
+    let (h, n) = (y1 - y0, lanes_shown(p.chans.len(), y1 - y0) as i64); // STRIAWAVEFORMLANEROOM (SR9993): as many lanes as the body has room for (file tail)
     for (i, lane) in p.chans.iter().enumerate() {
-        let i = i as i64;
+        let i = (i as i64).min(n - 1); // STRIAWAVEFORMLANEROOM (SR9993): a lane past the room paints in the last strip (file tail)
         paint_peaks(c, l, (x0, y0 + h * i / n, x1, y0 + h * (i + 1) / n), clip, tb, &Side(src, lane));
     }
 }
@@ -5648,7 +5654,7 @@ pub fn paint_gain_env(c: &mut Canvas, l: &Layout, st: &EditorState) {
     let mut prev: Option<i64> = None;
     for x in x0.max(0)..x1.min(c.w as i64) {
         let t = clip.at + (x - xa).max(0) / z;
-        let y = y_at(clip.src_tick(t));
+        let y = y_at(clip.key_tick(t)); // STRIAGAINENVRATE (SR10009): the source tick played (file tail)
         let (a, b) = match prev {
             Some(p) => (p.min(y), p.max(y)),
             None => (y, y),
@@ -5657,7 +5663,7 @@ pub fn paint_gain_env(c: &mut Canvas, l: &Layout, st: &EditorState) {
         prev = Some(y);
     }
     for &(s, _) in clip.gain_env.points().iter().filter(|p| clip.src_in <= p.0 && p.0 < clip.src_out) {
-        let (x, y) = (l.x_of(clip.at + (s - clip.src_in)), y_at(s));
+        let (x, y) = (l.x_of(clip.key_at(s)), y_at(s));
         c.rect((x - 1).max(x0), (y - 1).max(top), (x + 2).min(x1), (y + 2).min(bottom + 1), ENV_INK);
     }
 }
@@ -6335,9 +6341,9 @@ mod striaxformhandles_tests {
 // A source of more than two channels keeps one table per channel in `Peaks.chans` (STRIAWAVEFORMSTEREO's [`sides_of`],
 // generalised) up to [`WAVE_LANES`], the rest folded into the last lane; [`paint_sides`] paints lane `i` in the `i`-th
 // strip of the body. The cap is the room: `ROW_H` 40 leaves a 36 px body, six lanes of 6 px (half-height 3 px), which is
-// 5.1 exactly. Owed: NLE-WAVEFORM-LANE-ROOM (a seventh channel and on fold into the sixth lane).
+// 5.1 exactly. NLE-WAVEFORM-LANE-ROOM BUILT by SR9993 (a taller row shows up to ten lanes; file tail).
 
-/// STRIAWAVEMULTI (SR9071): the most envelopes one audio clip body shows (36 px body / 6 px per lane).
+/// STRIAWAVEMULTI (SR9071): the envelopes the default audio clip body shows (36 px body / 6 px per lane); a taller row shows more ([`lanes_shown`]).
 pub const WAVE_LANES: usize = 6;
 
 #[cfg(test)]
@@ -6388,16 +6394,17 @@ mod striawavemulti_tests {
     fn striawavemulti_six_lanes_and_fold() {
         let ch8: Vec<f32> = (0..4_800 * 8).map(|i| 0.1 * ((i % 8) + 1) as f32).collect();
         let p = peaks_of(48_000, 8, &ch8, PEAKS_PER_SEC);
-        assert_eq!(p.chans.len(), WAVE_LANES, "eight channels show six lanes");
+        assert_eq!(p.chans.len(), 8, "eight channels keep eight lanes");
         let want = |v: f32| (v * 255.0 + 0.5) as u8;
         for k in 0..5 {
             assert!(p.chans[k].buckets.iter().all(|&b| b == want(0.1 * (k + 1) as f32)), "lane {k} is channel {k}");
         }
-        assert!(p.chans[5].buckets.iter().all(|&b| b == want(0.1 * 8.0)), "the last lane folds channels 5..8 by max |x|");
+        assert!(p.chans[5].buckets.iter().all(|&b| b == want(0.1 * 6.0)), "lane 5 is channel 5 (no fold below ten)");
+        assert!(p.chans[7].buckets.iter().all(|&b| b == want(0.1 * 8.0)), "lane 7 is channel 7");
         assert!(p.buckets.iter().all(|&b| b == want(0.1 * 8.0)), "the folded table unchanged");
         assert!(p.chans.iter().all(|c| c.chans.is_empty() && c.buckets.len() == p.buckets.len()));
         let neg: Vec<f32> = (0..4_800 * 8).map(|i| if i % 8 == 7 { -0.9 } else { 0.1 }).collect();
-        assert!(peaks_of(48_000, 8, &neg, PEAKS_PER_SEC).chans[5].buckets.iter().all(|&b| b == want(0.9)), "a negative sample folds by |x|");
+        assert!(peaks_of(48_000, 8, &neg, PEAKS_PER_SEC).chans[7].buckets.iter().all(|&b| b == want(0.9)), "a negative sample reads by |x|");
         let ch6: Vec<f32> = alloc::vec![0.5; 4_800 * 6];
         assert_eq!(peaks_of(48_000, 6, &ch6, PEAKS_PER_SEC).chans.len(), 6);
         let ch3: Vec<f32> = alloc::vec![0.5; 4_800 * 3];
@@ -6587,7 +6594,7 @@ fn pan_curve(c: &mut Canvas, l: &Layout, st: &EditorState, row: usize, clip: cra
         c.rect(x, y, x + 1, y + 2, PAN_INK);
     }
     for &(s, p) in clip.pan_keys.points() {
-        let t = clip.at + (s - clip.src_in);
+        let Some(t) = clip.shown_at(s) else { continue }; // STRIAPANRATEEDGE (SR10024): the one shown rule (lib.rs tail)
         if !clip.covers(t) {
             continue;
         }
@@ -6692,7 +6699,7 @@ pub fn env_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
     let y_at = |s: i64| gain_y(clip.gain_cdb.saturating_add(clip.gain_env.at(s)), top, bottom) as f64;
     let mut best: Option<(f64, i64)> = None;
     for &(s, _) in clip.gain_env.points().iter().filter(|p| clip.src_in <= p.0 && p.0 < clip.src_out) {
-        let dx = (l.x_of(clip.at + (s - clip.src_in)) as f64 - x).abs();
+        let dx = (l.x_of(clip.key_at(s)) as f64 - x).abs();
         if dx <= ENV_GRAB && (y_at(s) - y).abs() <= ENV_GRAB && best.is_none_or(|(bd, _)| dx < bd) {
             best = Some((dx, s));
         }
@@ -6704,7 +6711,7 @@ pub fn env_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
     if x < x0 + hw || x >= x1 - hw {
         return None;
     }
-    let s = clip.src_tick(l.tick_at(x));
+    let s = clip.key_tick(l.tick_at(x)); // STRIAGAINENVRATE (SR10009): the source tick played under the press (file tail)
     if (y_at(s) - y).abs() > ENV_GRAB {
         return None;
     }
@@ -6713,7 +6720,7 @@ pub fn env_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
 
 impl Drag {
     /// STRIAGAINENVDRAG (SR9082): a press on the selected audio clip's painted envelope: the envelope drag (no snap);
-    /// `None` anywhere else (see the block comment).
+    /// `None` anywhere else, or when a pan point of the clip lies under the press (SR10035: `begin_with`'s `PanPoint`).
     pub fn begin_gain_env(st: &EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
         let (row, idx) = st.selection?;
         let clip = st.selected()?;
@@ -6724,7 +6731,8 @@ impl Drag {
         if y < y0 || y >= y0 + l.row_h as f64 {
             return None;
         }
-        env_grab(&l, row, &clip, x, y)?;
+        env_grab(&l, row, &clip, x, y).map(|_| ()).or_else(|| gain_line_grab(&l, row, &clip, x, y))?; // STRIACLIPGAINDRAG (SR9982): an empty envelope's painted gain line (file tail)
+        if pan_point_grip(st, &l, x, y, false, false).is_some() { return None; } // STRIAPANAUTOPTSHAREHOST (SR10035): a pan point under the press is begin_with's on both faces (file tail)
         Some(Drag {
             kind: DragKind::GainEnv,
             track: row,
@@ -6759,7 +6767,7 @@ impl Drag {
         let base = if existing { c.gain_env.without(s0)? } else { c.gain_env };
         let lo = base.points().iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
         let hi = base.points().iter().map(|p| p.0).filter(|&t| t > s0).min().map_or(c.src_out - 1, |t| (t - 1).min(c.src_out - 1));
-        let s1 = (s0 + self.delta).max(lo).min(hi);
+        let s1 = c.key_moved(s0, self.delta).max(lo).min(hi); // STRIAGAINENVRATE (SR10009): the timeline delta through the clip's clock; STRIARATELANDINGZEROGAIN (SR10048): no travel, no move (lib.rs tail)
         let v = if dy == 0 { v } else { self.snap_gain_db(&c, &base, s0, v) }; Ok((base.with(s1, v)?, s1, v)) // STRIAGAINENVDEL (SR9110): the dB snap (file tail)
     }
     /// STRIAGAINENVDRAG (SR9082): the envelope drag's ONE commit: the clip `(track, idx)` selected, then
@@ -6768,6 +6776,7 @@ impl Drag {
         if st.selection != Some((self.track, self.idx)) {
             st.select(self.track, self.idx)?;
         }
+        if let Some(v) = self.gain_line_landing(st) { return st.set_selected_gain(v?); } // STRIACLIPGAINDRAG (SR9982): a gain line drag is ONE set_selected_gain (file tail)
         let (env, _, _) = self.gain_env_landing(st)?;
         st.set_selected_gain_env(env)
     }
@@ -7518,9 +7527,9 @@ mod striaxformhover_tests {
 // ---- STRIAKGAINENV (LEDGER SR9111): the press's ordered begins before begin_with, both faces (named tail block) ----
 // The host face tried three begins before `begin_with` and the kernel Player none, so the Player could not begin a transition
 // edge or an envelope drag. [`Drag::begin_grab`] is THE ordered list both faces call before their (unchanged) `begin_with`:
-// (1) a transition widget's edge ([`Drag::begin_transition_edge`], `nosnap`), (2) a press elsewhere on a widget selects that
+// (0) a track's painted gain badge (STRIATRACKGAINDRAG SR9987, `Drag::begin_track_gain`), (1) a transition widget's edge ([`Drag::begin_transition_edge`], `nosnap`), (2) a press elsewhere on a widget selects that
 // transition ([`Grab::Pick`], no drag), and a press off every widget clears the transition selection, (3) with no `shift` /
-// `slip`, the selected audio clip's envelope ([`Drag::begin_gain_env`]); `None`: the caller's `begin_with` decides. It calls
+// `slip` and no pan point under the press (SR9973), the selected audio clip's envelope ([`Drag::begin_gain_env`]); `None`: the caller's `begin_with` decides. It calls
 // the three existing fns and copies none of their rules.
 
 /// STRIAKGAINENV (SR9111): what a press took before `begin_with`.
@@ -7536,6 +7545,7 @@ impl Drag {
     /// STRIAKGAINENV (SR9111): the press's begins in the host's order, before `begin_with` (see the block comment); the
     /// arguments are `begin_with`'s.
     pub fn begin_grab(st: &mut EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Grab> {
+        if let Some(d) = Drag::begin_track_gain(st, l, x, y, shift, slip) { return Some(Grab::Drag(d)); } // STRIATRACKGAINDRAG (SR9987): a track's gain badge first (file tail)
         if let Some(d) = Drag::begin_transition_edge(st, l, x, y, nosnap) {
             return Some(Grab::Drag(d));
         }
@@ -7838,7 +7848,7 @@ impl Drag {
         let l = self.layout;
         let Some(c) = st.timeline.tracks.get(self.track).and_then(|t| t.clips.get(self.idx)) else { return };
         let Some((s0, _)) = env_grab(&l, self.track, c, self.origin.0, self.origin.1) else { return };
-        let e = c.at + (s0 - c.src_in);
+        let e = c.key_at(s0); // STRIAGAINENVRATE (SR10009): the grabbed point's played tick (file tail)
         let ex = l.x_of(e) as f64 + (x - self.origin.0);
         if let Some(t) = snap_to(&l, &[st.playhead], ex) {
             self.delta = t - e;
@@ -7991,8 +8001,8 @@ mod striagainenvdel_tests {
 // `EditorState::move_pan_key` (one undo step). The point is found again from the press pixel on every call (no new
 // [`Drag`] field). The kernel Player refuses the kind in `edit_press` (it plays pan centred: NLE-PAN-AUTO-KERNEL).
 
-/// STRIAPANDRAGPT (SR9112): how near (px, in x and in y) a press must come to a pan point's plus mark to grab it.
-pub const PAN_PT_HIT: i64 = 3;
+/// STRIAPANDRAGPT (SR9112): how near (px, in x and in y) a press must come to a pan point's plus mark to grab it: the envelope's one radius [`ENV_GRAB`] (SR9973).
+pub const PAN_PT_HIT: i64 = ENV_GRAB as i64; // STRIAPANAUTOPTSHARE (SR9973): the envelope's one radius
 
 /// STRIAPANDRAGPT (SR9112): the pan point `(source tick, pan)` of `clip` on track row `row` whose plus mark lies within
 /// [`PAN_PT_HIT`] px of `(x, y)` (the nearest by the larger of the two distances; a tie: the earlier point); only points the
@@ -8000,7 +8010,7 @@ pub const PAN_PT_HIT: i64 = 3;
 fn pan_point_near(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> Option<(i64, i8)> {
     let mut best: Option<(f64, (i64, i8))> = None;
     for &(s, p) in clip.pan_keys.points() {
-        let t = clip.at + (s - clip.src_in);
+        let Some(t) = clip.shown_at(s) else { continue }; // STRIAPANRATEEDGE (SR10024): the one shown rule (lib.rs tail)
         if !clip.covers(t) {
             continue;
         }
@@ -8036,7 +8046,7 @@ impl Drag {
         let i = pts.iter().position(|q| q.0 == s0)?;
         let lo = i.checked_sub(1).map_or(c.src_in, |j| (pts[j].0 + 1).max(c.src_in));
         let hi = pts.get(i + 1).map_or(c.src_out - 1, |q| (q.0 - 1).min(c.src_out - 1));
-        let s1 = (s0 + (self.layout.tick_at(self.at.0) - self.origin_tick)).clamp(lo, hi.max(lo));
+        let s1 = c.key_moved(s0, self.layout.tick_at(self.at.0) - self.origin_tick).clamp(lo, hi.max(lo)); // STRIAPANRATE (SR10008): the timeline delta at the clip's rate; STRIARATELANDINGZERO (SR10037): no travel, no move (lib.rs tail)
         let v = (self.at.1 - self.origin.1) * 127.0 / (self.layout.row_h as i64 / 2 - 6) as f64;
         let steps = if v >= 0.0 { (v + 0.5) as i64 } else { (v - 0.5) as i64 };
         Some((s0, s1, (p0 as i64 + steps).clamp(-127, 127) as i8))
@@ -8089,7 +8099,7 @@ pub fn key_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
     let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
     let mut best: Option<(f64, i64)> = None;
     for (kt, pct) in clip.opacity_keys.iter() {
-        let t = clip.at + (kt - clip.src_in);
+        let t = clip.key_at(kt); // STRIAOPACITYRATEFOLD (SR9972): the tick that shows the point, where it paints
         if !clip.covers(t) {
             continue;
         }
@@ -8156,7 +8166,7 @@ impl Drag {
         let base = if existing { c.opacity_keys.without(s0).ok_or(EditError::OpacityKey)? } else { c.opacity_keys };
         let lo = base.iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
         let hi = base.iter().map(|p| p.0).filter(|&t| t > s0).min().map_or(c.src_out - 1, |t| (t - 1).min(c.src_out - 1));
-        let s1 = (s0 + self.delta).max(lo).min(hi);
+        let s1 = c.key_moved(s0, self.delta).max(lo).min(hi); // STRIAOPACITYRATEFOLD (SR9972): the drag moves the point on the timeline, at the clip's rate and direction; STRIARATELANDINGZERO (SR10037): no travel, no move (lib.rs tail)
         let pct = if dy == 0 { pct } else { self.snap_opacity_pct(y0, y1, &base, s0, pct) }; Ok((base.with(s1, pct).ok_or(EditError::OpacityKey)?, s1, pct)) // STRIAOPACITYDRAGDEL (SR9138): the percent snap (file tail)
     }
     /// STRIAOPACITYDRAGPT (SR9113): the opacity point drag's ONE commit: the clip `(track, idx)` selected, then
@@ -8518,7 +8528,7 @@ impl Drag {
         let l = self.layout;
         let Some(c) = st.timeline.tracks.get(self.track).and_then(|t| t.clips.get(self.idx)) else { return };
         let Some((s0, _)) = key_grab(&l, self.track, c, self.origin.0, self.origin.1) else { return };
-        let e = c.at + (s0 - c.src_in);
+        let e = c.key_at(s0); // STRIAOPACITYRATEFOLD (SR9972): the grabbed point's painted tick
         let ex = l.x_of(e) as f64 + (x - self.origin.0);
         if let Some(t) = snap_to(&l, &[st.playhead], ex) {
             self.delta = t - e;
@@ -8734,7 +8744,7 @@ impl Drag {
         }
         let (_, s, p) = self.opacity_key_landing(st).ok()?;
         let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
-        Some(alloc::format!("opacity key: {p} % at {}", fmt(c.at + (s - c.src_in))))
+        Some(alloc::format!("opacity key: {p} % at {}", fmt(c.key_at(s)))) // STRIAOPACITYRATEFOLD (SR9972): the landed point's painted tick
     }
 }
 
@@ -8939,6 +8949,7 @@ impl DragKind {
             DragKind::Slide => "slide",
             DragKind::OpacityKey => "opacity-key",
             DragKind::Pan => "pan", DragKind::XfadeIn => "xfade-in", DragKind::XfadeOut => "xfade-out", DragKind::Source => "source", DragKind::GainEnv => "gain-env", DragKind::PanPoint => "pan-point", // fold: the kinds siblings added (the Player's drag_word arms)
+            DragKind::TrackGain => "track-gain", // STRIATRACKGAINDRAG (SR9987)
         }
     }
 }
@@ -8951,6 +8962,7 @@ impl Drag {
     pub fn finish_note(&self, st: &EditorState, fmt: &dyn Fn(i64) -> alloc::string::String) -> Option<alloc::string::String> { // STRIADRAGNOTETC (SR9190): every tick through the face's formatter (file tail)
         let from = match self.kind {
             DragKind::OpacityKey => return self.opacity_key_note(st, fmt),
+            DragKind::TrackGain => return self.track_gain_note(&st.timeline), // STRIATRACKGAINDRAG (SR9987): the track gain words' line (file tail)
             DragKind::TransitionIn | DragKind::TransitionOut => return self.transition_note(st, fmt), DragKind::Marquee | DragKind::Scrub => return None, // STRIADRAGNOTETC (SR9190): a transition edge says its length change (file tail)
             DragKind::XfadeIn | DragKind::XfadeOut | DragKind::Source | DragKind::GainEnv | DragKind::Pan | DragKind::PanPoint => return None, // fold: the kinds siblings added (their faces say their own notes)
             DragKind::TrimIn | DragKind::TrimOut | DragKind::Move | DragKind::Slip | DragKind::Slide => {
@@ -9016,7 +9028,7 @@ mod striakdragnotes_tests {
 // widget's edge zone, its middle a click, else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
 // rule selects the clip under a body press; [`Drag::cursor`] names the grab as the css-ui-4 keyword bandy's
 // `BrowserCursorChanged` carries. Owed: NLE-BAND-CURSOR-MODS (a hover has no modifier bits: no slip / slide shown before the
-// press), NLE-BAND-CURSOR-ROLL (no roll drag); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
+// press), NLE-BAND-CURSOR-ROLL BUILT by SR9980 (the roll tool's cursor, file tail); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
 
 impl Drag {
     /// STRIABANDCURSORS (SR9167): the drag a modifier-less press at `(x, y)` would begin, `st` untouched: the transition
@@ -9034,6 +9046,7 @@ impl Drag {
     /// STRIABANDCURSORS (SR9167): the pointer cursor keyword for this drag's grab.
     pub fn cursor(&self) -> &'static str {
         match self.kind {
+            DragKind::TrimOut if self.roll => "col-resize", // STRIABANDCURSORROLL (SR9980): a roll drag names the cut (file tail)
             DragKind::TrimIn | DragKind::TrimOut | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::Slide => "ew-resize",
             DragKind::Move => "grab",
             DragKind::Slip => "all-scroll",
@@ -10960,5 +10973,1862 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIASHIFTCLICKSNAPMOVE (LEDGER SR9962): a still press on a clip body is never snapped into a move (named tail block) ----
+// At zoom 4 or below a clip edge one tick from a snap target (the playhead, another clip's edge, tick 0, a mark) lies
+// within `SNAP_PX`, so `Drag::update` at the release point snapped a still press's delta off 0 and the click committed a
+// move: a Shift-click never removed its point or toggled its set, a plain click moved the clip. `snap_delta`'s Move arm
+// now skips the snap while the pointer is on its press tick (one line in place); the row follow in `update` is unchanged.
+
+#[cfg(test)]
+mod striashiftclicksnapmove_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys, Timeline};
+
+    /// V1: A 0..5 at 2 (2..7), B 0..10 at 11 (11..21); zoom 4 (4 px a tick); the tracks band of a 320x56 canvas.
+    fn st(playhead: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 5, 2), Clip::new(a, 0, 10, 11)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(playhead);
+        s
+    }
+
+    /// M3: a Shift press on B (A selected) released at the press point, B's in edge 4 px off the playhead at 12: delta 0,
+    /// no guide, not moved, the set {A, B}; a plain press on A, its out edge 4 px off the playhead at 8: the same; a plain
+    /// press on B dragged 4 px (raw 1 tick) with the playhead at 13 still snaps (delta 2, the guide at 13).
+    #[test]
+    fn striashiftclicksnapmove_still_press_keeps_delta_zero() {
+        let mut s = st(12);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xb = l.x_of(15) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xb, y, true, false, false).unwrap();
+        assert_eq!((d.kind, d.track, d.idx, d.additive), (DragKind::Move, 0, 1, true));
+        d.update(&s, xb, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "Shift still press");
+        assert_eq!(s.set, alloc::vec![(0, 0), (0, 1)]);
+        let mut s = st(8);
+        let xa = l.x_of(4) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xa, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx), (DragKind::Move, 0));
+        d.update(&s, xa, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "plain still press");
+        let mut s = st(13);
+        let mut d = Drag::begin_with(&mut s, l, xb, y, false, false, false).unwrap();
+        d.update(&s, xb + 4.0, y);
+        assert_eq!(l.tick_at(xb + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (2, Some(13)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].clips[1].at, 13);
+        std::println!("striashiftclicksnapmove: still Shift / plain press delta 0; +1 tick snaps to the playhead 13");
+    }
+
+    /// M3: video A 0..20 at 2 keyed (4, 20 %) (16, 80 %), B 0..10 at 30 selected, zoom 4, playhead 23 (A's out edge 22 is
+    /// 4 px off): a Shift press on A's point 4 (tick 6) released at the press point is not moved and is its removal.
+    #[test]
+    fn striashiftclicksnapmove_removal_at_zoom_four() {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 2).with_opacity_keys(k), Clip::new(a, 0, 10, 30)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(23);
+        s.select(0, 1).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let (x, y) = (l.x_of(6) as f64 + 0.5, key_y(y0, y1, 20) as f64 + 0.5);
+        let mut d = Drag::begin_with(&mut s, l, x, y, true, false, false).unwrap();
+        d.update(&s, x, y);
+        assert_eq!((d.delta, d.moved()), (0, false));
+        assert_eq!((s.selection, s.set.clone()), (Some((0, 0)), alloc::vec![(0, 0), (0, 1)]));
+        let (keys, t) = d.opacity_key_removal(&s).unwrap();
+        assert_eq!((keys.iter().collect::<alloc::vec::Vec<_>>(), t), (alloc::vec![(16, 80)], 4));
+    }
+}
+
+// ---- STRIASTILLCLICKSNAPTRIM (LEDGER SR9999): a still press on the selected clip's trim handle is never snapped into a trim (named tail block) ----
+// At zoom 4 or below a trimmed edge one tick from a snap target lies within `SNAP_PX`, so `Drag::update` at the release
+// point snapped a still handle press's delta off 0 and the click committed a one-tick trim, ripple, roll or slide.
+// `snap_delta` now returns at its head for those kinds while the pointer is on its press tick (one new line; at the head
+// because the ripple returns before the trim arm). The parent's Move guard (SR9962) is the other line of the same rule.
+
+#[cfg(test)]
+mod striastillclicksnaptrim_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1: A 0..10 at 2 (2..12), B 0..10 at 13 (13..23); zoom 4 (4 px a tick); clip `sel` selected.
+    fn st(sel: usize, playhead: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 2), Clip::new(a, 0, 10, 13)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(playhead);
+        s.select(0, sel).unwrap();
+        s
+    }
+
+    /// M3 (hand-worked numbers): each press is updated at its own point. A's out handle (playhead 23; B's in 13 is 4 px
+    /// off A's out 12): delta 0, no guide, not moved; B's in handle (A's out 12 is 4 px off B's in 13): the same; Shift on
+    /// A's out handle (a ripple; B rides, the playhead 13 is 4 px off): the same; Ctrl on A's out handle (a slide; B's in
+    /// 13 is 4 px off A's out, tick 0 is 8 px off A's in): the same.
+    #[test]
+    fn striastillclicksnaptrim_still_handle_keeps_delta_zero() {
+        let mut s = st(0, 23);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xo = l.x_of(12) as f64 - 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx, d.origin_tick), (DragKind::TrimOut, 0, 11));
+        d.update(&s, xo, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still trim out");
+        let mut s = st(1, 23);
+        let xi = l.x_of(13) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xi, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx, d.origin_tick), (DragKind::TrimIn, 1, 13));
+        d.update(&s, xi, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still trim in");
+        let mut s = st(0, 13);
+        let mut d = Drag::begin_with(&mut s, l, xo, y, true, false, false).unwrap();
+        assert_eq!((d.kind, d.ripple), (DragKind::TrimOut, true));
+        d.update(&s, xo, y);
+        assert_eq!((d.ripple, d.delta, d.guide, d.moved()), (true, 0, None, false), "still ripple");
+        let mut s = st(0, 23);
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, true).unwrap();
+        assert_eq!(d.kind, DragKind::Slide);
+        d.update(&s, xo, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still slide");
+        std::println!("striastillclicksnaptrim: still trim out / trim in / ripple / slide press delta 0 at zoom 4");
+    }
+
+    /// M3 (hand-worked numbers): A's out handle pressed at tick 11 and dragged 4 px (raw 1 tick) puts the edge on B's in
+    /// 13: delta 1, the guide at 13; the commit ends A at 13.
+    #[test]
+    fn striastillclicksnaptrim_crossed_tick_still_snaps() {
+        let mut s = st(0, 23);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xo = l.x_of(12) as f64 - 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, false).unwrap();
+        d.update(&s, xo + 4.0, y);
+        assert_eq!(l.tick_at(xo + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (1, Some(13)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].clips[0].end(), 13);
+    }
+}
+
+// ---- STRIASTILLCLICKSNAPEDGE (LEDGER SR10001): a still press on a transition or crossfade edge is never snapped into a length change (named tail block) ----
+// At zoom 4 or below a transition's or an audio crossfade's right edge (`at + dur`) one tick from a snap target lies within
+// `SNAP_PX`, so `Drag::update` at the release point snapped a still edge press's delta off 0 (`snap_transition`,
+// `snap_xfade`) and the click committed a one-tick length change. The parent's head line in `snap_delta` (SR9999) now
+// takes the four edge kinds too: the one rule, one line (the edge arms return after it). The left edge sits on the cut's
+// own clip edges and snapped at 0 already. An edge drag of less than one tick no longer snaps, at any zoom.
+
+#[cfg(test)]
+mod striastillclicksnapedge_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1 and A1: A 0..10 at 0, B 0..10 at 10 (source 50 ticks); a 4-tick dissolve on V1's cut 10 and a 4-tick
+    /// equal-power crossfade on A1's cut 10 (both right edges at 14); zoom 4 (4 px a tick); the playhead at 15.
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 10)];
+        }
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let tl = tl.add_audio_xfade(1, 10, 4, crate::Curve::EqualPower).unwrap();
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(15);
+        s
+    }
+
+    /// The layout and the press point on each right edge zone: x one px left of tick 14 (origin tick 13), y the middle
+    /// of the dissolve's widget / the crossfade's bracket.
+    fn press(s: &EditorState) -> (Layout, f64, f64, f64) {
+        let l = Layout::of_role(Role::Tracks, 320, 120, s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        assert!(l.rows >= 2, "both rows on the band: {}", l.rows);
+        let (_, ty0, _, ty1) = l.transition_rect(0, &s.timeline.tracks[0].transitions[0]);
+        let (_, xy0, _, xy1) = l.xfade_rect(&s.timeline.audio_xfades[0]);
+        (l, l.x_of(14) as f64 - 1.0, (ty0 + ty1) as f64 / 2.0, (xy0 + xy1) as f64 / 2.0)
+    }
+
+    /// M3 (hand-worked numbers): each edge press is updated at its own point; the playhead 15 is 4 px off the right
+    /// edge 14 (within `SNAP_PX`): delta 0, no guide, not moved, for the dissolve's right edge and the crossfade's.
+    #[test]
+    fn striastillclicksnapedge_still_edge_keeps_delta_zero() {
+        let mut s = st();
+        let (l, x, yt, yx) = press(&s);
+        let mut d = Drag::begin_transition_edge(&mut s, l, x, yt, false).unwrap();
+        assert_eq!((d.kind, d.origin_tick), (DragKind::TransitionOut, 13));
+        d.update(&s, x, yt);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still transition edge");
+        let mut s = st();
+        let mut d = Drag::begin_xfade_edge(&mut s, l, x, yx, false).unwrap();
+        assert_eq!((d.kind, d.origin_tick), (DragKind::XfadeOut, 13));
+        d.update(&s, x, yx);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still crossfade edge");
+        std::println!("striastillclicksnapedge: still transition / crossfade right edge press delta 0 at zoom 4");
+    }
+
+    /// M3 (hand-worked numbers): each right edge pressed at tick 13 and dragged 4 px (raw 1 tick) puts the edge on the
+    /// playhead 15: delta 1, the guide at 15; the commit makes the dissolve 5 ticks / the crossfade 5 ticks.
+    #[test]
+    fn striastillclicksnapedge_crossed_tick_still_snaps() {
+        let mut s = st();
+        let (l, x, yt, yx) = press(&s);
+        let mut d = Drag::begin_transition_edge(&mut s, l, x, yt, false).unwrap();
+        d.update(&s, x + 4.0, yt);
+        assert_eq!(l.tick_at(x + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (1, Some(15)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].transitions[0].dur, 5);
+        let mut s = st();
+        let mut d = Drag::begin_xfade_edge(&mut s, l, x, yx, false).unwrap();
+        d.update(&s, x + 4.0, yx);
+        assert_eq!((d.delta, d.guide), (1, Some(15)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.audio_xfades[0].dur, 5);
+    }
+}
+// ---- STRIASNAPMAGNETAUDIO (LEDGER SR9989): audio transients as snap targets (named tail block) ----
+// SR836 owed NLE-SNAP-MAGNET-AUDIO: a moving edge snapped to clip edges, the playhead, tick 0 and the marks, never to
+// a sound. The onsets are read from SR827's peak tables (the face's, through [`PeakSource`]) by [`onsets`], mapped to
+// timeline ticks through `Clip::src_at` (rate-aware) by [`magnets_of`], and kept on `EditorState.magnets` (session
+// data: never in undo, never dirty) because [`Drag::update`] reads only the editor state and `Drag` is `Copy`. A
+// snapping press fills the field, a no-snap press clears it (nle_face.rs `press`); [`snap_targets`] takes the onsets
+// of every clip it does not exclude, so every snapping drag stops on them. Empty (the default, the kernel Player, any
+// face with no table): the list is exactly as before. The three thresholds were chosen by the seat with no ruling and
+// no run behind them. Owed: NLE-SNAP-MAGNET-KERNEL, NLE-SNAP-MAGNET-STEREO, NLE-SNAP-MAGNET-REVERSE, NLE-SNAP-MAGNET-MUTED.
+
+/// An onset bucket is at least this loud (about -12 dBFS on the table's 0..=255 scale).
+pub const MAGNET_FLOOR: u8 = 64;
+/// An onset bucket rises at least this much over the bucket before it (0 before bucket 0).
+pub const MAGNET_RISE: u8 = 48;
+/// At most one onset per this many buckets (100 ms at [`PEAKS_PER_SEC`]).
+pub const MAGNET_GAP: usize = 10;
+
+/// The onset buckets of `p.buckets[b0..b1]`, ascending: bucket `b` is one when it is at least [`MAGNET_FLOOR`], rises
+/// at least [`MAGNET_RISE`] over bucket `b - 1`, and lies [`MAGNET_GAP`] or more buckets after the last onset kept.
+pub fn onsets(p: &Peaks, b0: usize, b1: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = Vec::new();
+    for b in b0..b1.min(p.buckets.len()) {
+        let (cur, prev) = (p.buckets[b], if b == 0 { 0 } else { p.buckets[b - 1] });
+        if cur >= MAGNET_FLOOR && cur.saturating_sub(prev) >= MAGNET_RISE && v.last().is_none_or(|&l| b >= l + MAGNET_GAP) {
+            v.push(b);
+        }
+    }
+    v
+}
+
+/// Every audio onset on the timeline as `(track, clip index, timeline tick)`: each forward clip on an audio track whose
+/// source has a table; tick `t` of the clip holds an onset when one lies in its bucket span
+/// `[bucket(src_at(t)), bucket(src_at(t + 1)))` (SR827's map: `bucket(s) = s * tb.num * per_sec / tb.den`).
+pub fn magnets_of(st: &EditorState, src: &dyn PeakSource) -> Vec<(usize, usize, i64)> {
+    let tl = &st.timeline;
+    let mut out = Vec::new();
+    for (ti, tr) in tl.tracks.iter().enumerate() {
+        if tr.kind != Kind::Audio {
+            continue;
+        }
+        for (i, c) in tr.clips.iter().enumerate() {
+            if c.reverse {
+                continue;
+            }
+            let Some(p) = src.peaks(c.src) else { continue };
+            if p.per_sec == 0 || p.buckets.is_empty() {
+                continue;
+            }
+            let (k, d) = (tl.tb.num as i128 * p.per_sec as i128, tl.tb.den.max(1) as i128);
+            let bucket = |s: i64| (s as i128 * k).div_euclid(d);
+            let len = p.buckets.len() as i128;
+            let (b0, b1) = (bucket(c.src_in).clamp(0, len) as usize, bucket(c.src_out).clamp(0, len) as usize);
+            let on = onsets(p, b0, b1);
+            let mut n = 0;
+            for t in c.at..c.end() {
+                let lo = bucket(c.src_at(t));
+                let hi = bucket(c.src_at(t + 1)).max(lo + 1);
+                while n < on.len() && (on[n] as i128) < lo {
+                    n += 1;
+                }
+                if n < on.len() && (on[n] as i128) < hi {
+                    out.push((ti, i, t));
+                    n += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The onset ticks of `st.magnets` whose clip is not `exclude`d ([`snap_targets`]'s list).
+fn magnet_targets<'a>(st: &'a EditorState, exclude: &'a [(usize, usize)]) -> impl Iterator<Item = i64> + 'a {
+    st.magnets.iter().filter(move |&&(t, i, _)| !exclude.contains(&(t, i))).map(|&(_, _, k)| k)
+}
+
+#[cfg(test)]
+mod striasnapmagnetaudio_tests {
+    use super::*;
+    use crate::{Clip, SourceId, Timeline};
+
+    /// A test hook: one table for every source.
+    struct Fixed(Peaks);
+    impl PeakSource for Fixed {
+        fn peaks(&self, _src: SourceId) -> Option<&Peaks> {
+            Some(&self.0)
+        }
+        fn gain_q16(&self, _cdb: i32) -> i64 {
+            65536
+        }
+    }
+
+    fn table(buckets: Vec<u8>) -> Peaks {
+        Peaks { per_sec: PEAKS_PER_SEC, buckets, chans: Vec::new(), lod: Vec::new() }
+    }
+
+    /// A 2-s table (200 buckets, 4 a tick at 25 fps), silent but for bursts at buckets 40 (source tick 10) and 120
+    /// (source tick 30).
+    fn two_hits() -> Peaks {
+        let mut b = alloc::vec![0u8; 200];
+        b[40..44].copy_from_slice(&[200, 180, 160, 140]);
+        b[120..124].copy_from_slice(&[200, 180, 160, 140]);
+        table(b)
+    }
+
+    /// 25 fps, one source of 50 ticks, the tracks of `kinds`, `clips[t]` on track t.
+    fn st(kinds: &[Kind], clips: &[Vec<Clip>]) -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        for (t, &k) in kinds.iter().enumerate() {
+            tl.add_track(k);
+            tl.tracks[t].clips = clips[t].clone();
+        }
+        EditorState::new(tl)
+    }
+
+    /// M3: one onset per rise over the floor; a rise under the floor is none; a burst inside the gap is one.
+    #[test]
+    fn striasnapmagnetaudio_onsets_rise_floor_and_gap() {
+        assert_eq!(onsets(&table(alloc::vec![0, 0, 100, 100, 100, 0, 0]), 0, 7), alloc::vec![2]);
+        assert!(onsets(&table(alloc::vec![0, 50, 50, 0]), 0, 4).is_empty(), "50 rises 50 but is under the floor");
+        assert_eq!(onsets(&table(alloc::vec![0, 70, 140, 210]), 0, 4), alloc::vec![1], "the burst is one onset");
+        let mut b = alloc::vec![0u8; 30];
+        b[1] = 100;
+        b[11] = 100;
+        assert_eq!(onsets(&table(b.clone()), 0, 30), alloc::vec![1, 11], "a gap apart: two");
+        assert_eq!(onsets(&table(b), 5, 30), alloc::vec![11], "the window clips the scan");
+        assert_eq!(onsets(&table(alloc::vec![100]), 0, 1), alloc::vec![0], "bucket 0 rises from silence");
+    }
+
+    /// M3: a 1x clip of source 4..40 at 100 holds the onsets at 106 and 126; a 2x clip of 0..40 at 0 at 5 and 15; a
+    /// video track and a reversed clip hold none; no table: none.
+    #[test]
+    fn striasnapmagnetaudio_magnets_map_through_src_at() {
+        let a = SourceId(0);
+        let hook = Fixed(two_hits());
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip::new(a, 4, 40, 100)]]);
+        assert_eq!(magnets_of(&s, &hook), alloc::vec![(0, 0, 106), (0, 0, 126)]);
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip { rate_q16: 0x2_0000, ..Clip::new(a, 0, 40, 0) }]]);
+        assert_eq!(magnets_of(&s, &hook), alloc::vec![(0, 0, 5), (0, 0, 15)]);
+        let s = st(&[Kind::Video], &[alloc::vec![Clip::new(a, 4, 40, 100)]]);
+        assert!(magnets_of(&s, &hook).is_empty());
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip { reverse: true, ..Clip::new(a, 4, 40, 100) }]]);
+        assert!(magnets_of(&s, &hook).is_empty());
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip::new(a, 4, 40, 100)]]);
+        assert!(magnets_of(&s, &Fixed(table(Vec::new()))).is_empty());
+    }
+
+    /// M3: V 0..10 dragged by its body so its in edge lands 3 px short of the audio onset at 36 (A: source 4..40 at
+    /// 30, onsets 36 and 56) snaps to it (delta 36, the guide at 36); with no onsets the raw 35 stands. The onsets join
+    /// the list, the excluded clip's own do not, and an empty field leaves the list as SR836 made it.
+    #[test]
+    fn striasnapmagnetaudio_move_snaps_to_an_onset_not_its_own() {
+        let a = SourceId(0);
+        let st0 = st(&[Kind::Video, Kind::Audio], &[alloc::vec![Clip::new(a, 0, 10, 0)], alloc::vec![Clip::new(a, 4, 40, 30)]]);
+        assert_eq!(snap_targets(&st0, &[(0, 0)], true), alloc::vec![0, 30, 66], "no onsets: SR836's list");
+        let mut st1 = st0.clone();
+        st1.magnets = magnets_of(&st1, &Fixed(two_hits()));
+        assert_eq!(st1.magnets, alloc::vec![(1, 0, 36), (1, 0, 56)]);
+        assert_eq!(snap_targets(&st1, &[(0, 0)], true), alloc::vec![0, 30, 36, 56, 66]);
+        assert_eq!(snap_targets(&st1, &[(1, 0)], false), alloc::vec![0, 10], "the dragged clip's own onsets are not targets");
+        let l = Layout::of_role(Role::Tracks, 800, 96, &st0);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(5) as f64 + 1.0;
+        let to = x + 36.0 * z - 3.0;
+        let mut s = st1.clone();
+        let mut d = Drag::begin_with(&mut s, l, x, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.track, d.idx, d.origin_tick), (DragKind::Move, 0, 0, 5));
+        d.update(&s, to, y);
+        assert_eq!(l.tick_at(to) - d.origin_tick, 35, "the raw delta");
+        assert_eq!((d.delta, d.guide), (36, Some(36)));
+        let mut s = st0.clone();
+        let mut d = Drag::begin_with(&mut s, l, x, y, false, false, false).unwrap();
+        d.update(&s, to, y);
+        assert_eq!((d.delta, d.guide), (35, None), "no onsets: nothing in reach");
+    }
+}
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the armed grade slider drag (named tail block) ----
+// NLE-GRADE-SLIDER: a host face that has armed its grade slider on one grade value (`ch`: 0 brightness, 1 contrast,
+// 2 saturation) begins a [`GradeDrag`] on a press on the SELECTED VIDEO clip's body strictly between its trim handles.
+// The pointer's x travel from the press, over SR994's [`pan_half`] px per full swing (1000 in 1/1000), steps that value
+// from the clip's grade at the press, clamped to `crate::GRADE_MIN..=crate::GRADE_MAX` (a slider has no "past"; the
+// step words refuse instead); the release commits ONCE through SR992's `EditorState::grade_step_to` (one clip: SR869's
+// `set_grade`; a set of more than one: every video member moved by the primary's delta). It is a struct beside [`Drag`]
+// (as SR9033's [`XformDrag`]), never a [`DragKind`]: a face that never arms it presses exactly as before. The kernel
+// Player never builds one (it has no arming word).
+
+/// STRIAGRADESLIDER (SR9986): one grade slider drag on the selected video clip's body (begun by a press, committed ONCE).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GradeDrag {
+    pub track: usize,
+    pub idx: usize,
+    /// The grade value the drag sets: 0 brightness, 1 contrast, 2 saturation.
+    pub ch: u8,
+    /// The press's x and the pointer's x now (surface pixels).
+    pub origin_x: f64,
+    pub at_x: f64,
+    /// The full swing's travel (px; at least 1): [`pan_half`] of the body at the press.
+    pub half: i64,
+    /// The clip's grade at the press.
+    pub g0: crate::Grade,
+}
+
+impl GradeDrag {
+    /// A press at `(x, y)` on layout `l` with the slider armed on `ch`: a grade drag when the primary is a VIDEO clip, `y`
+    /// is in its row and `x` strictly between its trim handles; else `None`.
+    pub fn begin(st: &EditorState, l: Layout, x: f64, y: f64, ch: u8) -> Option<GradeDrag> {
+        let (track, idx) = st.selection?;
+        let c = st.selected()?;
+        if ch > 2 || st.timeline.tracks.get(track)?.kind != Kind::Video {
+            return None;
+        }
+        let y0 = l.row_y(track) as f64;
+        let (x0, x1) = (l.x_of(c.at), l.x_of(c.end()));
+        let hw = HANDLE_W as f64;
+        if y < y0 || y >= y0 + l.row_h as f64 || x < x0 as f64 + hw || x >= x1 as f64 - hw {
+            return None;
+        }
+        Some(GradeDrag { track, idx, ch, origin_x: x, at_x: x, half: pan_half(x0, x1).max(1), g0: c.grade })
+    }
+    /// The pointer moved to `x`.
+    pub fn update(&mut self, x: f64) {
+        self.at_x = x;
+    }
+    /// Whether the pointer's travel changed the value.
+    pub fn moved(&self) -> bool {
+        self.grade() != self.g0
+    }
+    /// The grade the pointer reaches: the press's grade with `ch` stepped by the travel (rounded, clamped).
+    pub fn grade(&self) -> crate::Grade {
+        let v = (self.at_x - self.origin_x) * 1000.0 / self.half as f64;
+        let steps = if v >= 0.0 { (v + 0.5) as i64 } else { (v - 0.5) as i64 };
+        let mut g = self.g0;
+        let f = match self.ch {
+            0 => &mut g.brightness,
+            1 => &mut g.contrast,
+            _ => &mut g.saturation,
+        };
+        *f = (*f as i64 + steps).clamp(crate::GRADE_MIN as i64, crate::GRADE_MAX as i64) as i16;
+        g
+    }
+    /// The ONE commit: nothing when the value did not move; the selection moved away `EditError::NoClip`; else the reached
+    /// grade through `EditorState::grade_step_to` (one undo step).
+    pub fn finish(&self, st: &mut EditorState) -> Result<(), crate::EditError> {
+        if !self.moved() {
+            return Ok(());
+        }
+        if st.selection != Some((self.track, self.idx)) {
+            return Err(crate::EditError::NoClip);
+        }
+        st.grade_step_to(self.grade())
+    }
+    /// The state the face paints while the drag is live: a scratch state (no undo stacks) with the clip at the reached
+    /// grade (the primary only).
+    pub fn shown(&self, st: &EditorState) -> Option<EditorState> {
+        let mut s = EditorState::new(st.timeline.set_grade(self.track, self.idx, self.grade()).ok()?);
+        s.selection = st.selection;
+        s.set = st.set.clone();
+        s.playhead = st.playhead;
+        s.zoom = st.zoom;
+        Some(s)
+    }
+}
+
+#[cfg(test)]
+mod striagradeslider_tests {
+    use super::*;
+    use crate::{Clip, Grade, Kind, Timeline};
+
+    fn video_state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 200);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = vec![Clip::new(a, 0, 100, 0)];
+        tl.tracks[1].clips = vec![Clip::new(a, 0, 100, 0)];
+        EditorState::new(tl)
+    }
+
+    /// Armed on brightness: a press mid-body, a half-swing to the right reaches 500; the release is one undo step; a
+    /// swing past the end clamps at 1000; the audio clip and the trim handle begin none.
+    #[test]
+    fn striagradeslider_drag_steps_and_clamps() {
+        let mut st = video_state();
+        st.select(0, 0).unwrap();
+        let l = Layout::of(320, 160, &st);
+        let (x0, x1) = (l.x_of(0), l.x_of(100));
+        let (x, y) = (((x0 + x1) / 2) as f64, l.row_y(0) as f64 + 20.0);
+        let mut d = GradeDrag::begin(&st, l, x, y, 0).expect("a body press begins the slider");
+        let half = pan_half(x0, x1) as f64;
+        d.update(x + half / 2.0);
+        assert_eq!(d.grade(), Grade { brightness: 500, ..Grade::IDENTITY });
+        d.update(x + half * 4.0);
+        assert_eq!(d.grade().brightness, crate::GRADE_MAX, "clamped, not refused");
+        d.update(x + half / 2.0);
+        d.finish(&mut st).unwrap();
+        assert_eq!((st.selected().unwrap().grade.brightness, st.undo_depth()), (500, 1));
+        assert!(GradeDrag::begin(&st, l, x0 as f64 + 1.0, y, 0).is_none(), "the trim handle is not the slider's");
+        st.select(1, 0).unwrap();
+        assert!(GradeDrag::begin(&st, l, x, l.row_y(1) as f64 + 20.0, 0).is_none(), "no slider on an audio clip");
+    }
+
+    /// An unmoved release commits nothing; the live state shows the reached grade while the document keeps its own.
+    #[test]
+    fn striagradeslider_unmoved_commits_nothing_and_shown_is_scratch() {
+        let mut st = video_state();
+        st.select(0, 0).unwrap();
+        let l = Layout::of(320, 160, &st);
+        let (x, y) = (((l.x_of(0) + l.x_of(100)) / 2) as f64, l.row_y(0) as f64 + 20.0);
+        let mut d = GradeDrag::begin(&st, l, x, y, 2).unwrap();
+        d.finish(&mut st).unwrap();
+        assert_eq!(st.undo_depth(), 0);
+        d.update(x - 20.0);
+        let s = d.shown(&st).unwrap();
+        assert!(s.timeline.tracks[0].clips[0].grade.saturation < 0);
+        assert_eq!(st.timeline.tracks[0].clips[0].grade, Grade::IDENTITY, "the document is untouched until the release");
+    }
+}
+// ---- STRIADRAGSHOWNSCRUB (LEDGER SR9985): a scrub's preview kept across its steps (named tail block) ----
+// A ruler scrub commits nothing (`finish_unnamed`: `DragKind::Scrub => return Ok(())`, no word armed), so its moved
+// preview is the state itself: `Drag::shown`'s timeline / selection / set / zoom / squeeze copies, playhead copied
+// exactly (no settle, no clamp). Each step moved the drag's delta / at / guide and the face's seek moved the playhead,
+// so SR936's slot missed on every step and cloned the whole timeline. A scrub now keys on whether it moved only; a hit
+// copies the playhead into the kept state. Every other drag keys and hits exactly as before.
+
+/// The drag as [`DragShown`] keys it: a scrub reduced to what its preview reads (whether it moved: [`Drag::moved`] is
+/// kept by `delta` 1 or 0 with `to_track` at `track`); every other drag unchanged.
+fn shown_key(d: &Drag) -> Drag {
+    if d.scrub_tick().is_none() {
+        return *d;
+    }
+    Drag { delta: d.moved() as i64, to_track: d.track, at: d.origin, guide: None, ..*d }
+}
+
+impl DragShown {
+    /// A key hit: the kept preview; a scrub's with `st`'s playhead copied in (what `Drag::shown` copies). The Arc is
+    /// unique here when the one caller (the host face's `paint_role`, whose `shown` is a local dropped at the paint's
+    /// end) holds none; otherwise `make_mut` clones it first.
+    fn kept(&mut self, d: &Drag, st: &EditorState) -> Option<alloc::sync::Arc<EditorState>> {
+        if d.scrub_tick().is_some() {
+            if let Some(s) = self.shown.as_mut() {
+                alloc::sync::Arc::make_mut(s).playhead = st.playhead;
+            }
+        }
+        self.shown.clone()
+    }
+}
+
+#[cfg(test)]
+mod striadragshownscrub_tests {
+    use super::*;
+    use crate::Clip;
+
+    /// NLEFXA 0..20 at 0 and NLEFXA 20..30 at 20 (butted), a 40-tick source, the view band `Role::Tracks` 320x56.
+    fn fixture() -> (EditorState, Layout, f64) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(a, 20, 30, 20)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let z = l.zoom as f64;
+        (st, l, z)
+    }
+
+    /// STRIADRAGSHOWNSCRUB (SR9985) M3: a scrub replays its preview once; at two later steps (the playhead seeked to
+    /// each step's tick, as the face's `hover` does) the kept state equals a fresh `Drag::shown`, every field (the
+    /// playhead included); a step back to the press (nothing moved) is `None` and the one further replay.
+    #[test]
+    fn striadragshownscrub_scrub_replays_once() {
+        let (mut st, l, z) = fixture();
+        let y = l.ruler_y as f64 + 1.0;
+        let x = l.x_of(5) as f64 + z / 2.0;
+        let mut d = Drag::begin(&mut st, l, x, y).expect("a ruler press scrubs");
+        assert_eq!(d.kind, DragKind::Scrub);
+        let mut c = DragShown::default();
+        for (i, t) in [9i64, 13].into_iter().enumerate() {
+            d.update(&st, l.x_of(t) as f64 + z / 2.0, y);
+            assert!(d.moved(), "step {i} moved");
+            st.seek(d.scrub_tick().expect("a scrub's tick"));
+            let kept = c.get(Some(&d), &st).expect("a moved scrub previews");
+            let fresh = d.shown(&st).expect("a moved scrub previews");
+            assert_eq!(*kept, fresh, "step {i}: the kept state is a fresh shown, field by field");
+            assert_eq!(kept.playhead, st.playhead, "step {i}: the playhead followed the step");
+            assert_eq!(c.replays, 1, "step {i}: one replay per scrub");
+        }
+        d.update(&st, x, y);
+        assert_eq!(d.delta, 0, "back at the press");
+        assert!(c.get(Some(&d), &st).is_none(), "nothing moved: no preview");
+        assert_eq!(c.replays, 2, "the moved state changed: one replay");
+    }
+}
+// ---- STRIADRAGSHOWNSQUEEZE (LEDGER SR10011): a squeeze step at equal zoom replays the drag preview (named tail block) ----
+// `Drag::shown` copies `squeeze` beside `zoom`, but SR936's slot keyed `zoom` alone: at ZOOM_MIN a `zoom-` step keeps the
+// zoom and doubles the squeeze (editor.rs `squeeze_by`), so the slot hit and kept the old squeeze. The slot now keys
+// [`EditorState::scale`] (zoom and squeeze, the pair the face and the kernel already compare). No new fn: the edits are in
+// `DragShown::get` in place; this block holds the test.
+
+#[cfg(test)]
+mod striadragshownsqueeze_tests {
+    use super::*;
+    use crate::Clip;
+    use crate::editor::ZOOM_MIN;
+
+    /// STRIADRAGSHOWNSQUEEZE (SR10011) M3: at ZOOM_MIN (NLEFXA 0..200 at 0 and 200..300 at 200, a 400-tick source, the view
+    /// band `Role::Tracks` 320x56) a moved Move drag replays once; a `zoom-` step keeps the zoom and doubles the squeeze,
+    /// and the next `get` replays once more and hands out a fresh `Drag::shown` (the new squeeze in it); a further `get`
+    /// is a hit. Written, not run.
+    #[test]
+    fn striadragshownsqueeze_squeeze_is_a_key_field() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 400);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 200, 0), Clip::new(a, 200, 300, 200)];
+        let mut st = EditorState::new(tl);
+        st.zoom = ZOOM_MIN;
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(250) as f64 + z / 2.0;
+        let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+        assert_eq!(d.kind, DragKind::Move);
+        d.update(&st, x + 3.0 * z, y);
+        let mut c = DragShown::default();
+        assert!(c.get(Some(&d), &st).is_some(), "the move previews");
+        assert_eq!(c.replays, 1);
+        st.zoom_by(-1);
+        assert_eq!(st.scale(), (ZOOM_MIN, 2), "the zoom held, the squeeze doubled");
+        let kept = c.get(Some(&d), &st).expect("the move previews");
+        assert_eq!(c.replays, 2, "a squeeze step at equal zoom replays");
+        assert_eq!(*kept, d.shown(&st).expect("the move previews"), "the kept state is a fresh shown");
+        assert_eq!(kept.squeeze, 2, "the kept state carries the new squeeze");
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 2, "an unchanged scale is a hit");
+    }
+}
+// ---- STRIADRAGSHOWNSOURCE (LEDGER SR10027): a source change during a source drag replays the drag preview (named tail block) ----
+// `Drag::shown` copies `st.source` for a Source drag, but the slot's key held no source: a key bound to `unload` (Alt+u),
+// `source` (Alt+s) or `match` (Alt+f) reaches the face while a source drag is live (nle_face.rs `key`, no drag gate) and
+// changes the loaded source with every other key field equal, so `DragShown::get` handed back a preview of a drop the release
+// would not make. The key's seventh field is the loaded source as `shown` copies it ([`shown_source`]); a moved source
+// playhead during a source drag replays once per step, since the whole `SourceMon` is keyed.
+
+/// STRIADRAGSHOWNSOURCE (SR10027): the loaded source [`Drag::shown`] copies into its scratch state: `st.source` for a Source
+/// drag, `None` for every other drag (whose preview does not read it). Read too by stria's `drag_key` (STRIADRAGPREVIEWSOURCE SR10038).
+pub fn shown_source(d: &Drag, st: &EditorState) -> Option<crate::editor::SourceMon> {
+    if d.kind != DragKind::Source {
+        return None;
+    }
+    st.source.clone()
+}
+
+#[cfg(test)]
+mod striadragshownsource_tests {
+    use super::*;
+    use crate::{Clip, Mode, SourceId};
+
+    /// A 0..20 at 0 on V1 and A1; B (50 ticks) on no track, loaded for video and audio, marked 1..3 (striasourcedrag's).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 40);
+        tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]).unwrap();
+        st.source.as_mut().unwrap().marks = (Some(1), Some(3));
+        st
+    }
+
+    /// STRIADRAGSHOWNSOURCE (SR10027) M3: a source drag onto V1 at tick 15 replays once; loading A in place of B (the
+    /// timeline equal) replays once more and hands out a fresh `Drag::shown` (A's whole 0..40 laid); a further `get` is a
+    /// hit; `unload` replays a third time and the preview is `None`. Written, not run.
+    #[test]
+    fn striadragshownsource_unload_and_reload_replay() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let l = Layout::of_role(Role::Whole, 400, 200, &st);
+        let mut d = Drag::begin_source(&st, l, 10.0, 5.0, false, true).unwrap();
+        let (x, y) = l.point(0, 15);
+        d.update(&st, x, y);
+        assert_eq!(d.kind, DragKind::Source);
+        let mut c = DragShown::default();
+        assert_eq!(c.get(Some(&d), &st).as_deref(), d.shown(&st).as_ref(), "B's drop previews");
+        assert_eq!(c.replays, 1);
+        assert_eq!(st.load_source(SourceId(0), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.timeline, tl0, "a load leaves the timeline");
+        let kept = c.get(Some(&d), &st).expect("A's drop previews");
+        assert_eq!(c.replays, 2, "a source change during a source drag replays");
+        assert_eq!(*kept, d.shown(&st).expect("A's drop previews"), "the kept state is a fresh shown");
+        let a = Clip::new(SourceId(0), 0, 40, 15);
+        assert_eq!(kept.timeline, tl0.place(0, a, Mode::Overwrite).unwrap().place(1, a, Mode::Overwrite).unwrap(), "A's whole reel laid");
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 2, "an unchanged source is a hit");
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        assert!(c.get(Some(&d), &st).is_none(), "nothing loaded: no drop to preview");
+        assert_eq!(c.replays, 3, "the unload replays");
+    }
+
+    /// A Move drag keys no source: loading one during it is a hit (no replay).
+    #[test]
+    fn striadragshownsource_other_drag_keys_no_source() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(a, 20, 30, 20)];
+        let mut st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(25) as f64 + z / 2.0;
+        let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+        assert_eq!(d.kind, DragKind::Move);
+        d.update(&st, x + 3.0 * z, y);
+        let mut c = DragShown::default();
+        assert!(c.get(Some(&d), &st).is_some(), "the move previews");
+        assert_eq!(st.load_source(a, &[Kind::Video]), Ok(()));
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 1, "a Move drag's key holds no source");
+    }
+}
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles under the pointer (named tail block) ----
+// NLE-CROP-DRAG-HANDLES: before a press, the pointer standing where a press would begin a crop drag shows what that press
+// would grab. The hover IS the press rule ([`CropDrag::hover`] is [`CropDrag::begin`] at the pointer: an edge, a corner, or
+// a cropped rect's inside, SR9032's move); [`paint_crop_hover`] paints the clip's crop rect through [`paint_crop_drag`]'s
+// one outline (at rest the deltas are 0, so `rect` is the clip's own crop over the picture `q`) and that grab's handle
+// ([`CropDrag::handle_rect`], an [`XFORM_HANDLE`] px square) in [`SELECT`]. No hover paints nothing: every golden keeps
+// its bytes. The kernel Player has no crop drag at all, so it shows no handles either.
+
+impl CropDrag {
+    /// STRIACROPDRAGHANDLES (SR9984): the crop drag a press at the pointer `(x, y)` would begin ([`CropDrag::begin`]), shown
+    /// before the press; `None` where a press begins none.
+    pub fn hover(st: &EditorState, l: Layout, sw: u32, sh: u32, x: f64, y: f64) -> Option<CropDrag> {
+        CropDrag::begin(st, l, sw, sh, x, y)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): the grab's [`XFORM_HANDLE`] px square on [`CropDrag::rect`], centred on the grabbed
+    /// edge's middle (left 1, top 2, right 4, bottom 8), a corner on its pixel, a move (15) on the rect's centre:
+    /// `(x0, y0, x1, y1)` canvas px.
+    pub fn handle_rect(&self) -> (i64, i64, i64, i64) {
+        let (x0, y0, x1, y1) = self.rect();
+        let on = |b: u8| self.sides & b != 0 && self.sides != 15;
+        let cx = if on(1) { x0 } else if on(4) { x1 - 1 } else { (x0 + x1) / 2 };
+        let cy = if on(2) { y0 } else if on(8) { y1 - 1 } else { (y0 + y1) / 2 };
+        let h = XFORM_HANDLE / 2;
+        (cx - h, cy - h, cx - h + XFORM_HANDLE, cy - h + XFORM_HANDLE)
+    }
+}
+
+/// STRIACROPDRAGHANDLES (SR9984): the hovered crop grab `d`: the crop rect ([`paint_crop_drag`]'s outline) and its handle
+/// square ([`CropDrag::handle_rect`]) in [`SELECT`]; `None` or a canvas of another size comes back untouched.
+pub fn paint_crop_hover(px: Vec<u8>, l: Layout, order: Order, d: Option<&CropDrag>) -> Vec<u8> {
+    let Some(d) = d else { return px };
+    if px.len() != l.w as usize * l.h as usize * 4 {
+        return px;
+    }
+    let mut c = Canvas { w: l.w, h: l.h, order, px: paint_crop_drag(px, l, order, Some(d)) };
+    let (x0, y0, x1, y1) = d.handle_rect();
+    c.rect(x0, y0, x1, y1, SELECT);
+    c.px
+}
+
+#[cfg(test)]
+mod striacropdraghandles_tests {
+    use super::*;
+    use crate::{Clip, Crop, Timeline};
+
+    /// SR960's fixture: V1 A 0..20 selected, playhead 5; the band 320 x 90 over a 160 x 90 still: `q` 160 x 90 at (80, 0).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    fn at(px: &[u8], x: usize, y: usize) -> &[u8] {
+        &px[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4]
+    }
+
+    #[test]
+    fn striacropdraghandles_hover_is_the_press_rule() {
+        let (st, l) = fixture();
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 80.0, 45.0), CropDrag::begin(&st, l, 160, 90, 80.0, 45.0));
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 80.0, 45.0).map(|d| (d.sides, d.handle_rect())), Some((1, (78, 43, 83, 48))));
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 238.0, 88.0).map(|d| (d.sides, d.handle_rect())), Some((12, (237, 87, 242, 92))));
+        assert!(CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).is_none(), "the uncropped picture's middle grabs nothing");
+    }
+
+    #[test]
+    fn striacropdraghandles_paint_none_untouched_and_the_handle() {
+        let (st, l) = fixture();
+        let px = alloc::vec![0u8; 320 * 90 * 4];
+        assert_eq!(paint_crop_hover(px.clone(), l, Order::Rgba, None), px, "no hover: byte-identical");
+        let d = CropDrag::hover(&st, l, 160, 90, 80.0, 45.0).unwrap();
+        let out = paint_crop_hover(px.clone(), l, Order::Rgba, Some(&d));
+        assert_eq!(at(&out, 80, 45), &SELECT, "the left edge's handle");
+        assert_eq!(at(&out, 150, 0), &CROP_BADGE, "the crop rect's outline");
+        assert_eq!(at(&out, 150, 45), &[0u8; 4], "inside untouched");
+    }
+
+    #[test]
+    fn striacropdraghandles_cropped_inside_is_the_move_grip() {
+        let (mut st, l) = fixture();
+        st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
+        let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
+        assert_eq!((d.sides, d.rect(), d.handle_rect()), (15, (96, 9, 224, 81), (158, 43, 163, 48)));
+        let out = paint_crop_hover(alloc::vec![0u8; 320 * 90 * 4], l, Order::Rgba, Some(&d));
+        assert_eq!(at(&out, 160, 45), &SELECT, "the centre grip");
+        assert_eq!(at(&out, 96, 20), &CROP_BADGE, "the cropped rect's left side");
+    }
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's pointer cursor (named tail block) ----
+// NLE-CROP-HOVER-CURSOR: the cursor a crop drag (live, or the press rule's at the pointer: [`CropDrag::begin`]) asks for, as
+// the css-ui-4 keyword bandy's `BrowserCursorChanged` carries (the same shape as [`XformDrag::cursor`]): a left / right
+// edge `ew-resize`, a top / bottom edge `ns-resize`, the top-left / bottom-right corner `nwse-resize`, the top-right /
+// bottom-left corner `nesw-resize`, a cropped rect's inside (SR9032's move, sides 15) `move`.
+
+impl CropDrag {
+    /// STRIACROPHOVERCURSOR (SR9971): the pointer cursor keyword for this crop drag's grab.
+    pub fn cursor(&self) -> &'static str {
+        match self.sides {
+            1 | 4 => "ew-resize",
+            2 | 8 => "ns-resize",
+            3 | 12 => "nwse-resize",
+            6 | 9 => "nesw-resize",
+            15 => "move",
+            _ => "default",
+        }
+    }
+}
+
+#[cfg(test)]
+mod striacrophovercursor_tests {
+    use super::*;
+    use crate::{Clip, Crop, Timeline};
+
+    /// SR960's fixture: V1 A 0..20 selected, playhead 5; the band 320 x 90 over a 160 x 90 still: `q` 160 x 90 at (80, 0).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    #[test]
+    fn striacrophovercursor_edges_and_corners() {
+        let (st, l) = fixture();
+        let at = |x: f64, y: f64| CropDrag::hover(&st, l, 160, 90, x, y).map(|d| (d.sides, d.cursor()));
+        assert_eq!(at(80.0, 45.0), Some((1, "ew-resize")), "the left edge");
+        assert_eq!(at(239.0, 45.0), Some((4, "ew-resize")), "the right edge");
+        assert_eq!(at(160.0, 0.0), Some((2, "ns-resize")), "the top edge");
+        assert_eq!(at(160.0, 89.0), Some((8, "ns-resize")), "the bottom edge");
+        assert_eq!(at(80.0, 0.0), Some((3, "nwse-resize")), "the top-left corner");
+        assert_eq!(at(238.0, 88.0), Some((12, "nwse-resize")), "the bottom-right corner");
+        assert_eq!(at(239.0, 0.0), Some((6, "nesw-resize")), "the top-right corner");
+        assert_eq!(at(80.0, 89.0), Some((9, "nesw-resize")), "the bottom-left corner");
+        assert_eq!(at(160.0, 45.0), None, "the uncropped picture's middle grabs nothing");
+    }
+
+    #[test]
+    fn striacrophovercursor_cropped_inside_moves() {
+        let (mut st, l) = fixture();
+        st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
+        let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
+        assert_eq!((d.sides, d.cursor()), (15, "move"));
+    }
+}
+// ---- STRIABANDCURSORROLL (LEDGER SR9980): the roll tool's band cursor (named tail block) ----
+// NLE-BAND-CURSOR-ROLL: the face's press hands the begun drag to [`Drag::rolled`] while its roll tool is on (SR954), so
+// the hover runs the same rule: [`Drag::press_at`]'s drag through [`Drag::rolled`], named by [`Drag::cursor`] (a rolled
+// trim `col-resize`, the keyword the ruler's scrub uses in another zone); no drag falls through to [`Drag::cursor_at`].
+
+impl Drag {
+    /// STRIABANDCURSORROLL (SR9980): the pointer cursor keyword at `(x, y)` with the roll tool `roll` on or off; `st`
+    /// untouched. Off, it is [`Drag::cursor_at`].
+    pub fn cursor_rolled_at(st: &EditorState, l: Layout, x: f64, y: f64, roll: bool) -> &'static str {
+        match Drag::press_at(st, l, x, y) {
+            Some(d) => d.rolled(st, roll).cursor(),
+            None => Drag::cursor_at(st, l, x, y),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striabandcursorroll_tests {
+    use super::*;
+    use super::striabandcursors_tests::fixture;
+
+    /// Tool off: every probed point reads as [`Drag::cursor_at`]. Tool on: a trim handle with a butted neighbour names a
+    /// roll (`col-resize`), a handle with none stays `ew-resize`, every other zone is unchanged; the state is untouched.
+    #[test]
+    fn striabandcursorroll_rolled_handle_names_the_roll() {
+        let (st, l) = fixture();
+        let before = st.clone();
+        for (x, y) in [(1.0, 90.0), (78.0, 90.0), (140.0, 90.0), (200.0, 90.0), (10.0, 70.0), (110.0, 113.0), (96.0, 113.0), (10.0, 10.0)] {
+            assert_eq!(Drag::cursor_rolled_at(&st, l, x, y, false), Drag::cursor_at(&st, l, x, y), "tool off at ({x}, {y})");
+        }
+        let on = |s: &EditorState, x: f64, y: f64| Drag::cursor_rolled_at(s, l, x, y, true);
+        assert_eq!(on(&st, 78.0, 90.0), "col-resize", "clip 0's out handle, clip 1 butted: a roll");
+        assert_eq!(on(&st, 1.0, 90.0), "ew-resize", "clip 0's in handle, nothing before it: the plain trim");
+        assert_eq!(on(&st, 140.0, 90.0), "grab", "another clip's body");
+        assert_eq!(on(&st, 10.0, 70.0), "col-resize", "the ruler's scrub");
+        assert_eq!(on(&st, 110.0, 113.0), "ew-resize", "a transition edge is never rolled");
+        assert_eq!(on(&st, 96.0, 113.0), "pointer", "the widget's middle");
+        assert_eq!(st, before, "the hover touched nothing");
+        let mut s1 = EditorState::new(st.timeline.clone());
+        s1.select(0, 1).unwrap();
+        assert_eq!(on(&s1, 81.0, 90.0), "col-resize", "clip 1's in handle rolls the cut before it");
+        assert_eq!(Drag::press_at(&s1, l, 81.0, 90.0).map(|d| d.rolled(&s1, true)).map(|d| (d.kind, d.idx, d.roll)), Some((DragKind::TrimOut, 0, true)));
+    }
+}
+// ---- STRIAZOOMFITRULERLABELS (LEDGER SR9960): timecode labels on a squeezed ruler (named tail block) ----
+// A squeezed ruler (a zoom-fit wider than the window) painted its marks and no timecode: [`paint_in`]'s label filter asked
+// one second to span 60 px, and squeezed it nearly never does. [`ruler_label_every`] picks the label stride by THE ruler's
+// one power-of-two rule ([`Layout::ruler_stride`], which [`Layout::ruler_ticks`] calls at [`RULER_STEP_MIN`]) at the
+// label's floor: the widest timecode through the hook's `width` plus its x offset and [`RULER_LABEL_GAP`] (none answered:
+// [`RULER_LABEL_PX`]), so every label stands whole on a long mark and none overlaps the next. Squeeze 1 keeps the old rule.
+
+/// STRIAZOOMFITRULERLABELS: a squeezed label's floor (px) when the hook answers no width (the old 60 px a second).
+pub const RULER_LABEL_PX: i64 = 60;
+/// STRIAZOOMFITRULERLABELS: the room (px) kept between a squeezed label's end and the next label.
+pub const RULER_LABEL_GAP: f32 = 4.0;
+
+impl Layout {
+    /// The smallest `fps * 2^k` ticks whose marks stand at least `px` px apart at this zoom and squeeze.
+    pub fn ruler_stride(&self, fps: i64, px: i64) -> i64 {
+        let sq = self.squeeze.max(1) as i64;
+        let mut s = fps.max(1);
+        while s * (self.zoom.max(1) as i64) < px * sq {
+            s *= 2;
+        }
+        s
+    }
+}
+
+/// STRIAZOOMFITRULERLABELS: the squeezed ruler's label stride (ticks), 0 at squeeze 1 (the old rule labels).
+fn ruler_label_every(l: &Layout, tl: &Timeline, fps: i64, t_end: i64, t: Option<&dyn Text>) -> i64 {
+    if l.squeeze.max(1) == 1 {
+        return 0;
+    }
+    let widest = t.and_then(|t| [l.t0.max(0), t_end.max(0)].iter().filter_map(|&k| t.width(&ruler_tc(tl, k, fps))).reduce(f32::max));
+    let px = widest.map_or(RULER_LABEL_PX, |sw| (sw + 2.0 + RULER_LABEL_GAP) as i64 + 1);
+    l.ruler_stride(fps, px)
+}
+
+/// STRIAZOOMFITRULERLABELS: whether the long mark at tick `t` takes its timecode: at squeeze 1 a second of 60 px or more
+/// (the old rule), squeezed a multiple of the label stride `every`.
+fn ruler_labelled(l: &Layout, t: i64, fps: i64, every: i64) -> bool {
+    if l.squeeze.max(1) == 1 {
+        return l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64;
+    }
+    every > 0 && t.rem_euclid(every) == 0
+}
+
+#[cfg(test)]
+mod striazoomfitrulerlabels_tests {
+    use super::*;
+
+    /// Every ruler label `paint_in` draws; measures `.1` px a char when non-zero, else answers no width.
+    struct Rec(Vec<alloc::string::String>, f32);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            (self.1 > 0.0).then(|| self.1 * s.chars().count() as f32)
+        }
+    }
+
+    /// The ruler labels on a `w` x 120 canvas (one video track, 25 fps) at `zoom` / `squeeze` from tick 0.
+    fn ruler(w: u32, zoom: u32, squeeze: u32, per_char: f32) -> Vec<alloc::string::String> {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let st = EditorState::new(tl);
+        let mut l = Layout::of(w, 120, &st);
+        l.zoom = zoom;
+        l.squeeze = squeeze;
+        l.t0 = 0;
+        let mut rec = Rec(Vec::new(), per_char);
+        paint_in(&st, l, Order::Rgba, Some(&mut rec), None, None);
+        rec.0.into_iter().filter(|s| s.contains(':')).collect()
+    }
+
+    /// Squeeze 4 at zoom 1 (6.25 px a second): no width answered, the 60 px floor gives a 400-tick stride (100 px):
+    /// seven labels across 640 px, where the old 60 px a second rule painted none.
+    #[test]
+    fn striazoomfitrulerlabels_squeezed_no_width() {
+        let got = ruler(640, 1, 4, 0.0);
+        assert_eq!(got.len(), 7, "{got:?}");
+        assert_eq!(got.first().map(|s| s.as_str()), Some("00:00:00:00"));
+        assert_eq!(got.get(1).map(|s| s.as_str()), Some("00:00:16:00"));
+        assert_eq!(got.last().map(|s| s.as_str()), Some("00:01:36:00"));
+    }
+
+    /// A 110 px timecode (10 px a char) needs 117 px: the stride doubles to 800 ticks (200 px), every label whole.
+    #[test]
+    fn striazoomfitrulerlabels_squeezed_measured() {
+        assert_eq!(ruler(640, 1, 4, 10.0), ["00:00:00:00", "00:00:32:00", "00:01:04:00", "00:01:36:00"]);
+    }
+
+    /// Squeeze 1 keeps the old rule: zoom 8 at 25 fps (200 px a second) labels every second.
+    #[test]
+    fn striazoomfitrulerlabels_unsqueezed_as_before() {
+        assert_eq!(ruler(260, 8, 1, 0.0), ["00:00:00:00", "00:00:01:00"]);
+    }
+
+    /// `ruler_stride` at RULER_STEP_MIN is the doubling loop `ruler_ticks` held before the move, over a few zooms.
+    #[test]
+    fn striazoomfitrulerlabels_stride_as_before() {
+        let st = EditorState::new(Timeline::new(25));
+        for (zoom, squeeze, fps) in [(1u32, 2u32, 25i64), (1, 4, 25), (1, 64, 30), (2, 8, 24), (3, 16, 60), (1, 1024, 25)] {
+            let mut l = Layout::of(640, 120, &st);
+            l.zoom = zoom;
+            l.squeeze = squeeze;
+            let mut old = fps.max(1);
+            while old * (zoom.max(1) as i64) < RULER_STEP_MIN * squeeze as i64 {
+                old *= 2;
+            }
+            assert_eq!(l.ruler_stride(fps, RULER_STEP_MIN), old, "zoom {zoom} squeeze {squeeze} fps {fps}");
+        }
+    }
+}
+
+// ---- STRIAWAVEFORMLANEROOM (LEDGER SR9993): a taller row shows more lanes (named tail block) ----
+// SR9071 owed NLE-WAVEFORM-LANE-ROOM: a seventh channel and on folded into the sixth lane whatever the row's height, while
+// SR9290's ladder ([`ROW_LADDER`]) has a 64 px row (a 60 px body). [`sides_of`] now keeps up to [`WAVE_LANES_MAX`] lanes
+// (the tallest ladder body at [`WAVE_LANE_PX`] per lane: 10; past ten the tenth folds the rest, the same fold), and
+// [`paint_sides`] shows [`lanes_shown`] of them: never fewer than [`WAVE_LANES`] (the default 36 px and the small 20 px
+// bodies paint as before), more as the body grows. A lane past the room paints in the last strip; [`paint_peaks`]'s column
+// is one centred bar whose height rises with the bucket max, so the lanes overlaid there ink the bar of their max, which is
+// what the folded lane painted (read from the painter: the default and small rows stay byte-identical). The kernel
+// Player calls the same [`peaks_of`], so a source of more than six channels keeps up to ten lane tables there too and its
+// 36 px band paints six. Owed: NLE-WAVEFORM-LANE-ROOM-MAX (an eleventh channel and on fold into the tenth lane),
+// NLE-WAVEFORM-LANE-BYTES ([`peaks_bytes`] and the kernel's held size count no lane table past stereo).
+
+/// STRIAWAVEFORMLANEROOM (SR9993): the least height one lane's envelope takes (px; half-height 3 px: a bar and a midline).
+pub const WAVE_LANE_PX: i64 = 6;
+/// STRIAWAVEFORMLANEROOM (SR9993): the most lanes [`sides_of`] keeps: the tallest [`ROW_LADDER`] body (row less 4 px) at
+/// [`WAVE_LANE_PX`] per lane (64 px row: 60 / 6 = 10).
+pub const WAVE_LANES_MAX: usize = ((ROW_LADDER[ROW_LADDER.len() - 1] as i64 - 4) / WAVE_LANE_PX) as usize;
+
+/// STRIAWAVEFORMLANEROOM (SR9993): how many of `chans` lane tables a body `h` px tall shows: as many as fit at
+/// [`WAVE_LANE_PX`], never fewer than [`WAVE_LANES`] (SR9071's picture on the default and small rows), never more than held.
+pub fn lanes_shown(chans: usize, h: i64) -> usize {
+    let room = (h.max(0) / WAVE_LANE_PX) as usize;
+    chans.min(room.max(WAVE_LANES))
+}
+
+#[cfg(test)]
+mod striawaveformlaneroom_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, SourceId, Timeline};
+
+    struct Fixed(Peaks);
+    impl PeakSource for Fixed {
+        fn peaks(&self, _src: SourceId) -> Option<&Peaks> {
+            Some(&self.0)
+        }
+        fn gain_q16(&self, _cdb: i32) -> i64 {
+            65536
+        }
+    }
+
+    fn table(buckets: Vec<u8>) -> Peaks {
+        Peaks { per_sec: PEAKS_PER_SEC, buckets, chans: Vec::new(), lod: Vec::new() }
+    }
+
+    fn lanes(v: &[u8]) -> Peaks {
+        Peaks { chans: v.iter().map(|&b| table(alloc::vec![b; 200])).collect(), ..table(alloc::vec![v.iter().copied().max().unwrap_or(0); 200]) }
+    }
+
+    fn one_clip(clip: Clip) -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        EditorState::new(tl)
+    }
+
+    /// The inked pixels of column `x` in rows `ya..yb` (STRIAWAVEFORMSTEREO's reading).
+    fn inked(buf: &[u8], l: &Layout, x: i64, ya: i64, yb: i64) -> i64 {
+        let b = clip_colour(0, Kind::Audio);
+        let ink = [b[0] + WAVE_LIFT, b[1] + WAVE_LIFT, b[2] + WAVE_LIFT, 255];
+        (ya..yb)
+            .filter(|&y| {
+                let i = (y as usize * l.w as usize + x as usize) * 4;
+                buf[i..i + 4] == ink
+            })
+            .count() as i64
+    }
+
+    #[test]
+    fn striawaveformlaneroom_tall_row_shows_every_lane() {
+        let st = one_clip(Clip::new(SourceId(0), 0, 50, 0));
+        let base = Layout::of(320, 240, &st);
+        let tall = base.with_rows(Role::Whole, 64);
+        let (y0, y1) = (tall.row_y(0) + 2, tall.row_y(0) + tall.row_h as i64 - 2);
+        let h = y1 - y0;
+        assert_eq!(h, 60, "the tall row's body");
+        let eight = lanes(&[0, 0, 0, 0, 0, 0, 0, 255]);
+        let buf = paint_in(&st, tall, Order::Rgba, None, None, Some(&Fixed(eight.clone())));
+        let s7 = y0 + h * 7 / 8;
+        let inside = inked(&buf, &tall, 160, s7, y1);
+        assert!(inside > 0, "lane 7 inks its own strip on the tall row");
+        assert_eq!(inked(&buf, &tall, 160, y0, s7), 0, "nothing above lane 7's strip");
+        // the default row: lane 7 overlays the sixth strip, the picture of SR9071's folded lane 5
+        let folded = lanes(&[0, 0, 0, 0, 0, 255]);
+        let a = paint_in(&st, base, Order::Rgba, None, None, Some(&Fixed(eight)));
+        let b = paint_in(&st, base, Order::Rgba, None, None, Some(&Fixed(folded)));
+        assert_eq!(a, b, "default row: eight lanes paint as six with the rest folded into the sixth");
+        std::println!("striawaveformlaneroom: tall body={h} lane 7 strip {s7}..{y1} inked={inside}");
+    }
+
+    #[test]
+    fn striawaveformlaneroom_ten_lanes_and_room() {
+        assert_eq!(WAVE_LANES_MAX, 10);
+        let ch12: Vec<f32> = (0..4_800 * 12).map(|i| 0.05 * ((i % 12) + 1) as f32).collect();
+        let p = peaks_of(48_000, 12, &ch12, PEAKS_PER_SEC);
+        let want = |v: f32| (v * 255.0 + 0.5) as u8;
+        assert_eq!(p.chans.len(), WAVE_LANES_MAX, "twelve channels keep ten lanes");
+        assert!(p.chans[8].buckets.iter().all(|&b| b == want(0.05 * 9.0)), "lane 8 is channel 8");
+        assert!(p.chans[9].buckets.iter().all(|&b| b == want(0.05 * 12.0)), "the tenth lane folds channels 9..12 by max |x|");
+        let ch8: Vec<f32> = alloc::vec![0.5; 4_800 * 8];
+        assert_eq!(peaks_of(48_000, 8, &ch8, PEAKS_PER_SEC).chans.len(), 8);
+        assert_eq!(lanes_shown(8, 36), 6, "default body: six lanes");
+        assert_eq!(lanes_shown(8, 20), 6, "small body: six lanes, as SR9071 paints");
+        assert_eq!(lanes_shown(8, 60), 8, "tall body: every lane");
+        assert_eq!(lanes_shown(10, 60), 10);
+        assert_eq!(lanes_shown(2, 60), 2);
+        assert_eq!(lanes_shown(1, 60), 1);
+        std::println!("striawaveformlaneroom: 12 ch -> {} lanes, lane 9 = {}", p.chans.len(), p.chans[9].buckets[0]);
+    }
+}
+// ---- STRIATRACKGAINDRAG (LEDGER SR9987): drag a track's gain badge (named tail block) ----
+// NLE-TRACK-GAIN-DRAG (SR901's owed id). A press (no shift, no slip modifier) inside a track's painted gain badge (SR901's
+// [`paint_track_gains`] box; [`track_gain_badge_rect`] is its rect by the painter's own expression) begins a
+// [`DragKind::TrackGain`] from [`Drag::begin_grab`]'s first line, so both faces take it: the host through `Face::press_track_gain` (SR10043, first), the
+// kernel Player through `edit_begin`. The pointer's y travel steps the gain by [`crate::editor::GAIN_STEP_CDB`] per
+// [`TGAIN_DRAG_PX`] px (up is louder), from the track's gain at the press, clamped to the clip range; no snap, no guide. The
+// release commits ONCE through `EditorState::set_track_gain_at` (one undo step, `drag track gain <+delta>`; the selection
+// untouched; the same gain commits nothing). The note is the track gain words' line `track-gain: A1 -3.0 dB`
+// ([`Drag::track_gain_note`]). For this kind `origin_tick` holds the gain at the press in centi-dB and `delta` the gain
+// change, so the Player's `[nle] drag track-gain from= to=` line prints centi-dB, not ticks. A 0 dB track paints no badge,
+// so it has nothing to grab (owed NLE-TRACK-GAIN-DRAG-ZERO). The painter is untouched.
+
+/// STRIATRACKGAINDRAG (SR9987): pointer px per [`crate::editor::GAIN_STEP_CDB`] step of a track gain drag.
+pub const TGAIN_DRAG_PX: f64 = 2.0;
+
+/// STRIATRACKGAINDRAG (SR9987): track `row`'s gain badge `(x0, y0, x1, y1)` as [`paint_track_gains`] draws it; `None` at
+/// 0 dB, for no such track, or a row past `l.rows`.
+pub fn track_gain_badge_rect(l: &Layout, tl: &Timeline, row: usize) -> Option<(i64, i64, i64, i64)> {
+    let tr = tl.tracks.get(row)?;
+    if tr.gain_cdb == 0 || row >= l.rows {
+        return None;
+    }
+    let y0 = l.row_y(row);
+    let x = 2 + (BADGE + 2) * (tr.muted as i64 + tr.solo as i64);
+    Some((x, y0 + 2, x + 3 + 4 * db_text(tr.gain_cdb).len() as i64, y0 + 2 + BADGE))
+}
+
+impl Drag {
+    /// STRIATRACKGAINDRAG (SR9987): the track gain drag a press at `(x, y)` begins on a painted gain badge; `None` with
+    /// `shift` or `slip`, off the canvas, or off every badge.
+    pub fn begin_track_gain(st: &EditorState, l: Layout, x: f64, y: f64, shift: bool, slip: bool) -> Option<Drag> {
+        if shift || slip || !l.on_canvas(x, y) {
+            return None;
+        }
+        let tl = &st.timeline;
+        let inside = |r: (i64, i64, i64, i64)| x >= r.0 as f64 && x < r.2 as f64 && y >= r.1 as f64 && y < r.3 as f64;
+        let row = (l.row0..tl.tracks.len()).find(|&r| track_gain_badge_rect(&l, tl, r).is_some_and(inside))?;
+        Some(Drag {
+            kind: DragKind::TrackGain,
+            track: row,
+            idx: 0,
+            // For a track gain drag `origin_tick` is the track's gain at the press, in centi-dB (not a tick).
+            origin_tick: tl.tracks[row].gain_cdb as i64,
+            layout: l,
+            delta: 0,
+            to_track: row,
+            origin: (x, y),
+            at: (x, y),
+            snap: false,
+            additive: false,
+            toggle: false,
+            guide: None,
+            pct_guide: None,
+            ripple: false,
+            ripple_all: false,
+            roll: false,
+        })
+    }
+    /// STRIATRACKGAINDRAG (SR9987): the pointer at `(x, y)`: `delta` = the gain the y travel reaches (whole steps, rounded,
+    /// clamped to the clip range) - the gain at the press.
+    fn track_gain_update(&mut self, x: f64, y: f64) {
+        self.at = (x, y);
+        self.guide = None;
+        let v = (self.origin.1 - y) / TGAIN_DRAG_PX;
+        let steps = if v >= 0.0 { (v + 0.5) as i64 } else { (v - 0.5) as i64 };
+        let g0 = self.origin_tick;
+        let g = g0.saturating_add(steps.saturating_mul(crate::editor::GAIN_STEP_CDB as i64));
+        self.delta = g.clamp(crate::GAIN_MIN_CDB as i64, crate::GAIN_MAX_CDB as i64) - g0;
+    }
+    /// STRIATRACKGAINDRAG (SR9987): the drag's ONE commit: the gain at the press + `delta` on its track.
+    fn finish_track_gain(&self, st: &mut EditorState) -> Result<(), EditError> {
+        st.set_track_gain_at(self.track, (self.origin_tick + self.delta) as i32)
+    }
+    /// STRIATRACKGAINDRAG (SR9987): `track-gain: <track> <dB> dB` of the gain the drag lands; `None` for another kind or a
+    /// drag that has not moved.
+    pub fn track_gain_note(&self, tl: &Timeline) -> Option<alloc::string::String> {
+        if self.kind != DragKind::TrackGain || !self.moved() {
+            return None;
+        }
+        Some(alloc::format!("track-gain: {} {} dB", tl.track_name(self.track)?, db_text((self.origin_tick + self.delta) as i32)))
+    }
+}
+
+#[cfg(test)]
+mod striatrackgaindrag_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Two audio tracks, a clip on each, A2 at -6 dB; the whole 320x120 layout.
+    fn st() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..2 {
+            let t = tl.add_track(Kind::Audio);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        let tl = tl.set_track_gain(1, -600).unwrap();
+        let st = EditorState::new(tl);
+        let l = Layout::of(320, 120, &st);
+        (st, l)
+    }
+
+    /// M3: the rect is the painted box: its corners are TGAIN, the pixel past its right edge is not; none at 0 dB.
+    #[test]
+    fn striatrackgaindrag_rect_is_the_painted_badge() {
+        let (st, l) = st();
+        let (x0, y0, x1, y1) = track_gain_badge_rect(&l, &st.timeline, 1).unwrap();
+        let px = paint_in(&st, l, Order::Rgba, None, None, None);
+        let at = |x: i64, y: i64| -> [u8; 4] {
+            let i = (y as usize * 320 + x as usize) * 4;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        assert_eq!((at(x0, y0), at(x1 - 1, y1 - 1)), (TGAIN, TGAIN));
+        assert_ne!(at(x1, y0), TGAIN);
+        assert_eq!(track_gain_badge_rect(&l, &st.timeline, 0), None, "0 dB: no badge");
+    }
+
+    /// M3: a press on A2's badge begins TrackGain holding -600; on the 0 dB row's same spot, or with shift, it does not.
+    #[test]
+    fn striatrackgaindrag_begin_on_badge_only() {
+        let (mut st, l) = st();
+        let (x, y) = (4.0, l.row_y(1) as f64 + 4.0);
+        let Some(Grab::Drag(d)) = Drag::begin_grab(&mut st, l, x, y, false, false, false) else { panic!("no grab") };
+        assert_eq!((d.kind, d.track, d.origin_tick, d.snap), (DragKind::TrackGain, 1, -600, false));
+        let y0 = l.row_y(0) as f64 + 4.0;
+        assert!(!matches!(Drag::begin_grab(&mut st, l, x, y0, false, false, false), Some(Grab::Drag(Drag { kind: DragKind::TrackGain, .. }))));
+        assert!(!matches!(Drag::begin_grab(&mut st, l, x, y, true, false, false), Some(Grab::Drag(Drag { kind: DragKind::TrackGain, .. }))));
+    }
+
+    /// M3: 6 px up is +3 dB, 6 px down -3 dB, a long way up clamps at GAIN_MAX_CDB; the release is ONE commit, undo puts
+    /// -6 dB back; the note and the words name it.
+    #[test]
+    fn striatrackgaindrag_update_finish_note() {
+        let (mut st, l) = st();
+        let (x, y) = (4.0, l.row_y(1) as f64 + 4.0);
+        let Some(Grab::Drag(mut d)) = Drag::begin_grab(&mut st, l, x, y, false, false, false) else { panic!("no grab") };
+        assert_eq!(d.track_gain_note(&st.timeline), None, "not moved");
+        d.update(&st, x, y - 6.0);
+        assert_eq!(d.delta, 300);
+        d.update(&st, x, y + 6.0);
+        assert_eq!(d.delta, -300);
+        d.update(&st, x, y - 1.0e6);
+        assert_eq!(d.delta, crate::GAIN_MAX_CDB as i64 + 600);
+        d.update(&st, x, y - 6.0);
+        assert_eq!(d.track_gain_note(&st.timeline).as_deref(), Some("track-gain: A2 -3.0 dB"));
+        assert_eq!(d.finish_note(&st, &note_ticks).as_deref(), Some("track-gain: A2 -3.0 dB"));
+        assert_eq!((d.kind.word(), d.kind.drag_word()), (Some("drag track gain"), "track-gain"));
+        let sel = st.selection;
+        d.finish(&mut st).unwrap();
+        assert_eq!((st.timeline.tracks[1].gain_cdb, st.undo_depth(), st.selection), (-300, 1, sel));
+        assert!(st.undo());
+        assert_eq!(st.timeline.tracks[1].gain_cdb, -600);
+    }
+}
+// ---- STRIACLIPGAINDRAG (LEDGER SR9982): drag the selected audio clip's gain line (named tail block) ----
+// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG (SR838's owed id). A selected AUDIO clip (any envelope: SR10002) whose gain line
+// [`paint_gain_fades`] paints (a gain off unity or a fade: the painter's own condition) takes a press within [`ENV_GRAB`]
+// px of that line's row (`gain_y` on SR9082's [`gain_env_rows`]), outside the two trim-handle zones: [`Drag::begin_gain_env`]
+// (so [`Drag::begin_grab`], both faces) begins the existing `DragKind::GainEnv` on it, and [`Drag::finish_gain_env`] commits
+// ONE `EditorState::set_selected_gain` of [`Drag::gain_line_landing`]: the dB under the moved row ([`gain_cdb_at`]),
+// clamped to `GAIN_MIN_CDB..=GAIN_MAX_CDB`; no vertical travel commits nothing. The envelope is untouched. A unity clip
+// with no fade paints no line and takes no press (owed NLE-CLIP-GAIN-DRAG-UNITY); a clip with an envelope keeps SR9082's
+// rules where its own grab takes the press (NLE-CLIP-GAIN-DRAG-ENV BUILT by SR10002: elsewhere its flat line drags the gain). The undo entry reads `drag gain <dB> dB` (NLE-CLIP-GAIN-DRAG-WORD BUILT by SR9994: `Drag::word_in`).
+
+/// STRIACLIPGAINDRAG (SR9982): a press at `(x, y)` on `clip`'s painted gain line on row `row` (see the block comment);
+/// `None` for a press [`env_grab`] takes (SR10002), a clip whose line is not painted, a press in a trim-handle zone or off the line.
+pub fn gain_line_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> Option<()> {
+    if env_grab(l, row, clip, x, y).is_some() || (clip.gain_cdb == 0 && clip.fade_in <= 0 && clip.fade_out <= 0) { // STRIACLIPGAINDRAGENV (SR10002): an enveloped clip's flat line too, the envelope's own grab first (file tail)
+        return None;
+    }
+    let (top, bottom) = gain_env_rows(l, row);
+    if bottom - top < 1 {
+        return None;
+    }
+    let (x0, x1, hw) = (l.x_of(clip.at) as f64, l.x_of(clip.end()) as f64, HANDLE_W as f64);
+    if x < x0 + hw || x >= x1 - hw {
+        return None;
+    }
+    ((gain_y(clip.gain_cdb, top, bottom) as f64 - y).abs() <= ENV_GRAB).then_some(())
+}
+
+impl Drag {
+    /// STRIACLIPGAINDRAG (SR9982): the gain a gain line drag lands at (the clip's own gain while the pointer's y is
+    /// unchanged); `None` when this `GainEnv` drag was not begun on the gain line (the envelope drag's road), `Err` when
+    /// the clip at `(track, idx)` is gone.
+    pub fn gain_line_landing(&self, st: &EditorState) -> Option<Result<i32, EditError>> {
+        let Some(c) = st.timeline.tracks.get(self.track).and_then(|t| t.clips.get(self.idx)) else {
+            return Some(Err(EditError::NoClip));
+        };
+        gain_line_grab(&self.layout, self.track, c, self.origin.0, self.origin.1)?;
+        let dy = (self.at.1 - self.origin.1) as i64;
+        if dy == 0 {
+            return Some(Ok(c.gain_cdb));
+        }
+        let (top, bottom) = gain_env_rows(&self.layout, self.track);
+        Some(Ok(gain_cdb_at(gain_y(c.gain_cdb, top, bottom) + dy, top, bottom).max(crate::GAIN_MIN_CDB).min(crate::GAIN_MAX_CDB)))
+    }
+}
+
+#[cfg(test)]
+mod striaclipgaindrag_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One track of `kind`, `clip` on it (selected when `select`), the tracks band of a 320x56 canvas (rows 18..=53).
+    fn st(kind: Kind, clip: Clip, select: bool) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(kind);
+        tl.tracks[0].clips = alloc::vec![clip];
+        let mut st = EditorState::new(tl);
+        if select {
+            st.select(0, 0).unwrap();
+        }
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// A 0..20 at 0 with gain `cdb`.
+    fn gained(cdb: i32) -> Clip {
+        Clip { gain_cdb: cdb, ..Clip::new(crate::SourceId(0), 0, 20, 0) }
+    }
+
+    /// The press point over tick `t` of `clip`'s flat gain line (row 0).
+    fn on_gain_line(l: &Layout, clip: &Clip, t: i64) -> (f64, f64) {
+        let (top, bottom) = gain_env_rows(l, 0);
+        (l.x_of(t) as f64 + 0.5, gain_y(clip.gain_cdb, top, bottom) as f64 + 0.5)
+    }
+
+    /// M3: a press on a -6 dB clip's line begins GainEnv; a faded unity clip's line (mid-height) too; none 4 px off, on a
+    /// unity clip with no fade, an unselected clip, a video clip, the in handle's zone, or where an envelope's curve takes the press.
+    #[test]
+    fn striaclipgaindrag_grab() {
+        let c = gained(-600);
+        let (s, l) = st(Kind::Audio, c, true);
+        let (x, y) = on_gain_line(&l, &c, 10);
+        let d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        assert_eq!((d.kind, d.track, d.idx, d.snap), (DragKind::GainEnv, 0, 0, false));
+        assert!(Drag::begin_gain_env(&s, l, x, y + 4.0).is_none(), "off the line");
+        let (hx, hy) = on_gain_line(&l, &c, 0);
+        assert!(Drag::begin_gain_env(&s, l, hx, hy).is_none(), "the in handle's zone");
+        let faded = Clip { fade_in: 5, ..gained(0) };
+        let (s2, l2) = st(Kind::Audio, faded, true);
+        let (fx, fy) = on_gain_line(&l2, &faded, 10);
+        assert!(Drag::begin_gain_env(&s2, l2, fx, fy).is_some(), "a faded unity clip's line");
+        let plain = gained(0);
+        let (s3, l3) = st(Kind::Audio, plain, true);
+        let (px, py) = on_gain_line(&l3, &plain, 10);
+        assert!(Drag::begin_gain_env(&s3, l3, px, py).is_none(), "a unity clip with no fade paints no line");
+        let (s4, l4) = st(Kind::Audio, c, false);
+        assert!(Drag::begin_gain_env(&s4, l4, x, y).is_none(), "unselected");
+        let (s5, l5) = st(Kind::Video, c, true);
+        assert!(Drag::begin_gain_env(&s5, l5, x, y).is_none(), "video");
+        let enveloped = Clip { gain_env: GainEnv::EMPTY.with(4, -1200).unwrap(), ..c };
+        assert!(gain_line_grab(&l, 0, &enveloped, x, y).is_none(), "the envelope's curve 1 px off takes the press first (SR10002)");
+        std::println!("striaclipgaindrag: -6 dB line and a faded unity line grab; off / unity / unselected / video / handle / envelope do not");
+    }
+
+    /// M3: dragged 5 px up the gain lands at the moved row's dB, ONE undo step, the envelope still empty, the preview showing
+    /// it; no vertical travel commits nothing; dragged far up it clamps at GAIN_MAX_CDB.
+    #[test]
+    fn striaclipgaindrag_landing_one_undo() {
+        let c = gained(-600);
+        let (mut s, l) = st(Kind::Audio, c, true);
+        let tl0 = s.timeline.clone();
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let v = gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+        assert_ne!(v, -600);
+        let (x, y) = on_gain_line(&l, &c, 10);
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y - 5.0);
+        assert_eq!(d.gain_line_landing(&s), Some(Ok(v)));
+        assert!(d.moved() && d.shown(&s).is_some_and(|p| p.timeline.tracks[0].clips[0].gain_cdb == v), "the preview");
+        d.finish(&mut s).unwrap();
+        let got = s.timeline.tracks[0].clips[0];
+        assert_eq!((got.gain_cdb, got.gain_env.is_empty(), s.undo_depth()), (v, true, 1));
+        s.undo();
+        assert_eq!(s.timeline, tl0);
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x + 2.0 * l.zoom as f64, y);
+        d.finish(&mut s).unwrap();
+        assert_eq!((&s.timeline, s.undo_depth()), (&tl0, 0), "no vertical travel commits nothing");
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, -100.0);
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.timeline.tracks[0].clips[0].gain_cdb, s.undo_depth()), (crate::GAIN_MAX_CDB, 1), "clamped at the top");
+        std::println!("striaclipgaindrag: -600 up 5 px -> {v}, one undo; still -> nothing; far up -> {}", crate::GAIN_MAX_CDB);
+    }
+
+    /// M3: both faces' press order (`begin_grab`) takes the gain line as a GainEnv drag; with Shift it does not.
+    #[test]
+    fn striaclipgaindrag_begin_grab() {
+        let c = gained(-600);
+        let (mut s, l) = st(Kind::Audio, c, true);
+        let (x, y) = on_gain_line(&l, &c, 10);
+        assert!(matches!(Drag::begin_grab(&mut s, l, x, y, false, false, false), Some(Grab::Drag(d)) if d.kind == DragKind::GainEnv));
+        assert!(Drag::begin_grab(&mut s, l, x, y, true, false, false).is_none(), "Shift: begin_with's");
+        std::println!("striaclipgaindrag: begin_grab plain -> GainEnv, Shift -> None");
+    }
+}
+// ---- STRIACLIPGAINDRAGWORD (LEDGER SR9994): a gain line drag's undo entry names its gain (named tail block) ----
+// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG-WORD (SR9982's owed id). [`Drag::word`] takes no state, so a gain line drag
+// (SR9982's second case of `DragKind::GainEnv`) was named by its kind and tick delta: `drag gain point +0`. [`Drag::finish`]
+// (both faces and the kernel Player) now arms [`Drag::word_in`]: for a gain line drag the gain it commits, read through
+// SR9982's [`Drag::gain_line_landing`] on the pre-commit state and written by THE dB rule [`db_text`] with its unit
+// (`drag gain -5.0 dB`, as the face's note `gain -5.0 dB`; at most 19 bytes, `drag gain -144.0 dB`, inside `WORD_MAX`);
+// every other drag (an envelope point drag included) keeps [`Drag::word`]'s word. A click with no travel commits nothing,
+// so no entry is named.
+
+impl Drag {
+    /// STRIACLIPGAINDRAGWORD (SR9994): the word [`Drag::finish`] names its undo entry with: `drag gain <dB> dB` for a gain
+    /// line drag (the gain [`Drag::gain_line_landing`] lands at), else [`Drag::word`]'s.
+    pub fn word_in(&self, st: &EditorState) -> Option<alloc::string::String> {
+        if self.kind == DragKind::GainEnv {
+            if let Some(Ok(v)) = self.gain_line_landing(st) {
+                return Some(alloc::format!("drag gain {} dB", db_text(v)));
+            }
+        }
+        self.word()
+    }
+}
+
+#[cfg(test)]
+mod striaclipgaindragword_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One audio track with `clip` (0..20 at 0) selected, the tracks band of a 320x56 canvas.
+    fn st(clip: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// A -6 dB clip, its state, and a press point on its painted gain line over tick 10.
+    fn minus6() -> (Clip, EditorState, Layout, f64, f64) {
+        let c = Clip { gain_cdb: -600, ..Clip::new(crate::SourceId(0), 0, 20, 0) };
+        let (s, l) = st(c);
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(10) as f64 + 0.5, gain_y(-600, top, bottom) as f64 + 0.5);
+        (c, s, l, x, y)
+    }
+
+    /// M3: dragged 5 px up the gain line drag's word is `drag gain <landing> dB`; the same drag as a move keeps
+    /// `Drag::word`'s; where the envelope's curve takes the press (not a gain line drag) it stays `drag gain point`.
+    #[test]
+    fn striaclipgaindragword_word() {
+        let (c, s, l, x, y) = minus6();
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y - 5.0);
+        let v = match d.gain_line_landing(&s) {
+            Some(Ok(v)) => v,
+            other => panic!("not a gain line drag: {other:?}"),
+        };
+        let w = alloc::format!("drag gain {} dB", db_text(v));
+        assert_eq!(d.word_in(&s).as_deref(), Some(w.as_str()));
+        let mv = Drag { kind: DragKind::Move, ..d };
+        assert_eq!(mv.word_in(&s), mv.word(), "a move keeps Drag::word");
+        let enveloped = Clip { gain_env: GainEnv::EMPTY.with(4, -1200).unwrap(), ..c };
+        let (se, _) = st(enveloped);
+        assert_eq!(d.word_in(&se), d.word(), "the envelope's grab (its curve 1 px off) keeps Drag::word (SR10002)");
+        assert!(d.word_in(&se).is_some_and(|w| w.starts_with("drag gain point")));
+        assert!(alloc::format!("drag gain {} dB", db_text(crate::GAIN_MIN_CDB)).len() <= crate::editor::WORD_MAX);
+        std::println!("striaclipgaindragword: -6 dB up 5 px -> {w}; move / envelope keep Drag::word");
+    }
+
+    /// M3: the release names the ONE undo entry `drag gain <dB> dB`; a click with no travel names nothing.
+    #[test]
+    fn striaclipgaindragword_history() {
+        let (_, mut s, l, x, y) = minus6();
+        let d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.undo_depth(), s.history(1).len()), (0, 0), "a click names nothing");
+        let mut d2 = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d2.update(&s, x, y - 5.0);
+        let w = d2.word_in(&s).unwrap();
+        d2.finish(&mut s).unwrap();
+        assert_eq!(s.history(1), alloc::vec![(1, Some(w.as_str()))]);
+        assert!(w.starts_with("drag gain ") && w.ends_with(" dB") && !w.contains("point"));
+        std::println!("striaclipgaindragword: history -> {w}");
+    }
+}
+// ---- STRIACLIPGAINDRAGENV (LEDGER SR10002): the flat gain line of an enveloped clip drags its gain (named tail block) ----
+// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG-ENV (SR9982's owed id). [`paint_gain_fades`] paints the flat line at the clip
+// gain whatever the envelope, and SR9047 makes every envelope point an OFFSET of that gain (heard = `gain_cdb +
+// gain_env.at(s)`). So SR9982's own drag reaches that line on an enveloped clip too: [`gain_line_grab`] now refuses only
+// a press [`env_grab`] takes (the envelope's grab stays FIRST: where the curve lies within [`ENV_GRAB`] px of the flat
+// line the press adds or moves a point, unchanged), and the release is SR9982's ONE `set_selected_gain` of
+// [`Drag::gain_line_landing`], the points untouched, so the flat line and the whole curve move together. No new fn:
+// [`Drag::begin_gain_env`], [`Drag::finish_gain_env`] and [`Drag::word_in`] take it as they are.
+
+#[cfg(test)]
+mod striaclipgaindragenv_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One audio track with `clip` selected, the tracks band of a 320x56 canvas.
+    fn st(clip: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// A 0..20 at 0, gain `cdb`, envelope `env`.
+    fn enveloped(cdb: i32, env: GainEnv) -> Clip {
+        Clip { gain_cdb: cdb, gain_env: env, ..Clip::new(crate::SourceId(0), 0, 20, 0) }
+    }
+
+    /// The press point over tick `t` of `clip`'s FLAT gain line (row 0).
+    fn on_flat_line(l: &Layout, clip: &Clip, t: i64) -> (f64, f64) {
+        let (top, bottom) = gain_env_rows(l, 0);
+        (l.x_of(t) as f64 + 0.5, gain_y(clip.gain_cdb, top, bottom) as f64 + 0.5)
+    }
+
+    /// M3: a -6 dB clip with points (4, +18 dB), (16, +12 dB): its curve lies far above the flat line, so a press on the
+    /// flat line at tick 10 is SR9982's gain line drag; 5 px up it lands at the moved row's dB, ONE undo step named
+    /// `drag gain <dB> dB`, the points byte-identical and the heard gain moving with it; undo restores.
+    #[test]
+    fn striaclipgaindragenv_flat_line_drags_gain() {
+        let env = GainEnv::EMPTY.with(4, 1800).unwrap().with(16, 1200).unwrap();
+        let c = enveloped(-600, env);
+        let (mut s, l) = st(c);
+        let tl0 = s.timeline.clone();
+        let (top, bottom) = gain_env_rows(&l, 0);
+        assert!((gain_y(-600 + env.at(10), top, bottom) - gain_y(-600, top, bottom)).abs() > ENV_GRAB as i64, "the curve is far");
+        let (x, y) = on_flat_line(&l, &c, 10);
+        assert!(env_grab(&l, 0, &c, x, y).is_none() && gain_line_grab(&l, 0, &c, x, y).is_some());
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        assert_eq!(d.kind, DragKind::GainEnv);
+        d.update(&s, x, y - 5.0);
+        let v = gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+        assert_ne!(v, -600);
+        assert_eq!(d.gain_line_landing(&s), Some(Ok(v)));
+        let w = alloc::format!("drag gain {} dB", db_text(v));
+        assert_eq!(d.word_in(&s).as_deref(), Some(w.as_str()));
+        d.finish(&mut s).unwrap();
+        let got = s.timeline.tracks[0].clips[0];
+        assert_eq!((got.gain_cdb, got.gain_env, s.undo_depth()), (v, env, 1));
+        assert_eq!((got.gain_cdb + got.gain_env.at(4), got.gain_cdb + got.gain_env.at(16)), (v + 1800, v + 1200), "the curve rides");
+        assert_eq!(s.history(1), alloc::vec![(1, Some(w.as_str()))]);
+        s.undo();
+        assert_eq!(s.timeline, tl0);
+        std::println!("striaclipgaindragenv: enveloped -6 dB flat line up 5 px -> {w}, points kept, one undo");
+    }
+
+    /// M3: the hand-worked example (-6 dB, points (4, -12 dB), (12, 0 dB)): in this 36-row body the curve at tick 10
+    /// (heard -9 dB) sits on the flat line's row, so the envelope's grab is first: the drag adds a point and the gain
+    /// stays -6 dB.
+    #[test]
+    fn striaclipgaindragenv_curve_grab_first() {
+        let env = GainEnv::EMPTY.with(4, -1200).unwrap().with(12, 0).unwrap();
+        let c = enveloped(-600, env);
+        let (mut s, l) = st(c);
+        let (top, bottom) = gain_env_rows(&l, 0);
+        assert!((gain_y(-600 + env.at(10), top, bottom) - gain_y(-600, top, bottom)).abs() <= ENV_GRAB as i64, "the curve is near");
+        let (x, y) = on_flat_line(&l, &c, 10);
+        assert!(env_grab(&l, 0, &c, x, y).is_some() && gain_line_grab(&l, 0, &c, x, y).is_none());
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y - 5.0);
+        assert_eq!(d.gain_line_landing(&s), None, "the envelope drag's road");
+        d.finish(&mut s).unwrap();
+        let got = s.timeline.tracks[0].clips[0];
+        assert_eq!((got.gain_cdb, got.gain_env.points().len(), s.undo_depth()), (-600, 3, 1));
+        std::println!("striaclipgaindragenv: curve on the flat line -> a point added, gain kept");
+    }
+
+    /// M3: the release's commit on the hand-worked example: `set_selected_gain(+3 dB)` keeps the points, so the heard
+    /// gain is -9 dB at source tick 4 and +3 dB at 12 (was -18 and -6).
+    #[test]
+    fn striaclipgaindragenv_example_rides() {
+        let env = GainEnv::EMPTY.with(4, -1200).unwrap().with(12, 0).unwrap();
+        let (mut s, _) = st(enveloped(-600, env));
+        let c = s.selected().unwrap();
+        assert_eq!((c.gain_cdb + c.gain_env.at(4), c.gain_cdb + c.gain_env.at(12)), (-1800, -600));
+        s.set_selected_gain(300).unwrap();
+        let c = s.selected().unwrap();
+        assert_eq!((c.gain_env, c.gain_cdb + c.gain_env.at(4), c.gain_cdb + c.gain_env.at(12)), (env, -900, 300));
+        std::println!("striaclipgaindragenv: -6 -> +3 dB: heard -9.0 at 4, +3.0 at 12");
+    }
+}
+// ---- STRIAOPACITYRATEFOLD (LEDGER SR9972): the opacity point drag on a rated clip (named tail block) ----
+// The drag's four point ticks (`key_grab`, `opacity_key_landing`, `snap_opacity_key`, `opacity_key_note`) read
+// `Clip::key_at` / `Clip::key_tick`, so a press on the painted square of a rated or reversed clip grabs it and a drag moves
+// it on the timeline at the clip's rate and direction. At 1x forward every tick is the old one.
+
+#[cfg(test)]
+mod striaopacityratefold_tests {
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// 2x A 0..20 at 0 (ticks 0..10) with points (4, 20 %) and (16, 80 %): the 20 % point paints at `key_at(4)` = 2, a press
+    /// there grabs it (the 1x rule read tick 4 and found no point at source 2), and a drag of +1 tick lands on source
+    /// `key_tick(3)` = 6, the note naming tick 3 (hand-worked; written, not run).
+    #[test]
+    fn striaopacityratefold_grab_and_drag_at_2x() {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k).at_rate(0x2_0000);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((c.end(), c.key_at(4), c.key_at(16)), (10, 2, 8));
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let (x, y) = (l.x_of(2) as f64 + 0.5, key_y(y0, y1, 20) as f64 + 0.5);
+        assert_eq!(key_grab(&l, 0, &c, x, y), Some((4, true)), "the painted square grabs its point");
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        let (keys, s1, p) = d.opacity_key_landing(&s).unwrap();
+        assert_eq!((s1, p), (6, 20), "one timeline tick at 2x is two source ticks");
+        assert_eq!(keys.iter().collect::<alloc::vec::Vec<_>>(), alloc::vec![(6, 20), (16, 80)]);
+        assert_eq!(d.opacity_key_note(&s, &note_ticks).as_deref(), Some(alloc::format!("opacity key: 20 % at {}", note_ticks(3)).as_str()));
+        d.finish(&mut s).unwrap();
+        assert_eq!(s.undo_depth(), 1, "ONE undo step");
+    }
+}
+// ---- STRIARATELANDINGZERO (LEDGER SR10037): an opacity point pressed with no travel stays put (named tail block) ----
+// `opacity_key_landing` reads `Clip::key_moved` (lib.rs tail): a press with no travel on a point on a source tick a fast
+// clip skips lands on the point itself, so the release commits nothing, as the SR9113 block comment says.
+
+#[cfg(test)]
+mod striaratelandingzero_tests {
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// 2x A 0..20 at 0 (ticks 0..10, tick t plays source 2t) with points (5, 20 %) and (16, 80 %): source 5 is skipped,
+    /// painted at `key_at(5)` = 3, which plays 6. A press there with no travel lands on 5 (before: `key_tick(3)` = 6) and
+    /// the release makes no undo step; a drag of +1 tick still lands on `key_tick(4)` = 8 (hand-worked; written, not run).
+    #[test]
+    fn striaratelandingzero_opacity_press_no_travel() {
+        let k = OpacityKeys::NONE.with(5, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k).at_rate(0x2_0000);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((c.key_at(5), c.key_tick(3), c.key_moved(5, 0)), (3, 6, 5), "the skipped point and its old landing");
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let (x, y) = (l.x_of(3) as f64 + 0.5, key_y(y0, y1, 20) as f64 + 0.5);
+        assert_eq!(key_grab(&l, 0, &c, x, y), Some((5, true)), "the painted square grabs its point");
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x, y);
+        assert_eq!(d.delta, 0);
+        let (keys, s1, p) = d.opacity_key_landing(&s).unwrap();
+        assert_eq!((s1, p), (5, 20), "no travel, no move");
+        assert_eq!(keys.iter().collect::<alloc::vec::Vec<_>>(), alloc::vec![(5, 20), (16, 80)]);
+        d.finish(&mut s).unwrap();
+        assert_eq!(s.undo_depth(), 0, "the same points commit nothing");
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        assert_eq!(d.opacity_key_landing(&s).unwrap().1, 8, "+1 tick at 2x is unchanged: key_tick(4) = 8");
+    }
+}
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the envelope's paint, press, landing and snap through the clip's clock (named tail block) ----
+// The envelope column reads `key_tick` of its tick, a dot paints and is grabbed at `key_at` of its source tick, a line
+// press grabs `key_tick` of the pressed tick, the landing moves the point by the timeline delta through the pair
+// (`key_tick(key_at(s0) + delta)`, the opacity point landing's shape, SR9972) and the snap aims from `key_at(s0)`. At 1x
+// forward each is the old `at + (s - src_in)` shift, so every golden is the same.
+
+#[cfg(test)]
+mod striagainenvrate_tests {
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// Hand-worked: the SR9082 shape (A 0..20 at 0, points (4, -12 dB) and (16, 0 dB)) at 2x: the point on source 4
+    /// shows at tick 2; a press there grabs it, and a drag of +1 tick lands it on `key_tick(3)` = 6 at its own offset,
+    /// ONE undo step (written, not run).
+    #[test]
+    fn striagainenvrate_drag_on_a_2x_clip() {
+        let e = GainEnv::EMPTY.with(4, -1200).unwrap().with(16, 0).unwrap();
+        let c = Clip { gain_env: e, ..Clip::new(crate::SourceId(0), 0, 20, 0) }.at_rate(0x2_0000);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((c.key_at(4), c.key_tick(2)), (2, 4));
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(c.key_at(4)) as f64 + 0.5, gain_y(c.gain_cdb + c.gain_env.at(4), top, bottom) as f64 + 0.5);
+        assert_eq!(env_grab(&l, 0, &c, x, y), Some((4, true)), "the dot under its played tick");
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.timeline.tracks[0].clips[0].gain_env.points(), s.undo_depth()), (&[(6, -1200), (16, 0)][..], 1));
+    }
+}
+// ---- STRIARATELANDINGZEROGAIN (LEDGER SR10048): a gain point pressed with no travel stays put (named tail block) ----
+// On this branch the gain envelope landing (`gain_env_landing`) is built on `Clip::key_moved` (SR10037's fn, copied into the
+// lib.rs tail): a press, a vertical-only drag or a snap back onto its own tick keeps a skipped point's source tick.
+
+#[cfg(test)]
+mod striaratelandingzerogain_tests {
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One audio track holding `c`, selected, and the tracks band of a 320x56 canvas.
+    fn st(c: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        (s, l)
+    }
+
+    /// 2x A 0..20 at 0 (tick t plays source 2t) with points (5, -12 dB) and (16, 0 dB): source 5 is skipped, its dot
+    /// paints at `key_at(5)` = 3, which plays 6. A press there with no travel lands on 5 (before: `key_tick(3)` = 6) and
+    /// the release makes no undo step; a drag of +1 tick still lands on `key_tick(4)` = 8 (hand-worked; written, not run).
+    #[test]
+    fn striaratelandingzerogain_press_no_travel() {
+        let e = GainEnv::EMPTY.with(5, -1200).unwrap().with(16, 0).unwrap();
+        let c = Clip { gain_env: e, ..Clip::new(crate::SourceId(0), 0, 20, 0) }.at_rate(0x2_0000);
+        let (mut s, l) = st(c);
+        assert_eq!((c.key_at(5), c.key_tick(3), c.key_moved(5, 0)), (3, 6, 5), "the skipped point and its old landing");
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(3) as f64 + 0.5, gain_y(c.gain_cdb + c.gain_env.at(5), top, bottom) as f64 + 0.5);
+        assert_eq!(env_grab(&l, 0, &c, x, y), Some((5, true)), "the dot under its first played tick");
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y);
+        assert_eq!(d.delta, 0);
+        let (env, s1, v) = d.gain_env_landing(&s).unwrap();
+        assert_eq!((s1, v), (5, -1200), "no travel, no move");
+        assert_eq!(env.points(), &[(5, -1200), (16, 0)][..]);
+        d.finish(&mut s).unwrap();
+        assert_eq!(s.undo_depth(), 0, "the same envelope commits nothing");
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        assert_eq!(d.gain_env_landing(&s).unwrap().1, 8, "+1 tick at 2x is unchanged: key_tick(4) = 8");
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.timeline.tracks[0].clips[0].gain_env.points(), s.undo_depth()), (&[(8, -1200), (16, 0)][..], 1));
+    }
+
+    /// Reversed 2x A 0..20 at 0 (tick t plays source 19 - 2t) with points (4, 0 dB) and (14, -6 dB): source 14 is
+    /// skipped, its dot paints at `key_at(14)` = 3, which plays 13. A press there with no travel lands on 14 (before: 13)
+    /// and commits nothing (hand-worked; written, not run).
+    #[test]
+    fn striaratelandingzerogain_reversed_press_no_travel() {
+        let e = GainEnv::EMPTY.with(4, 0).unwrap().with(14, -600).unwrap();
+        let c = Clip { gain_env: e, ..Clip::new(crate::SourceId(0), 0, 20, 0) }.at_rate(0x2_0000).reversed(true);
+        let (mut s, l) = st(c);
+        assert_eq!((c.key_at(14), c.key_tick(3), c.key_moved(14, 0)), (3, 13, 14), "the skipped point and its old landing");
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(3) as f64 + 0.5, gain_y(c.gain_cdb + c.gain_env.at(14), top, bottom) as f64 + 0.5);
+        assert_eq!(env_grab(&l, 0, &c, x, y), Some((14, true)));
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y);
+        assert_eq!(d.delta, 0);
+        assert_eq!(d.gain_env_landing(&s).unwrap().1, 14, "no travel, no move");
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.timeline.tracks[0].clips[0].gain_env.points(), s.undo_depth()), (&[(4, 0), (14, -600)][..], 0));
     }
 }

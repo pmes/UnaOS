@@ -269,3 +269,26 @@ fn striakseqholddecode_all_bad_gives_up() {
 fn striakseqholddecode_bad_none_is_missing_number() {
     assert_eq!(hold_next(5, 1, 9, true, 0, |_| false, |_| false), Some(5), "nothing present: the caller's stat refuses it");
 }
+
+// ---- STRIASEQFACEDIALOGSCAN (LEDGER SR10014): the folder's numbered runs (named tail block) ----
+// `seq::dir_runs`, the stem-ful rule built on `dir_shape` and `number`. Written, not run here.
+
+#[test]
+fn striaseqfacedialogscan_dir_runs() {
+    use timeline_core::seq::dir_runs;
+    let names = ["frame_0008.png", "seq.edl", "shot12.jpg", "frame_0007.png", "0001.PNG", "notes.txt", "shot1.jpg", "x_007.tif", "frame_0009.png"];
+    let runs = dir_runs(&names);
+    let want = vec![
+        (String::new(), 4, String::from(".PNG"), 1),
+        (String::from("frame_"), 4, String::from(".png"), 3),
+        (String::from("shot"), 0, String::from(".jpg"), 2),
+    ];
+    assert_eq!(runs, want, "byte order of stem then suffix; .tif, .edl and .txt are in no run");
+}
+
+#[test]
+fn striaseqfacedialogscan_no_run() {
+    use timeline_core::seq::dir_runs;
+    assert!(dir_runs(&[]).is_empty());
+    assert!(dir_runs(&["seq.edl", "frame.png", "7", "notes.txt", "x_007.tif"]).is_empty(), "no digits before a frame suffix");
+}
