@@ -2433,14 +2433,14 @@ fn paint_marks(px: Vec<u8>, l: Layout, order: PixelOrder, marks: (Option<i64>, O
 }
 
 // ---- NLE5DEXPORTAUDIOOPTIONS (LEDGER SR722): the export verb's audio word through the one audio table (named tail block) ----
-/// The `export` verb's optional last word (`export [--all] [<dir>] [fmt] [audio]`): of two or three words, a last word the
+/// The `export` verb's optional last word (`export [--all] [<dir>] [fmt] [audio]`): of one to three words (STRIAEXPORTLONEAUDIO SR9856: a lone one too), a last word the
 /// audio table ([`crate::nle_export::audio_named`]) takes is the audio; a third word it does not take is refused by name
 /// (`unknown audio <w> (wav|aac|mp4|none)`). Otherwise the words are SR694's / SR717's and the audio is `AudioOut::Wav`
 /// (the audio words and `VIDEO_NAMES` are disjoint, so every grammar the verb took before parses the same).
 fn export_audio_word(mut args: Vec<&str>) -> (Vec<&str>, Result<AudioOut, String>) {
     let named = args.last().and_then(|w| crate::nle_export::audio_named(w)); if let Some(e) = striaexportaacbitrate_refusal(&mut args) { return (args, Err(e)); }
     match (args.len(), named) {
-        (2 | 3, Some(a)) => {
+        (1..=3, Some(a)) => { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is the audio, not the directory (file tail)
             args.pop();
             (args, Ok(a))
         }
@@ -3750,7 +3750,7 @@ fn export_preset_words(mut args: Vec<&str>) -> (Vec<&str>, Result<(H264Opts, u8)
     let Some(p) = crate::nle_export::preset_named(w) else {
         return (args, Err(format!("unknown preset {w} ({})", crate::nle_export::preset_words())));
     };
-    if args.len() > 1 {
+    if args.len() > 1 || args.first().is_some_and(|w| striaexportloneaudio_audio_word(w) || VIDEO_NAMES.contains(w)) { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio or format word beside a preset is refused, not a directory (file tail)
         return (args, Err(format!("--preset {} takes only [<dir>]", p.name)));
     }
     args.push(p.video);
@@ -4887,7 +4887,7 @@ mod facegoldens_tests {
 fn striaexportaacbitrate_refusal(args: &mut Vec<&str>) -> Option<String> {
     if let Some(e) = striaaacratecap_ceiling(args) { return Some(e); } // STRIAAACRATECAP (SR9867): a rate above the ceiling no mix lifts (file tail)
     let k = match args.last() {
-        Some(w) if (2..=3).contains(&args.len()) && crate::nle_export::audio_named(w).is_none() => w.strip_prefix("aac:")?,
+        Some(w) if (1..=3).contains(&args.len()) && crate::nle_export::audio_named(w).is_none() => w.strip_prefix("aac:")?, // STRIAEXPORTLONEAUDIO (SR9856): one word too (file tail)
         _ => return None,
     };
     let e = format!("aac rate \"{k}\": {AAC_RATE_RULE}; the words are {}", export_usage()); // STRIAENTRYARGAACRATE (SR9907): the rule text the entry hint reads too (file tail)
@@ -7393,7 +7393,7 @@ impl Face {
     /// `--preset` word wins and the words come back untouched. SR871's [`export_preset_words`] then reads them.
     fn picked_preset_words<'a>(&self, mut args: Vec<&'a str>) -> Vec<&'a str> {
         let Some(p) = self.export_preset else { return args };
-        if args.contains(&"--preset") || args.len() > 1 || args.first().is_some_and(|w| VIDEO_NAMES.contains(w)) {
+        if args.contains(&"--preset") || args.len() > 1 || args.first().is_some_and(|w| VIDEO_NAMES.contains(w) || striaexportloneaudio_audio_word(w)) { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is explicit too (file tail)
             return args;
         }
         args.push("--preset");
@@ -20289,4 +20289,18 @@ pub fn frame_format(path: &std::path::Path) -> Result<(), FrameError> {
         Some(e) if e.eq_ignore_ascii_case("png") => Ok(()),
         Some(_) => Err(FrameError::Format(path.to_path_buf())),
     }
+}
+
+// ---- STRIAEXPORTLONEAUDIO (LEDGER SR9856): a lone audio word on the export verb is the audio (named tail block) ----
+// `export aac:96` made a directory named `aac:96` (SR887's owed NLE-EXPORT-LONE-AUDIO): `export_audio_word`'s arm took the
+// audio word only of two or three words, so one word fell to `export_args`' directory slot. Now a lone audio word
+// (`wav` / `aac` / `aac:K` / `mp4` / `none`) is the audio with the default directory and h264, for `export` and
+// `export marker(s)` alike (the one fn); a lone bad `aac:K` meets SR887's refusal; a picked preset leaves a lone audio
+// word as it is (`picked_preset_words`), and `--preset` beside a lone audio or format word is refused by SR871's own
+// `--preset <p> takes only [<dir>]` (it made a directory named `png` / `aac` before). A directory of such a name is
+// written `./wav`.
+/// STRIAEXPORTLONEAUDIO (SR9856): an export word that names audio: one the audio table ([`crate::nle_export::audio_named`])
+/// takes, or any `aac:<k>` (so a bad rate reaches SR887's refusal, never the directory slot or a preset).
+fn striaexportloneaudio_audio_word(w: &str) -> bool {
+    crate::nle_export::audio_named(w).is_some() || w.starts_with("aac:")
 }
