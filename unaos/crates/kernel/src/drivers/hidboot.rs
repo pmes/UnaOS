@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — input (HIDBOOTSHARED, rmbp-ledger B982: the ONE boot-keyboard decoder, transport-neutral — EHCI, Bluetooth and the i8042 PS/2 keyboard hand it a boot report and a `Transport` label; no CODEX §2 handler owns HID decode, seam driver; BP-input-1/19)
+//! CHARTER: Kernel — driver (input; HIDBOOTSHARED, rmbp-ledger B982: the ONE boot-keyboard decoder, transport-neutral — EHCI, Bluetooth and the i8042 PS/2 keyboard hand it a boot report and a `Transport` label; no CODEX §2 handler owns HID decode; BP-input-1/19)
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
