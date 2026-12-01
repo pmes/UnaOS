@@ -315,7 +315,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         if ruler_second(tl, t, fps) { // STRIATCTHREE (SR9030): a drop-frame base marks where the label's second changes (file tail)
             c.rect(x, ry + RULER_H as i64 / 2, x + 1, ty, TICK);
             if let Some(text) = labels.as_mut().filter(|_| l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64) {
-                text.text(&mut c, &ruler_tc(tl, t, fps), x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail)
+                if let Some(s) = ruler_fit(&**text, ruler_tc(tl, t, fps), w as f32 - (x as f32 + 2.0)) { text.text(&mut c, &s, x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); } // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail); STRIARULERLABELFIT (SR9945): painted only when it fits whole before the canvas edge (file tail)
             }
         } else if l.zoom >= 4 {
             c.rect(x, ty - 3, x + 1, ty, TICK);
@@ -10944,5 +10944,62 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIARULERLABELFIT (LEDGER SR9945): a ruler timecode painted only when it fits whole before the canvas edge (named tail block) ----
+// [`paint_in`]'s ruler measured each timecode by nothing: its clip rect cut a label near the canvas's right edge mid-glyph.
+// A timecode cut short reads as another time, so the rule is whole or none: [`ruler_fit`] keeps the label when the hook
+// answers no width (the recorders) or it fits the room from its x to the canvas edge, and drops it otherwise. The face's
+// shaper and the kernel Player's `ViewLabels` both answer the width, so both rulers follow through this one painter.
+
+/// STRIARULERLABELFIT: the ruler label `s` when the hook answers no width or `s` fits `room` px, else none (not painted).
+fn ruler_fit(t: &dyn Text, s: alloc::string::String, room: f32) -> Option<alloc::string::String> {
+    match t.width(&s) {
+        Some(sw) if sw > room => None,
+        _ => Some(s),
+    }
+}
+
+#[cfg(test)]
+mod striarulerlabelfit_tests {
+    use super::*;
+
+    /// Every ruler label `paint_in` draws; measures 7 px a char when `.1`, else answers no width.
+    struct Rec(Vec<alloc::string::String>, bool);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            self.1.then(|| 7.0 * s.chars().count() as f32)
+        }
+    }
+
+    /// The ruler labels on a `w` x 120 canvas (one video track, 25 fps, zoom 8: a label at x 0 and x 200).
+    fn ruler(w: u32, measures: bool) -> Vec<alloc::string::String> {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let st = EditorState::new(tl);
+        let mut rec = Rec(Vec::new(), measures);
+        paint_in(&st, Layout::of(w, 120, &st), Order::Rgba, Some(&mut rec), None, None);
+        rec.0.into_iter().filter(|s| s.contains(':')).collect()
+    }
+
+    /// At 260 px the label at x 200 (58 px of room, 77 px wide) is not painted; the one at 0 is whole.
+    #[test]
+    fn striarulerlabelfit_edge_label_not_painted() {
+        assert_eq!(ruler(260, true), ["00:00:00:00"]);
+    }
+
+    /// A hook that answers no width paints both labels as before.
+    #[test]
+    fn striarulerlabelfit_no_width_as_before() {
+        assert_eq!(ruler(260, false), ["00:00:00:00", "00:00:01:00"]);
+    }
+
+    /// At 320 px (118 px of room at x 200) both labels fit whole.
+    #[test]
+    fn striarulerlabelfit_fits_whole() {
+        assert_eq!(ruler(320, true), ["00:00:00:00", "00:00:01:00"]);
     }
 }
