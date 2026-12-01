@@ -4712,7 +4712,7 @@ impl OpacityKeys {
 impl Clip {
     /// STRIAOPACITYKEYS: the source tick timeline tick `t` shows (the clock the opacity points live on).
     pub fn key_tick(&self, t: i64) -> i64 {
-        self.src_in + (t - self.at)
+        self.src_at(t) // STRIAOPACITYRATEFOLD (SR9972): the clip's own clock, its rate and direction (file tail)
     }
     /// STRIAOPACITYKEYS: THE opacity at timeline tick `t`: the points' value, else the static `opacity`.
     pub fn opacity_at(&self, t: i64) -> u8 {
@@ -5843,21 +5843,17 @@ mod striareverserate_tests {
 // An opacity point lives on a SOURCE tick. [`Clip::key_tick`] (SR9048) is the one road from a timeline tick to the source
 // tick it shows; [`Clip::key_at`] is the one road back: the FIRST timeline tick that shows source tick `k`. Every reader
 // of a point's timeline tick calls it (`schedule::dips`, `view::paint_opacity_keys`), so the two bodies are the only
-// place the clock is written. At this cut a clip plays at 1x forward, so both are the identity shift.
-// NLE-OPACITY-RATE-FOLD: when the speed chain (STRIACLIPSPEED SR829 `rate_q16` / `src_at`, STRIASPEEDREVERSE SR9067
-// `reverse`) meets this chain, the fold replaces the two body lines, pasted as they stand:
-//   key_tick's body:
-//         self.src_at(t)
-//   key_at's body:
-//         let n = (if self.reverse { self.src_out - 1 - k } else { k - self.src_in }) as i128;
-//         let (q, r) = ((n << 16).div_euclid(eff_rate(self.rate_q16) as i128), (n << 16).rem_euclid(eff_rate(self.rate_q16) as i128));
-//         self.at + q as i64 + i64::from(r != 0)
-// (`ceil(n * 0x1_0000 / rate)` past `at`: the first tick whose `src_at` reaches `k`, `>= k` forward, `<= k` reversed.)
+// place the clock is written. NLE-OPACITY-RATE-FOLD BUILT by STRIAOPACITYRATEFOLD (SR9972): the two bodies are rated and
+// reversed: `key_tick` is the clip's own `src_at` (STRIACLIPSPEED SR829, STRIASPEEDREVERSE SR9067), and `key_at` is
+// `at + ceil(n * 0x1_0000 / rate)` with `n` = `k - src_in` forward, `src_out - 1 - k` reversed (div_euclid / rem_euclid on
+// i128): the first tick whose `src_at` reaches `k`, `>= k` forward, `<= k` reversed. At 1x forward both are the old
+// identity shift. The opacity point drag (view.rs `key_grab`, `opacity_key_landing`, `snap_opacity_key`,
+// `opacity_key_note`) reads the same pair since SR9972.
 
 impl Clip {
     /// STRIAOPACITYRATE: THE first timeline tick that shows source tick `k` (the inverse of [`Clip::key_tick`]).
     pub fn key_at(&self, k: i64) -> i64 {
-        self.at + (k - self.src_in)
+        let n = (if self.reverse { self.src_out - 1 - k } else { k - self.src_in }) as i128; let r = eff_rate(self.rate_q16) as i128; self.at + (n << 16).div_euclid(r) as i64 + i64::from((n << 16).rem_euclid(r) != 0) // STRIAOPACITYRATEFOLD (SR9972): rated and reversed (the block comment)
     }
 }
 // ---- STRIASOURCEMARKSDOC (LEDGER SR9180): a reel's own source in / out on the document (named tail block) ----
@@ -8077,5 +8073,45 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the envelope's run break over a source span (named tail block) ----
+// A gain point lives on a SOURCE tick and is read through the parent's one clock pair (`Clip::key_tick`, `Clip::key_at`,
+// SR9972): the heard envelope (schedule.rs `genv_scale`), the paint, the press, the landing, the snap, the `env` words and
+// the face notes. A run's two edges are the envelope at `key_tick(t)` and `key_tick(t + 1)`, so tick `t` changes the gain
+// when ANY ramping segment meets the source span between them: [`GainEnv::ramps_over`] is that test (schedule.rs
+// `env_piece` and `under_piece`). A reversed tick plays its span downward; a tick above 1x spans more than one source
+// tick (a short ramp inside it still breaks the run); below 1x the span can be one tick. At 1x forward
+// `ramps_over(a, a + 1)` is `ramps(a)`, so every 1x forward run is the same as before.
+
+impl GainEnv {
+    /// STRIAGAINENVRATE: true when a RAMPING segment `[p0, p1)` (two neighbouring points of different value) meets the
+    /// source span between `a` and `b`: `[lo, max(hi, lo + 1))` with `lo` / `hi` the smaller / larger of the two.
+    pub fn ramps_over(&self, a: i64, b: i64) -> bool {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let hi = hi.max(lo + 1);
+        self.points().windows(2).any(|w| w[0].0 < hi && lo < w[1].0 && w[0].1 != w[1].1)
+    }
+}
+
+#[cfg(test)]
+mod striagainenvrate_tests {
+    use super::*;
+
+    /// `ramps_over(a, a + 1)` is `ramps(a)` (1x forward); a reversed span (14 down to 13) and a 2x span (10 to 12) meet
+    /// the ramps a single-tick test misses; a span past the last point meets none (written, not run).
+    #[test]
+    fn striagainenvrate_ramps_over() {
+        let e = GainEnv::EMPTY.with(10, -600).unwrap().with(14, 0).unwrap();
+        for a in 0..30 {
+            assert_eq!(e.ramps_over(a, a + 1), e.ramps(a), "1x forward at {a}");
+            assert_eq!(e.ramps_over(a, a), e.ramps(a), "a one-tick span at {a}");
+        }
+        assert!(!e.ramps(14) && e.ramps_over(14, 13), "reversed: 14 down to 13 meets the ramp");
+        assert!(!e.ramps_over(15, 16) && !e.ramps_over(16, 15));
+        let s = GainEnv::EMPTY.with(11, -600).unwrap().with(12, 0).unwrap();
+        assert!(!s.ramps(10) && !s.ramps(12) && s.ramps_over(10, 12), "2x: the short ramp inside the span");
+        let flat = GainEnv::EMPTY.with(2, -600).unwrap().with(8, -600).unwrap();
+        assert!(!flat.ramps_over(0, 20), "a flat pair never ramps");
     }
 }

@@ -5087,7 +5087,7 @@ impl EditorState {
         if !c.covers(self.playhead) {
             return Err(EditError::NoClip);
         }
-        let s = c.src_tick(self.playhead);
+        let s = c.key_tick(self.playhead); // STRIAGAINENVRATE (SR10009): the source tick played at the playhead
         let (e, cur) = (c.gain_env, c.gain_env.at(s));
         let next = match (word, arg) {
             ("env", None) => e.with(s, cur),

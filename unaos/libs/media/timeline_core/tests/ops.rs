@@ -9209,3 +9209,85 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIAOPACITYRATEFOLD (LEDGER SR9972): the opacity points' clock at the clip's rate and direction (named tail block) ----
+
+/// B = source 1's 0..10 at tick 10 with points (0, 0 %) and (9, 90 %), at `rate_q16`, reversed when `rev`, on V1 alone.
+fn striaopacityratefold_b(rate_q16: u32, rev: bool) -> Timeline {
+    use timeline_core::OpacityKeys;
+    let (mut tl, _, b) = base();
+    let k = OpacityKeys::NONE.with(0, 0).unwrap().with(9, 90).unwrap();
+    tl.tracks[0].clips = vec![Clip::new(b, 0, 10, 10).with_opacity_keys(k).at_rate(rate_q16).reversed(rev)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// The hand-worked numbers of SR9175's row: `key_tick` is `src_at`, `key_at` the first tick that shows a source tick, at
+/// 2x, 0.5x, reversed 1x and reversed 2x; a point set at the playhead is stored on the source tick shown there and paints
+/// at `key_at` of it (written, not run).
+#[test]
+fn striaopacityratefold_key_pair_rated_and_reversed() {
+    let tl = striaopacityratefold_b(0x2_0000, false);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.at, c.end()), (10, 15), "2x: five ticks");
+    assert_eq!((c.key_at(3), c.key_tick(12), c.key_at(4), c.opacity_at(12)), (12, 4, 12, 40), "2x");
+    let c = tl.set_opacity_key(&[(0, 0)], 13, Some(50)).unwrap().tracks[0].clips[0];
+    assert!(c.opacity_keys.iter().any(|p| p == (6, 50)), "2x: playhead 13 shows source 6");
+    assert_eq!(c.key_at(6), 13, "2x: the point paints under the playhead");
+
+    let tl = striaopacityratefold_b(0x8000, false);
+    let c = tl.set_opacity_key(&[(0, 0)], 17, Some(50)).unwrap().tracks[0].clips[0];
+    assert!(c.opacity_keys.iter().any(|p| p == (3, 50)), "0.5x: playhead 17 shows source 3");
+    assert_eq!((c.key_at(3), c.opacity_at(16)), (16, c.opacity_at(17)), "0.5x: the first tick that shows source 3");
+
+    let tl = striaopacityratefold_b(0x1_0000, true);
+    let c = tl.tracks[0].clips[0];
+    for t in c.at..c.end() {
+        assert_eq!(c.key_tick(t), 19 - t, "reversed 1x: tick {t}");
+    }
+    let c = tl.set_opacity_key(&[(0, 0)], 12, None).unwrap().tracks[0].clips[0];
+    assert!(c.opacity_keys.iter().any(|p| p == (7, 70)), "reversed 1x: playhead 12 shows source 7 at 70 %");
+    assert_eq!((c.key_at(7), c.opacity_at(12)), (12, 70), "reversed 1x");
+
+    let tl = striaopacityratefold_b(0x2_0000, true);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.key_at(4), c.src_at(13), c.src_at(12)), (13, 3, 5), "reversed 2x: the first tick at or below source 4");
+
+    for (rate, rev) in [(0x2_0000, false), (0x8000, false), (0x1_0000, true), (0x2_0000, true), (0x4_0000, false)] {
+        let c = striaopacityratefold_b(rate, rev).tracks[0].clips[0];
+        for t in c.at..c.end() {
+            let back = c.key_at(c.key_tick(t));
+            assert!(back <= t && c.key_tick(back) == c.key_tick(t), "rate {rate:#x} rev {rev}: tick {t} -> {back}");
+        }
+    }
+    println!("striaopacityratefold: key_tick / key_at follow the rate and the direction (hand-worked numbers)");
+}
+
+/// At 1x forward the pair stays the identity shift (V1's B[20,30)@10, SR9175's own numbers; written, not run).
+#[test]
+fn striaopacityratefold_one_x_unchanged() {
+    let (tl, _, _) = base();
+    let c = tl.tracks[0].clips[1];
+    for t in c.at..c.end() {
+        assert_eq!((c.key_tick(t), c.key_at(c.src_in + (t - c.at))), (c.src_in + (t - c.at), t), "tick {t}");
+    }
+}
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the `env` words at the source tick played (named tail block) ----
+
+/// Hand-worked: an audio clip on source 1's 0..10 at tick 10. At 2x, `env -6` at playhead 13 stores the point on source 6
+/// (the tick plays 6); reversed 1x, at playhead 12 on source 7. `key_at` of each point is the playhead (written, not run).
+#[test]
+fn striagainenvrate_env_word_at_the_source_tick_played() {
+    use timeline_core::editor::EditorState;
+    for (rate, rev, ph, s) in [(0x2_0000u32, false, 13i64, 6i64), (0x1_0000, true, 12, 7)] {
+        let (mut tl, _, b) = base();
+        tl.tracks[1].clips = vec![Clip::new(b, 0, 10, 10).at_rate(rate).reversed(rev)];
+        tl.validate().unwrap();
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb("env -6"), Some(Ok(())), "rate {rate:#x} reversed {rev}");
+        let c = st.selected().unwrap();
+        assert_eq!((c.gain_env.points(), st.undo_depth()), (&[(s, -600)][..], 1), "rate {rate:#x} reversed {rev}");
+        assert_eq!(c.key_at(s), ph, "the point sits under the playhead");
+    }
+}
