@@ -13511,3 +13511,124 @@ fn striasourceusedrate_rated_and_reversed_ranges() {
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
 }
+// ---- STRIATOPTAILRATE (LEDGER SR10130): top / tail / extend on a 2x clip, forward and reversed (named tail block) ----
+
+/// The STRIATOPTAIL fixture with clip `idx` of V1 played forward at `rate_q16`.
+fn striatoptailrate_state(idx: usize, rate_q16: u32) -> timeline_core::editor::EditorState {
+    let mut st = striatoptail_state(false);
+    let c = st.timeline.tracks[0].clips[idx];
+    st.timeline.tracks[0].clips[idx] = c.at_rate(rate_q16);
+    timeline_core::editor::EditorState::new(st.timeline)
+}
+
+/// Forward B at 2x (B[0,10)@10 spans 10..15), playhead 12 (shows 4). Hand-worked: `top` is `trim_in` at 4 (B[4,10)@12, still
+/// 4 at 12), `tail` `trim_out` at 4 (B[0,4)@10..12), `top-ripple` `ripple_trim_in` at 4 (B 10..13, A2 25 -> 23),
+/// `tail-ripple` `ripple_trim_out` at 4 (B 10..12, A2 -> 22); one undo step each, selection and playhead kept.
+#[test]
+fn striatoptailrate_forward_top_tail() {
+    let tl0 = striatoptailrate_state(1, 0x2_0000).timeline;
+    assert_eq!(tl0.tracks[0].clips[1].end(), 15);
+    assert_eq!(tl0.tracks[0].clips[1].src_at(12), 4);
+    let want = [
+        ("top", tl0.trim_in(0, 1, 4).unwrap()),
+        ("tail", tl0.trim_out(0, 1, 4).unwrap()),
+        ("top-ripple", tl0.ripple_trim_in(0, 1, 4).unwrap()),
+        ("tail-ripple", tl0.ripple_trim_out(0, 1, 4).unwrap()),
+    ];
+    for (w, tl) in want {
+        let mut st = striatoptailrate_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, tl, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 12, Some((0, 1))), "{w}");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "{w}: one undo step");
+    }
+    let c = |w: &str, i: usize| {
+        let mut st = striatoptailrate_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        st.timeline.tracks[0].clips[i]
+    };
+    assert_eq!((c("top", 1).src_in, c("top", 1).at, c("top", 1).end()), (4, 12, 15));
+    assert_eq!(c("top", 1).src_at(12), 4);
+    assert_eq!((c("tail", 1).src_out, c("tail", 1).at, c("tail", 1).end()), (4, 10, 12));
+    assert_eq!(c("tail", 2).at, 25);
+    assert_eq!((c("top-ripple", 1).at, c("top-ripple", 1).end(), c("top-ripple", 2).at), (10, 13, 23));
+    assert_eq!((c("tail-ripple", 1).end(), c("tail-ripple", 2).at), (12, 22));
+    println!("striatoptailrate: 2x B at 12 -> top B[4,10)@12, tail B[0,4)@10, top-ripple A2@23, tail-ripple A2@22");
+}
+
+/// Forward 2x, hand-worked: B selected, `extend-out` at 18 is `trim_out` at 16 (B[0,16)@10..18, 14 at 17, 8 at 14 as before)
+/// and `extend-out-ripple` `ripple_trim_out` at 16 (A2 25 -> 28); A2 at 2x (25..30) selected, `extend-in` at 22 is `trim_in`
+/// at 17 (A[17,33)@22, 17 at 22, 23 at 25 as before).
+#[test]
+fn striatoptailrate_forward_extend() {
+    let tl0 = striatoptailrate_state(1, 0x2_0000).timeline;
+    for (w, want) in [("extend-out", tl0.trim_out(0, 1, 16).unwrap()), ("extend-out-ripple", tl0.ripple_trim_out(0, 1, 16).unwrap())] {
+        let mut st = striatoptailrate_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(18);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 18, Some((0, 1))), "{w}");
+    }
+    let b = tl0.trim_out(0, 1, 16).unwrap().tracks[0].clips[1];
+    assert_eq!((b.at, b.end(), b.src_at(17), b.src_at(14)), (10, 18, 14, 8));
+    assert_eq!(tl0.ripple_trim_out(0, 1, 16).unwrap().tracks[0].clips[2].at, 28);
+    let tl2 = striatoptailrate_state(2, 0x2_0000).timeline;
+    assert_eq!(tl2.tracks[0].clips[2].end(), 30);
+    let mut st = striatoptailrate_state(2, 0x2_0000);
+    st.select(0, 2).unwrap();
+    st.seek(22);
+    assert_eq!(st.verb("extend-in"), Some(Ok(())));
+    assert_eq!(st.timeline, tl2.trim_in(0, 2, 17).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    let a = st.timeline.tracks[0].clips[2];
+    assert_eq!((a.src_in, a.at, a.end(), a.src_at(22), a.src_at(25)), (17, 22, 30, 17, 23));
+    println!("striatoptailrate: 2x extend-out at 18 -> B[0,16)@10, ripple A2@28; extend-in at 22 -> A[17,33)@22");
+}
+
+/// Reversed 2x, hand-worked. B (10..15, shows 5 at 12) selected at 12: `top-ripple` is `ripple_trim_out` at 6 (B[0,6)@10..13,
+/// 5 at 10, A2 25 -> 23), `tail-ripple` `ripple_trim_in` at 6 (B[6,10)@10..12, 7 at 11 as before, A2 -> 22). A (0..5,
+/// shows 22 at 0) selected: `extend-out` at 8 is `trim_in` at 7 (A[7,23)@0..8, 22 at 0, 14 at 4 as before, 8 at 7). A2
+/// (25..30, shows 32 at 25) selected: `extend-in` at 22 is `trim_out` at 39 (A[23,39)@22..30, 38 at 22, 32 at 25 as before).
+/// (`seek` clamps to the timeline's end, so an extend-out past the LAST clip cannot be driven: A, the first clip, carries it.)
+#[test]
+fn striatoptailrate_reversed_ripples_and_extend() {
+    let tl0 = striatoptailreverse_state(1, 0x2_0000).timeline;
+    assert_eq!(tl0.tracks[0].clips[1].src_at(12), 5);
+    for (w, want) in [("top-ripple", tl0.ripple_trim_out(0, 1, 6).unwrap()), ("tail-ripple", tl0.ripple_trim_in(0, 1, 6).unwrap())] {
+        let mut st = striatoptailreverse_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 12, Some((0, 1))), "{w}");
+    }
+    let top = tl0.ripple_trim_out(0, 1, 6).unwrap();
+    assert_eq!((top.tracks[0].clips[1].at, top.tracks[0].clips[1].end(), top.tracks[0].clips[1].src_at(10)), (10, 13, 5));
+    assert_eq!(top.tracks[0].clips[2].at, 23);
+    let tail = tl0.ripple_trim_in(0, 1, 6).unwrap();
+    assert_eq!((tail.tracks[0].clips[1].at, tail.tracks[0].clips[1].end(), tail.tracks[0].clips[1].src_at(11)), (10, 12, 7));
+    assert_eq!(tail.tracks[0].clips[2].at, 22);
+    let tl1 = striatoptailreverse_state(0, 0x2_0000).timeline;
+    assert_eq!((tl1.tracks[0].clips[0].end(), tl1.tracks[0].clips[0].src_at(0)), (5, 22));
+    let tl2 = striatoptailreverse_state(2, 0x2_0000).timeline;
+    assert_eq!((tl2.tracks[0].clips[2].end(), tl2.tracks[0].clips[2].src_at(25)), (30, 32));
+    for (idx, w, ph, want) in [(0, "extend-out", 8, tl1.trim_in(0, 0, 7).unwrap()), (2, "extend-in", 22, tl2.trim_out(0, 2, 39).unwrap())] {
+        let mut st = striatoptailreverse_state(idx, 0x2_0000);
+        st.select(0, idx).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, ph, Some((0, idx))), "{w}");
+    }
+    let out = tl1.trim_in(0, 0, 7).unwrap().tracks[0].clips[0];
+    assert_eq!((out.at, out.end(), out.src_at(0), out.src_at(4), out.src_at(7)), (0, 8, 22, 14, 8));
+    let inn = tl2.trim_out(0, 2, 39).unwrap().tracks[0].clips[2];
+    assert_eq!((inn.at, inn.end(), inn.src_at(22), inn.src_at(25)), (22, 30, 38, 32));
+    println!("striatoptailrate: reversed 2x top-ripple A2@23, tail-ripple A2@22; extend-out at 8 A[7,23)@0, extend-in at 22 A[23,39)@22");
+}
