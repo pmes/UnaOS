@@ -1616,3 +1616,88 @@ fn striamovereselectone_locked_track_refuses_by_name() {
     }
     println!("striamovereselectone: nudge+ (V1 locked), clips-up and move_set_rows (V2 locked) refused Locked, nothing changed");
 }
+
+// ---- STRIACOMMITRESULT (LEDGER SR9825): every fixed commit site returns the lock refusal (named tail block) ----
+
+/// V1 0 and A1 1 alike at 25 fps: A[10,30)@0 and A[30,50)@20 (a through edit at 20), a gap 40..60, B[20,40)@60.
+fn striacommitresult_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 100);
+    assert_eq!((tl.add_track(Kind::Video), tl.add_track(Kind::Audio)), (0, 1));
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 10, 30, 0), Clip::new(a, 30, 50, 20), Clip::new(b, 20, 40, 60)];
+    }
+    tl.validate().unwrap();
+    tl
+}
+
+/// One word per editor.rs fn whose dropped `commit` Result SR9825 returns (29 rows, each with its setup). Every row runs
+/// twice from the same setup: unlocked the word is `Ok` and changes the timeline (so a row that never reaches `commit`
+/// fails here); with EVERY track locked it is `Locked`, and the timeline, the undo depth, the primary and the set are
+/// unchanged (a behaviour change: each was a silent `Ok` that changed nothing).
+#[test]
+fn striacommitresult_locked_track_refuses_every_word() {
+    use timeline_core::editor::EditorState;
+    fn ok(s: &mut EditorState, w: &str) {
+        assert_eq!(s.verb(w), Some(Ok(())), "setup {w}");
+    }
+    fn marks(s: &mut EditorState, a: i64, b: i64) {
+        s.set_marks((Some(a), Some(b))).unwrap();
+    }
+    fn look(s: &mut EditorState) {
+        s.timeline.tracks[0].clips[0] = s.timeline.tracks[0].clips[0].with_opacity(60);
+    }
+    fn src_b(s: &mut EditorState) {
+        s.select(0, 0).unwrap();
+        ok(s, "source B");
+        s.source_seek(20).unwrap();
+    }
+    let rows: [(&str, fn(&mut EditorState)); 29] = [
+        ("transition-all 4", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); }),
+        ("transition-none", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); ok(s, "transition-all 4"); }),
+        ("extend-in", |s| { s.select(0, 2).unwrap(); s.seek(50); }),
+        ("clip-name Intro", |s| s.select(0, 0).unwrap()),
+        ("snapshot-restore keep", |s| { ok(s, "snapshot keep"); s.select(0, 2).unwrap(); ok(s, "delete"); }),
+        ("trim-marks", |s| { marks(s, 5, 70); s.select(0, 0).unwrap(); }),
+        ("reverse-order", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); }),
+        ("lift-marks", |s| marks(s, 5, 15)),
+        ("heal", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); }),
+        ("replace", src_b),
+        ("split-every 5", |s| s.select(0, 0).unwrap()),
+        ("crop-marks", |s| marks(s, 5, 70)),
+        ("heal", |s| s.deselect()),
+        ("duration 10", |s| s.select(0, 2).unwrap()),
+        ("gap-close", |s| { s.select(0, 0).unwrap(); s.seek(50); }),
+        ("replace all", src_b),
+        ("match-attrs", |s| { look(s); s.select(0, 1).unwrap(); s.select_add(0, 0).unwrap(); }),
+        ("duration+", |s| s.select(0, 2).unwrap()),
+        ("align-here", |s| { s.select(0, 2).unwrap(); s.seek(45); }),
+        ("reset-attrs", |s| { look(s); s.select(0, 0).unwrap(); }),
+        ("gap-close-all", |s| s.select(0, 0).unwrap()),
+        ("track-dup", |s| s.select(0, 0).unwrap()),
+        ("track-clear", |s| s.select(0, 0).unwrap()),
+        ("gap-close-tracks", |s| s.deselect()),
+        ("fill-gap", |s| s.select(0, 1).unwrap()),
+        ("attrs-paste", |s| { look(s); s.select(0, 0).unwrap(); ok(s, "attrs-copy"); s.select(0, 1).unwrap(); }),
+        ("gap-close-sync", |s| s.deselect()),
+        ("track-cut-marks", |s| { marks(s, 20, 40); s.select(0, 0).unwrap(); }),
+        ("fill-gaps", |s| s.select(0, 1).unwrap()),
+    ];
+    for (word, setup) in rows {
+        let mut st = EditorState::new(striacommitresult_tl());
+        setup(&mut st);
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb(word), Some(Ok(())), "unlocked {word}");
+        assert_ne!(st.timeline, tl0, "unlocked {word} changes the timeline");
+        let mut st = EditorState::new(striacommitresult_tl());
+        setup(&mut st);
+        for tr in st.timeline.tracks.iter_mut() {
+            tr.locked = true;
+        }
+        let before = (st.timeline.clone(), st.undo_depth(), st.selection, st.set.clone());
+        assert_eq!(st.verb(word), Some(Err(EditError::Locked)), "locked {word}");
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.selection, st.set.clone()), before, "locked {word} changes nothing");
+    }
+    println!("striacommitresult: 29 words Ok unlocked, Locked with every track locked, nothing changed");
+}

@@ -7993,7 +7993,7 @@ impl EditorState {
         }
         let tl = self.transition_all_fold(kind, dur).map_err(|(_, _, e)| e)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
             self.transition = None;
         }
         Ok(())
@@ -8014,7 +8014,7 @@ impl EditorState {
             }
         }
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
             self.transition = None;
         }
         Ok(())
@@ -8257,7 +8257,7 @@ impl EditorState {
                 Edge::Out => if ripple { tl.ripple_trim_out(t, i, k)? } else { tl.trim_out(t, i, k)? },
             };
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
     /// The extend words of [`EditorState::verb`]; `None` for any other word.
@@ -8408,7 +8408,7 @@ impl EditorState {
         self.selection.ok_or(EditError::NoClip)?;
         let tl = self.name_set(name)?; // STRIACLIPNAMESET (SR9251): every clip of the set (file tail)
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         }
         Ok(())
     }
@@ -8598,7 +8598,7 @@ impl EditorState {
         let name = name.trim();
         let tl = self.snapshots.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).ok_or(EditError::Snapshot)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         }
         Ok(())
     }
@@ -8782,7 +8782,7 @@ impl EditorState {
     /// Trim the selection (or every clip) to the export marks; refused whole by the op's named error.
     pub fn trim_to_marks(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.trim_to_marks(&self.set)?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
 }
@@ -8830,7 +8830,7 @@ impl EditorState {
         let (t, i) = self.selection.ok_or(EditError::NoClip)?;
         let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?;
         let tl = self.timeline.reverse_run(t, lo, hi + 1)?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.selection = Some((t, if (lo..=hi).contains(&i) { lo + hi - i } else { i }));
         Ok(())
     }
@@ -8888,7 +8888,7 @@ impl EditorState {
     fn marks_edit(&mut self, close: bool) -> Result<(), EditError> {
         let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
         let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b)? };
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.deselect();
         Ok(())
     }
@@ -8926,7 +8926,7 @@ impl EditorState {
         let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at;
         let landed: Vec<(usize, i64)> = picks.iter().map(|&p| (p.0, at(self, p))).collect();
         let p_at = (primary.0, at(self, primary));
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.set.clear();
         for &(t, a) in &landed {
             if let Some(i) = self.timeline.clip_at(t, a) {
@@ -8963,7 +8963,7 @@ impl EditorState {
         let mut tl = self.timeline.clone();
         replace_pick(&mut tl, (track, idx), &c, m.src, a)?; // STRIAREPLACEKEYS (SR9285): the points shifted to keep their timeline ticks (file tail); STRIAREPLACELINKED (SR9298): the one body lifted to replace_pick (file tail)
         tl.validate()?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
     /// STRIACLIPREPLACE: the bare word `replace`; any other word is not this verb.
@@ -9093,7 +9093,7 @@ impl EditorState {
             })
             .collect();
         let head = self.selection.map(|(t, i)| (t, self.timeline.tracks[t].clips[i].at));
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.set.clear();
         for &(t, a, e) in &spans {
             for (i, c) in self.timeline.tracks[t].clips.iter().enumerate() {
@@ -9229,7 +9229,7 @@ impl EditorState {
     /// named error.
     pub fn crop_to_marks(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.crop_to_marks()?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.deselect();
         Ok(())
     }
@@ -9366,7 +9366,7 @@ impl EditorState {
         if !healed {
             return Err(EditError::Heal);
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.settle();
         Ok(())
     }
@@ -9500,7 +9500,7 @@ impl EditorState {
         }
         let tl = self.timeline.set_duration(&self.set, len, ripple)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         }
         Ok(())
     }
@@ -9549,7 +9549,7 @@ impl EditorState {
     /// STRIAGAPWORDS: the gap under the playhead closed (one commit).
     pub fn gap_close(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_gap(self.gap_track()?, self.playhead)?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
     /// STRIAGAPWORDS: the playhead to the first gap start after it (`fwd`) or the last one before it; no commit.
@@ -9619,7 +9619,7 @@ impl EditorState {
             replace_pick(&mut tl, pick, &o, m.src, a + (o.src_in - c.src_in))?;
         }
         tl.validate()?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
     /// STRIAREPLACELINKED: exactly the two words `replace all`; any other word is not this verb.
@@ -9827,7 +9827,7 @@ impl EditorState {
         let from = self.selection.filter(|_| self.set.len() >= 2).ok_or(EditError::Match)?;
         let tl = self.timeline.match_attrs(from, &self.set, f)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         }
         Ok(())
     }
@@ -9862,7 +9862,7 @@ impl EditorState {
             tl = tl.set_duration(&[(track, idx)], c.len() + d, false)?;
         }
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         }
         Ok(())
     }
@@ -9985,7 +9985,7 @@ impl EditorState {
         }
         let primary = self.selection;
         let keep: Vec<(usize, usize)> = self.set.iter().copied().filter(|&(t, _)| landed.iter().all(|&(u, _)| u != t)).collect();
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.set = keep;
         for &(t, a) in &landed {
             if let Some(i) = self.timeline.clip_at(t, a) {
@@ -10063,7 +10063,7 @@ impl EditorState {
         }
         let tl = self.timeline.reset_attrs(&self.set, f)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         }
         Ok(())
     }
@@ -10548,7 +10548,7 @@ impl EditorState {
     /// STRIAGAPCLOSEALL: every gap of the gap words' track closed (one commit).
     pub fn gap_close_all(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_all_gaps(self.gap_track()?)?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
     /// STRIAGAPCLOSEALL: the number of gaps on the gap words' track; 0 when there is no such track.
@@ -10570,7 +10570,7 @@ impl EditorState {
         self.selection = self.selection.map(up);
         self.set = self.set.iter().map(|&p| up(p)).collect();
         self.transition = self.transition.map(up);
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
     /// STRIATRACKDUP: the `track-dup` word of [`EditorState::verb`]; `None` for any other word.
@@ -10618,7 +10618,7 @@ impl EditorState {
         };
         let tl = self.timeline.clear_track_span(track, lo, hi)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
             self.deselect();
         }
         Ok(())
@@ -10826,7 +10826,7 @@ impl EditorState {
         if to > self.timeline.end().max(0) {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.seek(to);
         Ok(())
     }
@@ -10952,7 +10952,7 @@ impl EditorState {
     pub fn purge_unused(&mut self) -> Result<usize, EditError> {
         let tl = self.timeline.purge_unused()?;
         let n = self.timeline.sources.len() - tl.sources.len();
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(n)
     }
     /// STRIASOURCEPURGE: the `purge-unused` word of [`EditorState::verb`]; `None` for any other word.
@@ -11126,7 +11126,7 @@ impl EditorState {
     /// STRIAGAPCLOSETRACKS: every gap of every track closed (one commit).
     pub fn gap_close_tracks(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_gaps_tracks()?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
     /// STRIAGAPCLOSETRACKS: `(gaps, tracks)`: the number of gaps on all tracks and of tracks with at least one gap.
@@ -11270,7 +11270,7 @@ impl EditorState {
         for pick in crate::picks_desc(&self.timeline, &self.set)? {
             tl = fill_step(&tl, pick, edge, partial)?; // STRIAFILLGAPPARTIAL (SR9498): the single-clip words pass their mode; STRIAFILLGAPSPARTIAL (SR9470)
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
 }
@@ -11305,7 +11305,7 @@ impl EditorState {
         let v = self.attrs.filter(|_| !self.set.is_empty()).ok_or(EditError::Attrs)?;
         let tl = self.timeline.paste_attrs(&self.set, &v, f)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         }
         Ok(())
     }
@@ -11349,7 +11349,7 @@ impl EditorState {
     /// STRIAGAPCLOSESYNC: every span empty on every track closed, sync kept (one commit).
     pub fn gap_close_sync(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_common_gaps()?;
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(())
     }
 }
@@ -11792,7 +11792,7 @@ impl EditorState {
         };
         let tl = op(&self.timeline, track)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
             self.deselect();
         }
         Ok(())
@@ -11843,7 +11843,7 @@ impl EditorState {
         if n == 0 {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(n)
     }
     /// STRIAMARKERSELECTION (SR9418): the start tick of every selected clip (picks that no longer resolve skipped),
@@ -11978,7 +11978,7 @@ impl EditorState {
         if filled + parts == 0 { // STRIAFILLGAPSPARTIAL (SR9470): a part fill alone commits
             return Err(first.unwrap_or(EditError::NoGap));
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok((filled, parts, skipped)) // STRIAFILLGAPSPARTIAL (SR9470): the part count
     }
 }
@@ -12145,7 +12145,7 @@ impl EditorState {
         for &at in &ats {
             tl = tl.unmark(at).ok_or(EditError::Marker)?;
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(ats.len())
     }
     /// STRIAMARKERCLEARMARKS (SR9457): the word of [`EditorState::verb`]; `None` for any other word.
@@ -12785,7 +12785,7 @@ impl EditorState {
         if n == 0 {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(n)
     }
     /// STRIAMARKERSNAP (SR9477): the word of [`EditorState::verb`]; `None` for any other word.
@@ -13077,7 +13077,7 @@ impl EditorState {
         for (at, name) in &plan {
             tl = marker_renamed(&tl, *at, name).ok_or(EditError::Marker)?;
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok(plan.len())
     }
     /// STRIAMARKERRENUMBER (SR9494): the word of [`EditorState::verb`]; `None` for any other word.
@@ -13327,7 +13327,7 @@ impl EditorState {
         if trimmed == 0 {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         Ok((trimmed, left))
     }
     /// STRIAMARKERTRIMMARKS (SR9512): the word of [`EditorState::verb`]; `None` for any other word.
