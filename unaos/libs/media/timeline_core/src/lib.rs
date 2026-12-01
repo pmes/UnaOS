@@ -736,7 +736,7 @@ impl Timeline {
     }
 
     /// NLE3b: the video transition whose audio crossfade sits on the cut before clip `ci` of audio track `track`.
-    /// THE PAIRING RULE: the audio clip `ci` and the one before it butt at a cut `at` where some video track carries a
+    /// THE PAIRING RULE: the audio clip `ci` and the one before it butt at a cut `at` where a video track (the topmost such, SR9977) carries a
     /// (not from-black) transition whose incoming clip has the same source and starts at `at`, and whose outgoing clip
     /// has the same source as the audio's outgoing and ends at `at`. `None`: a plain audio cut.
     pub fn audio_crossfade(&self, track: usize, ci: usize) -> Option<Transition> {
@@ -752,7 +752,7 @@ impl Timeline {
         if o.end() != i.at {
             return None;
         }
-        self.tracks.iter().filter(|v| v.kind == Kind::Video).find_map(|v| {
+        self.tracks.iter().rev().filter(|v| v.kind == Kind::Video).find_map(|v| { // STRIAXFADEPAIRTOP (SR9977): the topmost video track pairs, the one schedule::top shows
             let x = v.transitions.iter().find(|x| x.at == i.at && !x.from_black)?;
             let inc = v.clips.iter().any(|c| c.at == i.at && c.src == i.src);
             let out = v.clips.iter().any(|c| c.end() == i.at && c.src == o.src);
@@ -1398,7 +1398,7 @@ impl Timeline {
     /// The duration of the video transition from black (`from`) whose incoming clip of source `src` starts at `at`, or to
     /// black whose outgoing clip of source `src` ends at `at`.
     fn black_pair(&self, at: i64, src: SourceId, from: bool) -> Option<i64> {
-        self.tracks.iter().filter(|v| v.kind == Kind::Video).find_map(|v| {
+        self.tracks.iter().rev().filter(|v| v.kind == Kind::Video).find_map(|v| { // STRIAXFADEPAIRTOP (SR9977): the topmost video track pairs, the one schedule::top shows
             let x = v.transitions.iter().find(|x| x.at == at && if from { x.from_black } else { x.to_black })?;
             let clip = v.clips.iter().any(|c| c.src == src && if from { c.at == at } else { c.end() == at });
             clip.then_some(x.dur)
@@ -3052,7 +3052,7 @@ impl Timeline {
 }
 
 // ---- STRIATRACKORDERKEYS (LEDGER SR922): the track's name and the implied-fade guard of a reorder (named tail block) ----
-// `crossfade_of` and `black_pair` take the FIRST video track (lowest index) carrying a matching transition, so swapping two
+// `crossfade_of` and `black_pair` take the TOPMOST video track (highest index, STRIAXFADEPAIRTOP SR9977) carrying a matching transition, so swapping two
 // video tracks that both carry one at a cut, with different values, would change the audio fade that cut implies (and the
 // schedule both faces call would re-time the sound). `swap_track` refuses that by name (`EditError::Crossfade`): a track
 // ORDER edit never changes what is heard. An audio swap cannot trip it (the clips and their explicit xfade travel with the
@@ -3387,7 +3387,8 @@ impl Timeline {
         for t in &mut tl.tracks {
             sort(t);
         }
-        tl.retarget_transitions(&self.carry_cuts(picks, dtrack))?; // STRIAMULTISELECTNEXT (SR998): a fully picked cut is carried (file tail)
+        tl.landing_clear()?; // STRIAMULTISELECTTRACKMOVEXFADEDEST (SR9996): an overlapping landing is Overlap before the matcher (file tail)
+        tl.retarget_transitions(&self.carry_cuts(picks, dtrack, delta))?; // STRIAMULTISELECTNEXT (SR998): a fully picked cut is carried (file tail); SR9996: at its landed ticks
         tl.validate()?;
         Ok(tl)
     }
@@ -3765,13 +3766,13 @@ impl Timeline {
 
 // ---- STRIAMULTISELECTNEXT (LEDGER SR998): a set's transitioned cuts carried across tracks (named tail block) ----
 // `move_many_track` hands the ONE matcher (`retarget_transitions`) this `before` instead of `self`: the picked clips laid on
-// the track `dtrack` away at their OWN ticks, and every transition / explicit audio crossfade whose cut's clips (those
+// the track `dtrack` away at their NEW ticks (SR9996), and every transition / explicit audio crossfade whose cut's clips (those
 // starting or ending at it) are ALL picked moved to that track with them. The matcher then finds the cut where the clips
 // went; a cut with an unpicked side stays behind and is refused `Transition`, as before. `validate` stays the one gate.
 impl Timeline {
     /// The reference state a cross-track set move retargets against (see the block comment). Picks are already checked by
     /// the caller; a pick whose track has no destination is left where it is.
-    fn carry_cuts(&self, picks: &[(usize, usize)], dtrack: isize) -> Timeline {
+    fn carry_cuts(&self, picks: &[(usize, usize)], dtrack: isize, delta: i64) -> Timeline {
         let to = |t: usize| t.checked_add_signed(dtrack).filter(|&u| u < self.tracks.len());
         let whole = |t: usize, at: i64| {
             let mut touch = self.tracks[t].clips.iter().enumerate().filter(|(_, c)| c.at == at || c.end() == at).map(|(i, _)| i).peekable();
@@ -3784,7 +3785,8 @@ impl Timeline {
         for (t, i) in order {
             let Some(u) = to(t) else { continue };
             if i < pre.tracks[t].clips.len() {
-                let c = pre.tracks[t].clips.remove(i);
+                let mut c = pre.tracks[t].clips.remove(i);
+                c.at = c.at.saturating_add(delta);
                 pre.tracks[u].clips.push(c);
             }
         }
@@ -3792,7 +3794,7 @@ impl Timeline {
         for (t, tr) in self.tracks.iter().enumerate() {
             let Some(u) = to(t) else { continue };
             pre.tracks[t].transitions = tr.transitions.iter().filter(|x| !whole(t, x.at)).copied().collect();
-            carried.extend(tr.transitions.iter().filter(|x| whole(t, x.at)).map(|x| (u, *x)));
+            carried.extend(tr.transitions.iter().filter(|x| whole(t, x.at)).map(|x| (u, Transition { at: x.at.saturating_add(delta), ..*x })));
         }
         for (u, x) in carried {
             pre.tracks[u].transitions.push(x);
@@ -3805,6 +3807,7 @@ impl Timeline {
             let (t, at) = (x.track, x.at);
             if let Some(u) = to(t).filter(|_| t < self.tracks.len() && whole(t, at)) {
                 x.track = u;
+                x.at = x.at.saturating_add(delta);
             }
         }
         pre.audio_xfades.sort_by_key(|x| (x.track, x.at));
@@ -6087,7 +6090,7 @@ impl Timeline {
     }
 
     /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) pins runs `lo..mid` / `mid..hi`.
-    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end (inner cuts ride through
+    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983) (inner cuts ride through
     /// `retarget_transitions`); on audio a fade on the edge heads `lo` / `mid` / `hi`, any fade to silence, or a DERIVED
     /// crossfade on an inner head (its video partner does not move; an explicit `audio_xfades` one rides).
     fn swap_pinned(&self, track: usize, lo: usize, mid: usize, hi: usize) -> bool {
@@ -6095,7 +6098,7 @@ impl Timeline {
         let (Some(e0), Some(e1), Some(l0), Some(l1)) = (t.clips.get(lo), t.clips.get(mid - 1), t.clips.get(mid), t.clips.get(hi - 1)) else { return false };
         let edges = [e0.at, e1.end(), l0.at, l1.end()];
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail)
+            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_black(track, lo, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail)
             Kind::Audio => {
                 [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some() && !(ci == mid && self.swap_mid_xfade(track, mid).is_some())) // STRIACLIPSWAPAUDIO (SR9265): an explicit record on the butted run-neighbour cut is carried, not a pin (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
@@ -6359,7 +6362,7 @@ impl Timeline {
             let d = if lo + i < mid { de } else { dl };
             tl = tl.place(track, Clip { at: c.at + d, ..*c }, Mode::Overwrite)?;
         }
-        self.swap_retarget(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail)
+        self.swap_retarget_outer(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): the outer black transitions kept on the span's edges (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -6518,7 +6521,7 @@ impl Timeline {
 // swap (its two clips no longer butt), so it is taken out of the retarget's `before` and set on the NEW cut between the
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
-// A transition on the outer run edges stays refused (`swap_pinned`). The cut's derived audio crossfade on another track
+// A plain transition on the outer run edges stays refused (`swap_pinned`); a from / to-black there is carried by STRIACLIPSWAPEDGEOUTER (SR9983). The cut's derived audio crossfade on another track
 // is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
@@ -8144,5 +8147,149 @@ mod striagainenvrate_tests {
         assert!(!s.ramps(10) && !s.ramps(12) && s.ramps_over(10, 12), "2x: the short ramp inside the span");
         let flat = GainEnv::EMPTY.with(2, -600).unwrap().with(8, -600).unwrap();
         assert!(!flat.ramps_over(0, 20), "a flat pair never ramps");
+    }
+}
+// ---- STRIACLIPSWAPEDGEOUTER (LEDGER SR9983): a from / to-black on the outer run edges is carried (named tail block) ----
+// NLE-CLIP-SWAP-EDGE-OUTER. `swap_runs` keeps the span (the later run starts where the earlier did, the earlier ends where
+// the later did), so neither OUTER edge tick moves. A transition FROM black on the span's head (clip `lo`) or TO black on
+// its tail (clip `hi - 1`) of a video track stays on that tick with its kind, length, ease and ask kept: after the swap
+// the fade from / to black is on a different clip than before (the clip now at that edge). `retarget_transitions` would
+// follow the old clip by its source edge, so the transition is taken out of the retarget's `before` (SR9246's
+// `swap_retarget` runs on that copy) and set back on its tick; the model's handle check (`validate_transitions`: the new
+// incoming's length, the new outgoing's handle) runs on the track, a refusal named `EditError::Swap`. A plain transition on
+// an outer edge and a black one across a gap between the runs stay refused (`swap_pinned`).
+impl Timeline {
+    /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail.
+    fn swap_outer_black(&self, track: usize, lo: usize, hi: usize, x: &Transition) -> bool {
+        let Some(t) = self.tracks.get(track) else { return false };
+        let (Some(h), Some(e)) = (t.clips.get(lo), hi.checked_sub(1).and_then(|i| t.clips.get(i))) else { return false };
+        t.kind == Kind::Video && ((x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()))
+    }
+
+    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer black transitions on their ticks (see the block).
+    fn swap_retarget_outer(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
+        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, hi, x)).copied().collect();
+        if outer.is_empty() {
+            return self.swap_retarget(tl, track, lo, mid, hi);
+        }
+        let mut before = self.clone();
+        before.tracks[track].transitions.retain(|y| !outer.contains(y));
+        before.swap_retarget(tl, track, lo, mid, hi)?;
+        let tr = &mut tl.tracks[track].transitions;
+        tr.extend(outer);
+        tr.sort_by_key(|y| y.at);
+        tl.validate_transitions(&tl.tracks[track]).map_err(|_| EditError::Swap)
+    }
+}
+// ---- STRIAMULTISELECTTRACKMOVEXFADEDEST (LEDGER SR9996): a carried cut against a busy destination (named tail block) ----
+// SR998's `carry_cuts` now lays the picked clips, their carried transitions and carried audio crossfades at their LANDED
+// ticks, so the one matcher (`moved_cut`) reads the carried clip, never a destination clip that started or ended at the
+// cut's OLD tick (which refused `Transition` a legal landing). A clip still sharing a tick with the landed set overlaps it
+// in the result too: `landing_clear` refuses that landing by its true name, `Overlap`, before the matcher runs (a landing
+// both negative and overlapping therefore reads `Overlap`, which is true). `validate` stays the one gate.
+impl Timeline {
+    /// `Err(Overlap)` when any track's (sorted) clips overlap; the caller has just sorted every track.
+    fn landing_clear(&self) -> Result<(), EditError> {
+        for t in &self.tracks {
+            if t.clips.windows(2).any(|w| w[0].end() > w[1].at) {
+                return Err(EditError::Overlap);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striamultiselecttrackmovexfadedest_tests {
+    use super::*;
+
+    /// V1 (track 0): A 0..10 at 0, B 0..10 at 10, a 4-tick dissolve on the cut at 10; A1 (track 1) empty; V2 (track 2)
+    /// holds `dest` (source C).
+    fn video(dest: Option<(i64, i64)>) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        let c = tl.add_source("C", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        if let Some((len, at)) = dest {
+            tl.tracks[2].clips = alloc::vec![Clip::new(c, 0, len, at)];
+        }
+        tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap()
+    }
+
+    fn ats(tl: &Timeline, k: usize) -> Vec<i64> {
+        tl.tracks[k].clips.iter().map(|c| c.at).collect()
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_dest_clip_at_old_cut_tick_carried() {
+        let moved = video(Some((20, 10))).move_many_track(&[(0, 0), (0, 1)], 2, 30).expect("D 10..30 starts at the old cut tick");
+        assert!(moved.tracks[0].clips.is_empty() && moved.tracks[0].transitions.is_empty());
+        assert_eq!(ats(&moved, 2), alloc::vec![10, 30, 40]);
+        let xs: Vec<(i64, i64)> = moved.tracks[2].transitions.iter().map(|x| (x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(40, 4)], "the dissolve rides to the landed cut");
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_dest_clip_ending_at_old_cut_tick_carried() {
+        let moved = video(Some((10, 0))).move_many_track(&[(0, 0), (0, 1)], 2, 30).expect("D 0..10 ends at the old cut tick");
+        assert_eq!(ats(&moved, 2), alloc::vec![0, 30, 40]);
+        let xs: Vec<(i64, i64)> = moved.tracks[2].transitions.iter().map(|x| (x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(40, 4)]);
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_audio_xfade_carried_past_dest_clip() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        let c = tl.add_source("C", 50);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl.tracks[2].clips = alloc::vec![Clip::new(c, 0, 20, 10)];
+        let tl = tl.add_audio_xfade(0, 10, 4, Curve::EqualPower).unwrap();
+        let moved = tl.move_many_track(&[(0, 0), (0, 1)], 2, 30).expect("A2's clip at the old cut tick");
+        let xs: Vec<(usize, i64, i64)> = moved.audio_xfades.iter().map(|x| (x.track, x.at, x.dur)).collect();
+        assert_eq!(xs, alloc::vec![(2, 40, 4)]);
+        assert_eq!(ats(&moved, 2), alloc::vec![10, 30, 40]);
+    }
+
+    #[test]
+    fn striamultiselecttrackmovexfadedest_landing_on_dest_clip_is_overlap() {
+        assert_eq!(video(Some((10, 40))).move_many_track(&[(0, 0), (0, 1)], 2, 30), Err(EditError::Overlap), "B lands on D at 40");
+        assert_eq!(video(None).move_many_track(&[(0, 1)], 2, 5), Err(EditError::Transition), "half picked, no overlap: SR998 kept");
+    }
+}
+
+// ---- STRIAEXPORTPRESETEDLCOLON (LEDGER SR9970): the one preset name rule (named tail block) ----
+// SR9234 owed NLE-EXPORT-PRESET-EDLCOLON: the save word refused a `:` / `,` preset name but an EDL could still carry one.
+// This is THE rule both readers call: the host face's save check (`stria::nle_face` `preset_name_refusal`) and the face's
+// open note (`Face::with_doc`). The EDL read (`edl::export_comment`) still takes such a name, so a document holding one
+// opens on the host and in the kernel Player alike; the face names it at open.
+
+/// STRIAEXPORTPRESETEDLCOLON (SR9970): true when stria-view's `--do` cannot carry `name` (it splits its script on `,`
+/// and each token on `:`).
+pub fn preset_name_unreachable(name: &str) -> bool {
+    name.contains([':', ','])
+}
+
+#[cfg(test)]
+mod striaexportpresetedlcolon_tests {
+    use super::preset_name_unreachable;
+
+    /// STRIAEXPORTPRESETEDLCOLON M3: a `:` or `,` anywhere flags the name; any other name (quotes, spaces, empty) is carried.
+    #[test]
+    fn striaexportpresetedlcolon_name_rule() {
+        for name in ["a:b", "a,b", ":", ",", "Daily cut:"] {
+            assert!(preset_name_unreachable(name), "{name}");
+        }
+        for name in ["Daily cut", "Take \"1\"", "", "a;b"] {
+            assert!(!preset_name_unreachable(name), "{name}");
+        }
     }
 }

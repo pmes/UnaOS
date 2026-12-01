@@ -7744,7 +7744,7 @@ impl EditorState {
 // close the gap. The picks: the selected set's clips the playhead falls strictly inside (a selected clip not under it is
 // skipped), or, with nothing selected, every such clip of every track. Each pick goes through ONE of the model's four trim
 // ops (`Timeline::trim_in` / `trim_out` / `ripple_trim_in` / `ripple_trim_out`) at the source tick the playhead shows
-// (`Clip::key_tick`, THE clock), on one working value in DESCENDING (track, idx) order (a ripple shifts only clips after
+// (`trim_target`: the source edge and tick that put the named TIMELINE edge there, either direction; STRIATOPTAILREVERSE SR10010), on one working value in DESCENDING (track, idx) order (a ripple shifts only clips after
 // its pick; no op reorders clips), then ONE `commit`. No pick: `EditError::NoClip`; any op's refusal is returned whole and
 // nothing is committed. The selection and the playhead stay.
 impl EditorState {
@@ -7770,8 +7770,8 @@ impl EditorState {
         picks.sort_unstable();
         let mut tl = self.timeline.clone();
         for &(t, i) in picks.iter().rev() {
-            let k = tl.tracks[t].clips[i].key_tick(ph);
-            tl = match (edge, ripple) {
+            let (e, k) = trim_target(&tl.tracks[t].clips[i], edge, ph); // STRIATOPTAILREVERSE (SR10010): the source edge and tick of the timeline edge, a reversed clip's swapped (file tail)
+            tl = match (e, ripple) {
                 (Edge::In, false) => tl.trim_in(t, i, k)?,
                 (Edge::Out, false) => tl.trim_out(t, i, k)?,
                 (Edge::In, true) => tl.ripple_trim_in(t, i, k)?,
@@ -8249,7 +8249,7 @@ impl EditorState {
 // ---- STRIATOPTAILKEYS (LEDGER SR9232): extend-in / extend-out to the playhead through the trim ops (named tail block) ----
 // The opposite edit of `top` / `tail`: `extend-in` moves each selected clip's in edge back TO the playhead when the playhead
 // lies BEFORE the clip, `extend-out` its out edge on TO the playhead when it lies AFTER it, growing the clip into its source
-// handle. The source tick is `Clip::key_tick(playhead)` (linear: outside the clip it names the handle tick), the ops are the
+// handle. The source edge and tick are `trim_target`'s (STRIATOPTAILREVERSE SR10010: linear, outside the clip they name the handle tick; a reversed clip's edge swapped), the ops are the
 // model's own `Timeline::trim_in` / `trim_out` (a ripple trim keeps `at`, so it cannot put the in edge at the playhead), on
 // one working value in DESCENDING (track, idx) order, then ONE `commit`. The picks are the selected set's clips the playhead
 // lies outside of on that side (others skipped); none, or nothing selected, is `EditError::NoClip`. A refusal is the op's
@@ -8273,8 +8273,8 @@ impl EditorState {
         picks.sort_unstable();
         let mut tl = self.timeline.clone();
         for &(t, i) in picks.iter().rev() {
-            let k = tl.tracks[t].clips[i].key_tick(ph);
-            tl = match edge {
+            let (e, k) = trim_target(&tl.tracks[t].clips[i], edge, ph); // STRIATOPTAILREVERSE (SR10010): the source edge and tick of the timeline edge, a reversed clip's swapped (file tail)
+            tl = match e {
                 Edge::In => if ripple { tl.ripple_trim_in(t, i, k)? } else { tl.trim_in(t, i, k)? },
                 Edge::Out => if ripple { tl.ripple_trim_out(t, i, k)? } else { tl.trim_out(t, i, k)? },
             };
@@ -14449,4 +14449,20 @@ mod striaclipduptoblackinsert_tests {
         assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 40, ..x }], "the fade on Y''s copy's tail, every field carried");
         assert_eq!(st.undo_depth(), 1);
     }
+}
+// ---- STRIATOPTAILREVERSE (LEDGER SR10010): a timeline edge to a tick as the source edge and tick (named tail block) ----
+// `top` / `tail` / `extend` (and their ripples) name a TIMELINE edge; the model's trim ops move a SOURCE edge. On a reversed
+// clip the two differ (its `src_out` shows at the start), so the words take the source edge and tick from THE pair the `[` /
+// `]` words already read: `timeline_edge` (swap + negate on a reversed clip) over `edge_delta` (the source delta putting the
+// edge at the tick). Forward the tick is `src_in + floor((t - at) * rate)`, exactly `Clip::key_tick(t)`, so every forward value
+// is the old one. Reversed B 0..10 at 10, tick 13 (shows 6): `top` is `trim_out` at 7 (B 0..7 at 13), `tail` `trim_in` at 7.
+
+/// STRIATOPTAILREVERSE (SR10010): the source edge and source tick that put `c`'s timeline `edge` at tick `t`.
+fn trim_target(c: &Clip, edge: Edge, t: i64) -> (Edge, i64) {
+    let (e, d) = timeline_edge(Some(*c), edge, edge_delta(c, edge, t));
+    let base = match e {
+        Edge::In => c.src_in,
+        Edge::Out => c.src_out,
+    };
+    (e, base + d)
 }
