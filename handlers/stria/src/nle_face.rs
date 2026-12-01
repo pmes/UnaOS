@@ -10467,9 +10467,9 @@ mod striakmeter_tests {
 
 impl Face {
     /// STRIATITLESTYLEFACE: after an Ok word `v`, a title step word's note (`title style: 15 centre FFFFFF`); any other word
-    /// leaves the note alone.
+    /// leaves the note alone (STRIATITLEINKFIELDNOTE (SR10000): a typed `title-style [<pairs>]` writes the same note).
     fn title_style_note(&mut self, v: &str) {
-        if !timeline_core::editor::TITLE_STEP_WORDS.contains(&v) {
+        if !timeline_core::editor::TITLE_STEP_WORDS.contains(&v) && !title_style_typed(v) { // STRIATITLEINKFIELDNOTE (SR10000): a typed `title-style` notes too (file tail)
             return;
         }
         if let Ok(s) = self.state.selected_title_style() {
@@ -20122,8 +20122,8 @@ impl Face {
 // third word, so there is one hex writer). The person edits the six digits; Return fires the unchanged `title-style` word
 // through `Face::verb`, so the edit is one undo step (an unchanged ink no step; a bad hex the existing style refusal). No title
 // selected: `TITLE_INK_EDIT_REFUSAL` on the message row, the entry line untouched. A view word: no commit, the document not
-// dirtied. No key opens the field. NLE-TITLE-SIZE-FIELD (the same field for `size=` / `align=`) is BUILT by SR9940 below. Owed: NLE-TITLE-INK-FIELD-NOTE
-// (a typed `title-style` writes no `title style:` note; only the step words do).
+// dirtied. No key opens the field. NLE-TITLE-SIZE-FIELD (the same field for `size=` / `align=`) is BUILT by SR9940 below. NLE-TITLE-INK-FIELD-NOTE
+// (a typed `title-style` wrote no `title style:` note; only the step words did) is BUILT by SR10000 at the file tail.
 
 /// STRIATITLEINKFIELD (SR9976): the `title-ink-edit` refusal, for nothing selected (`NoClip`) and for a selected clip whose
 /// source is a media reel or missing (`NoSource`). The PRIMARY clip decides, as `title-style` does.
@@ -20191,8 +20191,8 @@ mod striatitleinkfield_tests {
 // the values as `TitleStyle::words` writes them (its first two words, so there is one writer). Return fires the unchanged
 // `title-style` word through `Face::verb`: one undo step, an unchanged style no step, a bad size or alignment the existing
 // style refusal. No title selected: `TITLE_SIZE_EDIT_REFUSAL` on the message row, the entry line untouched. A view word: no
-// commit, the document not dirtied. No key opens the field. Owed: NLE-TITLE-INK-FIELD-NOTE (a typed `title-style` writes no
-// `title style:` note; only the step words do).
+// commit, the document not dirtied. No key opens the field. NLE-TITLE-INK-FIELD-NOTE (a typed `title-style` wrote no
+// `title style:` note; only the step words did) is BUILT by SR10000 at the file tail.
 
 /// STRIATITLESIZEFIELD (SR9940): the `title-size-edit` refusal, for nothing selected (`NoClip`) and for a selected clip whose
 /// source is a media reel or missing (`NoSource`). The PRIMARY clip decides, as `title-style` does.
@@ -20233,5 +20233,32 @@ mod striatitlesizefield_tests {
         assert!(face.verb("title-size-edit"));
         assert_eq!(face.last_error.as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
         assert_eq!((face.entry(), face.state.undo_depth(), face.dirty()), (None, 0, false));
+    }
+}
+
+// ---- STRIATITLEINKFIELDNOTE (LEDGER SR10000): a typed title-style writes the title style note (named tail block) ----
+// NLE-TITLE-INK-FIELD-NOTE: SR9077's `Face::title_style_note` wrote `title style: <size> <align> <RRGGBB>` after an Ok title
+// step word only, so a typed `title-style [<pairs>]` (and the Ink / Size Field entry line's Return, which fires that word)
+// left the message row bare. Its guard line now also lets [`title_style_typed`] through; the note's one writer and its
+// wording are unchanged. An unchanged style still writes the note and makes no undo step; a refusal writes none.
+
+/// STRIATITLEINKFIELDNOTE (SR10000): `v` is the typed `title-style` word: bare, or `title-style <pairs>` (the two forms
+/// timeline_core's `title_style_verb` reads).
+pub fn title_style_typed(v: &str) -> bool {
+    v == "title-style" || v.starts_with("title-style ")
+}
+
+#[cfg(test)]
+mod striatitleinkfieldnote_tests {
+    use super::*;
+
+    /// Bare and paired `title-style` are the typed word; a longer word, a step word and `title` are not.
+    #[test]
+    fn striatitleinkfieldnote_title_style_typed() {
+        assert!(title_style_typed("title-style"));
+        assert!(title_style_typed("title-style size=20"));
+        for v in ["title-styles", "title-size+", "title", "title-style-x", "title Hello"] {
+            assert!(!title_style_typed(v), "{v}");
+        }
     }
 }

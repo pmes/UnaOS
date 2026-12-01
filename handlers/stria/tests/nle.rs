@@ -28937,3 +28937,59 @@ fn striatitlesizefield_refusals() {
     assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
     println!("striatitlesizefield: no selection / a media clip -> {TITLE_SIZE_EDIT_REFUSAL}");
 }
+
+// ---- STRIATITLEINKFIELDNOTE (LEDGER SR10000): a typed title-style writes the title style note (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). A typed `title-style size=20 align=left` is one undo step and writes the
+/// note `title style: 20 left FFFFFF` the message row reads; refired unchanged it writes the same note with no step; a bad
+/// hex sent as an input is the style refusal with no note; bare `title-style` notes the default style.
+#[test]
+fn striatitleinkfieldnote_typed_word_notes() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    assert_eq!(face.note, None);
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-style size=20 align=left"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.undo_depth(), d + 1, "one undo step");
+    assert_eq!(face.note.as_deref(), Some("title style: 20 left FFFFFF"));
+    assert_eq!(face.message_text().as_deref(), Some("title style: 20 left FFFFFF"), "the message row reads the note");
+    face.note = None;
+    assert!(face.verb("title-style size=20 align=left"));
+    assert_eq!(face.state.undo_depth(), d + 1, "an unchanged style, no step");
+    assert_eq!(face.note.as_deref(), Some("title style: 20 left FFFFFF"), "an unchanged style still notes");
+    assert!(face.on(&SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "title-style ink=GG0000".into() }));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style ink=GG0000: no such title style")));
+    assert_eq!((face.note.as_deref(), face.state.undo_depth()), (None, d + 1), "a refusal, no note, no step");
+    assert!(face.verb("title-style"));
+    assert_eq!(face.note.as_deref(), Some("title style: 10 centre FFFFFF"), "bare resets and notes the default");
+    println!("striatitleinkfieldnote: typed title-style -> title style: 20 left FFFFFF; unchanged notes, no step; refusal no note");
+}
+
+/// The Size Field's Return fires the typed word, so it writes the note too; a media clip selected is the refusal, no note.
+#[test]
+fn striatitleinkfieldnote_entry_return_notes() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    assert!(face.verb("title-size-edit"));
+    for _ in 0..21 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert!(face.on(&SMessage::BrowserText("size=25 align=right".into())));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("title style: 25 right FFFFFF"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.on(&SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "title-style size=20".into() }));
+    assert_eq!(face.last_error.take().as_deref(), Some("title-style size=20: no such source"));
+    assert_eq!(face.note, None, "a refusal writes no note");
+    println!("striatitleinkfieldnote: Size Field Return -> title style: 25 right FFFFFF; a media clip refused, no note");
+}

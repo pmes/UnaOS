@@ -8625,3 +8625,21 @@ mod striatitlesizefield_tests {
         assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
     }
 }
+
+// ---- STRIATITLEINKFIELDNOTE (LEDGER SR10000): `--do title-style:<pairs>` writes the title style note (named tail block) ----
+#[cfg(test)]
+mod striatitleinkfieldnote_tests {
+    use super::*;
+
+    /// `--do title:Hello,title-style:size=20` leaves the note `title style: 20 centre FFFFFF`, and the witness's note field
+    /// carries it.
+    #[test]
+    fn striatitleinkfieldnote_typed_word_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "title:Hello,title-style:size=20");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("title style: 20 centre FFFFFF"));
+        assert_eq!(note_json(&f), ",\"note\":\"title style: 20 centre FFFFFF\"");
+    }
+}
