@@ -28869,3 +28869,33 @@ fn striaclipdupfromblackpasthost_inside_fade_moves() {
     assert_eq!(face.state.timeline, tl0, "one undo");
     println!("striaclipdupfromblackpasthost: copy-here at 11 -> head piece B1..5 at 21, fade at 31, one undo");
 }
+// ---- STRIACLIPDUPFROMBLACKHOSTREFUSAL (LEDGER SR10057): the face's refusal text for copy-here over a picked clip's from-black head (named tail block) ----
+// SR10050 drove the two landings through the face; these drive two refused cases on the same helper's layout. A refused
+// `copy-here` writes timeline_core's `refusal_note` (`<word>: <EditError>`) plus `refusal_usage` (empty: the bare word has
+// no argument) to `last_error` and sets no note; the ONE commit never runs, so the timeline and undo depth stay. The texts
+// are written from lib.rs's Display arms as they read today. The whole cover (playhead 15) is NOT here: SR10052 lands it,
+// and its face witness is NLE-CLIP-DUP-FROMBLACK-OVER-HOST. Numbers hand-worked.
+
+/// Playhead 13 with Z = A20..23 at 30 (SR10042's butted layout): Z ends at 33, X's copy's head, so `dup_unfade` keeps the
+/// fade on X; W's copy at 13..23 carves X to B3..5 and `moved_cut` finds no head with X's source edge: refused `Transition`.
+#[test]
+fn striaclipdupfromblackhostrefusal_butted_copy_head() {
+    let (mut face, _) = striaclipdupfromblackpasthost_face(13);
+    face.state.timeline.tracks[0].clips.push(Clip::new(SourceId(0), 20, 23, 30));
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is not on a cut of a video track"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged, the fade still on the original");
+    println!("striaclipdupfromblackhostrefusal: butted copy head at 33 -> copy-here: transition is not on a cut of a video track");
+}
+
+/// Playhead 21: W's copy at 21..31 starts inside X's fade (20..22); the carve leaves X's head piece B0..1 at 20 under the
+/// 2-tick fade from black, which `validate_transitions` refuses `Handle`.
+#[test]
+fn striaclipdupfromblackhostrefusal_starts_inside_fade() {
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(21);
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is longer than a clip's handle"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged");
+    println!("striaclipdupfromblackhostrefusal: start inside the fade at 21 -> copy-here: transition is longer than a clip's handle");
+}
