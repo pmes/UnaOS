@@ -6972,7 +6972,7 @@ fn striaautosave_every_n_edits_writes_the_sibling() {
     let auto = autosave_path(&doc);
     assert_eq!(auto, doc.with_file_name("cut.autosave.edl"));
     let doc_bytes = std::fs::read(&doc).unwrap();
-    assert!(face.last_error.is_none(), "no autosave: no offer");
+    assert!(face.note.is_none(), "no autosave: no offer"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert!(!face.autosave_pending(), "clean at open");
     for t in 1..AUTOSAVE_EDITS as i64 {
         striaautosave_split(&mut face, t);
@@ -7074,7 +7074,7 @@ fn striaautosave_reopen_offers_and_recover_applies_one_step() {
     std::fs::File::options().write(true).open(&doc).unwrap().set_modified(past).unwrap();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
     let offer = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it";
-    assert_eq!(face.last_error.as_deref(), Some(offer), "one message-row line at open");
+    assert_eq!(face.note.as_deref(), Some(offer), "one message-row line at open"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert_eq!(face.message_text().as_deref(), Some(offer));
     face.last_error = None;
     assert_eq!(face.state.timeline, tl0, "nothing is applied without the word");
@@ -7118,7 +7118,7 @@ fn striaautosave_older_autosave_is_not_offered() {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
     std::fs::File::options().write(true).open(&auto).unwrap().set_modified(past).unwrap();
     let face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
-    assert!(face.last_error.is_none(), "an autosave older than the document is not offered: {:?}", face.last_error);
+    assert!(face.note.is_none(), "an autosave older than the document is not offered: {:?}", face.note); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert_eq!(face.state.timeline, tl0);
 }
 
@@ -8420,7 +8420,7 @@ fn striaautosavecap_foreign(name: &str) -> (Face, std::path::PathBuf, String) {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
     std::fs::File::options().write(true).open(&doc).unwrap().set_modified(past).unwrap();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
-    assert!(face.last_error.take().is_some_and(|l| l.starts_with("autosave: cut.autosave.edl is newer")), "offered at open");
+    assert!(face.note.take().is_some_and(|l| l.starts_with("autosave: cut.autosave.edl is newer")), "offered at open"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     (face, doc, old)
 }
 
@@ -10861,7 +10861,7 @@ fn striaautosavemore_kept_newer_is_offered() {
     let (tl0, src, doc, tl1) = striaautosavemore_doc("kept", false, true);
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
     let offer = "autosave: cut.autosave.1.edl is newer than cut.edl; the word recover 1 loads it";
-    assert_eq!(face.last_error.take().as_deref(), Some(offer), "the kept file is offered at open");
+    assert_eq!(face.note.take().as_deref(), Some(offer), "the kept file is offered at open"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert_eq!(face.state.timeline, tl0, "nothing is applied without the word");
     assert_eq!(face.state.undo_depth(), 0);
     assert!(face.verb("recover 1"));
@@ -10877,7 +10877,7 @@ fn striaautosavemore_both_offered_on_one_line() {
     let (tl0, src, doc, tl1) = striaautosavemore_doc("both", true, true);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
     let offer = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it; cut.autosave.1.edl too: the word recover 1 loads it";
-    assert_eq!(face.last_error.take().as_deref(), Some(offer), "both offered on one message-row line");
+    assert_eq!(face.note.take().as_deref(), Some(offer), "both offered on one message-row line"); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     assert!(face.verb("recover"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!(face.state.timeline, tl1, "bare recover still loads the autosave");
@@ -10890,7 +10890,7 @@ fn striaautosavemore_older_kept_not_offered() {
     let older = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
     std::fs::File::options().write(true).open(autosave_keep_path(&doc)).unwrap().set_modified(older).unwrap();
     let face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
-    assert!(face.last_error.is_none(), "a kept file older than the document is not offered: {:?}", face.last_error);
+    assert!(face.note.is_none(), "a kept file older than the document is not offered: {:?}", face.note); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the note
     let (tl0, src, doc, _) = striaautosavemore_doc("standing", false, true);
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.last_error = Some("an earlier message".into());
@@ -28955,4 +28955,26 @@ fn striafacenotehistory_line_on_note() {
     assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("history: 1 split || redo: r1 delete")));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     println!("striafacenotehistory: history / history 1 on the note; history x on last_error");
+}
+
+// ---- STRIAFACENOTEAUTOSAVE (LEDGER SR10053): the autosave offers on the face note (named tail block) ----
+/// The open-time offers (SR883's autosave, SR972's kept file, both joined) are the face note with `last_error` None; a
+/// refusal standing before `with_doc` stays on `last_error` and the offer stands beneath it on the note.
+#[test]
+fn striafacenoteautosave_offers_on_note() {
+    let (tl0, src, doc, _) = striaautosavemore_doc("noteauto", true, false);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    let offer = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it";
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some(offer)));
+    let (tl0, src, doc, _) = striaautosavemore_doc("noteboth", true, true);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    let both = "autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it; cut.autosave.1.edl too: the word recover 1 loads it";
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some(both)));
+    let (tl0, src, doc, _) = striaautosavemore_doc("notestanding", false, true);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.last_error = Some("an earlier message".into());
+    let mut face = face.with_doc(Some(doc.as_path()));
+    let kept = "autosave: cut.autosave.1.edl is newer than cut.edl; the word recover 1 loads it";
+    assert_eq!((face.last_error.take().as_deref(), face.note.take().as_deref()), (Some("an earlier message"), Some(kept)), "the refusal stays; the offer stands beneath it");
+    println!("striafacenoteautosave: both offers on the note; a standing refusal stays on last_error");
 }

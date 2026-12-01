@@ -5176,7 +5176,7 @@ impl Face {
         let newer = autosave_newer(&doc, 0); // STRIAAUTOSAVEMORE (SR972): the one mtime rule (file tail)
         if newer {
             let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
-            self.last_error = Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)));
+            self.set_note(Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)))); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note; a refusal at open stays on last_error
         }
     }
     /// STRIAAUTOSAVE (SR883): the `recover` word; a refusal is `recover: <why>` on the message row.
@@ -7746,7 +7746,7 @@ pub fn autosave_newer(doc: &std::path::Path, generation: usize) -> bool {
 
 impl Face {
     /// STRIAAUTOSAVEMORE (SR972): offer the kept autosave newer than the document: its own line, or appended to SR883's
-    /// offer (`...; <kept> too: the word recover 1 loads it`); any other standing message is left alone.
+    /// offer (`...; <kept> too: the word recover 1 loads it`); any other standing note is left alone.
     fn offer_kept_autosave(&mut self) {
         let Some(doc) = self.doc_path.clone() else { return };
         if !autosave_newer(&doc, 1) {
@@ -7754,12 +7754,12 @@ impl Face {
         }
         let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let keep = autosave_keep_path(&doc);
-        let line = match self.last_error.take() {
+        let line = match self.note.take() { // STRIAFACENOTEAUTOSAVE (SR10053): the offer rides the note
             None => format!("autosave: {} is newer than {}; the word recover 1 loads it", name(&keep), name(&doc)),
-            Some(offer) if offer.starts_with("autosave: ") => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)),
+            Some(offer) if autosave_newer(&doc, 0) => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)), // STRIAFACENOTEAUTOSAVE (SR10053): SR883's offer stands by the mtime rule, never by its wording
             Some(other) => other,
         };
-        self.last_error = Some(line);
+        self.set_note(Some(line)); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note
     }
 }
 // ---- STRIAEXPORTQUEUEMORE (LEDGER SR971): the queue's range / audio on the list, the Esc and running counts (named tail block) ----
