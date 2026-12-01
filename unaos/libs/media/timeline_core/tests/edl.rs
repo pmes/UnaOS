@@ -1268,3 +1268,23 @@ fn striamarksgoto_seek_no_commit() {
     assert_eq!(st.playhead, 15);
     println!("striamarksgoto: (5,15) goto-in 5, goto-out 15, +0 undo; out 50 -> 35; unset in MarkUnset");
 }
+
+// ---- STRIATCNTSCNEW (LEDGER SR9992): a media cadence's NTSC base (named tail block) ----
+
+/// STRIATCNTSCNEW: 29.97 / 59.94 cadences take SR9030's NTSC bases; integer rates, 23.976 and fewer than two frames do not.
+#[test]
+fn striatcntscnew_media_tb() {
+    let ntsc30 = timeline_core::Timebase { num: 1001, den: 30000 };
+    let ntsc60 = timeline_core::Timebase { num: 1001, den: 60000 };
+    assert_eq!(edl::ntsc_media_tb(300 * 1_001_000_000 / 30, 300), Some(ntsc30));
+    assert_eq!(edl::ntsc_media_tb(600 * 1_001_000_000 / 60, 600), Some(ntsc60));
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000 + 4_000, 300), Some(ntsc30), "within 0.05 %");
+    assert_eq!(edl::ntsc_media_tb(10_000_000_000, 300), None, "exact 30");
+    assert_eq!(edl::ntsc_media_tb(10_000_000_000, 600), None, "exact 60");
+    assert_eq!(edl::ntsc_media_tb(12_000_000_000, 300), None, "25");
+    assert_eq!(edl::ntsc_media_tb(12_500_000_000, 300), None, "24");
+    assert_eq!(edl::ntsc_media_tb(300 * 1_001_000_000 / 24, 300), None, "23.976 stays owed (NLE-TC-NTSC24-NEW)");
+    assert_eq!(edl::ntsc_media_tb(33_366_667, 1), None, "one frame");
+    assert_eq!(edl::ntsc_media_tb(0, 0), None, "no frames");
+    println!("striatcntscnew: 29.97 -> 1001/30000, 59.94 -> 1001/60000; 30 / 60 / 25 / 24 / 23.976 / 1 / 0 frames -> None");
+}

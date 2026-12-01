@@ -2563,3 +2563,20 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+
+// ---- STRIATCNTSCNEW (LEDGER SR9992): a media cadence's NTSC base (named tail block) ----
+// A new timeline from media (stria's `Sources::from_media`) asks this rule for its base: a video track of `frames` samples
+// spanning `duration_ns` whose MEAN frame time sits within 0.05 % of 1001/30000 s or 1001/60000 s takes SR9030's NTSC base
+// (`ntsc_tb`, the drop-frame nominals 30 / 60 only, the bases `write` can spell); 0.05 % is half the 0.1 % gap to the integer
+// rate, the seat's accepted choice with no run behind it. The rule reads the mean only, so a variable-frame-rate file whose
+// mean frame time falls inside that band gets the NTSC base, and one whose mean falls outside it gets `None`.
+
+/// STRIATCNTSCNEW: the NTSC base (30000/1001 or 60000/1001) of video whose mean frame time (`duration_ns / frames`) is within
+/// 0.05 % of 1001/30000 s or 1001/60000 s, else `None` (integer rates, 23.976, fewer than two frames).
+pub fn ntsc_media_tb(duration_ns: u64, frames: u64) -> Option<crate::Timebase> {
+    if frames < 2 {
+        return None;
+    }
+    let want = frames as u128 * 1_001_000_000_000;
+    [30u32, 60].into_iter().find(|k| (duration_ns as u128 * *k as u128 * 1000).abs_diff(want) * 2000 < want).map(ntsc_tb)
+}
