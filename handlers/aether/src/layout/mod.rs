@@ -662,3 +662,18 @@ pub(crate) fn take_page_scroll() -> Option<(f64, f64)> {
 pub(crate) fn scroll_in_progress(el: usize) -> bool {
     SCROLL_DRAG.with(|d| d.get()).is_some_and(|(_, n, ..)| n.0 == el) || SMOOTH.with(|s| s.borrow().keys().any(|k| k.1.0 == el)) // SR1190's (document, element) keys, composed at the fold
 }
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): the queued script scroll of an element, for the same-task read-back (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): the page document's scrolls of `el` queued since the last frame, folded as the frame
+/// will apply them (the last value per axis, the last behaviour); None when none is queued. `scrollTop` / `scrollLeft`
+/// read it back in the same task (js/cssom.rs `element_scroll_now`); the queue itself is untouched.
+pub fn pending_element_scroll(el: html_core::NodeId) -> Option<(Option<f32>, Option<f32>, ScrollBehavior)> {
+    let d = crate::js::page(|p| p.doc.as_ref().and_then(doc_key))?;
+    SCROLL_REQUESTS.with(|r| {
+        r.borrow().iter().filter(|q| q.0 == d && q.1 == el).fold(None, |acc: Option<(Option<f32>, Option<f32>, ScrollBehavior)>, q| {
+            let (x, y) = acc.map(|a| (a.0, a.1)).unwrap_or((None, None));
+            Some((q.2.or(x), q.3.or(y), q.4))
+        })
+    })
+}

@@ -22904,14 +22904,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "st:200", 5), "st:200");
     }
 
-    /// (12) KNOWN DEFECT: `element.scrollTo(0, 50)` on an overflow:auto box, `scrollTop` read at once. Chromium: `el:50`.
-    /// Today: `el:0` (it reads 50 only after a frame). Cause: `scroll_to` / `scroll_pos_set` (handlers/aether/src/js/cssom.rs:1435-1440)
-    /// queue `layout::request_element_scroll` and `scroll_pos_get` reads the last frame's offset; the page root reads
-    /// back at once since SR1177, an element box does not. Owed AETHER-ELEMENT-SCROLL-SYNC.
+    /// (12) `element.scrollTo(0, 50)` on an overflow:auto box, `scrollTop` read at once. Chromium: `el:50`. Was SR1256's
+    /// known defect (`el:0`: `scroll_pos_get` read the last frame's offset); AETHERAUDITJSSMALLFIXES (SR1263) reads the
+    /// queued request back through `element_scroll_now` (js/cssom.rs).
     #[test]
-    fn audit_js_element_scroll_to_known_defect() {
+    fn audit_js_element_scroll_to() {
         let mut e = audit_js_page("", "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div style=\"height:400px\"></div></div>", "var s = document.getElementById('sc'); s.scrollTo(0, 50); L('el:' + s.scrollTop)");
-        assert_eq!(live_loop_frames(&mut e, "el:0", 5), "el:0");
+        assert_eq!(live_loop_frames(&mut e, "el:50", 5), "el:50");
     }
 
     /// (13) `new FormData(form)`: text, hidden, a checked checkbox (the unchecked one omitted), the selected option.
@@ -22929,15 +22928,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "submit:null:true", 20), "submit:null:true");
     }
 
-    /// (13) KNOWN DEFECT: constraint validation. Chromium: `inv,cv:false:true:true,pm:true,ok:true:true:true`. Today:
-    /// `inv,cv:false:true:false,pm:true,ok:true:true:false`: checkValidity, the `invalid` event and `validity` are right,
-    /// but `:invalid` / `:valid` never match. Cause: css_core's `html_state` (unaos/libs/web/css_core/src/matching.rs:131)
-    /// has no validity state and answers `_ => false`; dom/select.rs:288 hands every state but hover / focus / top layer
-    /// to it. Owed AETHER-CSS-VALIDITY-PSEUDO.
+    /// (13) constraint validation. Chromium: `inv,cv:false:true:true,pm:true,ok:true:true:true`. Was SR1256's known defect
+    /// (`:invalid` / `:valid` never matched: css_core's `html_state` answers them false); AETHERAUDITJSSMALLFIXES (SR1263):
+    /// dom/select.rs answers them from js/controls.rs `selector_validity`, the computation checkValidity reads.
     #[test]
-    fn audit_js_constraint_validation_known_defect() {
+    fn audit_js_constraint_validation() {
         let mut e = audit_js_page("", "<input id=\"r\" required><input id=\"p\" pattern=\"[0-9]+\" value=\"ab\">", "var r = document.getElementById('r'), p = document.getElementById('p'); r.addEventListener('invalid', function () { L('inv'); }); var ok = r.checkValidity(); L('cv:' + ok + ':' + r.validity.valueMissing + ':' + r.matches(':invalid')); L('pm:' + p.validity.patternMismatch); r.value = 'x'; p.value = '12'; L('ok:' + r.checkValidity() + ':' + p.checkValidity() + ':' + r.matches(':valid'))");
-        let want = "inv,cv:false:true:false,pm:true,ok:true:true:false";
+        let want = "inv,cv:false:true:true,pm:true,ok:true:true:true";
         assert_eq!(live_loop_frames(&mut e, want, 5), want);
     }
 
@@ -23211,16 +23208,14 @@ hello!</pre>
         assert_eq!(got, "true|true|1|1|measure|function");
     }
 
-    /// (25) KNOWN DEFECT: matchMedia('(min-width: 600px)') is false at 400 wide; resizing to 800 fires `change` with
-    /// matches true. Chromium: `mm:false,change:true`. Today: `mm:false,throw:TypeError: Illegal invocation`: `matches` is
-    /// right, but a MediaQueryList is not an EventTarget (`addEventListener` refuses it) and its legacy `addListener`
-    /// ledgers `MediaQueryList-change-never-fires`. Cause: `match_media` / `mql_listener` (handlers/aether/src/js/window.rs:678,
-    /// :716). Owed AETHER-MQL-CHANGE-EVENT.
+    /// (25) matchMedia('(min-width: 600px)') is false at 400 wide; resizing to 800 fires `change` with matches true.
+    /// Chromium: `mm:false,change:true`. Was SR1256's known defect (a MediaQueryList was no EventTarget);
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a platform EventTarget, `change` queued by `media_environment_changed` (js/window.rs).
     #[test]
-    fn audit_js_match_media_change_known_defect() {
+    fn audit_js_match_media_change() {
         let mut e = audit_js_page("", "", "var mq = matchMedia('(min-width: 600px)'); L('mm:' + mq.matches); mq.addEventListener('change', function (e) { L('change:' + e.matches); })");
         e.handle_event(crate::api::events::Event::Resize(800, 300));
-        let want = "mm:false,throw:TypeError: Illegal invocation";
+        let want = "mm:false,change:true";
         assert_eq!(live_loop_frames(&mut e, want, 30), want);
     }
 
@@ -23308,15 +23303,14 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "err:true,unh:r", 60), "err:true,unh:r");
     }
 
-    /// (32) KNOWN DEFECT: document.cookie round trip; navigator.userAgent / language / languages / onLine. Chromium:
-    /// `true|true|true|true|true`. Today: `true|false|true|true|true`: the user agent is "UnaOS Aether/0.1.0", with no
-    /// leading `Mozilla/5.0` token that UA sniffers test for. Cause: `USER_AGENT` (handlers/aether/src/js/window.rs:1029).
-    /// Owed AETHER-UA-MOZILLA-TOKEN.
+    /// (32) document.cookie round trip; navigator.userAgent / language / languages / onLine. Chromium:
+    /// `true|true|true|true|true`. Was SR1256's known defect (no leading `Mozilla/5.0` token); AETHERAUDITJSSMALLFIXES
+    /// (SR1263): `USER_AGENT` (js/window.rs) has Chrome's shape, the engine's token last.
     #[test]
-    fn audit_js_cookie_navigator_basics_known_defect() {
+    fn audit_js_cookie_navigator_basics() {
         let mut e = audit_js_page("", "", "");
         let got = audit_js_probe(&mut e, "(document.cookie = 'auditjs=1; path=/', [document.cookie.indexOf('auditjs=1') >= 0, navigator.userAgent.indexOf('Mozilla/5.0') == 0, /^en/.test(navigator.language), navigator.languages.length > 0, navigator.onLine].join('|'))");
-        assert_eq!(got, "true|false|true|true|true");
+        assert_eq!(got, "true|true|true|true|true");
     }
 
     /// (33) Element.animate returns an Animation whose `finished` resolves with it, playState finished.
@@ -23431,15 +23425,14 @@ hello!</pre>
         assert_eq!(got, "U:S:STRONG:EM:SPAN:I|true:true");
     }
 
-    /// (43, added) KNOWN DEFECT: `hidden = true` lays out to offsetHeight 0; innerText omits display:none content.
-    /// Chromium: `0|tH|t`. Today: `0|tH|tH`. Cause: `inner_text_of` (handlers/aether/src/js/html.rs:498) approximates
-    /// innerText from markup (tags and the `hidden` attribute), not from the computed style, so an inline
-    /// `display:none` child is kept. Owed AETHER-INNERTEXT-RENDERED.
+    /// (43, added) `hidden = true` lays out to offsetHeight 0; innerText omits display:none content. Chromium: `0|tH|t`.
+    /// Was SR1256's known defect (`inner_text_of` read markup only); AETHERAUDITJSSMALLFIXES (SR1263): the walk skips a
+    /// display:none subtree through the computed style.
     #[test]
-    fn audit_js_hidden_inner_text_known_defect() {
+    fn audit_js_hidden_inner_text() {
         let mut e = audit_js_page("", "<div id=\"d\">t<span style=\"display:none\">H</span></div><p id=\"q\">z</p>", "");
         let got = audit_js_probe(&mut e, "(function () { var q = document.getElementById('q'); q.hidden = true; var d = document.getElementById('d'); return q.offsetHeight + '|' + d.textContent + '|' + d.innerText; })()");
-        assert_eq!(got, "0|tH|tH");
+        assert_eq!(got, "0|tH|t");
     }
 
     /// (44, added) modern syntax: ?. ??, private fields and `#x in`, static blocks, at, hasOwn, replaceAll, defaults,
@@ -23874,14 +23867,12 @@ hello!</pre>
         e
     }
 
-    /// SR1255 (7a) KNOWN DEFECT: `object-fit: contain`, a red square in 200x100. Browser: the side bars empty (white at x 10).
-    /// Today: red (stretched to fill). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7a), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain`, a red square in 200x100: the side
+    /// bars are empty (white at x 10), as in the browser (the img painter fits through `paint_img_object_fit`).
     #[test]
-    fn audit_css_object_fit_contain_known_defect() {
+    fn audit_css_object_fit_contain() {
         let e = audit_css_fit_engine("object-fit:contain");
-        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (7b): `object-fit: cover` fills the box.
@@ -23891,15 +23882,13 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "browser: the image reaches the side");
     }
 
-    /// SR1255 (7c) KNOWN DEFECT: `object-fit: contain; object-position: left`. Browser: red at x 10, white at x 190. Today: red at
-    /// both (stretched). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7c), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain; object-position: left`: red at
+    /// x 10, white at x 190, as in the browser.
     #[test]
-    fn audit_css_object_position_known_defect() {
+    fn audit_css_object_position() {
         let e = audit_css_fit_engine("object-fit:contain;object-position:left");
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0));
-        assert_eq!(imgalt_px(&e, 190, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 190, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (8): `aspect-ratio: 16/9` with a width gives the height.
@@ -24293,19 +24282,17 @@ hello!</pre>
         assert!(r.2 > 200 && r.0 < 60, "right {r:?}");
     }
 
-    /// SR1255 (24b) KNOWN DEFECT: `linear-gradient(green, green) 0 0 / 50% 100% no-repeat, blue`. Browser: green on the left half,
-    /// blue on the right. Today: green on both. Cause: a gradient layer is painted over the whole box
-    /// (`effects::paint_gradient(g, box_sx, box_sy, bw, bh, ..)`, handlers/aether/src/render/mod.rs:2747) without its layer's
-    /// `background-size` / `-position` / `-repeat`, which only the url-image layer resolves (`resolve_bg_geometry`, :2754).
-    /// Owed AETHER-PAINT-GRADIENT-LAYER-GEOMETRY.
+    /// SR1255 (24b), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `linear-gradient(green, green) 0 0 / 50% 100%
+    /// no-repeat, blue`: green on the left half, blue on the right, as in the browser (the gradient layer goes through
+    /// `resolve_bg_geometry` in `paint_gradient_layer`).
     #[test]
-    fn audit_css_multiple_backgrounds_known_defect() {
+    fn audit_css_multiple_backgrounds() {
         let e = audit_css_engine(
             "#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 50% 100% no-repeat, rgb(0, 0, 255) }",
             r#"<div id="g"></div>"#,
         );
         assert_eq!(imgalt_px(&e, 50, 10), (0, 255, 0), "the top layer");
-        assert_eq!(imgalt_px(&e, 150, 10), (0, 255, 0), "today: the layer fills the box (browser: blue)");
+        assert_eq!(imgalt_px(&e, 150, 10), (0, 0, 255), "browser: blue");
     }
 
     /// SR1255 (24c): `background-size: cover` stretches a small image over the whole box.
@@ -27250,6 +27237,3325 @@ hello!</pre>
         assert!(f.2 < 150.0 && fs.0 >= f.0 + f.2 - 0.5, "flex item: {f:?} {fs:?}");
         let (d, pw) = (imgalt_rect(&mut e, "d").2, imgalt_rect(&mut e, "p").2);
         assert!(pw >= d - 1.0, "width:100% {pw} vs the line {d}");
+    }
+
+    // ---- AETHERAUDITTEXTPATTERNS (LEDGER SR1273): everyday text / typography / inline-layout patterns probed against Chromium's answers (named tail block) ----
+    //
+    // Fonts the ranges assume (the host's Chromium-Linux generic table, text_host `LINUX_GENERICS`): sans-serif = Arial ->
+    // Liberation Sans (16px: space 4.45, `a` 8.9, `0` 8.9, x-height 8.3, ascent 14.5, normal line height about 18),
+    // serif = Liberation Serif, monospace -> DejaVu Sans Mono (0.602em), system-ui -> fontconfig `sans` (Inter here).
+
+    /// AETHERAUDITTEXTPATTERNS (SR1273): `#id`'s getBoundingClientRect (l, t, w, h) on a fresh `audit_css_engine` page.
+    fn audit_text_rect(css: &str, body: &str, id: &str) -> (f64, f64, f64, f64) {
+        let mut e = audit_css_engine(css, body);
+        imgalt_rect(&mut e, id)
+    }
+
+    /// AETHERAUDITTEXTPATTERNS (SR1273): the leftmost and rightmost columns of `x0..x1` holding dark ink in rows `y0..y1`.
+    fn audit_text_ink_x(e: &crate::AetherEngine, x0: usize, x1: usize, y0: usize, y1: usize) -> Option<(usize, usize)> {
+        let cols: Vec<usize> = (x0..x1).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        Some((*cols.first()?, *cols.last()?))
+    }
+
+    // (1) white-space: normal
+
+    /// (1) `white-space: normal` collapses a run of spaces: "a     b" is as wide as "a b".
+    #[test]
+    fn audit_text_ws_normal_collapses_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5 && b > 10.0, "browser: equal widths ({a} vs {b})");
+    }
+
+    /// (1) a source newline under `normal` is a space: "a\nb" stays on one 20px line.
+    #[test]
+    fn audit_text_ws_normal_newline_is_space() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"line-height:20px\">a\nb</div>", "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (1) a long sentence wraps in a 100px box under `normal` (several 20px lines).
+    #[test]
+    fn audit_text_ws_normal_wraps() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: three or more lines ({})", r.3);
+    }
+
+    // (2) nowrap
+
+    /// (2) `white-space: nowrap` keeps the sentence on one line in a 100px box.
+    #[test]
+    fn audit_text_ws_nowrap_one_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (2) KNOWN DEFECT: `scrollWidth` of a 100px nowrap box holding a ~300px line. Browser: about 300. Today: 100.
+    /// Cause: handlers/aether/src/js/cssom.rs:1351 answers `scrollWidth` as the border box minus borders (`w - bl -
+    /// br`), never the overflow extent. Owed AETHER-CSSOM-SCROLL-WIDTH-OVERFLOW.
+    #[test]
+    fn audit_text_ws_nowrap_scroll_width_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="width:100px;overflow:hidden;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#);
+        let sw = js_num(&mut e, "document.getElementById('d').scrollWidth");
+        assert_eq!(sw.round(), 100.0, "today: the client width (browser: about 300)");
+    }
+
+    // (3) pre
+
+    /// (3) `white-space: pre` keeps the four extra spaces: 4 x 4.45 = 17.8px wider than "a b" (Liberation Sans).
+    #[test]
+    fn audit_text_ws_pre_keeps_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    /// (3) a newline under `pre` breaks the line: two 20px lines.
+    #[test]
+    fn audit_text_ws_pre_newline_breaks() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"white-space:pre;line-height:20px\">a\nb</div>", "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    // (4) pre-wrap
+
+    /// (4) `pre-wrap` wraps a long sentence in a 100px box.
+    #[test]
+    fn audit_text_ws_pre_wrap_wraps() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;white-space:pre-wrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: several lines ({})", r.3);
+    }
+
+    /// (4) `pre-wrap` keeps the spaces (17.8 wider than "a b").
+    #[test]
+    fn audit_text_ws_pre_wrap_keeps_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre-wrap">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    // (5) pre-line
+
+    /// (5) `pre-line` keeps a newline: "a     b\nc" is two lines.
+    #[test]
+    fn audit_text_ws_pre_line_keeps_newline() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"white-space:pre-line;line-height:20px\">a     b\nc</div>", "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    /// (5) `pre-line` collapses spaces: "a     b" as wide as "a b".
+    #[test]
+    fn audit_text_ws_pre_line_collapses_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre-line">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    // (6) break-spaces / (7) trailing-space hang
+
+    /// (6) `break-spaces`: 30 trailing spaces after "ab" in a 60px box wrap onto further lines (Chrome: 3 or more lines).
+    #[test]
+    fn audit_text_ws_break_spaces_wraps_spaces() {
+        let body = format!("<div id=\"d\" style=\"width:60px;white-space:break-spaces;line-height:20px\">ab{}</div>", " ".repeat(30));
+        let r = audit_text_rect("", &body, "d");
+        assert!(r.3 >= 40.0, "browser: the spaces wrap ({})", r.3);
+    }
+
+    /// (7) KNOWN DEFECT: `pre-wrap` with 30 trailing spaces after "ab" in 60px. Browser: one line (preserved trailing
+    /// spaces hang, css-text-3 §4.1.3). Today: 60 (three lines). Cause: handlers/aether/src/fonts/lines.rs:150-158
+    /// places every space run through `place_word` as content, so trailing spaces wrap like `break-spaces`. Owed
+    /// AETHER-TEXT-PRE-WRAP-HANG.
+    #[test]
+    fn audit_text_ws_pre_wrap_trailing_spaces_hang_known_defect() {
+        let body = format!("<div id=\"d\" style=\"width:60px;white-space:pre-wrap;line-height:20px\">ab{}</div>", " ".repeat(30));
+        let r = audit_text_rect("", &body, "d");
+        assert_eq!(r.3.round(), 60.0, "today: the spaces wrap (browser: 20)");
+    }
+
+    // (8) tabs and tab-size
+
+    /// (8) a tab at the line start under `pre` advances to 8 spaces: "\tb" as wide as "        b".
+    #[test]
+    fn audit_text_tab_default_eight_spaces() {
+        let mut e = audit_css_engine("", "<div><span id=\"a\" style=\"white-space:pre\">\tb</span></div><div><span id=\"b\" style=\"white-space:pre\">        b</span></div>");
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.6, "browser: equal, 44.5 ({a} vs {b})");
+    }
+
+    /// (8) KNOWN DEFECT: `tab-size: 2` on "\tb". Browser: 26.7 wide. Today: 44.5 (the 8-space stop). Cause:
+    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
+    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    #[test]
+    fn audit_text_tab_size_two_known_defect() {
+        let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:2\">\tb</span>", "a");
+        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 26.7)", r.2);
+    }
+
+    /// (8) KNOWN DEFECT: `tab-size: 0` on "\tb". Browser: 8.9 wide. Today: 44.5 (the 8-space stop). Cause:
+    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
+    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    #[test]
+    fn audit_text_tab_size_zero_known_defect() {
+        let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:0\">\tb</span>", "a");
+        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 8.9)", r.2);
+    }
+
+    // (9) overflow-wrap
+
+    /// (9) by default a 178px word in a 50px box is not broken: one line (it overflows).
+    #[test]
+    fn audit_text_overflow_wrap_default_overflows() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one overflowing line");
+    }
+
+    /// (9) `overflow-wrap: break-word` breaks the word inside the box: 4 lines (178 / 50).
+    #[test]
+    fn audit_text_overflow_wrap_break_word() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;overflow-wrap:break-word">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    /// (9) `overflow-wrap: anywhere` breaks the word too.
+    #[test]
+    fn audit_text_overflow_wrap_anywhere() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;overflow-wrap:anywhere">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    /// (9) KNOWN DEFECT: a float with `overflow-wrap: anywhere` in a zero-width box. Browser: one glyph wide
+    /// (anywhere's opportunities count toward min-content). Today: 89 (the whole word). Cause:
+    /// unaos/libs/web/layout_core/src/tree.rs:1587 `min_content_width` measures the run at width 0 through
+    /// `measure_text_run`, which never takes anywhere's opportunities (not traced further). Owed AETHER-OVERFLOW-WRAP-
+    /// ANYWHERE-MIN.
+    #[test]
+    fn audit_text_overflow_wrap_anywhere_min_content_known_defect() {
+        let r = audit_text_rect("", r#"<div style="width:0"><div id="f" style="float:left;overflow-wrap:anywhere">aaaaaaaaaa</div></div>"#, "f");
+        assert!(r.2 > 80.0, "today: the whole word ({}; browser: under 12)", r.2);
+    }
+
+    /// (9) `break-word` does not shrink the min-content: the float keeps the whole word (89px).
+    #[test]
+    fn audit_text_overflow_wrap_break_word_min_content_keeps_word() {
+        let r = audit_text_rect("", r#"<div style="width:0"><div id="f" style="float:left;overflow-wrap:break-word">aaaaaaaaaa</div></div>"#, "f");
+        assert!(r.2 > 80.0, "browser: the whole word, 89 ({})", r.2);
+    }
+
+    // (10) word-break
+
+    /// (10) KNOWN DEFECT: "aaaa <span>bbbbbbbbbbbbbbbbbbbb</span>" in 100px. Browser: the long word moves to line 2
+    /// (top about 20). Today: it stays on line 1 (top 1) and overflows. Cause: a text run that follows an item ending
+    /// in a collapsible space starts `glued` (handlers/aether/src/fonts/lines.rs:115, `glued: prior && !mode.lead`), so
+    /// there is no break opportunity before it. Owed AETHER-LINE-BREAK-AFTER-ITEM-SPACE.
+    #[test]
+    fn audit_text_word_break_normal_moves_word_known_defect() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px">aaaa <span id="w">bbbbbbbbbbbbbbbbbbbb</span></div>"#, "w");
+        assert!(r.1 < 5.0, "today: on line 1 ({}; browser: about 20)", r.1);
+    }
+
+    /// (10) `word-break: break-all` fills line 1: the long word starts after "aaaa " on line 1.
+    #[test]
+    fn audit_text_word_break_break_all_fills_line() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px;word-break:break-all">aaaa <span id="w">bbbbbbbbbbbbbbbbbbbb</span></div>"#, "w");
+        assert!(r.1 < 5.0, "browser: starts on line 1 ({})", r.1);
+    }
+
+    /// (10) `word-break: keep-all` keeps a CJK run together: one line in a 50px box.
+    #[test]
+    fn audit_text_word_break_keep_all_cjk() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;word-break:keep-all">中文中文中文中文</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (10) the legacy `word-break: break-word` breaks a long word like `overflow-wrap: anywhere`.
+    #[test]
+    fn audit_text_word_break_break_word_legacy() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;word-break:break-word">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    // (11) long URL
+
+    /// (11) a long URL overflows a 100px box by default (its unbreakable tail is ~380px).
+    #[test]
+    fn audit_text_long_url_overflows() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px"><span id="u">https://example.com/averyveryverylongpathsegmentwithoutanybreaks</span></div>"#, "u");
+        assert!(r.2 > 100.0, "browser: wider than the box ({})", r.2);
+    }
+
+    /// (11) with `overflow-wrap: anywhere` every line of the URL fits the box.
+    #[test]
+    fn audit_text_long_url_breaks_anywhere() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px;overflow-wrap:anywhere"><span id="u">https://example.com/averyveryverylongpathsegmentwithoutanybreaks</span></div>"#, "u");
+        assert!(r.2 <= 100.5 && r.3 > 40.0, "browser: fits, several lines ({} x {})", r.2, r.3);
+    }
+
+    // (12) <wbr> / (13) soft hyphen / (14) hyphens
+
+    /// (12) KNOWN DEFECT: "aaaaaa<wbr>bbbbbb" in 60px. Browser: two lines. Today: one (20). Cause: `wbr` is an ordinary
+    /// empty inline (unaos/libs/web/layout_core/src/tree.rs:168) that adds no break opportunity, and the run after it
+    /// starts glued (handlers/aether/src/fonts/lines.rs:115). Owed AETHER-TEXT-WBR.
+    #[test]
+    fn audit_text_wbr_breaks_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa<wbr>bbbbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 40)");
+    }
+
+    /// (13) an unbroken soft hyphen is invisible: "aaa&shy;bbb" as wide as "aaabbb".
+    #[test]
+    fn audit_text_shy_invisible_unbroken() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">aaa&shy;bbb</span></div><div><span id="b">aaabbb</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (13) KNOWN DEFECT: a line broken at a soft hyphen. Browser: a hyphen glyph ends line 1 (ink to x 55+). Today: no
+    /// hyphen (ink ends at 52, the last a). Cause: handlers/aether/src/fonts/lines.rs:182 `soft_pieces` breaks at
+    /// U+00AD (font_core's UAX #14 opportunities) but nothing inserts the hyphen into the broken line (not traced
+    /// further). Owed AETHER-TEXT-SOFT-HYPHEN.
+    #[test]
+    fn audit_text_shy_break_shows_hyphen_known_defect() {
+        let e = audit_css_engine("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa&shy;bbbbbb</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r <= 53), "today: no hyphen ({ink:?})");
+    }
+
+    /// (14) KNOWN DEFECT: `hyphens: none` over "aaaaaa&shy;bbbbbb" in 60px. Browser: one line (soft hyphens are no
+    /// opportunity). Today: two (40). Cause: layout_core has no `hyphens` arm (unaos/libs/web/layout_core/src/css.rs
+    /// `apply_declaration` :427), so handlers/aether/src/fonts/lines.rs:182 `soft_pieces` keeps the U+00AD opportunity
+    /// whatever the value. Owed AETHER-CSS-HYPHENS.
+    #[test]
+    fn audit_text_hyphens_none_no_break_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px;hyphens:none">aaaaaa&shy;bbbbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "today: breaks at the soft hyphen (browser: 20)");
+    }
+
+    /// (14) KNOWN DEFECT: `hyphens: auto`, `lang=en`, "a internationalization" in 80px. Browser: "a inter-" on line 1
+    /// (Chrome with its hyphenation dictionary; unsure whether every Linux build ships it). Today: "a" alone (ink ends
+    /// at 8). Cause: no `hyphens` arm in layout_core and no hyphenation dictionary
+    /// (unaos/libs/web/layout_core/src/css.rs `apply_declaration` :427). Owed AETHER-CSS-HYPHENS.
+    #[test]
+    fn audit_text_hyphens_auto_known_defect() {
+        let e = audit_css_engine("", r#"<div id="d" lang="en" style="width:80px;line-height:20px;hyphens:auto">a internationalization</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 200, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r < 20), "today: no hyphenation ({ink:?})");
+    }
+
+    // (15) nbsp / (16) CJK / (17) punctuation / line-break
+
+    /// (15) KNOWN DEFECT: "aaaa&nbsp;bbbb" in 40px. Browser: one line (U+00A0 is no break opportunity). Today: two
+    /// (40). Cause: handlers/aether/src/fonts/lines.rs:120 splits collapsible text with `split_whitespace`, whose
+    /// Unicode White_Space set includes U+00A0. Owed AETHER-TEXT-NBSP-BREAK.
+    #[test]
+    fn audit_text_nbsp_no_break_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:40px;line-height:20px">aaaa&nbsp;bbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "today: breaks at the nbsp (browser: 20)");
+    }
+
+    /// (15) the same with an ordinary space breaks: two lines.
+    #[test]
+    fn audit_text_space_breaks() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:40px;line-height:20px">aaaa bbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    /// (16) CJK ideographs break between characters: eight 16px ideographs in 50px take 3 or more lines.
+    #[test]
+    fn audit_text_cjk_breaks_between_ideographs() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px">中文中文中文中文</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: wraps ({})", r.3);
+    }
+
+    /// (17) no break before a closing period: "bb aaaa." in 60px ("bb aaaa" fits, the period would not) moves
+    /// "aaaa." whole to line 2, so line 1 holds only "bb" (ink ends before x 25). Span-free: a span here meets
+    /// `audit_text_word_break_normal_moves_word_known_defect`'s cause instead.
+    #[test]
+    fn audit_text_no_break_before_period() {
+        let e = audit_css_engine("", r#"<div style="width:60px;line-height:20px">bb aaaa.</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r < 25), "browser: the word and its period on line 2 ({ink:?})");
+    }
+
+    /// (17) KNOWN DEFECT: `line-break: anywhere` on a 178px word in 50px. Browser: four lines. Today: one (20). Cause:
+    /// layout_core has no `line-break` arm (unaos/libs/web/layout_core/src/css.rs `apply_declaration` :427; only
+    /// js/typed_om.rs names it). Owed AETHER-CSS-LINE-BREAK.
+    #[test]
+    fn audit_text_line_break_anywhere_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;line-break:anywhere">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 80)");
+    }
+
+    // (18) text-align
+
+    /// (18) the initial alignment is left: ink starts at x < 3.
+    #[test]
+    fn audit_text_align_left() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "browser: at the left ({ink:?})");
+    }
+
+    /// (18) `text-align: right`: ink ends at the right edge (>= 394).
+    #[test]
+    fn audit_text_align_right() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:right">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| r >= 394 && l > 350), "browser: at the right ({ink:?})");
+    }
+
+    /// (18) `text-align: center`: the ink's middle is at x 200 +- 4.
+    #[test]
+    fn audit_text_align_center() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:center">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| (196..=204).contains(&((l + r) / 2))), "browser: centred ({ink:?})");
+    }
+
+    // (19) justify / text-align-last
+
+    /// (19) `justify`: a non-last line fills the 200px width (ink to >= 195).
+    #[test]
+    fn audit_text_justify_fills_line() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 195), "browser: line 1 justified ({ink:?})");
+    }
+
+    /// (19) `justify` leaves the last line start-aligned (four words end near 156).
+    #[test]
+    fn audit_text_justify_last_line_start() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 20, 40);
+        assert!(ink.is_some_and(|(_, r)| r < 165), "browser: not justified ({ink:?})");
+    }
+
+    /// (19) `text-align-last: justify` justifies a single (last) line.
+    #[test]
+    fn audit_text_align_last_justify() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify;text-align-last:justify">aa aa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 195), "browser: justified ({ink:?})");
+    }
+
+    /// (19) `text-align-last: center` centres the last line in 200px.
+    #[test]
+    fn audit_text_align_last_center() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align-last:center">aa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| (96..=104).contains(&((l + r) / 2))), "browser: centred ({ink:?})");
+    }
+
+    // (20) start / end with direction
+
+    /// (20) `direction: rtl` with the initial `start`: right-aligned.
+    #[test]
+    fn audit_text_align_start_rtl() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;direction:rtl">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (20) `text-align: end` in LTR is right.
+    #[test]
+    fn audit_text_align_end_ltr() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:end">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (20) `text-align: end` in RTL is left.
+    #[test]
+    fn audit_text_align_end_rtl() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;direction:rtl;text-align:end">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 6), "browser: at the left ({ink:?})");
+    }
+
+    // (21) text-indent
+
+    /// (21) KNOWN DEFECT: `text-indent: 40px`. Browser: line 1 ink from x 40. Today: from 1. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
+    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_first_line_known_defect() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+    }
+
+    /// (21) the indent is the first line's only: line 2 starts at x < 3.
+    #[test]
+    fn audit_text_indent_not_second_line() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 20, 40);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "browser: line 2 not indented ({ink:?})");
+    }
+
+    /// (21) KNOWN DEFECT: a hanging indent (`padding-left: 40px; text-indent: -40px`). Browser: line 1 at x < 3, line 2
+    /// at 40. Today: both at 41. Cause: unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the
+    /// image-replacement hide (<= -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_hanging_known_defect() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;padding-left:40px;text-indent:-40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let a = audit_text_ink_x(&e, 0, 300, 0, 20);
+        assert!(a.is_some_and(|(l, _)| (39..=43).contains(&l)), "today: line 1 at the padding edge ({a:?})");
+    }
+
+    /// (21) KNOWN DEFECT: `text-indent: 10%` of 400px. Browser: ink from 40. Today: from 1. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
+    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_percent_known_defect() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-indent:10%">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+    }
+
+    // (22) letter-spacing / (23) word-spacing
+
+    /// (22) `letter-spacing: 5px` adds 5px after each of four characters: +20 exactly.
+    #[test]
+    fn audit_text_letter_spacing_adds() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abcd</span></div><div><span id="b" style="letter-spacing:5px">abcd</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d - 20.0).abs() < 0.6, "browser: +20 ({d})");
+    }
+
+    /// (22) a negative `letter-spacing: -1px` narrows by 4.
+    #[test]
+    fn audit_text_letter_spacing_negative() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abcd</span></div><div><span id="b" style="letter-spacing:-1px">abcd</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d + 4.0).abs() < 0.6, "browser: -4 ({d})");
+    }
+
+    /// (23) `word-spacing: 10px` adds 10px per space: "a b c" +20.
+    #[test]
+    fn audit_text_word_spacing_adds() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">a b c</span></div><div><span id="b" style="word-spacing:10px">a b c</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d - 20.0).abs() < 0.6, "browser: +20 ({d})");
+    }
+
+    // (24) text-transform
+
+    /// (24) `text-transform: uppercase` leaves the DOM text alone: textContent "abc".
+    #[test]
+    fn audit_text_transform_dom_unchanged() {
+        let mut e = audit_css_engine("", r#"<span id="t" style="text-transform:uppercase">abc</span>"#);
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').textContent"), "abc");
+    }
+
+    /// (24) uppercase widens "abc" (ABC is about 33 vs 26).
+    #[test]
+    fn audit_text_transform_uppercase_widens() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abc</span></div><div><span id="b" style="text-transform:uppercase">abc</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(b > a + 4.0, "browser: wider ({a} vs {b})");
+    }
+
+    /// (24) `capitalize`: "hello world" as wide as "Hello World".
+    #[test]
+    fn audit_text_transform_capitalize() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="text-transform:capitalize">hello world</span></div><div><span id="b">Hello World</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (24) `lowercase`: "ABC" as wide as "abc".
+    #[test]
+    fn audit_text_transform_lowercase() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="text-transform:lowercase">ABC</span></div><div><span id="b">abc</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (24) the computed `text-transform` reads back "uppercase".
+    #[test]
+    fn audit_text_transform_computed() {
+        let mut e = audit_css_engine("#t { text-transform: uppercase }", r#"<span id="t">abc</span>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "text-transform"), "uppercase");
+    }
+
+    /// (24) KNOWN DEFECT: `innerText` of an uppercase-transformed "abc". Browser: "ABC" (the rendered text). Today:
+    /// "abc". Cause: handlers/aether/src/js/html.rs:498 `inner_text_of` walks the DOM text and never applies the
+    /// computed `text-transform` (not the hidden-text part, SR1263). Owed AETHER-INNERTEXT-TRANSFORM.
+    #[test]
+    fn audit_text_transform_inner_text_known_defect() {
+        let mut e = audit_css_engine("", r#"<span id="t" style="text-transform:uppercase">abc</span>"#);
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').innerText"), "abc", "today: untransformed (browser: ABC)");
+    }
+
+    // (25) small-caps
+
+    /// (25) `font-variant: small-caps` paints synthesized small capitals: narrower than "ABC", not the plain width.
+    #[test]
+    fn audit_text_small_caps_paints() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abc</span></div><div><span id="b" style="font-variant:small-caps">abc</span></div><div><span id="c">ABC</span></div>"#);
+        let (a, b, c) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2, imgalt_rect(&mut e, "c").2);
+        assert!(b < c - 3.0 && (b - a).abs() > 0.5, "browser: small capitals ({a} / {b} / {c})");
+    }
+
+    // (26) text-decoration
+
+    /// (26) `underline` (red): every red row is in the lower half of the 20px text's box.
+    #[test]
+    fn audit_text_decoration_underline_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.5), "browser: under the text ({rows:?}, h {h})");
+    }
+
+    /// (26) `line-through`: the red rows are in the middle band (0.3 .. 0.7 of the box).
+    #[test]
+    fn audit_text_decoration_line_through_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:line-through rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
+    }
+
+    /// (26) `overline`: the red rows are in the top 0.3 of the box.
+    #[test]
+    fn audit_text_decoration_overline_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "browser: over the text ({rows:?}, h {h})");
+    }
+
+    /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
+    #[test]
+    fn audit_text_decoration_color_longhand() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration-line:underline;text-decoration-color:rgb(0,0,255)">mmmm</span>"#);
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.2 > 200 && p.0 < 80 && p.1 < 80).0;
+        assert!(!rows.is_empty(), "browser: a blue underline");
+    }
+
+    /// (26) `text-decoration-thickness: 4px` paints at least 4 rows and 2 more than the auto thickness.
+    #[test]
+    fn audit_text_decoration_thickness() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline rgb(255,0,0);text-decoration-thickness:4px">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        assert!(b >= 4 && b >= a + 2, "browser: thicker ({a} vs {b} rows)");
+    }
+
+    /// (26) `text-underline-offset: 8px` moves the underline down (its first row more than 2px below the auto one).
+    #[test]
+    fn audit_text_decoration_underline_offset() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline rgb(255,0,0);text-underline-offset:8px">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!a.is_empty() && !b.is_empty() && b[0] > a[0] + 2, "browser: lower ({a:?} vs {b:?})");
+    }
+
+    /// (26) a `wavy` underline spans more rows than a solid one (the wave's amplitude).
+    #[test]
+    fn audit_text_decoration_wavy() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline wavy rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        assert!(b > a, "browser: a wave ({a} vs {b} rows)");
+    }
+
+    /// (26) a `dotted` underline paints some, but fewer, red pixels than a solid one.
+    #[test]
+    fn audit_text_decoration_dotted() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline dotted rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert!(b > 0 && b < a, "browser: dots ({a} vs {b} px)");
+    }
+
+    /// (26) a `dashed` underline paints some, but fewer, red pixels than a solid one.
+    #[test]
+    fn audit_text_decoration_dashed() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline dashed rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert!(b > 0 && b < a, "browser: dashes ({a} vs {b} px)");
+    }
+
+    /// (26) an ancestor's underline propagates under an inline child's text.
+    #[test]
+    fn audit_text_decoration_propagates_inline() {
+        let mut e = audit_css_engine("", r#"<span style="font-size:20px;text-decoration:underline rgb(255,0,0)">aa <b id="c">mmmm</b></span>"#);
+        let rows = deco_per_line_rows(&mut e, "c", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty(), "browser: underlined");
+    }
+
+    /// (26) an ancestor's underline does not propagate into an inline-block child: no red under it.
+    #[test]
+    fn audit_text_decoration_not_into_inline_block() {
+        let mut e = audit_css_engine("", r#"<span style="font-size:20px;text-decoration:underline rgb(255,0,0)">aa <span id="c" style="display:inline-block">mmmm</span></span>"#);
+        let n = deco_per_line_rows(&mut e, "c", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert_eq!(n, 0, "browser: no underline under the inline-block");
+    }
+
+    /// (26) `text-decoration: none` on a link removes the UA underline (no full-width blue row), which a plain link has.
+    #[test]
+    fn audit_text_decoration_none_on_link() {
+        fn underlined(e: &mut crate::AetherEngine, id: &str) -> bool {
+            let (l, t, w, h) = imgalt_rect(e, id);
+            let e: &crate::AetherEngine = e;
+            (t.max(0.0) as usize..((t + h) as usize + 8).min(199)).any(|y| {
+                (l.max(0.0) as usize..((l + w) as usize).min(399)).filter(|&x| { let p = imgalt_px(e, x, y); p.2 > 150 && p.0 < 100 && p.1 < 100 }).count() as f64 >= 0.8 * w
+            })
+        }
+        let mut e = audit_css_engine("", r##"<div><a id="a" href="#x" style="font-size:20px">mmmm</a></div><div><a id="b" href="#x" style="font-size:20px;text-decoration:none">mmmm</a></div>"##);
+        assert_eq!((underlined(&mut e, "a"), underlined(&mut e, "b")), (true, false), "browser: the plain link underlined, the none link not");
+    }
+
+    // (27) text-shadow
+
+    /// (27) `text-shadow: 6px 0 0 red` paints red ink 6px right of the glyph's ink (5..7).
+    #[test]
+    fn audit_text_shadow_offset() {
+        let mut e = audit_css_engine("", r#"<span id="s" style="font-size:40px;text-shadow:6px 0 0 rgb(255,0,0)">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "s");
+        let (x0, x1, y0, y1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399), t.max(0.0) as usize, ((t + h) as usize).min(199));
+        let first = |f: &dyn Fn((u8, u8, u8)) -> bool| (x0..x1).find(|&x| (y0..y1).any(|y| f(imgalt_px(&e, x, y))));
+        let (dark, red) = (first(&|p| p.0 < 128 && p.1 < 128 && p.2 < 128), first(&|p| p.0 > 200 && p.1 < 80 && p.2 < 80));
+        assert!(matches!((dark, red), (Some(d), Some(r)) if (5..=7).contains(&(r as i64 - d as i64))), "browser: shadow 6px right ({dark:?} / {red:?})");
+    }
+
+    // (28) line-height
+
+    /// (28) a unitless `line-height: 2` inherits as a factor: a 32px child's line is 64px.
+    #[test]
+    fn audit_text_line_height_unitless_inherits_factor() {
+        let r = audit_text_rect("", r#"<div style="line-height:2"><div id="c" style="font-size:32px">x</div></div>"#, "c");
+        assert_eq!(r.3.round(), 64.0, "browser: 64");
+    }
+
+    /// (28) a length `line-height: 30px` makes a 30px line.
+    #[test]
+    fn audit_text_line_height_length() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px">x</div>"#, "d");
+        assert_eq!(r.3.round(), 30.0, "browser: 30");
+    }
+
+    /// (28) a percentage inherits the computed px: 200% of 10px is 20px, kept by a 32px child.
+    #[test]
+    fn audit_text_line_height_percent_inherits_computed() {
+        let r = audit_text_rect("", r#"<div style="font-size:10px;line-height:200%"><div id="c" style="font-size:32px">x</div></div>"#, "c");
+        assert_eq!(r.3.round(), 20.0, "browser: 20");
+    }
+
+    /// (28) `line-height: normal` for 16px Liberation Sans is about 18px (17 .. 19.5).
+    #[test]
+    fn audit_text_line_height_normal() {
+        let r = audit_text_rect("", r#"<div id="d">x</div>"#, "d");
+        assert!((17.0..19.5).contains(&r.3), "browser: about 18 ({})", r.3);
+    }
+
+    /// (28) the computed `line-height: normal` reads back "normal".
+    #[test]
+    fn audit_text_line_height_normal_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "normal");
+    }
+
+    /// (28) the computed unitless `line-height: 2` at 16px reads back "32px".
+    #[test]
+    fn audit_text_line_height_unitless_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:2">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "32px");
+    }
+
+    // (29) half-leading / (30) tall inline
+
+    /// (29) half-leading: in a 40px line the capitals' ink is centred (its middle row 17 .. 23).
+    #[test]
+    fn audit_text_half_leading_centres() {
+        let e = audit_css_engine("", r#"<div style="line-height:40px">MMMM</div>"#);
+        let rows: Vec<usize> = (0..40).filter(|&y| imgalt_ink(&e, 0, 100, y, y + 1) > 0).collect();
+        let mid = rows.first().zip(rows.last()).map(|(a, b)| (a + b) / 2);
+        assert!(mid.is_some_and(|m| (17..=23).contains(&m)), "browser: centred ({rows:?})");
+    }
+
+    /// (30) a 32px span inside 16px text grows the line box (over 30px).
+    #[test]
+    fn audit_text_tall_span_grows_line() {
+        let r = audit_text_rect("", r#"<div id="d">aa <span style="font-size:32px">BB</span></div>"#, "d");
+        assert!(r.3 > 30.0, "browser: about 37 ({})", r.3);
+    }
+
+    /// (30) a 50px inline-block on the baseline grows a 20px line to 50 + the strut's descent (52 .. 57).
+    #[test]
+    fn audit_text_tall_inline_block_grows_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:20px">aa <span style="display:inline-block;width:10px;height:50px"></span></div>"#, "d");
+        assert!((52.0..57.0).contains(&r.3), "browser: about 54 ({})", r.3);
+    }
+
+    // (31) vertical-align
+
+    /// (31) two 10x10 inline-blocks in a 40px line: `#r` on the baseline, `#v` at `VALIGN`.
+    const AUDIT_TEXT_VALIGN: &str = r#"<div style="line-height:40px"><span id="r" style="display:inline-block;width:10px;height:10px"></span>x<span id="v" style="display:inline-block;width:10px;height:10px;vertical-align:VALIGN"></span></div>"#;
+
+    /// (31) `vertical-align: top` puts the box at the line box's top (0).
+    #[test]
+    fn audit_text_valign_top() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "top"));
+        let v = imgalt_rect(&mut e, "v").1;
+        assert!(v.abs() < 0.6, "browser: 0 ({v})");
+    }
+
+    /// (31) `vertical-align: bottom` puts the box's bottom at the line's bottom (top 30).
+    #[test]
+    fn audit_text_valign_bottom() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "bottom"));
+        let v = imgalt_rect(&mut e, "v").1;
+        assert!((v - 30.0).abs() < 0.6, "browser: 30 ({v})");
+    }
+
+    /// (31) `middle` centres the box on baseline + half the x-height: about 0.85 below the baseline box's top (-0.5 .. 2.5).
+    #[test]
+    fn audit_text_valign_middle() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "middle"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-0.5..2.5).contains(&d), "browser: about +0.85 ({d})");
+    }
+
+    /// (31) `vertical-align: 10px` raises the box exactly 10px.
+    #[test]
+    fn audit_text_valign_length() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "10px"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d + 10.0).abs() < 0.6, "browser: -10 ({d})");
+    }
+
+    /// (31) `vertical-align: -5px` lowers it exactly 5px.
+    #[test]
+    fn audit_text_valign_negative_length() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "-5px"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d - 5.0).abs() < 0.6, "browser: +5 ({d})");
+    }
+
+    /// (31) `vertical-align: 50%` raises by half the 40px line-height: 20px.
+    #[test]
+    fn audit_text_valign_percent() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "50%"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d + 20.0).abs() < 0.6, "browser: -20 ({d})");
+    }
+
+    /// (31) `sub` lowers the box (Chrome: font-size / 5 + 1, about 4.2).
+    #[test]
+    fn audit_text_valign_sub() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "sub"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((2.0..7.0).contains(&d), "browser: about +4 ({d})");
+    }
+
+    /// (31) `super` raises the box (Chrome: font-size / 3 + 1, about 6.3).
+    #[test]
+    fn audit_text_valign_super() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "super"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-10.0..-3.0).contains(&d), "browser: about -6 ({d})");
+    }
+
+    /// (31) `text-top` aligns the box with the parent's ascent (about 4.5 above the baseline box: -6 .. -3).
+    #[test]
+    fn audit_text_valign_text_top() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "text-top"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-6.0..-3.0).contains(&d), "browser: about -4.5 ({d})");
+    }
+
+    // (32) strut / font-size: 0
+
+    /// (32) an empty line box from a lone `<br>` has the strut's 30px line height.
+    #[test]
+    fn audit_text_strut_br_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px"><br></div>"#, "d");
+        assert_eq!(r.3.round(), 30.0, "browser: 30");
+    }
+
+    /// (32) an empty inline makes no line box: the block is 0 tall.
+    #[test]
+    fn audit_text_strut_empty_inline_no_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px"><span></span></div>"#, "d");
+        assert_eq!(r.3.round(), 0.0, "browser: 0");
+    }
+
+    /// (32) the space between two inline-blocks is a 4.45px gap (b at 23.5 .. 25).
+    #[test]
+    fn audit_text_inline_block_space_gap() {
+        let r = audit_text_rect("", r#"<div><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
+        assert!((23.5..25.0).contains(&r.0), "browser: 24.45 ({})", r.0);
+    }
+
+    /// (32) `font-size: 0` on the parent removes that gap: b at 20.
+    #[test]
+    fn audit_text_font_size_zero_collapses_gap() {
+        let r = audit_text_rect("", r#"<div style="font-size:0"><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
+        assert!((r.0 - 20.0).abs() < 0.5, "browser: 20 ({})", r.0);
+    }
+
+    // (33) font shorthand
+
+    /// (33) `font: italic bold 20px/30px serif` sets style, weight, size and line-height.
+    #[test]
+    fn audit_text_font_shorthand_longhands() {
+        let mut e = audit_css_engine("#d { font: italic bold 20px/30px serif }", r#"<div id="d">x</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var s = getComputedStyle(document.getElementById('d')); return [s.fontStyle, s.fontWeight, s.fontSize, s.lineHeight].join('|'); })()");
+        assert_eq!(got, "italic|700|20px|30px");
+    }
+
+    /// (33) the shorthand's family reads back "serif".
+    #[test]
+    fn audit_text_font_shorthand_family() {
+        let mut e = audit_css_engine("#d { font: italic bold 20px/30px serif }", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-family"), "serif");
+    }
+
+    /// (33) the shorthand resets `line-height` to normal when it names none.
+    #[test]
+    fn audit_text_font_shorthand_resets_line_height() {
+        let mut e = audit_css_engine("#d { line-height: 50px; font: 20px sans-serif }", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "normal");
+    }
+
+    /// (33) a system keyword `font: caption` is accepted: it overrides an earlier `font-size: 40px` (Chrome: the
+    /// system UI size, never 40px).
+    #[test]
+    fn audit_text_font_system_keyword() {
+        let mut e = audit_css_engine("#d { font-size: 40px; font: caption }", r#"<div id="d">x</div>"#);
+        let fs = audit_css_cs(&mut e, "d", "font-size");
+        assert!(fs != "40px" && !fs.is_empty(), "browser: the system size ({fs})");
+    }
+
+    // (34) font-family
+
+    /// (34) an unknown first family falls through to the next (monospace): "iii" as wide as "MMM".
+    #[test]
+    fn audit_text_font_family_fallback_order() {
+        let mut e = audit_css_engine("", r#"<div style="font-family:NoSuchFontXyz, monospace"><span id="a">iii</span><br><span id="b">MMM</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5 && a > 20.0, "browser: monospace ({a} vs {b})");
+    }
+
+    /// (34) `monospace` (DejaVu Sans Mono, 0.602em): ten M's are 90 .. 105 wide.
+    #[test]
+    fn audit_text_font_family_monospace_advance() {
+        let r = audit_text_rect("", r#"<span id="a" style="font-family:monospace">MMMMMMMMMM</span>"#, "a");
+        assert!((90.0..105.0).contains(&r.2), "browser: about 96 ({})", r.2);
+    }
+
+    /// (34) `serif` and `sans-serif` measure differently.
+    #[test]
+    fn audit_text_font_family_serif_differs() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:serif">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() > 1.0, "browser: different ({a} vs {b})");
+    }
+
+    /// (34) `system-ui` resolves to the desktop face (fontconfig `sans`, Inter here), not Arial's metrics.
+    #[test]
+    fn audit_text_font_family_system_ui() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:system-ui">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > 20.0 && (a - b).abs() > 0.5, "browser: a different face ({a} vs {b})");
+    }
+
+    // (35) font-weight
+
+    /// (35) `font-weight: 700` (Liberation Sans Bold) widens "Hello world" by more than 2px.
+    #[test]
+    fn audit_text_font_weight_bold_wider() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">Hello world</span></div><div><span id="b" style="font-weight:700">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(b > a + 2.0, "browser: wider ({a} vs {b})");
+    }
+
+    /// (35) `bolder` from 400 computes to 700; `lighter` from 700 to 400; `bolder` from 700 to 900 (css-fonts-4 table).
+    #[test]
+    fn audit_text_font_weight_relative() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-weight:bolder">x</span></div><div style="font-weight:700"><span id="b" style="font-weight:lighter">x</span><span id="c" style="font-weight:bolder">x</span></div>"#);
+        let got = [audit_css_cs(&mut e, "a", "font-weight"), audit_css_cs(&mut e, "b", "font-weight"), audit_css_cs(&mut e, "c", "font-weight")].join("|");
+        assert_eq!(got, "700|400|900");
+    }
+
+    /// (35) a numeric `font-weight: 550` reads back "550".
+    #[test]
+    fn audit_text_font_weight_numeric_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-weight:550">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-weight"), "550");
+    }
+
+    // (36) synthetic bold / italic, oblique
+
+    /// (36) synthetic bold: IPAGothic has no bold face, yet bold paints at least 10% more ink.
+    #[test]
+    fn audit_text_synthetic_bold() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font:20px IPAGothic">MMMM</span></div><div><span id="b" style="font:bold 20px IPAGothic">MMMM</span></div>"#);
+        let dark = |p: (u8, u8, u8)| p.0 < 128 && p.1 < 128 && p.2 < 128;
+        let (a, b) = (audit_css_count(&mut e, "a", dark), audit_css_count(&mut e, "b", dark));
+        assert!(a > 0 && b as f64 > a as f64 * 1.1, "browser: emboldened ({a} vs {b} px)");
+    }
+
+    /// (36) an upright "l" has no slant (pin of the measuring road).
+    #[test]
+    fn audit_text_upright_no_slant() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s.abs() <= 1), "browser: upright ({s:?})");
+    }
+
+    /// (36) `font-style: italic` slants the "l" (top ink more than 3px right of the bottom).
+    #[test]
+    fn audit_text_italic_slants() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px;font-style:italic">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    /// (36) `font-style: oblique` slants too.
+    #[test]
+    fn audit_text_oblique_slants() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px;font-style:oblique">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    /// (36) synthetic italic: IPAGothic has no italic face, yet italic slants its "l".
+    #[test]
+    fn audit_text_synthetic_italic() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font:italic 60px IPAGothic">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    // (37) font-stretch / (38) font-size
+
+    /// (37) KNOWN DEFECT: computed `font-stretch: condensed`. Browser: "75%" (Chrome serializes the percentage). Today:
+    /// "condensed". Cause: unaos/libs/web/layout_core/src/css.rs:1301-1303 stores the stretch, but getComputedStyle
+    /// answers the declared keyword (not traced further into js/cssom.rs). Owed AETHER-CSSOM-FONT-STRETCH-PERCENT.
+    #[test]
+    fn audit_text_font_stretch_computed_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-stretch:condensed">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-stretch"), "condensed", "today: the keyword (browser: 75%)");
+    }
+
+    /// (38) the absolute keywords: medium 16, small 13, x-large 24, xx-small 9.
+    #[test]
+    fn audit_text_font_size_keywords() {
+        let mut e = audit_css_engine("", r#"<div id="a" style="font-size:medium">x</div><div id="b" style="font-size:small">x</div><div id="c" style="font-size:x-large">x</div><div id="d" style="font-size:xx-small">x</div>"#);
+        let got = ["a", "b", "c", "d"].iter().map(|i| audit_css_cs(&mut e, i, "font-size")).collect::<Vec<_>>().join("|");
+        assert_eq!(got, "16px|13px|24px|9px");
+    }
+
+    /// (38) `larger` / `smaller` from 16px are 19.2 / 13.33 (the 1.2 ratio).
+    #[test]
+    fn audit_text_font_size_larger_smaller() {
+        let mut e = audit_css_engine("", r#"<div id="a" style="font-size:larger">x</div><div id="b" style="font-size:smaller">x</div>"#);
+        let got = audit_js_probe(&mut e, "['a', 'b'].map(function (i) { return Math.round(parseFloat(getComputedStyle(document.getElementById(i)).fontSize) * 100) / 100; }).join('|')");
+        assert_eq!(got, "19.2|13.33");
+    }
+
+    /// (38) `2rem` = 32px, `1.5em` of a 20px parent = 30px, `150%` of it = 30px.
+    #[test]
+    fn audit_text_font_size_rem_em_percent() {
+        let mut e = audit_css_engine("", r#"<div style="font-size:20px"><span id="a" style="font-size:2rem">x</span><span id="b" style="font-size:1.5em">x</span><span id="c" style="font-size:150%">x</span></div>"#);
+        let got = ["a", "b", "c"].iter().map(|i| audit_css_cs(&mut e, i, "font-size")).collect::<Vec<_>>().join("|");
+        assert_eq!(got, "32px|30px|30px");
+    }
+
+    // (39) font-kerning / font-feature-settings / font-variant-numeric
+
+    /// (39) `font-variant-numeric: tabular-nums`: "234" as wide as "000" (Liberation's digits share one advance; "111"
+    /// is avoided because the face kerns the 1-1 pair, in Chrome too).
+    #[test]
+    fn audit_text_tabular_nums_equal_widths() {
+        let mut e = audit_css_engine("", r#"<div style="font-variant-numeric:tabular-nums"><span id="a">234</span><br><span id="b">000</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (39) the computed `font-variant-numeric` reads back "tabular-nums".
+    #[test]
+    fn audit_text_font_variant_numeric_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-variant-numeric:tabular-nums">1</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-variant-numeric"), "tabular-nums");
+    }
+
+    /// (39) KNOWN DEFECT: `font-kerning: none` on "AVAVAVAV". Browser: about 8px wider than the kerned default
+    /// (Liberation Sans A-V about -1.2px; unsure of the exact pair value). Today: equal (77 vs 77, both kerned). Cause:
+    /// handlers/aether/src/fonts/shape.rs:64 shapes with `kerning: true` always and layout_core has no `font-kerning`
+    /// arm. Owed AETHER-FONT-KERNING.
+    #[test]
+    fn audit_text_font_kerning_none_wider_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">AVAVAVAV</span></div><div><span id="b" style="font-kerning:none">AVAVAVAV</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "today: kerned both ways ({a} vs {b})");
+    }
+
+    /// (39) the computed `font-kerning` reads back "none".
+    #[test]
+    fn audit_text_font_kerning_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-kerning:none">1</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-kerning"), "none");
+    }
+
+    /// (39) KNOWN DEFECT: `CSS.supports('font-feature-settings', '"tnum"')`. Browser: true. Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-feature-settings` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-FONT-FEATURE-SETTINGS.
+    #[test]
+    fn audit_text_font_feature_settings_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('font-feature-settings', '\"tnum\"')"), "false", "today: unsupported (browser: true)");
+    }
+
+    // (40) font-size-adjust
+
+    /// (40) KNOWN DEFECT: `CSS.supports('font-size-adjust', '0.5')`. Browser: true (Chrome 127+). Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-size-adjust` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-FONT-SIZE-ADJUST.
+    #[test]
+    fn audit_text_font_size_adjust_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('font-size-adjust', '0.5')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (40) KNOWN DEFECT: `font-size-adjust: 1` on "xxxx". Browser: about 1.93x as wide (x-height made 16px). Today:
+    /// equal (32 vs 32). Cause: handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-
+    /// size-adjust` is not a property Aether parses (`property_supported` / `declaration_parses`); the declaration is
+    /// dropped. Owed AETHER-FONT-SIZE-ADJUST.
+    #[test]
+    fn audit_text_font_size_adjust_scales_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">xxxx</span></div><div><span id="b" style="font-size-adjust:1">xxxx</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "today: unscaled ({a} vs {b})");
+    }
+
+    // (41) direction / unicode-bidi
+
+    /// (41) a `dir=rtl` Hebrew paragraph right-aligns.
+    #[test]
+    fn audit_text_rtl_paragraph_right() {
+        let e = audit_css_engine("", r#"<p dir="rtl" style="margin:0;line-height:20px">שלום</p>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (41) KNOWN DEFECT: two Hebrew words in separate spans in an LTR paragraph. Browser: the first word right of the
+    /// second (the RTL run reorders). Today: left of it (0 vs 31). Cause: layout_core places a line's items in logical
+    /// order: the only bidi-aware inline step is the plaintext paragraph direction
+    /// (unaos/libs/web/layout_core/src/inline.rs:362 and :1386); there is no UAX #9 L2 reordering across inline boxes
+    /// (not traced further). Owed AETHER-BIDI-REORDER-INLINES.
+    #[test]
+    fn audit_text_bidi_rtl_run_in_ltr_known_defect() {
+        let mut e = audit_css_engine("", r#"<div dir="ltr"><span id="a">אבג</span> <span id="b">דהו</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "today: logical order ({a} vs {b})");
+    }
+
+    /// (41) two Latin words in an RTL paragraph keep their LTR order: the first word is left of the second.
+    #[test]
+    fn audit_text_bidi_ltr_run_in_rtl() {
+        let mut e = audit_css_engine("", r#"<div dir="rtl"><span id="a">abc</span> <span id="b">def</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "browser: LTR order ({a} vs {b})");
+    }
+
+    /// (41) `dir=auto` picks RTL for Hebrew: right-aligned.
+    #[test]
+    fn audit_text_dir_auto_hebrew() {
+        let e = audit_css_engine("", r#"<div dir="auto" style="line-height:20px">שלום</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (41) KNOWN DEFECT: `<bdo dir=rtl>` over two spans "a" "b". Browser: "b" left of "a". Today: "a" left (0 vs 9).
+    /// Cause: layout_core places a line's items in logical order: the only bidi-aware inline step is the plaintext
+    /// paragraph direction (unaos/libs/web/layout_core/src/inline.rs:362 and :1386); there is no UAX #9 L2 reordering
+    /// across inline boxes (not traced further). Owed AETHER-BIDI-REORDER-INLINES.
+    #[test]
+    fn audit_text_bdo_reverses_known_defect() {
+        let mut e = audit_css_engine("", r#"<bdo dir="rtl"><span id="a">a</span><span id="b">b</span></bdo>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "today: not reversed ({a} vs {b})");
+    }
+
+    /// (41) a number in an RTL paragraph keeps its LTR digit order: "12" left of "34".
+    #[test]
+    fn audit_text_rtl_numbers_ltr() {
+        let mut e = audit_css_engine("", r#"<div dir="rtl"><span id="a">12</span><span id="b">34</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "browser: LTR digits ({a} vs {b})");
+    }
+
+    // (42) inline boxes across a line break
+
+    const AUDIT_TEXT_SPLIT: &str = r#"<div style="width:100px;line-height:30px">aaaa <span id="s" style="border-left:4px solid rgb(255,0,0);border-right:4px solid rgb(255,0,0)STYLE">bbbb cccc dddd</span></div>"#;
+
+    /// (42) a span split by a line break has two client rects.
+    #[test]
+    fn audit_text_inline_split_two_rects() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        assert_eq!(js_num(&mut e, "document.getElementById('s').getClientRects().length"), 2.0, "browser: two fragments");
+    }
+
+    /// (42) `box-decoration-break: slice` (initial): the first fragment carries the left border.
+    #[test]
+    fn audit_text_inline_slice_first_has_left_border() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[0].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(p.0 > 200 && p.1 < 80 && p.2 < 80, "browser: red ({p:?})");
+    }
+
+    /// (42) slice: the second fragment has no left border.
+    #[test]
+    fn audit_text_inline_slice_second_no_left_border() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[1].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "browser: not red ({p:?})");
+    }
+
+    /// (42) KNOWN DEFECT: `box-decoration-break: clone` on a split span. Browser: the second fragment gets its own red
+    /// left border. Today: no border there (the first glyph's black ink). Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1071-1073 stores `deco_clone`, but its only reader is
+    /// unaos/libs/web/layout_core/src/multicol.rs:467; inline fragments never read it. Owed AETHER-INLINE-DECO-CLONE.
+    #[test]
+    fn audit_text_inline_clone_second_left_border_known_defect() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ";box-decoration-break:clone;-webkit-box-decoration-break:clone"));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[1].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "today: not red ({p:?})");
+    }
+
+    /// (42) a split span's background paints under each fragment (green in both rects).
+    #[test]
+    fn audit_text_inline_background_per_fragment() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ";background:rgb(0,255,0)"));
+        let mut counts = Vec::new();
+        for k in 0..2 {
+            let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[{k}].{m}"));
+            let (l, t, w, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "width"), f(&mut e, "height"));
+            let e2: &crate::AetherEngine = &e;
+            let n = (t.max(0.0) as usize..((t + h) as usize).min(199))
+                .flat_map(|y| (l.max(0.0) as usize..((l + w) as usize).min(399)).map(move |x| (x, y)))
+                .filter(|&(x, y)| { let p = imgalt_px(e2, x, y); p.1 > 200 && p.0 < 80 && p.2 < 80 })
+                .count();
+            counts.push(n);
+        }
+        assert!(counts.iter().all(|&n| n > 20), "browser: green in both fragments ({counts:?})");
+    }
+
+    /// (42) an inline's vertical margin and padding do not move the line: still one 20px line.
+    #[test]
+    fn audit_text_inline_vertical_margin_no_effect() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:20px">aa <span style="margin:30px 0;padding:30px 0">bb</span> cc</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: 20");
+    }
+
+    // (43) inline-block baselines
+
+    /// (43) an inline-block's baseline is its LAST line box: the outside "x" sits on the second 20px line.
+    #[test]
+    fn audit_text_inline_block_last_line_baseline() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px">x<span style="display:inline-block;width:30px">a<br>b</span></div>"#);
+        let (top, bot) = (imgalt_ink(&e, 0, 8, 0, 20), imgalt_ink(&e, 0, 8, 20, 40));
+        assert!(top == 0 && bot > 0, "browser: x on line 2 ({top} / {bot} px)");
+    }
+
+    /// (43) an empty inline-block's baseline is its bottom margin edge: the block's bottom - (box bottom + 5) is the
+    /// strut's part below the baseline (3 .. 6).
+    #[test]
+    fn audit_text_inline_block_empty_baseline() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">x<span id="ib" style="display:inline-block;width:20px;height:30px;margin-bottom:5px"></span></div>"#);
+        let (d, ib) = (imgalt_rect(&mut e, "d"), imgalt_rect(&mut e, "ib"));
+        let below = d.1 + d.3 - (ib.1 + ib.3 + 5.0);
+        assert!((3.0..6.0).contains(&below), "browser: about 4.2 ({below})");
+    }
+
+    /// (43) an `overflow: hidden` inline-block with text also has its baseline at the bottom margin edge.
+    #[test]
+    fn audit_text_inline_block_overflow_hidden_baseline() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">x<span id="ib" style="display:inline-block;overflow:hidden;width:40px;height:30px">a</span></div>"#);
+        let (d, ib) = (imgalt_rect(&mut e, "d"), imgalt_rect(&mut e, "ib"));
+        let below = d.1 + d.3 - (ib.1 + ib.3);
+        assert!((3.0..6.0).contains(&below), "browser: about 4.2 ({below})");
+    }
+
+    // (44) ::first-line / ::first-letter / initial-letter
+
+    const AUDIT_TEXT_PARA: &str = r#"<div id="p" style="width:200px;line-height:20px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#;
+
+    /// (44) KNOWN DEFECT: `::first-line { color: red }`. Browser: a red first line. Today: no red. Cause: rules on this
+    /// pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-FIRST-LINE.
+    #[test]
+    fn audit_text_first_line_color_known_defect() {
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", AUDIT_TEXT_PARA);
+        let n = (0..20).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert_eq!(n, 0, "today: not red (browser: red line 1)");
+    }
+
+    /// (44) `::first-line` leaves line 2 in the element's colour (black ink, no red).
+    #[test]
+    fn audit_text_first_line_only_first() {
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", AUDIT_TEXT_PARA);
+        let red = (20..40).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert!(red == 0 && imgalt_ink(&e, 0, 200, 20, 40) > 0, "browser: line 2 black ({red} red px)");
+    }
+
+    /// (44) KNOWN DEFECT: `::first-line { font-size: 32px }`. Browser: a taller first line (paragraph over 50px).
+    /// Today: 40 (two 20px lines). Cause: rules on this pseudo-element are only ledgered
+    /// (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LINE.
+    #[test]
+    fn audit_text_first_line_font_size_known_defect() {
+        let mut e = audit_css_engine("#p::first-line { font-size: 32px; line-height: normal }", AUDIT_TEXT_PARA);
+        assert_eq!(imgalt_rect(&mut e, "p").3.round(), 40.0, "today: unchanged (browser: over 50)");
+    }
+
+    /// (44) KNOWN DEFECT: `::first-letter { font-size: 48px }`. Browser: the line about 55px. Today: 18. Cause: rules
+    /// on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never
+    /// styled. Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_size_known_defect() {
+        let r = audit_text_rect("#p::first-letter { font-size: 48px }", r#"<div id="p">Hello</div>"#, "p");
+        assert!(r.3 < 20.0, "today: unchanged ({}; browser: about 55)", r.3);
+    }
+
+    /// (44) KNOWN DEFECT: `::first-letter { color: red }`. Browser: a red H. Today: no red. Cause: rules on this
+    /// pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_color_known_defect() {
+        let e = audit_css_engine("#p::first-letter { color: rgb(255, 0, 0) }", r#"<div id="p" style="font-size:30px;line-height:40px">Hello</div>"#);
+        let n = (0..40).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert_eq!(n, 0, "today: not red (browser: a red H)");
+    }
+
+    /// (44) KNOWN DEFECT: a floated 48px `::first-letter` drop cap. Browser: line 2 starts right of the cap (x > 20).
+    /// Today: at x 1. Cause: rules on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in
+    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_drop_cap_known_defect() {
+        let e = audit_css_engine("#p::first-letter { float: left; font-size: 48px; line-height: 1 }", AUDIT_TEXT_PARA);
+        let ink = audit_text_ink_x(&e, 0, 260, 23, 37);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: no drop cap ({ink:?})");
+    }
+
+    /// (44) KNOWN DEFECT: `CSS.supports('initial-letter', '2')`. Browser: true (Chrome 110+). Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `initial-letter` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-CSS-INITIAL-LETTER.
+    #[test]
+    fn audit_text_initial_letter_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('initial-letter', '2')"), "false", "today: unsupported (browser: true)");
+    }
+
+    // (45) lists
+
+    /// (45) a `disc` marker paints ink left of the li (outside, in its 40px padding).
+    #[test]
+    fn audit_text_list_disc_marker() {
+        let e = audit_css_engine("", r#"<ul style="margin:0;padding-left:40px;line-height:20px"><li>x</li></ul>"#);
+        assert!(imgalt_ink(&e, 0, 39, 0, 20) > 0, "browser: a disc");
+    }
+
+    /// (45) `list-style-type: none` paints no marker.
+    #[test]
+    fn audit_text_list_none_marker() {
+        let e = audit_css_engine("", r#"<ul style="margin:0;padding-left:40px;line-height:20px;list-style-type:none"><li>x</li></ul>"#);
+        assert_eq!(imgalt_ink(&e, 0, 39, 0, 20), 0, "browser: no marker");
+    }
+
+    /// (45) `<ol start=100>`: the marker "100." reaches 8+px further left than "1.".
+    #[test]
+    fn audit_text_list_ol_start() {
+        let e = audit_css_engine("", r#"<ol style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol start="100" style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 8 < a && a < 9999, "browser: wider marker ({a} vs {b})");
+    }
+
+    /// (45) `upper-roman` item 8 ("VIII.") reaches 10+px further left than decimal "8.".
+    #[test]
+    fn audit_text_list_upper_roman() {
+        let e = audit_css_engine("", r#"<ol start="8" style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol start="8" style="margin:0;padding-left:60px;line-height:20px;list-style-type:upper-roman"><li>x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 10 < a && a < 9999, "browser: roman wider ({a} vs {b})");
+    }
+
+    /// (45) the computed `list-style-type: lower-alpha` reads back "lower-alpha".
+    #[test]
+    fn audit_text_list_lower_alpha_computed() {
+        let mut e = audit_css_engine("", r#"<ol id="o" style="list-style-type:lower-alpha"><li>x</li></ol>"#);
+        assert_eq!(audit_css_cs(&mut e, "o", "list-style-type"), "lower-alpha");
+    }
+
+    /// (45) an outside marker leaves the li's text at the content edge (x 40).
+    #[test]
+    fn audit_text_list_outside_text_at_edge() {
+        let r = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px"><li><span id="t">x</span></li></ul>"#, "t");
+        assert!((r.0 - 40.0).abs() < 0.6, "browser: 40 ({})", r.0);
+    }
+
+    /// (45) KNOWN DEFECT: `list-style-position: inside`. Browser: the text starts after the in-box marker (x > 50).
+    /// Today: at 40 (the marker stays outside). Cause: layout_core has no `list-style-position` arm (only js/cssom.rs /
+    /// js/typed_om.rs name it). Owed AETHER-LIST-STYLE-POSITION (SR1258's word).
+    #[test]
+    fn audit_text_list_inside_moves_text_known_defect() {
+        let r = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px;list-style-position:inside"><li><span id="t">x</span></li></ul>"#, "t");
+        assert!((r.0 - 40.0).abs() < 0.6, "today: 40 ({}; browser: past 50)", r.0);
+    }
+
+    /// (45) `<ol reversed>` of ten items: the first marker ("10.") reaches 5+px further left than the last ("1.").
+    #[test]
+    fn audit_text_list_reversed() {
+        let items = "<li>x</li>".repeat(10);
+        let e = audit_css_engine("", &format!(r#"<ol reversed style="margin:0;padding-left:60px;line-height:20px">{items}</ol>"#));
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 180, 200).map_or(9999, |v| v.0));
+        assert!(a + 5 < b && b < 9999, "browser: 10 first ({a} vs {b})");
+    }
+
+    /// (45) `<li value=100>`: its marker reaches 8+px further left than a plain first item's.
+    #[test]
+    fn audit_text_list_li_value() {
+        let e = audit_css_engine("", r#"<ol style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol style="margin:0;padding-left:60px;line-height:20px"><li value="100">x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 8 < a && a < 9999, "browser: wider marker ({a} vs {b})");
+    }
+
+    /// (45) nested `counters(item, ".")`: the inner "1.1 " prefix is 11 .. 16px wider than the outer "1 ".
+    #[test]
+    fn audit_text_list_nested_counters() {
+        let mut e = audit_css_engine(
+            "ol { counter-reset: item; list-style: none; margin: 0; padding: 0 } li::before { content: counters(item, \".\") \" \"; counter-increment: item }",
+            r#"<ol><li><span id="o">x</span><ol><li><span id="i">x</span></li></ol></li></ol>"#,
+        );
+        let d = imgalt_rect(&mut e, "i").0 - imgalt_rect(&mut e, "o").0;
+        assert!((11.0..16.0).contains(&d), "browser: about 13.35 ({d})");
+    }
+
+    /// (45) `li::marker { color: red }` paints a red marker.
+    #[test]
+    fn audit_text_list_marker_color() {
+        let e = audit_css_engine("li::marker { color: rgb(255, 0, 0) }", r#"<ul style="margin:0;padding-left:40px;line-height:20px"><li>x</li></ul>"#);
+        let n = (0..20).flat_map(|y| (0..39).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert!(n > 0, "browser: red marker");
+    }
+
+    /// (45) `li::marker { content: "MMMM" }` paints the string as the marker (ink from x < 60 in a 100px padding).
+    #[test]
+    fn audit_text_list_marker_content() {
+        let e = audit_css_engine("li::marker { content: \"MMMM\" }", r#"<ul style="margin:0;padding-left:100px;line-height:20px"><li>x</li></ul>"#);
+        let l = audit_text_ink_x(&e, 0, 99, 0, 20).map_or(9999, |v| v.0);
+        assert!(l < 60, "browser: the string ({l})");
+    }
+
+    // (46) quotes
+
+    /// (46) `<q>` paints its quotes: wider than its text by more than 5px.
+    #[test]
+    fn audit_text_q_quotes_paint() {
+        let mut e = audit_css_engine("", r#"<div><span id="a"><q>x</q></span></div><div><span id="b">x</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > b + 5.0, "browser: quoted ({a} vs {b})");
+    }
+
+    /// (46) a custom `quotes: "<<" ">>"` is used by open-quote / close-quote: over 15px wider than the default quotes.
+    #[test]
+    fn audit_text_custom_quotes() {
+        let mut e = audit_css_engine("#a q { quotes: \"<<\" \">>\" }", r#"<div><span id="a"><q>x</q></span></div><div><span id="b"><q>x</q></span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > b + 15.0, "browser: the custom marks ({a} vs {b})");
+    }
+
+    // (47) accepted values: text-wrap, text-rendering, font smoothing, caret-color, white-space longhands
+
+    /// (47) KNOWN DEFECT: `text-wrap: balance`, eleven 35.6px words in 300px. Browser: 6 / 5, line 1 ending before x
+    /// 260. Today: greedy, line 1 to 275. Cause: unaos/libs/web/layout_core/src/css.rs:4469-4470 records `balance` as
+    /// `text-wrap-style:` and drops it. Owed AETHER-CSS-TEXT-WRAP-STYLE.
+    #[test]
+    fn audit_text_wrap_balance_known_defect() {
+        let words = vec!["aaaa"; 11].join(" ");
+        let e = audit_css_engine("", &format!(r#"<div style="width:300px;line-height:20px;text-wrap:balance">{words}</div>"#));
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 265), "today: greedy ({ink:?})");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('text-wrap', 'pretty')`. Browser: true (Chrome 117+). Today: false. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:4469-4470 records `pretty` as `text-wrap-style:` and drops it, so the
+    /// @supports oracle (handlers/aether/src/css/mod.rs:1919-1922) answers false. Owed AETHER-CSS-TEXT-WRAP-STYLE.
+    #[test]
+    fn audit_text_wrap_pretty_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('text-wrap', 'pretty')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('text-rendering', 'optimizeLegibility')`. Browser: true. Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `text-rendering` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-CSS-TEXT-RENDERING-HINTS.
+    #[test]
+    fn audit_text_rendering_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('text-rendering', 'optimizeLegibility')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('-webkit-font-smoothing', 'antialiased')`. Browser: true (fairly sure Blink
+    /// parses it everywhere). Today: false. Cause: handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported`
+    /// answers false: `-webkit-font-smoothing` is not a property Aether parses (`property_supported` /
+    /// `declaration_parses`). Owed AETHER-CSS-TEXT-RENDERING-HINTS.
+    #[test]
+    fn audit_text_font_smoothing_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('-webkit-font-smoothing', 'antialiased')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) the computed `caret-color` reads back "rgb(255, 0, 0)".
+    #[test]
+    fn audit_text_caret_color_computed() {
+        let mut e = audit_css_engine("", r#"<input id="i" style="caret-color:rgb(255,0,0)">"#);
+        assert_eq!(audit_css_cs(&mut e, "i", "caret-color"), "rgb(255, 0, 0)");
+    }
+
+    /// (47) the longhand `white-space-collapse: preserve` keeps spaces (17.8 wider than "a b").
+    #[test]
+    fn audit_text_white_space_collapse_preserve() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space-collapse:preserve">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    /// (47) the longhand `text-wrap-mode: nowrap` keeps one line.
+    #[test]
+    fn audit_text_wrap_mode_nowrap() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;line-height:20px;text-wrap-mode:nowrap">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    // (48) <br> and clear; <pre> in flex
+
+    /// (48) `<br clear="all">` moves the next line below a 50px float.
+    #[test]
+    fn audit_text_br_clear_attribute() {
+        let r = audit_text_rect("", r#"<div style="float:left;width:50px;height:50px"></div>aa<br clear="all"><span id="s">bb</span>"#, "s");
+        assert!(r.1 >= 49.5, "browser: below the float ({})", r.1);
+    }
+
+    /// (48) `<br style="clear: both">` does the same.
+    #[test]
+    fn audit_text_br_clear_style() {
+        let r = audit_text_rect("", r#"<div style="float:left;width:50px;height:50px"></div>aa<br style="clear:both"><span id="s">bb</span>"#, "s");
+        assert!(r.1 >= 49.5, "browser: below the float ({})", r.1);
+    }
+
+    /// (48) a `<pre>` flex item keeps its newline: two 20px lines.
+    #[test]
+    fn audit_text_pre_in_flex() {
+        let r = audit_text_rect("", "<div style=\"display:flex\"><pre id=\"p\" style=\"margin:0;line-height:20px\">a\nb</pre></div>", "p");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    // (49) intrinsic widths
+
+    /// (49) KNOWN DEFECT: a float in a zero-width box. Browser: its min-content, the longest word (53). Today: 107, its
+    /// max-content. Cause: the shrink-to-fit road excludes floats
+    /// (unaos/libs/web/layout_core/src/blockwidth.rs:211-219); the float's width comes from taffy's fit and answers
+    /// max-content (not traced further). Owed AETHER-LAYOUT-FLOAT-SHRINK-MIN.
+    #[test]
+    fn audit_text_min_content_longest_word_float_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aaaaaa</span></div><div style="width:0"><div id="f" style="float:left">aa aaaaaa aaa</div></div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!(f > w + 40.0, "today: max-content ({w} vs {f})");
+    }
+
+    /// (49) `width: min-content` is the longest word.
+    #[test]
+    fn audit_text_min_content_keyword() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aaaaaa</span></div><div id="f" style="width:min-content">aa aaaaaa aaa</div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!((w - f).abs() < 1.0, "browser: equal ({w} vs {f})");
+    }
+
+    /// (49) `width: max-content` is the unbroken line.
+    #[test]
+    fn audit_text_max_content_keyword() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aa aaaaaa aaa</span></div><div id="f" style="width:max-content">aa aaaaaa aaa</div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!((w - f).abs() < 1.0, "browser: equal ({w} vs {f})");
+    }
+
+    // (50) ch / ex / lh units
+
+    /// (50) `10ch` is ten advances of "0": 89 (88 .. 90).
+    #[test]
+    fn audit_text_unit_ch() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:10ch;height:1px"></div>"#, "d");
+        assert!((88.0..90.0).contains(&r.2), "browser: 89 ({})", r.2);
+    }
+
+    /// (50) `10ex` is ten x-heights: about 83 (75 .. 92).
+    #[test]
+    fn audit_text_unit_ex() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:10ex;height:1px"></div>"#, "d");
+        assert!((75.0..92.0).contains(&r.2), "browser: about 83 ({})", r.2);
+    }
+
+    /// (50) KNOWN DEFECT: `height: 2lh` under `line-height: 25px`. Browser: 50. Today: 0 (dropped). Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:2703-2711 `font_unit_px` has no `lh` / `rlh` arm. Owed AETHER-CSS-LH-UNIT.
+    #[test]
+    fn audit_text_unit_lh_known_defect() {
+        let r = audit_text_rect("", r#"<div style="line-height:25px"><div id="d" style="height:2lh"></div></div>"#, "d");
+        assert_eq!(r.3.round(), 0.0, "today: dropped (browser: 50)");
+    }
+
+    // (51) DOM text geometry, selection, innerText
+
+    const AUDIT_TEXT_TWO_LINES: &str = r#"<div id="d" style="width:100px;line-height:20px">aaaa bbbb cccc dddd</div>"#;
+
+    /// (51) KNOWN DEFECT: `Range.getClientRects()` over a text node on two lines. Browser: 2. Today: throws (not a
+    /// function). Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
+    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    #[test]
+    fn audit_text_range_client_rects_known_defect() {
+        let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getClientRects().length; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 2)");
+    }
+
+    /// (51) KNOWN DEFECT: `Range.getBoundingClientRect()` over the same text. Browser: height about 38.4. Today:
+    /// throws. Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
+    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    #[test]
+    fn audit_text_range_bounding_rect_known_defect() {
+        let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getBoundingClientRect().height; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: about 38.4)");
+    }
+
+    /// (51) KNOWN DEFECT: `document.caretPositionFromPoint(10, 10)` over "aaaa". Browser: "3:1" (the text node, offset
+    /// 1; Chrome 128+). Today: throws. Cause: no `caretPositionFromPoint` anywhere in handlers/aether/src/js/ (grep).
+    /// Owed AETHER-CARET-FROM-POINT.
+    #[test]
+    fn audit_text_caret_position_from_point_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var p = document.caretPositionFromPoint(10, 10); return p.offsetNode.nodeType + ':' + p.offset; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+    }
+
+    /// (51) KNOWN DEFECT: `document.caretRangeFromPoint(10, 10)`. Browser: "3:1". Today: throws. Cause: no
+    /// `caretRangeFromPoint` anywhere in handlers/aether/src/js/ (grep). Owed AETHER-CARET-FROM-POINT.
+    #[test]
+    fn audit_text_caret_range_from_point_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.caretRangeFromPoint(10, 10); return r.startContainer.nodeType + ':' + r.startOffset; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+    }
+
+    /// (51) `Selection.toString()` across two blocks puts a newline between them: "one\ntwo".
+    #[test]
+    fn audit_text_selection_to_string_blocks() {
+        let mut e = audit_css_engine("", r#"<div id="a">one</div><div id="b">two</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var s = getSelection(); s.setBaseAndExtent(document.getElementById('a').firstChild, 0, document.getElementById('b').firstChild, 3); return JSON.stringify(s.toString()); })()");
+        assert_eq!(got, r#""one\ntwo""#);
+    }
+
+    /// (51) `innerText` breaks between blocks: "one\ntwo".
+    #[test]
+    fn audit_text_inner_text_blocks() {
+        let mut e = audit_css_engine("", r#"<div id="w"><div>one</div><div>two</div></div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""one\ntwo""#);
+    }
+
+    /// (51) `innerText` turns `<br>` into a newline: "a\nb".
+    #[test]
+    fn audit_text_inner_text_br() {
+        let mut e = audit_css_engine("", r#"<p id="p">a<br>b</p>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('p').innerText)"), r#""a\nb""#);
+    }
+
+    /// (51) `innerText` puts two required line breaks between paragraphs: "a\n\nb".
+    #[test]
+    fn audit_text_inner_text_paragraphs() {
+        let mut e = audit_css_engine("", r#"<div id="w"><p>a</p><p>b</p></div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""a\n\nb""#);
+    }
+
+    /// (51) `textContent` keeps the source whitespace "  a   b  ".
+    #[test]
+    fn audit_text_text_content_keeps_whitespace() {
+        let mut e = audit_css_engine("", r#"<div id="w">  a   b  </div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').textContent)"), r#""  a   b  ""#);
+    }
+
+    /// (51) `innerText` collapses it as rendered: "a b".
+    #[test]
+    fn audit_text_inner_text_collapses_whitespace() {
+        let mut e = audit_css_engine("", r#"<div id="w">  a   b  </div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""a b""#);
+    }
+
+    /// (51) KNOWN DEFECT: `offsetWidth` of an inline wrapped over two lines. Browser: its fragments' bounding width
+    /// (about 75.6). Today: 36, the first fragment's. Cause: handlers/aether/src/js/cssom.rs:1325 takes the box metrics
+    /// from the first fragment (`offset_held_first`) and :1349 answers its width. Owed AETHER-CSSOM-OFFSET-INLINE-
+    /// BOUNDS.
+    #[test]
+    fn audit_text_offset_width_wrapped_inline_known_defect() {
+        let mut e = audit_css_engine("", r#"<div style="width:100px;line-height:20px">aaaa <span id="s">bbbb cccc dddd</span></div>"#);
+        let w = js_num(&mut e, "document.getElementById('s').offsetWidth");
+        assert!((30.0..40.0).contains(&w), "today: the first fragment ({w}; browser: about 75.6)");
+    }
+
+    // ---- AETHERAUDITPLATFORMAPIS (LEDGER SR1276): the platform-API audit (named tail block) ----
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): one RFC 6455 echo loop for `audit_api_server`'s `/ws`: each (unfragmented)
+    /// client frame is unmasked and sent back unmasked; a ping answers a pong; a close frame is echoed and ends it.
+    fn audit_api_ws_echo(rd: &mut impl std::io::Read, w: &mut std::net::TcpStream) {
+        use std::io::Write;
+        loop {
+            let mut h = [0u8; 2];
+            if rd.read_exact(&mut h).is_err() {
+                return;
+            }
+            let op = h[0] & 0x0f;
+            let mut len = (h[1] & 0x7f) as usize;
+            if len == 126 {
+                let mut b = [0u8; 2];
+                if rd.read_exact(&mut b).is_err() {
+                    return;
+                }
+                len = u16::from_be_bytes(b) as usize;
+            } else if len == 127 {
+                let mut b = [0u8; 8];
+                if rd.read_exact(&mut b).is_err() {
+                    return;
+                }
+                len = u64::from_be_bytes(b) as usize;
+            }
+            let mut mask = [0u8; 4];
+            if h[1] & 0x80 != 0 && rd.read_exact(&mut mask).is_err() {
+                return;
+            }
+            let mut p = vec![0u8; len];
+            if rd.read_exact(&mut p).is_err() {
+                return;
+            }
+            if h[1] & 0x80 != 0 {
+                for (i, b) in p.iter_mut().enumerate() {
+                    *b ^= mask[i % 4];
+                }
+            }
+            if op == 0xA {
+                continue;
+            }
+            let mut f = vec![0x80 | if op == 0x9 { 0xA } else { op }];
+            if p.len() < 126 {
+                f.push(p.len() as u8);
+            } else {
+                f.push(126);
+                f.extend_from_slice(&(p.len() as u16).to_be_bytes());
+            }
+            f.extend_from_slice(&p);
+            if w.write_all(&f).is_err() || op == 0x8 {
+                return;
+            }
+        }
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): `audit_js_server`'s shape (127.0.0.1:0, a detached accept thread, a detached
+    /// thread per connection, never joined; every socket reads with a 5 s timeout) for the routes that need the
+    /// request: `/echo` (JSON of method, content-type, x-test, cookie, body; `X-Reply: r1`), `/redir` (302 to /echo),
+    /// `/teapot` (418), `/setcookie` (an HttpOnly and a script-visible cookie), `/noacao` (no CORS header), `/stream`
+    /// (three writes), `/page.html`, `/sse` (one event), `/lib.js`, OPTIONS (a preflight allowing x-test, except
+    /// `/nopre`), `/ws` (an RFC 6455 echo), `/text`, `/slow` (3 s), `/data.json`; anything else 404.
+    fn audit_api_server() -> u16 {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                std::thread::spawn(move || {
+                    let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut hs: Vec<(String, String)> = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if !rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':') {
+                            hs.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+                        }
+                    }
+                    let hv = |k: &str| hs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                    let mut body = vec![0u8; hv("content-length").parse::<usize>().unwrap_or(0)];
+                    let _ = rd.read_exact(&mut body);
+                    let mut it = first.split_whitespace();
+                    let method = it.next().unwrap_or("GET").to_string();
+                    let path = it.next().unwrap_or("/").to_string();
+                    if method == "OPTIONS" {
+                        let allow = if path == "/nopre" { "" } else { "Access-Control-Allow-Headers: x-test, content-type\r\n" };
+                        let _ = c.write_all(format!("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT\r\n{allow}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+                        return;
+                    }
+                    if path == "/ws" {
+                        let key = gneiss_pal::api::http::ws::accept_key(&hv("sec-websocket-key"));
+                        let _ = c.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key}\r\n\r\n").as_bytes());
+                        audit_api_ws_echo(&mut rd, &mut c);
+                        return;
+                    }
+                    if path == "/stream" {
+                        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 9\r\nConnection: close\r\n\r\n");
+                        for part in [b"aaa", b"bbb", b"ccc"] {
+                            let _ = c.write_all(part);
+                            let _ = c.flush();
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                        }
+                        return;
+                    }
+                    if path == "/sse" {
+                        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\ndata: hi\n\n");
+                        let _ = c.flush();
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        return;
+                    }
+                    if path == "/slow" {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                    }
+                    let echo = serde_json::json!({ "m": method, "ct": hv("content-type"), "h": hv("x-test"), "cookie": hv("cookie"), "body": String::from_utf8_lossy(&body) }).to_string();
+                    let (status, ty, extra, body): (&str, &str, &str, String) = match path.as_str() {
+                        "/echo" | "/nopre" => ("200 OK", "application/json", "X-Reply: r1\r\n", echo),
+                        "/redir" => ("302 Found", "text/plain", "Location: /echo\r\n", String::new()),
+                        "/teapot" => ("418 I'm a teapot", "text/plain", "", "tea".into()),
+                        "/setcookie" => ("200 OK", "text/plain", "Set-Cookie: auditapi_ho=1; HttpOnly; Path=/\r\nSet-Cookie: auditapi_vis=2; Path=/\r\n", "set".into()),
+                        "/noacao" => ("200 OK", "text/plain", "", "secret".into()),
+                        "/page.html" => ("200 OK", "text/html", "", "<!doctype html><p id=\"x\">doc</p>".into()),
+                        "/lib.js" => ("200 OK", "text/javascript", "", "self.libv = 5;".into()),
+                        "/data.json" => ("200 OK", "application/json", "", "{\"n\":7}".into()),
+                        "/text" | "/slow" => ("200 OK", "text/plain", "", "hello".into()),
+                        _ => ("404 Not Found", "text/plain", "", String::new()),
+                    };
+                    let acao = if path == "/noacao" { "" } else { "Access-Control-Allow-Origin: *\r\n" };
+                    let _ = c.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {ty}\r\n{acao}{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): `audit_js_net`'s shape on `audit_api_server`: `PORT2` in `setup` is a second
+    /// `audit_api_server` (another origin), `PORT` the page's, `DEAD` a refused port.
+    fn audit_api_net(body: &str, setup: &str) -> crate::AetherEngine {
+        let port = audit_api_server();
+        let mut e = fontface_net_engine(port, body);
+        let mut src = setup.to_string();
+        if src.contains("PORT2") {
+            src = src.replace("PORT2", &audit_api_server().to_string());
+        }
+        let src = src.replace("PORT", &port.to_string()).replace("DEAD", &audit_js_dead_port().to_string());
+        js_page_eval(&mut e, &format!("try {{ {src} }} catch (x) {{ L('throw:' + x) }}; ''"));
+        e
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): a generous wait for async work: up to 400 live-loop frames 10 ms apart
+    /// (at least 4 s of wall clock) until the log reads `want`; answers the log.
+    fn audit_api_frames(e: &mut crate::AetherEngine, want: &str) -> String {
+        for _ in 0..400 {
+            if live_loop_frames(e, want, 1) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        live_loop_log(e)
+    }
+
+    // -- fetch --
+
+    /// fetch `text()`. Chromium: `txt:hello`.
+    #[test]
+    fn audit_api_fetch_text() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text(); }).then(function (t) { L('txt:' + t); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "txt:hello"), "txt:hello");
+    }
+
+    /// fetch `blob()`: size and the content type. Chromium: `blob:5:text/plain`.
+    #[test]
+    fn audit_api_fetch_blob() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.blob(); }).then(function (b) { L('blob:' + b.size + ':' + b.type); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "blob:5:text/plain"), "blob:5:text/plain");
+    }
+
+    /// fetch `arrayBuffer()`. Chromium: `ab:5:true`.
+    #[test]
+    fn audit_api_fetch_array_buffer() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.arrayBuffer(); }).then(function (b) { L('ab:' + b.byteLength + ':' + (b instanceof ArrayBuffer)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "ab:5:true"), "ab:5:true");
+    }
+
+    /// a 418 resolves with its status, statusText and `ok` false. Chromium: `418:I'm a teapot:false`.
+    #[test]
+    fn audit_api_fetch_status_text() {
+        let mut e = audit_api_net("", "fetch('/teapot').then(function (r) { L(r.status + ':' + r.statusText + ':' + r.ok); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "418:I'm a teapot:false"), "418:I'm a teapot:false");
+    }
+
+    /// `headers.get` is case-insensitive. Chromium: `h:r1:application/json`.
+    #[test]
+    fn audit_api_fetch_headers_get() {
+        let mut e = audit_api_net("", "fetch('/echo').then(function (r) { L('h:' + r.headers.get('X-REPLY') + ':' + r.headers.get('content-type')); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "h:r1:application/json"), "h:r1:application/json");
+    }
+
+    /// iterating response headers yields lower-case names in sorted order. Chromium: `it:true:true:true`.
+    #[test]
+    fn audit_api_fetch_headers_iteration() {
+        let mut e = audit_api_net("", "fetch('/echo').then(function (r) { var k = Array.from(r.headers.keys()); L('it:' + (k.join() === k.slice().sort().join()) + ':' + (k.indexOf('x-reply') >= 0) + ':' + k.every(function (x) { return x === x.toLowerCase(); })); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "it:true:true:true"), "it:true:true:true");
+    }
+
+    /// POST of a JSON body with an explicit content-type reaches the server as sent. Chromium: `post:POST:application/json:{"a":1}`.
+    #[test]
+    fn audit_api_fetch_post_json() {
+        let mut e = audit_api_net("", "fetch('/echo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ a: 1 }) }).then(function (r) { return r.json(); }).then(function (j) { L('post:' + j.m + ':' + j.ct + ':' + j.body); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "post:POST:application/json:{\"a\":1}"), "post:POST:application/json:{\"a\":1}");
+    }
+
+    /// a FormData body sets `multipart/form-data; boundary=` and carries the field. Chromium: `fd:true:true`.
+    #[test]
+    fn audit_api_fetch_form_data_body() {
+        let mut e = audit_api_net("", "var fd = new FormData(); fd.append('a', '1'); fetch('/echo', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) { L('fd:' + (j.ct.indexOf('multipart/form-data; boundary=') == 0) + ':' + (j.body.indexOf('name=\"a\"') >= 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "fd:true:true"), "fd:true:true");
+    }
+
+    /// a URLSearchParams body sets the urlencoded content type. Chromium:
+    /// `usp:application/x-www-form-urlencoded;charset=UTF-8:a=1&b=x+y`.
+    #[test]
+    fn audit_api_fetch_url_search_params_body() {
+        let mut e = audit_api_net("", "fetch('/echo', { method: 'POST', body: new URLSearchParams({ a: '1', b: 'x y' }) }).then(function (r) { return r.json(); }).then(function (j) { L('usp:' + j.ct + ':' + j.body); }, function (x) { L('rej:' + x); })");
+        let want = "usp:application/x-www-form-urlencoded;charset=UTF-8:a=1&b=x+y";
+        assert_eq!(audit_api_frames(&mut e, want), want);
+    }
+
+    /// `redirect: 'follow'` (the default): `redirected` true, `url` the final one. Chromium: `rd:true:true:200`.
+    #[test]
+    fn audit_api_fetch_redirect_follow() {
+        let mut e = audit_api_net("", "fetch('/redir', { redirect: 'follow' }).then(function (r) { L('rd:' + r.redirected + ':' + /\\/echo$/.test(r.url) + ':' + r.status); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "rd:true:true:200"), "rd:true:true:200");
+    }
+
+    /// a refused connection rejects with a TypeError. Chromium: `nf:TypeError:true`.
+    #[test]
+    fn audit_api_fetch_network_failure_type_error() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:DEAD/').then(function () { L('nf:resolved'); }, function (x) { L('nf:' + x.name + ':' + (x instanceof TypeError)); })");
+        assert_eq!(audit_api_frames(&mut e, "nf:TypeError:true"), "nf:TypeError:true");
+    }
+
+    /// the network-failure TypeError's message is Chromium's `Failed to fetch` (apps match on it). Chromium: `msg:Failed to fetch`.
+    #[test]
+    fn audit_api_fetch_network_failure_message() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:DEAD/').then(function () { L('msg:resolved'); }, function (x) { L('msg:' + x.message); })");
+        assert_eq!(audit_api_frames(&mut e, "msg:Failed to fetch"), "msg:Failed to fetch");
+    }
+
+    /// after `abort()`, `signal.aborted` and an AbortError DOMException `reason`, synchronously. Chromium: `true:AbortError:true`.
+    #[test]
+    fn audit_api_fetch_abort_signal_state() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new AbortController(); c.abort(); return c.signal.aborted + ':' + c.signal.reason.name + ':' + (c.signal.reason instanceof DOMException); })()"), "true:AbortError:true");
+    }
+
+    /// a fetch under `AbortSignal.timeout(50)` rejects with TimeoutError. Chromium: `to:TimeoutError`.
+    #[test]
+    fn audit_api_fetch_abort_signal_timeout() {
+        let mut e = audit_api_net("", "fetch('/slow', { signal: AbortSignal.timeout(50) }).then(function () { L('to:resolved'); }, function (x) { L('to:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "to:TimeoutError"), "to:TimeoutError");
+    }
+
+    /// `credentials` / `mode` / `cache` / `referrerPolicy` init members are accepted. Chromium: `opt:true`.
+    #[test]
+    fn audit_api_fetch_init_options_accepted() {
+        let mut e = audit_api_net("", "fetch('/text', { credentials: 'include', mode: 'cors', cache: 'no-store', referrerPolicy: 'no-referrer' }).then(function (r) { L('opt:' + r.ok); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "opt:true"), "opt:true");
+    }
+
+    /// `new Request` resolves its url against the page and keeps method and headers. Chromium: `POST:true:v`.
+    #[test]
+    fn audit_api_request_constructor() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/x?y=1', { method: 'POST', headers: { 'X-Test': 'v' }, body: 'b' }); return q.method + ':' + (q.url === location.origin + '/x?y=1') + ':' + q.headers.get('x-test'); })()"), "POST:true:v");
+    }
+
+    /// `Request.clone()` keeps url and method. Chromium: `true:PUT`.
+    #[test]
+    fn audit_api_request_clone() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/c', { method: 'PUT' }); var k = q.clone(); return (k.url === q.url) + ':' + k.method; })()"), "true:PUT");
+    }
+
+    /// `new Response(body, init)`: status, ok, headers, json(). Chromium: `resp:201:true:v:1`.
+    #[test]
+    fn audit_api_response_constructor() {
+        let mut e = audit_js_page("", "", "var r = new Response('{\"a\":1}', { status: 201, headers: { 'X-K': 'v' } }); r.json().then(function (j) { L('resp:' + r.status + ':' + r.ok + ':' + r.headers.get('x-k') + ':' + j.a); })");
+        assert_eq!(live_loop_frames(&mut e, "resp:201:true:v:1", 100), "resp:201:true:v:1");
+    }
+
+    /// the static `Response.json()` sets application/json. Chromium: `rj:application/json:2`.
+    #[test]
+    fn audit_api_response_json_static() {
+        let mut e = audit_js_page("", "", "var r = Response.json({ a: 2 }); r.json().then(function (j) { L('rj:' + r.headers.get('content-type') + ':' + j.a); })");
+        assert_eq!(live_loop_frames(&mut e, "rj:application/json:2", 100), "rj:application/json:2");
+    }
+
+    /// Headers append combines with `, `; set / delete / has. Chromium: `1, 2|false|3`.
+    #[test]
+    fn audit_api_headers_constructor_ops() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var h = new Headers({ a: '1' }); h.append('A', '2'); var g = h.get('a'); h.set('b', '3'); h.delete('a'); return g + '|' + h.has('a') + '|' + h.get('b'); })()"), "1, 2|false|3");
+    }
+
+    /// `response.clone()`: both bodies readable. Chromium: `cl:hello:hello`.
+    #[test]
+    fn audit_api_fetch_response_clone() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { var k = r.clone(); return Promise.all([r.text(), k.text()]); }).then(function (t) { L('cl:' + t[0] + ':' + t[1]); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "cl:hello:hello"), "cl:hello:hello");
+    }
+
+    /// reading a body twice: `bodyUsed` true, the second read rejects TypeError. Chromium: `used:true,second:TypeError`.
+    #[test]
+    fn audit_api_fetch_body_used_twice() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text().then(function () { L('used:' + r.bodyUsed); return r.text(); }); }).then(function () { L('second:ok'); }, function (x) { L('second:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "used:true,second:TypeError"), "used:true,second:TypeError");
+    }
+
+    /// `response.body` is a ReadableStream read to `done` with getReader(), chunk by chunk. Chromium: `rd:true:aaabbbccc`.
+    #[test]
+    fn audit_api_fetch_body_reader_chunks() {
+        let mut e = audit_api_net("", "fetch('/stream').then(function (r) { var rd = r.body.getReader(), s = '', isStream = r.body instanceof ReadableStream; function pump() { return rd.read().then(function (c) { if (c.done) { L('rd:' + isStream + ':' + s); return; } s += new TextDecoder().decode(c.value); return pump(); }); } return pump(); }).then(null, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "rd:true:aaabbbccc"), "rd:true:aaabbbccc");
+    }
+
+    /// a ReadableStream request body with `duplex: 'half'` constructs and exposes `request.body`. Chromium: `up:true`.
+    #[test]
+    fn audit_api_request_stream_body_duplex() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/echo', { method: 'POST', body: new ReadableStream(), duplex: 'half' }); return 'up:' + (q.body instanceof ReadableStream); })()"), "up:true");
+    }
+
+    /// KNOWN DEFECT: a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"]
+    /// does not exist, throw a TypeError"). Chromium: `throw:TypeError`. Today: `constructed`. Cause: the Request
+    /// constructor (handlers/aether/src/api/fetch.rs PRELUDE, the init reads at :1209-1242) never reads `duplex`, and
+    /// fetch() refuses every stream body (`streaming request bodies are not supported`, fetch.rs:1461). Owed
+    /// AETHER-FETCH-UPLOAD-STREAM.
+    #[test]
+    fn audit_api_request_stream_body_needs_duplex_known_defect() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "constructed");
+    }
+
+    // -- XMLHttpRequest --
+
+    /// readyState through `onreadystatechange`: 1 at open, then 2, 3, 4. Chromium: `rs:1234`.
+    #[test]
+    fn audit_api_xhr_ready_state_sequence() {
+        let mut e = audit_api_net("", "var rs = [], x = new XMLHttpRequest(); x.onreadystatechange = function () { rs.push(x.readyState); }; x.onloadend = function () { L('rs:' + rs.join('')); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "rs:1234"), "rs:1234");
+    }
+
+    /// the progress event order of a small GET: loadstart first, at least one progress, then load, loadend. Chromium:
+    /// `ev:loadstart,progress,load,loadend` (the NUMBER of progress events is left open: XHR §3.6.9 fires one per chunk
+    /// at most every 50 ms plus one at end-of-body, Aether fires two for this one-chunk body, Chromium's throttle is
+    /// believed to fire one; unsure, so repeats are collapsed).
+    #[test]
+    fn audit_api_xhr_event_order() {
+        let mut e = audit_api_net("", "var ev = [], x = new XMLHttpRequest(); ['loadstart', 'progress', 'load', 'loadend'].forEach(function (t) { x.addEventListener(t, function () { if (ev[ev.length - 1] !== t) { ev.push(t); } if (t == 'loadend') { L('ev:' + ev.join(',')); } }); }); x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "ev:loadstart,progress,load,loadend"), "ev:loadstart,progress,load,loadend");
+    }
+
+    /// the default responseType is '' and responseText the body. Chromium: `rt::hello`.
+    #[test]
+    fn audit_api_xhr_response_text() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.onload = function () { L('rt:' + x.responseType + ':' + x.responseText); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "rt::hello"), "rt::hello");
+    }
+
+    /// responseType arraybuffer. Chromium: `xab:true:5`.
+    #[test]
+    fn audit_api_xhr_array_buffer() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.responseType = 'arraybuffer'; x.onload = function () { L('xab:' + (x.response instanceof ArrayBuffer) + ':' + x.response.byteLength); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xab:true:5"), "xab:true:5");
+    }
+
+    /// responseType blob. Chromium: `xb:true:5:text/plain`.
+    #[test]
+    fn audit_api_xhr_blob() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/text'); x.responseType = 'blob'; x.onload = function () { L('xb:' + (x.response instanceof Blob) + ':' + x.response.size + ':' + x.response.type); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xb:true:5:text/plain"), "xb:true:5:text/plain");
+    }
+
+    /// responseType document parses an HTML response. Chromium: `xd:true:doc`.
+    #[test]
+    fn audit_api_xhr_document() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/page.html'); x.responseType = 'document'; x.onload = function () { L('xd:' + (x.response instanceof Document) + ':' + x.response.getElementById('x').textContent); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xd:true:doc"), "xd:true:doc");
+    }
+
+    /// setRequestHeader reaches the server. Chromium: `srh:v`.
+    #[test]
+    fn audit_api_xhr_set_request_header() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/echo'); x.setRequestHeader('X-Test', 'v'); x.onload = function () { L('srh:' + JSON.parse(x.responseText).h); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "srh:v"), "srh:v");
+    }
+
+    /// getResponseHeader is case-insensitive; getAllResponseHeaders has lower-case `name: value\r\n` lines. Chromium: `gr:r1:true`.
+    #[test]
+    fn audit_api_xhr_get_response_header() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/echo'); x.onload = function () { L('gr:' + x.getResponseHeader('X-Reply') + ':' + (x.getAllResponseHeaders().indexOf('x-reply: r1\\r\\n') >= 0)); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "gr:r1:true"), "gr:r1:true");
+    }
+
+    /// abort() of a sent request: `abort` sees readyState 4 and status 0, then readyState is 0. Chromium: `abort:4:0,after:0`.
+    #[test]
+    fn audit_api_xhr_abort() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/slow'); x.onabort = function () { L('abort:' + x.readyState + ':' + x.status); }; x.onload = function () { L('load'); }; x.send(); x.abort(); L('after:' + x.readyState)");
+        assert_eq!(audit_api_frames(&mut e, "abort:4:0,after:0"), "abort:4:0,after:0");
+    }
+
+    /// `timeout` fires `ontimeout`, readyState 4. Chromium: `to:4`.
+    #[test]
+    fn audit_api_xhr_timeout() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/slow'); x.timeout = 50; x.ontimeout = function () { L('to:' + x.readyState); }; x.onload = function () { L('load'); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "to:4"), "to:4");
+    }
+
+    /// `xhr.upload` is an XMLHttpRequestUpload EventTarget. Chromium: `true:function`.
+    #[test]
+    fn audit_api_xhr_upload_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var x = new XMLHttpRequest(); return (x.upload instanceof XMLHttpRequestUpload) + ':' + typeof x.upload.addEventListener; })()"), "true:function");
+    }
+
+    /// a FormData POST sends multipart. Chromium: `xfd:POST:true`.
+    #[test]
+    fn audit_api_xhr_form_data_post() {
+        let mut e = audit_api_net("", "var fd = new FormData(); fd.append('k', 'v'); var x = new XMLHttpRequest(); x.open('POST', '/echo'); x.onload = function () { var j = JSON.parse(x.responseText); L('xfd:' + j.m + ':' + (j.ct.indexOf('multipart/form-data; boundary=') == 0)); }; x.send(fd)");
+        assert_eq!(audit_api_frames(&mut e, "xfd:POST:true"), "xfd:POST:true");
+    }
+
+    // -- CORS (another loopback port is another origin) --
+
+    /// KNOWN DEFECT: a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no
+    /// preflight). Chromium: `cors:cors:true`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
+    /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
+    /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
+    /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
+    /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
+    #[test]
+    fn audit_api_cors_simple_get_allowed_known_defect() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/text').then(function (r) { L('cors:' + r.type + ':' + r.ok); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+    }
+
+    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Today the refusal comes
+    /// at the preflight AETHER-CORS-PSEUDO-HEADER-PREFLIGHT forces, not at the response check; the page sees the same.)
+    #[test]
+    fn audit_api_cors_missing_header_rejects() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao').then(function (r) { L('nocors:resolved'); }, function (x) { L('nocors:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nocors:TypeError"), "nocors:TypeError");
+    }
+
+    /// KNOWN DEFECT: a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`).
+    /// Chromium: `pf:v`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
+    /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
+    /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
+    /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
+    /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
+    #[test]
+    fn audit_api_cors_preflight_allowed_known_defect() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/echo', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.json(); }).then(function (j) { L('pf:' + j.h); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+    }
+
+    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Today it would reject
+    /// for `:cache-mode` alone: AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.)
+    #[test]
+    fn audit_api_cors_preflight_refused() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('pfno:resolved'); }, function (x) { L('pfno:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "pfno:TypeError"), "pfno:TypeError");
+    }
+
+    /// `mode: 'no-cors'` resolves opaque with status 0. Chromium: `nc:opaque:0`.
+    #[test]
+    fn audit_api_cors_no_cors_opaque() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao', { mode: 'no-cors' }).then(function (r) { L('nc:' + r.type + ':' + r.status); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nc:opaque:0"), "nc:opaque:0");
+    }
+
+    // -- WebSocket, EventSource, beacon --
+
+    /// a loopback WebSocket opens (readyState 1, empty protocol) and echoes text. Chromium: `open:1:,msg:hi`.
+    #[test]
+    fn audit_api_websocket_open_echo_text() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.onopen = function () { L('open:' + ws.readyState + ':' + ws.protocol); ws.send('hi'); }; ws.onmessage = function (e) { L('msg:' + e.data); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "open:1:,msg:hi"), "open:1:,msg:hi");
+    }
+
+    /// binaryType arraybuffer echoes a binary frame as an ArrayBuffer. Chromium: `bin:true:3:2`.
+    #[test]
+    fn audit_api_websocket_binary_array_buffer() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = function () { ws.send(new Uint8Array([1, 2, 3])); }; ws.onmessage = function (e) { L('bin:' + (e.data instanceof ArrayBuffer) + ':' + e.data.byteLength + ':' + new Uint8Array(e.data)[1]); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "bin:true:3:2"), "bin:true:3:2");
+    }
+
+    /// the default binaryType is blob and a binary frame arrives as a Blob. Chromium: `bt:blob:true:3`.
+    #[test]
+    fn audit_api_websocket_binary_blob_default() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); var bt = ws.binaryType; ws.onopen = function () { ws.send(new Uint8Array([1, 2, 3]).buffer); }; ws.onmessage = function (e) { L('bt:' + bt + ':' + (e.data instanceof Blob) + ':' + e.data.size); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "bt:blob:true:3"), "bt:blob:true:3");
+    }
+
+    /// close(4000, 'bye'): the echoed close gives code, reason, wasClean. Chromium: `close:4000:bye:true`.
+    #[test]
+    fn audit_api_websocket_close_code() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.onopen = function () { ws.close(4000, 'bye'); }; ws.onclose = function (e) { L('close:' + e.code + ':' + e.reason + ':' + e.wasClean); }");
+        assert_eq!(audit_api_frames(&mut e, "close:4000:bye:true"), "close:4000:bye:true");
+    }
+
+    /// an EventSource delivers a `data:` event as `message`. Chromium: `sse:hi:1`.
+    #[test]
+    fn audit_api_event_source_message() {
+        let mut e = audit_api_net("", "var es = new EventSource('/sse'); es.onmessage = function (e) { L('sse:' + e.data + ':' + es.readyState); es.close(); }");
+        assert_eq!(audit_api_frames(&mut e, "sse:hi:1"), "sse:hi:1");
+    }
+
+    /// navigator.sendBeacon to a loopback url returns true. Chromium: `true`.
+    #[test]
+    fn audit_api_send_beacon_true() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "navigator.sendBeacon('/echo', 'x')"), "true");
+    }
+
+    // -- Web Storage (the storage fixture held) --
+
+    /// length, key(i), key out of range null, clear. Chromium: `2:a,b:null|0`.
+    #[test]
+    fn audit_api_local_storage_length_key_clear() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_clear");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.clear(); localStorage.setItem('a', '1'); localStorage.setItem('b', '2'); var s = localStorage.length + ':' + [localStorage.key(0), localStorage.key(1)].sort().join() + ':' + localStorage.key(5); localStorage.clear(); return s + '|' + localStorage.length; })()"), "2:a,b:null|0");
+    }
+
+    /// values are coerced to strings; a property write stores an item. Chromium: `string:1|[object Object]|q`.
+    #[test]
+    fn audit_api_local_storage_string_coercion() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_coerce");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.setItem('n', 1); localStorage.setItem('o', {}); localStorage.p = 'q'; return typeof localStorage.getItem('n') + ':' + localStorage.getItem('n') + '|' + localStorage.getItem('o') + '|' + localStorage.getItem('p'); })()"), "string:1|[object Object]|q");
+    }
+
+    /// a 1 MiB value stays under the quota. Chromium: `1048576`.
+    #[test]
+    fn audit_api_local_storage_one_megabyte() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_big");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.setItem('big', 'x'.repeat(1 << 20)); return localStorage.getItem('big').length; })()"), "1048576");
+    }
+
+    /// sessionStorage length and clear. Chromium: `2:0`.
+    #[test]
+    fn audit_api_session_storage_length_clear() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ss");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { sessionStorage.clear(); sessionStorage.setItem('a', '1'); sessionStorage.setItem('b', '2'); var n = sessionStorage.length; sessionStorage.clear(); return n + ':' + sessionStorage.length; })()"), "2:0");
+    }
+
+    // -- cookies (the jar is shared by host: every name is this test's own) --
+
+    /// `max-age=0` deletes a cookie. Chromium: `true:false`.
+    #[test]
+    fn audit_api_cookie_max_age_delete() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_ma=1; path=/'; var a = document.cookie.indexOf('auditapi_ma=1') >= 0; document.cookie = 'auditapi_ma=; max-age=0; path=/'; return a + ':' + (document.cookie.indexOf('auditapi_ma') >= 0); })()"), "true:false");
+    }
+
+    /// a past `expires` deletes a cookie. Chromium: `true:false`.
+    #[test]
+    fn audit_api_cookie_expires_delete() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_ex=1; path=/'; var a = document.cookie.indexOf('auditapi_ex=1') >= 0; document.cookie = 'auditapi_ex=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; return a + ':' + (document.cookie.indexOf('auditapi_ex') >= 0); })()"), "true:false");
+    }
+
+    /// `SameSite=Lax` and `SameSite=None; Secure` (on https) are accepted. Chromium: `true:true`.
+    #[test]
+    fn audit_api_cookie_same_site_accepted() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_lax=1; SameSite=Lax; path=/'; document.cookie = 'auditapi_none=1; SameSite=None; Secure; path=/'; return (document.cookie.indexOf('auditapi_lax=1') >= 0) + ':' + (document.cookie.indexOf('auditapi_none=1') >= 0); })()"), "true:true");
+    }
+
+    /// `document.cookie` joins cookies with `; `. Chromium: `true`.
+    #[test]
+    fn audit_api_cookie_join_separator() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_j1=1; path=/'; document.cookie = 'auditapi_j2=2; path=/'; var p = document.cookie.split('; '); return p.indexOf('auditapi_j1=1') >= 0 && p.indexOf('auditapi_j2=2') >= 0; })()"), "true");
+    }
+
+    /// a loopback `Set-Cookie: ...; HttpOnly` is hidden from script and sent back; its sibling is visible. Chromium:
+    /// `dc:true:false,sent:true`.
+    #[test]
+    fn audit_api_cookie_http_only() {
+        let mut e = audit_api_net("", "fetch('/setcookie').then(function () { L('dc:' + /auditapi_vis=2/.test(document.cookie) + ':' + /auditapi_ho/.test(document.cookie)); return fetch('/echo').then(function (r) { return r.json(); }); }).then(function (j) { L('sent:' + /auditapi_ho=1/.test(j.cookie)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "dc:true:false,sent:true"), "dc:true:false,sent:true");
+    }
+
+    // -- IndexedDB (the storage fixture held) --
+
+    /// open with an upgrade: oldVersion 0, newVersion 1, the store created. Chromium: `up:0:1,ok:true`.
+    #[test]
+    fn audit_api_idb_open_upgrade() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_up");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function (e) { L('up:' + e.oldVersion + ':' + e.newVersion); q.result.createObjectStore('s'); }; q.onsuccess = function () { L('ok:' + q.result.objectStoreNames.contains('s')); }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "up:0:1,ok:true"), "up:0:1,ok:true");
+    }
+
+    /// put then get in transactions. Chromium: `get:5`.
+    #[test]
+    fn audit_api_idb_put_get() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_put");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { q.result.createObjectStore('s'); }; q.onsuccess = function () { var db = q.result, tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put({ v: 5 }, 'k'); tx.oncomplete = function () { var g = db.transaction('s').objectStore('s').get('k'); g.onsuccess = function () { L('get:' + g.result.v); }; }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "get:5"), "get:5");
+    }
+
+    /// a cursor walks keys in order. Chromium: `cur:a,b,c`.
+    #[test]
+    fn audit_api_idb_cursor() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_cur");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { var s = q.result.createObjectStore('s'); s.put(2, 'b'); s.put(1, 'a'); s.put(3, 'c'); }; q.onsuccess = function () { var ks = [], c = q.result.transaction('s').objectStore('s').openCursor(); c.onsuccess = function () { var k = c.result; if (k) { ks.push(k.key); k.continue(); } else { L('cur:' + ks.join()); } }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "cur:a,b,c"), "cur:a,b,c");
+    }
+
+    /// an index looks a record up by its indexed field. Chromium: `idx:1`.
+    #[test]
+    fn audit_api_idb_index() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_idx");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { var s = q.result.createObjectStore('s', { keyPath: 'id' }); s.createIndex('by', 'n'); s.put({ id: 1, n: 'x' }); s.put({ id: 2, n: 'y' }); }; q.onsuccess = function () { var g = q.result.transaction('s').objectStore('s').index('by').get('x'); g.onsuccess = function () { L('idx:' + g.result.id); }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "idx:1"), "idx:1");
+    }
+
+    /// deleteDatabase, then a fresh open upgrades from 0 again. Chromium: `del,re:0`.
+    #[test]
+    fn audit_api_idb_delete_database() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_del");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { q.result.createObjectStore('s'); }; q.onsuccess = function () { q.result.close(); var d = indexedDB.deleteDatabase('auditapi_db'); d.onsuccess = function () { L('del'); var r = indexedDB.open('auditapi_db', 1); r.onupgradeneeded = function (e) { L('re:' + e.oldVersion); }; }; d.onerror = function () { L('delerr'); }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "del,re:0"), "del,re:0");
+    }
+
+    // -- Cache API, service worker, storage estimate (the storage fixture held) --
+
+    /// `caches` put / match round trip on a loopback (secure) origin. Chromium: `cache:true:x`.
+    #[test]
+    fn audit_api_cache_put_match() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_cache");
+        let mut e = audit_api_net("", "var has = 'caches' in window; caches.open('auditapi_c').then(function (c) { return c.put('/k', new Response('x')).then(function () { return c.match('/k'); }); }).then(function (r) { return r.text(); }).then(function (t) { L('cache:' + has + ':' + t); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "cache:true:x"), "cache:true:x");
+    }
+
+    /// an uncontrolled page's `navigator.serviceWorker.controller` is null. Chromium: `null`.
+    #[test]
+    fn audit_api_service_worker_controller_null() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_sw");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "navigator.serviceWorker.controller"), "null");
+    }
+
+    /// `navigator.storage.estimate()` resolves numeric usage and a positive quota. Chromium: `est:number:true`.
+    #[test]
+    fn audit_api_storage_estimate() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_est");
+        let mut e = audit_api_net("", "navigator.storage.estimate().then(function (s) { L('est:' + typeof s.usage + ':' + (s.quota > 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "est:number:true"), "est:number:true");
+    }
+
+    // -- navigation, history, URL --
+
+    /// pushState with a path changes pathname / search / href. Chromium: `/a/b|?x=1|https://example.com/a/b?x=1`.
+    #[test]
+    fn audit_api_history_push_state_path() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(history.pushState(null, '', '/a/b?x=1'), location.pathname + '|' + location.search + '|' + location.href)"), "/a/b|?x=1|https://example.com/a/b?x=1");
+    }
+
+    /// pushState to another origin throws SecurityError. Chromium: `throw:SecurityError`.
+    #[test]
+    fn audit_api_history_push_state_cross_origin() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { history.pushState(null, '', 'https://other.test/'); return 'pushed'; } catch (x) { return 'throw:' + x.name; } })()"), "throw:SecurityError");
+    }
+
+    /// back() then forward() fire popstate with each entry's state. Chromium: `pop:1,pop:2`.
+    #[test]
+    fn audit_api_history_back_forward() {
+        let mut e = audit_js_page("", "", "var n = 0; addEventListener('popstate', function (e) { L('pop:' + (e.state && e.state.a)); if (n++ == 0) { history.forward(); } }); history.pushState({ a: 1 }, '', '#1'); history.pushState({ a: 2 }, '', '#2'); history.back()");
+        assert_eq!(live_loop_frames(&mut e, "pop:1,pop:2", 200), "pop:1,pop:2");
+    }
+
+    /// hashchange carries `oldURL`. Chromium: `old:https://example.com/`.
+    #[test]
+    fn audit_api_hashchange_old_url() {
+        let mut e = audit_js_page("", "", "addEventListener('hashchange', function (e) { L('old:' + e.oldURL); }); location.hash = 'q'");
+        assert_eq!(live_loop_frames(&mut e, "old:https://example.com/", 200), "old:https://example.com/");
+    }
+
+    /// `location.assign` stages a navigation the shell carries out. Chromium: navigates to `https://example.com/next`.
+    #[test]
+    fn audit_api_location_assign_staged() {
+        let mut e = audit_js_page("", "", "location.assign('https://example.com/next')");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/next"));
+    }
+
+    /// `location.replace` stages a navigation. Chromium: navigates to `https://example.com/r`.
+    #[test]
+    fn audit_api_location_replace_staged() {
+        let mut e = audit_js_page("", "", "location.replace('https://example.com/r')");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/r"));
+    }
+
+    /// `location.reload` stages a navigation to the page itself. Chromium: reloads `https://example.com/`.
+    #[test]
+    fn audit_api_location_reload_staged() {
+        let mut e = audit_js_page("", "", "location.reload()");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/"));
+    }
+
+    /// location's parts. Chromium: `https://example.com|example.com|https:|/p|?q=1|#h`.
+    #[test]
+    fn audit_api_location_parts() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(history.pushState(null, '', '/p?q=1#h'), [location.origin, location.host, location.protocol, location.pathname, location.search, location.hash].join('|'))"), "https://example.com|example.com|https:|/p|?q=1|#h");
+    }
+
+    /// URL `../` and protocol-relative resolution. Chromium: `https://a.test/x/c|https://b.test/p`.
+    #[test]
+    fn audit_api_url_relative_resolution() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new URL('../c', 'https://a.test/x/y/z').href + '|' + new URL('//b.test/p', 'https://a.test/').href"), "https://a.test/x/c|https://b.test/p");
+    }
+
+    /// mutating `url.searchParams` updates `href`. Chromium: `https://a.test/p?y=2+3`.
+    #[test]
+    fn audit_api_url_search_params_updates_href() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var u = new URL('https://a.test/p?x=1'); u.searchParams.set('y', '2 3'); u.searchParams.delete('x'); return u.href; })()"), "https://a.test/p?y=2+3");
+    }
+
+    /// URLSearchParams sort (stable), entries iteration and `size`. Chromium: `a=1&a=0&b=2|3`.
+    #[test]
+    fn audit_api_url_search_params_sort_iterate() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new URLSearchParams('b=2&a=1&a=0'); q.sort(); return Array.from(q.entries()).map(function (p) { return p.join('='); }).join('&') + '|' + q.size; })()"), "a=1&a=0&b=2|3");
+    }
+
+    /// special characters encode as the URL Standard says. Chromium: `k=a%26b%3Dc%2Bd+%C3%A9|/a%20b`.
+    #[test]
+    fn audit_api_url_special_characters() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new URLSearchParams({ k: 'a&b=c+d ' + String.fromCharCode(233) }).toString() + '|' + new URL('https://a.test/a b').pathname"), "k=a%26b%3Dc%2Bd+%C3%A9|/a%20b");
+    }
+
+    /// `URL.canParse`. Chromium (120+): `false:true:true`.
+    #[test]
+    fn audit_api_url_can_parse() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "URL.canParse('x') + ':' + URL.canParse('https://a') + ':' + URL.canParse('x', 'https://a/')"), "false:true:true");
+    }
+
+    /// KNOWN DEFECT: `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll
+    /// themselves). Chromium: `auto:manual`. Today: `auto:auto`. Cause: `history_scroll_restoration`
+    /// (handlers/aether/src/js/window.rs:1020) answers a constant "auto" and the attribute is installed with no setter
+    /// (window.rs:1572), so the write is dropped. Owed AETHER-SCROLL-RESTORATION (already owed by SR1177, carried).
+    #[test]
+    fn audit_api_history_scroll_restoration_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:auto");
+    }
+
+    /// the Navigation API: `navigation.currentEntry.url`. Chromium (102+): `object:https://example.com/`.
+    #[test]
+    fn audit_api_navigation_api_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof navigation + ':' + (navigation.currentEntry && navigation.currentEntry.url)"), "object:https://example.com/");
+    }
+
+    // -- timers and scheduling --
+
+    /// ten nested setTimeout(0) take at least the HTML §8.6 clamp (4 ms from level 5). Chromium: `clamp:true`.
+    #[test]
+    fn audit_api_timer_nested_clamp() {
+        let mut e = audit_js_page("", "", "var t0 = performance.now(), n = 0; function f() { if (++n < 10) { setTimeout(f, 0); } else { L('clamp:' + (performance.now() - t0 >= 15)); } } setTimeout(f, 0)");
+        assert_eq!(live_loop_frames(&mut e, "clamp:true", 300), "clamp:true");
+    }
+
+    /// a 20 ms interval's third tick is at least ~60 ms in. Chromium: `iv:true`.
+    #[test]
+    fn audit_api_timer_interval_cadence() {
+        let mut e = audit_js_page("", "", "var t0 = performance.now(), n = 0, iv = setInterval(function () { if (++n == 3) { clearInterval(iv); L('iv:' + (performance.now() - t0 >= 55)); } }, 20)");
+        assert_eq!(live_loop_frames(&mut e, "iv:true", 300), "iv:true");
+    }
+
+    /// rAF timestamps increase and are not ahead of performance.now(). Chromium: `raf:true:true:number`.
+    #[test]
+    fn audit_api_raf_timestamp_increasing() {
+        let mut e = audit_js_page("", "", "requestAnimationFrame(function (t1) { requestAnimationFrame(function (t2) { L('raf:' + (t2 > t1) + ':' + (t1 <= performance.now()) + ':' + typeof t1); }); })");
+        assert_eq!(live_loop_frames(&mut e, "raf:true:true:number", 200), "raf:true:true:number");
+    }
+
+    /// requestIdleCallback with a timeout option runs; a cancelled one does not. Chromium: `idle:boolean`.
+    #[test]
+    fn audit_api_idle_callback_timeout_cancel() {
+        let mut e = audit_js_page("", "", "var id = requestIdleCallback(function () { L('cancelled'); }); cancelIdleCallback(id); requestIdleCallback(function (d) { L('idle:' + typeof d.didTimeout); }, { timeout: 50 })");
+        assert_eq!(live_loop_frames(&mut e, "idle:boolean", 200), "idle:boolean");
+    }
+
+    /// `scheduler.postTask` resolves with the callback's value. Chromium (94+): `pt:7`.
+    #[test]
+    fn audit_api_scheduler_post_task() {
+        let mut e = audit_js_page("", "", "scheduler.postTask(function () { return 7; }, { priority: 'user-visible' }).then(function (v) { L('pt:' + v); })");
+        assert_eq!(live_loop_frames(&mut e, "pt:7", 200), "pt:7");
+    }
+
+    /// `performance.timeOrigin` is an epoch-ms number. Chromium: `true`.
+    #[test]
+    fn audit_api_performance_time_origin() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof performance.timeOrigin === 'number' && performance.timeOrigin > 1e12"), "true");
+    }
+
+    /// one `navigation` timing entry of type navigate. Chromium: `1:navigate`.
+    #[test]
+    fn audit_api_performance_navigation_entry() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var n = performance.getEntriesByType('navigation'); return n.length + ':' + (n[0] && n[0].type); })()"), "1:navigate");
+    }
+
+    /// a finished fetch leaves a `resource` entry with initiatorType fetch. Chromium: `res:1:fetch`.
+    #[test]
+    fn audit_api_performance_resource_entry() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text(); }).then(function () { setTimeout(function () { var es = performance.getEntriesByType('resource').filter(function (x) { return /\\/text$/.test(x.name); }); L('res:' + es.length + ':' + (es[0] && es[0].initiatorType)); }, 0); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "res:1:fetch"), "res:1:fetch");
+    }
+
+    /// a PerformanceObserver of type mark sees a later mark. Chromium: `po:auditapi_m`.
+    #[test]
+    fn audit_api_performance_observer_mark() {
+        let mut e = audit_js_page("", "", "new PerformanceObserver(function (l) { L('po:' + l.getEntries().map(function (x) { return x.name; }).join()); }).observe({ type: 'mark' }); performance.mark('auditapi_m')");
+        assert_eq!(live_loop_frames(&mut e, "po:auditapi_m", 200), "po:auditapi_m");
+    }
+
+    // -- observers --
+
+    /// IntersectionObserver with an element root: intersecting, rootBounds the root's box. Chromium: `io:true:100`.
+    #[test]
+    fn audit_api_intersection_root_element() {
+        let body = "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div id=\"t\" style=\"height:20px\">t</div><div style=\"height:500px\"></div></div>";
+        let mut e = audit_js_page("", body, "new IntersectionObserver(function (es) { L('io:' + es[0].isIntersecting + ':' + Math.round(es[0].rootBounds.height)); }, { root: document.getElementById('sc') }).observe(document.getElementById('t'))");
+        assert_eq!(live_loop_frames(&mut e, "io:true:100", 200), "io:true:100");
+    }
+
+    /// disconnect before the first update: no callback. Chromium: `end`.
+    #[test]
+    fn audit_api_intersection_disconnect() {
+        let mut e = audit_js_page("", "<div id=\"t\">t</div>", "var o = new IntersectionObserver(function () { L('cb'); }); o.observe(document.getElementById('t')); o.disconnect(); setTimeout(function () { L('end'); }, 100)");
+        assert_eq!(live_loop_frames(&mut e, "end", 300), "end");
+    }
+
+    /// a target half inside the viewport reports intersectionRatio 0.5. Chromium: `r:0.5`.
+    #[test]
+    fn audit_api_intersection_ratio_half() {
+        let body = "<div style=\"height:250px\"></div><div id=\"t\" style=\"height:100px\">t</div><div style=\"height:500px\"></div>";
+        let mut e = audit_js_page("", body, "new IntersectionObserver(function (es) { L('r:' + Math.round(es[0].intersectionRatio * 10) / 10); }, { threshold: [0, 0.5, 1] }).observe(document.getElementById('t'))");
+        assert_eq!(live_loop_frames(&mut e, "r:0.5", 200), "r:0.5");
+    }
+
+    /// the entry's target, boundingClientRect, time and rootBounds. Chromium: `f:true:20:true:400`.
+    #[test]
+    fn audit_api_intersection_entry_fields() {
+        let mut e = audit_js_page("", "<div id=\"t\" style=\"height:20px\">t</div>", "var t = document.getElementById('t'); new IntersectionObserver(function (es) { var x = es[0]; L('f:' + (x.target === t) + ':' + Math.round(x.boundingClientRect.height) + ':' + (x.time > 0) + ':' + Math.round(x.rootBounds.width)); }).observe(t)");
+        assert_eq!(live_loop_frames(&mut e, "f:true:20:true:400", 200), "f:true:20:true:400");
+    }
+
+    /// ResizeObserver borderBoxSize / contentBoxSize and contentRect's padding offset. Chromium: `ro:100:130:100:10`.
+    #[test]
+    fn audit_api_resize_observer_box_sizes() {
+        let mut e = audit_js_page("", "<div id=\"b\" style=\"width:100px;height:10px;padding:10px;border:5px solid\"></div>", "new ResizeObserver(function (es) { var x = es[0]; L('ro:' + Math.round(x.contentRect.width) + ':' + Math.round(x.borderBoxSize[0].inlineSize) + ':' + Math.round(x.contentBoxSize[0].inlineSize) + ':' + Math.round(x.contentRect.x)); }).observe(document.getElementById('b'))");
+        assert_eq!(live_loop_frames(&mut e, "ro:100:130:100:10", 200), "ro:100:130:100:10");
+    }
+
+    /// unobserve stops later notifications. Chromium: `ro,end`.
+    #[test]
+    fn audit_api_resize_observer_unobserve() {
+        let mut e = audit_js_page("", "<div id=\"b\" style=\"width:100px;height:10px\"></div>", "var b = document.getElementById('b'), o = new ResizeObserver(function () { L('ro'); o.unobserve(b); b.style.width = '150px'; setTimeout(function () { L('end'); }, 100); }); o.observe(b)");
+        assert_eq!(live_loop_frames(&mut e, "ro,end", 300), "ro,end");
+    }
+
+    /// MutationObserver attributeOldValue. Chromium: `mo:class:a`.
+    #[test]
+    fn audit_api_mutation_attribute_old_value() {
+        let mut e = audit_js_page("", "<div id=\"d\" class=\"a\"></div>", "var d = document.getElementById('d'); new MutationObserver(function (rs) { L('mo:' + rs[0].attributeName + ':' + rs[0].oldValue); }).observe(d, { attributes: true, attributeOldValue: true }); d.className = 'b'");
+        assert_eq!(live_loop_frames(&mut e, "mo:class:a", 100), "mo:class:a");
+    }
+
+    /// MutationObserver characterDataOldValue. Chromium: `cd:x:y`.
+    #[test]
+    fn audit_api_mutation_character_data_old_value() {
+        let mut e = audit_js_page("", "<p id=\"p\">x</p>", "var t = document.getElementById('p').firstChild; new MutationObserver(function (rs) { L('cd:' + rs[0].oldValue + ':' + rs[0].target.data); }).observe(t, { characterData: true, characterDataOldValue: true }); t.data = 'y'");
+        assert_eq!(live_loop_frames(&mut e, "cd:x:y", 100), "cd:x:y");
+    }
+
+    /// takeRecords empties the queue: the callback never runs. Chromium: `tr:1:childList,end`.
+    #[test]
+    fn audit_api_mutation_take_records() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'), o = new MutationObserver(function () { L('cb'); }); o.observe(d, { childList: true }); d.appendChild(document.createElement('i')); var r = o.takeRecords(); L('tr:' + r.length + ':' + r[0].type); setTimeout(function () { L('end'); }, 50)");
+        assert_eq!(live_loop_frames(&mut e, "tr:1:childList,end", 200), "tr:1:childList,end");
+    }
+
+    /// attributeFilter reports only the named attribute. Chromium: `af:1:data-a`.
+    #[test]
+    fn audit_api_mutation_attribute_filter() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'); new MutationObserver(function (rs) { L('af:' + rs.length + ':' + rs[0].attributeName); }).observe(d, { attributeFilter: ['data-a'] }); d.setAttribute('data-b', '1'); d.setAttribute('data-a', '1')");
+        assert_eq!(live_loop_frames(&mut e, "af:1:data-a", 100), "af:1:data-a");
+    }
+
+    /// disconnect drops the pending records. Chromium: `end`.
+    #[test]
+    fn audit_api_mutation_disconnect() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'), o = new MutationObserver(function () { L('cb'); }); o.observe(d, { childList: true }); d.appendChild(document.createElement('i')); o.disconnect(); setTimeout(function () { L('end'); }, 50)");
+        assert_eq!(live_loop_frames(&mut e, "end", 200), "end");
+    }
+
+    // -- structured data --
+
+    /// structuredClone of a Set and a cycle. Chromium: `true:2:true:true`.
+    #[test]
+    fn audit_api_structured_clone_set_cycle() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var o = { s: new Set([1, 2]) }; o.self = o; var c = structuredClone(o); return (c.s instanceof Set) + ':' + c.s.size + ':' + (c.self === c) + ':' + (c !== o); })()"), "true:2:true:true");
+    }
+
+    /// structuredClone of a function throws DataCloneError. Chromium: `DataCloneError`.
+    #[test]
+    fn audit_api_structured_clone_function_throws() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { structuredClone({ f: function () {} }); return 'cloned'; } catch (x) { return x.name; } })()"), "DataCloneError");
+    }
+
+    /// TextDecoder `stream: true` holds a split sequence. Chromium: `|233`.
+    #[test]
+    fn audit_api_text_decoder_streaming() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var d = new TextDecoder(); return d.decode(new Uint8Array([0xC3]), { stream: true }) + '|' + d.decode(new Uint8Array([0xA9])).charCodeAt(0); })()"), "|233");
+    }
+
+    /// a fatal TextDecoder throws TypeError on invalid UTF-8. Chromium: `TypeError`.
+    #[test]
+    fn audit_api_text_decoder_fatal() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array([0xFF])); return 'decoded'; } catch (x) { return x.name; } })()"), "TypeError");
+    }
+
+    /// TextDecoder label normalisation and utf-16le. Chromium: `utf-8|windows-1252|hi`.
+    #[test]
+    fn audit_api_text_decoder_labels() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new TextDecoder('UTF8').encoding + '|' + new TextDecoder('latin1').encoding + '|' + new TextDecoder('utf-16le').decode(new Uint8Array([104, 0, 105, 0]))"), "utf-8|windows-1252|hi");
+    }
+
+    /// atob of an invalid string throws InvalidCharacterError. Chromium: `InvalidCharacterError`.
+    #[test]
+    fn audit_api_atob_invalid() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { atob('*'); return 'decoded'; } catch (x) { return x.name; } })()"), "InvalidCharacterError");
+    }
+
+    /// btoa of a non-Latin-1 string throws InvalidCharacterError. Chromium: `InvalidCharacterError`.
+    #[test]
+    fn audit_api_btoa_non_latin1() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { btoa(String.fromCharCode(0x100)); return 'encoded'; } catch (x) { return x.name; } })()"), "InvalidCharacterError");
+    }
+
+    /// Blob size, lower-cased type, slice (also negative). Chromium: `5:text/plain:2:2`.
+    #[test]
+    fn audit_api_blob_size_type_slice() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var b = new Blob(['abc', 'de'], { type: 'Text/Plain' }); return b.size + ':' + b.type + ':' + b.slice(1, 3).size + ':' + b.slice(-2).size; })()"), "5:text/plain:2:2");
+    }
+
+    /// Blob arrayBuffer() and stream(). Chromium: `ab:5,st:true:5`.
+    #[test]
+    fn audit_api_blob_array_buffer_stream() {
+        let mut e = audit_js_page("", "", "var b = new Blob(['hello']); b.arrayBuffer().then(function (ab) { L('ab:' + ab.byteLength); return b.stream().getReader().read(); }).then(function (c) { L('st:' + (c.value instanceof Uint8Array) + ':' + c.value.length); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "ab:5,st:true:5", 200), "ab:5,st:true:5");
+    }
+
+    /// File name, lastModified, a Blob. Chromium: `n.txt:42:true:1`.
+    #[test]
+    fn audit_api_file_constructor() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var f = new File(['a'], 'n.txt', { type: 'text/plain', lastModified: 42 }); return f.name + ':' + f.lastModified + ':' + (f instanceof Blob) + ':' + f.size; })()"), "n.txt:42:true:1");
+    }
+
+    /// FileReader.readAsDataURL. Chromium: `du:data:text/plain;base64,aGk=`.
+    #[test]
+    fn audit_api_file_reader_data_url() {
+        let mut e = audit_js_page("", "", "var fr = new FileReader(); fr.onload = function () { L('du:' + fr.result); }; fr.readAsDataURL(new Blob(['hi'], { type: 'text/plain' }))");
+        assert_eq!(live_loop_frames(&mut e, "du:data:text/plain;base64,aGk=", 200), "du:data:text/plain;base64,aGk=");
+    }
+
+    /// FileReader.readAsArrayBuffer's events in order and the result. Chromium: `ev:loadstart,progress,load,loadend:2`.
+    #[test]
+    fn audit_api_file_reader_array_buffer_events() {
+        let mut e = audit_js_page("", "", "var ev = [], fr = new FileReader(); ['loadstart', 'progress', 'load', 'loadend'].forEach(function (t) { fr.addEventListener(t, function () { ev.push(t); if (t == 'loadend') { L('ev:' + ev.join(',') + ':' + fr.result.byteLength); } }); }); fr.readAsArrayBuffer(new Blob(['hi']))");
+        let want = "ev:loadstart,progress,load,loadend:2";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// fetch of a blob: object URL; after revokeObjectURL the fetch rejects TypeError. Chromium: `ou:ob,after:TypeError`.
+    #[test]
+    fn audit_api_object_url_fetch_revoke() {
+        let mut e = audit_js_page("", "", "var u = URL.createObjectURL(new Blob(['ob'])); fetch(u).then(function (r) { return r.text(); }).then(function (t) { L('ou:' + t); URL.revokeObjectURL(u); return fetch(u); }).then(function () { L('after:resolved'); }, function (x) { L('after:' + x.name); })");
+        assert_eq!(live_loop_frames(&mut e, "ou:ob,after:TypeError", 200), "ou:ob,after:TypeError");
+    }
+
+    /// crypto.subtle.digest SHA-256 of `abc` (FIPS 180-2 vector). Chromium: the hex below.
+    #[test]
+    fn audit_api_subtle_digest_sha256() {
+        let mut e = audit_js_page("", "", "crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc')).then(function (b) { L('d:' + Array.from(new Uint8Array(b)).map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('')); }, function (x) { L('rej:' + x); })");
+        let want = "d:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// getRandomValues over 65536 bytes throws QuotaExceededError. Chromium: `QuotaExceededError`.
+    #[test]
+    fn audit_api_get_random_values_quota() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { crypto.getRandomValues(new Uint8Array(65537)); return 'filled'; } catch (x) { return x.name; } })()"), "QuotaExceededError");
+    }
+
+    /// KNOWN DEFECT: CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. Today: ABSENT
+    /// (`throw:ReferenceError: CompressionStream is not defined`; DecompressionStream exists). Cause: no compressor in
+    /// aether's dependencies (handlers/aether/src/api/streams.rs:13-15: the one DEFLATE encoder is git_core's, not a
+    /// dependency). Owed AETHER-COMPRESSION-STREAM.
+    #[test]
+    fn audit_api_compression_stream_round_trip_known_defect() {
+        let mut e = audit_js_page("", "", "new Response(new Blob(['hello']).stream().pipeThrough(new CompressionStream('gzip')).pipeThrough(new DecompressionStream('gzip'))).text().then(function (t) { L('cs:' + t); }, function (x) { L('rej:' + x); })");
+        let want = "throw:ReferenceError: CompressionStream is not defined";
+        assert_eq!(live_loop_frames(&mut e, want, 20), want);
+    }
+
+    // -- messaging --
+
+    /// window.postMessage to self: asynchronous, cloned data, origin, source. Chromium:
+    /// `sync,pm:1:true:https://example.com:true`.
+    #[test]
+    fn audit_api_post_message_self() {
+        let mut e = audit_js_page("", "", "var o = { a: [1] }; addEventListener('message', function (e) { L('pm:' + e.data.a[0] + ':' + (e.data !== o) + ':' + e.origin + ':' + (e.source === window)); }); postMessage(o, '*'); L('sync')");
+        let want = "sync,pm:1:true:https://example.com:true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// a mismatched targetOrigin is dropped. Chromium: `m:y`.
+    #[test]
+    fn audit_api_post_message_target_origin_mismatch() {
+        let mut e = audit_js_page("", "", "addEventListener('message', function (e) { L('m:' + e.data); }); postMessage('x', 'https://other.test'); postMessage('y', '*')");
+        assert_eq!(live_loop_frames(&mut e, "m:y", 200), "m:y");
+        assert_eq!(live_loop_frames(&mut e, "never", 10), "m:y");
+    }
+
+    /// MessageChannel: port2 posts, port1 receives. Chromium: `mc:p:true`.
+    #[test]
+    fn audit_api_message_channel_ports() {
+        let mut e = audit_js_page("", "", "var ch = new MessageChannel(); ch.port1.onmessage = function (e) { L('mc:' + e.data + ':' + (e.target === ch.port1)); }; ch.port2.postMessage('p')");
+        assert_eq!(live_loop_frames(&mut e, "mc:p:true", 200), "mc:p:true");
+    }
+
+    /// a transferred ArrayBuffer is detached in the sender. Chromium: `det:0,got:8`.
+    #[test]
+    fn audit_api_message_channel_transfer() {
+        let mut e = audit_js_page("", "", "var ch = new MessageChannel(), ab = new ArrayBuffer(8); ch.port1.onmessage = function (e) { L('got:' + e.data.byteLength); }; ch.port2.postMessage(ab, [ab]); L('det:' + ab.byteLength)");
+        assert_eq!(live_loop_frames(&mut e, "det:0,got:8", 200), "det:0,got:8");
+    }
+
+    /// BroadcastChannel reaches the other channel of the name, not the sender. Chromium: `bc:z,end`.
+    #[test]
+    fn audit_api_broadcast_channel_pair() {
+        let mut e = audit_js_page("", "", "var a = new BroadcastChannel('auditapi_bc_pair'), b = new BroadcastChannel('auditapi_bc_pair'); a.onmessage = function () { L('self'); }; b.onmessage = function (e) { L('bc:' + e.data); setTimeout(function () { L('end'); }, 50); }; a.postMessage('z')");
+        assert_eq!(live_loop_frames(&mut e, "bc:z,end", 300), "bc:z,end");
+    }
+
+    /// a Worker's importScripts of a blob: script. Chromium: `w:5`.
+    #[test]
+    fn audit_api_worker_import_scripts() {
+        let mut e = audit_js_page("", "", "var lib = URL.createObjectURL(new Blob(['self.libv = 5;'], { type: 'text/javascript' })); var w = new Worker(URL.createObjectURL(new Blob(['importScripts(\"' + lib + '\"); postMessage(self.libv);'], { type: 'text/javascript' }))); w.onmessage = function (e) { L('w:' + e.data); }; w.onerror = function (e) { L('w:error:' + e.message); }");
+        assert_eq!(live_loop_frames(&mut e, "w:5", 300), "w:5");
+    }
+
+    /// an uncaught error in a Worker fires `error` on the Worker object with its message. Chromium: `we:true`.
+    #[test]
+    fn audit_api_worker_error_event() {
+        let mut e = audit_js_page("", "", "var w = new Worker(URL.createObjectURL(new Blob(['throw new Error(\"wboom\");'], { type: 'text/javascript' }))); w.onerror = function (e) { L('we:' + /wboom/.test(e.message)); e.preventDefault(); }");
+        assert_eq!(live_loop_frames(&mut e, "we:true", 300), "we:true");
+    }
+
+    /// terminate() stops a Worker's messages. Chromium: `n:1`.
+    #[test]
+    fn audit_api_worker_terminate() {
+        let mut e = audit_js_page("", "", "var n = 0, w = new Worker(URL.createObjectURL(new Blob(['setInterval(function () { postMessage(1); }, 5);'], { type: 'text/javascript' }))); w.onmessage = function () { if (n++ == 0) { w.terminate(); setTimeout(function () { L('n:' + n); }, 150); } }");
+        assert_eq!(live_loop_frames(&mut e, "n:1", 400), "n:1");
+    }
+
+    /// SharedWorker exists. Chromium (desktop): `function`.
+    #[test]
+    fn audit_api_shared_worker_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof SharedWorker"), "function");
+    }
+
+    // -- events and the rest of the platform --
+
+    /// `new EventTarget()` dispatches to its listener. Chromium: `true:1`.
+    #[test]
+    fn audit_api_event_target_constructor() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var t = new EventTarget(), n = 0; t.addEventListener('x', function (e) { n += e.target === t ? 1 : 0; }); return t.dispatchEvent(new Event('x')) + ':' + n; })()"), "true:1");
+    }
+
+    /// a listener's `signal` option removes it at abort. Chromium: `1`.
+    #[test]
+    fn audit_api_listener_signal_option() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new AbortController(), n = 0, d = document.body; d.addEventListener('x', function () { n++; }, { signal: c.signal }); d.dispatchEvent(new Event('x')); c.abort(); d.dispatchEvent(new Event('x')); return n; })()"), "1");
+    }
+
+    /// stopImmediatePropagation stops the target's later listeners and the bubble. Chromium: `a`.
+    #[test]
+    fn audit_api_stop_immediate_propagation() {
+        let mut e = audit_js_page("", "<div id=\"p\"><span id=\"s\">s</span></div>", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var l = [], s = document.getElementById('s'); document.getElementById('p').addEventListener('x', function () { l.push('p'); }); s.addEventListener('x', function (e) { l.push('a'); e.stopImmediatePropagation(); }); s.addEventListener('x', function () { l.push('b'); }); s.dispatchEvent(new Event('x', { bubbles: true })); return l.join(); })()"), "a");
+    }
+
+    /// composedPath in the light tree: target to window. Chromium: `6:SPAN:true`.
+    #[test]
+    fn audit_api_composed_path_light() {
+        let mut e = audit_js_page("", "<div><span id=\"s\">s</span></div>", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var p; var s = document.getElementById('s'); s.addEventListener('x', function (e) { p = e.composedPath(); }); s.dispatchEvent(new Event('x')); return p.length + ':' + p[0].tagName + ':' + (p[p.length - 1] === window); })()"), "6:SPAN:true");
+    }
+
+    /// lifecycle handlers exist; a shown page is visible. Chromium: `true|true|true|visible|false`.
+    #[test]
+    fn audit_api_lifecycle_visibility() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "['onbeforeunload' in window, 'onpagehide' in window, 'onvisibilitychange' in document, document.visibilityState, document.hidden].join('|')"), "true|true|true|visible|false");
+    }
+
+    /// document.currentScript in an inline script, null in a timer. Chromium: `cs:cs,t:null`.
+    #[test]
+    fn audit_api_current_script() {
+        let mut e = audit_js_page("<script id=\"cs\">L('cs:' + document.currentScript.id); setTimeout(function () { L('t:' + document.currentScript); }, 0);</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "cs:cs,t:null", 200), "cs:cs,t:null");
+    }
+
+    /// top-level await in an inline module. Chromium: `m1,m2`.
+    #[test]
+    fn audit_api_module_top_level_await() {
+        let mut e = audit_js_page("<script type=\"module\">L('m1'); await Promise.resolve(); L('m2');</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "m1,m2", 200), "m1,m2");
+    }
+
+    /// KNOWN DEFECT: an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module
+    /// script's base URL). Chromium: `mu:https://example.com/`. Today: `mu:https://example.com/#inline-module-1`. Cause:
+    /// `run_module` (handlers/aether/src/js/loader.rs:583) names an inline module `<base>#inline-module-<n>` and that
+    /// module name is what `import.meta.url` reads. Owed AETHER-INLINE-MODULE-META-URL.
+    #[test]
+    fn audit_api_inline_module_meta_url_known_defect() {
+        let mut e = audit_js_page("<script type=\"module\">L('mu:' + import.meta.url);</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/#inline-module-1", 200), "mu:https://example.com/#inline-module-1");
+    }
+
+    /// Intl.PluralRules cardinal and ordinal en-US. Chromium: `one|other|two|few|other`.
+    #[test]
+    fn audit_api_intl_plural_rules() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new Intl.PluralRules('en-US'), o = new Intl.PluralRules('en-US', { type: 'ordinal' }); return [c.select(1), c.select(2), o.select(2), o.select(3), o.select(11)].join('|'); })()"), "one|other|two|few|other");
+    }
+
+    /// Intl.Collator numeric, case-insensitive primary order. Chromium: `a,a2,a10,b,C`.
+    #[test]
+    fn audit_api_intl_collator() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "['b', 'a10', 'C', 'a', 'a2'].sort(new Intl.Collator('en', { numeric: true }).compare).join()"), "a,a2,a10,b,C");
+    }
+
+    /// Intl.RelativeTimeFormat. Chromium: `1 day ago|yesterday|in 2 hours`.
+    #[test]
+    fn audit_api_intl_relative_time_format() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Intl.RelativeTimeFormat('en').format(-1, 'day') + '|' + new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-1, 'day') + '|' + new Intl.RelativeTimeFormat('en').format(2, 'hours')"), "1 day ago|yesterday|in 2 hours");
+    }
+
+    /// Intl.ListFormat. Chromium: `a, b, and c|a or b`.
+    #[test]
+    fn audit_api_intl_list_format() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Intl.ListFormat('en', { type: 'conjunction' }).format(['a', 'b', 'c']) + '|' + new Intl.ListFormat('en', { type: 'disjunction' }).format(['a', 'b'])"), "a, b, and c|a or b");
+    }
+
+    /// Date toLocaleString en-US in UTC (U+202F before AM normalised: Chromium builds differ, unsure). Chromium:
+    /// `1/2/2020, 3:04:05 AM`.
+    #[test]
+    fn audit_api_date_to_locale_string() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Date(Date.UTC(2020, 0, 2, 3, 4, 5)).toLocaleString('en-US', { timeZone: 'UTC' }).replace(/\\u202f/g, ' ')"), "1/2/2020, 3:04:05 AM");
+    }
+
+    /// getTimezoneOffset is an integer number of minutes. Chromium: `true`.
+    #[test]
+    fn audit_api_date_timezone_offset() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "Number.isInteger(new Date(2020, 0, 1).getTimezoneOffset())"), "true");
+    }
+
+    /// navigator.hardwareConcurrency is a positive integer. Chromium: `true`.
+    #[test]
+    fn audit_api_hardware_concurrency() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "Number.isInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency >= 1"), "true");
+    }
+
+    /// KNOWN DEFECT: navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. Today: ABSENT
+    /// (`navigator.permissions` is undefined; the call throws TypeError). Cause: the Navigator interface
+    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `permissions`. Owed AETHER-PERMISSIONS-API.
+    #[test]
+    fn audit_api_permissions_query_known_defect() {
+        let mut e = audit_js_page("", "", "navigator.permissions.query({ name: 'geolocation' }).then(function (s) { L('perm:' + (['granted', 'denied', 'prompt'].indexOf(s.state) >= 0)); }, function (x) { L('rej:' + x); })");
+        let want = "throw:TypeError: Cannot read properties of undefined (reading 'query')";
+        assert_eq!(live_loop_frames(&mut e, want, 20), want);
+    }
+
+    /// matchMedia for prefers-reduced-motion and `media` serialisation. Chromium (default settings):
+    /// `false:true:(prefers-color-scheme: dark)`.
+    #[test]
+    fn audit_api_match_media_reduced_motion() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "matchMedia('(prefers-reduced-motion: reduce)').matches + ':' + matchMedia('(prefers-reduced-motion: no-preference)').matches + ':' + matchMedia('(prefers-color-scheme: dark)').media"), "false:true:(prefers-color-scheme: dark)");
+    }
+
+    /// innerWidth / innerHeight / devicePixelRatio / screen / outerWidth / clientWidth at 400x300. Chromium:
+    /// `400|300|1|true|true|true|400`.
+    #[test]
+    fn audit_api_window_metrics() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "[innerWidth, innerHeight, devicePixelRatio, screen.width >= innerWidth, outerWidth >= innerWidth, screen.availWidth > 0, document.documentElement.clientWidth].join('|')"), "400|300|1|true|true|true|400");
+    }
+
+    /// the console's table / group / time / assert / count / dir do not throw. Chromium: `ok`.
+    #[test]
+    fn audit_api_console_methods() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(console.table([{ a: 1 }]), console.group('g'), console.groupCollapsed('h'), console.groupEnd(), console.groupEnd(), console.time('t'), console.timeLog('t'), console.timeEnd('t'), console.assert(false, 'x'), console.count(), console.countReset(), console.dir({}), console.debug('d'), 'ok')"), "ok");
+    }
+
+    /// KNOWN DEFECT: Notification exists with permission `default`. Chromium: `function:default`. Today: ABSENT
+    /// (`throw:ReferenceError: Notification is not defined`, so an unguarded `Notification.permission` read throws).
+    /// Cause: no Notification interface anywhere in handlers/aether/src (grep). Owed AETHER-NOTIFICATION-API.
+    #[test]
+    fn audit_api_notification_permission_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "throw:ReferenceError: Notification is not defined");
+    }
+
+    /// KNOWN DEFECT: navigator.geolocation exists. Chromium: `true:function`. Today: ABSENT (`'geolocation' in
+    /// navigator` false; reading getCurrentPosition throws TypeError). Cause: the Navigator interface
+    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `geolocation`. Owed AETHER-GEOLOCATION-API.
+    #[test]
+    fn audit_api_geolocation_present_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "throw:TypeError: Cannot read properties of undefined (reading 'getCurrentPosition')");
+    }
+
+    /// requestFullscreen without user activation rejects TypeError. Chromium: `fs:TypeError`.
+    #[test]
+    fn audit_api_request_fullscreen_rejects() {
+        let mut e = audit_js_page("", "", "document.body.requestFullscreen().then(function () { L('fs:resolved'); }, function (x) { L('fs:' + x.name); })");
+        assert_eq!(live_loop_frames(&mut e, "fs:TypeError", 200), "fs:TypeError");
+    }
+
+    /// the `navigator.share` feature check is consistent with canShare (both absent on desktop Linux). Chromium: `true:true`.
+    #[test]
+    fn audit_api_navigator_share_check() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var s = typeof navigator.share; return (s === 'undefined' || s === 'function') + ':' + (typeof navigator.canShare === s); })()"), "true:true");
+    }
+
+    /// document.fonts.ready resolves with the FontFaceSet, status loaded. Chromium: `fr:true:loaded`.
+    #[test]
+    fn audit_api_fonts_ready() {
+        let mut e = audit_js_page("", "", "document.fonts.ready.then(function (f) { L('fr:' + (f === document.fonts) + ':' + document.fonts.status); })");
+        assert_eq!(live_loop_frames(&mut e, "fr:true:loaded", 200), "fr:true:loaded");
+    }
+
+    /// reportError fires a synchronous window `error` ErrorEvent. Chromium: `re:rx:true,after`.
+    #[test]
+    fn audit_api_report_error() {
+        let mut e = audit_js_page("", "", "addEventListener('error', function (e) { L('re:' + e.error.message + ':' + (e instanceof ErrorEvent)); e.preventDefault(); }); reportError(new Error('rx')); L('after')");
+        assert_eq!(live_loop_frames(&mut e, "re:rx:true,after", 100), "re:rx:true,after");
+    }
+
+    /// window.onerror gets five arguments, the fifth the Error. Chromium: `oe:5:true:number`.
+    #[test]
+    fn audit_api_window_onerror_arguments() {
+        let mut e = audit_js_page("", "", "window.onerror = function (m, s, l, c, err) { L('oe:' + arguments.length + ':' + (err instanceof Error) + ':' + typeof l); return true; }; setTimeout(function () { throw new Error('q'); }, 0)");
+        assert_eq!(live_loop_frames(&mut e, "oe:5:true:number", 200), "oe:5:true:number");
+    }
+
+    // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit / object-position; gradient layer size / position / repeat (named tail block) ----
+
+    /// SR1265: a 200x100 svg, the left half red, the right half blue.
+    const FIT_WIDE_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='100' height='100' fill='red'/><rect x='100' width='100' height='100' fill='blue'/></svg>";
+    /// SR1265: a 40x40 green svg.
+    const FIT_SMALL_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='lime'/></svg>";
+    /// SR1265: a 400x400 red svg.
+    const FIT_BIG_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='400'><rect width='400' height='400' fill='red'/></svg>";
+    const FIT_W: (u8, u8, u8) = (255, 255, 255);
+    const FIT_R: (u8, u8, u8) = (255, 0, 0);
+    const FIT_G: (u8, u8, u8) = (0, 255, 0);
+    const FIT_B: (u8, u8, u8) = (0, 0, 255);
+
+    /// SR1265: an img `src` with inline `style` (display:block) at the page origin, ticked and painted.
+    fn img_fit_engine(style: &str, src: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine("", &format!(r#"<img id="i" style="display:block;{style}" src="{src}">"#));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1265: `contain` letterboxes a red square in 200x100: image pixels exactly x 50..150, the bars the backdrop.
+    #[test]
+    fn img_object_fit_contain_letterboxes() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let row: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(row, vec![FIT_W, FIT_R, FIT_R, FIT_W]);
+    }
+
+    /// SR1265: `cover` scales a 200x100 red|blue image into 100x100 keeping its aspect (200x100, centred): only the centre band
+    /// shows (x 0..50 red, 50..100 blue); nothing paints outside the box.
+    #[test]
+    fn img_object_fit_cover_crops_keeps_aspect() {
+        let e = img_fit_engine("width:100px;height:100px;object-fit:cover", FIT_WIDE_SVG);
+        let got: Vec<_> = [(0, 50), (49, 50), (50, 50), (99, 99), (100, 50), (50, 100)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_B, FIT_B, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `none` paints a 40x40 image at its natural size, centred in 200x100 (x 80..120, y 30..70).
+    #[test]
+    fn img_object_fit_none_natural_centred() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none", FIT_SMALL_SVG);
+        let got: Vec<_> = [(80, 30), (119, 69), (79, 50), (120, 50), (100, 29), (100, 70)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `scale-down`: a 400x400 image shrinks as `contain` (100x100 at x 50); a 40x40 one stays natural (as `none`).
+    #[test]
+    fn img_object_fit_scale_down_both() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_BIG_SVG);
+        let got: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W], "large: contain");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_SMALL_SVG);
+        let got: Vec<_> = [79, 80, 119, 120].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_G, FIT_G, FIT_W], "small: natural");
+    }
+
+    /// SR1265: `object-position` `0 0` / `100% 100%` (percentages of the free space) and `10px 20px` (lengths, which the media
+    /// parser ignores: the img road goes through `resolve_bg_geometry`).
+    #[test]
+    fn img_object_position_corners_and_lengths() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:0 0", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_R, FIT_W), "0 0");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:100% 100%", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R), "100% 100%");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none;object-position:10px 20px", FIT_SMALL_SVG);
+        let got: Vec<_> = [(10, 20), (49, 59), (9, 30), (50, 30), (30, 19), (30, 60)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W], "10px 20px");
+    }
+
+    /// SR1265: a fitted image sits in the CONTENT box: 180x80 content inside 10px padding, `contain` -> 80x80 at x 60..140,
+    /// y 10..90; the padding stays the backdrop.
+    #[test]
+    fn img_object_fit_content_box() {
+        let e = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let got: Vec<_> = [(60, 10), (139, 89), (59, 50), (140, 50), (100, 9), (100, 90)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: a `cover` img inside a rounded `overflow: hidden` box keeps the rounded clip (the corner stays the backdrop).
+    #[test]
+    fn img_object_fit_radius_clip() {
+        let mut e = audit_css_engine(
+            "",
+            &format!(r#"<div style="width:200px;height:100px;overflow:hidden;border-radius:50px"><img style="display:block;width:200px;height:100px;object-fit:cover" src="{AUDIT_CSS_RED_SVG}"></div>"#),
+        );
+        e.tick();
+        e.render_frame();
+        assert_eq!((imgalt_px(&e, 1, 1), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R));
+    }
+
+    /// SR1265: `fill` is today's blit, byte-identical to no `object-fit`, and still over the BORDER box (the padding is
+    /// painted: browsers paint `fill` in the content box; owed AETHER-IMG-FILL-CONTENT-BOX).
+    #[test]
+    fn img_object_fit_fill_identical() {
+        let a = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:fill", FIT_WIDE_SVG);
+        let b = img_fit_engine("width:180px;height:80px;padding:10px", FIT_WIDE_SVG);
+        assert!(a.surface()[..] == b.surface()[..], "fill == unset");
+        assert_eq!((imgalt_px(&a, 2, 2), imgalt_px(&a, 197, 97)), (FIT_R, FIT_B), "today: the padding is painted");
+    }
+
+    /// SR1265: `0 100% / 100% 2px no-repeat` is an underline: rows 18..20 of a 200x20 box red, row 17 the backdrop.
+    #[test]
+    fn gradient_layer_geom_underline() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) no-repeat 0 100% / 100% 2px }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(100, 17), (100, 18), (199, 19), (200, 19), (0, 0)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `background-size: 20px 20px` tiles a hard-stop gradient: period 20 on both axes, red 0..10 blue 10..20.
+    #[test]
+    fn gradient_layer_geom_stripes_tile() {
+        let e = audit_css_engine(
+            "#g { width: 200px; height: 40px; background-image: linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%); background-size: 20px 20px }",
+            r#"<div id="g"></div>"#,
+        );
+        for x in 0..200 {
+            let want = if x % 20 < 10 { FIT_R } else { FIT_B };
+            assert_eq!((imgalt_px(&e, x, 5), imgalt_px(&e, x, 25)), (want, want), "x {x}");
+        }
+    }
+
+    /// SR1265: a single-value `background-size: 50%` on a gradient (no natural ratio) is `50% 100%`: the left half, full height.
+    #[test]
+    fn gradient_layer_geom_single_value_size() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) no-repeat; background-size: 50% }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(50, 0), (99, 19), (100, 10), (150, 10)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: two sized gradient layers over a url layer stack in order (first on top).
+    #[test]
+    fn gradient_layer_geom_layers_stack() {
+        let blue = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='blue'/></svg>";
+        let mut e = audit_css_engine(
+            &format!(r#"#g {{ width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) 0 0 / 50px 100% no-repeat, linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 100px 100% no-repeat, url("{blue}") 0 0 / 150px 100% no-repeat }}"#),
+            r#"<div id="g"></div>"#,
+        );
+        e.tick();
+        e.render_frame();
+        let got: Vec<_> = [25, 75, 125, 175].iter().map(|&x| imgalt_px(&e, x, 10)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_G, FIT_B, FIT_W]);
+    }
+
+    /// SR1265: a gradient with every default is today's one call: the frame equals an explicit `0 0 / auto repeat`.
+    #[test]
+    fn gradient_layer_geom_default_identical() {
+        let g = "linear-gradient(to right, rgb(255, 0, 0), rgb(0, 0, 255))";
+        let a = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} }}"), r#"<div id="g"></div>"#);
+        let b = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} 0 0 / auto repeat }}"), r#"<div id="g"></div>"#);
+        assert!(a.surface()[..] == b.surface()[..]);
+    }
+
+    /// SR1265 (the seat's condition): a 4px dot-grid over an 800x600 box rasterises ONE tile per paint (the buffer road, not
+    /// 30000 per-tile calls) and keeps the period.
+    #[test]
+    fn gradient_layer_geom_small_tiles_one_raster() {
+        crate::render::gradient_layer_rasters(true);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html(
+            "file:///grid.html",
+            "<!doctype html><html><body style=\"margin:0\"><div style=\"width:800px;height:600px;background-image:linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%);background-size:4px 4px\"></div></body></html>",
+            true,
+        );
+        e.render_frame();
+        let calls = crate::render::gradient_layer_rasters(false);
+        assert!((1..=4).contains(&calls), "rasters per load+frame: {calls}");
+        for &(x, y) in &[(0, 0), (1, 300), (2, 7), (3, 599), (797, 1), (798, 598)] {
+            let want = if x % 4 < 2 { FIT_R } else { FIT_B };
+            assert_eq!(imgalt_px(&e, x, y), want, "({x}, {y})");
+        }
+    }
+    // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): five everyday behaviours SR1256 pinned as known defects (named tail block) ----
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a MediaQueryList fires ONE `change` (a MediaQueryListEvent with `matches` / `media`)
+    /// per flip, both ways, to `addEventListener`, `onchange` and the legacy `addListener`; a resize that flips nothing,
+    /// a removed listener and a list that never flips stay silent.
+    #[test]
+    fn audit_small_mql_change_flips_once_each_way() {
+        use crate::api::events::Event::Resize;
+        let mut e = audit_js_page("", "", "var mq = matchMedia('(min-width: 600px)'); mq.addEventListener('change', function (e) { L('c:' + e.matches + ':' + e.media + ':' + (e instanceof MediaQueryListEvent)); }); mq.onchange = function (e) { L('on:' + e.matches); }; window.g = function (e) { L('legacy:' + e.matches); }; mq.addListener(g); var gone = function () { L('gone'); }; mq.addEventListener('change', gone); mq.removeEventListener('change', gone); matchMedia('(min-width: 100px)').addEventListener('change', function () { L('never'); }); window.mq = mq");
+        e.handle_event(Resize(800, 300));
+        let a = "c:true:(min-width: 600px):true,on:true,legacy:true";
+        assert_eq!(live_loop_frames(&mut e, a, 30), a);
+        e.handle_event(Resize(900, 300));
+        assert_eq!(live_loop_frames(&mut e, "never", 10), a, "a resize that flips nothing fires nothing");
+        js_page_eval(&mut e, "mq.removeListener(g); ''");
+        e.handle_event(Resize(400, 300));
+        let b = format!("{a},c:false:(min-width: 600px):true,on:false");
+        assert_eq!(live_loop_frames(&mut e, &b, 30), b);
+        e.handle_event(Resize(500, 300));
+        assert_eq!(live_loop_frames(&mut e, "never", 10), b, "no flip at 500");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): the pixel of `#id`'s box centre.
+    fn audit_small_px(e: &crate::AetherEngine, id: &str) -> (u8, u8, u8) {
+        let (x, y, w, h) = e.box_of(&dom_by_id(e, id)).expect("box");
+        imgalt_px(e, (x + w / 2.0) as usize, (y + h / 2.0) as usize)
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a required empty input paints its `:invalid` rule, and after a typed character its
+    /// `:valid` rule (typing restyles: js/mod.rs `set_control_value` takes the script value road); `:placeholder-shown`
+    /// paints until the user types.
+    #[test]
+    fn audit_small_validity_paints_and_flips_on_typing() {
+        let head = "<style>input { display: block; height: 20px } input:invalid + #t { background: #f00 } input:valid + #t { background: #0f0 } input:placeholder-shown + #t + #u { background: #00f }</style>";
+        let mut e = audit_js_page(head, "<input id=\"r\" required placeholder=\"p\"><div id=\"t\" style=\"height:20px\"></div><div id=\"u\" style=\"height:20px\"></div>", "");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((audit_small_px(&e, "t"), audit_small_px(&e, "u")), ((255, 0, 0), (0, 0, 255)), "empty: :invalid and :placeholder-shown");
+        click_id(&mut e, "r");
+        e.handle_event(crate::api::events::Event::Text("7".into()));
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((audit_small_px(&e, "t"), audit_small_px(&e, "u")), ((0, 255, 0), (255, 255, 255)), "typed: :valid, no placeholder shown");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): pattern mismatch, `form:invalid` / `fieldset:invalid` while a control is invalid,
+    /// `:in-range` / `:out-of-range`, a barred control matching neither; and the VM-free pattern road: a `v`-flag-only
+    /// pattern (set subtraction) constrains, an invalid pattern imposes nothing (`validity.patternMismatch` and the
+    /// selector agree).
+    #[test]
+    fn audit_small_validity_selectors_one_computation() {
+        let body = "<form id=\"f\"><fieldset id=\"fs\"><input id=\"p\" pattern=\"[0-9]+\" value=\"ab\"></fieldset><input id=\"n\" type=\"number\" min=\"1\" max=\"5\" value=\"9\"><input id=\"ro\" required readonly><input id=\"v\"><input id=\"bad\" pattern=\"([\" value=\"x\"></form>";
+        let mut e = audit_js_page("", body, "");
+        let got = audit_js_probe(&mut e, r#"(function () { var $ = function (i) { return document.getElementById(i); }; var m = function (i, q) { return $(i).matches(q) ? 1 : 0; }; var a = [m('p', ':invalid'), m('f', ':invalid'), m('fs', ':invalid'), m('n', ':out-of-range'), m('n', ':in-range'), m('ro', ':valid') + m('ro', ':invalid')]; $('p').value = '12'; $('n').value = '3'; a.push(m('p', ':valid'), m('f', ':valid'), m('fs', ':valid'), m('n', ':in-range')); $('v').setAttribute('pattern', '[\\p{L}--[a-z]]+'); $('v').value = 'AB'; a.push(m('v', ':valid'), $('v').validity.patternMismatch); $('v').value = 'ab'; a.push(m('v', ':invalid'), $('v').validity.patternMismatch); a.push(m('bad', ':valid'), $('bad').validity.patternMismatch, $('bad').checkValidity()); return a.join(''); })()"#);
+        assert_eq!(got, "1111001111" .to_string() + "1false1true1falsetrue");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): restyle scope (condition of the seat's MEASURE): typing into a page whose sheets use
+    /// no validity state restyles SCOPED (one per keystroke, never whole); a sheet that uses `:invalid` cascades whole.
+    #[test]
+    fn audit_small_validity_restyle_scope() {
+        crate::perf::set_scoped(true);
+        for (css, scoped, whole) in [("p { color: red }", 2, 0), ("input:invalid { color: red }", 0, 2)] {
+            let mut e = damage_rects_engine(&format!("<style>{css}</style><input id=\"i\" required><p>x</p>"));
+            e.tick();
+            e.render_frame();
+            click_id(&mut e, "i");
+            e.tick();
+            e.render_frame();
+            crate::perf::reset();
+            for k in ["a", "b"] {
+                e.handle_event(crate::api::events::Event::Text(k.into()));
+            }
+            let c = crate::perf::counters();
+            assert_eq!((c.scoped_restyles, c.whole_restyles), (scoped, whole), "{css}: {c:?}");
+        }
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): navigator.userAgent has Chrome's shape with the engine's token last; appVersion /
+    /// platform / vendor agree with it; `userAgentData` is undefined.
+    #[test]
+    fn audit_small_user_agent_shape() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, r#"[/^Mozilla\/5\.0 \(X11; Linux x86_64\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36 UnaOS-Aether\/0\.1\.0$/.test(navigator.userAgent), navigator.appVersion === navigator.userAgent.slice(8), navigator.platform, navigator.vendor, navigator.product, navigator.appName, typeof navigator.userAgentData].join('|')"#);
+        assert_eq!(got, "true|true|Linux x86_64|Google Inc.|Gecko|Netscape|undefined");
+        assert_eq!(js_page_eval(&mut e, "navigator.userAgent"), crate::js::window::USER_AGENT);
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a 127.0.0.1:0 server answering every request with the request's User-Agent header
+    /// value as text/plain (CORS open); detached threads.
+    fn audit_small_ua_echo_server() -> u16 {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let (mut line, mut ua) = (String::new(), String::new());
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.trim().eq_ignore_ascii_case("user-agent") {
+                                ua = v.trim().to_string();
+                            }
+                        }
+                        line.clear();
+                    }
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ua}", ua.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): the User-Agent header a page fetch sends IS navigator.userAgent (one const).
+    #[test]
+    fn audit_small_user_agent_header_equals_script() {
+        let port = audit_small_ua_echo_server();
+        let mut e = fontface_net_engine(port, "");
+        js_page_eval(&mut e, "fetch('/ua').then(function (r) { return r.text(); }).then(function (t) { L('same:' + (t === navigator.userAgent)); }, function (x) { L('rej:' + x); }); ''");
+        assert_eq!(live_loop_frames(&mut e, "same:true", 250), "same:true");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): innerText skips a display:none subtree, script / style contents and visibility:hidden
+    /// text, keeps visible text and a `<br>` newline; a display:none element's own innerText keeps its descendant text.
+    #[test]
+    fn audit_small_inner_text_rendered() {
+        let body = "<div id=\"d\">a<span style=\"display:none\">H</span><script>var zz = 1</script><style>.q { color: red }</style><span style=\"visibility:hidden\">V</span>b<br>c</div><div id=\"n\" style=\"display:none\">x<span>y</span></div>";
+        let mut e = audit_js_page("", body, "");
+        let got = audit_js_probe(&mut e, "JSON.stringify([document.getElementById('d').innerText, document.getElementById('n').innerText, document.getElementById('d').textContent.indexOf('H') >= 0])");
+        assert_eq!(got, "[\"ab\\nc\",\"xy\",true]");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): an element scroller reads the requested position in the same task (scrollTop =,
+    /// scrollBy accumulating, scrollTo clamped to the 300px range); the `scroll` event still fires once, on the frame.
+    #[test]
+    fn audit_small_element_scroll_reads_request() {
+        let mut e = audit_js_page("", "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div style=\"height:400px\"></div></div>", "var s = document.getElementById('sc'); s.addEventListener('scroll', function () { L('ev:' + s.scrollTop); }); s.scrollTop = 30; L('a:' + s.scrollTop); s.scrollBy(0, 20); L('b:' + s.scrollTop); s.scrollTo(0, 9999); L('c:' + s.scrollTop)");
+        assert_eq!(live_loop_log(&e), "a:30,b:50,c:300", "read back in the same task, clamped");
+        assert_eq!(live_loop_frames(&mut e, "a:30,b:50,c:300,ev:300", 30), "a:30,b:50,c:300,ev:300");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "a:30,b:50,c:300,ev:300", "one scroll event");
     }
 }
 

@@ -286,6 +286,11 @@ impl Element for El<'_> {
             ElementState::Checked if is_page_doc(self.doc) => live_checked(self), // AETHERSELECTCONTROLSTATES (SR1280): the live checkedness / selectedness
             ElementState::Default if submit_button_in(self.doc, self.id) => is_default_button(self), // AETHERSELECTCONTROLSTATES (SR1280): the form's default button
             ElementState::Indeterminate => live_indeterminate(self), // AETHERSELECTCONTROLSTATES (SR1280): the IDL flag, an unchecked radio group, a value-less progress
+            // AETHERAUDITJSSMALLFIXES (SR1263): the validity states and `:placeholder-shown` read the page's ONE validity computation
+            // and the live control value (js/controls.rs); another arena keeps css_core's attribute answer.
+            ElementState::Valid | ElementState::Invalid if is_page_doc(self.doc) => crate::js::controls::selector_validity(self.id.0).is_some_and(|v| v.0 == (s == ElementState::Valid)),
+            ElementState::InRange | ElementState::OutOfRange if is_page_doc(self.doc) => crate::js::controls::selector_validity(self.id.0).and_then(|v| v.1).is_some_and(|r| r == (s == ElementState::InRange)),
+            ElementState::PlaceholderShown if is_page_doc(self.doc) => crate::js::controls::placeholder_shown(self.id.0),
             _ => html_state(self, s),
         }
     }
