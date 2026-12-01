@@ -188,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "used" | "source-list"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASOURCELISTUSED (SR9604): `source-list:used` / `source-list:unused`; STRIASOURCEUSED (SR9316): `used:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["source-list", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("source-list {a} {b}") }, // STRIASOURCELISTSORT (SR9615): `source-list:used:by-clips` / `source-list:by-clips:unused`
         ["source-list", a, b, c] => SMessage::Input { target: SURFACE.into(), text: format!("source-list {a} {b} {c}") }, // STRIASOURCELISTTIME (SR9649): `source-list:used:by-clips:time`
+        [w @ "source-list", rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", rest.join(" ")) }, // STRIASOURCELISTTOKEN (SR9726): five parts and more, joined by single spaces
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1313,5 +1314,52 @@ mod striasourcelistreverse_tests {
         assert_eq!(face.message_text().as_deref(), Some("source-list used by-time reverse: 2 sources: B 2 clips, A 4 clips"));
         assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
         println!("striasourcelistreverse: --do source-list:reverse / :by-time:reverse / :used:by-time:reverse -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASOURCELISTTOKEN (LEDGER SR9726): `--do source-list` past four parts (named tail block) ----
+#[cfg(test)]
+mod striasourcelisttoken_tests {
+    use super::*;
+
+    /// On the synthetic cut (A on 4 clips of 10 ticks, B on 2, 25 fps) plus unplayed `cam a`, `Cam A2` and `cam b`, the
+    /// slice arm joins a source-list token of five parts and more by single spaces: `source-list:used:by-time:reverse:time`
+    /// (five parts) notes `source-list used by-time reverse time: 2 sources: B 2 clips 00:00:00:20, A 4 clips 00:00:01:15`,
+    /// `source-list:by-name:reverse:find:cam:a` (six parts; the find text `cam a` keeps its inner space) notes
+    /// `source-list by-name reverse find cam a: 2 sources: Cam A2 unused, cam a unused`, and `source-list:find:cam::a`
+    /// (an empty part: the text `cam  a`, two spaces kept by the face's find cut) notes `source-list find cam  a: no source`;
+    /// none meets an error, pushes an undo step or changes the timeline.
+    #[test]
+    fn striasourcelisttoken_do_five_six() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.add_source("cam a", 50);
+        tl.add_source("Cam A2", 50);
+        tl.add_source("cam b", 50);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:used:by-time:reverse:time");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list used by-time reverse time: 2 sources: B 2 clips 00:00:00:20, A 4 clips 00:00:01:15"));
+        let errors = drive(&mut face, "source-list:by-name:reverse:find:cam:a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list by-name reverse find cam a: 2 sources: Cam A2 unused, cam a unused"));
+        let errors = drive(&mut face, "source-list:find:cam::a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list find cam  a: no source"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelisttoken: --do five- and six-part source-list -> {:?}", face.message_text());
+    }
+
+    /// A five-part token with a word the face does not read and a six-part token with a second `reverse` reach the face
+    /// (not `bad token`) and are refused by its own text naming every form; no undo step, the timeline unchanged.
+    #[test]
+    fn striasourcelisttoken_do_refused() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:used:by-time:reverse:sideways");
+        assert_eq!(errors, vec!["source-list: 'used by-time reverse sideways' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find".to_string()]);
+        let errors = drive(&mut face, "source-list:used:reverse:by-time:reverse:time");
+        assert_eq!(errors, vec!["source-list: 'used reverse by-time reverse time' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find".to_string()]);
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelisttoken: refused -> {errors:?}");
     }
 }
