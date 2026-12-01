@@ -1743,7 +1743,7 @@ fn size_flex_items_by_content<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy
             .taffy
             .style(*node_id)
             .is_ok_and(|s| matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse));
-        let kids = tree.taffy.children(*node_id).unwrap_or_default();
+        let kids = tree.taffy.children(*node_id).unwrap_or_default(); grid_replaced_items(tree, *node_id, &kids); // AETHERLAYOUTGRID (SR1264)
         for kid in kids {
             let author_width = by_box.get(&kid).is_some_and(|s| s.width.is_some());
             let Ok(st) = tree.taffy.style(kid) else { continue };
@@ -4381,7 +4381,7 @@ fn replaced_flex_stretched<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st:
     let align = st.align_self.unwrap_or(ps.align_items);
     let col = matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse);
     let (m0, m1) = if col { (st.margin.left, st.margin.right) } else { (st.margin.top, st.margin.bottom) };
-    (tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true)
+    (tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true) && ps.display != Display::Grid // AETHERLAYOUTGRID (SR1264): a grid parent's items are aligned by taffy's grid
         && (col || (ps.flex_wrap == taffy::style::FlexWrap::NoWrap && ps.size.height.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG))
         && (align == taffy::style::AlignItems::STRETCH || align == taffy::style::AlignItems::NORMAL)
         && m0 != LengthPercentageAuto::auto()
@@ -4405,5 +4405,25 @@ fn media_flex_pin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style, 
         Some(taffy::geometry::AbsoluteAxis::Horizontal) if kind && !hint("width") => (false, ha && (iframe || hint("height"))),
         Some(taffy::geometry::AbsoluteAxis::Vertical) if kind && ha && !hint("height") => (iframe || hint("width"), false),
         _ => (true, ha),
+    }
+}
+
+// ---- AETHERLAYOUTGRID (LEDGER SR1264): a grid container's replaced items are not stretched by `normal` (named tail block) ----
+
+/// AETHERLAYOUTGRID (SR1264): css-align-3 §6.1: `normal` self-alignment behaves as `start` on a replaced grid item. taffy reads that
+/// from `item_is_replaced`, so a grid parent's img / video / canvas / iframe / embed / object / audio / svg children carry it (a flex
+/// parent's children are left as they were).
+fn grid_replaced_items<H: Host>(tree: &mut LayoutTree<H>, parent: taffy::NodeId, kids: &[taffy::NodeId]) {
+    if !tree.taffy.style(parent).is_ok_and(|s| s.display == Display::Grid) {
+        return;
+    }
+    for &k in kids {
+        let replaced = tree.node_map.get(&k).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "img" | "video" | "canvas" | "iframe" | "embed" | "object" | "audio" | "svg"));
+        let Ok(st) = tree.taffy.style(k) else { continue };
+        if replaced && !st.item_is_replaced {
+            let mut st = st.clone();
+            st.item_is_replaced = true;
+            let _ = tree.taffy.set_style(k, st);
+        }
     }
 }
