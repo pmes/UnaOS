@@ -6040,15 +6040,15 @@ mod striakmeter_tests {
 // and channel count alone, so the cap can refuse BEFORE the scan. Owed: NLE-WAVEFORM-KERNEL-STEREO (the Player's scan
 // built by `append` + `finish` and its cap through this fn, applied when SR9059 folds onto SR9051).
 
-/// STRIAKSTEREOWAVE (SR9074): the bytes a table of `buckets` buckets holds once [`Peaks::finish`] ran: (1 table, or 3 for a
-/// 2-channel source) x (`buckets` + its pyramid's level lengths).
+/// STRIAKSTEREOWAVE (SR9074): the bytes a table of `buckets` buckets holds once [`Peaks::finish`] ran: (1 table for mono, or
+/// 1 + min(channels, [`WAVE_LANES_MAX`]) for a multi-channel source, 3 for stereo) x (`buckets` + its pyramid's level lengths).
 pub fn peaks_bytes(buckets: usize, channels: u16) -> usize {
     let (mut len, mut one) = (buckets, buckets);
     while len > 1 {
         len = len.div_ceil(2);
         one += len;
     }
-    one * if channels == 2 { 3 } else { 1 }
+    one * if channels >= 2 { 1 + (channels as usize).min(WAVE_LANES_MAX) } else { 1 } // STRIAREPAIRTIMELINE: the folded table plus one lane per channel up to WAVE_LANES_MAX, as `sides_of` keeps them (2 channels: 3, as before)
 }
 
 #[cfg(test)]
