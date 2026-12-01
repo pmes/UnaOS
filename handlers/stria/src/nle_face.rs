@@ -3366,15 +3366,15 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some(((filter, order, time, find, count), rev)) = source_list_args(rest.trim()).zip(source_list_reverse_of(rest.trim())) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find", rest.trim()));
+        let Some((((filter, order, time, find, count), rev), slen)) = source_list_args(rest.trim()).zip(source_list_reverse_of(rest.trim())).zip(source_list_len_of(rest.trim())) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find", rest.trim()));
             return Some(true);
         };
         if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
-        let counts = source_list_sorted(self.source_clip_counts(filter, find), order, rev); if count { self.note = Some(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev)); return Some(true); }
+        let counts = source_list_sorted(self.source_clip_counts(filter, find), order, rev); if count { self.note = Some(source_list_head_len(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev), filter, order, rev, time, slen)); return Some(true); }
         let n = counts.len();
         if n == 0 {
-            self.note = Some(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev));
+            self.note = Some(source_list_head_len(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev), filter, order, rev, time, slen));
             return Some(true);
         }
         let mut list = counts
@@ -3384,13 +3384,13 @@ impl Face {
                 0 => format!("{reel} unused"),
                 1 => format!("{reel} 1 clip{}", self.source_list_time_words(*len, time)),
                 _ => format!("{reel} {c} clips{}", self.source_list_time_words(*len, time)),
-            })
+            }).zip(counts.iter()).map(|(item, (reel, _, _))| format!("{item}{}", self.source_list_len_words(reel, slen))) // STRIASOURCELISTLEN (SR9747): items and counts stay in step (both cut by the same take(6)); ` [<len>]` when `len`
             .collect::<Vec<_>>()
             .join(", ");
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(source_list_head_reversed(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)), filter, order, rev));
+        self.note = Some(source_list_head_len(source_list_head_reversed(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)), filter, order, rev), filter, order, rev, time, slen));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
@@ -3441,7 +3441,7 @@ fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool, Optio
     if sorts > 1 {
         return None;
     }
-    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w) && !source_list_is_count(w) && !source_list_is_reverse(w)).collect::<Vec<_>>().join(" ");
+    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w) && !source_list_is_count(w) && !source_list_is_reverse(w) && !source_list_is_len(w)).collect::<Vec<_>>().join(" ");
     Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?, find, source_list_count(&words)?))
 }
 
@@ -3706,5 +3706,61 @@ fn source_list_head_reversed(note: String, filter: Option<bool>, order: SourceOr
     match note.strip_prefix(p.as_str()) {
         Some(rest) => format!("{p} reverse{rest}"),
         None => note,
+    }
+}
+
+// ---- STRIASOURCELISTLEN (LEDGER SR9747): `source-list ... len`, each source's own media length (named tail block) ----
+// `len` is one more flag token of the `source-list` argument (at most one, anywhere before `find`; after `find` it is
+// text), read as `reverse` is (an is-fn and a count-fn) by a sibling of the ONE parser zipped on its one call line, so the
+// parser's tuple is not widened. Each item (unused ones too) gains ` [<len>]`: the source's OWN media length
+// `Source.duration` (set by `Timeline::add_source`), read at wording time through THE reel lookup `Timeline::source_by_reel`
+// and written by `Face::sources_len_words`; distinct from `time`, the summed `Clip::len` of the clips that play the source
+// (absent when unused). Limit: `source_by_reel` finds the FIRST source of a reel, so two sources sharing a reel both show
+// the first's length (the EDL cannot tell them apart either). With `count` it is taken and changes nothing in the totals.
+// The head names `len` after `time` (head order: filter, order, reverse, time, len, count, find). A view word: no undo
+// step, not dirty.
+
+/// STRIASOURCELISTLEN: whether a `source-list` argument word is the `len` token.
+fn source_list_is_len(w: &str) -> bool {
+    w == "len"
+}
+
+/// STRIASOURCELISTLEN: whether the argument asks for each source's own length (`Some(false)` none, `Some(true)` one); a
+/// second `len` refuses; words after `find` are its text (the same cut as `source_list_args`, `source_list_find_cut`).
+fn source_list_len_of(arg: &str) -> Option<bool> {
+    match source_list_find_cut(arg).0.split_whitespace().filter(|w| source_list_is_len(w)).count() {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// STRIASOURCELISTLEN: a whole `source-list` note with ` len` after ` time` (or after the order / ` reverse` when no
+/// `time`) when `slen`. It relies on the prefix invariant: every note the word writes begins with
+/// `source_list_head_by(filter, 0, order)` (the form, no `:`), then ` reverse` (SR9709's wrapper) and ` time`, and
+/// `count` / `find` / `: <n> sources` come after; a note that does not begin with that prefix passes through unchanged
+/// (never a panic). Fold swap: thread `rev` and `slen` through the head chain (`source_list_head_by` and its callers) instead.
+fn source_list_head_len(note: String, filter: Option<bool>, order: SourceOrder, rev: bool, time: bool, slen: bool) -> String {
+    if !slen {
+        return note;
+    }
+    let p = format!("{}{}{}", source_list_head_by(filter, 0, order), if rev { " reverse" } else { "" }, if time { " time" } else { "" });
+    match note.strip_prefix(p.as_str()) {
+        Some(rest) => format!("{p} len{rest}"),
+        None => note,
+    }
+}
+
+impl Face {
+    /// STRIASOURCELISTLEN: an item's own-length suffix: ` [<len>]` (the reel's `Source.duration` through `sources_len_words`,
+    /// the first source of that reel) when `slen`, else empty; empty too if the lookup misses.
+    fn source_list_len_words(&self, reel: &str, slen: bool) -> String {
+        if !slen {
+            return String::new();
+        }
+        match self.state.timeline.source_by_reel(reel) {
+            Some(s) => format!(" [{}]", self.sources_len_words(s.duration)),
+            None => String::new(),
+        }
     }
 }

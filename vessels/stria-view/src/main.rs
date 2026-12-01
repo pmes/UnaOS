@@ -1356,9 +1356,9 @@ mod striasourcelisttoken_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "source-list:used:by-time:reverse:sideways");
-        assert_eq!(errors, vec!["source-list: 'used by-time reverse sideways' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find".to_string()]);
+        assert_eq!(errors, vec!["source-list: 'used by-time reverse sideways' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find".to_string()]);
         let errors = drive(&mut face, "source-list:used:reverse:by-time:reverse:time");
-        assert_eq!(errors, vec!["source-list: 'used reverse by-time reverse time' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find".to_string()]);
+        assert_eq!(errors, vec!["source-list: 'used reverse by-time reverse time' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find".to_string()]);
         assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
         println!("striasourcelisttoken: refused -> {errors:?}");
     }

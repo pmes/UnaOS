@@ -4177,7 +4177,7 @@ fn striasourcelist_face_note() {
     assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 1)), vec![(0, 1)], 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     assert!(face.verb("source-list now"));
-    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'now' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")); // STRIASOURCELISTUSED (SR9604): any argument but used / unused is refused by name
+    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'now' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")); // STRIASOURCELISTUSED (SR9604): any argument but used / unused is refused by name
     let mut tl2 = Timeline::new(25);
     let d = tl2.add_source("D", 30);
     tl2.add_track(timeline_core::Kind::Video);
@@ -4224,7 +4224,7 @@ fn striasourcelistused_face_filter() {
     assert!(face.verb("source-list"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: A 4 clips, B 2 clips, C unused")));
     assert!(face.verb("source-list all"));
-    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'all' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find"));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-list: 'all' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find"));
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
     let mut tl2 = Timeline::new(25);
@@ -4286,7 +4286,7 @@ fn striasourcelistsort_face_by_clips() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list unused by-clips: 1 source: E unused")));
     for (w, arg) in [("source-list by-clips by-clips", "by-clips by-clips"), ("source-list used unused", "used unused"), ("source-list by-clips now", "by-clips now")] {
         assert!(face.verb(w));
-        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
     }
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
@@ -4337,7 +4337,7 @@ fn striasourcelistname_face_by_name() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list by-clips: c 2 clips, b 1 clip, a 1 clip, A unused")));
     for (w, arg) in [("source-list by-clips by-name", "by-clips by-name"), ("source-list by-name by-name", "by-name by-name"), ("source-list by-name now", "by-name now")] {
         assert!(face.verb(w));
-        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
     }
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
@@ -4383,7 +4383,7 @@ fn striasourcelisttime_face_time() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list unused by-name time: 1 source: C unused")));
     for (w, arg) in [("source-list time time", "time time"), ("source-list time now", "time now"), ("source-list by-clips by-name time", "by-clips by-name time")] {
         assert!(face.verb(w));
-        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
     }
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
@@ -4446,7 +4446,7 @@ fn striasourcelistfind_face_find() {
     }
     for (w, arg) in [("source-list now find cam", "now find cam"), ("source-list findx", "findx"), ("source-list time time find cam", "time time find cam")] {
         assert!(face.verb(w));
-        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
     }
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
@@ -4498,7 +4498,7 @@ fn striasourcelistcount_face_count() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("source-list find: no text to find"), Some("source-list find cam count: no source")));
     for (w, arg) in [("source-list count count", "count count"), ("source-list count now", "count now"), ("source-list time count count find a", "time count count find a")] {
         assert!(face.verb(w));
-        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
     }
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
@@ -4549,7 +4549,7 @@ fn striasourcelistbytime_face_by_time() {
     }
     for (w, arg) in [("source-list by-time by-time", "by-time by-time"), ("source-list by-clips by-time", "by-clips by-time"), ("source-list by-name by-time time", "by-name by-time time"), ("source-list by-time now", "by-time now")] {
         assert!(face.verb(w));
-        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
     }
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
@@ -4601,7 +4601,7 @@ fn striasourcelistreverse_face_reverse() {
     }
     for (w, arg) in [("source-list reverse reverse", "reverse reverse"), ("source-list reverse by-time by-clips", "reverse by-time by-clips"), ("source-list reverse now", "reverse now")] {
         assert!(face.verb(w));
-        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, count or find")), "{w}");
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
     }
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
@@ -4640,4 +4640,53 @@ fn striasourcelistkeys_chords_fire_the_source_list() {
         assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
     }
     println!("striasourcelistkeys: Alt+x source-list: A 4 clips, B 2 clips, C unused; Alt+Shift+X source-list unused: 1 source: C unused");
+}
+
+// ---- STRIASOURCELISTLEN (LEDGER SR9747): `source-list ... len`, each source's own media length (named tail block) ----
+
+/// On SR9709's fixture with B's own length 75 ticks (A 1 clip of 30, B 2 of 10 in all, C none, D 1 of 30, E 1 of 40; every
+/// other source 50 ticks; 25 fps), `len` adds each source's OWN length `[HH:MM:SS:FF]` to its item, unused ones too, beside
+/// `time` (the summed clip length, bare); it composes with the filter, the orders, `reverse`, `count` (totals unchanged)
+/// and `find`, the head naming it after `time`; `len` after `find` is text; a second `len`, or `len` beside another word,
+/// is refused naming `len`; none pushes an undo step, dirties the document or moves the playhead or the selection.
+#[test]
+fn striasourcelistlen_face_len() {
+    use stria::nle_face::{EditorState, Face, PixelOrder};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 75);
+    tl.add_source("C", 50);
+    let d = tl.add_source("D", 50);
+    let e = tl.add_source("E", 50);
+    tl.add_track(timeline_core::Kind::Video);
+    tl.tracks[0].clips = vec![
+        timeline_core::Clip::new(a, 0, 30, 0),
+        timeline_core::Clip::new(b, 0, 5, 30),
+        timeline_core::Clip::new(b, 5, 10, 35),
+        timeline_core::Clip::new(d, 0, 30, 40),
+        timeline_core::Clip::new(e, 0, 40, 70),
+    ];
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(12);
+    for (w, note) in [
+        ("source-list len", "source-list len: A 1 clip [00:00:02:00], B 2 clips [00:00:03:00], C unused [00:00:02:00], D 1 clip [00:00:02:00], E 1 clip [00:00:02:00]"),
+        ("source-list unused len", "source-list unused len: 1 source: C unused [00:00:02:00]"),
+        ("source-list len time used", "source-list used time len: 4 sources: A 1 clip 00:00:01:05 [00:00:02:00], B 2 clips 00:00:00:10 [00:00:03:00], D 1 clip 00:00:01:05 [00:00:02:00], E 1 clip 00:00:01:15 [00:00:02:00]"),
+        ("source-list by-time reverse len", "source-list by-time reverse len: C unused [00:00:02:00], B 2 clips [00:00:03:00], D 1 clip [00:00:02:00], A 1 clip [00:00:02:00], E 1 clip [00:00:02:00]"),
+        ("source-list len count", "source-list len count: 5 sources, 4 used, 1 unused, 5 clips"),
+        ("source-list len find a", "source-list len find a: 1 source: A 1 clip [00:00:02:00]"),
+        ("source-list find len", "source-list find len: no source"),
+        ("source-list", "source-list: A 1 clip, B 2 clips, C unused, D 1 clip, E 1 clip"),
+    ] {
+        assert!(face.verb(w));
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some(note)), "{w}");
+    }
+    for (w, arg) in [("source-list len len", "len len"), ("source-list len now", "len now")] {
+        assert!(face.verb(w));
+        assert_eq!(face.last_error.take(), Some(format!("source-list: '{arg}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find")), "{w}");
+    }
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
+    println!("striasourcelistlen: len A [00:00:02:00] B [00:00:03:00] C unused [00:00:02:00]; composes with used time by-time reverse count find; refusals name len");
 }
