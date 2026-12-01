@@ -24736,9 +24736,10 @@ fn striasourceusednext_face_note() {
     assert!(face.verb("used-prev"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-prev: A at 25")));
     assert_eq!(face.state.selection, Some((0, 2)));
-    face.state.select(0, 1).unwrap();
+    face.state.select(1, 1).unwrap(); // SR9837 round seven (d1): was select(0, 1); the synth fixture lays B on A1 too, so B's clips in start-then-track order are (0,1) (1,1): next is refused from (1,1), prev from (0,1)
     assert!(face.verb("used-next"));
     assert_eq!(face.last_error.take().as_deref(), Some("used-next: no later clip of B"));
+    face.state.select(0, 1).unwrap(); // SR9837 round seven (d1): B's first clip for the earlier refusal
     assert!(face.verb("used-prev"));
     assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no earlier clip of B"));
     assert_eq!(face.state.selection, Some((0, 1)));
