@@ -6782,7 +6782,7 @@ impl Timeline {
         if a < 0 || a >= b {
             return Err(EditError::Range);
         }
-        let mut tl = self.drop_inner_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail)
+        let mut tl = self.drop_inner_decor(a, b)?.fit_edge_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail); STRIAEXTRACTXFADETRIM (SR9869): a join on a mark or reaching across one dropped / trimmed to fit (file tail)
         for k in (0..tl.tracks.len()).filter(|&k| !self.tracks[k].locked) { // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track is skipped (file tail)
             for t in [a, b] {
                 if tl.tracks[k].clips.iter().any(|c| c.at < t && t < c.end()) {
@@ -8673,5 +8673,50 @@ impl Timeline {
     /// STRIAEXTRACTMARKSLOCKS: track `t` by its kind and number, `V1` / `A2`.
     pub fn track_tag(&self, t: usize) -> String {
         alloc::format!("{}{}", if self.tracks.get(t).is_some_and(|x| x.kind == Kind::Video) { "V" } else { "A" }, self.track_number(t).unwrap_or(1))
+    }
+}
+
+// ---- STRIAEXTRACTXFADETRIM (LEDGER SR9869): a join on or across a range mark dropped or trimmed to fit (named tail block) ----
+// NLE-EXTRACT-MARKS-XFADE-TRIM. After `drop_inner_decor`, `lift_range` hands every join touching a mark tick to
+// `fit_edge_decor` before its splits. A video transition whose window starts inside the range (`a <= at < b`) or whose
+// outgoing clip is lifted (`at == b`, not from black) has one side of its cut lifted, so nothing is left to join: it is
+// dropped through the model's `remove_transition`; an explicit audio crossfade with `a <= at <= b` the same way through
+// `remove_audio_xfade`. A join whose cut lies before the in mark and whose window reaches across it keeps both clips (the
+// incoming keeps its head `at..a`): it is trimmed to end at the in mark, the video transition through `fit_want` (the ask
+// kept in `want`), the explicit audio crossfade shrunk to `a - at`. A from-black ON the out mark is kept (its incoming
+// stays); `extract_range` still refuses it `Transition` when a kept clip ends at the in mark (owed
+// NLE-EXTRACT-MARKS-XFADE-BLACK). `validate` stays the one gate.
+// Fold note: sibling SR9827 (exec-rmbp-striaextractmarkslocks) skips locked tracks in `drop_inner_decor` and in the split
+// loop; at the fold this fn's two collects and its two trims take the same `!locked` filter.
+impl Timeline {
+    /// STRIAEXTRACTXFADETRIM: `self` without the joins on a mark of `a..b`, the joins reaching across `a` trimmed to end there.
+    fn fit_edge_decor(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        let gone = |at: i64, from_black: bool| (a <= at && at < b) || (at == b && !from_black);
+        let across = |at: i64, dur: i64| at < a && a < at.saturating_add(dur);
+        let mut video: Vec<(usize, i64)> = Vec::new();
+        for (k, tr) in self.tracks.iter().enumerate() {
+            for x in tr.transitions.iter().filter(|x| gone(x.at, x.from_black)) {
+                video.push((k, x.at));
+            }
+        }
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| a <= x.at && x.at <= b).map(|x| (x.track, x.at)).collect();
+        let mut tl = self.clone();
+        for (k, at) in video {
+            tl = tl.remove_transition(k, at)?;
+        }
+        for (k, at) in audio {
+            tl = tl.remove_audio_xfade(k, at)?;
+        }
+        for tr in &mut tl.tracks {
+            for x in tr.transitions.iter_mut().filter(|x| across(x.at, x.dur)) {
+                let rooms = [(x.at, Some(a - x.at))];
+                fit_want(x, &rooms);
+            }
+        }
+        for x in tl.audio_xfades.iter_mut().filter(|x| across(x.at, x.dur)) {
+            x.dur = a - x.at;
+        }
+        tl.validate()?;
+        Ok(tl)
     }
 }

@@ -6052,7 +6052,7 @@ fn striaextractmarks_extract_range_closes_every_track() {
 }
 
 /// Refused by name, nothing changed: an empty or inverted range and a range with nothing in it are `Range`; a lift
-/// across a transitioned cut is the model's `Transition`.
+/// on or across a transitioned cut takes the join with the lifted material (STRIAEXTRACTXFADETRIM SR9869: was `Transition`).
 #[test]
 fn striaextractmarks_refusals() {
     let tl = striaextractmarks_base();
@@ -6060,8 +6060,8 @@ fn striaextractmarks_refusals() {
     assert_eq!(tl.extract_range(15, 5), Err(EditError::Range));
     assert_eq!(tl.lift_range(40, 50), Err(EditError::Range));
     let x = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
-    assert_eq!(x.lift_range(10, 15), Err(EditError::Transition)); // STRIAEXTRACTKEYS (SR9280): a join ON the in mark still refuses; one wholly inside is dropped with the material
-    assert_eq!(x.extract_range(5, 11), Err(EditError::Handle)); // STRIAEXTRACTKEYS (SR9280): a join reaching across the out mark refuses at the split
+    assert!(x.lift_range(10, 15).is_ok_and(|t| t.tracks[0].transitions.is_empty())); // STRIAEXTRACTKEYS (SR9280): one wholly inside is dropped with the material; STRIAEXTRACTXFADETRIM (SR9869): a join ON the in mark too (was Transition)
+    assert!(x.extract_range(5, 11).is_ok_and(|t| t.tracks[0].transitions.is_empty())); // STRIAEXTRACTXFADETRIM (SR9869): a join cut inside and reaching across the out mark is dropped (was Handle at the split)
     println!("striaextractmarks: refusals {} / {}", EditError::Range, EditError::Transition);
 }
 
@@ -6447,18 +6447,18 @@ fn striaextractkeys_inner_joins_drop_with_the_material() {
     println!("striaextractkeys: inner joins dropped, lift 5..15 -> V1 {:?}", lifted.tracks[0].clips);
 }
 
-/// A join ON a mark tick is still the lift's `Transition`; one reaching across the out mark is the split's `Handle`;
-/// the input is unchanged either way (the ops are pure).
+/// STRIAEXTRACTXFADETRIM (SR9869): a join ON a mark tick, or cut inside and reaching across the out mark, is dropped:
+/// each op equals the same op on the undecorated timeline; the input is unchanged (the ops are pure).
 #[test]
-fn striaextractkeys_joins_on_or_across_a_mark_refuse() {
-    let (_, x) = striaextractkeys_decorated();
+fn striaextractkeys_joins_on_or_across_a_mark_drop() {
+    let (plain, x) = striaextractkeys_decorated();
     let before = x.clone();
-    assert_eq!(x.lift_range(10, 15), Err(EditError::Transition));
-    assert_eq!(x.extract_range(5, 10), Err(EditError::Transition));
-    assert_eq!(x.lift_range(5, 11), Err(EditError::Handle));
-    assert_eq!(x.extract_range(5, 11), Err(EditError::Handle));
+    assert_eq!(x.lift_range(10, 15), plain.lift_range(10, 15)); // STRIAEXTRACTXFADETRIM (SR9869): was Err(Transition)
+    assert_eq!(x.extract_range(5, 10), plain.extract_range(5, 10)); // STRIAEXTRACTXFADETRIM (SR9869): was Err(Transition)
+    assert_eq!(x.lift_range(5, 11), plain.lift_range(5, 11)); // STRIAEXTRACTXFADETRIM (SR9869): was Err(Handle)
+    assert_eq!(x.extract_range(5, 11), plain.extract_range(5, 11)); // STRIAEXTRACTXFADETRIM (SR9869): was Err(Handle)
     assert_eq!(x, before);
-    println!("striaextractkeys: on a mark {} / across one {}", EditError::Transition, EditError::Handle);
+    println!("striaextractkeys: joins on a mark / across the out mark dropped, lift 10..15 -> V1 {:?}", x.lift_range(10, 15).map(|t| t.tracks[0].clips.clone()));
 }
 // ---- STRIACLIPSWAPSYNC (LEDGER SR9279): the swap carries the mirroring clips of every other track (named tail block) ----
 
@@ -9429,4 +9429,75 @@ fn striaextractmarkslocks_all_locked_lift_refused() {
     let mut st = EditorState::new(striaextractmarks_base().set_marks((Some(40), Some(50))).unwrap());
     assert_eq!(st.verb("lift-marks"), Some(Err(EditError::Range)));
     println!("striaextractmarkslocks: every track locked -> lift-marks {}", EditError::Locked);
+}
+
+// ---- STRIAEXTRACTXFADETRIM (LEDGER SR9869): a join on or across a range mark dropped or trimmed to fit (named tail block) ----
+
+/// striaextractkeys_decorated()'s undecorated timeline (V1 = A1 = A[0,10)@0 B[20,30)@10) with a Dissolve at 10 dur 4 on V1
+/// and an explicit audio crossfade at 10 dur 4 on A1: both windows (10..14) reach across tick 12.
+fn striaextractxfadetrim_wide() -> Timeline {
+    let (plain, _) = striaextractkeys_decorated();
+    let x = plain.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    x.add_audio_xfade(1, 10, 4, timeline_core::Curve::EqualPower).unwrap()
+}
+
+/// A join cut before the in mark whose window reaches across it keeps both clips, so it stays, trimmed to end at the in
+/// mark: `lift_range(12, 15)` leaves the Dissolve at dur 2 asking 4 (`want`) and the audio crossfade at dur 2;
+/// `extract_range(12, 15)` the same joins with the tail closed up; `lift-marks` over 12..15 is ONE undo step equal to the op.
+#[test]
+fn striaextractxfadetrim_edge_join_trims_to_the_kept_side() {
+    use timeline_core::editor::EditorState;
+    let x = striaextractxfadetrim_wide();
+    let (a, b) = (SourceId(0), SourceId(1));
+    let lifted = x.lift_range(12, 15).unwrap();
+    assert_eq!(lifted.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 22, 10), Clip::new(b, 25, 30, 15)]);
+    assert_eq!(lifted.tracks[1].clips, lifted.tracks[0].clips);
+    assert_eq!(lifted.tracks[0].transitions.len(), 1);
+    let t = lifted.tracks[0].transitions[0];
+    assert_eq!((t.at, t.dur, t.want), (10, 2, Some(4)));
+    assert_eq!(lifted.audio_xfades.iter().map(|y| (y.track, y.at, y.dur)).collect::<Vec<_>>(), vec![(1, 10, 2)]);
+    let closed = x.extract_range(12, 15).unwrap();
+    assert_eq!(closed.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 22, 10), Clip::new(b, 25, 30, 12)]);
+    assert_eq!(closed.tracks[0].transitions, lifted.tracks[0].transitions);
+    assert_eq!(closed.audio_xfades, lifted.audio_xfades);
+    let marked = x.set_marks((Some(12), Some(15))).unwrap();
+    let mut st = EditorState::new(marked.clone());
+    assert_eq!(st.verb("lift-marks"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline, marked.lift_range(12, 15).unwrap());
+    println!("striaextractxfadetrim: lift 12..15 -> dissolve dur {} (asks {:?}), audio crossfade dur {}", t.dur, t.want, lifted.audio_xfades[0].dur);
+}
+
+/// A to-black ON the in mark shows only inside the lifted ticks, so it goes with them: V1 A[0,10)@0 to black at 10 dur 4,
+/// B[20,30)@20; `lift_range(10, 25)` equals the same lift without the transition.
+#[test]
+fn striaextractxfadetrim_joins_on_a_mark_drop() {
+    let (mut plain, a, b) = base();
+    plain.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 20)];
+    plain.validate().unwrap();
+    let x = plain.add_transition_to_black(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let lifted = x.lift_range(10, 25).unwrap();
+    assert!(lifted.tracks[0].transitions.is_empty());
+    assert_eq!(lifted, plain.lift_range(10, 25).unwrap());
+    assert_eq!(lifted.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 25, 30, 25)]);
+    println!("striaextractxfadetrim: to black on the in mark dropped, lift 10..25 -> V1 {:?}", lifted.tracks[0].clips);
+}
+
+/// A from-black ON the out mark keeps its incoming, so `lift_range` keeps it; `extract_range` would butt it against the
+/// clip ending at the in mark and is still refused by name, `Transition` (owed NLE-EXTRACT-MARKS-XFADE-BLACK); the input
+/// is unchanged. V1 A[0,10)@0 B[20,30)@20 from black at 20 dur 3, A1 A[10,15)@10 (the material in 10..20).
+#[test]
+fn striaextractxfadetrim_from_black_on_the_out_mark() {
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 20)];
+    tl.tracks[1].clips = vec![Clip::new(a, 10, 15, 10)];
+    tl.validate().unwrap();
+    let x = tl.add_transition_from_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let before = x.clone();
+    let lifted = x.lift_range(10, 20).unwrap();
+    assert_eq!(lifted.tracks[0].transitions, x.tracks[0].transitions);
+    assert!(lifted.tracks[1].clips.is_empty());
+    assert_eq!(x.extract_range(10, 20), Err(EditError::Transition));
+    assert_eq!(x, before);
+    println!("striaextractxfadetrim: from black on the out mark kept by lift; extract -> {}", EditError::Transition);
 }
