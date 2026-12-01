@@ -20127,6 +20127,7 @@ hello!</pre>
                             ("text/css", "#t { background-color: rgb(255, 0, 0) }")
                         }
                         "/plain.css" => ("text/plain", "#t { background-color: rgb(255, 0, 0) }"),
+                        p if p.starts_with("/imp/") => ("text/css", stylesheet_import_body(p)), // AETHERSTYLESHEETIMPORT (SR1244): the import tests' sheets
                         _ => {
                             let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                             return;
@@ -20281,6 +20282,198 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "d,b", 500), "d,b");
         live_loop_frames(&mut e, "-", 3);
         assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), ((0, 128, 0), (0, 0, 255)));
+    }
+
+    // ---- AETHERSTYLESHEETIMPORT (LEDGER SR1244): @import loaded through SR1238's fetch, applied at its position, cycle / depth guarded (named tail block) ----
+
+    const SI_GREEN: (u8, u8, u8) = (0, 128, 0);
+    const SI_BLUE: (u8, u8, u8) = (0, 0, 255);
+    const SI_RED: (u8, u8, u8) = (255, 0, 0);
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the `/imp/` sheets SR1238's server answers (text/css): a link-relative import, a 2-deep
+    /// chain, a cycle, a self-import, an endless `dN` chain and an `@font-face` with SR1225's data: font.
+    fn stylesheet_import_body(p: &str) -> &'static str {
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        match p {
+            "/imp/link.css" => "@import url(inner.css);",
+            "/imp/inner.css" => "#t { background-color: rgb(0, 128, 0) }",
+            "/imp/n1.css" => "@import url(n2.css); #u { background-color: rgb(0, 0, 255) }",
+            "/imp/n2.css" => "#t { background-color: rgb(0, 128, 0) }",
+            "/imp/ca.css" => "@import url(cb.css); #t { background-color: rgb(0, 128, 0) }",
+            "/imp/cb.css" => "@import url(ca.css); #u { background-color: rgb(0, 0, 255) }",
+            "/imp/self.css" => "@import url(self.css); #t { background-color: rgb(0, 128, 0) }",
+            "/imp/font.css" => leak(format!("@font-face {{ font-family: KatImp; src: url(data:font/otf;base64,{}) format('opentype'); }}", fontface_ctor_b64().unwrap_or_default())),
+            p => match p.strip_prefix("/imp/d").and_then(|r| r.strip_suffix(".css")).and_then(|n| n.parse::<u32>().ok()) {
+                Some(n) => leak(format!("@import url(d{}.css); #t {{ background-color: rgb(0, 128, 0) }}", n + 1)),
+                None => "",
+            },
+        }
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the shell's frames (tick + render, 4 ms apart) until `done` holds, at most `max`.
+    fn stylesheet_import_wait(e: &mut crate::AetherEngine, max: usize, done: impl Fn(&crate::AetherEngine) -> bool) -> bool {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if done(e) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        false
+    }
+
+    fn stylesheet_import_ledgered(name: &str) -> bool {
+        crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, name)
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a style element's `@import` is fetched once and its rules paint (armed: never fetched,
+    /// never applied).
+    #[test]
+    fn stylesheet_import_style_element() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/green.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the imported rule applies");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), (SI_GREEN, SI_GREEN));
+        assert_eq!(sis_hits(&hits, "/green.css"), 1);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a link's relative `@import` resolves against the LINK's url, not the document's.
+    #[test]
+    fn stylesheet_import_link_relative_to_link() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.appendChild(mk('/imp/link.css', 'l'))"));
+        assert_eq!(live_loop_frames(&mut e, "l", 500), "l");
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the link's import applies");
+        assert_eq!((sis_hits(&hits, "/imp/inner.css"), sis_hits(&hits, "/inner.css")), (1, 0));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an import inside an imported sheet (2 deep) applies, each sheet fetched once.
+    #[test]
+    fn stylesheet_import_nested_two_deep() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/n1.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 800, |e| (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45)) == (SI_GREEN, SI_BLUE)), "both levels apply");
+        assert_eq!((sis_hits(&hits, "/imp/n1.css"), sis_hits(&hits, "/imp/n2.css")), (1, 1));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a cycle a -> b -> a applies both sheets once each, ledgers the back import and returns.
+    #[test]
+    fn stylesheet_import_cycle() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/ca.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 800, |e| (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45)) == (SI_GREEN, SI_BLUE)), "both sheets apply");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!((sis_hits(&hits, "/imp/ca.css"), sis_hits(&hits, "/imp/cb.css")), (1, 1));
+        assert!(stylesheet_import_ledgered(&format!("stylesheet-import-cycle:http://127.0.0.1:{port}/imp/ca.css")));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a sheet that imports itself applies once and terminates.
+    #[test]
+    fn stylesheet_import_self_import() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/self.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the sheet applies");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(sis_hits(&hits, "/imp/self.css"), 1);
+        assert!(stylesheet_import_ledgered(&format!("stylesheet-import-cycle:http://127.0.0.1:{port}/imp/self.css")));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the import's media and supports() conditions gate it (css_core's evaluation).
+    #[test]
+    fn stylesheet_import_media_print_and_supports() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = "<style>@import url(/green.css) print; @import url(/blue.css) supports(display: block); @import url(/imp/inner.css) supports(foo: bar);</style>";
+        let mut e = script_inserted_stylesheet_engine(port, head, &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_BLUE), "supports(display: block) applies");
+        assert!(stylesheet_import_wait(&mut e, 500, |_| sis_hits(&hits, "/imp/inner.css") == 1 && sis_hits(&hits, "/green.css") == 1));
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_BLUE, "supports(foo: bar) does not apply");
+        assert_ne!(imgalt_px(&e, 5, 45), SI_GREEN, "print does not apply on screen");
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the importing sheet applies before its import arrives, and its own rule beats the
+    /// imported one at equal specificity (the import sits BEFORE the sheet's rules).
+    #[test]
+    fn stylesheet_import_position_precedence() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/green.css); #t { background-color: rgb(0, 0, 255) }</style>", &[]);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_BLUE, "the importing sheet applies at once");
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 45) == SI_GREEN), "the import arrives");
+        assert_eq!(imgalt_px(&e, 5, 5), SI_BLUE, "the sheet's own rule wins");
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): `layer(base)` puts the imported rules in that layer: a later rule of the same layer
+    /// wins (an unlayered import would beat it).
+    #[test]
+    fn stylesheet_import_layer() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = "<style>@import url(/green.css) layer(base);</style><style>@layer base { #t { background-color: rgb(255, 0, 0) } }</style>";
+        let mut e = script_inserted_stylesheet_engine(port, head, &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 45) == SI_GREEN), "the import arrives");
+        assert_eq!(imgalt_px(&e, 5, 5), SI_RED, "the layer's later rule wins");
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): one request per url per document: two style elements and a later script style import
+    /// the same sheet.
+    #[test]
+    fn stylesheet_import_one_request_per_url() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/green.css);</style><style>@import url(/green.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN));
+        sis_eval(&mut e, "var s = document.createElement('style'); s.textContent = '@import url(/green.css);'; document.head.appendChild(s)");
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_GREEN);
+        assert_eq!(sis_hits(&hits, "/green.css"), 1);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an endless chain stops 8 sheets deep: d8 is fetched, d9 never; the refused import is
+    /// ledgered and the frames return.
+    #[test]
+    fn stylesheet_import_depth_limit() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/d1.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 3000, |_| sis_hits(&hits, "/imp/d8.css") == 1), "the chain reaches d8");
+        live_loop_frames(&mut e, "-", 40);
+        assert_eq!(sis_hits(&hits, "/imp/d9.css"), 0);
+        assert!(stylesheet_import_ledgered(&format!("stylesheet-import-depth:http://127.0.0.1:{port}/imp/d9.css")));
+        assert_eq!(imgalt_px(&e, 5, 5), SI_GREEN);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a 404 import applies nothing and the rest of its sheet still applies (asked once).
+    #[test]
+    fn stylesheet_import_failed_import() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/missing.css); #t { background-color: rgb(0, 128, 0) }</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |_| sis_hits(&hits, "/missing.css") == 1));
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_GREEN);
+        assert_eq!(sis_hits(&hits, "/missing.css"), 1);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an import still in flight when its document is replaced is dropped at settle: the next
+    /// document never takes its rules.
+    #[test]
+    fn stylesheet_import_document_gone() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/slow-red.css);</style>", &[]);
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page2"), "<!doctype html><html id=\"h\"><body style=\"margin:0\"><div id=\"t\" style=\"height:40px\"></div></body></html>", &[], true);
+        assert!(stylesheet_import_wait(&mut e, 500, |_| sis_hits(&hits, "/slow-red.css") == 1));
+        live_loop_frames(&mut e, "-", 150);
+        assert_ne!(imgalt_px(&e, 5, 5), SI_RED);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an `@font-face` inside an imported sheet registers (a data: source; SR1225's fixture).
+    #[test]
+    fn stylesheet_import_font_face() {
+        if fontface_ctor_b64().is_none() {
+            return;
+        }
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/font.css); body { font-family: KatImp }</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |_| crate::fonts::webfont::faces_json().contains("KatImp")), "the imported face registers");
     }
 }
 

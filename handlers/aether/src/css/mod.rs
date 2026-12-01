@@ -157,7 +157,7 @@ fn ledger_rules(rules: &[css_core::stylesheet::CssRule]) {
             }
             CssRule::Media(_, inner) | CssRule::Supports(_, inner) | CssRule::LayerBlock(_, inner) => ledger_rules(inner),
             CssRule::LayerStatement(_) => {}
-            CssRule::Import(_) => crate::ledger::record_css("at-rule:@import"),
+            CssRule::Import(_) => {} // AETHERSTYLESHEETIMPORT (SR1244): applied through css_core's resolver (`import_sheets`); a failed fetch ledgers `stylesheet-fetch-failed:`, a cycle / too deep a chain `stylesheet-import-cycle:` / `stylesheet-import-depth:`
             CssRule::FontFace(_) => {}
             CssRule::Keyframes(_) => {} // AETHERSTYLE3 (SR103): run by `anim`
             CssRule::Container(_, inner) => ledger_rules(inner),
@@ -664,7 +664,7 @@ pub fn author_declarations(
     let parsed: Vec<css_core::stylesheet::Stylesheet> = all.iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
     let env = media_environment(vw, vh);
     let supports = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
-    let import = |_: &str| -> Option<&css_core::stylesheet::Stylesheet> { None };
+    let (parsed, imports) = import_sheets(Some(doc as *const html_core::Document), &all, parsed); let import = |u: &str| import_find(&imports, u); // AETHERSTYLESHEETIMPORT (SR1244): the leading @imports' sheets, loaded per (document, url), expanded by css_core at their position
     let cond = css_core::cascade::Conditions { env: &env, supports: &supports, import: &import };
     let mut rules = css_core::cascade::RuleSet::new();
     for s in &parsed {
@@ -734,11 +734,11 @@ fn apply_stylesheets_with(
             ledger_rules(&s.rules);
         }
         // css-fonts-4 §4: the document's @font-face faces (AETHERFONT); a changed set bumps the font caches.
-        crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
+        crate::fonts::webfont::apply_rules(&with_imported_faces(tree_doc(layout_tree), sheets, &parsed), &crate::images::page_base()); // AETHERSTYLESHEETIMPORT (SR1244): an imported sheet's @font-face registers too (Borrowed, no walk, without an @import)
     }
     let env = media_environment(vw, vh);
     let supports = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
-    let import = |_: &str| -> Option<&css_core::stylesheet::Stylesheet> { None };
+    let (parsed, imports) = import_sheets(tree_doc(layout_tree), sheets, parsed); let import = |u: &str| import_find(&imports, u); // AETHERSTYLESHEETIMPORT (SR1244): the leading @imports' sheets, loaded per (document, url), expanded by css_core at their position
     let cond = css_core::cascade::Conditions { env: &env, supports: &supports, import: &import };
     // AETHERAPIS (SR145): the user-agent rules of the top layer (HTML §15.5.x rendering: a dialog without `open`
     // has no box), at the UA origin so an author rule still wins.
@@ -2302,6 +2302,11 @@ fn script_link_update(el: usize) {
     if preloaded.is_some() {
         return done(preloaded);
     }
+    fetch_css_text(u, done)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): SR1238's one stylesheet fetch, split out of `script_link_update` unchanged so an `@import` asks the same road (data: / blob: locally, http(s) on the shared blocking client, 30 s, 2xx, text/css, 10 MB, UTF-8; anything else answers None).
+fn fetch_css_text(u: String, done: impl FnOnce(Option<String>) + Send + 'static) {
     if u.starts_with("data:") || u.starts_with("blob:") {
         return done(crate::js::host::fetch_script_text(&u).ok());
     }
@@ -2348,7 +2353,7 @@ pub fn take_script_links_settled() -> usize {
     let page = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone());
     let mut n = 0;
     for (id, text) in mine {
-        let Some((_, w, el, url, preload)) = LINK_PENDING.with(|p| { let mut p = p.borrow_mut(); let i = p.iter().position(|e| e.0 == id)?; Some(p.swap_remove(i)) }) else { continue };
+        let Some((_, w, el, url, preload)) = LINK_PENDING.with(|p| { let mut p = p.borrow_mut(); let i = p.iter().position(|e| e.0 == id)?; Some(p.swap_remove(i)) }) else { n += import_settled(id, text); continue };
         let Some(arena) = page.as_ref().filter(|a| same_doc(&w, a)) else { continue };
         if link_target(el) != Some((url.clone(), preload)) {
             continue;
@@ -2406,4 +2411,123 @@ fn with_script_links<'a>(tree: &LayoutTree, sheets: &'a [String]) -> std::borrow
     let mut v = sheets.to_vec();
     v.extend(extra);
     std::borrow::Cow::Owned(v)
+}
+
+// ---- AETHERSTYLESHEETIMPORT (LEDGER SR1244): @import fetched through SR1238's one stylesheet fetch, cached per (document, url), resolved by css_core's cascade (named tail block) ----
+
+type Imported = Vec<(String, css_core::stylesheet::Stylesheet)>;
+
+thread_local! {
+    /// AETHERSTYLESHEETIMPORT (SR1244): the imported-text cache per (document, absolute url) with its request id: None while in
+    /// flight, Some(None) failed, Some(Some(text)) arrived. One request per url per document; a failure is not asked again.
+    static IMPORTED: std::cell::RefCell<Vec<(u64, LinkDoc, String, Option<Option<String>>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): the cascade's tree's document.
+fn tree_doc(tree: &LayoutTree) -> Option<*const html_core::Document> {
+    tree.node_map.get(&tree.root_node).map(|r| r.arena().as_ptr() as *const html_core::Document)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): a sheet whose leading rules (only @layer statements may precede) hold an @import.
+fn has_import(s: &css_core::stylesheet::Stylesheet) -> bool {
+    use css_core::stylesheet::CssRule;
+    s.rules.iter().take_while(|r| matches!(r, CssRule::Import(_) | CssRule::LayerStatement(_))).any(|r| matches!(r, CssRule::Import(_)))
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): css_core's `Conditions.import`: the loaded sheet of an absolute url.
+fn import_find<'a>(m: &'a [(String, css_core::stylesheet::Stylesheet)], u: &str) -> Option<&'a css_core::stylesheet::Stylesheet> {
+    m.iter().find(|e| e.0 == u).map(|e| &e.1)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): `parsed` (the sheets of `d`, `sheets`' texts) with every leading @import's url absolute — against
+/// the LINKED link whose text the sheet is, else the document's base — and the loaded imported sheets (each parsed with its own
+/// imports absolute against ITS url). Imports load for the page's own document only; with no @import nothing is walked.
+fn import_sheets(d: Option<*const html_core::Document>, sheets: &[String], mut parsed: Vec<css_core::stylesheet::Stylesheet>) -> (Vec<css_core::stylesheet::Stylesheet>, Imported) {
+    let mut map = Imported::new();
+    if !parsed.iter().any(has_import) {
+        return (parsed, map);
+    }
+    let page = crate::js::page(|p| p.doc.clone()).map(|n| n.arena().clone());
+    let Some(arena) = page.filter(|a| d == Some(a.as_ptr() as *const html_core::Document)) else { return (parsed, map) };
+    for (s, text) in parsed.iter_mut().zip(sheets) {
+        if has_import(s) {
+            let base = LINKED.with(|l| l.borrow().iter().find(|e| same_doc(&e.0, &arena) && e.3 == *text).map(|e| e.2.clone()));
+            let mut chain: Vec<String> = base.iter().cloned().collect();
+            import_walk(&arena, base.as_deref(), s, &mut chain, &mut map);
+        }
+    }
+    (parsed, map)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): `s`'s imports made absolute against `base` and loaded depth first; an import of a url already on
+/// `chain` (a cycle, a self-import) or past 8 sheets deep is removed and ledgered, so what css_core expands is acyclic.
+fn import_walk(arena: &crate::dom::Arena, base: Option<&str>, s: &mut css_core::stylesheet::Stylesheet, chain: &mut Vec<String>, map: &mut Imported) {
+    s.rules.retain_mut(|r| {
+        let css_core::stylesheet::CssRule::Import(imp) = r else { return true };
+        let abs = match base {
+            Some(b) => html_core::url::Url::parse(b).ok().and_then(|b| b.join(imp.url.trim()).ok()).map(|u| u.to_string()),
+            None => crate::js::dom::resolve_url(crate::js::dom::main_doc(), &imp.url),
+        };
+        let Some(u) = abs else { return false };
+        if chain.contains(&u) || chain.len() >= 8 {
+            crate::ledger::record_css(&format!("stylesheet-import-{}:{u}", if chain.contains(&u) { "cycle" } else { "depth" }));
+            return false;
+        }
+        imp.url = u.clone();
+        if map.iter().all(|e| e.0 != u) {
+            if let Some(text) = import_text(arena, &u) {
+                let mut sub = css_core::stylesheet::parse_stylesheet(&text);
+                chain.push(u.clone());
+                import_walk(arena, Some(&u), &mut sub, chain, map);
+                chain.pop();
+                map.push((u, sub));
+            }
+        }
+        true
+    });
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): `u`'s text when it arrived for this document; a url not asked yet is asked once through SR1238's
+/// fetch (`security::stylesheet_url`, then [`fetch_css_text`]), its answer settling in SR1238's tick drain ([`import_settled`]).
+fn import_text(arena: &crate::dom::Arena, u: &str) -> Option<String> {
+    if let Some(t) = IMPORTED.with(|m| m.borrow().iter().find(|e| same_doc(&e.1, arena) && e.2 == u).map(|e| e.3.clone())) {
+        return t.flatten();
+    }
+    let (id, me) = (LINK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed), std::thread::current().id());
+    IMPORTED.with(|m| m.borrow_mut().push((id, std::rc::Rc::downgrade(arena), u.to_string(), None)));
+    let done = move |t: Option<String>| LINK_DONE.lock().unwrap().push((me, id, t));
+    match crate::security::stylesheet_url(None, u) {
+        Some(v) => fetch_css_text(v, done),
+        None => done(None),
+    }
+    None
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): SR1238's drain hands an id it did not ask: an import's answer. Entries of documents that are gone
+/// are pruned FIRST, so an import still in flight when its document went away finds nothing and is dropped. An arrival forgets the
+/// page's restyle (the sheet texts did not change, so the StyleCache would reuse the cascade) and counts 1 (the tick relayouts).
+fn import_settled(id: u64, text: Option<String>) -> usize {
+    let arrived = IMPORTED.with(|m| {
+        let mut m = m.borrow_mut();
+        m.retain(|e| e.1.strong_count() > 0);
+        let e = m.iter_mut().find(|e| e.0 == id && e.3.is_none())?;
+        let ok = text.is_some();
+        e.3 = Some(text);
+        Some(ok)
+    });
+    if arrived != Some(true) {
+        return 0;
+    }
+    forget_restyle();
+    1
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): the sheets `webfont::apply_rules` reads: `parsed` (Borrowed, no walk, without an @import), else
+/// the loaded imported sheets ahead of them (an import applies at its position, before its sheet's own rules).
+fn with_imported_faces<'a>(d: Option<*const html_core::Document>, sheets: &[String], parsed: &'a [css_core::stylesheet::Stylesheet]) -> std::borrow::Cow<'a, [css_core::stylesheet::Stylesheet]> {
+    if !parsed.iter().any(has_import) {
+        return std::borrow::Cow::Borrowed(parsed);
+    }
+    let (own, imported) = import_sheets(d, sheets, parsed.to_vec());
+    std::borrow::Cow::Owned(imported.into_iter().map(|e| e.1).chain(own).collect())
 }
