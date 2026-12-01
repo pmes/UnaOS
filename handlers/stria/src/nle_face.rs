@@ -195,7 +195,7 @@ pub struct Face {
     help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
     proxy: Option<ProxyJob>, reel_paths: Vec<(String, std::path::PathBuf)>, proxy_queue: Vec<(timeline_core::SourceId, String)>, proxy_hold: Option<u64>, // STRIAPROXYOFF (SR915): the `proxy all` queue and the job's hold seam (file tail); STRIAPROXYMEDIA (SR882): the running proxy job and each reel's source file (file tail)
     bin_view: view::BinView, // STRIABINSORT (SR9214): the bin's sort and filter, not the document (file tail)
-    hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, seq_hole_cache: SeqHoleCache, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail); STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIASEQSKIPFACE (SR9178): the strip's hole ticks as last computed (file tail)
+    hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, seq_hole_cache: SeqHoleCache, seq_count_cache: SeqHoleCache, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail); STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIASEQSKIPFACE (SR9178): the strip's hole ticks as last computed (file tail); STRIASEQHOLESCOUNTALL (SR9842): the whole-range hole ticks the reel line counts (file tail)
     frame_saved: Option<std::path::PathBuf>, // STRIAEXPORTFRAME (SR830): the file the last `frame` wrote (file tail)
     pub scan: NormalizeScan, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
     sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, watch_at: Option<std::time::Instant>, watch_seen: WatchSeen, // STRIAPROXYWORKERSCAN (SR9132): the idle watch's last scan (file tail); STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
@@ -234,13 +234,14 @@ pub struct Face {
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
+    seq_owed: Vec<timeline_core::SourceId>, // STRIASEQUNDOEXPORT (SR9936): the reels whose undo / redo follow a held clone refused, run by `seq_follow_owed` (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false, seq_owed: Vec::new() }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -250,6 +251,7 @@ impl Face {
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
         if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); self.note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
+        if acting(msg) { self.seq_follow_owed(); } // STRIASEQUNDOEXPORT (SR9936): an acting input runs a follow a held clone refused (file tail)
         let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -1730,7 +1732,7 @@ impl Face {
                 }
             };
         }
-        self.stack_paint = self.stack_cache(st, role); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows
+        self.stack_paint = self.stack_cache(st, role); let shown_seq = self.seq_count_src(); seq_count_fill(&mut self.seq_count_cache, &self.sources, &self.state.timeline, shown_seq); let still = if role == Role::Tracks { None } else { self.slip_view().or(self.still.as_ref()) }; // STRIASLIPVIEW (SR858): the pair replaces the playhead frame while it shows; STRIASEQHOLESCOUNTALL (SR9842): the whole-range walk only while the reel line shows a hold reel (file tail), before the message row paints
         let px = self.paint_message(self.paint_source_snap(self.paint_stack(paint_source_labels(view::paint_xform_hover(paint_source_ruler(view::paint_xform_handles(view::paint_xform_drag(self.slipthree_paint_tc(view::paint_crop_drag(self.pcache.band(l, vo(self.order), still, self.playing || self.drag.is_some(), |s| paint_labelled(st, l, self.order, self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache))), s, Some(&self.peaks as &dyn view::PeakSource))), l, vo(self.order), self.crop_drag.as_ref().filter(|_| role != Role::Tracks)), l, role), l, vo(self.order), self.xform_drag.as_ref().filter(|_| role != Role::Tracks)), l, vo(self.order), self.xform_handles(st, l, role).as_ref()), l, self.order, st), l, vo(self.order), self.xform_hover(st, l, role).as_ref()), l, self.order, st, self.labels.as_ref()), l, st, role), l, st), l, role); self.stack_paint = None; // STRIAINFOREEL (SR743): the message line at the preview band's foot (file tail); STRIAPERFLABELSHAPE (SR935): labels through the face's cache (file tail); STRIACROPMORE (SR960): the dragged crop rect over the preview picture; STRIASLIPVIEWTHREE (SR9036): each cell's source timecode over the pair (file tail); STRIAPERFTHREE (SR9037): the band's pixels kept by still (file tail); STRIAXFORMTHREE (SR9033): the dragged placement rect over the preview picture; STRIAXFORMHANDLES (SR9068): the placed clip's corner handles (file tail); STRIASOURCEPLAY (SR9080): the source ruler strip while loaded (file tail); STRIAXFORMHOVER (SR9107): the hovered (or held) handle in SELECT (file tail); STRIASOURCESCRUB (SR9114): its timecodes above it with labels on (file tail); STRIASTACKPAINT (SR9119): the lower layers' badges (file tail).; STRIAKSTACKPAINT (SR9143): one schedule for the note and the badges (file tail).; STRIASOURCESCRUBSNAP (SR9184): the snap guide while a live source scrub holds a snap (file tail)
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
@@ -2354,6 +2356,7 @@ impl Face {
             _ => "export: the export thread panicked".to_string(),
         };
         self.last_error = Some(marker_line(line, j.marker.as_deref())); self.watch_seen.export = Some(Vec::new()); self.export_stale(j.sgen, j.used.as_deref()); self.remember_export(&j); // STRIAPROXYSCAN (SR9116): an export cloned before a reload says so (file tail); STRIAEXPORTNAMES (SR9124): a marker entry's line names its marker (file tail); STRIAPROXYWORKERSCAN (SR9132): only the range's reels; STRIAEXPORTAGAIN (SR9183): the ended request kept for export-again (file tail)
+        self.seq_follow_owed(); // STRIASEQUNDOEXPORT (SR9936): a follow the export refused runs now, before a queued export takes the sources (file tail)
     }
 }
 
@@ -2468,7 +2471,7 @@ impl Face {
     /// The hovered clip's reel ([`Face::hovered_clip`], STRIAINFOREELHOVER SR762), else the selected clip's: `<reel name>: <summary>` (`nle::Sources::summary`); `None` with no clip
     /// selected or a reel with nothing to say.
     pub fn reel_line(&self) -> Option<String> {
-        let c = self.hover_dwelt().and_then(|(t, i)| self.state.timeline.tracks.get(t)?.clips.get(i).copied()).or_else(|| self.state.selected())?; self.clip_reel_line(c) // STRIASOURCEINFO (SR875): THE one `<reel>: <summary>` line (file tail)
+        let c = self.reel_line_clip()?; self.clip_reel_line(c) // STRIASOURCEINFO (SR875): THE one `<reel>: <summary>` line (file tail); STRIASEQHOLESCOUNTALL (SR9842): THE line's clip is one fn the count's condition reads too (file tail)
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
@@ -4534,7 +4537,7 @@ impl Face {
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
         let s = self.pcache.summary(&self.sources, c.src); // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail)
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()); let name = format!("{}{}", reel_named(&c, name), label_tag(&c)); // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)`; STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
-        reel_words(name, s, grade_note(c.grade)) // STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity
+        reel_words(name, s.map(|s| s + &self.seq_marks_fact(c.src)), grade_note(c.grade)) // STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity; STRIASEQHOLESCOUNTALL (SR9842): SR9194's mark counts on the line, the wire lost in the fold2 pick (file tail)
     }
     /// STRIASOURCEINFO (SR875): the `info` word: the selected clip's reel line as `info: <reel>: <summary>`, standing
     /// [`INFO_SECS`] (a new `info` restarts it). Refused on the message line: nothing selected `info: no such clip`
@@ -11104,7 +11107,7 @@ impl Face {
 //   whole timeline, any source: `None`) reloaded at a later generation (`stale_in`, the one rule; `Face::sources_stale`).
 // * WORKER: `Bg` keeps no lifelong clone. `wave_fill` (every paint, before `Thumbs::fill`) parks a lease (`bg_lease`: the
 //   clone and the generation) on it; each `BgJob` carries its own clone of the lease, dropped by the worker before its
-//   result is sent; `watch_sources` releases the lease (`bg_release`) before its `Arc::get_mut`. A job in flight still holds
+//   result is sent; `watch_sources` and the sequence sites (seq_import / seq_relink / seq_follow, SR9925) release the lease (`bg_release`) before their `Arc::get_mut`. A job in flight still holds
 //   its clone, so the reload waits (the note) and the next acting input retries: it never blocks. `drain_bg` drops a stale
 //   head or table with its placeholder, so the face asks again at the reload's generation.
 // * PROXY: `finish_proxy` asks `proxy_stale` first: a stale job attaches nothing; not cancelled, its reel goes to the front of
@@ -12873,14 +12876,14 @@ impl Face {
     fn seqimport_verb(&mut self, v: &str) -> Option<bool> {
         let rest = if v == "seq" { "" } else { v.strip_prefix("seq ")?.trim() };
         let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
-        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_USAGE)) } else { self.seq_import(reel, pat) };
+        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_USAGE)) } else { self.seq_import(reel, &self.seqrelink_docrel(pat)) }; // STRIASEQRELINKDOCREL (SR9942): a relative pattern read against the document's folder (file tail)
         if let Err(e) = r {
             self.last_error = Some(format!("seq: {e}"));
         }
         Some(true)
     }
     /// STRIASEQIMPORT: the word's work, refused by name in this order: `<reel>: <EdlError::Reel>` (not CMX), `<reel>: reel
-    /// taken`, `EditError::NoTrack`, an export holding the sources, `<reel>: <add_sequence's refusal>` (no `%d`, a format,
+    /// taken`, `EditError::NoTrack`, the sources in use ([`SEQ_SOURCES_BUSY`]), `<reel>: <add_sequence's refusal>` (no `%d`, a format,
     /// no file matches, a header, a rate); then ONE commit of the reel and its clip.
     fn seq_import(&mut self, reel: &str, pat: &str) -> Result<(), String> {
         if !timeline_core::edl::reel_ok(reel) {
@@ -12893,7 +12896,8 @@ impl Face {
             return Err(EditError::NoTrack.to_string());
         }
         let id = timeline_core::SourceId(self.state.timeline.sources.len() as u32);
-        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| String::from("an export holds the sources; import after it ends"))?;
+        self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
+        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| format!("{SEQ_SOURCES_BUSY}; import after it ends"))?; // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
         sources.add_sequence(id, pat).map_err(|e| format!("{reel}: {e}"))?;
         let (rate, dur) = self.sources.seq_added(id).ok_or_else(|| format!("{reel}: not an image sequence"))?;
         let got = self.state.add_reel(reel, dur, None, rate).map_err(|e| format!("{reel}: {e}"))?;
@@ -13927,7 +13931,7 @@ impl Face {
             return Err(format!("{name}: not an image sequence"));
         }
         self.sources.seq_retry(c.src);
-        self.seq_hole_cache = None;
+        self.seq_hole_cache = None; self.seq_count_cache = None; // STRIASEQHOLESCOUNTALL (SR9842): the count dropped too (file tail)
         Ok(())
     }
 }
@@ -14060,17 +14064,18 @@ impl Face {
     fn seqrelink_verb(&mut self, v: &str) -> Option<bool> {
         let rest = if v == "seq-relink" { "" } else { v.strip_prefix("seq-relink ")?.trim() };
         let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
-        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_RELINK_USAGE)) } else { self.seq_relink(reel, pat) };
+        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_RELINK_USAGE)) } else { self.seq_relink(reel, &self.seqrelink_docrel(pat)) }; // STRIASEQRELINKDOCREL (SR9942): a relative pattern read against the document's folder (file tail)
         if let Err(e) = r {
             self.last_error = Some(format!("seq-relink: {e}"));
         }
         Some(true)
     }
-    /// STRIASEQRELINK: the word's work, refused by name in this order: `<reel>: no such reel`, an export holding the
-    /// sources, `<reel>: <Sources::seq_relink's refusal>`; then at most ONE commit of the model's pattern.
+    /// STRIASEQRELINK: the word's work, refused by name in this order: `<reel>: no such reel`, the sources in use
+    /// ([`SEQ_SOURCES_BUSY`]), `<reel>: <Sources::seq_relink's refusal>`; then at most ONE commit of the model's pattern.
     fn seq_relink(&mut self, reel: &str, pat: &str) -> Result<(), String> {
         let id = self.state.timeline.source_by_reel(reel).map(|s| s.id).ok_or_else(|| format!("{reel}: no such reel"))?;
-        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| String::from("an export holds the sources; relink after it ends"))?;
+        self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
+        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| format!("{SEQ_SOURCES_BUSY}; relink after it ends"))?; // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
         let abs = sources.seq_relink(&self.state.timeline, id, pat).map_err(|e| format!("{reel}: {e}"))?;
         let want = match &self.doc_path {
             Some(doc) => crate::nle::seq_doc_rel_path(&abs, doc),
@@ -14793,25 +14798,25 @@ impl Face {
         if self.sources.seq_retry_all() == 0 {
             return Err(String::from("all: no image sequence"));
         }
-        self.seq_hole_cache = None;
+        self.seq_hole_cache = None; self.seq_count_cache = None; // STRIASEQHOLESCOUNTALL (SR9842): the count dropped too (file tail)
         Ok(())
     }
     /// STRIASEQHOLESALL: the reel line's mark token for source `src`: the kept marks whose tick lies in a clip of `src` on
     /// their row, counted missing / skipped / forward; empty with none.
     fn seq_marks_fact(&self, src: timeline_core::SourceId) -> String {
-        let Some((_, marks)) = self.seq_hole_cache.as_ref() else { return String::new() };
+        let Some((_, marks)) = self.seq_count_cache.as_ref() else { return String::new() }; // STRIASEQHOLESCOUNTALL (SR9842): every tick of the reel, not the visible ones (file tail)
         let tl = &self.state.timeline;
-        let (mut missing, mut skipped, mut forward) = (0usize, 0usize, 0usize);
+        let (mut missing, mut skipped, mut forward, mut unserved) = (0usize, 0usize, 0usize, 0usize); // STRIASEQHOLESUPFAIL (SR9858): the unserved count too (file tail)
         for &(row, t, k) in marks {
             if !tl.tracks.get(row).is_some_and(|tr| tr.clips.iter().any(|c| c.src == src && c.at <= t && t < c.end())) {
                 continue;
             }
-            if k.skipped { skipped += 1 } else { missing += 1 }
+            if k.skipped { skipped += 1 } else { missing += 1 } unserved += usize::from(k.unserved); // STRIASEQHOLESUPFAIL (SR9858): a tick no file serves (file tail)
             if k.forward {
                 forward += 1;
             }
         }
-        let parts: Vec<String> = [(missing, "missing"), (skipped, "skipped"), (forward, "forward")].iter().filter(|p| p.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
+        let parts: Vec<String> = [(missing, "missing"), (skipped, "skipped"), (forward, "forward"), (unserved, "unserved")].iter().filter(|p| p.0 > 0).map(|(n, w)| format!("{n} {w}")).collect(); // STRIASEQHOLESUPFAIL (SR9858): the unserved kind (file tail)
         if parts.is_empty() {
             return String::new();
         }
@@ -14823,7 +14828,7 @@ impl Face {
 // the open files are not in the snapshot. So the face compares each reel's `seq_path` before and after, and reopens a
 // reel whose pattern changed from the model through THE document open road (nle.rs `Sources::seq_reopen` ->
 // `add_doc_sequence`). A refusal leaves the reel lost and rides `last_error` as `<undo|redo>: <reel>: <why>`; the undo
-// stands either way. While an export holds the sources nothing reopens (named; owed NLE-SEQ-UNDO-EXPORT).
+// stands either way. While an export or a background job holds the sources nothing reopens then (named); the follow is kept (`seq_owed`) and runs when the export ends or at the next acting input (SR9936).
 impl Face {
     /// STRIASEQRELINKUNDO (SR9196): the `undo` / `redo` words (taken as `Some(true)`); `None` for any other word.
     fn sequndo_verb(&mut self, v: &str) -> Option<bool> {
@@ -14844,8 +14849,10 @@ impl Face {
         if moved.is_empty() {
             return;
         }
+        self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
         let Some(sources) = std::sync::Arc::get_mut(&mut self.sources) else {
-            self.last_error = Some(format!("{v}: an export holds the sources; the reel follows after it ends"));
+            self.seq_owe(&moved); // STRIASEQUNDOEXPORT (SR9936): the refused follow is kept, run when the holder lets go (file tail)
+            self.last_error = Some(format!("{v}: {SEQ_SOURCES_BUSY}; the reel follows after it ends")); // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
             return;
         };
         let errs: Vec<String> = moved.iter().filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
@@ -20402,5 +20409,120 @@ impl Face {
             Some(Err(e)) => Err(e.to_string()),
             None => Err(REEL_LENGTH_NO_REEL.into()),
         }
+    }
+}
+// ---- STRIASEQRELINKDOCREL (LEDGER SR9942): `seq` / `seq-relink` read a relative pattern against the document's folder (named tail block) ----
+// On a face with a document, the `seq` and `seq-relink` words hand THE one open road (`Sources::add_sequence`, through
+// `seq_import` / `Sources::seq_relink`) a relative pattern joined onto the document's folder by the loaders' one join
+// (nle.rs `seq_doc_join`); an absolute pattern, or any pattern on a face with no document, goes on as typed. The stored
+// pattern is unchanged in rule: the save's `seq_doc_rel` writes one under the folder relative to it. A refusal from the
+// open road now names the absolute pattern it read. Face thread only, no lock, no new state. Kernel: no line (the Player
+// opens no sequence and never sees either word).
+
+impl Face {
+    /// STRIASEQRELINKDOCREL (SR9942): the pattern `pat` a `seq` / `seq-relink` word opens: joined onto the document's
+    /// folder ([`crate::nle::seq_doc_join`]) when the face has a document, else as typed.
+    fn seqrelink_docrel(&self, pat: &str) -> String {
+        match &self.doc_path {
+            Some(doc) => crate::nle::seq_doc_join(pat, doc),
+            None => String::from(pat),
+        }
+    }
+}
+// ---- STRIASEQHOLESCOUNTALL (LEDGER SR9842): the reel line counts every tick of the reel (named tail block) ----
+// SR9194's reel-line count (`seq_marks_fact`) read the strip's VISIBLE kept marks; it now reads a second kept list, THE walk
+// (nle.rs `Sources::seq_hole_ticks`) over the whole timeline through THE cache fn `seq_holes_cached`, so an off-screen
+// hole counts too. The whole-range walk stats every file of every hold reel's clips, so it runs only on a paint where the
+// reel line shows a hold reel ([`Face::seq_count_src`]: THE line's clip [`Face::reel_line_clip`], hovered-dwelt else
+// selected, whose source is an open image sequence the model holds), at most once a second while that stays true; the
+// list is dropped when it stops (no stat at all with no hold reel on the line) and by `seq-retry` / `seq-retry all`.
+// Also restores SR9194's wire (the count on the line) lost in the fold2 pick. Not an `EditorState::verb` word. Kernel: no line.
+
+/// STRIASEQHOLESCOUNTALL (LEDGER SR9842): the whole timeline as a tick range for the count's walk.
+const SEQ_COUNT_ALL: std::ops::Range<i64> = i64::MIN..i64::MAX;
+
+/// STRIASEQHOLESCOUNTALL: keep the whole-range hole ticks in `cache` while the reel line shows hold reel `shown`
+/// (recomputed when empty or older than [`SEQ_HOLE_EVERY`]); drop them when it shows none. Fields, not `&mut Face`.
+fn seq_count_fill(cache: &mut SeqHoleCache, sources: &Sources, tl: &Timeline, shown: Option<timeline_core::SourceId>) {
+    if shown.is_none() {
+        *cache = None;
+        return;
+    }
+    let _ = seq_holes_cached(cache, sources, tl, SEQ_COUNT_ALL, true);
+}
+
+impl Face {
+    /// STRIASEQHOLESCOUNTALL (SR9842): THE clip the reel line names: the hovered clip once dwelt, else the selected one.
+    fn reel_line_clip(&self) -> Option<Clip> {
+        self.hover_dwelt().and_then(|(t, i)| self.state.timeline.tracks.get(t)?.clips.get(i).copied()).or_else(|| self.state.selected())
+    }
+    /// STRIASEQHOLESCOUNTALL: the reel line's source when it is an open image sequence under hold (the reels
+    /// `Sources::seq_hole_ticks` walks); `None` otherwise.
+    fn seq_count_src(&self) -> Option<timeline_core::SourceId> {
+        self.reel_line_clip().map(|c| c.src).filter(|&s| self.sources.is_seq(s) && self.state.timeline.source(s).is_some_and(|x| x.seq_holes))
+    }
+    /// STRIASEQHOLESCOUNTALL: whether the reel line's whole-range count is kept (a walk has run and is not dropped).
+    pub fn seq_count_kept(&self) -> bool {
+        self.seq_count_cache.is_some()
+    }
+}
+
+// ---- STRIASEQLEASEREFUSAL (LEDGER SR9925): the sequence sites release the decode worker's lease; one true busy clause (named tail block) ----
+// SR9079's `bg_lease` parks a clone of the face's `Arc<Sources>` on the decode worker at every paint of a served face, and
+// only `watch_sources` released it (`bg_release`) before its `Arc::get_mut`. `seq_import`, `seq_relink` and `seq_follow`
+// took `get_mut` without it, so a served face that had painted refused every sequence import, relink or follow with a
+// text blaming an export that was not running. Each now calls the one `bg_release` first. The refusal that still stands
+// (a clone held by an export, a worker job in flight, a proxy build or a loudness / normalize scan) reads ONE clause,
+// `SEQ_SOURCES_BUSY`, with each site's own tail. No generation moves: a relink or follow reopens media without moving
+// `sources_gen`, so heads and tables cached from the old frames stay (as before). Face thread only, no lock.
+
+/// STRIASEQLEASEREFUSAL (SR9925): the clause a sequence import, relink or follow is refused with while another clone of
+/// the face's sources lives.
+pub const SEQ_SOURCES_BUSY: &str = "the sources are in use by an export or a background job";
+
+// ---- STRIASEQUNDOEXPORT (LEDGER SR9936): an undo's sequence follow waits out the export (named tail block) ----
+// SR9196's `seq_follow` reopens each reel whose pattern an undo or redo changed; while another clone of the face's
+// sources lived (an export, a proxy build, a scan, a worker job) it named the refusal and dropped the moved reels, so the
+// open files never followed. The refused reels are now kept in `seq_owed` (`seq_owe`, each once) and `seq_follow_owed`
+// reopens them through the SAME `Sources::seq_reopen` at the model's pattern when it runs: at the end of an export
+// (`finish_export`, before a queued export takes the sources) and at the next acting input (`Face::on`). A second undo
+// or redo of a reel already owed leaves it owed once: it is reopened once, at the pattern the model holds when the
+// follow runs. A clone still held leaves the list owed, silent (the busy refusal was already named). A refused reopen is
+// appended to the message row after the export's own line as `follow: <reel>: <why>`. The idle clock does not run it.
+// Face thread only, no lock; no generation moves.
+
+/// STRIASEQUNDOEXPORT (SR9936): the prefix of a refused owed follow on the message row.
+pub const SEQ_FOLLOW_TAG: &str = "follow";
+
+impl Face {
+    /// STRIASEQUNDOEXPORT (SR9936): keep each of `moved`'s ids not already owed.
+    fn seq_owe(&mut self, moved: &[timeline_core::Source]) {
+        for s in moved {
+            if !self.seq_owed.contains(&s.id) {
+                self.seq_owed.push(s.id);
+            }
+        }
+    }
+    /// STRIASEQUNDOEXPORT (SR9936): reopen every owed untitled reel at the model's pattern through `Sources::seq_reopen`
+    /// once no other clone of the sources lives; nothing while an export runs or a clone is held (still owed). Refusals
+    /// joined `; ` after `<SEQ_FOLLOW_TAG>: ` and appended to `last_error` after `; ` (alone when none stands).
+    fn seq_follow_owed(&mut self) {
+        if self.seq_owed.is_empty() || self.export.is_some() {
+            return;
+        }
+        self.bg_release();
+        let Some(sources) = std::sync::Arc::get_mut(&mut self.sources) else {
+            return;
+        };
+        let owed = std::mem::take(&mut self.seq_owed);
+        let errs: Vec<String> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && owed.contains(&s.id)).filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
+        if errs.is_empty() {
+            return;
+        }
+        let tail = format!("{SEQ_FOLLOW_TAG}: {}", errs.join("; "));
+        self.last_error = Some(match self.last_error.take() {
+            Some(l) => format!("{l}; {tail}"),
+            None => tail,
+        });
     }
 }

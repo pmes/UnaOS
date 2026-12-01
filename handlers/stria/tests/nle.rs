@@ -18146,7 +18146,7 @@ fn striaseqskipface_retry_clears_skipped() {
     std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
     striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
     assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 8"));
-    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, timeline_core::view::TickMark { skipped: true, forward: false })], "the skipped file's tick is marked");
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, timeline_core::view::TickMark { skipped: true, forward: false, unserved: false })], "the skipped file's tick is marked");
     let mut face = striaseqskipface_face(&tl, src);
     assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold skipped 8"));
     assert!(face.verb("seq-retry"));
@@ -19124,7 +19124,7 @@ fn striaseqholesall_ticks_tell_kinds() {
     use timeline_core::view::TickMark;
     let (pat, tl, _s, src) = striaseqholesmore_open("seqholesall-head", true);
     std::fs::remove_file(striaseqholesmore_file(&pat, 7)).unwrap();
-    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, TickMark { skipped: false, forward: true })], "a head hole is served forward");
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, TickMark { skipped: false, forward: true, unserved: false })], "a head hole is served forward");
     let (pat, tl, _s, src) = striaseqholesmore_open("seqholesall-mid", true);
     std::fs::remove_file(striaseqholesmore_file(&pat, 8)).unwrap();
     assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark::default())], "a missing file served from below");
@@ -19132,7 +19132,7 @@ fn striaseqholesall_ticks_tell_kinds() {
     std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
     assert_eq!(src.seq_hole_ticks(&tl, 0..3), Vec::<(usize, i64, TickMark)>::new(), "not yet skipped: no mark");
     striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
-    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark { skipped: true, forward: false })], "a skipped file");
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark { skipped: true, forward: false, unserved: false })], "a skipped file");
     println!("striaseqholesall: head hole -> forward, missing 8 -> missing, unreadable 8 -> skipped");
 }
 
@@ -29185,4 +29185,466 @@ fn striawatchrelinksizetest_face_refuses_by_name() {
     assert_eq!(face.sources_gen(), 0, "A still watched at its own file: nothing repointed, nothing reloaded");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striawatchrelinksizetest face: size and layout refused by name, nothing reloaded");
+}
+// ---- STRIASEQHOLESUPFAIL (LEDGER SR9858): a hold no file serves — the mark, the refusal, no false skip (named tail block) ----
+// When THE hold walk finds no usable file anywhere in the reel, each such tick's mark carries `TickMark::unserved`, the
+// render refuses by name with the reel's range, and a missing file is never recorded as skipped. Any hold with a usable
+// file is unchanged. Written, not run here (code-only).
+
+#[test]
+fn striaseqholesupfail_render_refuses_by_name() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesupfail-refuse", true);
+    for n in 7..=9 {
+        std::fs::remove_file(striaseqholesmore_file(&pat, n)).unwrap();
+    }
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("image sequence reel=0 frame 7 missing") && e.contains("frame_0007.png"), "{e}");
+    assert!(e.contains("hold: no usable file in 7..=9"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold"), "a missing file is never recorded as skipped");
+    println!("striaseqholesupfail: 7, 8 and 9 removed under hold -> refused naming 7..=9, no skipped token");
+}
+
+#[test]
+fn striaseqholesupfail_ticks_mark_unserved() {
+    use timeline_core::view::TickMark;
+    let u = TickMark { skipped: false, forward: false, unserved: true };
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholesupfail-gone", true);
+    for n in 7..=9 {
+        std::fs::remove_file(striaseqholesmore_file(&pat, n)).unwrap();
+    }
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, u), (0, 1, u), (0, 2, u)], "no file serves any tick");
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesupfail-bad", true);
+    std::fs::write(striaseqholesmore_file(&pat, 7), b"not an image at all").unwrap();
+    for n in 8..=9 {
+        std::fs::remove_file(striaseqholesmore_file(&pat, n)).unwrap();
+    }
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame_0007.png") && e.contains("hold: no usable file in 7..=9"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7"), "the unreadable file alone is skipped");
+    let sk = TickMark { skipped: true, forward: false, unserved: true };
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, sk), (0, 1, u), (0, 2, u)], "skipped 7, missing 8 and 9: all unserved");
+    println!("striaseqholesupfail: nothing usable -> every tick unserved; unreadable 7 keeps its skipped bar");
+}
+
+#[test]
+fn striaseqholesupfail_reachable_stays() {
+    use timeline_core::view::TickMark;
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholesupfail-mid", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 8)).unwrap();
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark::default())], "a missing file served from below: not unserved");
+    striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholesupfail-head", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 7)).unwrap();
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, TickMark { skipped: false, forward: true, unserved: false })], "a head hole served forward");
+    println!("striaseqholesupfail: a hold with a usable file marks as before");
+}
+// ---- STRIASEQHOLESLIFT (LEDGER SR9875): the hold walk and its bound are timeline_core's (named tail block) ----
+// Stria's hold walk is timeline_core's `seq::hold_pick` and its retry asks `seq::hold_next`, bound `seq::HOLD_TRIES`: the
+// results, refusal texts and skipped records stay SR9159's.
+
+/// Eleven files 1..=11 under hold, 1..=10 undecodable: the pick at tick 0 tries 1 through 9 (`HOLD_TRIES` + 1 tries), records
+/// the first eight as skipped and refuses the ninth by name; file 11 is never reached.
+#[test]
+fn striaseqholeslift_bound_is_hold_tries() {
+    assert_eq!(timeline_core::seq::HOLD_TRIES, 8);
+    let frames: Vec<(u64, [u8; 3])> = (1..=11).map(|n| (n, [10, 10, 200])).collect();
+    let pat = striaimportimagesequence_dir("seqholeslift-bound", 4, 4, &frames);
+    let (mut tl, s) = striaimportimagesequence_tl(11);
+    tl.sources[0].seq_holes = true;
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &pat).unwrap();
+    for n in 1..=10 {
+        std::fs::write(striaseqholesmore_file(&pat, n), b"not an image at all").unwrap();
+    }
+    let e = render(&tl, 0..1, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame_0009.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 1..=11 4x4 holes hold skipped 1,2,3,4,5,6,7,8"), "the ninth try is refused, not recorded");
+    println!("striaseqholeslift: 1..=10 undecodable under hold -> refused at file 9, skipped 1..=8");
+}
+
+/// SR9159's all-bad reel: the core's give-up (the pick lands on a recorded file) refuses with the same text and the same
+/// record as the old no-progress refusal, and a second render records nothing more.
+#[test]
+fn striaseqholeslift_all_bad_same_text_and_record() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholeslift-all-bad", true);
+    for n in 7..=9 {
+        std::fs::write(striaseqholesmore_file(&pat, n), b"not an image at all").unwrap();
+    }
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame 7") && e.contains("frame_0007.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"));
+    let again = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert_eq!(again, e, "the same refusal");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"), "the same record");
+    println!("striaseqholeslift: every file undecodable under hold -> {e}, twice, skipped 7,8,9");
+}
+
+// ---- STRIASEQRELINKDOCREL (LEDGER SR9942): `seq` / `seq-relink` read a relative pattern against the document's folder (named tail block) ----
+// On a face with a document, a relative pattern given to `seq` or `seq-relink` is joined onto the document's folder by
+// the loaders' one join (`seq_doc_join`, which `seq_doc_resolve` delegates to); a refusal names the absolute pattern read.
+// Written, not run here.
+
+/// Frames 7, 8, 9 (4x4) written under `<dir>/frames/frame_%04d.png`.
+fn striaseqrelinkdocrel_frames(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir.join("frames")).unwrap();
+    for (n, c) in [(7u64, [200u8, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])] {
+        let png = gneiss_pal::dsp::image::encode_rgba(4, 4, &striaimportimagesequence_px(4, 4, c)).unwrap();
+        std::fs::write(dir.join(format!("frames/frame_{n:04}.png")), png).unwrap();
+    }
+}
+
+#[test]
+fn striaseqrelinkdocrel_relative_reads_the_doc_folder() {
+    let (mut face, path, _) = striaseqrelink_lost_face("docrel-rel");
+    striaseqrelinkdocrel_frames(path.parent().unwrap());
+    assert!(face.verb("seq-relink SEQ frames/frame_%04d.png"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"), "opened under the document's folder");
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some("frames/frame_%04d.png"), "stored relative to it");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+
+    let (mut face, path, _) = striaseqrelink_lost_face("docrel-rate");
+    striaseqrelinkdocrel_frames(path.parent().unwrap());
+    assert!(face.verb("seq-relink SEQ frames/frame_%04d.png@25"));
+    assert_eq!(face.last_error, None, "the `@R` rides the joined pattern");
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some("frames/frame_%04d.png"));
+
+    let d = common::fresh_dir("striaseqrelinkdocrel", "seq-word");
+    striaseqrelinkdocrel_frames(&d);
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert!(face.verb("seq SHOT frames/frame_%04d.png"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4"), "the `seq` word reads the same folder");
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("* UNA SEQPATH SHOT \"frames/frame_%04d.png\" 4x4\n"), "saved relative: {text}");
+    println!("striaseqrelinkdocrel: seq-relink / seq <rel> on a face with a document open <docdir>/<rel>, stored <rel>");
+}
+
+#[test]
+fn striaseqrelinkdocrel_lost_relative_names_the_doc_path() {
+    let (mut face, path, gone) = striaseqrelink_lost_face("docrel-lost");
+    let dir = path.parent().unwrap().display().to_string();
+    assert!(face.verb("seq-relink SEQ nowhere/f_%04d.png"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("seq-relink: SEQ: demux: image sequence {dir}/nowhere/f_%04d.png: ")), "{e}");
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(gone.as_str()), "the model unchanged");
+    assert_eq!(face.state.undo_depth(), 0);
+
+    let (mut face, path, _) = striaseqrelink_lost_face("docrel-lost-seq");
+    let dir = path.parent().unwrap().display().to_string();
+    assert!(face.verb("seq NONE nowhere/zz_%04d.png"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("seq: NONE: demux: image sequence {dir}/nowhere/zz_%04d.png: ")), "{e}");
+    assert_eq!(face.state.undo_depth(), 0);
+    println!("striaseqrelinkdocrel: a missing relative pattern is refused naming <docdir>/<rel>");
+}
+
+#[test]
+fn striaseqrelinkdocrel_join_rule() {
+    let doc = std::path::Path::new("/proj/a.edl");
+    assert_eq!(stria::nle::seq_doc_join("/abs/f_%04d.png", doc), "/abs/f_%04d.png", "absolute: unchanged");
+    assert_eq!(stria::nle::seq_doc_join("frames/f_%04d.png@12", doc), "/proj/frames/f_%04d.png@12", "relative: joined");
+    assert_eq!(stria::nle::seq_doc_join("f_%04d.png", std::path::Path::new("/a.edl")), "/f_%04d.png", "a document at the root");
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(String::from("frames/f_%04d.png"));
+    assert_eq!(stria::nle::seq_doc_resolve(&tl.sources[0], doc).seq_path.as_deref(), Some("/proj/frames/f_%04d.png"), "the loaders' resolve agrees");
+    tl.sources[0].seq_path = Some(String::from("/abs/f_%04d.png"));
+    assert_eq!(stria::nle::seq_doc_resolve(&tl.sources[0], doc).seq_path.as_deref(), Some("/abs/f_%04d.png"));
+}
+// ---- STRIASEQHOLESCOUNTALL (LEDGER SR9842): the reel line counts every tick of the reel (named tail block) ----
+// The reel line's mark counts read the whole-range walk, so a hole off-screen counts too; the walk is kept only while the
+// line shows a hold reel (the selected clip here: labels off, no hover dwell) and dropped otherwise. Written, not run here.
+
+#[test]
+fn striaseqholescountall_counts_off_screen() {
+    let (pat, mut tl, _s, src) = striaseqholesmore_open("seqholescountall-far", true);
+    let c = tl.tracks[0].clips[0];
+    tl.tracks[0].clips.push(Clip { at: 10_000, ..c });
+    std::fs::remove_file(striaseqholesmore_file(&pat, 9)).unwrap();
+    assert_eq!(src.seq_hole_ticks(&tl, 0..320).len(), 1, "one hole in view: tick 2");
+    assert_eq!(src.seq_hole_ticks(&tl, i64::MIN..i64::MAX).len(), 2, "two holes on the timeline: ticks 2 and 10002");
+    let mut face = striaseqskipface_face(&tl, src);
+    let _ = face.paint();
+    assert!(face.seq_count_kept(), "a hold reel on the line: the count is kept");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold marks 2 missing"), "the off-screen tick counts");
+    assert!(face.verb("seq-retry"));
+    assert!(!face.seq_count_kept(), "a retry drops the count");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold"));
+    println!("striaseqholescountall: file 9 missing in both clips, one in view -> reel line `marks 2 missing`");
+}
+
+#[test]
+fn striaseqholescountall_walks_only_when_shown() {
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholescountall-shown", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 9)).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let _ = face.paint();
+    assert!(!face.seq_count_kept(), "nothing on the reel line: no whole-range walk");
+    face.state.select(0, 0).unwrap();
+    let _ = face.paint();
+    assert!(face.seq_count_kept(), "the selected hold reel: the walk is kept");
+    face.state.deselect();
+    let _ = face.paint();
+    assert!(!face.seq_count_kept(), "the line shows no reel: the count is dropped");
+    println!("striaseqholescountall: the whole-range walk runs only while the reel line shows a hold reel");
+}
+
+#[test]
+fn striaseqholescountall_no_hold_no_count() {
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholescountall-refuse", false);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 9)).unwrap();
+    let mut face = striaseqskipface_face(&tl, src);
+    let _ = face.paint();
+    assert!(!face.seq_count_kept(), "a refuse reel on the line: no whole-range walk, no stat");
+    assert!(!face.reel_line().unwrap_or_default().contains(" marks"), "no count on the line");
+    let (stl, ssrc) = synth_fixture();
+    let mut synth = Face::new(EditorState::new(stl), ssrc, (320, 160), PixelOrder::Rgba, false);
+    synth.state.select(0, 0).unwrap();
+    let _ = synth.paint();
+    assert!(!synth.seq_count_kept(), "a movie reel on the line: no walk");
+    println!("striaseqholescountall: a refuse reel or a movie reel on the line keeps no count");
+}
+// ---- STRIASEQLEASEREFUSAL (LEDGER SR9925): the sequence sites on a served face; the busy refusal reads true (named tail block) ----
+// A served face parks the decode worker's lease at every paint; `seq`, `seq-relink` and the undo that reopens a reel now
+// release it first (`bg_release`), so they land with no job running; a clone really held (a proxy build) still refuses,
+// by `SEQ_SOURCES_BUSY`, and nothing is committed. Written, not run here.
+
+/// Serve `face` as `serve` does, paint once (the lease parked) and settle the worker (no job holds a clone).
+fn striaseqleaserefusal_served(face: &mut Face) {
+    face.decode_off_thread();
+    assert!(face.bg_running());
+    let _ = face.paint();
+    face.bg_settle();
+}
+
+#[test]
+fn striaseqleaserefusal_seq_import_on_a_served_face() {
+    let (mut face, _, pat) = striaseqimport_face("seqlease-import");
+    striaseqleaserefusal_served(&mut face);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None, "the parked lease no longer refuses the import");
+    let s = face.state.timeline.source_by_reel("SHOT").expect("the new reel");
+    assert_eq!((s.id, s.duration), (SourceId(0), 3));
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    println!("striaseqleaserefusal import: served face, seq SHOT <pat> -> reel SHOT 3 ticks, one commit");
+}
+
+#[test]
+fn striaseqleaserefusal_seq_relink_on_a_served_face() {
+    let a = striaimportimagesequence_dir("seqlease-relink-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("seqlease-relink-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("seqlease-relink", &a, None);
+    striaseqleaserefusal_served(&mut face);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None, "the parked lease no longer refuses the relink");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"));
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    println!("striaseqleaserefusal relink: served face, seq-relink SEQ <b> -> `SEQ: seq 1..=3 4x4`");
+}
+
+#[test]
+fn striaseqleaserefusal_seq_follow_on_a_served_face() {
+    let a = striaimportimagesequence_dir("seqlease-follow-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("seqlease-follow-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("seqlease-follow", &a, None);
+    striaseqleaserefusal_served(&mut face);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None);
+    let _ = face.paint();
+    face.bg_settle();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error, None, "the parked lease no longer refuses the reopen");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"), "the picture follows the undone pattern");
+    println!("striaseqleaserefusal follow: served face, relink then undo -> `SEQ: seq 7..=9 4x4`");
+}
+
+/// A proxy build held at frame 3 really holds a clone of the sources: `seq` is refused by the one busy clause with its
+/// own tail, and nothing is committed; once the build ends the same word lands.
+#[test]
+fn striaseqleaserefusal_held_clone_still_refuses() {
+    let (dir, _, _, mut face, _) = striaproxyoff_face("seqlease-held");
+    let pat = striaimportimagesequence_dir("seqlease-held", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    striaseqleaserefusal_served(&mut face);
+    face.hold_proxy_at(Some(3));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.proxying());
+    face.last_error = None;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error.take(), Some(format!("seq: {}; import after it ends", stria::nle_face::SEQ_SOURCES_BUSY)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "nothing committed");
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    face.last_error = None;
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None, "the build ended: the import lands");
+    assert!(face.state.timeline.source_by_reel("SHOT").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaseqleaserefusal held: proxy build holds a clone -> `seq: {}; import after it ends`", stria::nle_face::SEQ_SOURCES_BUSY);
+}
+// ---- STRIASEQSIZELOAD (LEDGER SR9953): the document's frame size is checked at load (named tail block) ----
+// THE document open road `add_doc_sequence` compares the opened files' frame size with the SEQPATH line's `WxH`; a
+// mismatch reads lost by the relink's own text, a line with no size opens as before, and an undo's reopen rides the same
+// road. Written, not run here.
+
+/// A document whose sequence reel `SEQ` (3 ticks) names `pat` with `size` on its SEQPATH line, opened through the document
+/// open road: (sources, the opened timeline, the document path, the road's answer).
+fn striaseqsizeload_open(name: &str, pat: &str, size: Option<(u32, u32)>) -> (Sources, Timeline, std::path::PathBuf, Option<bool>) {
+    let d = common::fresh_dir("striaseqsizeload", name);
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(String::from(pat));
+    tl.sources[0].seq_size = size;
+    let path = d.join("doc.edl");
+    let text = edl::write(&tl, "doc").unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let opened = edl::parse(&text, 25).unwrap();
+    let mut src = Sources::new(&opened);
+    let got = src.add_doc_sequence(&stria::nle::seq_doc_resolve(&opened.sources[0], &path));
+    (src, opened, path, got)
+}
+
+#[test]
+fn striaseqsizeload_doc_size_mismatch_reads_lost() {
+    let pat = striaimportimagesequence_dir("sizeload-small", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let (src, opened, path, got) = striaseqsizeload_open("mismatch", &pat, Some((8, 8)));
+    assert_eq!(got, Some(false), "refused, the document still loads");
+    assert_eq!(src.seq_lost_of("SEQ"), Some("4x4 frames, the reel is 8x8"), "the relink's own text");
+    let mut face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert_eq!(face.last_error.take().as_deref(), Some("SEQ: 4x4 frames, the reel is 8x8"), "named on the message row");
+    assert_eq!(face.reel_line(), None, "the reel reads lost");
+    let big = striaimportimagesequence_dir("sizeload-big", 8, 8, &[(7, [10, 10, 10]), (8, [20, 20, 20]), (9, [30, 30, 30])]);
+    assert!(face.verb(&format!("seq-relink SEQ {big}")));
+    assert_eq!(face.last_error, None, "files of the recorded size relink");
+    assert_eq!((face.state.undo_depth(), face.reel_line().as_deref()), (1, Some("SEQ: seq 7..=9 8x8")));
+    println!("striaseqsizeload: SEQPATH 8x8 over 4x4 files -> lost `SEQ: 4x4 frames, the reel is 8x8`; relink to 8x8 files");
+}
+
+#[test]
+fn striaseqsizeload_matching_or_no_size_opens() {
+    let pat = striaimportimagesequence_dir("sizeload-open", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    for (name, size) in [("match", Some((4, 4))), ("nosize", None)] {
+        let (src, opened, path, got) = striaseqsizeload_open(name, &pat, size);
+        assert_eq!((got, src.seq_lost()), (Some(true), None), "{name}: opened as before");
+        let face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+        assert_eq!((face.last_error.as_deref(), face.reel_line().as_deref()), (None, Some("SEQ: seq 7..=9 4x4")), "{name}");
+    }
+    println!("striaseqsizeload: SEQPATH 4x4 and no size over 4x4 files both open");
+}
+
+#[test]
+fn striaseqsizeload_undo_reopen_checks_size() {
+    let a = striaimportimagesequence_dir("sizeload-undo-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("sizeload-undo-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("sizeload-undo", &a, Some((4, 4)));
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"));
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None);
+    let again = striaimportimagesequence_dir("sizeload-undo-a", 8, 8, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    assert_eq!(again, a, "the old files replaced by files of another size");
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("undo: SEQ: 8x8 frames, the reel is 4x4"), "one road, one rule");
+    assert_eq!(face.reel_line(), None, "the reel reads lost, as at load");
+    println!("striaseqsizeload: relink, old files become 8x8, undo -> `undo: SEQ: 8x8 frames, the reel is 4x4`");
+}
+// ---- STRIASEQUNDOEXPORT (LEDGER SR9936): an undo's sequence follow waits out the export (named tail block) ----
+// An undo or redo that changes a sequence reel's pattern while an export (or a proxy build) holds the sources names the
+// busy refusal and keeps the reel owed; the export's end, or the next acting input after the build ends, reopens it at
+// the model's pattern through the same `Sources::seq_reopen`; a refused reopen is appended after the export's own line
+// as `follow: <reel>: <why>`. Written, not run here.
+
+const STRIASEQUNDOEXPORT_BUSY: &str = "undo: the sources are in use by an export or a background job; the reel follows after it ends"; // fam2seq fold: SR9925's SEQ_SOURCES_BUSY clause
+
+/// The (track, index) of the first clip of reel `reel` in `face`'s timeline.
+fn striasequndoexport_clip_of(face: &Face, reel: &str) -> (usize, usize) {
+    let id = face.state.timeline.source_by_reel(reel).expect("the reel").id;
+    face.state.timeline.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.src == id).map(|i| (t, i))).expect("a clip of the reel")
+}
+
+#[test]
+fn striasequndoexport_follows_when_the_export_ends() {
+    let a = striaimportimagesequence_dir("undoexp-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("undoexp-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("undoexp-ends", &a, None);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"));
+    let out = common::fresh_dir("striasequndoexport", "ends-out");
+    face.export_paused_at(&out, "png", 1).unwrap();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(a.as_str()), "the undo stands");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"), "the files wait for the export");
+    assert!(face.cancel_export() && face.wait_export());
+    let line = face.last_error.take().expect("the export's line");
+    assert!(line.starts_with("export: cancelled") && !line.contains("follow:"), "{line}");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"), "the export's end runs the follow");
+    println!("striasequndoexport: undo under an export -> busy; export ends -> `{line}`, reel 7..=9");
+}
+
+#[test]
+fn striasequndoexport_undo_redo_inside_owes_once() {
+    let a = striaimportimagesequence_dir("undoexp-twice-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("undoexp-twice-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("undoexp-twice", &a, None);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    let out = common::fresh_dir("striasequndoexport", "twice-out");
+    face.export_paused_at(&out, "png", 1).unwrap();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    assert!(face.verb("redo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo: the sources are in use by an export or a background job; the reel follows after it ends")); // fam2seq fold: SR9925's SEQ_SOURCES_BUSY clause
+    assert!(face.cancel_export() && face.wait_export());
+    let line = face.last_error.take().expect("the export's line");
+    assert!(!line.contains("follow:"), "{line}");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"), "reopened once, at the model's pattern when it ran");
+    println!("striasequndoexport: undo + redo under an export -> reel 1..=3 after the end");
+}
+
+#[test]
+fn striasequndoexport_refused_follow_is_named_after_the_line() {
+    let (mut face, _, gone) = striaseqrelink_lost_face("undoexp-lost");
+    let pat = striaimportimagesequence_dir("undoexp-lost-new", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    assert!(face.verb(&format!("seq-relink SEQ {pat}")));
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"));
+    let out = common::fresh_dir("striasequndoexport", "lost-out");
+    face.export_paused_at(&out, "png", 1).unwrap();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    assert!(face.cancel_export() && face.wait_export());
+    let line = face.last_error.take().expect("the export's line and the follow's refusal");
+    assert!(line.starts_with("export: cancelled"), "the export's own line first: {line}");
+    let tag = format!("; {}: SEQ: image sequence ", stria::nle_face::SEQ_FOLLOW_TAG);
+    assert!(line.contains(&tag) && line.contains(&gone), "{line}");
+    assert_eq!(face.reel_line(), None, "the reel reads lost, as at load");
+    println!("striasequndoexport: undo to a lost pattern under an export -> `{line}`");
+}
+
+#[test]
+fn striasequndoexport_next_input_retries_after_a_held_build() {
+    let (dir, _, _, mut face, _) = striaproxyoff_face("undoexp-held");
+    let pat = striaimportimagesequence_dir("undoexp-held-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("undoexp-held-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert!(face.verb(&format!("seq-relink SHOT {b}")));
+    face.last_error = None;
+    let (t, i) = striasequndoexport_clip_of(&face, "A");
+    face.state.select(t, i).unwrap();
+    face.hold_proxy_at(Some(3));
+    assert!(face.verb("proxy") && face.proxying());
+    face.last_error = None;
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    let (t, i) = striasequndoexport_clip_of(&face, "SHOT");
+    face.state.select(t, i).unwrap();
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 1..=3 4x4"), "held behind the build");
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 1..=3 4x4"), "the build's end is not an acting input");
+    face.last_error = None;
+    let _ = face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "tc".into() });
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4"), "one acting input lands the follow");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striasequndoexport: undo behind a held proxy build -> busy; build ends; one input -> SHOT 7..=9");
 }

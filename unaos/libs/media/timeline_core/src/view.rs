@@ -9753,6 +9753,8 @@ pub struct TickMark {
     pub skipped: bool,
     /// The hold serves the tick from a file above its own number.
     pub forward: bool,
+    /// STRIASEQHOLESUPFAIL (LEDGER SR9858): the hold finds no usable file in the whole reel for the tick (the render refuses it).
+    pub unserved: bool,
 }
 
 /// STRIASEQHOLESALL (LEDGER SR9194): the bar colour of a tick whose own file was skipped as unreadable.
@@ -9763,8 +9765,8 @@ pub const SEQ_FORWARD: [u8; 4] = [0x30, 0xc0, 0xff, 255];
 /// STRIASEQHOLESALL: one mark's paint: the 4 px bar `y1-4..y1` inked by kind, and for a forward tick the 2 px cap `y1-6..y1-4`.
 fn tick_mark_rects(c: &mut Canvas, x: i64, y1: i64, wide: i64, k: TickMark) {
     c.rect(x, y1 - 4, x + wide, y1, if k.skipped { SEQ_SKIP } else { SEQ_HOLE });
-    if k.forward {
-        c.rect(x, y1 - 6, x + wide, y1 - 4, SEQ_FORWARD);
+    if k.forward || k.unserved { // STRIASEQHOLESUPFAIL (SR9858): an unserved tick's cap too (file tail)
+        c.rect(x, y1 - 6, x + wide, y1 - 4, if k.unserved { SEQ_UNSERVED } else { SEQ_FORWARD }); // STRIASEQHOLESUPFAIL (SR9858): the cap inked by kind (file tail)
     }
 }
 
@@ -9787,7 +9789,7 @@ mod tick_kind_tests {
         assert_eq!(paint_tick_marks(base.clone(), l, Order::Rgba, &[]), base, "no marks: unchanged");
         let (x0, x1) = (l.x_of(3), l.x_of(3) + (l.zoom as i64).max(1));
         let y1 = l.row_y(0) + ROW_H as i64 - 2;
-        let cases = [(TickMark { skipped: true, forward: false }, SEQ_SKIP, false), (TickMark { skipped: false, forward: true }, SEQ_HOLE, true)];
+        let cases = [(TickMark { skipped: true, forward: false, unserved: false }, SEQ_SKIP, false), (TickMark { skipped: false, forward: true, unserved: false }, SEQ_HOLE, true)];
         for (k, bar, cap) in cases {
             let px = paint_tick_marks(base.clone(), l, Order::Rgba, &[(0, 3, k)]);
             for y in 0..l.h as i64 {
@@ -10944,5 +10946,51 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIASEQHOLESUPFAIL (LEDGER SR9858): a tick no file serves (named tail block) ----
+// A marked tick whose hold finds no usable file anywhere in its reel (down and up) carries [`TickMark::unserved`]: its bar
+// keeps its kind ([`SEQ_HOLE`] missing, [`SEQ_SKIP`] skipped) and the 2 px cap over it is [`SEQ_UNSERVED`] (forward and
+// unserved never meet: an unserved tick is served by no file). Unserved false (every mark before this arc): no change.
+
+/// STRIASEQHOLESUPFAIL (LEDGER SR9858): the cap colour over the bar of a tick no usable file serves (the render refuses it).
+pub const SEQ_UNSERVED: [u8; 4] = [0xe0, 0x10, 0x10, 255];
+
+#[cfg(test)]
+mod tick_unserved_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// STRIASEQHOLESUPFAIL (SR9858) M3: an unserved missing mark paints SEQ_HOLE in the bar and SEQ_UNSERVED in the 2 px cap; an
+    /// unserved skipped mark paints SEQ_SKIP in the bar and the same cap; no pixel outside changes.
+    #[test]
+    fn striaseqholesupfail_unserved_cap_inks() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let base = paint_in(&st, l, Order::Rgba, None, None, None);
+        let (x0, x1) = (l.x_of(3), l.x_of(3) + (l.zoom as i64).max(1));
+        let y1 = l.row_y(0) + ROW_H as i64 - 2;
+        let cases = [(TickMark { skipped: false, forward: false, unserved: true }, SEQ_HOLE), (TickMark { skipped: true, forward: false, unserved: true }, SEQ_SKIP)];
+        for (k, bar) in cases {
+            let px = paint_tick_marks(base.clone(), l, Order::Rgba, &[(0, 3, k)]);
+            for y in 0..l.h as i64 {
+                for x in 0..l.w as i64 {
+                    let i = (y as usize * l.w as usize + x as usize) * 4;
+                    let col = x >= x0 && x < x1;
+                    let want = if col && y >= y1 - 4 && y < y1 {
+                        bar
+                    } else if col && y >= y1 - 6 && y < y1 - 4 {
+                        SEQ_UNSERVED
+                    } else {
+                        [base[i], base[i + 1], base[i + 2], base[i + 3]]
+                    };
+                    assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], want, "{k:?} ({x}, {y})");
+                }
+            }
+        }
     }
 }

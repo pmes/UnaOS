@@ -2441,7 +2441,7 @@ impl Seq {
         if !hold {
             return n;
         }
-        (self.first..=n).rev().chain(n.saturating_add(1)..=self.last).find(|&m| self.usable(m)).unwrap_or(n) // STRIASEQHOLESMORE (SR9159): down, then up, over usable files (file tail)
+        timeline_core::seq::hold_pick(n, self.first, self.last, true, |m| self.usable(m)) // STRIASEQHOLESLIFT (SR9875): THE walk is timeline_core's, the Player's too (file tail); STRIASEQHOLESMORE (SR9159): down, then up, over usable files (file tail)
     }
 }
 
@@ -2489,10 +2489,11 @@ impl Seq {
 impl Sources {
     /// STRIASEQPATH: open source `s` from the document's pattern (`* UNA SEQPATH`) through [`Sources::add_sequence`]:
     /// `None` when the document names none; `Some(true)` opened; `Some(false)` refused, the refusal `<reel>: <why>` kept for
-    /// [`Sources::seq_lost`] and the reel left empty (the document still loads).
+    /// [`Sources::seq_lost`] and the reel left empty (the document still loads); files whose frame size is not the
+    /// document's `seq_size` are refused too ([`Sources::seq_doc_size`], STRIASEQSIZELOAD SR9953).
     pub fn add_doc_sequence(&mut self, s: &timeline_core::Source) -> Option<bool> {
         let p = s.seq_path.clone()?;
-        match self.add_sequence(s.id, &p) {
+        match self.add_sequence(s.id, &p).map_err(|e| e.to_string()).and_then(|()| self.seq_doc_size(s)) { // STRIASEQSIZELOAD (SR9953): the opened files against the document's size (file tail)
             Ok(()) => Some(true),
             Err(e) => {
                 log::warn!("[STRIA] :: nle seq reel={} lost: {e}", s.reel);
@@ -2522,7 +2523,7 @@ type SeqSkipped = std::sync::Mutex<Vec<(u64, SeqStamp)>>;
 /// STRIASEQHOLESMORE: at most this many skipped files recorded per sequence reel.
 const SEQ_SKIPPED: usize = 16;
 /// STRIASEQHOLESMORE: at most this many unreadable files one frame pick walks past before it refuses.
-const SEQ_HOLD_TRIES: usize = 8;
+#[allow(dead_code)] const SEQ_HOLD_TRIES: usize = timeline_core::seq::HOLD_TRIES; // STRIASEQHOLESLIFT (SR9875): the bound is timeline_core's, the Player's too (`seq::hold_next` applies it; the name stays for the docs and the fold)
 
 /// STRIASEQHOLESMORE: the file number sequence reel `q` (source `src`) shows at source tick `src_t`: the tick at the reel's
 /// effective rate, [`RenderError::Short`] past the last file, then [`Seq::present`] under the model's hole policy. THE pick
@@ -2541,9 +2542,9 @@ fn seq_frame_hold(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: 
     let mut tries = 0;
     loop {
         match seq_frame(tl, sources, run, src, src_t) {
-            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if tries < SEQ_HOLD_TRIES => {
+            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if seq_hold_more(tl, sources, q, src, src_t, tries) => { // STRIASEQHOLESLIFT (SR9875): timeline_core's `seq::hold_next` decides the next try, bound `SEQ_HOLD_TRIES` (file tail)
                 let n = seq_file(tl, sources, q, src, src_t)?;
-                if !q.skip(src, n, &e) {
+                if let Err(e) = q.hold_step(src, n, e) { // STRIASEQHOLESUPFAIL (SR9858): a missing pick is not recorded; no file left names the range (file tail)
                     return Err(e);
                 }
                 tries += 1;
@@ -2560,8 +2561,7 @@ impl Seq {
         if std::fs::metadata(&p).is_err() {
             return false;
         }
-        let st = seq_stamp(&p);
-        !self.skipped.lock().is_ok_and(|g| g.contains(&(m, st)))
+        !self.skipped_at(m) // STRIASEQHOLESLIFT (SR9875): the one recorded test (file tail)
     }
     /// STRIASEQHOLESMORE: record file number `n` (reel `src`) as skipped at its current stamp after failure `e`; `true` when newly
     /// recorded (logged once), `false` when it already was (no progress).
@@ -2629,7 +2629,7 @@ impl Sources {
             for c in &tr.clips {
                 let Some(q) = self.seq(c.src).filter(|_| tl.source(c.src).is_some_and(|s| s.seq_holes)) else { continue };
                 let r = self.seq_rate_in(tl, c.src);
-                let mut last: Option<(u64, Option<timeline_core::view::TickMark>)> = None; let mut serve: Option<u64> = None; // STRIASEQHOLESALL (SR9194): the kind per file and the file the last hold pick showed (file tail)
+                let mut last: Option<(u64, Option<timeline_core::view::TickMark>)> = None; let mut serve: Option<Option<u64>> = None; // STRIASEQHOLESUPFAIL (SR9858): `Some(None)` once the walk found no usable file; STRIASEQHOLESALL (SR9194): the kind per file and the file the last hold pick showed (file tail)
                 for t in c.at.max(ticks.start)..c.end().min(ticks.end) {
                     let Some(n) = q.own_file(c.src_in + (t - c.at), r) else { continue };
                     let hole = match last {
@@ -2689,7 +2689,7 @@ pub fn seq_doc_rel(mut tl: Timeline, doc: &std::path::Path) -> Timeline {
 pub fn seq_doc_resolve(s: &timeline_core::Source, doc: &std::path::Path) -> timeline_core::Source {
     let mut out = s.clone();
     if let Some(p) = out.seq_path.as_deref().filter(|p| !p.starts_with('/')) {
-        out.seq_path = Some(format!("{}/{p}", seq_doc_dir(doc)));
+        out.seq_path = Some(seq_doc_join(p, doc)); // STRIASEQRELINKDOCREL (SR9942): the one join, shared with the face's `seq` / `seq-relink` words (file tail)
     }
     out
 }
@@ -2715,7 +2715,7 @@ impl Sources {
                 if len != s.duration {
                     Some(format!("{len} ticks of files, the reel is {}", s.duration))
                 } else {
-                    old.as_ref().map(|o| (o.1.w, o.1.h)).or(s.seq_size).filter(|&o| o != (q.w, q.h)).map(|(ow, oh)| format!("{}x{} frames, the reel is {ow}x{oh}", q.w, q.h)) // STRIASEQRELINKUNDO (SR9196): a lost reel against the document's size
+                    old.as_ref().map(|o| (o.1.w, o.1.h)).or(s.seq_size).and_then(|o| seq_size_why((q.w, q.h), o)) // STRIASEQRELINKUNDO (SR9196): a lost reel against the document's size; STRIASEQSIZELOAD (SR9953): the one text (file tail)
                 }
             }
         };
@@ -2841,13 +2841,13 @@ impl Seq {
     /// STRIASEQHOLESALL: own file `n`'s mark under hold (`None`: usable, and `serve` becomes `n`). `serve` is the file the clip's
     /// last pick showed, at a lower own file: above `n`, the tick is served forward; below, a usable file lies under `n`; none
     /// yet, [`Seq::present`] walks once and `serve` keeps its answer.
-    fn tick_mark(&self, n: u64, serve: &mut Option<u64>) -> Option<timeline_core::view::TickMark> {
+    fn tick_mark(&self, n: u64, serve: &mut Option<Option<u64>>) -> Option<timeline_core::view::TickMark> { // STRIASEQHOLESUPFAIL (SR9858): the memo tells a failed walk (file tail)
         let Some(skipped) = self.hole(n) else {
-            *serve = Some(n);
+            *serve = Some(Some(n)); // STRIASEQHOLESUPFAIL (SR9858): a usable own file serves itself (file tail)
             return None;
         };
-        let m = *serve.get_or_insert_with(|| self.present(n, true));
-        Some(timeline_core::view::TickMark { skipped, forward: m > n })
+        let m = *serve.get_or_insert_with(|| self.served(n)); // STRIASEQHOLESUPFAIL (SR9858): THE walk's answer, `None` when no file serves (file tail)
+        Some(timeline_core::view::TickMark { skipped, forward: m.is_some_and(|m| m > n), unserved: m.is_none() }) // STRIASEQHOLESUPFAIL (SR9858): an unserved tick named (file tail)
     }
 }
 
@@ -2961,4 +2961,113 @@ pub fn media_doc_paths(tl: &Timeline, doc: &std::path::Path) -> Vec<(String, Str
         let abs = if p.starts_with('/') { String::from(p) } else { format!("{}/{p}", seq_doc_dir(doc)) };
         Some((s.reel.clone(), abs))
     }).collect()
+}
+// ---- STRIASEQHOLESUPFAIL (LEDGER SR9858): a hold no file serves (named tail block) ----
+// NLE-SEQ-HOLES-UPFAIL. When THE hold walk ([`Seq::present`]) finds no usable file down AND up it hands the hole's own number
+// back; [`Seq::served`] reads that answer as `None` (no second walk), so the strip's mark carries
+// `timeline_core::view::TickMark::unserved` and the clip's memo keeps the failure (no later hole reads as served from below).
+// The render's retry ([`seq_frame_hold`]) goes through [`Seq::hold_step`]: a MISSING pick is never recorded as skipped (the
+// reel line no longer says ` skipped <n>` for a file that is not there), and when no file is left the refusal keeps its
+// variant and own-file text and names the range: `...; hold: no usable file in <first>..=<last>`. Every case with a usable
+// file is unchanged.
+// Fold note (kernel): the Player's `seq_hold_pick` (vplay.rs) gives up with `None` through timeline_core `seq::hold_next`;
+// once the model's hold field reaches it (NLE-SEQ-KERNEL-HOLDFIELD) its refusal should name the range the same way.
+// Fold note (one walk): [`Seq::present`] is the host's own walk beside timeline_core's pure `seq::hold_pick`; folding the host
+// onto the one rule keeps `served` as it is (it reads only the walk's answer).
+
+impl Seq {
+    /// STRIASEQHOLESUPFAIL (LEDGER SR9858): the file THE hold walk serves hole `n` from, `None` when no usable file lies anywhere
+    /// in the reel (the walk hands `n` itself back). Called for a hole only (a usable `n` serves itself).
+    fn served(&self, n: u64) -> Option<u64> {
+        Some(self.present(n, true)).filter(|&m| m != n)
+    }
+    /// STRIASEQHOLESUPFAIL: one retry step of [`seq_frame_hold`] after failure `e` on picked file `n` (reel `src`): a missing pick
+    /// (the walk found nothing usable) is not recorded and refuses through [`Seq::upfail`]; a pick already recorded (no
+    /// progress) refuses the same way; a newly recorded pick is `Ok` (pick again).
+    fn hold_step(&self, src: SourceId, n: u64, e: RenderError) -> Result<(), RenderError> {
+        if std::fs::metadata(self.path(n)).is_err() || !self.skip(src, n, &e) {
+            return Err(self.upfail(e));
+        }
+        Ok(())
+    }
+    /// STRIASEQHOLESUPFAIL: refusal `e` naming the reel's range: a read or decode failure gains
+    /// `; hold: no usable file in <first>..=<last>` (same variant); any other error is handed back unchanged.
+    fn upfail(&self, e: RenderError) -> RenderError {
+        let tail = format!("; hold: no usable file in {}..={}", self.first, self.last);
+        match e {
+            RenderError::Demux(s) => RenderError::Demux(s + &tail),
+            RenderError::Decode(s) => RenderError::Decode(s + &tail),
+            e => e,
+        }
+    }
+}
+// ---- STRIASEQHOLESLIFT (LEDGER SR9875): the hold walk and its bound are timeline_core's (named tail block) ----
+// NLE-SEQ-HOLES-LIFT. [`Seq::present`] walks by timeline_core's `seq::hold_pick`, [`SEQ_HOLD_TRIES`] is `seq::HOLD_TRIES`,
+// and [`seq_frame_hold`] retries a failed pick only while `seq::hold_next` names a next file ([`seq_hold_more`]): the same
+// rule the kernel Player's `seq_hold_pick` loops on. The decision is the old guard's (`tries < SEQ_HOLD_TRIES`) plus the old
+// no-progress refusal (`Seq::skip` false: the pick is the fallback own file, already recorded), taken one step earlier,
+// before the record: the same refusal text, the same skipped record, the same log lines.
+// Fold note (SR9858 striaseqholesupfail, owed NLE-SEQ-HOLES-LIFT-UPFAIL): once both fold, the all-UNDECODABLE reel is refused
+// by this guard (the recorded fallback is the core's bad pick) before `Seq::hold_step`, so it loses SR9858's
+// `; hold: no usable file in <first>..=<last>` tail; the one line that restores it is the fall-through arm of
+// `seq_frame_hold`'s match: `r => return r.map_err(|e| if tries < SEQ_HOLD_TRIES { q.upfail(e) } else { e }),`.
+// Kernel: no line (the Player already calls `seq::hold_next`).
+
+/// STRIASEQHOLESLIFT (LEDGER SR9875): after a read or decode failure with `tries` failures already recorded, `true` when
+/// timeline_core's `seq::hold_next` names a next file for sequence reel `q` (source `src`) at source tick `src_t`: within
+/// [`SEQ_HOLD_TRIES`] and the pick over usable files is not a recorded one. `false` (refuse the failure): past the bound,
+/// nothing usable left, or no own file.
+fn seq_hold_more(tl: &Timeline, sources: &Sources, q: &Seq, src: SourceId, src_t: i64, tries: usize) -> bool {
+    let Some(own) = q.own_file(src_t, sources.seq_rate_in(tl, src)) else { return false };
+    timeline_core::seq::hold_next(own, q.first, q.last, true, tries + 1, |m| q.usable(m), |m| q.skipped_at(m)).is_some()
+}
+
+impl Seq {
+    /// STRIASEQHOLESLIFT (LEDGER SR9875): file number `m` is recorded skipped at its current stamp. The record's own lock, held
+    /// for the lookup only.
+    fn skipped_at(&self, m: u64) -> bool {
+        let st = seq_stamp(&self.path(m));
+        self.skipped.lock().is_ok_and(|g| g.contains(&(m, st)))
+    }
+}
+
+// ---- STRIASEQRELINKDOCREL (LEDGER SR9942): the one join of a relative pattern onto the document's folder (named tail block) ----
+// The loaders ([`seq_doc_resolve`]) and the face's `seq` / `seq-relink` words read a relative sequence pattern against the
+// document's folder through this ONE join, so a word and a load cannot disagree about where a relative pattern lives. With
+// no document the face hands the pattern on as typed (read against the working directory, as before).
+
+/// STRIASEQRELINKDOCREL (SR9942): pattern `p` read against the document `doc`'s folder: an absolute `p` unchanged, a
+/// relative one joined onto [`seq_doc_dir`] (a trailing `@R` rides along in the suffix).
+pub fn seq_doc_join(p: &str, doc: &std::path::Path) -> String {
+    if p.starts_with('/') {
+        String::from(p)
+    } else {
+        format!("{}/{p}", seq_doc_dir(doc))
+    }
+}
+// ---- STRIASEQSIZELOAD (LEDGER SR9953): the document's frame size is checked at load (named tail block) ----
+// THE document open road ([`Sources::add_doc_sequence`]: the loaders and the undo / redo follow `seq_reopen`) compares the
+// opened files' frame size with the size the document's `* UNA SEQPATH` line recorded (`Source.seq_size`), as the relink
+// does; a mismatch drops the just-opened reel, so it reads lost (`seq_lost`, the message row) by the relink's own text
+// ([`seq_size_why`]). A line with no size (an older document, `--src`, the `seq` word) opens as before. Kernel: no line.
+
+/// STRIASEQSIZELOAD: files of frame size `open` against the reel's recorded size `reel`: `None` when equal, else
+/// `<w>x<h> frames, the reel is <ow>x<oh>` (THE one text: [`Sources::seq_relink`] and [`Sources::seq_doc_size`]).
+fn seq_size_why(open: (u32, u32), reel: (u32, u32)) -> Option<String> {
+    (open != reel).then(|| format!("{}x{} frames, the reel is {}x{}", open.0, open.1, reel.0, reel.1))
+}
+
+impl Sources {
+    /// STRIASEQSIZELOAD: source `s`'s opened sequence against the document's `seq_size`: `Ok` with no size on the line or
+    /// no open reel; a mismatch drops the open reel and returns [`seq_size_why`]'s text.
+    fn seq_doc_size(&mut self, s: &timeline_core::Source) -> Result<(), String> {
+        let why = self.seq(s.id).zip(s.seq_size).and_then(|(q, o)| seq_size_why((q.w, q.h), o));
+        match why {
+            None => Ok(()),
+            Some(why) => {
+                self.seqs.retain(|q| q.0 != s.id);
+                Err(why)
+            }
+        }
+    }
 }
