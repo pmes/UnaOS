@@ -7340,7 +7340,7 @@ mod striawitnessemptypaste_tests {
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        for t in ["emptykey:Ctrl+v", "emptykey:Meta+Shift+V"] {
+        for t in ["emptykey:Ctrl+v", "emptykey:Shift+Meta+V"] { // SR9837 round seven (d1): was `Meta+Shift+V`; GTK spells a chord Ctrl+ Alt+ Shift+ Meta+ in that order (SR9405, SR9270), so it never sends that name
             assert!(matches!(token(&mut face, t).as_deref(), Some([])), "{t}");
         }
         assert!(matches!(token(&mut face, "emptykey:Ctrl+a").as_deref(), Some([SMessage::BrowserSelectAll])));
@@ -7529,7 +7529,7 @@ mod striawitnesscliptext_tests {
         let tl0 = tl.clone();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let mut empty = true;
-        for t in ["key:Ctrl+v", "key:Meta+Shift+V"] {
+        for t in ["key:Ctrl+v", "key:Shift+Meta+V"] { // SR9837 round seven (d1): was `Meta+Shift+V`; GTK spells a chord Ctrl+ Alt+ Shift+ Meta+ in that order (SR9405, SR9270), so it never sends that name
             assert!(matches!(striawitnesscliptext_token(&mut face, t, &mut empty).as_deref(), Some([])), "{t}");
         }
         assert!(matches!(striawitnesscliptext_token(&mut face, "key:Ctrl+a", &mut empty).as_deref(), Some([SMessage::BrowserSelectAll])));
