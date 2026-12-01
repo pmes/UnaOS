@@ -29074,3 +29074,23 @@ fn striabandcursorroll_band_cursor_names_the_roll() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striabandcursorroll: out handle ew-resize -> roll-tool -> col-resize, live roll keeps it, tool off ew-resize");
 }
+
+// ---- STRIAWAVEFORMLANEROOM (LEDGER SR9993): a taller row shows more lanes (named tail block) ----
+
+/// STRIAWAVEFORMLANEROOM (SR9993): `PEAK_FILE_VERSION` is 2; a version 1 file (six folded lanes for a source of more than
+/// six channels) is refused, so every existing peak cache file rescans once.
+#[test]
+fn striawaveformlaneroom_v1_cache_rescans() {
+    use stria::nle::{PEAK_FILE_VERSION, peak_file_bytes, peak_file_parse};
+    use timeline_core::view::{PEAKS_PER_SEC, Peaks};
+    assert_eq!(PEAK_FILE_VERSION, 2);
+    let lane = |b: Vec<u8>| Peaks { per_sec: PEAKS_PER_SEC, buckets: b, chans: Vec::new(), lod: Vec::new() };
+    let mut p = Peaks { chans: (0..8u8).map(|k| lane(vec![k * 20; 50])).collect(), ..lane(vec![140; 50]) };
+    p.finish();
+    let bytes = peak_file_bytes(&p, 10, 20);
+    assert_eq!(peak_file_parse(&bytes, 10, 20, PEAKS_PER_SEC), Some(p), "a version 2 file of eight lanes reads back");
+    let mut v1 = bytes.clone();
+    v1[8..12].copy_from_slice(&1u32.to_le_bytes());
+    assert!(peak_file_parse(&v1, 10, 20, PEAKS_PER_SEC).is_none(), "a version 1 file rescans");
+    println!("striawaveformlaneroom: cache v{PEAK_FILE_VERSION}, eight lanes {} bytes, v1 refused", bytes.len());
+}
