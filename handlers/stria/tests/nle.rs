@@ -33833,7 +33833,7 @@ fn striaclipdurstepripple_face_ripple_step() {
     assert!(face.verb("duration+ ripple"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
     assert_eq!(face.state.undo_depth(), d0 + 1, "one commit");
-    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 21))); // B[0,10)@10 grown one tick: src_out 11, end 10 + 11 = 21
     assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
     assert!(face.verb("duration- ripple"));
     assert_eq!(face.state.timeline, tl0, "back");
