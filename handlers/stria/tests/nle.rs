@@ -28875,3 +28875,65 @@ fn striatitleinkfield_refusals() {
     assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
     println!("striatitleinkfield: no selection / a media clip -> {TITLE_INK_EDIT_REFUSAL}");
 }
+
+// ---- STRIATITLESIZEFIELD (LEDGER SR9940): the Size Field button restyles the selected title's size and alignment through the entry line (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). `title-size-edit` opens `title-style size=10 align=centre `; 21 BackSpaces
+/// (the trailing space and both pairs), typing `size=20 align=left` and Return make T1 size 20, left, its ink kept, in one
+/// undo step; reopened it holds `size=20 align=left` and refired unchanged is no step; a size off the range is the existing
+/// style refusal with no step; one undo restores the default.
+#[test]
+fn striatitlesizefield_size_through_the_entry() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::{TitleAlign, TitleStyle};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    let style = |f: &Face| f.state.timeline.source_by_reel("T1").map(|s| s.title_style);
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT));
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-size-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), face.state.undo_depth()), (Some("title-style size=10 align=centre "), d), "the press commits nothing");
+    for _ in 0..21 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert_eq!(face.entry(), Some("title-style "));
+    assert!(face.on(&SMessage::BrowserText("size=20 align=left".into())));
+    assert_eq!(face.entry(), Some("title-style size=20 align=left"));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let big = TitleStyle { size: 20, align: TitleAlign::Left, ..TitleStyle::DEFAULT };
+    assert_eq!((face.entry(), style(&face), face.state.undo_depth()), (None, Some(big), d + 1), "ink kept, one step");
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.entry(), Some("title-style size=20 align=left "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(big), d + 1), "an unchanged style, no step");
+    assert!(face.verb("title-style size=60"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style size=60: no such title style")));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(big), d + 1), "a size off the range, no step");
+    assert!(face.state.undo());
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT), "one undo restores the old size and alignment");
+    println!("striatitlesizefield: title-size-edit -> size=20 align=left -> Return = 20 left, one undo step; unchanged no step; size=60 refused");
+}
+
+/// Nothing selected, and a media clip selected (V1 clip 0): `title-size-edit` is its own refusal on the message row and
+/// `title-ink-edit` keeps its own; the entry stays closed and nothing commits.
+#[test]
+fn striatitlesizefield_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, TITLE_INK_EDIT_REFUSAL, TITLE_SIZE_EDIT_REFUSAL, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
+    println!("striatitlesizefield: no selection / a media clip -> {TITLE_SIZE_EDIT_REFUSAL}");
+}
