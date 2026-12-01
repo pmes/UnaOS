@@ -238,3 +238,7 @@ launch flags). Of 688 audit facts, 678 agreed; the table is `audit-oracle-SR1285
   release time, and the GTK face has no key-release handler. L15 (code-only, for the seat that owns the
   shells): route `BrowserButton` at press time and add key release / repeat to the face; the engine half is
   SR1295 / SR1296.
+- Queued to fold (shared core): SR1292 `AETHERFLOATBFC` (branch `exec-rmbp-aetherfloatbfc`): block-level floats
+  leave the flow in `layout_core` (`inline.rs`, `tree.rs`, `blockwidth.rs`, `collapse.rs`, `paint.rs` gains
+  `PaintStyle::flow_root`). L16: the ring-3 painter (`unaos/crates/user-aether/src/paint.rs` ~:440) still paints
+  in tree order; port the host's `floats_last` ordering (owed AETHER-LAYOUT-FLOAT-PAINT-ORDER-KERNEL).
