@@ -675,7 +675,7 @@ fn pan_piece(tl: &Timeline, tracks: &[usize], t: i64) -> Vec<Option<i8>> {
 
 /// The run key's fade word with clip `c`'s envelope: `t + 1` (one run per tick) inside a ramping segment, else `xp`.
 fn env_piece(c: &crate::Clip, t: i64, xp: i64) -> i64 {
-    if c.gain_env.ramps(c.src_tick(t)) { t + 1 } else { xp }
+    if c.gain_env.ramps_over(c.key_tick(t), c.key_tick(t + 1)) { t + 1 } else { xp } // STRIAGAINENVRATE (SR10009): a ramp met anywhere in the source span the tick plays (lib.rs tail)
 }
 
 /// Run `t..end` of clip `c`: its edge envelope `env` scaled by the gain points relative to their peak.
@@ -684,7 +684,7 @@ fn genv_scale(c: &crate::Clip, t: i64, end: i64, env: [u32; 2]) -> [u32; 2] {
         return env;
     }
     let peak = c.gain_env.peak();
-    let k = |e: i64, v: u32| (v as u64 * cdb_q16(c.gain_env.at(c.src_tick(e)) - peak) as u64 / ENV_ONE as u64) as u32;
+    let k = |e: i64, v: u32| (v as u64 * cdb_q16(c.gain_env.at(c.key_tick(e)) - peak) as u64 / ENV_ONE as u64) as u32;
     [k(t, env[0]), k(end, env[1])]
 }
 
@@ -848,7 +848,7 @@ impl AudioRun {
 
 // ---- STRIAGAINENVCURVE (LEDGER SR9083): the crossfade's under layer follows the outgoing's envelope (named tail block) ----
 // Inside a crossfade with a clip partner the run key breaks at every tick where the OUTGOING clip's envelope ramps at its
-// handle tick (`src_tick(t)`: the outgoing ends at the cut), the same piece rule as [`env_piece`]; `under_layer` hears it at
+// handle tick (`key_tick`, the clip's own clock past its end: the outgoing ends at the cut; STRIAGAINENVRATE SR10009: over the span the tick plays), the same piece rule as [`env_piece`]; `under_layer` hears it at
 // `gain_cdb + peak` with each edge through [`genv_scale`]. An empty envelope never breaks a run.
 
 /// The run key's fade word `xp` at tick `t` of clip `ci` on track `ti`: `t + 1` inside a crossfade whose outgoing clip's
@@ -856,7 +856,7 @@ impl AudioRun {
 fn under_piece(tl: &Timeline, ti: usize, ci: usize, t: i64, xp: i64) -> i64 {
     let x = tl.crossfade_at(ti, ci).filter(|x| x.partner == crate::Partner::Clip && t < x.at + x.dur);
     match x {
-        Some(_) if tl.tracks[ti].clips[ci - 1].gain_env.ramps(tl.tracks[ti].clips[ci - 1].src_tick(t)) => t + 1,
+        Some(_) if tl.tracks[ti].clips[ci - 1].gain_env.ramps_over(tl.tracks[ti].clips[ci - 1].key_tick(t), tl.tracks[ti].clips[ci - 1].key_tick(t + 1)) => t + 1, // STRIAGAINENVRATE (SR10009): the outgoing's span (lib.rs tail)
         _ => xp,
     }
 }
@@ -1476,5 +1476,66 @@ mod striaopacityratefold_tests {
         assert_eq!(c.key_at(1), 11);
         assert!((10..13).all(|t| c.opacity_at(t) == crate::OPAQUE));
         assert!(!dips(&c, 10, 13), "no shown tick is below 100");
+    }
+}
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the heard envelope at the source tick played (named tail block) ----
+// `env_piece` / `under_piece` break the run where a ramp meets the source span a tick plays (`GainEnv::ramps_over` over
+// `key_tick(t)..key_tick(t + 1)`) and `genv_scale` reads each edge at `key_tick`, so a re-rated or reversed clip is heard
+// on its own clock; at 1x forward every run is the same as before.
+
+#[cfg(test)]
+mod striagainenvrate_tests {
+    use super::*;
+    use crate::{Clip, GainEnv, Timeline};
+
+    struct Idx;
+    impl SourceIndex for Idx {
+        fn duration(&self, _: SourceId) -> Option<i64> {
+            Some(100)
+        }
+        fn keyframe_ns(&self, _: SourceId, _: Kind, ns: i64) -> Option<i64> {
+            Some(ns)
+        }
+    }
+
+    fn one(c: Clip) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("A", 100);
+        let a = tl.add_track(Kind::Audio);
+        tl.tracks[a].clips.push(Clip { src: s, ..c });
+        tl
+    }
+
+    fn env_at(r: &[AudioRun], out_t: i64) -> ([u32; 2], i64) {
+        let x = r.iter().find(|x| x.out_t == out_t).unwrap_or_else(|| panic!("no run starts at {out_t}"));
+        (x.layers[0].env, x.len)
+    }
+
+    /// Hand-worked: source 0..20 at tick 0. At 2x (ticks 0..10, tick t plays 2t..2t+2) the ramp -6 dB at 10 to 0 dB at 14
+    /// breaks the run at ticks 5 and 6 with edges at the source ticks played; a 1-tick ramp 11..12 inside tick 5's span
+    /// still breaks it; reversed 1x (tick t plays 19 - t) breaks at ticks 5..=8 with the ramp heard downward (written,
+    /// not run).
+    #[test]
+    fn striagainenvrate_runs_follow_the_clock() {
+        let c = Clip::new(SourceId(0), 0, 20, 0);
+        let ramp = GainEnv::EMPTY.with(10, -600).unwrap().with(14, 0).unwrap();
+        let r = audio_runs(&one(Clip { gain_env: ramp, ..c }.at_rate(0x2_0000)), 0..10, &Idx).unwrap();
+        assert!(r.iter().all(|x| x.layers[0].gain_cdb == 0), "heard at the peak");
+        assert_eq!(env_at(&r, 0).0[0], cdb_q16(-600), "2x: tick 0 plays source 0");
+        assert_eq!(env_at(&r, 5), ([cdb_q16(-600), cdb_q16(-300)], 1), "2x: tick 5 plays 10..12");
+        assert_eq!(env_at(&r, 6), ([cdb_q16(-300), ENV_ONE], 1), "2x: tick 6 plays 12..14");
+        assert_eq!(env_at(&r, 7).0[0], ENV_ONE, "2x: tick 7 plays 14");
+
+        let short = GainEnv::EMPTY.with(11, -600).unwrap().with(12, 0).unwrap();
+        let r = audio_runs(&one(Clip { gain_env: short, ..c }.at_rate(0x2_0000)), 0..10, &Idx).unwrap();
+        assert_eq!(env_at(&r, 5), ([cdb_q16(-600), ENV_ONE], 1), "2x: the short ramp inside tick 5");
+
+        let r = audio_runs(&one(Clip { gain_env: ramp, ..c }.reversed(true)), 0..20, &Idx).unwrap();
+        assert_eq!(env_at(&r, 0).0[0], ENV_ONE, "reversed: tick 0 plays source 19");
+        assert_eq!(env_at(&r, 5), ([ENV_ONE, cdb_q16(-150)], 1), "reversed: tick 5 plays 14 down to 13");
+        assert_eq!(env_at(&r, 6).1, 1);
+        assert_eq!(env_at(&r, 7).1, 1);
+        assert_eq!(env_at(&r, 8), ([cdb_q16(-450), cdb_q16(-600)], 1), "reversed: tick 8 plays 11 down to 10");
+        assert_eq!(env_at(&r, 9).0[0], cdb_q16(-600), "reversed: tick 9 plays source 10");
     }
 }

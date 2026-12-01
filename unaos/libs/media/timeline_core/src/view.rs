@@ -5632,7 +5632,7 @@ pub fn paint_gain_env(c: &mut Canvas, l: &Layout, st: &EditorState) {
     let mut prev: Option<i64> = None;
     for x in x0.max(0)..x1.min(c.w as i64) {
         let t = clip.at + (x - xa).max(0) / z;
-        let y = y_at(clip.src_tick(t));
+        let y = y_at(clip.key_tick(t)); // STRIAGAINENVRATE (SR10009): the source tick played (file tail)
         let (a, b) = match prev {
             Some(p) => (p.min(y), p.max(y)),
             None => (y, y),
@@ -5641,7 +5641,7 @@ pub fn paint_gain_env(c: &mut Canvas, l: &Layout, st: &EditorState) {
         prev = Some(y);
     }
     for &(s, _) in clip.gain_env.points().iter().filter(|p| clip.src_in <= p.0 && p.0 < clip.src_out) {
-        let (x, y) = (l.x_of(clip.at + (s - clip.src_in)), y_at(s));
+        let (x, y) = (l.x_of(clip.key_at(s)), y_at(s));
         c.rect((x - 1).max(x0), (y - 1).max(top), (x + 2).min(x1), (y + 2).min(bottom + 1), ENV_INK);
     }
 }
@@ -6676,7 +6676,7 @@ pub fn env_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
     let y_at = |s: i64| gain_y(clip.gain_cdb.saturating_add(clip.gain_env.at(s)), top, bottom) as f64;
     let mut best: Option<(f64, i64)> = None;
     for &(s, _) in clip.gain_env.points().iter().filter(|p| clip.src_in <= p.0 && p.0 < clip.src_out) {
-        let dx = (l.x_of(clip.at + (s - clip.src_in)) as f64 - x).abs();
+        let dx = (l.x_of(clip.key_at(s)) as f64 - x).abs();
         if dx <= ENV_GRAB && (y_at(s) - y).abs() <= ENV_GRAB && best.is_none_or(|(bd, _)| dx < bd) {
             best = Some((dx, s));
         }
@@ -6688,7 +6688,7 @@ pub fn env_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
     if x < x0 + hw || x >= x1 - hw {
         return None;
     }
-    let s = clip.src_tick(l.tick_at(x));
+    let s = clip.key_tick(l.tick_at(x)); // STRIAGAINENVRATE (SR10009): the source tick played under the press (file tail)
     if (y_at(s) - y).abs() > ENV_GRAB {
         return None;
     }
@@ -6743,7 +6743,7 @@ impl Drag {
         let base = if existing { c.gain_env.without(s0)? } else { c.gain_env };
         let lo = base.points().iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
         let hi = base.points().iter().map(|p| p.0).filter(|&t| t > s0).min().map_or(c.src_out - 1, |t| (t - 1).min(c.src_out - 1));
-        let s1 = (s0 + self.delta).max(lo).min(hi);
+        let s1 = c.key_moved(s0, self.delta).max(lo).min(hi); // STRIAGAINENVRATE (SR10009): the timeline delta through the clip's clock; STRIARATELANDINGZEROGAIN (SR10048): no travel, no move (lib.rs tail)
         let v = if dy == 0 { v } else { self.snap_gain_db(&c, &base, s0, v) }; Ok((base.with(s1, v)?, s1, v)) // STRIAGAINENVDEL (SR9110): the dB snap (file tail)
     }
     /// STRIAGAINENVDRAG (SR9082): the envelope drag's ONE commit: the clip `(track, idx)` selected, then
@@ -7822,7 +7822,7 @@ impl Drag {
         let l = self.layout;
         let Some(c) = st.timeline.tracks.get(self.track).and_then(|t| t.clips.get(self.idx)) else { return };
         let Some((s0, _)) = env_grab(&l, self.track, c, self.origin.0, self.origin.1) else { return };
-        let e = c.at + (s0 - c.src_in);
+        let e = c.key_at(s0); // STRIAGAINENVRATE (SR10009): the grabbed point's played tick (file tail)
         let ex = l.x_of(e) as f64 + (x - self.origin.0);
         if let Some(t) = snap_to(&l, &[st.playhead], ex) {
             self.delta = t - e;
@@ -11024,5 +11024,110 @@ mod striaratelandingzero_tests {
         d.update(&s, x + l.zoom as f64, y);
         assert_eq!(d.delta, 1);
         assert_eq!(d.opacity_key_landing(&s).unwrap().1, 8, "+1 tick at 2x is unchanged: key_tick(4) = 8");
+    }
+}
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the envelope's paint, press, landing and snap through the clip's clock (named tail block) ----
+// The envelope column reads `key_tick` of its tick, a dot paints and is grabbed at `key_at` of its source tick, a line
+// press grabs `key_tick` of the pressed tick, the landing moves the point by the timeline delta through the pair
+// (`key_tick(key_at(s0) + delta)`, the opacity point landing's shape, SR9972) and the snap aims from `key_at(s0)`. At 1x
+// forward each is the old `at + (s - src_in)` shift, so every golden is the same.
+
+#[cfg(test)]
+mod striagainenvrate_tests {
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// Hand-worked: the SR9082 shape (A 0..20 at 0, points (4, -12 dB) and (16, 0 dB)) at 2x: the point on source 4
+    /// shows at tick 2; a press there grabs it, and a drag of +1 tick lands it on `key_tick(3)` = 6 at its own offset,
+    /// ONE undo step (written, not run).
+    #[test]
+    fn striagainenvrate_drag_on_a_2x_clip() {
+        let e = GainEnv::EMPTY.with(4, -1200).unwrap().with(16, 0).unwrap();
+        let c = Clip { gain_env: e, ..Clip::new(crate::SourceId(0), 0, 20, 0) }.at_rate(0x2_0000);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((c.key_at(4), c.key_tick(2)), (2, 4));
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(c.key_at(4)) as f64 + 0.5, gain_y(c.gain_cdb + c.gain_env.at(4), top, bottom) as f64 + 0.5);
+        assert_eq!(env_grab(&l, 0, &c, x, y), Some((4, true)), "the dot under its played tick");
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.timeline.tracks[0].clips[0].gain_env.points(), s.undo_depth()), (&[(6, -1200), (16, 0)][..], 1));
+    }
+}
+// ---- STRIARATELANDINGZEROGAIN (LEDGER SR10048): a gain point pressed with no travel stays put (named tail block) ----
+// On this branch the gain envelope landing (`gain_env_landing`) is built on `Clip::key_moved` (SR10037's fn, copied into the
+// lib.rs tail): a press, a vertical-only drag or a snap back onto its own tick keeps a skipped point's source tick.
+
+#[cfg(test)]
+mod striaratelandingzerogain_tests {
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One audio track holding `c`, selected, and the tracks band of a 320x56 canvas.
+    fn st(c: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        (s, l)
+    }
+
+    /// 2x A 0..20 at 0 (tick t plays source 2t) with points (5, -12 dB) and (16, 0 dB): source 5 is skipped, its dot
+    /// paints at `key_at(5)` = 3, which plays 6. A press there with no travel lands on 5 (before: `key_tick(3)` = 6) and
+    /// the release makes no undo step; a drag of +1 tick still lands on `key_tick(4)` = 8 (hand-worked; written, not run).
+    #[test]
+    fn striaratelandingzerogain_press_no_travel() {
+        let e = GainEnv::EMPTY.with(5, -1200).unwrap().with(16, 0).unwrap();
+        let c = Clip { gain_env: e, ..Clip::new(crate::SourceId(0), 0, 20, 0) }.at_rate(0x2_0000);
+        let (mut s, l) = st(c);
+        assert_eq!((c.key_at(5), c.key_tick(3), c.key_moved(5, 0)), (3, 6, 5), "the skipped point and its old landing");
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(3) as f64 + 0.5, gain_y(c.gain_cdb + c.gain_env.at(5), top, bottom) as f64 + 0.5);
+        assert_eq!(env_grab(&l, 0, &c, x, y), Some((5, true)), "the dot under its first played tick");
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y);
+        assert_eq!(d.delta, 0);
+        let (env, s1, v) = d.gain_env_landing(&s).unwrap();
+        assert_eq!((s1, v), (5, -1200), "no travel, no move");
+        assert_eq!(env.points(), &[(5, -1200), (16, 0)][..]);
+        d.finish(&mut s).unwrap();
+        assert_eq!(s.undo_depth(), 0, "the same envelope commits nothing");
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        assert_eq!(d.gain_env_landing(&s).unwrap().1, 8, "+1 tick at 2x is unchanged: key_tick(4) = 8");
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.timeline.tracks[0].clips[0].gain_env.points(), s.undo_depth()), (&[(8, -1200), (16, 0)][..], 1));
+    }
+
+    /// Reversed 2x A 0..20 at 0 (tick t plays source 19 - 2t) with points (4, 0 dB) and (14, -6 dB): source 14 is
+    /// skipped, its dot paints at `key_at(14)` = 3, which plays 13. A press there with no travel lands on 14 (before: 13)
+    /// and commits nothing (hand-worked; written, not run).
+    #[test]
+    fn striaratelandingzerogain_reversed_press_no_travel() {
+        let e = GainEnv::EMPTY.with(4, 0).unwrap().with(14, -600).unwrap();
+        let c = Clip { gain_env: e, ..Clip::new(crate::SourceId(0), 0, 20, 0) }.at_rate(0x2_0000).reversed(true);
+        let (mut s, l) = st(c);
+        assert_eq!((c.key_at(14), c.key_tick(3), c.key_moved(14, 0)), (3, 13, 14), "the skipped point and its old landing");
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(3) as f64 + 0.5, gain_y(c.gain_cdb + c.gain_env.at(14), top, bottom) as f64 + 0.5);
+        assert_eq!(env_grab(&l, 0, &c, x, y), Some((14, true)));
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y);
+        assert_eq!(d.delta, 0);
+        assert_eq!(d.gain_env_landing(&s).unwrap().1, 14, "no travel, no move");
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.timeline.tracks[0].clips[0].gain_env.points(), s.undo_depth()), (&[(4, 0), (14, -600)][..], 0));
     }
 }
