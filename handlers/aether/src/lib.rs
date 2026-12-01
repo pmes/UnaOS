@@ -653,7 +653,7 @@ impl AetherEngine {
         }
         if self.js_engine.as_mut().map_or(0, |js| js::animations::poll(&mut js.vm)) > 0 && js::take_mutated() { self.relayout(); } // AETHERANIMATIONEVENTSSAMEFRAME (SR1219): HTML §8.1.7.3 "update animations and send events": the frame's animation events, `ready` and `finish` go out after the scroll steps and the timeline advance, before the rAF callbacks; a handler's write lays out this frame
         if self.js_engine.as_mut().map_or(0, |js| js.drain_raf_once()) > 0 && js::take_mutated() { self.relayout(); } // AETHERSCROLLEVENTRAFTIMING (SR1215): HTML §8.1.7.3: one rAF pass and the observer updates after the scroll steps and the animation update, before paint; a callback's DOM write lays out this frame
-        self.scroll_state_restyle(true); if images::take_lazy_loaded() > 0 {
+        crate::fonts::webfont::take_net_settled(); self.scroll_state_restyle(true); if images::take_lazy_loaded() > 0 { // AETHERFONTFACENETSOURCE (SR1235): script font fetches settle into the one byte store; the faces waiting re-probe as the next task
             self.relayout(); // AETHERMEDIA (SR107): a lazy image arrived — its box takes its size
             self.lazy_images_pass();
         }
