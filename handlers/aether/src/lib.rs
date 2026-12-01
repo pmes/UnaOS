@@ -1921,7 +1921,7 @@ impl AetherEngine {
         self.find_hits.clear();
         
         // The previous document's media stop; this one's register below.
-        media::reset("Aether Browser"); css::anim::reset(); // AETHERLIVELOOPAUDIT (SR1216): the old document's animations end BEFORE the new one's scripts and first cascade, so its stylesheet animations, load-time el.animate() and before-change styles survive
+        media::reset("Aether Browser"); if self.js_engine.is_some() { css::anim::reset(); } // AETHERLIVELOOPAUDIT (SR1216): the old document's animations end BEFORE the new one's scripts and first cascade, so its stylesheet animations, load-time el.animate() and before-change styles survive; AETHERANIMPERDOCUMENT (SR1237): only this engine's own stores (with no js engine yet the resident stores are another engine's; the new js::Engine starts from a fresh Realm)
         // Nothing of the new document is hovered until the pointer moves over it (SR67).
         self.hover_path.clear();
         crate::dom::El::clear_hover_chain();

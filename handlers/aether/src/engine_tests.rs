@@ -19228,6 +19228,108 @@ hello!</pre>
         let mut e = css_animation_restart_engine("#c { display: contents } #t { height: 10px; animation: k 30ms linear }", "<div id=\"c\"><div id=\"t\"></div></div>");
         assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
     }
+
+    // ---- AETHERANIMPERDOCUMENT (LEDGER SR1237): two engines on one thread keep their own animation timelines (named tail block) ----
+
+    /// AETHERANIMPERDOCUMENT (SR1237): runs `js` on the engine's page.
+    fn anim_per_document_eval(e: &mut crate::AetherEngine, js: &str) {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; ''")).unwrap();
+    }
+
+    /// AETHERANIMPERDOCUMENT (SR1237): how many elements the resident timeline runs anything on, with `e`'s realm installed.
+    fn anim_per_document_keys(e: &crate::AetherEngine) -> usize {
+        let _pg = crate::js::scope(&e.js_engine);
+        crate::css::anim::with_timeline(|t| t.keys().len())
+    }
+
+    /// AETHERANIMPERDOCUMENT (SR1237): A runs a 10 s animation; engine B loads; A's animation keeps running from where it
+    /// was (armed: B's load reset the one timeline, A read `n0:x`).
+    #[test]
+    fn anim_per_document_other_load_keeps_running() {
+        let mut a = css_animation_restart_engine("#t { height: 10px; animation: k 10s linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut a, "start:k", 60), "start:k");
+        anim_per_document_eval(&mut a, "window.c0 = t.getAnimations()[0].currentTime");
+        let mut b = live_loop_engine("", "<div id=\"t\" style=\"height:10px\"></div>", "");
+        b.tick();
+        b.render_frame();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        live_loop_frames(&mut a, "-", 5);
+        anim_per_document_eval(&mut a, "var g = t.getAnimations(); L('n' + g.length + ':' + (g.length ? g[0].currentTime > c0 : 'x'))");
+        assert_eq!(live_loop_log(&a), "start:k,n1:true", "A's animation survives B's load and advances");
+    }
+
+    /// AETHERANIMPERDOCUMENT (SR1237): A's 200 ms animation ends in A only though B (loaded mid-run, same markup: the same
+    /// node id for `#t`) listens for animation events (armed: B's load dropped A's animation, A never logged `end:k`).
+    #[test]
+    fn anim_per_document_events_stay_in_engine() {
+        let mut a = css_animation_restart_engine("#t { height: 10px; animation: k 200ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut a, "start:k", 60), "start:k");
+        let mut b = css_animation_restart_engine("#t { height: 10px }", "<div id=\"t\"></div>");
+        for _ in 0..150 {
+            a.tick();
+            a.render_frame();
+            b.tick();
+            b.render_frame();
+            if live_loop_log(&a) == "start:k,end:k" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert_eq!(live_loop_log(&a), "start:k,end:k", "A's events reach A");
+        live_loop_frames(&mut b, "-", 5);
+        assert_eq!(live_loop_log(&b), "", "none of A's events reach B");
+    }
+
+    /// AETHERANIMPERDOCUMENT (SR1237): `#t` has the same node id in A and B; A runs `k`, B runs `j`: each reads its own
+    /// (armed: one timeline key, A read B's `j`).
+    #[test]
+    fn anim_per_document_same_id_independent() {
+        let mut a = css_animation_restart_engine("#t { height: 10px; animation: k 10s linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut a, "start:k", 60), "start:k");
+        let mut b = css_animation_restart_engine("#t { height: 10px; animation: j 10s linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut b, "start:j", 60), "start:j");
+        live_loop_frames(&mut a, "-", 3);
+        live_loop_frames(&mut b, "-", 3);
+        let names = "t.getAnimations().map(function (x) { return x.animationName; }).join('/')";
+        anim_per_document_eval(&mut a, &format!("L('a:' + {names})"));
+        anim_per_document_eval(&mut b, &format!("L('b:' + {names})"));
+        assert_eq!(live_loop_log(&a), "start:k,a:k");
+        assert_eq!(live_loop_log(&b), "start:j,b:j");
+    }
+
+    /// AETHERANIMPERDOCUMENT (SR1237): B cancels every animation of its `#t` (same node id as A's): A's script animation
+    /// keeps running and gets no `cancel` (armed: B's cancel reached A's handle).
+    #[test]
+    fn anim_per_document_other_cancel_keeps_own() {
+        let body = "<div id=\"t\" style=\"height:10px\"></div>";
+        let kf = "[{ opacity: 0 }, { opacity: 1 }], { duration: 10000 }";
+        let mut a = live_loop_engine("", body, &format!("window.a = document.getElementById('t').animate({kf}); a.oncancel = function () {{ L('ca'); }}"));
+        live_loop_frames(&mut a, "-", 5);
+        let mut b = live_loop_engine(
+            "",
+            body,
+            &format!("var t = document.getElementById('t'); var b = t.animate({kf}); b.oncancel = function () {{ L('cb'); }}; t.getAnimations().forEach(function (x) {{ x.cancel(); }})"),
+        );
+        assert_eq!(live_loop_frames(&mut b, "cb", 20), "cb", "B's own cancel");
+        assert_eq!(live_loop_frames(&mut a, "-", 10), "", "no cancel in A");
+        anim_per_document_eval(&mut a, "L(a.playState)");
+        assert_eq!(live_loop_log(&a), "running");
+    }
+
+    /// AETHERANIMPERDOCUMENT (SR1237): B runs three animations and is dropped while resident; A's next entry finds only its
+    /// own one (armed: 3, B's leftovers in the one timeline after its load wiped A's).
+    #[test]
+    fn anim_per_document_dropped_engine_released() {
+        let mut a = css_animation_restart_engine("#t { height: 10px; animation: k 10s linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut a, "start:k", 60), "start:k");
+        {
+            let mut b = css_animation_restart_engine("#t, #u, #v { height: 10px; animation: k 10s linear }", "<div id=\"t\"></div><div id=\"u\"></div><div id=\"v\"></div>");
+            live_loop_frames(&mut b, "-", 3);
+            assert_eq!(anim_per_document_keys(&b), 3, "B runs three");
+        }
+        live_loop_frames(&mut a, "-", 3);
+        assert_eq!(anim_per_document_keys(&a), 1, "A runs its own one, none of the dropped B's");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
