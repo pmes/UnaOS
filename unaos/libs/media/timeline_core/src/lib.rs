@@ -732,7 +732,7 @@ impl Timeline {
     }
 
     /// NLE3b: the video transition whose audio crossfade sits on the cut before clip `ci` of audio track `track`.
-    /// THE PAIRING RULE: the audio clip `ci` and the one before it butt at a cut `at` where some video track carries a
+    /// THE PAIRING RULE: the audio clip `ci` and the one before it butt at a cut `at` where a video track (the topmost such, SR9977) carries a
     /// (not from-black) transition whose incoming clip has the same source and starts at `at`, and whose outgoing clip
     /// has the same source as the audio's outgoing and ends at `at`. `None`: a plain audio cut.
     pub fn audio_crossfade(&self, track: usize, ci: usize) -> Option<Transition> {
@@ -748,7 +748,7 @@ impl Timeline {
         if o.end() != i.at {
             return None;
         }
-        self.tracks.iter().filter(|v| v.kind == Kind::Video).find_map(|v| {
+        self.tracks.iter().rev().filter(|v| v.kind == Kind::Video).find_map(|v| { // STRIAXFADEPAIRTOP (SR9977): the topmost video track pairs, the one schedule::top shows
             let x = v.transitions.iter().find(|x| x.at == i.at && !x.from_black)?;
             let inc = v.clips.iter().any(|c| c.at == i.at && c.src == i.src);
             let out = v.clips.iter().any(|c| c.end() == i.at && c.src == o.src);
@@ -1394,7 +1394,7 @@ impl Timeline {
     /// The duration of the video transition from black (`from`) whose incoming clip of source `src` starts at `at`, or to
     /// black whose outgoing clip of source `src` ends at `at`.
     fn black_pair(&self, at: i64, src: SourceId, from: bool) -> Option<i64> {
-        self.tracks.iter().filter(|v| v.kind == Kind::Video).find_map(|v| {
+        self.tracks.iter().rev().filter(|v| v.kind == Kind::Video).find_map(|v| { // STRIAXFADEPAIRTOP (SR9977): the topmost video track pairs, the one schedule::top shows
             let x = v.transitions.iter().find(|x| x.at == at && if from { x.from_black } else { x.to_black })?;
             let clip = v.clips.iter().any(|c| c.src == src && if from { c.at == at } else { c.end() == at });
             clip.then_some(x.dur)
@@ -3048,7 +3048,7 @@ impl Timeline {
 }
 
 // ---- STRIATRACKORDERKEYS (LEDGER SR922): the track's name and the implied-fade guard of a reorder (named tail block) ----
-// `crossfade_of` and `black_pair` take the FIRST video track (lowest index) carrying a matching transition, so swapping two
+// `crossfade_of` and `black_pair` take the TOPMOST video track (highest index, STRIAXFADEPAIRTOP SR9977) carrying a matching transition, so swapping two
 // video tracks that both carry one at a cut, with different values, would change the audio fade that cut implies (and the
 // schedule both faces call would re-time the sound). `swap_track` refuses that by name (`EditError::Crossfade`): a track
 // ORDER edit never changes what is heard. An audio swap cannot trip it (the clips and their explicit xfade travel with the
