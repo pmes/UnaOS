@@ -908,3 +908,64 @@ fn striaexportframeusage_usage_names_frame() {
     assert!(src.lines().any(|l| l.starts_with("///") && l.contains(FRAME_LINE.trim_start())), "frame_verb's doc spells the usage line");
     println!("striaexportframeusage: nine usage lines, the last {FRAME_LINE:?}");
 }
+
+// ---- STRIAFRAMERANGECLITEST (LEDGER SR10185): `nle export --video png` over the document's marks (named tail block) ----
+/// A document marked 10..30 exported `--video png` writes 000000.png to 000019.png (20 frames) and `audio.wav`: 21 files
+/// (hand-worked: FilePerFrame stores one file per frame, the wav adds one, no video.json). stderr names the ticks, each
+/// frame, `nle: export png frames=20 sizes=1` and the one chapter inside (End, tick 25). The stdout fnv is FNV over the
+/// rendered RGBA before the encoder, so the raw export of the same marks prints the same one. An explicit `--range 10..30`
+/// on the unmarked document writes the same first and last files; `--all` writes all 35 frames (36 files). Written, not run.
+#[test]
+fn striaframerangeclitest_png_writes_the_marked_frames() {
+    let (dir, edl, srcs) = fixture("striaframerangeclitest");
+    let marked = marked_edl(&dir, "marked.edl", "10 30");
+    let fnv = |o: &str| o.split("\"fnv\":\"").nth(1).and_then(|r| r.split('"').next()).map(str::to_string);
+    let out = dir.join("png");
+    let (code, stdout, err) = export(&marked, &srcs, &out, &["--video", "png", "--fps", "25"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with("{\"codec\":\"png\",\"frames\":20,\"files\":21,"), "{stdout}");
+    assert!(err.lines().any(|l| l == "nle: export ticks 10..30"), "{err}");
+    for n in 0..20 {
+        let want = format!("nle: frame {n} {W}x{H} {}", out.join(format!("{n:06}.png")).display());
+        assert!(err.lines().any(|l| l == want), "{want}: {err}");
+        assert!(std::fs::read(out.join(format!("{n:06}.png"))).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"), "frame {n} is a PNG");
+    }
+    assert!(err.lines().any(|l| l == "nle: export png frames=20 sizes=1"), "{err}");
+    assert!(err.lines().any(|l| l == "nle: chapters.txt 1 chapter"), "{err}");
+    assert!(!out.join("000020.png").exists(), "no frame past the out mark");
+
+    let raw = dir.join("raw");
+    let (code, raw_stdout, err) = export(&marked, &srcs, &raw, &["--video", "raw", "--fps", "25"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(fnv(&stdout).is_some(), "{stdout}");
+    assert_eq!(fnv(&stdout), fnv(&raw_stdout), "the png export renders the raw export's RGBA");
+
+    let ranged = dir.join("ranged");
+    let (code, _, err) = export(&edl, &srcs, &ranged, &["--video", "png", "--fps", "25", "--range", "10..30"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.lines().any(|l| l == "nle: export ticks 10..30"), "{err}");
+    for f in ["000000.png", "000019.png"] {
+        assert_eq!(std::fs::read(ranged.join(f)).unwrap(), std::fs::read(out.join(f)).unwrap(), "{f}: the marks are the explicit range");
+    }
+
+    let all = dir.join("all");
+    let (code, stdout, err) = export(&marked, &srcs, &all, &["--video", "png", "--fps", "25", "--all"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(stdout.starts_with(&format!("{{\"codec\":\"png\",\"frames\":{TICKS},\"files\":36,")), "{stdout}");
+    assert!(all.join("000034.png").is_file(), "the last tick's frame");
+    assert!(!err.contains("nle: export ticks"), "{err}");
+    println!("striaframerangeclitest: marked png 20 frames 21 files, fnv = raw's, --range 10..30 the same files, --all {TICKS} frames");
+}
+
+/// Marks past the end (40..50 on 35 ticks) under `--video png` are refused by the face's words in `export_span`, exit 1,
+/// nothing on stdout, before the output dir is made. Written, not run.
+#[test]
+fn striaframerangeclitest_png_empty_marks_refused() {
+    let (dir, _, srcs) = fixture("striaframerangeclitest-empty");
+    let past = marked_edl(&dir, "past.edl", "40 50");
+    let out = dir.join("out");
+    let (code, stdout, err) = export(&past, &srcs, &out, &["--video", "png", "--fps", "25"]);
+    assert_eq!((code, err.as_str(), stdout.as_str()), (1, "nle: export: the marks 40..50 are past the timeline's end 35\n", ""));
+    assert!(!out.exists(), "refused before the output dir is made");
+    println!("striaframerangeclitest: png marks 40..50 refused exit 1, no dir");
+}
