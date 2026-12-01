@@ -234,13 +234,14 @@ pub struct Face {
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
+    bin_carried: bool, // STRIABINDRAGCANCELMARKS (SR10039): the live source drag began as a bin carry; cleared when it begins otherwise and when a carry ends (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false, bin_carried: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -674,7 +675,7 @@ impl Face {
                 Ok(())
             }
             "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.mark_toggle_word(act).unwrap_or_else(|| self.state.verb(act).unwrap_or(Err(EditError::NoClip))), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (editor.rs tail)
-            "cancel" => return self.find_cancel() | (self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail)
+            "cancel" => return self.bin_carry_cancel() | self.find_cancel() | (self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail); STRIABINDRAGCANCELMARKS (SR10039): a live bin carry's monitor back to the reel's kept marks first (file tail)
             _ => return false,
         };
         if let Err(e) = r {
@@ -10819,6 +10820,7 @@ impl Face {
     }
     /// The source drag at `(x, y)` (the pointer Surface's pixels), a live drag dropped uncommitted; `None` with nothing loaded.
     fn begin_source_drag(&mut self, x: f64, y: f64, mods: u8) -> Option<bool> {
+        self.bin_carried = false; // STRIABINDRAGCANCELMARKS (SR10039): every source drag starts as no bin carry (file tail)
         let d = Drag::begin_source(&self.state, self.layout(), x, y, mods & bandy::MOD_SHIFT != 0, mods & bandy::MOD_ALT != 0)?;
         self.drag = Some(d);
         Some(true)
@@ -20161,6 +20163,7 @@ impl Face {
         }
         let th = self.canvas.1 as f64;
         self.begin_source_drag(x, y + th, bandy::MOD_SHIFT)?;
+        self.bin_carried = true; // STRIABINDRAGCANCELMARKS (SR10039): this source drag is a bin carry (file tail)
         self.hover(x, y + th);
         Some(true)
     }
@@ -20366,19 +20369,15 @@ mod striabindragkeptmarks_tests {
 // the monitor's marks back to the reel's kept marks (its document `Source.marks`, read as `load_source_at` reads them),
 // laid or not. The seat's direction: a drag never overwrites marks the person kept, so the document's marks are written
 // only by the mark words and a ranged lay keeps no marks by design; the drop stays ONE commit (one undo step). Keeping the
-// carried range as the reel's marks is the other direction, Peter's to ask for. Escape mid-carry still leaves the range on
-// the monitor until the next load (NLE-BIN-DRAG-CANCEL-MARKS owed: the "cancel" line is shared).
+// carried range as the reel's marks is the other direction, Peter's to ask for. Escape mid-carry returns the monitor to
+// the reel's kept marks too (NLE-BIN-DRAG-CANCEL-MARKS, SR10039: the shared "cancel" line's first link).
 
 impl Face {
     /// The carried drag's release at tracks point `(x, y)`: the existing `release`, then the loaded monitor's marks set to
     /// its reel's kept marks (none kept: none). Writes nothing on the document.
     fn bin_carry_release(&mut self, x: f64, y: f64) -> bool {
         let r = self.release(x, y);
-        let src = self.state.source.as_ref().map(|m| m.src);
-        let kept = src.map(|s| self.state.timeline.source(s).map_or((None, None), |t| t.marks));
-        if let (Some(m), Some(k)) = (self.state.source.as_mut(), kept) {
-            m.marks = k;
-        }
+        self.bin_carry_kept_marks(); // STRIABINDRAGCANCELMARKS (SR10039): the restore moved verbatim to ONE tail fn the cancel also calls (file tail)
         r
     }
 }
@@ -20464,5 +20463,117 @@ mod striabindragrangemarks_tests {
         assert!(f.on(&button(false, (x, yt - th))));
         assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+    }
+}
+
+// ---- STRIABINDRAGCANCELMARKS (LEDGER SR10039): Escape mid-carry returns the monitor to the reel's kept marks (named tail block) ----
+// SR10020 owed NLE-BIN-DRAG-CANCEL-MARKS. Escape's cancel arm (`Face::key`'s "cancel", KEYS `Escape`) took a live bin
+// carry's drag and left the carried range on the monitor until the next load. A source drag is also begun from the preview,
+// where the monitor's marks may differ from the document by design (`EditorState::match_frame` writes the monitor only), so
+// the face marks a bin carry (`bin_carried`: cleared by `begin_source_drag`, set by `bin_carry_begin` after it, cleared
+// again when a carry ends). The cancel arm's FIRST link, `bin_carry_cancel` (a `|`: every existing link runs as before),
+// restores the reel's kept marks for a live bin carry only, through the ONE restore `bin_carry_kept_marks` that
+// `bin_carry_release` also calls. Nothing is written on the document: no commit, no undo step, no dirty. Owed
+// NLE-BIN-DRAG-CANCEL-CLICK: after Escape mid-carry the button-up still reaches the bin Surface, and over a bin row it is the
+// bin click (`bin_release` with no grab -> `bin_click`) and lays that row's whole reel; over the tracks it does nothing.
+
+impl Face {
+    /// The loaded monitor's marks set to its reel's kept marks (none kept: none); the carry is over. Writes nothing on the
+    /// document.
+    fn bin_carry_kept_marks(&mut self) {
+        let src = self.state.source.as_ref().map(|m| m.src);
+        let kept = src.map(|s| self.state.timeline.source(s).map_or((None, None), |t| t.marks));
+        if let (Some(m), Some(k)) = (self.state.source.as_mut(), kept) {
+            m.marks = k;
+        }
+        self.bin_carried = false;
+    }
+    /// Escape's share for a live bin carry: the monitor back to the reel's kept marks (`bin_carry_kept_marks`); true when a
+    /// bin carry was live. Takes no drag (the cancel arm's live-drag link does) and writes nothing on the document.
+    fn bin_carry_cancel(&mut self) -> bool {
+        let carry = self.bin_carried && self.drag.is_some_and(|d| d.kind == DragKind::Source);
+        if carry {
+            self.bin_carry_kept_marks();
+        }
+        carry
+    }
+}
+
+#[cfg(test)]
+mod striabindragcancelmarks_tests {
+    use super::*;
+    use timeline_core::SourceId;
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    fn escape(f: &mut Face) -> bool {
+        f.on(&SMessage::BrowserKey("Escape".into()))
+    }
+
+    /// The split fixture (A, B on V1 / A1) with B keeping marks `m` on the document and the bin on Surface 2.
+    fn kept(m: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_source_marks(SourceId(1), m).unwrap();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// Row B dragged along (SR9025's 0..25), then up onto the tracks: the monitor holds the range for the drag.
+    fn carry_ranged(f: &mut Face) {
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+    }
+
+    /// B keeps 5..20; Escape mid-carry drops the drag uncommitted and the monitor shows B's kept marks again; the document
+    /// is untouched, no undo step, not dirty.
+    #[test]
+    fn striabindragcancelmarks_escape_returns_the_monitor_to_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        carry_ranged(&mut f);
+        assert!(escape(&mut f));
+        assert!(f.dragging().is_none());
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(5), Some(20)))));
+        assert_eq!((&f.state.timeline, f.state.undo_depth(), f.dirty()), (&tl0, 0, false));
+    }
+
+    /// B keeps no marks; Escape mid-carry leaves the monitor with no marks.
+    #[test]
+    fn striabindragcancelmarks_no_kept_marks_clears_the_monitor() {
+        let mut f = kept((None, None));
+        let tl0 = f.state.timeline.clone();
+        carry_ranged(&mut f);
+        assert!(escape(&mut f));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// After a carry released over the bin, the monitor's marks set by hand to 1..3 (monitor only, as `match_frame` leaves
+    /// them); a preview Surface source drag cancelled by Escape keeps them: only a bin carry is restored.
+    #[test]
+    fn striabindragcancelmarks_preview_drag_escape_keeps_the_monitor_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let yb = view::bin_point(1).1;
+        carry_ranged(&mut f);
+        f.on(&mv((198.0, yb)));
+        f.on(&button(false, (198.0, yb)));
+        assert!(f.dragging().is_none());
+        f.state.source.as_mut().unwrap().marks = (Some(1), Some(3));
+        assert!(f.on(&SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 }));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+        assert!(escape(&mut f));
+        assert!(f.dragging().is_none());
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(3))));
     }
 }
