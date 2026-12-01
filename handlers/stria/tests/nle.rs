@@ -4906,3 +4906,36 @@ fn striaplayheadsnaplistkey_chord_lists() {
     assert_eq!(row.1, p);
     println!("striaplayheadsnaplistkey: Alt+Shift+O at 23 -> list 20, 10, 0 earlier; 25, 35 later; at 25 on clip edge, marker M2; playhead kept; help rows={}", rows.len());
 }
+
+// ---- STRIAPLAYHEADSNAPCOUNTKEY (LEDGER SR9778): the playhead-snap count chord on the face (named tail block) ----
+
+/// STRIAPLAYHEADSNAPCOUNTKEY M3: on the synth fixture (edges 0 / 10 / 20 / 25 / 35, marker `M2` at 25) GTK's `Alt+Shift+C`
+/// says how many targets lie each way without moving (the typed word's note); sent as text it is not taken; on a target
+/// the note names it; no undo step, no edit; its help row has its phrase.
+#[test]
+fn striaplayheadsnapcountkey_chord_counts() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.timeline = f.state.timeline.mark(25, "M2").unwrap();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(23);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+C".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap count: 3 earlier, 2 later"));
+    assert_eq!(f.state.playhead, 23, "count does not move the playhead");
+    assert!(!f.on(&bandy::SMessage::BrowserText("Alt+Shift+C".into())), "a chord is a key name, not text");
+    assert_eq!(f.note.take(), None);
+    f.state.seek(25);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+C".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap count: 3 earlier, 1 later, on clip edge, marker M2"));
+    assert_eq!(f.state.playhead, 25, "the playhead kept");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view key: no undo step, no edit");
+    assert!(KEYS.contains(&("Alt+Shift+C", "playhead-snap count")));
+    let p = help_phrase("playhead-snap count");
+    assert!(!p.is_empty() && p != "playhead-snap count", "a phrase, not the word");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == "Alt+Shift+C")).expect("a help row");
+    assert_eq!(row.1, p);
+    println!("striaplayheadsnapcountkey: Alt+Shift+C at 23 -> 3 earlier, 2 later; at 25 3 earlier, 1 later, on clip edge, marker M2; playhead kept; help rows={}", rows.len());
+}
