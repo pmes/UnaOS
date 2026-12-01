@@ -16435,14 +16435,14 @@ impl Face {
             self.last_error = Some(format!("{word}: nothing to {}", &word[..4])); // STRIAUNDOALL (SR9330): the stack's name (`undo-all: nothing to undo`)
             return Some(true);
         }
-        let before = self.state.timeline.sources.clone(); // fold3 r6 (SR9311 x SR9196): the reels before the swap, for SR9196's follow
+        let before = (word == "undo" || word == "redo").then(|| self.state.timeline.sources.clone()); // fold3 r6 (SR9311 x SR9196): the reels before the swap, for SR9196's follow; fold3 r7: taken for the two words that follow only, none for `undo-all` / `redo-all`
         if let Some(Err(e)) = self.state.verb(word) {
             self.last_error = Some(format!("{word}: {e}"));
             return Some(true);
         }
         self.last_error = None;
         self.note = Some(format!("{word}: {}", self.depths_text())); // STRIAUNDOSTATUSJUMP (SR9934): the depth words from ONE fn (file tail)
-        if word == "undo" || word == "redo" { self.seq_follow(&before, word); } // fold3 r6 (SR9311 x SR9196): STRIASEQRELINKUNDO's follow after the one step; its refusal rides `last_error`, the note keeps the depths
+        if let Some(before) = before { self.seq_follow(&before, word); } // fold3 r6 (SR9311 x SR9196): STRIASEQRELINKUNDO's follow after the one step; its refusal rides `last_error`, the note keeps the depths
         Some(true)
     }
 }
@@ -22868,7 +22868,7 @@ impl Face {
         };
         let owed = std::mem::take(&mut self.seq_owed);
         let errs: Vec<String> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && owed.contains(&s.id)).filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
-        for id in &owed { self.pcache.drop_summary(*id); } // fold3 r6 (SR918): each owed reel was reopened, or dropped as lost on a refusal; its line is read again
+        for id in &owed { self.pcache.drop_summary(*id); } // fold3 r6 (SR918): each owed reel was reopened, or dropped as lost on a refusal; its line is read again. fold3 r7: an owed id the filter skipped (titled now, or gone from the model) is neither reopened nor dropped; only its cached summary goes, read again at its next paint
         if errs.is_empty() {
             return;
         }
