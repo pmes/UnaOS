@@ -13060,3 +13060,21 @@ fn striatrackdupstate_copy_unlinked_state_carried() {
     assert_eq!(empty.unlink_track(1).unwrap(), empty, "an empty track: nothing to clear");
     println!("striatrackdupstate: V1 copied unlinked, mute / solo / gain / lock carried");
 }
+// ---- FOLD3 ROUND FOUR (LEDGER SR10077): freeze on a pitch-kept clip, a recorded case (named tail block) ----
+
+/// RECORDED CASE, tabled for Peter (SR9862 x SR9921, collision 2 of the fold): V1 A[0,20)@0 at 1x carries `keep_pitch`
+/// (a 1x clip may carry the flag). `freeze 5 25` builds the hold through `Clip::held`, which keeps the flag (`..*self`),
+/// at `hold_rate(25)` = 0xA3E, below `PITCH_MIN_Q16` 0x4000; `validate`'s kept-pitch line then refuses the whole freeze
+/// `EditError::Pitch`. This pins the present answer, not a ruling: if Peter rules the hold resets the flag, this test moves.
+#[test]
+fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
+    let kept = tl.set_keep_pitch(0, 0, true).unwrap();
+    assert!(kept.tracks[0].clips[0].keep_pitch, "the 1x clip carries the flag");
+    assert!(tl.freeze(5, 25).is_ok(), "the same freeze on a tape-pitch clip lays the hold");
+    assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "the hold keeps the flag at a rate below the stretch's range");
+    println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
+}
