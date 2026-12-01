@@ -797,8 +797,9 @@ pub fn snap_to(l: &Layout, targets: &[i64], x: f64) -> Option<i64> {
 
 impl Drag {
     /// Snap the delta: each moving edge sits at pixel `x_of(edge) + (x - origin.x)` (a scrub's is the pointer); the
-    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps. A move still on its press tick never snaps (SR9962).
+    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps. A move, trim, ripple, roll or slide still on its press tick never snaps (SR9962, SR9999).
     fn snap_delta(&mut self, st: &EditorState, x: f64) {
+        if matches!(self.kind, DragKind::TrimIn | DragKind::TrimOut | DragKind::Slide) && self.layout.tick_at(x) == self.origin_tick { return; } // STRIASTILLCLICKSNAPTRIM (SR9999): a trim / ripple / roll / slide press still on its tick is a click, never snapped into a trim (at the head: the ripple returns before the trim arm)
         let l = self.layout;
         let dx = x - self.origin.0;
         let one = [(self.track, self.idx)];
@@ -11025,5 +11026,81 @@ mod striashiftclicksnapmove_tests {
         assert_eq!((s.selection, s.set.clone()), (Some((0, 0)), alloc::vec![(0, 0), (0, 1)]));
         let (keys, t) = d.opacity_key_removal(&s).unwrap();
         assert_eq!((keys.iter().collect::<alloc::vec::Vec<_>>(), t), (alloc::vec![(16, 80)], 4));
+    }
+}
+
+// ---- STRIASTILLCLICKSNAPTRIM (LEDGER SR9999): a still press on the selected clip's trim handle is never snapped into a trim (named tail block) ----
+// At zoom 4 or below a trimmed edge one tick from a snap target lies within `SNAP_PX`, so `Drag::update` at the release
+// point snapped a still handle press's delta off 0 and the click committed a one-tick trim, ripple, roll or slide.
+// `snap_delta` now returns at its head for those kinds while the pointer is on its press tick (one new line; at the head
+// because the ripple returns before the trim arm). The parent's Move guard (SR9962) is the other line of the same rule.
+
+#[cfg(test)]
+mod striastillclicksnaptrim_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1: A 0..10 at 2 (2..12), B 0..10 at 13 (13..23); zoom 4 (4 px a tick); clip `sel` selected.
+    fn st(sel: usize, playhead: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 2), Clip::new(a, 0, 10, 13)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(playhead);
+        s.select(0, sel).unwrap();
+        s
+    }
+
+    /// M3 (hand-worked numbers): each press is updated at its own point. A's out handle (playhead 23; B's in 13 is 4 px
+    /// off A's out 12): delta 0, no guide, not moved; B's in handle (A's out 12 is 4 px off B's in 13): the same; Shift on
+    /// A's out handle (a ripple; B rides, the playhead 13 is 4 px off): the same; Ctrl on A's out handle (a slide; B's in
+    /// 13 is 4 px off A's out, tick 0 is 8 px off A's in): the same.
+    #[test]
+    fn striastillclicksnaptrim_still_handle_keeps_delta_zero() {
+        let mut s = st(0, 23);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xo = l.x_of(12) as f64 - 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx, d.origin_tick), (DragKind::TrimOut, 0, 11));
+        d.update(&s, xo, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still trim out");
+        let mut s = st(1, 23);
+        let xi = l.x_of(13) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xi, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx, d.origin_tick), (DragKind::TrimIn, 1, 13));
+        d.update(&s, xi, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still trim in");
+        let mut s = st(0, 13);
+        let mut d = Drag::begin_with(&mut s, l, xo, y, true, false, false).unwrap();
+        assert_eq!((d.kind, d.ripple), (DragKind::TrimOut, true));
+        d.update(&s, xo, y);
+        assert_eq!((d.ripple, d.delta, d.guide, d.moved()), (true, 0, None, false), "still ripple");
+        let mut s = st(0, 23);
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, true).unwrap();
+        assert_eq!(d.kind, DragKind::Slide);
+        d.update(&s, xo, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still slide");
+        std::println!("striastillclicksnaptrim: still trim out / trim in / ripple / slide press delta 0 at zoom 4");
+    }
+
+    /// M3 (hand-worked numbers): A's out handle pressed at tick 11 and dragged 4 px (raw 1 tick) puts the edge on B's in
+    /// 13: delta 1, the guide at 13; the commit ends A at 13.
+    #[test]
+    fn striastillclicksnaptrim_crossed_tick_still_snaps() {
+        let mut s = st(0, 23);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xo = l.x_of(12) as f64 - 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, false).unwrap();
+        d.update(&s, xo + 4.0, y);
+        assert_eq!(l.tick_at(xo + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (1, Some(13)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].clips[0].end(), 13);
     }
 }

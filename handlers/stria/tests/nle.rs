@@ -28840,3 +28840,29 @@ fn striashiftclicksnapmove_face_still_click_at_zoom_four() {
     assert_eq!(face.state.selection, Some((0, 2)));
     println!("striashiftclicksnapmove face: zoom 4, playhead 24 -> a still Shift / plain click on 25..35 moves nothing");
 }
+
+// ---- STRIASTILLCLICKSNAPTRIM (LEDGER SR9999): a still press on the selected clip's trim handle is never snapped into a trim (named tail block) ----
+
+/// synth_fixture with A1 emptied, V1's B (10..20) selected, zoom 4, the playhead at 21 (4 px off B's out 20): a Shift
+/// press and release on B's out handle at one point (a ripple) changes nothing; a plain press and release there is the
+/// click (the playhead to the tick under it, B kept selected) and trims nothing (before SR9999 both trimmed B to 21).
+#[test]
+fn striastillclicksnaptrim_face_still_handle_at_zoom_four() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips.clear();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = 4;
+    face.state.select(0, 1).unwrap();
+    face.state.seek(21);
+    let l = face.layout();
+    let (x, y) = (l.x_of(20) as f64 - 1.0, l.point(0, 19).1);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "Shift still press");
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 21));
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "plain still press");
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), l.tick_at(x)));
+    println!("striastillclicksnaptrim face: zoom 4, playhead 21 -> a still Shift / plain press on B's out handle trims nothing");
+}
