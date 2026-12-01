@@ -28868,3 +28868,43 @@ fn striaseqholesupfail_reachable_stays() {
     assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, TickMark { skipped: false, forward: true, unserved: false })], "a head hole served forward");
     println!("striaseqholesupfail: a hold with a usable file marks as before");
 }
+// ---- STRIASEQHOLESLIFT (LEDGER SR9875): the hold walk and its bound are timeline_core's (named tail block) ----
+// Stria's hold walk is timeline_core's `seq::hold_pick` and its retry asks `seq::hold_next`, bound `seq::HOLD_TRIES`: the
+// results, refusal texts and skipped records stay SR9159's.
+
+/// Eleven files 1..=11 under hold, 1..=10 undecodable: the pick at tick 0 tries 1 through 9 (`HOLD_TRIES` + 1 tries), records
+/// the first eight as skipped and refuses the ninth by name; file 11 is never reached.
+#[test]
+fn striaseqholeslift_bound_is_hold_tries() {
+    assert_eq!(timeline_core::seq::HOLD_TRIES, 8);
+    let frames: Vec<(u64, [u8; 3])> = (1..=11).map(|n| (n, [10, 10, 200])).collect();
+    let pat = striaimportimagesequence_dir("seqholeslift-bound", 4, 4, &frames);
+    let (mut tl, s) = striaimportimagesequence_tl(11);
+    tl.sources[0].seq_holes = true;
+    let mut src = Sources::new(&tl);
+    src.add_sequence(s, &pat).unwrap();
+    for n in 1..=10 {
+        std::fs::write(striaseqholesmore_file(&pat, n), b"not an image at all").unwrap();
+    }
+    let e = render(&tl, 0..1, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame_0009.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 1..=11 4x4 holes hold skipped 1,2,3,4,5,6,7,8"), "the ninth try is refused, not recorded");
+    println!("striaseqholeslift: 1..=10 undecodable under hold -> refused at file 9, skipped 1..=8");
+}
+
+/// SR9159's all-bad reel: the core's give-up (the pick lands on a recorded file) refuses with the same text and the same
+/// record as the old no-progress refusal, and a second render records nothing more.
+#[test]
+fn striaseqholeslift_all_bad_same_text_and_record() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholeslift-all-bad", true);
+    for n in 7..=9 {
+        std::fs::write(striaseqholesmore_file(&pat, n), b"not an image at all").unwrap();
+    }
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame 7") && e.contains("frame_0007.png"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"));
+    let again = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert_eq!(again, e, "the same refusal");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"), "the same record");
+    println!("striaseqholeslift: every file undecodable under hold -> {e}, twice, skipped 7,8,9");
+}
