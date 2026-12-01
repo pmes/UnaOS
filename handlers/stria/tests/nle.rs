@@ -19823,7 +19823,7 @@ fn striaentryusage_bare_word_refused_with_usage() {
 }
 // ---- STRIAEXPORTPRESETDIR (LEDGER SR9218): a preset directory relative to the document (named tail block) ----
 
-/// The one path rule: under the document's folder → the remainder; outside, the folder itself, or already relative →
+/// The one path rule: under the document's folder → the remainder; the folder itself → `.` (STRIAEXPORTPRESETDIRSELF SR9882); outside, or already relative →
 /// unchanged; a relative directory is read back against the folder; with no document everything stays as stored.
 #[test]
 fn striaexportpresetdir_rel_path_rule() {
@@ -19831,7 +19831,7 @@ fn striaexportpresetdir_rel_path_rule() {
     assert_eq!(stria::nle::preset_doc_rel_path("/proj/out", doc), "out");
     assert_eq!(stria::nle::preset_doc_rel_path("/proj/a/b", doc), "a/b");
     assert_eq!(stria::nle::preset_doc_rel_path("/elsewhere/out", doc), "/elsewhere/out");
-    assert_eq!(stria::nle::preset_doc_rel_path("/proj", doc), "/proj", "the folder itself stays absolute (owed DIRSELF)");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj", doc), ".", "the folder itself is `.` (DIRSELF, SR9882)");
     assert_eq!(stria::nle::preset_doc_rel_path("/projx/out", doc), "/projx/out", "a sibling folder is not under it");
     assert_eq!(stria::nle::preset_doc_rel_path("out", doc), "out");
     assert_eq!(stria::nle::preset_store_dir(std::path::Path::new("/proj/out"), Some(doc)), "out");
@@ -29340,4 +29340,60 @@ fn striaexportqueuereorder_entries_front_first_with_marker_names() {
     assert!(f.cancel_export() && f.wait_export());
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaexportqueuereorder: five entries front first, the fifth moved fourth; M 2 by its real name");
+}
+
+// ---- STRIAEXPORTPRESETDIRSELF (LEDGER SR9882): the document's own folder as a preset directory (named tail block) ----
+
+/// The folder itself (with or without a trailing `/`) is stored `.`; a sibling sharing the name's start is not; a document
+/// at the root stores `/` as `.`; `.` reads back as the document's folder (`/` at the root), and stays `.` with no document.
+/// Written, not run.
+#[test]
+fn striaexportpresetdirself_folder_is_dot() {
+    let doc = std::path::Path::new("/proj/cut.edl");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj", doc), ".");
+    assert_eq!(stria::nle::preset_doc_rel_path("/proj/", doc), ".");
+    assert_eq!(stria::nle::preset_doc_rel_path("/projx", doc), "/projx", "a sibling folder is not the folder");
+    let root = std::path::Path::new("/cut.edl");
+    assert_eq!(stria::nle::preset_doc_rel_path("/", root), ".");
+    assert_eq!(stria::nle::preset_doc_rel_path("/out", root), "out");
+    assert_eq!(stria::nle::preset_store_dir(std::path::Path::new("/proj"), Some(doc)), ".");
+    assert_eq!(stria::nle::preset_doc_resolve(".", Some(doc)), "/proj");
+    assert_eq!(stria::nle::preset_doc_resolve(".", Some(root)), "/");
+    assert_eq!(stria::nle::preset_doc_resolve(".", None), ".");
+    println!("striaexportpresetdirself: /proj under /proj/cut.edl stored as ., read back as /proj");
+}
+
+/// A preset saved on a face opened from `D/proj.edl` whose export went into `D` itself keeps `.` in the document; the same
+/// text opened from a moved folder `D2/proj.edl` runs into `D2`, and the resolved run saves back to the same text.
+/// Written, not run.
+#[test]
+fn striaexportpresetdirself_moved_folder_runs_into_it() {
+    let d = fresh_dir("striaexportpresetdirself", "proj-a");
+    let doc = d.join("proj.edl");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src).with_doc(Some(doc.as_path()));
+    assert!(f.verb(&format!("export --all {} png", d.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Here"));
+    assert_eq!(f.note.take().as_deref(), Some("export-preset: saved Here"));
+    assert_eq!(f.state.timeline.export_preset("Here").map(|p| p.dir.as_str()), Some("."), "the document's own folder stored as .");
+    let text = edl::write(&f.state.timeline, "proj").unwrap();
+    assert!(text.contains("* UNA EXPORT \"Here\" png wav all \".\"\n"), "{text}");
+    let d2 = fresh_dir("striaexportpresetdirself", "proj-moved");
+    let doc2 = d2.join("proj.edl");
+    std::fs::write(&doc2, text.as_bytes()).unwrap();
+    let back = edl::parse(&std::fs::read_to_string(&doc2).unwrap(), 25).unwrap();
+    let (_, src) = synth_fixture();
+    let mut g = nlefaceexport_face(back, src).with_doc(Some(doc2.as_path()));
+    assert!(g.verb("export-preset run Here"));
+    assert_eq!(g.wait_exports(), 1);
+    let line = g.last_error.take().expect("the run's line");
+    assert!(line.ends_with(&format!(" -> {}", d2.display())), "{line}");
+    assert!(d2.join("000034.png").is_file(), "exported into the moved document's folder");
+    assert_eq!(g.last_export_dir(), Some(d2.as_path()));
+    assert!(g.verb("export-preset save Here"));
+    assert_eq!(g.last_error.take().as_deref(), Some("export-preset save: Here is already saved"), "the resolved run saves back to .");
+    let _ = (std::fs::remove_dir_all(&d), std::fs::remove_dir_all(&d2));
+    println!("striaexportpresetdirself: moved folder ran \"{line}\"");
 }
