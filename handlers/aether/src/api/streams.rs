@@ -10,9 +10,9 @@
 //! ReadableByteStreamControllerRespondInReadableState, …), over branded internal records (no slot is
 //! reachable from the page). ArrayBuffers move by `ArrayBuffer.prototype.transfer` (TransferArrayBuffer).
 //!
-//! `CompressionStream` is NOT here: its compressor is git_core's DEFLATE encoder (`git_core::deflate`, the one
-//! encoder in the tree — pixel_core and http_core only inflate), and handlers/aether/Cargo.toml has no git_core
-//! dependency; that one line is outside this arc's files (see docs/dev/evidence/aetherwpt/WPT.md, AETHERWPT3 O1).
+//! `CompressionStream` (AETHERCORSPLATFORMFIXES, SR1283) compresses through pixel_core's one DEFLATE compressor
+//! (`pixel_core::deflate::compress`, the PNG encoder's, which pdf_core's FlateDecode writer also uses) via `__deflate`,
+//! framed per format in [`deflate_to`]; it emits its output as one chunk when the writable side closes.
 
 use crate::js::idl::arg;
 use js_core::builtins::typedarray::new_array_buffer;
@@ -107,7 +107,7 @@ fn n_inflate(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 pub fn init(vm: &mut Vm) {
     let g = vm.realm().global;
     let fo = vm.make_native("__inflate", 3, n_inflate, false);
-    vm.heap.get_mut(g).props.insert(PropertyKey::from_str("__inflate"), Prop::data(Value::Object(fo), WC));
+    vm.heap.get_mut(g).props.insert(PropertyKey::from_str("__inflate"), Prop::data(Value::Object(fo), WC)); install_deflate(vm); // AETHERCORSPLATFORMFIXES (SR1283): CompressionStream's `__deflate`
 }
 
 /// The Streams Standard and the stream classes over it.
@@ -2170,11 +2170,31 @@ pub const PRELUDE: &str = r#"
         readable: function () { return need(this, 'DS').ts.readable.obj; },
         writable: function () { return need(this, 'DS').ts.writable.obj; },
     });
+    // ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): Compression Streams §4 CompressionStream, DecompressionStream's shape over __deflate ----
+    class CompressionStream {
+        constructor(format) {
+            var f = formatOf(format, 'CompressionStream'), input = [], total = 0;
+            var t = createTransformStream(function (chunk) {
+                var b = bufferSourceBytes(chunk);
+                input.push(new Uint8Array(b));
+                total += b.length;
+            }, function (c) {
+                var all = new Uint8Array(total), at = 0;
+                input.forEach(function (b) { all.set(b, at); at += b.length; });
+                tsdcEnqueue(c, new Uint8Array(__deflate(f, all)));
+            });
+            SL.set(this, { brand: 'CS', obj: this, ts: t });
+        }
+    }
+    getters(CompressionStream.prototype, {
+        readable: function () { return need(this, 'CS').ts.readable.obj; },
+        writable: function () { return need(this, 'CS').ts.writable.obj; },
+    });
 
     [CountQueuingStrategy, ByteLengthQueuingStrategy, ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader,
      ReadableStreamDefaultController, ReadableByteStreamController, ReadableStreamBYOBRequest, WritableStream,
      WritableStreamDefaultWriter, WritableStreamDefaultController, TransformStream, TransformStreamDefaultController,
-     TextEncoderStream, TextDecoderStream, DecompressionStream].forEach(function (C) {
+     TextEncoderStream, TextDecoderStream, DecompressionStream, CompressionStream].forEach(function (C) {
         tag(C);
         hide(G, C.name, C);
     });
@@ -2212,5 +2232,70 @@ mod tests {
         assert_eq!(inflate_from("deflate", &bad, 0).0, Inflated::Error);
         let (st, out) = inflate_from("deflate-raw", &zlib[2..zlib.len() - 4], 0);
         assert_eq!((st, out.as_slice()), (Inflated::Done(zlib.len() - 6), &b"expected output"[..]));
+    }
+}
+
+// ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): CompressionStream's compressor (named tail block) ----
+
+/// AETHERCORSPLATFORMFIXES (SR1283): Compression Streams §4 "compress": `input` as `format` through pixel_core's one
+/// compressor (`pixel_core::deflate::compress`, an RFC 1950 zlib stream): `deflate` as is, `deflate-raw` without its 2-byte
+/// header and Adler-32 trailer (RFC 1951), `gzip` re-framed per RFC 1952 (the 10-byte header, CRC-32, ISIZE). `None` for
+/// another format (the prelude's `formatOf` refuses those first) or when the compressor could not take its window.
+pub fn deflate_to(format: &str, input: &[u8]) -> Option<Vec<u8>> {
+    let z = pixel_core::deflate::compress(input).ok()?;
+    let raw = z.get(2..z.len().checked_sub(4)?)?;
+    match format {
+        "deflate" => Some(z.clone()),
+        "deflate-raw" => Some(raw.to_vec()),
+        "gzip" => {
+            let mut g = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+            g.extend_from_slice(raw);
+            g.extend_from_slice(&pixel_core::crc::crc32(input).to_le_bytes());
+            g.extend_from_slice(&(input.len() as u32).to_le_bytes());
+            Some(g)
+        }
+        _ => None,
+    }
+}
+
+/// `__deflate(format, bytes)` → the compressed ArrayBuffer (empty on failure).
+fn n_deflate(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let f = arg(vm, ctx, 0);
+    let format = vm.to_string(&f)?.to_rust();
+    let b = arg(vm, ctx, 1);
+    let input = crate::js::net::buffer_bytes(vm, &b).unwrap_or_default();
+    let ab = new_array_buffer(vm, 0)?;
+    if let Kind::ArrayBuffer(d) = &mut vm.heap.get_mut(ab).kind {
+        d.data = deflate_to(&format, &input).unwrap_or_default();
+    }
+    Ok(Value::Object(ab))
+}
+
+/// Installs `__deflate` (from [`init`], beside `__inflate`).
+fn install_deflate(vm: &mut Vm) {
+    let g = vm.realm().global;
+    let fo = vm.make_native("__deflate", 2, n_deflate, false);
+    vm.heap.get_mut(g).props.insert(PropertyKey::from_str("__deflate"), Prop::data(Value::Object(fo), WC));
+}
+
+#[cfg(test)]
+mod compression_tests {
+    use super::*;
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): the three framings of "hello" read back through the inflater, and the gzip member
+    /// an external reader sees: magic 1f 8b, CM 8, the CRC-32 of "hello" (0x3610a686) and ISIZE 5 in its trailer.
+    #[test]
+    fn deflate_to_framings() {
+        for f in ["deflate", "deflate-raw", "gzip"] {
+            let c = deflate_to(f, b"hello").unwrap();
+            let (st, out) = inflate_from(f, &c, 0);
+            assert_eq!((st, out.as_slice()), (Inflated::Done(c.len()), &b"hello"[..]), "{f}");
+        }
+        let g = deflate_to("gzip", b"hello").unwrap();
+        assert_eq!(&g[..3], &[0x1f, 0x8b, 8]);
+        assert_eq!(&g[g.len() - 8..], &[0x86, 0xa6, 0x10, 0x36, 5, 0, 0, 0]);
+        assert_eq!(deflate_to("deflate", b"hello").unwrap()[0], 0x78);
+        assert_eq!(deflate_to("brotli", b"hello"), None);
+        assert_eq!(inflate_from("gzip", &deflate_to("gzip", b"").unwrap(), 0).1, b"");
     }
 }

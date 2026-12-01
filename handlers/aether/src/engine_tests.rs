@@ -26141,15 +26141,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/echo', { method: 'POST', body: new ReadableStream(), duplex: 'half' }); return 'up:' + (q.body instanceof ReadableStream); })()"), "up:true");
     }
 
-    /// KNOWN DEFECT: a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"]
-    /// does not exist, throw a TypeError"). Chromium: `throw:TypeError`. Today: `constructed`. Cause: the Request
-    /// constructor (handlers/aether/src/api/fetch.rs PRELUDE, the init reads at :1209-1242) never reads `duplex`, and
-    /// fetch() refuses every stream body (`streaming request bodies are not supported`, fetch.rs:1461). Owed
-    /// AETHER-FETCH-UPLOAD-STREAM.
+    /// a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"] does not exist,
+    /// throw a TypeError"). Chromium: `throw:TypeError`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin: the Request
+    /// constructor read no `duplex` and answered `constructed`. (fetch() still refuses a stream body: AETHER-FETCH-UPLOAD-STREAM.)
     #[test]
-    fn audit_api_request_stream_body_needs_duplex_known_defect() {
+    fn audit_api_request_stream_body_needs_duplex() {
         let mut e = audit_api_net("", "");
-        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "constructed");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "throw:TypeError");
     }
 
     // -- XMLHttpRequest --
@@ -26243,42 +26241,43 @@ hello!</pre>
 
     // -- CORS (another loopback port is another origin) --
 
-    /// KNOWN DEFECT: a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no
-    /// preflight). Chromium: `cors:cors:true`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no preflight).
+    /// Chromium: `cors:cors:true`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read `rej:TypeError`); the cause was: the fetch prelude always adds the internal pseudo-field
     /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
     /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
     /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
     /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
     /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
     #[test]
-    fn audit_api_cors_simple_get_allowed_known_defect() {
+    fn audit_api_cors_simple_get_allowed() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/text').then(function (r) { L('cors:' + r.type + ':' + r.ok); }, function (x) { L('rej:' + x.name); })");
-        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(audit_api_frames(&mut e, "cors:cors:true"), "cors:cors:true");
     }
 
-    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Today the refusal comes
-    /// at the preflight AETHER-CORS-PSEUDO-HEADER-PREFLIGHT forces, not at the response check; the page sees the same.)
+    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Since
+    /// AETHERCORSPLATFORMFIXES (SR1283) the refusal comes at the response check after a real GET, no preflight:
+    /// `cors_platform_no_acao_rejects_after_get` asserts what the server saw.)
     #[test]
     fn audit_api_cors_missing_header_rejects() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao').then(function (r) { L('nocors:resolved'); }, function (x) { L('nocors:' + x.name); })");
         assert_eq!(audit_api_frames(&mut e, "nocors:TypeError"), "nocors:TypeError");
     }
 
-    /// KNOWN DEFECT: a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`).
-    /// Chromium: `pf:v`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`). Chromium: `pf:v`.
+    /// AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read `rej:TypeError`); the cause was: the fetch prelude always adds the internal pseudo-field
     /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
     /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
     /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
     /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
     /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
     #[test]
-    fn audit_api_cors_preflight_allowed_known_defect() {
+    fn audit_api_cors_preflight_allowed() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/echo', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.json(); }).then(function (j) { L('pf:' + j.h); }, function (x) { L('rej:' + x.name); })");
-        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(audit_api_frames(&mut e, "pf:v"), "pf:v");
     }
 
-    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Today it would reject
-    /// for `:cache-mode` alone: AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.)
+    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Since
+    /// AETHERCORSPLATFORMFIXES (SR1283) it rejects for `x-test` alone: `cors_platform_custom_header_refused_only_options`.)
     #[test]
     fn audit_api_cors_preflight_refused() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('pfno:resolved'); }, function (x) { L('pfno:' + x.name); })");
@@ -26572,14 +26571,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "URL.canParse('x') + ':' + URL.canParse('https://a') + ':' + URL.canParse('x', 'https://a/')"), "false:true:true");
     }
 
-    /// KNOWN DEFECT: `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll
-    /// themselves). Chromium: `auto:manual`. Today: `auto:auto`. Cause: `history_scroll_restoration`
-    /// (handlers/aether/src/js/window.rs:1020) answers a constant "auto" and the attribute is installed with no setter
-    /// (window.rs:1572), so the write is dropped. Owed AETHER-SCROLL-RESTORATION (already owed by SR1177, carried).
+    /// `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll themselves).
+    /// Chromium: `auto:manual`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin: the getter answered a constant "auto" and
+    /// the attribute had no setter (it read `auto:auto`). Traversal restore is still owed: AETHER-SCROLL-RESTORATION.
     #[test]
-    fn audit_api_history_scroll_restoration_known_defect() {
+    fn audit_api_history_scroll_restoration() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:auto");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:manual");
     }
 
     /// the Navigation API: `navigation.currentEntry.url`. Chromium (102+): `object:https://example.com/`.
@@ -26844,14 +26842,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(function () { try { crypto.getRandomValues(new Uint8Array(65537)); return 'filled'; } catch (x) { return x.name; } })()"), "QuotaExceededError");
     }
 
-    /// KNOWN DEFECT: CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. Today: ABSENT
-    /// (`throw:ReferenceError: CompressionStream is not defined`; DecompressionStream exists). Cause: no compressor in
-    /// aether's dependencies (handlers/aether/src/api/streams.rs:13-15: the one DEFLATE encoder is git_core's, not a
-    /// dependency). Owed AETHER-COMPRESSION-STREAM.
+    /// CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. AETHERCORSPLATFORMFIXES (SR1283)
+    /// flipped this pin (it read `throw:ReferenceError: CompressionStream is not defined`): pixel_core, already a dependency,
+    /// carries the tree's one DEFLATE compressor (the audit read only git_core's).
     #[test]
-    fn audit_api_compression_stream_round_trip_known_defect() {
+    fn audit_api_compression_stream_round_trip() {
         let mut e = audit_js_page("", "", "new Response(new Blob(['hello']).stream().pipeThrough(new CompressionStream('gzip')).pipeThrough(new DecompressionStream('gzip'))).text().then(function (t) { L('cs:' + t); }, function (x) { L('rej:' + x); })");
-        let want = "throw:ReferenceError: CompressionStream is not defined";
+        let want = "cs:hello";
         assert_eq!(live_loop_frames(&mut e, want, 20), want);
     }
 
@@ -26974,14 +26971,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "m1,m2", 200), "m1,m2");
     }
 
-    /// KNOWN DEFECT: an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module
-    /// script's base URL). Chromium: `mu:https://example.com/`. Today: `mu:https://example.com/#inline-module-1`. Cause:
-    /// `run_module` (handlers/aether/src/js/loader.rs:583) names an inline module `<base>#inline-module-<n>` and that
-    /// module name is what `import.meta.url` reads. Owed AETHER-INLINE-MODULE-META-URL.
+    /// an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module script's base URL).
+    /// Chromium: `mu:https://example.com/`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read
+    /// `mu:https://example.com/#inline-module-1`: the record's name, which is what `import.meta.url` reads, was the map key).
     #[test]
-    fn audit_api_inline_module_meta_url_known_defect() {
+    fn audit_api_inline_module_meta_url() {
         let mut e = audit_js_page("<script type=\"module\">L('mu:' + import.meta.url);</script>", "", "");
-        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/#inline-module-1", 200), "mu:https://example.com/#inline-module-1");
+        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/", 200), "mu:https://example.com/");
     }
 
     /// Intl.PluralRules cardinal and ordinal en-US. Chromium: `one|other|two|few|other`.
@@ -27034,13 +27030,12 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "Number.isInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency >= 1"), "true");
     }
 
-    /// KNOWN DEFECT: navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. Today: ABSENT
-    /// (`navigator.permissions` is undefined; the call throws TypeError). Cause: the Navigator interface
-    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `permissions`. Owed AETHER-PERMISSIONS-API.
+    /// navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. AETHERCORSPLATFORMFIXES
+    /// (SR1283) flipped this pin (`navigator.permissions` was undefined, the call threw TypeError).
     #[test]
-    fn audit_api_permissions_query_known_defect() {
+    fn audit_api_permissions_query() {
         let mut e = audit_js_page("", "", "navigator.permissions.query({ name: 'geolocation' }).then(function (s) { L('perm:' + (['granted', 'denied', 'prompt'].indexOf(s.state) >= 0)); }, function (x) { L('rej:' + x); })");
-        let want = "throw:TypeError: Cannot read properties of undefined (reading 'query')";
+        let want = "perm:true";
         assert_eq!(live_loop_frames(&mut e, want, 20), want);
     }
 
@@ -27067,22 +27062,21 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(console.table([{ a: 1 }]), console.group('g'), console.groupCollapsed('h'), console.groupEnd(), console.groupEnd(), console.time('t'), console.timeLog('t'), console.timeEnd('t'), console.assert(false, 'x'), console.count(), console.countReset(), console.dir({}), console.debug('d'), 'ok')"), "ok");
     }
 
-    /// KNOWN DEFECT: Notification exists with permission `default`. Chromium: `function:default`. Today: ABSENT
-    /// (`throw:ReferenceError: Notification is not defined`, so an unguarded `Notification.permission` read throws).
-    /// Cause: no Notification interface anywhere in handlers/aether/src (grep). Owed AETHER-NOTIFICATION-API.
+    /// Notification exists and reports its permission. Chromium: `function:default` (nothing asked yet). Aether answers
+    /// `function:denied`: it has no notification surface and never prompts, so it denies honestly (AETHERCORSPLATFORMFIXES
+    /// SR1283 flipped this pin from `throw:ReferenceError: Notification is not defined`; AETHER-NOTIFICATION-SHOW owed).
     #[test]
-    fn audit_api_notification_permission_known_defect() {
+    fn audit_api_notification_permission() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "throw:ReferenceError: Notification is not defined");
+        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "function:denied");
     }
 
-    /// KNOWN DEFECT: navigator.geolocation exists. Chromium: `true:function`. Today: ABSENT (`'geolocation' in
-    /// navigator` false; reading getCurrentPosition throws TypeError). Cause: the Navigator interface
-    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `geolocation`. Owed AETHER-GEOLOCATION-API.
+    /// navigator.geolocation exists. Chromium: `true:function`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin
+    /// (`navigator.geolocation` was undefined; reading getCurrentPosition threw TypeError).
     #[test]
-    fn audit_api_geolocation_present_known_defect() {
+    fn audit_api_geolocation_present() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "throw:TypeError: Cannot read properties of undefined (reading 'getCurrentPosition')");
+        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "true:function");
     }
 
     /// requestFullscreen without user activation rejects TypeError. Chromium: `fs:TypeError`.
@@ -27118,6 +27112,273 @@ hello!</pre>
     fn audit_api_window_onerror_arguments() {
         let mut e = audit_js_page("", "", "window.onerror = function (m, s, l, c, err) { L('oe:' + arguments.length + ':' + (err instanceof Error) + ':' + typeof l); return true; }; setTimeout(function () { throw new Error('q'); }, 0)");
         assert_eq!(live_loop_frames(&mut e, "oe:5:true:number", 200), "oe:5:true:number");
+    }
+
+    // ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): CORS by the spec (asserted on what the server saw), the platform denials, inline module URLs, CompressionStream ----
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): what one `cors_platform_server` saw: per request its method, path and raw header lines.
+    type CorsSeen = std::sync::Arc<std::sync::Mutex<Vec<(String, String, Vec<String>)>>>;
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): `audit_api_server`'s thread shape (127.0.0.1:0, detached threads, 5 s reads) that
+    /// RECORDS every request in `seen` before answering. OPTIONS: ACAO `*`, Allow-Methods GET, POST, PUT, Max-Age 0 (nothing
+    /// cached between tests), Allow-Headers x-test, content-type except under `/nopre`. Otherwise 200 text/plain with
+    /// `X-Reply: r1`, the body the method, and per path: `/none` no ACAO, `/mismatch` ACAO http://127.0.0.1:1, `/expose`
+    /// ACAO `*` + `Access-Control-Expose-Headers: x-reply`, anything else ACAO `*`.
+    fn cors_platform_server(seen: CorsSeen) -> u16 {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let seen = seen.clone();
+                std::thread::spawn(move || {
+                    let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut lines = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if !rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                            break;
+                        }
+                        lines.push(line.trim_end().to_string());
+                    }
+                    let len = lines.iter().find_map(|h| h.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                    let mut body = vec![0u8; len];
+                    let _ = rd.read_exact(&mut body);
+                    let mut it = first.split_whitespace();
+                    let method = it.next().unwrap_or("GET").to_string();
+                    let path = it.next().unwrap_or("/").to_string();
+                    seen.lock().unwrap().push((method.clone(), path.clone(), lines));
+                    let head = if method == "OPTIONS" {
+                        let allow = if path.starts_with("/nopre") { "" } else { "Access-Control-Allow-Headers: x-test, content-type\r\n" };
+                        format!("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT\r\nAccess-Control-Max-Age: 0\r\n{allow}")
+                    } else {
+                        let acao = match path.as_str() {
+                            "/none" => "",
+                            "/mismatch" => "Access-Control-Allow-Origin: http://127.0.0.1:1\r\n",
+                            "/expose" => "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: x-reply\r\n",
+                            _ => "Access-Control-Allow-Origin: *\r\n",
+                        };
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Reply: r1\r\n{acao}")
+                    };
+                    let body = if method == "OPTIONS" { String::new() } else { method };
+                    let _ = c.write_all(format!("{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): a page at `http://127.0.0.1:PORT/page` on one recording server (same origin) with a
+    /// second recording server at PORT2 (another origin); runs `setup` and answers the engine and both servers' records.
+    fn cors_platform_net(body: &str, setup: &str) -> (crate::AetherEngine, CorsSeen, CorsSeen) {
+        let (same, cross): (CorsSeen, CorsSeen) = (Default::default(), Default::default());
+        let port = cors_platform_server(same.clone());
+        let port2 = cors_platform_server(cross.clone());
+        let mut e = fontface_net_engine(port, body);
+        let src = setup.replace("PORT2", &port2.to_string()).replace("PORT", &port.to_string());
+        js_page_eval(&mut e, &format!("try {{ {src} }} catch (x) {{ L('throw:' + x) }}; ''"));
+        (e, same, cross)
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): the requests a server saw, `METHOD path` joined by `,`.
+    fn cors_platform_log(s: &CorsSeen) -> String {
+        s.lock().unwrap().iter().map(|(m, p, _)| format!("{m} {p}")).collect::<Vec<_>>().join(",")
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): the preflight's `Access-Control-Request-Headers` value ('' when none was sent).
+    fn cors_platform_acrh(s: &CorsSeen) -> String {
+        let g = s.lock().unwrap();
+        g.iter().filter(|(m, _, _)| m == "OPTIONS").flat_map(|(_, _, h)| h.iter()).find_map(|l| l.to_ascii_lowercase().strip_prefix("access-control-request-headers:").map(|v| v.trim().to_string())).unwrap_or_default()
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): no request this server saw carried a header line whose name starts with `:` (an
+    /// engine pseudo-field on the wire), and no preflight listed one.
+    fn cors_platform_no_pseudo(s: &CorsSeen) -> bool {
+        let g = s.lock().unwrap();
+        !g.is_empty() && g.iter().all(|(_, _, h)| h.iter().all(|l| !l.starts_with(':'))) && !cors_platform_acrh_of(&g).contains(':')
+    }
+
+    fn cors_platform_acrh_of(g: &[(String, String, Vec<String>)]) -> String {
+        g.iter().flat_map(|(_, _, h)| h.iter()).filter_map(|l| l.to_ascii_lowercase().strip_prefix("access-control-request-headers:").map(|v| v.trim().to_string())).collect::<Vec<_>>().join(",")
+    }
+
+    /// a simple cross-origin GET goes straight out (no OPTIONS, no `:` field on the wire) and resolves `cors` with an ACAO
+    /// `*` answer. Chromium: `g:cors:GET`. Armed: before SR1283 every cors fetch preflighted for `:cache-mode` and rejected.
+    #[test]
+    fn cors_platform_simple_get_no_preflight() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao').then(function (r) { return r.text().then(function (t) { L('g:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "g:cors:GET"), "g:cors:GET");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+        assert!(cors_platform_no_pseudo(&cross), "a `:` field reached the wire (cors)");
+    }
+
+    /// a cross-origin POST with a text/plain body is simple: no preflight. Chromium: `p:cors:POST`.
+    #[test]
+    fn cors_platform_post_text_plain_simple() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { method: 'POST', body: 'x', headers: { 'Content-Type': 'text/plain' } }).then(function (r) { return r.text().then(function (t) { L('p:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "p:cors:POST"), "p:cors:POST");
+        assert_eq!(cors_platform_log(&cross), "POST /acao");
+    }
+
+    /// a cross-origin POST with `Content-Type: application/json` preflights for exactly `content-type`. Chromium: `j:cors:POST`.
+    #[test]
+    fn cors_platform_post_json_preflights() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }).then(function (r) { return r.text().then(function (t) { L('j:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "j:cors:POST"), "j:cors:POST");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /acao,POST /acao");
+        assert_eq!(cors_platform_acrh(&cross), "content-type");
+        assert!(cors_platform_no_pseudo(&cross));
+    }
+
+    /// a custom header the preflight allows: OPTIONS (listing `x-test`) then the GET. Chromium: `h:GET`.
+    #[test]
+    fn cors_platform_custom_header_allowed() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.text(); }).then(function (t) { L('h:' + t); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "h:GET"), "h:GET");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /acao,GET /acao");
+        assert_eq!(cors_platform_acrh(&cross), "x-test");
+    }
+
+    /// a custom header the preflight does not allow rejects, and the server saw ONLY the OPTIONS. Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_custom_header_refused_only_options() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /nopre");
+        assert_eq!(cors_platform_acrh(&cross), "x-test");
+    }
+
+    /// an answer without ACAO rejects AFTER the real GET (no preflight). Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_no_acao_rejects_after_get() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/none').then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /none");
+    }
+
+    /// an ACAO naming another origin rejects. Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_acao_mismatch_rejects() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/mismatch').then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /mismatch");
+    }
+
+    /// credentials `include` with ACAO `*` rejects (Fetch §4.10). Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_credentials_wildcard_rejects() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { credentials: 'include' }).then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+    }
+
+    /// `no-cors` stays opaque, status 0, with no `:` field on the wire. Chromium: `nc:opaque:0`.
+    #[test]
+    fn cors_platform_no_cors_opaque() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/none', { mode: 'no-cors' }).then(function (r) { L('nc:' + r.type + ':' + r.status); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nc:opaque:0"), "nc:opaque:0");
+        assert_eq!(cors_platform_log(&cross), "GET /none");
+        assert!(cors_platform_no_pseudo(&cross), "a `:` field reached the wire (no-cors)");
+    }
+
+    /// a same-origin POST with a custom header and a JSON type never preflights; no `:` field on the wire. Chromium:
+    /// `so:basic:POST`.
+    #[test]
+    fn cors_platform_same_origin_never_preflights() {
+        let (mut e, same, _) = cors_platform_net("", "fetch('/acao', { method: 'POST', body: '{}', headers: { 'X-Test': 'v', 'Content-Type': 'application/json' } }).then(function (r) { return r.text().then(function (t) { L('so:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "so:basic:POST"), "so:basic:POST");
+        assert_eq!(cors_platform_log(&same), "POST /acao");
+        assert!(cors_platform_no_pseudo(&same), "a `:` field reached the wire (same-origin)");
+    }
+
+    /// `Access-Control-Expose-Headers` filters what a cors response's `headers.get` sees. Chromium: `e:null:r1`.
+    #[test]
+    fn cors_platform_expose_headers() {
+        let (mut e, _, _) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao').then(function (r) { var a = r.headers.get('x-reply'); return fetch('http://127.0.0.1:PORT2/expose').then(function (r2) { L('e:' + a + ':' + r2.headers.get('x-reply')); }); }).catch(function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "e:null:r1"), "e:null:r1");
+    }
+
+    /// XHR takes the same road: a cross-origin simple GET loads with no preflight. Chromium: `x:200:GET`.
+    #[test]
+    fn cors_platform_xhr_cross_origin_get() {
+        let (mut e, _, cross) = cors_platform_net("", "var x = new XMLHttpRequest(); x.open('GET', 'http://127.0.0.1:PORT2/acao'); x.onload = function () { L('x:' + x.status + ':' + x.responseText); }; x.onerror = function () { L('xerr'); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "x:200:GET"), "x:200:GET");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+        assert!(cors_platform_no_pseudo(&cross));
+    }
+
+    /// a page cannot name a `:` header (so none can ride through the no-cors filter or the CORS lists): Headers and the
+    /// Request init both throw TypeError. Chromium: `TypeError:TypeError`.
+    #[test]
+    fn cors_platform_author_pseudo_header_refused() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a, b; try { new Headers({ ':cache-mode': 'reload' }); a = 'accepted'; } catch (x) { a = x.name; } try { new Request('/x', { mode: 'no-cors', headers: { ':top-level-site': 'https://a/' } }); b = 'accepted'; } catch (x) { b = x.name; } return a + ':' + b; })()"), "TypeError:TypeError");
+    }
+
+    /// permissions.query: denied geolocation (a PermissionStatus EventTarget), granted clipboard-write, [SameObject], an
+    /// unknown name rejects TypeError. Chromium: `p:prompt:...` for geolocation (it can prompt); Aether denies honestly.
+    #[test]
+    fn cors_platform_permissions_query() {
+        let mut e = audit_js_page("", "", "Promise.all([navigator.permissions.query({ name: 'geolocation' }), navigator.permissions.query({ name: 'clipboard-write' })]).then(function (a) { L('p:' + a[0].state + ':' + a[0].name + ':' + (a[0] instanceof EventTarget) + ':' + (a[0] instanceof PermissionStatus) + ':' + a[1].state + ':' + (navigator.permissions === navigator.permissions)); return navigator.permissions.query({ name: 'bogus' }); }).then(function () { L('unknown:resolved'); }, function (x) { L('unknown:' + x.name); })");
+        let want = "p:denied:geolocation:true:true:granted:true,unknown:TypeError";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// Notification: permission denied, maxActions 0, requestPermission resolves denied through the callback and the
+    /// promise, a constructed one fires `error` in a later task and shows nothing.
+    #[test]
+    fn cors_platform_notification_denied() {
+        let mut e = audit_js_page("", "", "L('perm:' + Notification.permission + ':' + Notification.maxActions); Notification.requestPermission(function (p) { L('cb:' + p); }).then(function (p) { L('pr:' + p); }); var n = new Notification('t', { body: 'b' }); n.onerror = function () { L('error:' + n.title); }; L('sync')");
+        let want = "perm:denied:0,sync,cb:denied,pr:denied,error:t";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// geolocation: the error callback runs after the call returns with code 1 (PERMISSION_DENIED); watchPosition answers an
+    /// id and clearWatch takes it.
+    #[test]
+    fn cors_platform_geolocation_denied_async() {
+        let mut e = audit_js_page("", "", "navigator.geolocation.getCurrentPosition(function () { L('ok'); }, function (e) { L('err:' + e.code + ':' + (e.code === e.PERMISSION_DENIED) + ':' + (e instanceof GeolocationPositionError)); }); L('sync'); var w = navigator.geolocation.watchPosition(function () {}); navigator.geolocation.clearWatch(w); L('w:' + typeof w)");
+        let want = "sync,w:number,err:1:true:true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// two inline modules each run once with their own scope (a top-level `const x` in each), each sees
+    /// `import.meta.url === document.baseURI`, and importing the document's own URL does NOT alias an inline module: it is a
+    /// real fetch (the server saw `GET /page`), refused as a non-JavaScript MIME type.
+    #[test]
+    fn cors_platform_inline_modules_base_url_no_alias() {
+        let body = "<script type=\"module\">const x = 'a'; L('m' + x + ':' + (import.meta.url === document.baseURI));</script><script type=\"module\">const x = 'b'; L('m' + x + ':' + (import.meta.url === document.baseURI)); import(document.baseURI).then(function () { L('alias'); }, function () { L('own'); });</script>";
+        let (mut e, same, _) = cors_platform_net(body, "");
+        assert_eq!(audit_api_frames(&mut e, "ma:true,mb:true,own"), "ma:true,mb:true,own");
+        assert!(cors_platform_log(&same).contains("GET /page"), "{}", cors_platform_log(&same));
+    }
+
+    /// scrollRestoration: manual sticks, an invalid value is ignored, auto comes back. Chromium: `manual:manual:auto`.
+    #[test]
+    fn cors_platform_scroll_restoration_round_trip() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { history.scrollRestoration = 'manual'; var a = history.scrollRestoration; history.scrollRestoration = 'bogus'; var b = history.scrollRestoration; history.scrollRestoration = 'auto'; return a + ':' + b + ':' + history.scrollRestoration; })()"), "manual:manual:auto");
+    }
+
+    /// a stream body: no `duplex` or a `duplex` other than 'half' throws TypeError; 'half' constructs. Chromium:
+    /// `TypeError:TypeError:ok`.
+    #[test]
+    fn cors_platform_request_stream_duplex() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var t = function (d) { try { new Request('/x', d === undefined ? { method: 'POST', body: new ReadableStream() } : { method: 'POST', body: new ReadableStream(), duplex: d }); return 'ok'; } catch (x) { return x.name; } }; return t() + ':' + t('full') + ':' + t('half'); })()"), "TypeError:TypeError:ok");
+    }
+
+    /// CompressionStream round trips through DecompressionStream in all three formats; the gzip member starts 1f 8b and its
+    /// ISIZE trailer is the input length (17). Chromium: `deflate:true|true|deflate-raw:true|true|gzip:1f8b:17|true`.
+    #[test]
+    fn cors_platform_compression_stream_formats() {
+        let mut e = audit_js_page("", "", "var out = []; ['deflate', 'deflate-raw', 'gzip'].reduce(function (p, f) { return p.then(function () { return new Response(new Blob(['hello hello hello']).stream().pipeThrough(new CompressionStream(f))).arrayBuffer().then(function (b) { var u = new Uint8Array(b); out.push(f + ':' + (f === 'gzip' ? u[0].toString(16) + u[1].toString(16) + ':' + u[u.length - 4] : u.length > 0)); return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(f))).text(); }).then(function (t) { out.push(t === 'hello hello hello'); }); }); }, Promise.resolve()).then(function () { L(out.join('|')); }, function (x) { L('rej:' + x); })");
+        let want = "deflate:true|true|deflate-raw:true|true|gzip:1f8b:17|true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
     }
 }
 
