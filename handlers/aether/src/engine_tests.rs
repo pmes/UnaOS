@@ -18651,11 +18651,11 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
     }
 
-    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended.
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended (60 more frames). AETHERAUDITORACLECHECK (SR1285): 300 ms iterations, not 30: the CSS timeline runs on real time (css/anim.rs `now_ms`, not the freezable event-loop clock), and a frame stretched past 30 ms under parallel load skipped the iteration boundary ("start:k,end:k").
     #[test]
     fn css_animation_restart_iteration_count_two() {
-        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear 2 }", "<div id=\"t\"></div>");
-        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 300ms linear 2 }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "start:k,iteration:k,end:k", 600), "start:k,iteration:k,end:k"); assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
     }
 
     /// AETHERCSSANIMATIONRESTART (SR1221): `forwards` runs once and stays listed as a finished animation (its end value held).
@@ -23106,30 +23106,27 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "as:1,slotchange:1,slotchange:2", 20), "as:1,slotchange:1,slotchange:2");
     }
 
-    /// (21) KNOWN DEFECT: shadow styles: `:host` sizes the host box (120px); a shadow `p` rule colours the shadow
-    /// paragraph and not a light-DOM one. Chromium: `(120, "rgb(0, 0, 0)|rgb(255, 0, 0)")`. Today: `(400, "rgb(0, 0, 0)|")`:
-    /// the light p is untouched (encapsulation holds) but the shadow tree is neither styled nor laid out. Cause: the
-    /// cascade and layout walk the light tree only (handlers/aether/src/dom/shadow.rs:4); `flat_children` (shadow.rs:511)
-    /// has no caller outside shadow.rs. Owed AETHER-SHADOW-RENDER.
+    /// (21) shadow styles: `:host` sizes the host box (120px); a shadow `p` rule colours the shadow paragraph and not a
+    /// light-DOM one. Chromium: `(120, "rgb(0, 0, 0)|rgb(255, 0, 0)")`. AETHERSHADOWRENDER (SR1262) flipped SR1256's known
+    /// defect: the box tree walks the flat tree and a shadow tree's `<style>` is scoped to it.
     #[test]
-    fn audit_js_shadow_style_encapsulation_host_known_defect() {
+    fn audit_js_shadow_style_encapsulation_host() {
         let mut e = audit_js_page("", "<div id=\"hs2\"></div><p id=\"lp\">light</p>", "var r2 = document.getElementById('hs2').attachShadow({ mode: 'open' }); r2.innerHTML = '<style>:host { display: block; width: 120px; } p { color: rgb(255, 0, 0); }</style><p id=\"sp\">shadow</p>'");
         live_loop_frames(&mut e, "never", 3);
         let w = e.box_of(&dom_by_id(&e, "hs2")).map(|b| b.2).unwrap_or(-1.0);
         let colours = audit_js_probe(&mut e, "getComputedStyle(document.getElementById('lp')).color + '|' + getComputedStyle(r2.querySelector('#sp')).color");
-        assert_eq!((w, colours.as_str()), (400.0, "rgb(0, 0, 0)|"));
+        assert_eq!((w, colours.as_str()), (120.0, "rgb(0, 0, 0)|rgb(255, 0, 0)"));
     }
 
-    /// (21) KNOWN DEFECT: a pointer click on a button inside an open shadow root is retargeted to the host at document;
-    /// composedPath()[0] is the button. Chromium: `rt:hs3:BUTTON`. Today: `rt::BODY`: the shadow button has no box (same
-    /// cause as `audit_js_shadow_style_encapsulation_host_known_defect`, dom/shadow.rs:4/:511), so the click hits body.
-    /// Retargeting itself is pinned by `audit_js_shadow_event_retargeting_script_click`. Owed AETHER-SHADOW-RENDER.
+    /// (21) a pointer click on a button inside an open shadow root is retargeted to the host at document;
+    /// composedPath()[0] is the button. Chromium: `rt:hs3:BUTTON`. AETHERSHADOWRENDER (SR1262) flipped SR1256's known
+    /// defect: the shadow button has a box, the hit is the button and the click takes the script-click path.
     #[test]
-    fn audit_js_shadow_event_retargeting_known_defect() {
+    fn audit_js_shadow_event_retargeting() {
         let mut e = audit_js_page("", "<div id=\"hs3\" style=\"display:inline-block\"></div>", "var r3 = document.getElementById('hs3').attachShadow({ mode: 'open' }); r3.innerHTML = '<button style=\"width:80px;height:30px\">b</button>'; document.addEventListener('click', function (e) { L('rt:' + e.target.id + ':' + e.composedPath()[0].tagName); })");
         live_loop_frames(&mut e, "never", 3);
         click_id(&mut e, "hs3");
-        assert_eq!(live_loop_frames(&mut e, "rt::BODY", 10), "rt::BODY");
+        assert_eq!(live_loop_frames(&mut e, "rt:hs3:BUTTON", 10), "rt:hs3:BUTTON");
     }
 
     /// (21) a script `click()` on a button inside an open shadow root is retargeted to the host at document;
@@ -23975,18 +23972,17 @@ hello!</pre>
         assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0, "today: unclamped (browser: 40)");
     }
 
-    /// SR1255 (12) KNOWN DEFECT: `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)` box at (30, 50). Browser:
-    /// at (30, 50) (a transformed ancestor is the fixed box's containing block). Today: (0, 0), the viewport. Cause: the
-    /// viewport is always a fixed box's containing block (`fixed_viewport`, unaos/libs/web/layout_core/src/tree.rs:2136-2138;
-    /// no transformed-ancestor check). Owed AETHER-LAYOUT-FIXED-TRANSFORM-CB.
+    /// SR1255 (12), flipped by AETHERHITRECTTRANSFORM (SR1266): `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)`
+    /// box at (30, 50) sits at (30, 50), as the browser (a transformed ancestor is the fixed box's containing block:
+    /// `fixed_transform_cb` in unaos/libs/web/layout_core/src/tree.rs).
     #[test]
-    fn audit_css_fixed_in_transformed_known_defect() {
+    fn audit_css_fixed_in_transformed() {
         let mut e = audit_css_engine(
             "#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; transform: translateX(0) } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }",
             r#"<div id="p"><div id="f"></div></div>"#,
         );
         let f = imgalt_rect(&mut e, "f");
-        assert_eq!((f.0.round(), f.1.round()), (0.0, 0.0), "today: the viewport (browser: (30, 50))");
+        assert_eq!((f.0.round(), f.1.round()), (30.0, 50.0), "browser: the transformed box contains it");
     }
 
     /// SR1255 (13): a red `z-index: 100` child inside `.ctx` (with `ctx` extra style) under a green `z-index: 1` sibling.
@@ -24189,19 +24185,17 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1");
     }
 
-    /// SR1255 (20b) KNOWN DEFECT (serialization only): a transform transition ends (`transitionend` arrives). Browser:
-    /// `getComputedStyle().transform` = `matrix(1, 0, 0, 1, 50, 0)`. Today: `translatex(50px)`, the cascaded text. Cause:
-    /// `computed_value` answers `transform` from the cascaded declaration (handlers/aether/src/js/cssom.rs:1146) rather than
-    /// resolving it to a matrix. Owed AETHER-CSSOM-TRANSFORM-MATRIX.
+    /// SR1255 (20b), flipped by AETHERHITRECTTRANSFORM (SR1266): a transform transition ends (`transitionend` arrives) and
+    /// `getComputedStyle().transform` is `matrix(1, 0, 0, 1, 50, 0)`, as the browser (`transform_computed`, js/cssom.rs).
     #[test]
-    fn audit_css_transition_transform_end_known_defect() {
+    fn audit_css_transition_transform_end() {
         let mut e = live_loop_engine(
             "<style>#t { height: 10px; width: 10px; transition: transform 30ms linear } #t.on { transform: translateX(50px) }</style>",
             r#"<div id="t"></div>"#,
             "var t = document.getElementById('t'); t.addEventListener('transitionend', function () { L('te'); }); t.classList.add('on')",
         );
         assert_eq!(live_loop_frames(&mut e, "te", 100), "te");
-        assert_eq!(audit_css_cs(&mut e, "t", "transform"), "translatex(50px)", "today: cascaded text (browser: matrix(1, 0, 0, 1, 50, 0))");
+        assert_eq!(audit_css_cs(&mut e, "t", "transform"), "matrix(1, 0, 0, 1, 50, 0)");
     }
 
     /// SR1255 (20c): `animation: k 30ms linear 5s both` (opacity 0.2 -> 0.7), read one frame after it starts: `0.2` during the
@@ -24218,17 +24212,16 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "0.2", "browser: the first keyframe during the delay");
     }
 
-    /// SR1255 (21) KNOWN DEFECT (geometry read only): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)` in
-    /// 200x100. Browser: `getBoundingClientRect()` at (80, 40) (it includes transforms). Today: (100, 50), the untransformed box.
-    /// Cause: `client_rect` (handlers/aether/src/js/cssom.rs:1058-1062) never applies the box's transform. Owed AETHER-CSSOM-RECT-TRANSFORM.
+    /// SR1255 (21), flipped by AETHERHITRECTTRANSFORM (SR1266): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)`
+    /// in 200x100: `getBoundingClientRect()` at (80, 40), as the browser (`client_rect` applies the transforms, js/cssom.rs).
     #[test]
-    fn audit_css_translate_centring_known_defect() {
+    fn audit_css_translate_centring() {
         let mut e = audit_css_engine(
             "#p { position: relative; width: 200px; height: 100px } #c { position: absolute; top: 50%; left: 50%; width: 40px; height: 20px; transform: translate(-50%, -50%); background: rgb(0, 0, 255) }",
             r#"<div id="p"><div id="c"></div></div>"#,
         );
         let c = imgalt_rect(&mut e, "c");
-        assert_eq!((c.0.round(), c.1.round()), (100.0, 50.0), "today: untransformed (browser: (80, 40))");
+        assert_eq!((c.0.round(), c.1.round()), (80.0, 40.0));
     }
 
     /// SR1255 (21b): the translate-centred box PAINTS centred: blue at (100, 50), nothing at its untransformed right edge.
@@ -24507,18 +24500,16 @@ hello!</pre>
         assert_eq!(js_page_eval(&mut e, "String(document.elementFromPoint(50, 50).id)"), "u");
     }
 
-    /// SR1255 (32b) KNOWN DEFECT: a click on a `pointer-events: none` overlay. Browser: the click lands on `#u` under it. Today:
-    /// on the overlay `#o`. Cause: the engine's hit test for input events (`hit_test_at`, handlers/aether/src/lib.rs:693) never
-    /// reads `pointer-events`; only `elementFromPoint`'s own walk filters it (handlers/aether/src/js/cssom.rs:1568).
-    /// Owed AETHER-HIT-POINTER-EVENTS-NONE.
+    /// SR1255 (32b), flipped by AETHERHITRECTTRANSFORM (SR1266): a click on a `pointer-events: none` overlay lands on `#u`
+    /// under it, as the browser (`hit_test_at` and `elementFromPoint` share `js::cssom::hit_excluded`).
     #[test]
-    fn audit_css_pointer_events_none_click_known_defect() {
+    fn audit_css_pointer_events_none_click() {
         let mut e = audit_css_engine(
             "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
             r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o" onclick="hits += 'o'"></div>"#,
         );
         click_id(&mut e, "o");
-        assert_eq!(js_page_eval(&mut e, "hits"), "o", "today: the overlay (browser: u)");
+        assert_eq!(js_page_eval(&mut e, "hits"), "u");
     }
 
     /// SR1255 (32c): `user-select: none` computes (Chromium's Selection API ignores it, so the computed value is the observable).
@@ -24557,13 +24548,12 @@ hello!</pre>
         assert_eq!(audit_css_overlay_hit("display:none"), "base");
     }
 
-    /// SR1255 (33c) KNOWN DEFECT: `elementFromPoint` over an `opacity: 0` overlay. Browser: the overlay (opacity 0 is still a
-    /// hit-test target). Today: `base` under it. Cause: as far as one read goes, the painter's "visibility:hidden / opacity:0 keep
-    /// their space but paint nothing" skip (handlers/aether/src/render/mod.rs:2602) leaves the box out of the frame boxes
-    /// `elementFromPoint` walks (handlers/aether/src/js/cssom.rs:1534). Owed AETHER-HIT-OPACITY-ZERO.
+    /// SR1255 (33c), flipped by AETHERHITRECTTRANSFORM (SR1266): `elementFromPoint` over an `opacity: 0` overlay finds the
+    /// overlay, as the browser (measured cause: layout_core sets `paint.hidden` for opacity 0 and the walk read visibility
+    /// from it; the shared predicate reads the cascade).
     #[test]
-    fn audit_css_opacity_zero_hit_known_defect() {
-        assert_eq!(audit_css_overlay_hit("opacity:0"), "base", "today: not hit (browser: o)");
+    fn audit_css_opacity_zero_hit() {
+        assert_eq!(audit_css_overlay_hit("opacity:0"), "o");
     }
 
     /// SR1255 (34a): `width: fit-content` is the text's width, about 76 for "hello world" (the run-1 reference, an `inline-block` span of the
@@ -27651,13 +27641,13 @@ hello!</pre>
         assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
     }
 
-    /// (26) `overline`: the red rows are in the top 0.3 of the box.
+    /// (26) KNOWN DEFECT (AETHERAUDITORACLECHECK SR1285, measured in Chromium 158): `overline`. Today: the red rows are in the top 0.3 of the box (this assert). Browser: the overline paints just ABOVE the inline box (rows -2 and -1 from the box top; at a box top of 0 nothing lands on the surface, rows []), never inside it. Chromium 158: rows -2..-1. Owed AETHER-TEXT-OVERLINE-POSITION.
     #[test]
-    fn audit_text_decoration_overline_band() {
+    fn audit_text_decoration_overline_band_known_defect() {
         let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
         let h = imgalt_rect(&mut e, "u").3;
         let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
-        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "browser: over the text ({rows:?}, h {h})");
+        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "today: inside the box's top 0.3 ({rows:?}, h {h}; Chromium 158: rows -2..-1, above the box)");
     }
 
     /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
@@ -28391,7 +28381,7 @@ hello!</pre>
 
     /// (44) KNOWN DEFECT: a floated 48px `::first-letter` drop cap. Browser: line 2 starts right of the cap (x > 20).
     /// Today: at x 1. Cause: rules on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in
-    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER.
+    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER. AETHERAUDITORACLECHECK (SR1285): the stated browser value does not hold under THIS probe: rows 23..37 from x 0 meet the floated cap's own ink first (cap ink x 2..29; the text beside it starts at x 30), so a browser reads x 2 too and the assert below passes in Chromium as well; the probe must exclude the cap's columns to separate the defect. Chromium 158: 2 (text beside the cap from 30).
     #[test]
     fn audit_text_first_letter_drop_cap_known_defect() {
         let e = audit_css_engine("#p::first-letter { float: left; font-size: 48px; line-height: 1 }", AUDIT_TEXT_PARA);
@@ -29100,15 +29090,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/echo', { method: 'POST', body: new ReadableStream(), duplex: 'half' }); return 'up:' + (q.body instanceof ReadableStream); })()"), "up:true");
     }
 
-    /// KNOWN DEFECT: a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"]
-    /// does not exist, throw a TypeError"). Chromium: `throw:TypeError`. Today: `constructed`. Cause: the Request
-    /// constructor (handlers/aether/src/api/fetch.rs PRELUDE, the init reads at :1209-1242) never reads `duplex`, and
-    /// fetch() refuses every stream body (`streaming request bodies are not supported`, fetch.rs:1461). Owed
-    /// AETHER-FETCH-UPLOAD-STREAM.
+    /// a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"] does not exist,
+    /// throw a TypeError"). Chromium: `throw:TypeError`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin: the Request
+    /// constructor read no `duplex` and answered `constructed`. (fetch() still refuses a stream body: AETHER-FETCH-UPLOAD-STREAM.)
     #[test]
-    fn audit_api_request_stream_body_needs_duplex_known_defect() {
+    fn audit_api_request_stream_body_needs_duplex() {
         let mut e = audit_api_net("", "");
-        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "constructed");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "throw:TypeError");
     }
 
     // -- XMLHttpRequest --
@@ -29202,42 +29190,43 @@ hello!</pre>
 
     // -- CORS (another loopback port is another origin) --
 
-    /// KNOWN DEFECT: a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no
-    /// preflight). Chromium: `cors:cors:true`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no preflight).
+    /// Chromium: `cors:cors:true`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read `rej:TypeError`); the cause was: the fetch prelude always adds the internal pseudo-field
     /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
     /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
     /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
     /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
     /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
     #[test]
-    fn audit_api_cors_simple_get_allowed_known_defect() {
+    fn audit_api_cors_simple_get_allowed() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/text').then(function (r) { L('cors:' + r.type + ':' + r.ok); }, function (x) { L('rej:' + x.name); })");
-        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(audit_api_frames(&mut e, "cors:cors:true"), "cors:cors:true");
     }
 
-    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Today the refusal comes
-    /// at the preflight AETHER-CORS-PSEUDO-HEADER-PREFLIGHT forces, not at the response check; the page sees the same.)
+    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Since
+    /// AETHERCORSPLATFORMFIXES (SR1283) the refusal comes at the response check after a real GET, no preflight:
+    /// `cors_platform_no_acao_rejects_after_get` asserts what the server saw.)
     #[test]
     fn audit_api_cors_missing_header_rejects() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao').then(function (r) { L('nocors:resolved'); }, function (x) { L('nocors:' + x.name); })");
         assert_eq!(audit_api_frames(&mut e, "nocors:TypeError"), "nocors:TypeError");
     }
 
-    /// KNOWN DEFECT: a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`).
-    /// Chromium: `pf:v`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`). Chromium: `pf:v`.
+    /// AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read `rej:TypeError`); the cause was: the fetch prelude always adds the internal pseudo-field
     /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
     /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
     /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
     /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
     /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
     #[test]
-    fn audit_api_cors_preflight_allowed_known_defect() {
+    fn audit_api_cors_preflight_allowed() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/echo', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.json(); }).then(function (j) { L('pf:' + j.h); }, function (x) { L('rej:' + x.name); })");
-        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(audit_api_frames(&mut e, "pf:v"), "pf:v");
     }
 
-    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Today it would reject
-    /// for `:cache-mode` alone: AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.)
+    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Since
+    /// AETHERCORSPLATFORMFIXES (SR1283) it rejects for `x-test` alone: `cors_platform_custom_header_refused_only_options`.)
     #[test]
     fn audit_api_cors_preflight_refused() {
         let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('pfno:resolved'); }, function (x) { L('pfno:' + x.name); })");
@@ -29531,14 +29520,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "URL.canParse('x') + ':' + URL.canParse('https://a') + ':' + URL.canParse('x', 'https://a/')"), "false:true:true");
     }
 
-    /// KNOWN DEFECT: `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll
-    /// themselves). Chromium: `auto:manual`. Today: `auto:auto`. Cause: `history_scroll_restoration`
-    /// (handlers/aether/src/js/window.rs:1020) answers a constant "auto" and the attribute is installed with no setter
-    /// (window.rs:1572), so the write is dropped. Owed AETHER-SCROLL-RESTORATION (already owed by SR1177, carried).
+    /// `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll themselves).
+    /// Chromium: `auto:manual`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin: the getter answered a constant "auto" and
+    /// the attribute had no setter (it read `auto:auto`). Traversal restore is still owed: AETHER-SCROLL-RESTORATION.
     #[test]
-    fn audit_api_history_scroll_restoration_known_defect() {
+    fn audit_api_history_scroll_restoration() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:auto");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:manual");
     }
 
     /// the Navigation API: `navigation.currentEntry.url`. Chromium (102+): `object:https://example.com/`.
@@ -29803,14 +29791,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(function () { try { crypto.getRandomValues(new Uint8Array(65537)); return 'filled'; } catch (x) { return x.name; } })()"), "QuotaExceededError");
     }
 
-    /// KNOWN DEFECT: CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. Today: ABSENT
-    /// (`throw:ReferenceError: CompressionStream is not defined`; DecompressionStream exists). Cause: no compressor in
-    /// aether's dependencies (handlers/aether/src/api/streams.rs:13-15: the one DEFLATE encoder is git_core's, not a
-    /// dependency). Owed AETHER-COMPRESSION-STREAM.
+    /// CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. AETHERCORSPLATFORMFIXES (SR1283)
+    /// flipped this pin (it read `throw:ReferenceError: CompressionStream is not defined`): pixel_core, already a dependency,
+    /// carries the tree's one DEFLATE compressor (the audit read only git_core's).
     #[test]
-    fn audit_api_compression_stream_round_trip_known_defect() {
+    fn audit_api_compression_stream_round_trip() {
         let mut e = audit_js_page("", "", "new Response(new Blob(['hello']).stream().pipeThrough(new CompressionStream('gzip')).pipeThrough(new DecompressionStream('gzip'))).text().then(function (t) { L('cs:' + t); }, function (x) { L('rej:' + x); })");
-        let want = "throw:ReferenceError: CompressionStream is not defined";
+        let want = "cs:hello";
         assert_eq!(live_loop_frames(&mut e, want, 20), want);
     }
 
@@ -29933,14 +29920,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "m1,m2", 200), "m1,m2");
     }
 
-    /// KNOWN DEFECT: an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module
-    /// script's base URL). Chromium: `mu:https://example.com/`. Today: `mu:https://example.com/#inline-module-1`. Cause:
-    /// `run_module` (handlers/aether/src/js/loader.rs:583) names an inline module `<base>#inline-module-<n>` and that
-    /// module name is what `import.meta.url` reads. Owed AETHER-INLINE-MODULE-META-URL.
+    /// an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module script's base URL).
+    /// Chromium: `mu:https://example.com/`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin (it read
+    /// `mu:https://example.com/#inline-module-1`: the record's name, which is what `import.meta.url` reads, was the map key).
     #[test]
-    fn audit_api_inline_module_meta_url_known_defect() {
+    fn audit_api_inline_module_meta_url() {
         let mut e = audit_js_page("<script type=\"module\">L('mu:' + import.meta.url);</script>", "", "");
-        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/#inline-module-1", 200), "mu:https://example.com/#inline-module-1");
+        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/", 200), "mu:https://example.com/");
     }
 
     /// Intl.PluralRules cardinal and ordinal en-US. Chromium: `one|other|two|few|other`.
@@ -29993,13 +29979,12 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "Number.isInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency >= 1"), "true");
     }
 
-    /// KNOWN DEFECT: navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. Today: ABSENT
-    /// (`navigator.permissions` is undefined; the call throws TypeError). Cause: the Navigator interface
-    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `permissions`. Owed AETHER-PERMISSIONS-API.
+    /// navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. AETHERCORSPLATFORMFIXES
+    /// (SR1283) flipped this pin (`navigator.permissions` was undefined, the call threw TypeError).
     #[test]
-    fn audit_api_permissions_query_known_defect() {
+    fn audit_api_permissions_query() {
         let mut e = audit_js_page("", "", "navigator.permissions.query({ name: 'geolocation' }).then(function (s) { L('perm:' + (['granted', 'denied', 'prompt'].indexOf(s.state) >= 0)); }, function (x) { L('rej:' + x); })");
-        let want = "throw:TypeError: Cannot read properties of undefined (reading 'query')";
+        let want = "perm:true";
         assert_eq!(live_loop_frames(&mut e, want, 20), want);
     }
 
@@ -30026,22 +30011,21 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "(console.table([{ a: 1 }]), console.group('g'), console.groupCollapsed('h'), console.groupEnd(), console.groupEnd(), console.time('t'), console.timeLog('t'), console.timeEnd('t'), console.assert(false, 'x'), console.count(), console.countReset(), console.dir({}), console.debug('d'), 'ok')"), "ok");
     }
 
-    /// KNOWN DEFECT: Notification exists with permission `default`. Chromium: `function:default`. Today: ABSENT
-    /// (`throw:ReferenceError: Notification is not defined`, so an unguarded `Notification.permission` read throws).
-    /// Cause: no Notification interface anywhere in handlers/aether/src (grep). Owed AETHER-NOTIFICATION-API.
+    /// Notification exists and reports its permission. Chromium: `function:default` (nothing asked yet). Aether answers
+    /// `function:denied`: it has no notification surface and never prompts, so it denies honestly (AETHERCORSPLATFORMFIXES
+    /// SR1283 flipped this pin from `throw:ReferenceError: Notification is not defined`; AETHER-NOTIFICATION-SHOW owed).
     #[test]
-    fn audit_api_notification_permission_known_defect() {
+    fn audit_api_notification_permission() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "throw:ReferenceError: Notification is not defined");
+        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "function:denied");
     }
 
-    /// KNOWN DEFECT: navigator.geolocation exists. Chromium: `true:function`. Today: ABSENT (`'geolocation' in
-    /// navigator` false; reading getCurrentPosition throws TypeError). Cause: the Navigator interface
-    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `geolocation`. Owed AETHER-GEOLOCATION-API.
+    /// navigator.geolocation exists. Chromium: `true:function`. AETHERCORSPLATFORMFIXES (SR1283) flipped this pin
+    /// (`navigator.geolocation` was undefined; reading getCurrentPosition threw TypeError).
     #[test]
-    fn audit_api_geolocation_present_known_defect() {
+    fn audit_api_geolocation_present() {
         let mut e = audit_js_page("", "", "");
-        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "throw:TypeError: Cannot read properties of undefined (reading 'getCurrentPosition')");
+        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "true:function");
     }
 
     /// requestFullscreen without user activation rejects TypeError. Chromium: `fs:TypeError`.
@@ -30077,6 +30061,1731 @@ hello!</pre>
     fn audit_api_window_onerror_arguments() {
         let mut e = audit_js_page("", "", "window.onerror = function (m, s, l, c, err) { L('oe:' + arguments.length + ':' + (err instanceof Error) + ':' + typeof l); return true; }; setTimeout(function () { throw new Error('q'); }, 0)");
         assert_eq!(live_loop_frames(&mut e, "oe:5:true:number", 200), "oe:5:true:number");
+    }
+
+    // ---- AETHERAUDITCANVASSVG (LEDGER SR1286): Canvas 2D and SVG patterns probed against Chromium's answers (named tail block) ----
+    // Every `Chromium 158` value was MEASURED in the container's headless Chromium 158.0.8127.36 (Playwright, no network:
+    // `--host-resolver-rules` mapping every host but 127.0.0.1 to NOTFOUND, every non-local request aborted and asserted
+    // absent) on the byte-identical page each helper builds: `audit_css_engine`'s 400x200 page, `live_loop_engine`'s 400x300.
+
+    /// AETHERAUDITCANVASSVG (SR1286): the scratch canvas every `audit_gfx_cv` probe starts with: a detached 100x100
+    /// canvas `C`, its context `X`, and `P(x, y)` answering that pixel's RGBA as `r,g,b,a`.
+    const AUDIT_GFX_CV: &str = "var C = document.createElement('canvas'); C.width = 100; C.height = 100; var X = C.getContext('2d'); function P(x, y) { return Array.from(X.getImageData(x, y, 1, 1).data).join(); } ";
+
+    /// AETHERAUDITCANVASSVG (SR1286): `code` (a function body) run on an `audit_css_engine` page holding `body`, through
+    /// `audit_js_probe` (a throw answers `throw:<error>`).
+    fn audit_gfx_js(body: &str, code: &str) -> String {
+        let mut e = audit_css_engine("", body);
+        audit_js_probe(&mut e, &format!("(function () {{ {code} }})()"))
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): `audit_gfx_js` on an empty page with the `AUDIT_GFX_CV` scratch canvas in scope.
+    fn audit_gfx_cv(code: &str) -> String {
+        audit_gfx_js("", &format!("{AUDIT_GFX_CV}{code}"))
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): the surface's (r, g, b) at each point after `pre` (a script, may be empty) and a frame.
+    fn audit_gfx_px(css: &str, body: &str, pre: &str, pts: &[(usize, usize)]) -> Vec<(u8, u8, u8)> {
+        let mut e = audit_css_engine(css, body);
+        if !pre.is_empty() {
+            js_page_eval(&mut e, &format!("{pre}; ''"));
+        }
+        e.render_frame();
+        pts.iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect()
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): every sampled pixel within `tol` per channel of Chromium's.
+    fn audit_gfx_near(got: &[(u8, u8, u8)], want: &[(u8, u8, u8)], tol: u8) -> bool {
+        got.len() == want.len()
+            && got.iter().zip(want).all(|(g, w)| g.0.abs_diff(w.0) <= tol && g.1.abs_diff(w.1) <= tol && g.2.abs_diff(w.2) <= tol)
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): `got` and `want` split on `, / | :` token by token: numbers within `tol`, the rest equal.
+    fn audit_gfx_nums(got: &str, want: &str, tol: f64) -> bool {
+        let split = |s: &str| s.split([',', '/', '|', ':']).map(str::to_string).collect::<Vec<_>>();
+        let (g, w) = (split(got), split(want));
+        g.len() == w.len()
+            && g.iter().zip(&w).all(|(a, b)| match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+                (Ok(x), Ok(y)) => (x - y).abs() <= tol,
+                _ => a == b,
+            })
+    }
+
+    /// (1) getContext('2d') answers a CanvasRenderingContext2D, the same object twice, whose `canvas` is the element. Chromium 158: `true:true:true`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_identity() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c"></canvas>"##, r##"var c = document.getElementById('c'); var a = c.getContext('2d'); return (a instanceof CanvasRenderingContext2D) + ':' + (a === c.getContext('2d')) + ':' + (a.canvas === c);"##), r##"true:true:true"##);
+    }
+
+    /// (1) getContextAttributes() alpha: default true, `{alpha: false}` false. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_context_attributes() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var a = document.createElement('canvas').getContext('2d').getContextAttributes().alpha; var b = document.createElement('canvas').getContext('2d', { alpha: false }).getContextAttributes().alpha; return a + ':' + b;"##), r##"true:false"##);
+    }
+
+    /// (27) getContext with an unknown id answers null. Chromium 158: `null`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_unknown_null() {
+        assert_eq!(audit_gfx_js(r##""##, r##"return String(document.createElement('canvas').getContext('bogus'));"##), r##"null"##);
+    }
+
+    /// (27) getContext('webgl') answers a context or null without throwing. Chromium 158: `object`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_webgl_no_throw() {
+        let got = audit_gfx_js(r##""##, r##"var g = document.createElement('canvas').getContext('webgl'); return g === null ? 'null' : typeof g;"##);
+        assert!(["object", "null"].contains(&got.as_str()), "{got}");
+    }
+
+    /// (27) a canvas holding a webgl context answers null for '2d' (when webgl exists). Chromium 158: `null`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_2d_after_webgl_null() {
+        let got = audit_gfx_js(r##""##, r##"var c = document.createElement('canvas'); var g = c.getContext('webgl'); if (!g) return 'nowebgl'; return String(c.getContext('2d'));"##);
+        assert!(["null", "nowebgl"].contains(&got.as_str()), "{got}");
+    }
+
+    /// (2) a bare canvas is 300x150 as bitmap and as box. Chromium 158: `300x150:300x150`.
+    #[test]
+    fn audit_gfx_canvas_default_size() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c"></canvas>"##, r##"var c = document.getElementById('c'); var r = c.getBoundingClientRect(); return c.width + 'x' + c.height + ':' + r.width + 'x' + r.height;"##), r##"300x150:300x150"##);
+    }
+
+    /// (3) width/height attributes set the bitmap, CSS sets the box. Chromium 158: `10x20:100x50`.
+    #[test]
+    fn audit_gfx_canvas_attrs_vs_css_size() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="10" height="20" style="width:100px;height:50px"></canvas>"##, r##"var c = document.getElementById('c'); var r = c.getBoundingClientRect(); return c.width + 'x' + c.height + ':' + r.width + 'x' + r.height;"##), r##"10x20:100x50"##);
+    }
+
+    /// (3) a 10x10 bitmap in a 100x100 box: a fillRect(0,0,5,5) covers the box's top-left quarter. Chromium 158: [[255,0,0],[255,255,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_canvas_bitmap_scaled_on_screen() {
+        let got = audit_gfx_px(r##""##, r##"<canvas id="c" width="10" height="10" style="width:100px;height:100px;display:block"></canvas><script>var x = document.getElementById('c').getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 5, 5);</script>"##, r##""##, &[(25, 25), (75, 75), (75, 25)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (3) assigning width (even the same value) clears the bitmap. Chromium 158: `0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_width_set_clears() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 10, 10); C.width = C.width; return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (3) assigning width resets the context state (fillStyle back to #000000). Chromium 158: `#000000:50`.
+    #[test]
+    fn audit_gfx_canvas_width_set_resets_state() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; C.width = 50; return X.fillStyle + ':' + C.width;"##);
+        assert!(audit_gfx_nums(&got, r##"#000000:50"##, 3.0), "{got}");
+    }
+
+    /// (4) fillRect fills its rect. Chromium 158: `0,128,255,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_fillrect_pixel() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'rgb(0, 128, 255)'; X.fillRect(10, 10, 20, 20); return P(20, 20) + '/' + P(40, 40);"##);
+        assert!(audit_gfx_nums(&got, r##"0,128,255,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (4) strokeRect(10.5,10.5,20,20) lineWidth 1 inks the edge, not the middle. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_strokerect_pixel() {
+        let got = audit_gfx_cv(r##"X.strokeStyle = 'red'; X.strokeRect(10.5, 10.5, 20, 20); return P(10, 20) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (4) clearRect clears to transparent black. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_clearrect_pixel() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 50, 50); X.clearRect(10, 10, 10, 10); return P(15, 15) + '/' + P(30, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (5) fillStyle and strokeStyle default to #000000. Chromium 158: `#000000:#000000`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_default() {
+        let got = audit_gfx_cv(r##"return X.fillStyle + ':' + X.strokeStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#000000:#000000"##, 3.0), "{got}");
+    }
+
+    /// (5) a named colour reads back as hex. Chromium 158: `#ff0000`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_named() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#ff0000"##, 3.0), "{got}");
+    }
+
+    /// (5) #abc reads back as #aabbcc. Chromium 158: `#aabbcc`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_hex_short() {
+        let got = audit_gfx_cv(r##"X.fillStyle = '#ABC'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#aabbcc"##, 3.0), "{got}");
+    }
+
+    /// (5) an alpha colour reads back as rgba(). Chromium 158: `rgba(0, 0, 255, 0.5)`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_rgba() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'rgba(0,0,255,0.5)'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(0, 0, 255, 0.5)"##, 3.0), "{got}");
+    }
+
+    /// (5) hsl() reads back as hex. Chromium 158: `#00ff00`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_hsl() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'hsl(120, 100%, 50%)'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#00ff00"##, 3.0), "{got}");
+    }
+
+    /// (5) `transparent` reads back as rgba(0, 0, 0, 0). Chromium 158: `rgba(0, 0, 0, 0)`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_transparent() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'transparent'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(0, 0, 0, 0)"##, 3.0), "{got}");
+    }
+
+    /// (5) an invalid colour leaves the previous value. Chromium 158: `#ff0000`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillStyle = 'notacolour'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#ff0000"##, 3.0), "{got}");
+    }
+
+    /// (5) a gradient assigned reads back as the same CanvasGradient. Chromium 158: `true:true`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_gradient_object() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 10, 0); X.fillStyle = g; return (X.fillStyle === g) + ':' + (g instanceof CanvasGradient);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true"##, 3.0), "{got}");
+    }
+
+    /// (5) strokeStyle rgb with spaces and percentages reads back as hex. Chromium 158: `#ff0000`.
+    #[test]
+    fn audit_gfx_canvas_strokestyle_rgb_spaces() {
+        let got = audit_gfx_cv(r##"X.strokeStyle = 'rgb(100%, 0%, 0%)'; return X.strokeStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#ff0000"##, 3.0), "{got}");
+    }
+
+    /// (6) globalAlpha 0.5 red over transparent reads back 255,0,0,128. Chromium 158: `255,0,0,128`.
+    #[test]
+    fn audit_gfx_canvas_global_alpha_blend() {
+        let got = audit_gfx_cv(r##"X.globalAlpha = 0.5; X.fillStyle = 'red'; X.fillRect(0, 0, 10, 10); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,128"##, 3.0), "{got}");
+    }
+
+    /// (6) globalAlpha 2 and -1 are ignored. Chromium 158: `0.25`.
+    #[test]
+    fn audit_gfx_canvas_global_alpha_out_of_range() {
+        let got = audit_gfx_cv(r##"X.globalAlpha = 0.25; X.globalAlpha = 2; X.globalAlpha = -1; return X.globalAlpha;"##);
+        assert!(audit_gfx_nums(&got, r##"0.25"##, 3.0), "{got}");
+    }
+
+    /// (6) globalAlpha 0.5 blue over opaque red blends to 128,0,127,255. Chromium 158: `127,0,128,255`.
+    #[test]
+    fn audit_gfx_canvas_global_alpha_over_opaque() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 10, 10); X.globalAlpha = 0.5; X.fillStyle = 'blue'; X.fillRect(0, 0, 10, 10); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"127,0,128,255"##, 3.0), "{got}");
+    }
+
+    /// (7) line defaults: lineWidth 1, butt, miter, miterLimit 10. Chromium 158: `1,butt,miter,10`.
+    #[test]
+    fn audit_gfx_canvas_line_defaults() {
+        let got = audit_gfx_cv(r##"return [X.lineWidth, X.lineCap, X.lineJoin, X.miterLimit].join();"##);
+        assert!(audit_gfx_nums(&got, r##"1,butt,miter,10"##, 3.0), "{got}");
+    }
+
+    /// (7) lineWidth 0 / -1 and an unknown lineCap are ignored. Chromium 158: `4:round`.
+    #[test]
+    fn audit_gfx_canvas_line_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.lineWidth = 0; X.lineWidth = -1; X.lineCap = 'round'; X.lineCap = 'pointy'; return X.lineWidth + ':' + X.lineCap;"##);
+        assert!(audit_gfx_nums(&got, r##"4:round"##, 3.0), "{got}");
+    }
+
+    /// (7) a 10-wide horizontal line inks 5 px either side. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_thick_stroke() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 10; X.strokeStyle = 'red'; X.beginPath(); X.moveTo(10, 50); X.lineTo(90, 50); X.stroke(); return P(50, 46) + '/' + P(50, 58);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (7) lineCap square extends half the width past the end; butt does not. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_cap_square() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 10; X.lineCap = 'square'; X.beginPath(); X.moveTo(20, 20); X.lineTo(50, 20); X.stroke(); X.lineCap = 'butt'; X.beginPath(); X.moveTo(20, 60); X.lineTo(50, 60); X.stroke(); return P(53, 20) + '/' + P(53, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (7) lineCap round inks a half disc past the end. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_cap_round() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 20; X.lineCap = 'round'; X.beginPath(); X.moveTo(20, 50); X.lineTo(50, 50); X.stroke(); return P(56, 50) + '/' + P(58, 41);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (7) a right-angle miter join fills the outer corner; bevel leaves it empty. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_join_bevel_vs_miter() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 20; X.beginPath(); X.moveTo(10, 30); X.lineTo(40, 30); X.lineTo(40, 60); X.stroke(); X.lineJoin = 'bevel'; X.beginPath(); X.moveTo(55, 30); X.lineTo(85, 30); X.lineTo(85, 60); X.stroke(); return P(48, 22) + '/' + P(93, 22);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (8) setLineDash([5, 10]) reads back 5,10; an odd list is doubled. Chromium 158: `5,10/3,3`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_readback() {
+        let got = audit_gfx_cv(r##"X.setLineDash([5, 10]); var a = X.getLineDash().join(); X.setLineDash([3]); return a + '/' + X.getLineDash().join();"##);
+        assert!(audit_gfx_nums(&got, r##"5,10/3,3"##, 3.0), "{got}");
+    }
+
+    /// (8) a list with a negative is ignored. Chromium 158: `4,2`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_negative_ignored() {
+        let got = audit_gfx_cv(r##"X.setLineDash([4, 2]); X.setLineDash([1, -1]); return X.getLineDash().join();"##);
+        assert!(audit_gfx_nums(&got, r##"4,2"##, 3.0), "{got}");
+    }
+
+    /// (8) a [10, 10] dashed line inks the dash and leaves the gap. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_gap_empty() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.setLineDash([10, 10]); X.beginPath(); X.moveTo(0, 50); X.lineTo(100, 50); X.stroke(); return P(5, 50) + '/' + P(15, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (8) lineDashOffset 10 shifts the pattern by one dash. Chromium 158: `10:0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_offset() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.setLineDash([10, 10]); X.lineDashOffset = 10; X.beginPath(); X.moveTo(0, 50); X.lineTo(100, 50); X.stroke(); return X.lineDashOffset + ':' + P(5, 50) + '/' + P(15, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"10:0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) rect() then fill(). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_rect_fill() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(20, 20, 30, 30); X.fill(); return P(35, 35) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) arc(50,50,30,0,2π) fills the disc, not its bbox corner. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_arc_full_circle() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI * 2); X.fill(); return P(50, 50) + '/' + P(24, 24);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) arc(50,50,30,0,π) clockwise fills the lower half; anticlockwise the upper. Chromium 158: `0,0,0,255/0,0,0,0|0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_arc_anticlockwise() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI); X.fill(); var a = P(50, 70) + '/' + P(50, 30); X.clearRect(0, 0, 100, 100); X.beginPath(); X.arc(50, 50, 30, 0, Math.PI, true); X.fill(); return a + '|' + P(50, 70) + '/' + P(50, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0|0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) arcTo rounds a corner: the square's corner pixel stays empty. Chromium 158: `0,0,0,255/0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_arcto() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.moveTo(10, 90); X.lineTo(10, 10); X.arcTo(90, 10, 90, 90, 40); X.lineTo(90, 90); X.closePath(); X.fill(); return P(12, 12) + '/' + P(50, 50) + '/' + P(88, 12);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) ellipse(50,50,40,20) fills (50,65) but not (50,75). Chromium 158: `0,0,0,255/0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_ellipse() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.ellipse(50, 50, 40, 20, 0, 0, Math.PI * 2); X.fill(); return P(50, 65) + '/' + P(50, 75) + '/' + P(85, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) ellipse rotated π/2 is tall: (50,85) in, (85,50) out. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_ellipse_rotated() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.ellipse(50, 50, 40, 20, Math.PI / 2, 0, Math.PI * 2); X.fill(); return P(50, 85) + '/' + P(85, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) a quadratic curve's filled region. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_quadratic() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.moveTo(10, 90); X.quadraticCurveTo(50, 0, 90, 90); X.fill(); return P(50, 70) + '/' + P(50, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) a cubic curve's filled region. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_bezier() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.moveTo(10, 90); X.bezierCurveTo(10, 0, 90, 0, 90, 90); X.fill(); return P(50, 40) + '/' + P(50, 10);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) roundRect radius 20: the corner pixel empty, the edge midpoint filled. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_roundrect() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.roundRect(10, 10, 80, 80, 20); X.fill(); return P(12, 12) + '/' + P(50, 12);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) closePath strokes the closing edge. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_closepath_stroke() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.beginPath(); X.moveTo(20, 20); X.lineTo(80, 20); X.lineTo(80, 80); X.closePath(); X.stroke(); return P(50, 50) + '/' + P(30, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) a lineTo with no current point acts as moveTo (nothing stroked before it). Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_lineto_implicit_moveto() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.beginPath(); X.lineTo(10, 50); X.lineTo(90, 50); X.stroke(); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) beginPath discards the earlier subpaths. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_beginpath_discards() {
+        let got = audit_gfx_cv(r##"X.rect(0, 0, 20, 20); X.beginPath(); X.rect(50, 50, 20, 20); X.fill(); return P(10, 10) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (10) two same-direction nested squares: nonzero fills the hole. Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_fill_nonzero() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); X.fill(); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (10) the same path filled evenodd leaves the hole. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_fill_evenodd() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); X.fill('evenodd'); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (10) an opposite-direction inner square is a hole under nonzero. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_fill_nonzero_reversed() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.moveTo(30, 30); X.lineTo(30, 70); X.lineTo(70, 70); X.lineTo(70, 30); X.closePath(); X.fill(); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (11) clip to a rect: a full fill inks only inside. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_clip_rect() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(20, 20, 20, 20); X.clip(); X.fillRect(0, 0, 100, 100); return P(30, 30) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (11) restore drops a clip set after save. Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_clip_save_restore() {
+        let got = audit_gfx_cv(r##"X.save(); X.beginPath(); X.rect(20, 20, 20, 20); X.clip(); X.restore(); X.fillRect(0, 0, 100, 100); return P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (11) clip to a circle: the bbox corner stays empty. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_clip_circle() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI * 2); X.clip(); X.fillRect(0, 0, 100, 100); return P(50, 50) + '/' + P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (11) two clips intersect. Chromium 158: `0,0,0,255/0,0,0,0/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_clip_intersects() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(0, 0, 50, 100); X.clip(); X.beginPath(); X.rect(0, 0, 100, 50); X.clip(); X.fillRect(0, 0, 100, 100); return P(25, 25) + '/' + P(75, 25) + '/' + P(25, 75);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath inside / outside a rect. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 20, 20); return X.isPointInPath(15, 15) + ':' + X.isPointInPath(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath with 'evenodd' sees the hole. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path_evenodd() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); return X.isPointInPath(50, 50) + ':' + X.isPointInPath(50, 50, 'evenodd');"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath tests in device space: a path built under translate(50,0). Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path_transform() {
+        let got = audit_gfx_cv(r##"X.translate(50, 0); X.beginPath(); X.rect(0, 0, 10, 10); return X.isPointInPath(55, 5) + ':' + X.isPointInPath(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInStroke on and off a 10-wide line. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_stroke() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 10; X.beginPath(); X.moveTo(10, 50); X.lineTo(90, 50); return X.isPointInStroke(50, 53) + ':' + X.isPointInStroke(50, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath respects an arc's geometry, not its bbox. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path_circle() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI * 2); return X.isPointInPath(50, 50) + ':' + X.isPointInPath(24, 24);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (13) Path2D from SVG path data, filled. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_svg_string() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M10 10 h40 v40 h-40 Z'); X.fill(p); return P(30, 30) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) Path2D SVG data with an arc command. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_svg_arc_command() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M20 50 A30 30 0 0 1 80 50 Z'); X.fill(p); return P(50, 40) + '/' + P(50, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) addPath with a translate matrix. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_add_path_matrix() {
+        let got = audit_gfx_cv(r##"var a = new Path2D(); a.rect(0, 0, 10, 10); var b = new Path2D(); b.addPath(a, new DOMMatrix([1, 0, 0, 1, 50, 50])); X.fill(b); return P(55, 55) + '/' + P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) new Path2D(path) copies the path. Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path2d_copy_ctor() {
+        let got = audit_gfx_cv(r##"var a = new Path2D(); a.rect(20, 20, 10, 10); var b = new Path2D(a); X.fill(b); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (13) fill(path, 'evenodd') leaves the hole. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path2d_fill_rule() {
+        let got = audit_gfx_cv(r##"var p = new Path2D(); p.rect(10, 10, 80, 80); p.rect(30, 30, 40, 40); X.fill(p, 'evenodd'); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (13) isPointInPath(path, x, y). Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_path2d_is_point_in_path() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M0 0 h20 v20 h-20 Z'); return X.isPointInPath(p, 10, 10) + ':' + X.isPointInPath(p, 30, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (13) stroke(path). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_stroke() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M10 50 L90 50'); X.lineWidth = 6; X.stroke(p); return P(50, 50) + '/' + P(50, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) translate moves a fillRect. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_translate() {
+        let got = audit_gfx_cv(r##"X.translate(50, 50); X.fillRect(0, 0, 10, 10); return P(55, 55) + '/' + P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) rotate(π/2) maps (x, y) to (-y, x). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_rotate() {
+        let got = audit_gfx_cv(r##"X.translate(50, 50); X.rotate(Math.PI / 2); X.fillRect(0, 0, 30, 10); return P(45, 70) + '/' + P(70, 55);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) scale(2, 3) grows a fillRect. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_scale() {
+        let got = audit_gfx_cv(r##"X.scale(2, 3); X.fillRect(10, 10, 10, 10); return P(35, 50) + '/' + P(15, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) transform() multiplies onto the current matrix. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_transform_multiplies() {
+        let got = audit_gfx_cv(r##"X.translate(10, 0); X.transform(1, 0, 0, 1, 20, 0); X.fillRect(0, 0, 5, 5); return P(32, 2) + '/' + P(12, 2);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) setTransform replaces the matrix. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_set_transform() {
+        let got = audit_gfx_cv(r##"X.translate(40, 40); X.setTransform(1, 0, 0, 1, 10, 10); X.fillRect(0, 0, 5, 5); return P(12, 12) + '/' + P(42, 42);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) resetTransform answers the identity. Chromium 158: `1,0,0,1,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_reset_transform() {
+        let got = audit_gfx_cv(r##"X.scale(3, 3); X.resetTransform(); var m = X.getTransform(); return [m.a, m.b, m.c, m.d, m.e, m.f].join();"##);
+        assert!(audit_gfx_nums(&got, r##"1,0,0,1,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) getTransform() is a DOMMatrix with the CTM. Chromium 158: `true:2,2,7,8`.
+    #[test]
+    fn audit_gfx_canvas_transform_get_transform() {
+        let got = audit_gfx_cv(r##"X.translate(7, 8); X.scale(2, 2); var m = X.getTransform(); return (m instanceof DOMMatrix) + ':' + [m.a, m.d, m.e, m.f].join();"##);
+        assert!(audit_gfx_nums(&got, r##"true:2,2,7,8"##, 3.0), "{got}");
+    }
+
+    /// (14) save/restore restores the matrix and fillStyle. Chromium 158: `255,0,0,255:0`.
+    #[test]
+    fn audit_gfx_canvas_transform_save_restore_stack() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.save(); X.translate(20, 0); X.fillStyle = 'blue'; X.restore(); X.fillRect(0, 0, 5, 5); return P(2, 2) + ':' + X.getTransform().e;"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255:0"##, 3.0), "{got}");
+    }
+
+    /// (14) setTransform(DOMMatrix-init dict). Chromium 158: `30,40`.
+    #[test]
+    fn audit_gfx_canvas_transform_set_transform_matrix() {
+        let got = audit_gfx_cv(r##"X.setTransform({ a: 1, b: 0, c: 0, d: 1, e: 30, f: 40 }); var m = X.getTransform(); return m.e + ',' + m.f;"##);
+        assert!(audit_gfx_nums(&got, r##"30,40"##, 3.0), "{got}");
+    }
+
+    /// (15) fillText inks inside its run. Chromium 158: `true`.
+    #[test]
+    fn audit_gfx_canvas_text_fill_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.fillText('MMM', 10, 50); var d = X.getImageData(10, 20, 60, 35).data; var n = 0; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n > 100;"##);
+        assert!(audit_gfx_nums(&got, r##"true"##, 3.0), "{got}");
+    }
+
+    /// (15) strokeText inks. Chromium 158: `true`.
+    #[test]
+    fn audit_gfx_canvas_text_stroke_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.strokeText('MMM', 10, 50); var d = X.getImageData(10, 20, 60, 35).data; var n = 0; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n > 20;"##);
+        assert!(audit_gfx_nums(&got, r##"true"##, 3.0), "{got}");
+    }
+
+    /// (15) the default font is `10px sans-serif`. Chromium 158: `10px sans-serif`.
+    #[test]
+    fn audit_gfx_canvas_text_font_default() {
+        let got = audit_gfx_cv(r##"return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"10px sans-serif"##, 3.0), "{got}");
+    }
+
+    /// (15) `bold 20px serif` reads back as written. Chromium 158: `bold 20px serif`.
+    #[test]
+    fn audit_gfx_canvas_text_font_readback() {
+        let got = audit_gfx_cv(r##"X.font = 'bold 20px serif'; return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"bold 20px serif"##, 3.0), "{got}");
+    }
+
+    /// (15) a font with a line-height reads back without it, size in px. Chromium 158: `italic 16px monospace`.
+    #[test]
+    fn audit_gfx_canvas_text_font_readback_em_line_height() {
+        let got = audit_gfx_cv(r##"X.font = 'italic 12pt/2 monospace'; return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"italic 16px monospace"##, 3.0), "{got}");
+    }
+
+    /// (15) an invalid font leaves the previous value. Chromium 158: `20px serif`.
+    #[test]
+    fn audit_gfx_canvas_text_font_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.font = '20px serif'; X.font = 'nonsense'; return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"20px serif"##, 3.0), "{got}");
+    }
+
+    /// (15) textAlign start, textBaseline alphabetic, direction inherit. Chromium 158: `start:alphabetic:inherit`.
+    #[test]
+    fn audit_gfx_canvas_text_align_baseline_defaults() {
+        let got = audit_gfx_cv(r##"return X.textAlign + ':' + X.textBaseline + ':' + X.direction;"##);
+        assert!(audit_gfx_nums(&got, r##"start:alphabetic:inherit"##, 3.0), "{got}");
+    }
+
+    /// (15) an unknown textAlign is ignored. Chromium 158: `center`.
+    #[test]
+    fn audit_gfx_canvas_text_align_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.textAlign = 'center'; X.textAlign = 'middle'; return X.textAlign;"##);
+        assert!(audit_gfx_nums(&got, r##"center"##, 3.0), "{got}");
+    }
+
+    /// (15) textAlign center: the ink straddles x. Chromium 158: `true:true`.
+    #[test]
+    fn audit_gfx_canvas_text_align_center_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.textAlign = 'center'; X.fillText('MMM', 50, 60); var l = X.getImageData(0, 30, 50, 35).data, r = X.getImageData(50, 30, 50, 35).data; var a = 0, b = 0; for (var i = 3; i < l.length; i += 4) { if (l[i] > 128) a++; if (r[i] > 128) b++; } return (a > 50) + ':' + (b > 50);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) textAlign right: no ink right of x. Chromium 158: `0`.
+    #[test]
+    fn audit_gfx_canvas_text_align_right_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.textAlign = 'right'; X.fillText('MMM', 50, 60); var r = X.getImageData(52, 20, 48, 50).data; var b = 0; for (var i = 3; i < r.length; i += 4) if (r[i] > 128) b++; return b;"##);
+        assert!(audit_gfx_nums(&got, r##"0"##, 3.0), "{got}");
+    }
+
+    /// (15) textBaseline top: the ink is below y. Chromium 158: `0:true`.
+    #[test]
+    fn audit_gfx_canvas_text_baseline_top_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.textBaseline = 'top'; X.fillText('MMM', 10, 50); var u = X.getImageData(0, 20, 100, 28).data, d = X.getImageData(0, 52, 100, 30).data; var a = 0, b = 0; for (var i = 3; i < u.length; i += 4) if (u[i] > 128) a++; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) b++; return a + ':' + (b > 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0:true"##, 3.0), "{got}");
+    }
+
+    /// (15) measureText: '' is 0, 'WW' wider than 'ii', width grows with font size. Chromium 158: `0:true:true`.
+    #[test]
+    fn audit_gfx_canvas_measure_text_relations() {
+        let got = audit_gfx_cv(r##"X.font = '20px sans-serif'; var e = X.measureText('').width, ii = X.measureText('ii').width, ww = X.measureText('WW').width; X.font = '40px sans-serif'; var w2 = X.measureText('WW').width; return e + ':' + (ww > ii) + ':' + (Math.abs(w2 - 2 * ww) < 2);"##);
+        assert!(audit_gfx_nums(&got, r##"0:true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) measureText's actualBoundingBox fields: ascent > 0, descent of 'x' about 0, left+right about the width. Chromium 158: `true:true:true`.
+    #[test]
+    fn audit_gfx_canvas_measure_text_bbox_fields() {
+        let got = audit_gfx_cv(r##"X.font = '40px sans-serif'; var m = X.measureText('x'); return (m.actualBoundingBoxAscent > 10) + ':' + (Math.abs(m.actualBoundingBoxDescent) < 3) + ':' + (Math.abs(m.actualBoundingBoxLeft + m.actualBoundingBoxRight - m.width) < 6);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) fontBoundingBoxAscent + Descent exceeds the em's 0.9 and stays under 1.5 em. Chromium 158: `true:true`.
+    #[test]
+    fn audit_gfx_canvas_measure_text_font_box() {
+        let got = audit_gfx_cv(r##"X.font = '40px sans-serif'; var m = X.measureText('x'); var h = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent; return (h > 36) + ':' + (h < 60);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) fillText's maxWidth narrows the ink to it. Chromium 158: `0`.
+    #[test]
+    fn audit_gfx_canvas_text_max_width() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.fillText('MMMMMMMM', 0, 50, 40); var d = X.getImageData(45, 20, 55, 40).data; var n = 0; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n;"##);
+        assert!(audit_gfx_nums(&got, r##"0"##, 3.0), "{got}");
+    }
+
+    /// (16) drawImage of a loaded data: PNG `<img>` (4x4: left red, right blue). Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_img() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 4; c.height = 4; var x = c.getContext('2d'); x.drawImage(im, 0, 0); L(Array.from(x.getImageData(0, 0, 1, 1).data).join() + '/' + Array.from(x.getImageData(3, 3, 1, 1).data).join()); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"255,0,0,255/0,0,255,255"##, 400), r##"255,0,0,255/0,0,255,255"##);
+    }
+
+    /// (16) drawImage 9-argument form (smoothing off): the source's blue half into the whole destination. Chromium 158: `0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_9arg() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 8; c.height = 8; var x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 2, 0, 2, 4, 0, 0, 8, 8); L(Array.from(x.getImageData(1, 1, 1, 1).data).join()); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"0,0,255,255"##, 400), r##"0,0,255,255"##);
+    }
+
+    /// (16) drawImage 5-argument scale-up with imageSmoothingEnabled false is nearest-neighbour. Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_smoothing_off() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 40; c.height = 40; var x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, 40, 40); L(Array.from(x.getImageData(19, 20, 1, 1).data).join() + '/' + Array.from(x.getImageData(20, 20, 1, 1).data).join()); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"255,0,0,255/0,0,255,255"##, 400), r##"255,0,0,255/0,0,255,255"##);
+    }
+
+    /// (16) an img from a data: URL decodes asynchronously; drawImage in onload draws (img.complete then true). Chromium 158: `complete:true:4`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_complete_sync() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { L('complete:' + im.complete + ':' + im.naturalWidth); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"complete:true:4"##, 400), r##"complete:true:4"##);
+    }
+
+    /// (16) drawImage of another canvas. Chromium 158: `0,255,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_canvas() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; var y = s.getContext('2d'); y.fillStyle = 'lime'; y.fillRect(0, 0, 10, 10); X.drawImage(s, 30, 30); return P(35, 35) + '/' + P(45, 45);"##);
+        assert!(audit_gfx_nums(&got, r##"0,255,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (16) drawImage of a canvas, 5-argument form scales it. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_canvas_scaled() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; s.getContext('2d').fillRect(0, 0, 10, 10); X.drawImage(s, 0, 0, 50, 50); return P(45, 45) + '/' + P(55, 55);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (16) imageSmoothingEnabled defaults true, quality low. Chromium 158: `true:low`.
+    #[test]
+    fn audit_gfx_canvas_image_smoothing_default() {
+        let got = audit_gfx_cv(r##"return X.imageSmoothingEnabled + ':' + X.imageSmoothingQuality;"##);
+        assert!(audit_gfx_nums(&got, r##"true:low"##, 3.0), "{got}");
+    }
+
+    /// (16) drawImage of a non-image throws TypeError. Chromium 158: `TypeError`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_bad_arg_throws() {
+        let got = audit_gfx_cv(r##"try { X.drawImage({}, 0, 0); return 'no'; } catch (e) { return e.name; }"##);
+        assert!(audit_gfx_nums(&got, r##"TypeError"##, 3.0), "{got}");
+    }
+
+    /// (17) createImageData(2, 3): 24 zero bytes. Chromium 158: `2x3:24:true:true`.
+    #[test]
+    fn audit_gfx_canvas_create_image_data() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(2, 3); var z = true; for (var i = 0; i < d.data.length; i++) if (d.data[i]) z = false; return d.width + 'x' + d.height + ':' + d.data.length + ':' + z + ':' + (d.data instanceof Uint8ClampedArray);"##);
+        assert!(audit_gfx_nums(&got, r##"2x3:24:true:true"##, 3.0), "{got}");
+    }
+
+    /// (17) getImageData beyond the bitmap reads transparent. Chromium 158: `0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_get_image_data_outside() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 100, 100); return Array.from(X.getImageData(95, 95, 10, 10).data.slice(-4)).join();"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (17) putImageData then getImageData round-trips opaque values. Chromium 158: `10,200,30,255`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_roundtrip_opaque() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(1, 1); d.data.set([10, 200, 30, 255]); X.putImageData(d, 5, 5); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"10,200,30,255"##, 3.0), "{got}");
+    }
+
+    /// (17) a half-transparent pixel round-trips through the premultiplied store. Chromium 158: `199,100,50,128`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_premultiplied_roundtrip() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(1, 1); d.data.set([200, 100, 50, 128]); X.putImageData(d, 5, 5); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"199,100,50,128"##, 3.0), "{got}");
+    }
+
+    /// (17) putImageData with a dirty rect writes only that part. Chromium 158: `0,0,0,0/255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_dirty_rect() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(10, 10); for (var i = 0; i < d.data.length; i += 4) { d.data[i] = 255; d.data[i + 3] = 255; } X.putImageData(d, 0, 0, 5, 5, 5, 5); return P(2, 2) + '/' + P(7, 7);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/255,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (17) putImageData ignores the transform and globalAlpha. Chromium 158: `0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_ignores_transform() {
+        let got = audit_gfx_cv(r##"X.translate(50, 50); X.globalAlpha = 0.2; var d = X.createImageData(1, 1); d.data.set([0, 0, 255, 255]); X.putImageData(d, 1, 1); return P(1, 1);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (17) new ImageData(0, 1) throws IndexSizeError; a data length not 4*w*h throws. Chromium 158: `IndexSizeError:InvalidStateError`.
+    #[test]
+    fn audit_gfx_canvas_image_data_ctor_errors() {
+        let got = audit_gfx_cv(r##"var a, b; try { new ImageData(0, 1); a = 'no'; } catch (e) { a = e.name; } try { new ImageData(new Uint8ClampedArray(7), 1); b = 'no'; } catch (e) { b = e.name; } return a + ':' + b;"##);
+        assert!(audit_gfx_nums(&got, r##"IndexSizeError:InvalidStateError"##, 3.0), "{got}");
+    }
+
+    /// (17) getImageData with a zero width throws IndexSizeError. Chromium 158: `IndexSizeError`.
+    #[test]
+    fn audit_gfx_canvas_get_image_data_zero_throws() {
+        let got = audit_gfx_cv(r##"try { X.getImageData(0, 0, 0, 1); return 'no'; } catch (e) { return e.name; }"##);
+        assert!(audit_gfx_nums(&got, r##"IndexSizeError"##, 3.0), "{got}");
+    }
+
+    /// (18) globalCompositeOperation defaults to source-over; an unknown value is ignored. Chromium 158: `source-over:multiply`.
+    #[test]
+    fn audit_gfx_canvas_composite_default() {
+        let got = audit_gfx_cv(r##"var a = X.globalCompositeOperation; X.globalCompositeOperation = 'multiply'; X.globalCompositeOperation = 'bogus'; return a + ':' + X.globalCompositeOperation;"##);
+        assert!(audit_gfx_nums(&got, r##"source-over:multiply"##, 3.0), "{got}");
+    }
+
+    /// (18) destination-out erases where drawn. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_destination_out() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 100, 100); X.globalCompositeOperation = 'destination-out'; X.fillRect(0, 0, 50, 50); return P(25, 25) + '/' + P(75, 75);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (18) lighter adds: red + blue = magenta. Chromium 158: `255,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_lighter() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'lighter'; X.fillStyle = 'blue'; X.fillRect(0, 0, 50, 50); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (18) multiply: yellow x cyan = green. Chromium 158: `0,255,0,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_multiply() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'yellow'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'multiply'; X.fillStyle = 'cyan'; X.fillRect(0, 0, 50, 50); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,255,0,255"##, 3.0), "{got}");
+    }
+
+    /// (18) source-in keeps the source only where the destination was, clears the rest. Chromium 158: `255,0,0,255/0,0,0,0/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_composite_source_in() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'source-in'; X.fillStyle = 'red'; X.fillRect(25, 25, 50, 50); return P(30, 30) + '/' + P(10, 10) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (18) copy replaces everything, clearing outside the shape. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_composite_copy() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 100, 100); X.globalCompositeOperation = 'copy'; X.fillStyle = 'red'; X.fillRect(0, 0, 10, 10); return P(5, 5) + '/' + P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (19) shadow defaults. Chromium 158: `rgba(0, 0, 0, 0)|0|0|0`.
+    #[test]
+    fn audit_gfx_canvas_shadow_defaults() {
+        let got = audit_gfx_cv(r##"return [X.shadowColor, X.shadowBlur, X.shadowOffsetX, X.shadowOffsetY].join('|');"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(0, 0, 0, 0)|0|0|0"##, 3.0), "{got}");
+    }
+
+    /// (19) a hard shadow offset by (20, 20) paints in the shadow colour. Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_shadow_offset_pixel() {
+        let got = audit_gfx_cv(r##"X.shadowColor = 'blue'; X.shadowOffsetX = 20; X.shadowOffsetY = 20; X.fillStyle = 'red'; X.fillRect(10, 10, 20, 20); return P(20, 20) + '/' + P(45, 45);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (19) shadowBlur 10 spreads the shadow past the hard edge. Chromium 158: `true:10`.
+    #[test]
+    fn audit_gfx_canvas_shadow_blur_spreads() {
+        let got = audit_gfx_cv(r##"X.shadowColor = 'black'; X.shadowBlur = 10; X.fillStyle = 'red'; X.fillRect(30, 30, 40, 40); return (X.getImageData(25, 50, 1, 1).data[3] > 0) + ':' + X.shadowBlur;"##);
+        assert!(audit_gfx_nums(&got, r##"true:10"##, 3.0), "{got}");
+    }
+
+    /// (19) shadowColor readback. Chromium 158: `rgba(255, 0, 0, 0.5)|#00ff00`.
+    #[test]
+    fn audit_gfx_canvas_shadow_color_readback() {
+        let got = audit_gfx_cv(r##"X.shadowColor = 'rgba(255,0,0,0.5)'; var a = X.shadowColor; X.shadowColor = 'lime'; return a + '|' + X.shadowColor;"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(255, 0, 0, 0.5)|#00ff00"##, 3.0), "{got}");
+    }
+
+    /// (20) a red-to-blue linear gradient: red at the left, blue at the right. Chromium 158: `251,0,4,255/4,0,251,255`.
+    #[test]
+    fn audit_gfx_canvas_linear_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 10); return P(1, 5) + '/' + P(98, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"251,0,4,255/4,0,251,255"##, 8.0), "{got}");
+    }
+
+    /// (20) the gradient's midpoint is the even mix. Chromium 158: `126,0,129,255`.
+    #[test]
+    fn audit_gfx_canvas_linear_gradient_mid() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 10); return P(50, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"126,0,129,255"##, 6.0), "{got}");
+    }
+
+    /// (20) a radial gradient: the centre stop and the outer stop beyond r1. Chromium 158: `250,0,4,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_radial_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createRadialGradient(50, 50, 0, 50, 50, 40); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 100); return P(50, 50) + '/' + P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"250,0,4,255/0,0,255,255"##, 8.0), "{got}");
+    }
+
+    /// (20) a conic gradient from angle 0: red just past east, blue just before. Chromium 158: `252,0,2,255/1,0,253,255`.
+    #[test]
+    fn audit_gfx_canvas_conic_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createConicGradient(0, 50, 50); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 100); return P(90, 52) + '/' + P(90, 48);"##);
+        assert!(audit_gfx_nums(&got, r##"252,0,2,255/1,0,253,255"##, 16.0), "{got}");
+    }
+
+    /// (20) addColorStop with an invalid colour throws SyntaxError; an offset of 2 throws IndexSizeError. Chromium 158: `SyntaxError:IndexSizeError`.
+    #[test]
+    fn audit_gfx_canvas_gradient_stop_errors() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 1, 0), a, b; try { g.addColorStop(0, 'nope'); a = 'no'; } catch (e) { a = e.name; } try { g.addColorStop(2, 'red'); b = 'no'; } catch (e) { b = e.name; } return a + ':' + b;"##);
+        assert!(audit_gfx_nums(&got, r##"SyntaxError:IndexSizeError"##, 3.0), "{got}");
+    }
+
+    /// (20) a gradient with no stops paints transparent black. Chromium 158: `0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_gradient_no_stops_transparent() {
+        let got = audit_gfx_cv(r##"X.fillStyle = X.createLinearGradient(0, 0, 100, 0); X.fillRect(0, 0, 100, 100); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) createPattern of a 2x2 canvas (red top-left) repeats. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_pattern_repeat() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 2; s.height = 2; var y = s.getContext('2d'); y.fillStyle = 'red'; y.fillRect(0, 0, 1, 1); X.fillStyle = X.createPattern(s, 'repeat'); X.fillRect(0, 0, 100, 100); return P(10, 10) + '/' + P(11, 10);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) a no-repeat pattern paints its tile once. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_pattern_no_repeat() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; s.getContext('2d').fillRect(0, 0, 10, 10); X.fillStyle = X.createPattern(s, 'no-repeat'); X.fillRect(0, 0, 100, 100); return P(5, 5) + '/' + P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) repeat-x tiles across, not down. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_pattern_repeat_x() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; s.getContext('2d').fillRect(0, 0, 10, 10); X.fillStyle = X.createPattern(s, 'repeat-x'); X.fillRect(0, 0, 100, 100); return P(55, 5) + '/' + P(5, 55);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) an invalid repetition throws SyntaxError; '' means repeat. Chromium 158: `SyntaxError:true`.
+    #[test]
+    fn audit_gfx_canvas_pattern_invalid_repetition() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); var a; try { X.createPattern(s, 'diagonal'); a = 'no'; } catch (e) { a = e.name; } return a + ':' + (X.createPattern(s, '') instanceof CanvasPattern);"##);
+        assert!(audit_gfx_nums(&got, r##"SyntaxError:true"##, 3.0), "{got}");
+    }
+
+    /// (22) filter defaults to none and reads back an assigned value. Chromium 158: `none|blur(2px)`.
+    #[test]
+    fn audit_gfx_canvas_filter_property() {
+        let got = audit_gfx_cv(r##"var a = X.filter; X.filter = 'blur(2px)'; return a + '|' + X.filter;"##);
+        assert!(audit_gfx_nums(&got, r##"none|blur(2px)"##, 3.0), "{got}");
+    }
+
+    /// (23) toDataURL() is a PNG data URL. Chromium 158: `data:image/png;base64,`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_png() {
+        let got = audit_gfx_cv(r##"return C.toDataURL().slice(0, 22);"##);
+        assert!(audit_gfx_nums(&got, r##"data:image/png;base64,"##, 3.0), "{got}");
+    }
+
+    /// (23) KNOWN DEFECT: toDataURL('image/jpeg', 0.5) is a JPEG data URL. Chromium 158: `data:image/jpeg;base64,`. Today: `data:image/png;base64,i`. Cause: `canvas_to_data_url` (handlers/aether/src/js/canvas.rs:1562-1572) falls back to PNG for every type but image/png (pixel_core has a PNG encoder only). Owed AETHER-CANVAS-JPEG-ENCODE.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_jpeg_known_defect() {
+        assert_eq!(audit_gfx_cv(r##"return C.toDataURL('image/jpeg', 0.5).slice(0, 23);"##), r##"data:image/png;base64,i"##, "today (Chromium: data:image/jpeg;base64,)");
+    }
+
+    /// (23) an unsupported type falls back to PNG. Chromium 158: `data:image/png;base64,`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_unknown_type() {
+        let got = audit_gfx_cv(r##"return C.toDataURL('image/bogus').slice(0, 22);"##);
+        assert!(audit_gfx_nums(&got, r##"data:image/png;base64,"##, 3.0), "{got}");
+    }
+
+    /// (23) the PNG decodes: its base64 starts with the PNG signature. Chromium 158: `iVBORw0K`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_roundtrip_header() {
+        let got = audit_gfx_cv(r##"return C.toDataURL().slice(22, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"iVBORw0K"##, 3.0), "{got}");
+    }
+
+    /// (23) a zero-size canvas's toDataURL is `data:,`. Chromium 158: `data:,`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_zero_size() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var c = document.createElement('canvas'); c.width = 0; return c.toDataURL();"##), r##"data:,"##);
+    }
+
+    /// (23) toBlob calls back with an image/png Blob. Chromium 158: `blob:true:image/png:true`.
+    #[test]
+    fn audit_gfx_canvas_to_blob_callback() {
+        let mut e = audit_js_page("", r##""##, r##"var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { L('blob:' + (b instanceof Blob) + ':' + b.type + ':' + (b.size > 0)); })"##);
+        assert_eq!(live_loop_frames(&mut e, r##"blob:true:image/png:true"##, 400), r##"blob:true:image/png:true"##);
+    }
+
+    /// (24) OffscreenCanvas: a 2d context that draws and reads back. Chromium 158: `true:255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_offscreen_draws() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var o = new OffscreenCanvas(10, 10); var x = o.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10); return (x instanceof OffscreenCanvasRenderingContext2D) + ':' + Array.from(x.getImageData(5, 5, 1, 1).data).join();"##), r##"true:255,0,0,255"##);
+    }
+
+    /// (24) KNOWN DEFECT: transferControlToOffscreen is a function and answers an OffscreenCanvas of the element's size. Chromium 158: `true:20x30`. Today: `absent`. Cause: HTMLCanvasElement gets getContext / toDataURL / width / height only (handlers/aether/src/js/canvas.rs:2067-2072); no transferControlToOffscreen. Owed AETHER-CANVAS-TRANSFER-CONTROL.
+    #[test]
+    fn audit_gfx_canvas_transfer_control_to_offscreen_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="20" height="30"></canvas>"##, r##"var c = document.getElementById('c'); if (typeof c.transferControlToOffscreen !== 'function') return 'absent'; var o = c.transferControlToOffscreen(); return (o instanceof OffscreenCanvas) + ':' + o.width + 'x' + o.height;"##), r##"absent"##, "today (Chromium: true:20x30)");
+    }
+
+    /// (25) the devicePixelRatio idiom: width = css*dpr, scale(dpr, dpr), the drawing lands in CSS units. Chromium 158: `1:100:0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_dpr_idiom() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" style="width:100px;height:50px"></canvas>"##, r##"var c = document.getElementById('c'); var d = window.devicePixelRatio || 1; c.width = 100 * d; c.height = 50 * d; var x = c.getContext('2d'); x.scale(d, d); x.fillRect(50, 0, 50, 50); return d + ':' + c.width + ':' + Array.from(x.getImageData(75 * d, 25 * d, 1, 1).data).join();"##), r##"1:100:0,0,0,255"##);
+    }
+
+    /// (26) a requestAnimationFrame drawing loop runs frame after frame. Chromium 158: `f3:number:255`.
+    #[test]
+    fn audit_gfx_canvas_raf_loop_frames() {
+        let mut e = audit_js_page("", r##"<canvas id="c" width="10" height="10"></canvas>"##, r##"var n = 0; var x = document.getElementById('c').getContext('2d'); function f(t) { n++; x.fillRect(0, 0, n, 1); if (n < 3) requestAnimationFrame(f); else L('f' + n + ':' + (typeof t) + ':' + x.getImageData(2, 0, 1, 1).data[3]); } requestAnimationFrame(f)"##);
+        assert_eq!(live_loop_frames(&mut e, r##"f3:number:255"##, 400), r##"f3:number:255"##);
+    }
+
+    /// (26) a canvas drawn by an inline script paints on screen. Chromium 158: [[0,0,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_canvas_drawn_paints_on_screen() {
+        let got = audit_gfx_px(r##""##, r##"<canvas id="c" width="100" height="100" style="display:block"></canvas><script>var x = document.getElementById('c').getContext('2d'); x.fillStyle = 'rgb(0, 0, 255)'; x.beginPath(); x.arc(50, 50, 30, 0, Math.PI * 2); x.fill();</script>"##, r##""##, &[(50, 50), (25, 25)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (27) reset() clears the bitmap and the state. Chromium 158: `0,0,0,0:#000000:0`.
+    #[test]
+    fn audit_gfx_canvas_reset() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.translate(5, 5); X.fillRect(0, 0, 10, 10); X.reset(); return P(7, 7) + ':' + X.fillStyle + ':' + X.getTransform().e;"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0:#000000:0"##, 3.0), "{got}");
+    }
+
+    /// (28) KNOWN DEFECT: an inline svg with no size is 300x150. Chromium 158: `300x150`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_default_size_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 300x150)");
+    }
+
+    /// (29) KNOWN DEFECT: width/height attributes size the box. Chromium 158: `120x40`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_attr_size_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 120x40)");
+    }
+
+    /// (29) CSS width/height beat the attributes. Chromium 158: `60x30`.
+    #[test]
+    fn audit_gfx_svg_css_size_wins() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40" style="width:60px;height:30px"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"60x30"##);
+    }
+
+    /// (32) KNOWN DEFECT: CSS width with a viewBox: the height follows the viewBox ratio. Chromium 158: `200x100`. Today: `200x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_css_width_viewbox_ratio_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 20 10" style="width:200px"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"200x0"##, "today (Chromium: 200x100)");
+    }
+
+    /// (28) KNOWN DEFECT: an inline svg's computed display is inline. Chromium 158: `inline`. Today: `block`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_inline_display_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"return getComputedStyle(document.getElementById('s')).display;"##), r##"block"##, "today (Chromium: inline)");
+    }
+
+    /// (33) KNOWN DEFECT: a rect paints its fill. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_rect_paints_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><rect x="20" y="20" width="60" height="60" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (30) KNOWN DEFECT: viewBox 0 0 20 10 in 200x100: a rect at x=10 fills the right half. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_viewbox_scaling_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100" viewBox="0 0 20 10"><rect x="10" width="10" height="10" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(150, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (33) KNOWN DEFECT: circle fills the disc, not its bbox corner. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_circle_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><circle cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (15, 15)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (34) KNOWN DEFECT: path M L H V Z. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_path_abs_lines_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><path d="M10 10 L90 10 V90 H10 Z" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (35) KNOWN DEFECT: a CSS rule beats the fill presentation attribute. Chromium 158: [[0,0,255]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_fill_attr_vs_css_rule_known_defect() {
+        let got = audit_gfx_px(r##"#r { fill: rgb(0, 0, 255) }"##, r##"<svg width="200" height="100"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (35) KNOWN DEFECT: fill=currentColor takes the CSS color. Chromium 158: [[0,128,0]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_current_color_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<div style="color: rgb(0, 128, 0)"><svg width="200" height="100"><rect width="100" height="100" fill="currentColor"/></svg></div>"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (36) KNOWN DEFECT: transform translate. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_transform_translate_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><rect width="20" height="20" fill="rgb(255, 0, 0)" transform="translate(100 50)"/></svg>"##, r##""##, &[(110, 60), (10, 10)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (37) KNOWN DEFECT: <use href> clones a <defs> shape. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_use_href_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><rect id="d" width="40" height="40" fill="rgb(255, 0, 0)"/></defs><use href="#d" x="100" y="20"/></svg>"##, r##""##, &[(120, 40), (20, 20)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (38) KNOWN DEFECT: a <symbol> with a viewBox scaled by <use> width/height. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_symbol_viewbox_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><symbol id="i" viewBox="0 0 10 10"><rect width="10" height="10" fill="rgb(255, 0, 0)"/></symbol><use href="#i" x="100" width="80" height="80"/></svg>"##, r##""##, &[(170, 70), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (39) KNOWN DEFECT: linearGradient (objectBoundingBox default): red at the left, blue at the right. Chromium 158: [[252,0,4],[3,0,251]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_linear_gradient_bbox_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect x="100" width="100" height="100" fill="url(#g)"/></svg>"##, r##""##, &[(101, 50), (198, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (41) KNOWN DEFECT: clip-path=url(#c) clips to a circle. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_clip_path_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><clipPath id="c"><circle cx="50" cy="50" r="30"/></clipPath></defs><rect width="100" height="100" fill="rgb(255, 0, 0)" clip-path="url(#c)"/></svg>"##, r##""##, &[(50, 50), (10, 10)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (42) KNOWN DEFECT: a mask's black half hides, its white half shows. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_mask_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><mask id="m"><rect width="50" height="100" fill="white"/><rect x="50" width="50" height="100" fill="black"/></mask></defs><rect width="100" height="100" fill="rgb(255, 0, 0)" mask="url(#m)"/></svg>"##, r##""##, &[(25, 50), (75, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (43) KNOWN DEFECT: marker-end draws its marker at the line's end. Chromium 158: [[0,0,255],[255,0,0]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_marker_end_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><marker id="m" markerWidth="20" markerHeight="20" refX="10" refY="10" markerUnits="userSpaceOnUse"><rect width="20" height="20" fill="rgb(0, 0, 255)"/></marker></defs><line x1="20" y1="50" x2="150" y2="50" stroke="rgb(255, 0, 0)" stroke-width="2" marker-end="url(#m)"/></svg>"##, r##""##, &[(155, 45), (100, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (44) KNOWN DEFECT: <text> paints glyph ink inside the svg. Chromium 158: 917. Today: no red ink. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_text_ink_known_defect() {
+        let mut e = audit_css_engine(r##""##, r##"<svg width="200" height="100" id="s"><text x="10" y="60" font-size="40" fill="rgb(255, 0, 0)">MMM</text></svg>"##);
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: no red ink");
+    }
+
+    /// (46) KNOWN DEFECT: <foreignObject> lays out HTML inside. Chromium 158: [[0,128,0],[255,255,255]]. Today: [[255,255,255],[0,128,0]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_foreign_object_html_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><foreignObject x="100" y="0" width="100" height="100"><div style="width:100px;height:100px;background:rgb(0, 128, 0)"></div></foreignObject></svg>"##, r##""##, &[(150, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (0, 128, 0)], 8), "today {got:?}");
+    }
+
+    /// (48) KNOWN DEFECT: an icon with fill=currentColor in a red-coloured link. Chromium 158: [[255,0,0]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_icon_current_color_css_known_defect() {
+        let got = audit_gfx_px(r##"a { color: rgb(255, 0, 0) }"##, r##"<a href="#x"><svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><rect width="24" height="24"/></svg></a>"##, r##""##, &[(20, 20)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (48) KNOWN DEFECT: width=1em height=1em follows the font-size. Chromium 158: `32x32`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_icon_1em_scales_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<span style="font-size:32px"><svg id="s" width="1em" height="1em" viewBox="0 0 24 24"></svg></span>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 32x32)");
+    }
+
+    /// (48) KNOWN DEFECT: an icon in a button widens the button by the icon's width. Chromium 158: `20`. Today: `379`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_icon_in_button_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<button id="a" style="padding:0;border:0;font:16px sans-serif">Go</button><br><button id="b" style="padding:0;border:0;font:16px sans-serif"><svg width="20" height="20"></svg>Go</button>"##, r##"var a = document.getElementById('a').getBoundingClientRect().width, b = document.getElementById('b').getBoundingClientRect().width; return Math.round(b - a);"##), r##"379"##, "today (Chromium: 20)");
+    }
+
+    /// (48) KNOWN DEFECT: an svg flex item keeps its width beside a growing sibling. Chromium 158: `24x24`. Today: `0x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_icon_flex_item_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<div style="display:flex;width:300px"><svg id="s" width="24" height="24"></svg><div style="flex:1"></div></div>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"0x0"##, "today (Chromium: 24x24)");
+    }
+
+    /// (49) <img src=data:image/svg+xml> paints. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svg_img_data_url_paints() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='50'%3E%3Crect width='100' height='50' fill='red'/%3E%3C/svg%3E">"##, r##""##, &[(50, 25), (150, 25)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (49) an svg image's size from its width/height. Chromium 158: `120x30`.
+    #[test]
+    fn audit_gfx_svg_img_size_from_attrs() {
+        assert_eq!(audit_gfx_js(r##"<img id="i" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='30'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"120x30"##);
+    }
+
+    /// (49) KNOWN DEFECT: a viewBox-only svg image is 300x150 (the default object size by its ratio). Chromium 158: `400x200`. Today: `40x20`. Cause: `decode_svg` rasterises at `tree.size()` (handlers/aether/src/images/mod.rs:163-168), which usvg takes from the viewBox when width / height are absent, so the image gets a 40x20 natural size; Chromium gives it none (ratio only) and sizes it to the containing width. Owed AETHER-SVG-IMAGE-NATURAL-SIZE.
+    #[test]
+    fn audit_gfx_svg_img_size_viewbox_only_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<img id="i" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"40x20"##, "today (Chromium: 400x200)");
+    }
+
+    /// (49) a viewBox-only svg image with CSS width: height by ratio. Chromium 158: `100x50`.
+    #[test]
+    fn audit_gfx_svg_img_size_viewbox_css_width() {
+        assert_eq!(audit_gfx_js(r##"<img id="i" style="width:100px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"100x50"##);
+    }
+
+    /// (50) KNOWN DEFECT: CSS background-image: an svg data URL. Chromium 158: [[0,0,255],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: `extract_css_url` (unaos/libs/web/layout_core/src/css.rs:2361-2364) ends the URL at the first `)` even inside quotes, so the SVG is cut at `rgb(0,0,255`. Owed AETHER-CSS-URL-QUOTED-PAREN.
+    #[test]
+    fn audit_gfx_svg_css_background_image_known_defect() {
+        let got = audit_gfx_px(r##"#b { width: 100px; height: 100px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='rgb(0,0,255)'/%3E%3C/svg%3E") }"##, r##"<div id="b"></div>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (51) KNOWN DEFECT: the D3 road: createElementNS + setAttribute builds a visible circle. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_dom_create_element_ns_paints_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg id="s" width="200" height="100"></svg><script>var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('cx', 50); c.setAttribute('cy', 50); c.setAttribute('r', 30); c.setAttribute('fill', 'rgb(255, 0, 0)'); document.getElementById('s').appendChild(c);</script>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (51) KNOWN DEFECT: a <rect> is an SVGRectElement, SVGGraphicsElement and SVGElement. Chromium 158: `true:true:true`. Today: `false:false:true`. Cause: handlers/aether/src/js/dom.rs:259-262 answers SVGSVGElement for `svg` and SVGElement for every other SVG tag; no SVGRectElement / SVGCircleElement / SVGPathElement / SVGGElement / SVGTextElement interface exists, and a shape is not an SVGGraphicsElement. Owed AETHER-SVG-ELEMENT-IFACES.
+    #[test]
+    fn audit_gfx_svg_dom_rect_interface_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return (typeof SVGRectElement !== 'undefined' && r instanceof SVGRectElement) + ':' + (r instanceof SVGGraphicsElement) + ':' + (r instanceof SVGElement);"##), r##"false:false:true"##, "today (Chromium: true:true:true)");
+    }
+
+    /// (51) KNOWN DEFECT: circle / path / g / text answer their own interface names. Chromium 158: `[object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement]`. Today: `[object SVGElement],[object SVGElement],[object SVGElement],[object SVGElement]`. Cause: handlers/aether/src/js/dom.rs:259-262 answers SVGSVGElement for `svg` and SVGElement for every other SVG tag; no SVGRectElement / SVGCircleElement / SVGPathElement / SVGGElement / SVGTextElement interface exists, and a shape is not an SVGGraphicsElement. Owed AETHER-SVG-ELEMENT-IFACES.
+    #[test]
+    fn audit_gfx_svg_dom_circle_path_interfaces_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><circle id="c"/><path id="p"/><g id="g"></g><text id="t"></text></svg>"##, r##"return ['c', 'p', 'g', 't'].map(function (i) { return Object.prototype.toString.call(document.getElementById(i)); }).join();"##), r##"[object SVGElement],[object SVGElement],[object SVGElement],[object SVGElement]"##, "today (Chromium: [object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement])");
+    }
+
+    /// (51) createElementNS gives the SVG namespace and lower-case tagName. Chromium 158: `http://www.w3.org/2000/svg:circle`.
+    #[test]
+    fn audit_gfx_svg_dom_namespace() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); return c.namespaceURI + ':' + c.tagName;"##), r##"http://www.w3.org/2000/svg:circle"##);
+    }
+
+    /// (51) KNOWN DEFECT: getBBox() of a rect. Chromium 158: `10,20,30,40`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_bbox_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getBBox !== 'function') return 'absent'; var b = r.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"absent"##, "today (Chromium: 10,20,30,40)");
+    }
+
+    /// (51) KNOWN DEFECT: getBBox() of a <g> unions its children. Chromium 158: `10,10,60,50`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_bbox_group_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><g id="g"><rect x="10" y="10" width="10" height="10"/><circle cx="60" cy="50" r="10"/></g></svg>"##, r##"var g = document.getElementById('g'); if (typeof g.getBBox !== 'function') return 'absent'; var b = g.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"absent"##, "today (Chromium: 10,10,60,50)");
+    }
+
+    /// (51) KNOWN DEFECT: getBoundingClientRect of a shape is its painted box in the page. Chromium 158: `10,30,30,40`. Today: `0,10,400,0`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_shape_client_rect_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var b = document.getElementById('r').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join();"##), r##"0,10,400,0"##, "today (Chromium: 10,30,30,40)");
+    }
+
+    /// (51) KNOWN DEFECT: getTotalLength of a 3-4-5 path. Chromium 158: `50`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_total_length_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L30 40"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getTotalLength !== 'function') return 'absent'; return p.getTotalLength();"##), r##"absent"##, "today (Chromium: 50)");
+    }
+
+    /// (51) KNOWN DEFECT: getPointAtLength halfway. Chromium 158: `25,0`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_point_at_length_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L100 0"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getPointAtLength !== 'function') return 'absent'; var q = p.getPointAtLength(25); return q.x + ',' + q.y;"##), r##"absent"##, "today (Chromium: 25,0)");
+    }
+
+    /// (51) KNOWN DEFECT: getCTM of a translated shape. Chromium 158: `5,6`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_ctm_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getCTM !== 'function') return 'absent'; var m = r.getCTM(); return m.e + ',' + m.f;"##), r##"absent"##, "today (Chromium: 5,6)");
+    }
+
+    /// (51) KNOWN DEFECT: getScreenCTM includes the svg's place in the page. Chromium 158: `5,16`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_screen_ctm_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getScreenCTM !== 'function') return 'absent'; var m = r.getScreenCTM(); return m.e + ',' + m.f;"##), r##"absent"##, "today (Chromium: 5,16)");
+    }
+
+    /// (51) KNOWN DEFECT: svg.viewBox.baseVal reads the viewBox. Chromium 158: `1,2,30,40`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_viewbox_baseval_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="1 2 30 40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.viewBox) return 'absent'; var v = s.viewBox.baseVal; return [v.x, v.y, v.width, v.height].join();"##), r##"absent"##, "today (Chromium: 1,2,30,40)");
+    }
+
+    /// (51) KNOWN DEFECT: el.transform.baseVal is a list with one item. Chromium 158: `1`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_transform_baseval_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (!r.transform) return 'absent'; return r.transform.baseVal.numberOfItems;"##), r##"absent"##, "today (Chromium: 1)");
+    }
+
+    /// (51) KNOWN DEFECT: an SVG element's className is an SVGAnimatedString. Chromium 158: `object:a b`. Today: `string:undefined`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_classname_baseval_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" class="a b"/></svg>"##, r##"var c = document.getElementById('r').className; return typeof c + ':' + (c && c.baseVal);"##), r##"string:undefined"##, "today (Chromium: object:a b)");
+    }
+
+    /// (51) classList works on SVG elements. Chromium 158: `a b`.
+    #[test]
+    fn audit_gfx_svg_dom_classlist() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" class="a"/></svg>"##, r##"var r = document.getElementById('r'); r.classList.add('b'); return r.getAttribute('class');"##), r##"a b"##);
+    }
+
+    /// (51) KNOWN DEFECT: svg.width.baseVal.value reads the width. Chromium 158: `120`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_svg_width_animated_length_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.width || typeof s.width !== 'object') return 'absent'; return s.width.baseVal.value;"##), r##"absent"##, "today (Chromium: 120)");
+    }
+
+    /// (51) KNOWN DEFECT: svg.createSVGPoint (the D3 / Leaflet pointer idiom). Chromium 158: `3,0`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_create_svg_point_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); if (typeof s.createSVGPoint !== 'function') return 'absent'; var p = s.createSVGPoint(); p.x = 3; return p.x + ',' + p.y;"##), r##"absent"##, "today (Chromium: 3,0)");
+    }
+
+    /// (51) innerHTML on an svg parses SVG children. Chromium 158: `http://www.w3.org/2000/svg:circle`.
+    #[test]
+    fn audit_gfx_svg_dom_inner_html() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); s.innerHTML = '<circle r="5"/>'; return s.firstChild.namespaceURI + ':' + s.firstChild.tagName;"##), r##"http://www.w3.org/2000/svg:circle"##);
+    }
+
+    /// (52) KNOWN DEFECT: elementFromPoint inside a circle answers the circle. Chromium 158: `c`. Today: the empty string. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    #[test]
+    fn audit_gfx_svg_hit_shape_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><circle id="c" cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##"var e = document.elementFromPoint(50, 50); return e && e.id;"##), r##""##, "today (Chromium: c)");
+    }
+
+    /// (52) KNOWN DEFECT: a click dispatched at a shape's point targets the shape. Chromium 158: `r`. Today: the empty string. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    #[test]
+    fn audit_gfx_svg_click_target_shape_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##"var t = ''; document.addEventListener('click', function (e) { t = e.target.id; }); var el = document.elementFromPoint(50, 50); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 50 })); return t;"##), r##""##, "today (Chromium: r)");
+    }
+
+    /// (52) KNOWN DEFECT: SMIL: <animate> is an SVGAnimateElement with beginElement. Chromium 158: `true:function`. Today: `false:undefined`. Cause: no SVGAnimateElement interface and no SMIL timeline exist (every non-svg SVG tag is a plain SVGElement, handlers/aether/src/js/dom.rs:259-262). Owed AETHER-SVG-SMIL.
+    #[test]
+    fn audit_gfx_svg_smil_animate_interface_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect width="10" height="10"><animate id="a" attributeName="x" from="0" to="10" dur="1s"/></rect></svg>"##, r##"var a = document.getElementById('a'); return (typeof SVGAnimateElement !== 'undefined' && a instanceof SVGAnimateElement) + ':' + (typeof a.beginElement);"##), r##"false:undefined"##, "today (Chromium: true:function)");
+    }
+
+    /// (52) a CSS animation of an SVG shape's opacity (paused at -0.5s of 1s) computes the midpoint. Chromium 158: `0.5`.
+    #[test]
+    fn audit_gfx_svg_css_animation_opacity() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: f 1s linear -0.5s paused"/></svg><style>@keyframes f { from { opacity: 0 } to { opacity: 1 } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).opacity;"##), r##"0.5"##);
+    }
+
+    /// (52) a CSS animation of an SVG shape's transform (paused midway) computes a matrix. Chromium 158: `matrix(1, 0, 0, 1, 50, 0)`. Pinned as a defect by SR1286 at a cut before SR1266; SR1266 (the computed transform is the live matrix) made it match, so the seat flipped it at the fold and AETHER-SVG-COMPUTED-TRANSFORM is retired.
+    #[test]
+    fn audit_gfx_svg_css_animation_transform() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: g 1s linear -0.5s paused"/></svg><style>@keyframes g { from { transform: translateX(0px) } to { transform: translateX(100px) } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).transform;"##), r##"matrix(1, 0, 0, 1, 50, 0)"##);
+    }
+
+    /// (53) an svg image's viewBox scales its content. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_viewbox_scaling() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%20viewBox%3D%220%200%2020%2010%22%3E%3Crect%20x%3D%2210%22%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(150, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) an svg image's square viewBox in 200x100 is centred (meet). Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_par_meet() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(100, 50), (25, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) circle and path in an svg image. Chromium 158: [[255,0,0],[255,255,255],[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_circle_path() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2240%22%20fill%3D%22red%22%2F%3E%3Cpath%20d%3D%22M110%2010%20h80%20v80%20h-80%20z%22%20fill%3D%22blue%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50), (12, 12), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// (53) fill-rule evenodd in an svg image. Chromium 158: [[255,255,255],[255,0,0]].
+    #[test]
+    fn audit_gfx_svgimg_fill_rule_evenodd() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cpath%20d%3D%22M10%2010%20H90%20V90%20H10%20Z%20M30%2030%20H70%20V70%20H30%20Z%22%20fill%3D%22red%22%20fill-rule%3D%22evenodd%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50), (20, 20)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 0, 0)], 8), "{got:?}");
+    }
+
+    /// (53) a <style> rule inside the svg image beats the fill attribute. Chromium 158: [[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_style_element() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cstyle%3Erect%20%7B%20fill%3A%20blue%20%7D%3C%2Fstyle%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// (53) a rotate(a cx cy) transform in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_transform_rotate() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20x%3D%2250%22%20y%3D%2240%22%20width%3D%2240%22%20height%3D%2220%22%20fill%3D%22red%22%20transform%3D%22rotate(90%2050%2050)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 80), (80, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) <use> of a <symbol> with a viewBox in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_use_symbol() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Csymbol%20id%3D%22i%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsymbol%3E%3Cuse%20href%3D%22%23i%22%20x%3D%22100%22%20width%3D%2280%22%20height%3D%2280%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(170, 70), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) a linearGradient in an svg image. Chromium 158: [[251,0,3],[4,0,252]].
+    #[test]
+    fn audit_gfx_svgimg_linear_gradient() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22red%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22blue%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22200%22%20height%3D%22100%22%20fill%3D%22url(%23g)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(2, 50), (197, 50)]);
+        assert!(audit_gfx_near(&got, &[(251, 0, 3), (4, 0, 252)], 14), "{got:?}");
+    }
+
+    /// (53) clipPath and mask in an svg image. Chromium 158: [[255,0,0],[255,255,255],[0,0,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_clip_mask() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3CclipPath%20id%3D%22c%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2230%22%2F%3E%3C%2FclipPath%3E%3Cmask%20id%3D%22m%22%3E%3Crect%20x%3D%22100%22%20width%3D%2250%22%20height%3D%22100%22%20fill%3D%22white%22%2F%3E%3C%2Fmask%3E%3C%2Fdefs%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22red%22%20clip-path%3D%22url(%23c)%22%2F%3E%3Crect%20x%3D%22100%22%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22blue%22%20mask%3D%22url(%23m)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50), (10, 10), (125, 50), (175, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (0, 0, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) group opacity in an svg image. Chromium 158: [[127,127,255]].
+    #[test]
+    fn audit_gfx_svgimg_opacity() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cg%20opacity%3D%220.5%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22blue%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(127, 127, 255)], 6), "{got:?}");
+    }
+
+    /// (53) a <pattern> in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_pattern() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3Cpattern%20id%3D%22p%22%20width%3D%2220%22%20height%3D%2220%22%20patternUnits%3D%22userSpaceOnUse%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fpattern%3E%3C%2Fdefs%3E%3Crect%20width%3D%22200%22%20height%3D%22100%22%20fill%3D%22url(%23p)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(45, 45), (55, 55)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) currentColor in an svg image is black (the image does not inherit the page's color). Chromium 158: [[0,0,0]].
+    #[test]
+    fn audit_gfx_svgimg_current_color_default_black() {
+        let got = audit_gfx_px(r##"body { color: rgb(255, 0, 0) }"##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22currentColor%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 0)], 8), "{got:?}");
+    }
+
+    /// (53) an svg image's CSS width/height scale it. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_css_size_scales() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Crect%20width%3D%225%22%20height%3D%225%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block;width:100px;height:100px">"##, r##""##, &[(25, 25), (75, 75)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) KNOWN DEFECT: <text> inside an svg image paints glyph ink. Chromium 158: 829. Today: no red ink. Cause: `decode_svg` parses with `resvg::usvg::Options::default()` (handlers/aether/src/images/mod.rs:163), whose font database is empty, so `<text>` in an SVG image draws no glyphs. Owed AETHER-SVG-IMAGE-TEXT.
+    #[test]
+    fn audit_gfx_svgimg_text_ink_known_defect() {
+        let mut e = audit_css_engine(r##""##, r##"<img id="s" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Ctext%20x%3D%2210%22%20y%3D%2260%22%20font-size%3D%2240%22%20fill%3D%22red%22%3EMMM%3C%2Ftext%3E%3C%2Fsvg%3E" style="display:block">"##);
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: no red ink");
+    }
+
+    /// (53) <picture><source type=image/svg+xml> selects the svg. Chromium 158: [[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_picture_source_type() {
+        let got = audit_gfx_px(r##""##, r##"<picture><source type="image/svg+xml" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22blue%22%2F%3E%3C%2Fsvg%3E"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block"></picture>"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// (54) background-size: contain on an svg background. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgbg_size_contain() {
+        let got = audit_gfx_px(r##"#b { width: 200px; height: 100px; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E") no-repeat center / contain }"##, r##"<div id="b"></div>"##, r##""##, &[(100, 50), (20, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (54) an svg background tiles. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgbg_repeat() {
+        let got = audit_gfx_px(r##"#b { width: 200px; height: 100px; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2220%22%20height%3D%2220%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E") }"##, r##"<div id="b"></div>"##, r##""##, &[(25, 25), (35, 35)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (54) drawImage of an svg image into a canvas. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_svgimg_draw_image_canvas() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 20; c.height = 20; var x = c.getContext('2d'); x.drawImage(im, 0, 0); L(Array.from(x.getImageData(5, 5, 1, 1).data).join() + '/' + Array.from(x.getImageData(15, 15, 1, 1).data).join()); }; im.src = 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2220%22%20height%3D%2220%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"255,0,0,255/0,0,0,0"##, 400), r##"255,0,0,255/0,0,0,0"##);
+    }
+
+    /// (54) an svg image's naturalWidth / naturalHeight from its attributes. Chromium 158: `120x30`.
+    #[test]
+    fn audit_gfx_svgimg_natural_size() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { L(im.naturalWidth + 'x' + im.naturalHeight); }; im.src = 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22120%22%20height%3D%2230%22%3E%3C%2Fsvg%3E'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"120x30"##, 400), r##"120x30"##);
+    }
+
+    /// (7) a stroke takes a gradient strokeStyle. Chromium 158: `255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_stroke_with_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, 'red'); g.addColorStop(1, 'red'); X.strokeStyle = g; X.lineWidth = 10; X.beginPath(); X.moveTo(0, 50); X.lineTo(100, 50); X.stroke(); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) arc with a negative radius throws IndexSizeError. Chromium 158: `IndexSizeError`.
+    #[test]
+    fn audit_gfx_canvas_arc_negative_radius_throws() {
+        let got = audit_gfx_cv(r##"try { X.arc(0, 0, -1, 0, 1); return 'no'; } catch (e) { return e.name; }"##);
+        assert!(audit_gfx_nums(&got, r##"IndexSizeError"##, 3.0), "{got}");
+    }
+
+    /// (9) roundRect with per-corner radii [0, 30]: the top-left corner square, the top-right round. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_roundrect_radii_array() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.roundRect(10, 10, 80, 80, [0, 30]); X.fill(); return P(11, 11) + '/' + P(88, 12);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) Path2D.roundRect. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path2d_roundrect() {
+        let got = audit_gfx_cv(r##"var p = new Path2D(); p.roundRect(10, 10, 80, 80, 20); X.fill(p); return P(12, 12) + '/' + P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (11) clip('evenodd') leaves the hole unclipped-out. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_clip_evenodd() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); X.clip('evenodd'); X.fillRect(0, 0, 100, 100); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (8) getLineDash answers a copy. Chromium 158: `2,3`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_copy() {
+        let got = audit_gfx_cv(r##"X.setLineDash([2, 3]); var d = X.getLineDash(); d.push(9); return X.getLineDash().join();"##);
+        assert!(audit_gfx_nums(&got, r##"2,3"##, 3.0), "{got}");
+    }
+
+    /// (14) setTransform(new DOMMatrix().translate(...)). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_set_transform_dommatrix() {
+        let got = audit_gfx_cv(r##"X.setTransform(new DOMMatrix().translate(20, 30)); X.fillRect(0, 0, 5, 5); return P(22, 32) + '/' + P(2, 2);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (15) textBaseline middle / hanging read back. Chromium 158: `middle:hanging`.
+    #[test]
+    fn audit_gfx_canvas_text_baseline_readback() {
+        let got = audit_gfx_cv(r##"X.textBaseline = 'middle'; var a = X.textBaseline; X.textBaseline = 'hanging'; return a + ':' + X.textBaseline;"##);
+        assert!(audit_gfx_nums(&got, r##"middle:hanging"##, 3.0), "{got}");
+    }
+
+    /// (15) letterSpacing defaults to 0px and reads back 2px. Chromium 158: `0px:2px`.
+    #[test]
+    fn audit_gfx_canvas_text_letter_spacing() {
+        let got = audit_gfx_cv(r##"var a = X.letterSpacing; X.letterSpacing = '2px'; return a + ':' + X.letterSpacing;"##);
+        assert!(audit_gfx_nums(&got, r##"0px:2px"##, 3.0), "{got}");
+    }
+
+    /// (15) fontKerning defaults to auto. Chromium 158: `auto`.
+    #[test]
+    fn audit_gfx_canvas_text_font_kerning_default() {
+        let got = audit_gfx_cv(r##"return X.fontKerning;"##);
+        assert!(audit_gfx_nums(&got, r##"auto"##, 3.0), "{got}");
+    }
+
+    /// (15) direction rtl: textAlign start puts the ink left of x. Chromium 158: `0:true`.
+    #[test]
+    fn audit_gfx_canvas_text_direction_rtl_start() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.direction = 'rtl'; X.fillText('MMM', 90, 60); var r = X.getImageData(92, 20, 8, 50).data, l = X.getImageData(0, 20, 88, 50).data; var a = 0, b = 0; for (var i = 3; i < r.length; i += 4) if (r[i] > 128) a++; for (var i = 3; i < l.length; i += 4) if (l[i] > 128) b++; return a + ':' + (b > 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0:true"##, 3.0), "{got}");
+    }
+
+    /// (18) destination-over draws behind. Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_destination_over() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'destination-over'; X.fillStyle = 'blue'; X.fillRect(0, 0, 100, 100); return P(25, 25) + '/' + P(75, 75);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (18) xor clears the overlap. Chromium 158: `255,0,0,255/0,0,0,0/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_xor() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'xor'; X.fillStyle = 'blue'; X.fillRect(25, 25, 50, 50); return P(10, 10) + '/' + P(30, 30) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0/0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (18) screen: red screen blue = magenta. Chromium 158: `255,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_screen() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'screen'; X.fillStyle = 'blue'; X.fillRect(0, 0, 50, 50); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (17) ImageData.colorSpace is srgb. Chromium 158: `srgb`.
+    #[test]
+    fn audit_gfx_canvas_image_data_color_space() {
+        let got = audit_gfx_cv(r##"return X.createImageData(1, 1).colorSpace;"##);
+        assert!(audit_gfx_nums(&got, r##"srgb"##, 3.0), "{got}");
+    }
+
+    /// (1) isContextLost() is false. Chromium 158: `false`.
+    #[test]
+    fn audit_gfx_canvas_is_context_lost() {
+        let got = audit_gfx_cv(r##"return X.isContextLost();"##);
+        assert!(audit_gfx_nums(&got, r##"false"##, 3.0), "{got}");
+    }
+
+    /// (1) getContextAttributes().willReadFrequently follows the option. Chromium 158: `true`.
+    #[test]
+    fn audit_gfx_canvas_will_read_frequently_attr() {
+        assert_eq!(audit_gfx_js(r##""##, r##"return document.createElement('canvas').getContext('2d', { willReadFrequently: true }).getContextAttributes().willReadFrequently;"##), r##"true"##);
+    }
+
+    /// (16) createImageBitmap(canvas) resolves an ImageBitmap that drawImage draws. Chromium 158: `bmp:6x4:255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_create_image_bitmap() {
+        let mut e = audit_js_page("", r##""##, r##"var s = document.createElement('canvas'); s.width = 6; s.height = 4; var y = s.getContext('2d'); y.fillStyle = 'red'; y.fillRect(0, 0, 6, 4); createImageBitmap(s).then(function (b) { var c = document.createElement('canvas'); var x = c.getContext('2d'); x.drawImage(b, 0, 0); L('bmp:' + b.width + 'x' + b.height + ':' + Array.from(x.getImageData(3, 2, 1, 1).data).join()); }, function (e) { L('rej:' + e); })"##);
+        assert_eq!(live_loop_frames(&mut e, r##"bmp:6x4:255,0,0,255"##, 400), r##"bmp:6x4:255,0,0,255"##);
+    }
+
+    /// (23) OffscreenCanvas.convertToBlob resolves an image/png Blob. Chromium 158: `cb:image/png:true`.
+    #[test]
+    fn audit_gfx_canvas_offscreen_convert_to_blob() {
+        let mut e = audit_js_page("", r##""##, r##"var o = new OffscreenCanvas(4, 4); o.getContext('2d').fillRect(0, 0, 4, 4); o.convertToBlob().then(function (b) { L('cb:' + b.type + ':' + (b.size > 0)); }, function (e) { L('rej:' + e); })"##);
+        assert_eq!(live_loop_frames(&mut e, r##"cb:image/png:true"##, 400), r##"cb:image/png:true"##);
+    }
+
+    /// (23) KNOWN DEFECT: toBlob(cb, 'image/jpeg') calls back with an image/jpeg Blob. Chromium 158: `blob:image/jpeg`. Today: `blob:image/png`. Cause: the PRELUDE's `toBlob` (handlers/aether/src/js/canvas.rs:2300-2306) ignores its type argument: `blobOf` always makes an image/png Blob of the PNG bytes. Owed AETHER-CANVAS-JPEG-ENCODE.
+    #[test]
+    fn audit_gfx_canvas_to_blob_jpeg_type_known_defect() {
+        let mut e = audit_js_page("", r##""##, r##"var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { L('blob:' + b.type); }, 'image/jpeg', 0.8)"##);
+        assert_eq!(live_loop_frames(&mut e, r##"blob:image/png"##, 400), r##"blob:image/png"##, "today (Chromium: blob:image/jpeg)");
+    }
+
+    /// (53) stroke-dasharray in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_stroke_dasharray() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cline%20x1%3D%220%22%20y1%3D%2250%22%20x2%3D%22200%22%20y2%3D%2250%22%20stroke%3D%22red%22%20stroke-width%3D%2210%22%20stroke-dasharray%3D%2220%2020%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(10, 50), (30, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) a marker in an svg image. Chromium 158: [[0,0,255],[255,0,0]].
+    #[test]
+    fn audit_gfx_svgimg_marker() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3Cmarker%20id%3D%22m%22%20markerWidth%3D%2220%22%20markerHeight%3D%2220%22%20refX%3D%2210%22%20refY%3D%2210%22%20markerUnits%3D%22userSpaceOnUse%22%3E%3Crect%20width%3D%2220%22%20height%3D%2220%22%20fill%3D%22blue%22%2F%3E%3C%2Fmarker%3E%3C%2Fdefs%3E%3Cline%20x1%3D%2220%22%20y1%3D%2250%22%20x2%3D%22150%22%20y2%3D%2250%22%20stroke%3D%22red%22%20stroke-width%3D%222%22%20marker-end%3D%22url(%23m)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(155, 45), (100, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255), (255, 0, 0)], 8), "{got:?}");
+    }
+
+    /// (53) a nested <svg> with its own viewBox in an svg image. Chromium 158: [[255,0,0],[255,255,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_nested_svg() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Csvg%20x%3D%22100%22%20width%3D%22100%22%20height%3D%22100%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%225%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(120, 50), (180, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) an <image href=data:PNG> inside an svg image. Chromium 158: [[255,0,0],[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_embedded_png() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cimage%20href%3D%22data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD%2FEU28T9AAAAAElFTkSuQmCC%22%20width%3D%2280%22%20height%3D%2280%22%20style%3D%22image-rendering%3Apixelated%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(20, 40), (60, 40)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (0, 0, 255)], 10), "{got:?}");
+    }
+
+    /// (53) an svg image with object-fit: contain in a wide box keeps its ratio, centred. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_object_fit_contain() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block;width:200px;height:100px;object-fit:contain">"##, r##""##, &[(100, 50), (20, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) an svg image with preserveAspectRatio none stretches into a CSS box. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_css_size_par_none() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%20viewBox%3D%220%200%2010%2010%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20width%3D%225%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block;width:200px;height:50px">"##, r##""##, &[(50, 25), (150, 25)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (54) background-size 50px 50px on an svg background. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgbg_size_explicit() {
+        let got = audit_gfx_px(r##"#b { width: 200px; height: 100px; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2220%22%20height%3D%2220%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E") no-repeat 0 0 / 50px 50px }"##, r##"<div id="b"></div>"##, r##""##, &[(20, 20), (40, 40)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (51) the HTML parser keeps viewBox's camel case. Chromium 158: `0 0 10 10:false:viewBox`.
+    #[test]
+    fn audit_gfx_svg_dom_get_attribute_viewbox_case() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 10 10"></svg>"##, r##"var s = document.getElementById('s'); return s.getAttribute('viewBox') + ':' + s.hasAttribute('viewbox') + ':' + s.attributes[1].name;"##), r##"0 0 10 10:false:viewBox"##);
+    }
+
+    /// (51) outerHTML serializes the SVG names in their SVG case. Chromium 158: `<svg id="s" viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg>`.
+    #[test]
+    fn audit_gfx_svg_dom_outer_html_case() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 1 1"><lineargradient id="g"></lineargradient></svg>"##, r##"return document.getElementById('s').outerHTML;"##), r##"<svg id="s" viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg>"##);
+    }
+
+    /// (51) KNOWN DEFECT: ownerSVGElement of a shape is its svg. Chromium 158: `s`. Today: `absent`. Cause: SVGElement gets only `dataset` and the global handlers (handlers/aether/src/js/html.rs:2033-2036): no `ownerSVGElement` / `viewportElement`. Owed AETHER-SVG-ELEMENT-IFACES.
+    #[test]
+    fn audit_gfx_svg_dom_owner_svg_element_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return r.ownerSVGElement === undefined ? 'absent' : (r.ownerSVGElement && r.ownerSVGElement.id);"##), r##"absent"##, "today (Chromium: s)");
+    }
+
+    /// (51) querySelectorAll finds SVG shapes by tag and attribute. Chromium 158: `2:1:1`.
+    #[test]
+    fn audit_gfx_svg_dom_query_selector() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><circle r="1"/><circle r="2" class="k"/><rect/></svg>"##, r##"return document.querySelectorAll('svg circle').length + ':' + document.querySelectorAll('circle.k').length + ':' + document.getElementsByTagName('rect').length;"##), r##"2:1:1"##);
+    }
+
+    /// (51) setAttributeNS(xlink, 'xlink:href') on a <use>. Chromium 158: `#a:#a`.
+    #[test]
+    fn audit_gfx_svg_dom_set_attribute_ns_xlink() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><use id="u"/></svg>"##, r##"var u = document.getElementById('u'); u.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#a'); return u.getAttributeNS('http://www.w3.org/1999/xlink', 'href') + ':' + u.getAttribute('xlink:href');"##), r##"#a:#a"##);
+    }
+
+    /// (51) el.style.fill reads back what script set. Chromium 158: `red:fill: red;`.
+    #[test]
+    fn audit_gfx_svg_dom_style_fill_readback() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); r.style.fill = 'red'; return r.style.fill + ':' + r.style.cssText;"##), r##"red:fill: red;"##);
+    }
+
+    /// (51) KNOWN DEFECT: getComputedStyle(rect).fill resolves the presentation attribute. Chromium 158: `rgb(255, 0, 0)`. Today: the empty string. Cause: presentation attributes are not in the cascade `computed_value` reads (`author_declarations` via `cascaded_value`, handlers/aether/src/js/cssom.rs:1144), and `initial_value` (:1090) has no `fill`, so it answers the empty string. Owed AETHER-CSSOM-SVG-COMPUTED.
+    #[test]
+    fn audit_gfx_svg_dom_computed_fill_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" fill="#ff0000"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).fill;"##), r##""##, "today (Chromium: rgb(255, 0, 0))");
+    }
+
+    /// (51) KNOWN DEFECT: getComputedStyle(rect).strokeWidth from a CSS rule. Chromium 158: `3px`. Today: `3`. Cause: `stroke-width` is not a report property, so `computed_value` (handlers/aether/src/js/cssom.rs:1119-1151) answers the cascaded declaration as written (`cascaded_value`, :1144), not the computed length. Owed AETHER-CSSOM-SVG-COMPUTED.
+    #[test]
+    fn audit_gfx_svg_dom_computed_stroke_width_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<style>#r { stroke-width: 3 }</style><svg width="200" height="100"><rect id="r"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).strokeWidth;"##), r##"3"##, "today (Chromium: 3px)");
+    }
+
+    /// (51) dataset works on an SVG element. Chromium 158: `v`.
+    #[test]
+    fn audit_gfx_svg_dom_dataset() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" data-k="v"/></svg>"##, r##"return document.getElementById('r').dataset.k;"##), r##"v"##);
+    }
+
+    /// (51) an SVG element is an EventTarget: a dispatched custom event reaches its listener. Chromium 158: `1`.
+    #[test]
+    fn audit_gfx_svg_dom_event_listener() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'), n = 0; r.addEventListener('ping', function () { n++; }); r.dispatchEvent(new Event('ping')); return n;"##), r##"1"##);
     }
 
     // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit / object-position; gradient layer size / position / repeat (named tail block) ----
@@ -30392,6 +32101,577 @@ hello!</pre>
         assert_eq!(live_loop_log(&e), "a:30,b:50,c:300", "read back in the same task, clamped");
         assert_eq!(live_loop_frames(&mut e, "a:30,b:50,c:300,ev:300", 30), "a:30,b:50,c:300,ev:300");
         assert_eq!(live_loop_frames(&mut e, "never", 5), "a:30,b:50,c:300,ev:300", "one scroll event");
+    }
+
+    // ---- AETHERSHADOWRENDER (LEDGER SR1262): shadow trees rendered, styled and hit through the flat tree (named tail block) ----
+
+    /// AETHERSHADOWRENDER (SR1262): SR1256's 400x300 live page with `setup` run, three frames laid out.
+    fn shadow_render_page(head: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        let mut e = audit_js_page(head, body, setup);
+        live_loop_frames(&mut e, "never", 3);
+        e
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): the element `#id` of the shadow tree of the light host `#host`.
+    fn shadow_render_in(e: &crate::AetherEngine, host: &str, id: &str) -> crate::dom::NodeRef {
+        let root = dom_by_id(e, host).shadow_root().expect("shadow root");
+        root.descendants().find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id))).unwrap_or_else(|| panic!("{host}/#{id}"))
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a shadow root's content has a box and paints, open and closed alike.
+    #[test]
+    fn shadow_render_host_content_paints() {
+        for mode in ["open", "closed"] {
+            let setup = format!("window.r = document.getElementById('sh').attachShadow({{ mode: '{mode}' }}); r.innerHTML = '<div id=\"g\" style=\"width:50px;height:40px;background:rgb(0,128,0)\"></div>'");
+            let e = shadow_render_page("", "<div id=\"sh\"></div>", &setup);
+            let g = e.document.as_ref().unwrap().descendants().find(|n| n.shadow_root().is_some()).and_then(|h| h.shadow_root()).and_then(|r| r.descendants().find(|n| n.is_element())).expect("shadow div");
+            assert_eq!(e.box_of(&g), Some((0.0, 0.0, 50.0, 40.0)), "{mode}");
+            assert_eq!(imgalt_px(&e, 10, 10), (0, 128, 0), "{mode}");
+        }
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a host's light child that no slot takes has no box and paints nothing.
+    #[test]
+    fn shadow_render_unslotted_light_child_has_no_box() {
+        let e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:30px;background:rgb(255,0,0)\">x</p></div>", "var r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<div style=\"height:20px\"></div>'");
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None);
+        assert_eq!(imgalt_px(&e, 5, 25), (255, 255, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a bare `attachShadow` on a laid-out host re-renders (js/shadow.rs touches): its light child
+    /// leaves the box tree.
+    #[test]
+    fn shadow_render_bare_attach_relayouts() {
+        let mut e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:30px;background:rgb(255,0,0)\">x</p></div>", "");
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 0, 0), "painted before the attach");
+        js_page_eval(&mut e, "document.getElementById('sh').attachShadow({ mode: 'open' }); ''");
+        live_loop_frames(&mut e, "never", 3);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): slotted light children lay out at their slots in SHADOW-tree order (named before default
+    /// here though the light order is the reverse), and a slot nothing is assigned to shows its fallback.
+    #[test]
+    fn shadow_render_slots_place_light_children() {
+        let body = "<div id=\"sh\"><span id=\"d\" style=\"display:block;height:10px;background:rgb(255,0,0)\"></span><span id=\"a\" slot=\"a\" style=\"display:block;height:10px;background:rgb(0,0,255)\"></span></div>";
+        let setup = "var r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<div style=\"height:10px\"></div><slot name=\"a\"></slot><div style=\"height:10px\"></div><slot></slot><slot name=\"z\"><i id=\"fb\" style=\"display:block;height:10px;background:rgb(0,128,0)\"></i></slot>'";
+        let e = shadow_render_page("", body, setup);
+        let y = |n: &crate::dom::NodeRef| e.box_of(n).map(|b| b.1);
+        assert_eq!((y(&dom_by_id(&e, "a")), y(&dom_by_id(&e, "d")), y(&shadow_render_in(&e, "sh", "fb"))), (Some(10.0), Some(30.0), Some(40.0)));
+        assert_eq!((imgalt_px(&e, 5, 15), imgalt_px(&e, 5, 35), imgalt_px(&e, 5, 45)), ((0, 0, 255), (255, 0, 0), (0, 128, 0)));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a manual `slot.assign()` re-renders (js/shadow.rs touches): the light child gets its box.
+    #[test]
+    fn shadow_render_manual_assign_relayouts() {
+        let mut e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:20px;background:rgb(0,0,255)\">x</p></div>", "window.r = document.getElementById('sh').attachShadow({ mode: 'open', slotAssignment: 'manual' }); r.innerHTML = '<slot></slot>'");
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None, "manual: nothing assigned yet");
+        js_page_eval(&mut e, "r.querySelector('slot').assign(document.getElementById('lc')); ''");
+        live_loop_frames(&mut e, "never", 3);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")).map(|b| b.3), Some(20.0));
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): scoping: a document `p` rule and a document `::before` do not reach inside; `:host(.k)`
+    /// matches only a host with the class and beats `:host`; an outer `.o` rule beats the inner `:host(.k)` on the host at
+    /// equal importance though its specificity is lower (the cascade's context).
+    #[test]
+    fn shadow_render_style_scoped_and_host() {
+        let head = "<style>p { color: rgb(0, 0, 255); } .x::before { content: 'LEAK'; } .o { width: 50px; }</style>";
+        let body = "<div id=\"h1\" class=\"k\"></div><div id=\"h2\"></div><div id=\"h3\" class=\"k o\"></div>";
+        let setup = "['h1', 'h2', 'h3'].forEach(function (id) { var r = document.getElementById(id).attachShadow({ mode: 'open' }); r.innerHTML = '<style>:host { display: block; width: 200px; } :host(.k) { width: 100px; } .x { display: block; }</style><p id=\"sp\">s</p><span class=\"x\" id=\"sx\"></span>'; window['r_' + id] = r; })";
+        let mut e = shadow_render_page(head, body, setup);
+        let w = |e: &crate::AetherEngine, id: &str| e.box_of(&dom_by_id(e, id)).map(|b| b.2);
+        assert_eq!((w(&e, "h1"), w(&e, "h2"), w(&e, "h3")), (Some(100.0), Some(200.0), Some(50.0)));
+        assert_eq!(e.box_of(&shadow_render_in(&e, "h1", "sx")).map(|b| b.3), Some(0.0), "no document ::before inside (an empty block)");
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r_h1.querySelector('#sp')).color"), "rgb(0, 0, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): `::slotted(span)` styles a slotted light span (getComputedStyle reports it), not a shadow span.
+    #[test]
+    fn shadow_render_slotted_rule() {
+        let setup = "window.r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<style>::slotted(span) { color: rgb(255, 0, 0); } span { color: rgb(0, 128, 0); }</style><slot></slot><span id=\"ss\">s</span>'";
+        let mut e = shadow_render_page("", "<div id=\"sh\"><span id=\"ls\">l</span></div>", setup);
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(document.getElementById('ls')).color + '|' + getComputedStyle(r.querySelector('#ss')).color"), "rgb(255, 0, 0)|rgb(0, 128, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a custom property set on the host's ancestor reaches a shadow rule's var() (pixel), and an
+    /// inherited colour flows through the host into the shadow tree.
+    #[test]
+    fn shadow_render_custom_property_and_inheritance() {
+        let setup = "window.r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<style>p { margin: 0; height: 10px; background: var(--c); }</style><p></p><b id=\"sb\">y</b>'";
+        let mut e = shadow_render_page("", "<div style=\"--c: rgb(255, 0, 0); color: rgb(0, 0, 255)\"><div id=\"sh\"></div></div>", setup);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 0, 0));
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r.querySelector('#sb')).color"), "rgb(0, 0, 255)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a pointer click on a SLOTTED light button targets that button (it is in the light tree).
+    #[test]
+    fn shadow_render_click_slotted_light_button() {
+        let setup = "document.getElementById('sh').attachShadow({ mode: 'open' }).innerHTML = '<div style=\"height:20px\"></div><slot></slot>'; document.addEventListener('click', function (e) { L('t:' + e.target.id); })";
+        let mut e = shadow_render_page("", "<div id=\"sh\"><button id=\"lb\" style=\"width:80px;height:30px\">b</button></div>", setup);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lb")).map(|b| b.1), Some(20.0));
+        click_id(&mut e, "lb");
+        assert_eq!(live_loop_frames(&mut e, "t:lb", 10), "t:lb");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a host inside a shadow tree: each tree paints and keeps its own styles.
+    #[test]
+    fn shadow_render_nested_roots() {
+        let setup = "window.r = document.getElementById('o').attachShadow({ mode: 'open' }); r.innerHTML = '<style>p { color: rgb(255, 0, 0); }</style><p id=\"op\">o</p><div id=\"in\"></div>'; window.ir = r.querySelector('#in').attachShadow({ mode: 'open' }); ir.innerHTML = '<style>p { color: rgb(0, 128, 0); }</style><p id=\"ip\" style=\"height:12px\">i</p>'";
+        let mut e = shadow_render_page("", "<div id=\"o\"></div>", setup);
+        let inner = shadow_render_in(&e, "o", "in").shadow_root().and_then(|r| r.descendants().find(|n| n.is_element() && n.local_name().as_deref() == Some("p"))).expect("inner p");
+        assert_eq!(e.box_of(&inner).map(|b| b.3), Some(12.0));
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r.querySelector('#op')).color + '|' + getComputedStyle(ir.querySelector('#ip')).color"), "rgb(255, 0, 0)|rgb(0, 128, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a page with no shadow root makes ZERO flat-tree walks across load, a script relayout and
+    /// frames, and paints the same pixels before and after a shadow page ran on the same thread.
+    #[test]
+    fn shadow_render_no_shadow_page_untouched() {
+        let body = "<div style=\"width:60px;height:20px;background:rgb(0,0,255)\"></div><p id=\"t\">text</p>";
+        let w0 = crate::layout::flat_walks();
+        let mut a = shadow_render_page("", body, "document.getElementById('t').textContent = 'changed'");
+        live_loop_frames(&mut a, "never", 3);
+        assert_eq!(crate::layout::flat_walks(), w0, "no flat walk on a page without shadow roots");
+        let before = a.surface().to_vec();
+        let s = shadow_render_page("", "<div id=\"sh\"></div>", "document.getElementById('sh').attachShadow({ mode: 'open' }).innerHTML = '<p>s</p>'");
+        assert!(crate::layout::flat_walks() > w0, "the shadow page walks the flat tree");
+        let w1 = crate::layout::flat_walks();
+        let mut b = shadow_render_page("", body, "document.getElementById('t').textContent = 'changed'");
+        live_loop_frames(&mut b, "never", 3);
+        assert_eq!(crate::layout::flat_walks(), w1);
+        assert!(b.surface() == before.as_slice(), "identical pixels");
+        drop(s);
+    }
+
+    // ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): CORS by the spec (asserted on what the server saw), the platform denials, inline module URLs, CompressionStream ----
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): what one `cors_platform_server` saw: per request its method, path and raw header lines.
+    type CorsSeen = std::sync::Arc<std::sync::Mutex<Vec<(String, String, Vec<String>)>>>;
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): `audit_api_server`'s thread shape (127.0.0.1:0, detached threads, 5 s reads) that
+    /// RECORDS every request in `seen` before answering. OPTIONS: ACAO `*`, Allow-Methods GET, POST, PUT, Max-Age 0 (nothing
+    /// cached between tests), Allow-Headers x-test, content-type except under `/nopre`. Otherwise 200 text/plain with
+    /// `X-Reply: r1`, the body the method, and per path: `/none` no ACAO, `/mismatch` ACAO http://127.0.0.1:1, `/expose`
+    /// ACAO `*` + `Access-Control-Expose-Headers: x-reply`, anything else ACAO `*`.
+    fn cors_platform_server(seen: CorsSeen) -> u16 {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let seen = seen.clone();
+                std::thread::spawn(move || {
+                    let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut lines = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if !rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                            break;
+                        }
+                        lines.push(line.trim_end().to_string());
+                    }
+                    let len = lines.iter().find_map(|h| h.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                    let mut body = vec![0u8; len];
+                    let _ = rd.read_exact(&mut body);
+                    let mut it = first.split_whitespace();
+                    let method = it.next().unwrap_or("GET").to_string();
+                    let path = it.next().unwrap_or("/").to_string();
+                    seen.lock().unwrap().push((method.clone(), path.clone(), lines));
+                    let head = if method == "OPTIONS" {
+                        let allow = if path.starts_with("/nopre") { "" } else { "Access-Control-Allow-Headers: x-test, content-type\r\n" };
+                        format!("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT\r\nAccess-Control-Max-Age: 0\r\n{allow}")
+                    } else {
+                        let acao = match path.as_str() {
+                            "/none" => "",
+                            "/mismatch" => "Access-Control-Allow-Origin: http://127.0.0.1:1\r\n",
+                            "/expose" => "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: x-reply\r\n",
+                            _ => "Access-Control-Allow-Origin: *\r\n",
+                        };
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Reply: r1\r\n{acao}")
+                    };
+                    let body = if method == "OPTIONS" { String::new() } else { method };
+                    let _ = c.write_all(format!("{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): a page at `http://127.0.0.1:PORT/page` on one recording server (same origin) with a
+    /// second recording server at PORT2 (another origin); runs `setup` and answers the engine and both servers' records.
+    fn cors_platform_net(body: &str, setup: &str) -> (crate::AetherEngine, CorsSeen, CorsSeen) {
+        let (same, cross): (CorsSeen, CorsSeen) = (Default::default(), Default::default());
+        let port = cors_platform_server(same.clone());
+        let port2 = cors_platform_server(cross.clone());
+        let mut e = fontface_net_engine(port, body);
+        let src = setup.replace("PORT2", &port2.to_string()).replace("PORT", &port.to_string());
+        js_page_eval(&mut e, &format!("try {{ {src} }} catch (x) {{ L('throw:' + x) }}; ''"));
+        (e, same, cross)
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): the requests a server saw, `METHOD path` joined by `,`.
+    fn cors_platform_log(s: &CorsSeen) -> String {
+        s.lock().unwrap().iter().map(|(m, p, _)| format!("{m} {p}")).collect::<Vec<_>>().join(",")
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): the preflight's `Access-Control-Request-Headers` value ('' when none was sent).
+    fn cors_platform_acrh(s: &CorsSeen) -> String {
+        let g = s.lock().unwrap();
+        g.iter().filter(|(m, _, _)| m == "OPTIONS").flat_map(|(_, _, h)| h.iter()).find_map(|l| l.to_ascii_lowercase().strip_prefix("access-control-request-headers:").map(|v| v.trim().to_string())).unwrap_or_default()
+    }
+
+    /// AETHERCORSPLATFORMFIXES (SR1283): no request this server saw carried a header line whose name starts with `:` (an
+    /// engine pseudo-field on the wire), and no preflight listed one.
+    fn cors_platform_no_pseudo(s: &CorsSeen) -> bool {
+        let g = s.lock().unwrap();
+        !g.is_empty() && g.iter().all(|(_, _, h)| h.iter().all(|l| !l.starts_with(':'))) && !cors_platform_acrh_of(&g).contains(':')
+    }
+
+    fn cors_platform_acrh_of(g: &[(String, String, Vec<String>)]) -> String {
+        g.iter().flat_map(|(_, _, h)| h.iter()).filter_map(|l| l.to_ascii_lowercase().strip_prefix("access-control-request-headers:").map(|v| v.trim().to_string())).collect::<Vec<_>>().join(",")
+    }
+
+    /// a simple cross-origin GET goes straight out (no OPTIONS, no `:` field on the wire) and resolves `cors` with an ACAO
+    /// `*` answer. Chromium: `g:cors:GET`. Armed: before SR1283 every cors fetch preflighted for `:cache-mode` and rejected.
+    #[test]
+    fn cors_platform_simple_get_no_preflight() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao').then(function (r) { return r.text().then(function (t) { L('g:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "g:cors:GET"), "g:cors:GET");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+        assert!(cors_platform_no_pseudo(&cross), "a `:` field reached the wire (cors)");
+    }
+
+    /// a cross-origin POST with a text/plain body is simple: no preflight. Chromium: `p:cors:POST`.
+    #[test]
+    fn cors_platform_post_text_plain_simple() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { method: 'POST', body: 'x', headers: { 'Content-Type': 'text/plain' } }).then(function (r) { return r.text().then(function (t) { L('p:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "p:cors:POST"), "p:cors:POST");
+        assert_eq!(cors_platform_log(&cross), "POST /acao");
+    }
+
+    /// a cross-origin POST with `Content-Type: application/json` preflights for exactly `content-type`. Chromium: `j:cors:POST`.
+    #[test]
+    fn cors_platform_post_json_preflights() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }).then(function (r) { return r.text().then(function (t) { L('j:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "j:cors:POST"), "j:cors:POST");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /acao,POST /acao");
+        assert_eq!(cors_platform_acrh(&cross), "content-type");
+        assert!(cors_platform_no_pseudo(&cross));
+    }
+
+    /// a custom header the preflight allows: OPTIONS (listing `x-test`) then the GET. Chromium: `h:GET`.
+    #[test]
+    fn cors_platform_custom_header_allowed() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.text(); }).then(function (t) { L('h:' + t); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "h:GET"), "h:GET");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /acao,GET /acao");
+        assert_eq!(cors_platform_acrh(&cross), "x-test");
+    }
+
+    /// a custom header the preflight does not allow rejects, and the server saw ONLY the OPTIONS. Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_custom_header_refused_only_options() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "OPTIONS /nopre");
+        assert_eq!(cors_platform_acrh(&cross), "x-test");
+    }
+
+    /// an answer without ACAO rejects AFTER the real GET (no preflight). Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_no_acao_rejects_after_get() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/none').then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /none");
+    }
+
+    /// an ACAO naming another origin rejects. Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_acao_mismatch_rejects() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/mismatch').then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /mismatch");
+    }
+
+    /// credentials `include` with ACAO `*` rejects (Fetch §4.10). Chromium: `rej:TypeError`.
+    #[test]
+    fn cors_platform_credentials_wildcard_rejects() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao', { credentials: 'include' }).then(function () { L('resolved'); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+    }
+
+    /// `no-cors` stays opaque, status 0, with no `:` field on the wire. Chromium: `nc:opaque:0`.
+    #[test]
+    fn cors_platform_no_cors_opaque() {
+        let (mut e, _, cross) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/none', { mode: 'no-cors' }).then(function (r) { L('nc:' + r.type + ':' + r.status); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nc:opaque:0"), "nc:opaque:0");
+        assert_eq!(cors_platform_log(&cross), "GET /none");
+        assert!(cors_platform_no_pseudo(&cross), "a `:` field reached the wire (no-cors)");
+    }
+
+    /// a same-origin POST with a custom header and a JSON type never preflights; no `:` field on the wire. Chromium:
+    /// `so:basic:POST`.
+    #[test]
+    fn cors_platform_same_origin_never_preflights() {
+        let (mut e, same, _) = cors_platform_net("", "fetch('/acao', { method: 'POST', body: '{}', headers: { 'X-Test': 'v', 'Content-Type': 'application/json' } }).then(function (r) { return r.text().then(function (t) { L('so:' + r.type + ':' + t); }); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "so:basic:POST"), "so:basic:POST");
+        assert_eq!(cors_platform_log(&same), "POST /acao");
+        assert!(cors_platform_no_pseudo(&same), "a `:` field reached the wire (same-origin)");
+    }
+
+    /// `Access-Control-Expose-Headers` filters what a cors response's `headers.get` sees. Chromium: `e:null:r1`.
+    #[test]
+    fn cors_platform_expose_headers() {
+        let (mut e, _, _) = cors_platform_net("", "fetch('http://127.0.0.1:PORT2/acao').then(function (r) { var a = r.headers.get('x-reply'); return fetch('http://127.0.0.1:PORT2/expose').then(function (r2) { L('e:' + a + ':' + r2.headers.get('x-reply')); }); }).catch(function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "e:null:r1"), "e:null:r1");
+    }
+
+    /// XHR takes the same road: a cross-origin simple GET loads with no preflight. Chromium: `x:200:GET`.
+    #[test]
+    fn cors_platform_xhr_cross_origin_get() {
+        let (mut e, _, cross) = cors_platform_net("", "var x = new XMLHttpRequest(); x.open('GET', 'http://127.0.0.1:PORT2/acao'); x.onload = function () { L('x:' + x.status + ':' + x.responseText); }; x.onerror = function () { L('xerr'); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "x:200:GET"), "x:200:GET");
+        assert_eq!(cors_platform_log(&cross), "GET /acao");
+        assert!(cors_platform_no_pseudo(&cross));
+    }
+
+    /// a page cannot name a `:` header (so none can ride through the no-cors filter or the CORS lists): Headers and the
+    /// Request init both throw TypeError. Chromium: `TypeError:TypeError`.
+    #[test]
+    fn cors_platform_author_pseudo_header_refused() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a, b; try { new Headers({ ':cache-mode': 'reload' }); a = 'accepted'; } catch (x) { a = x.name; } try { new Request('/x', { mode: 'no-cors', headers: { ':top-level-site': 'https://a/' } }); b = 'accepted'; } catch (x) { b = x.name; } return a + ':' + b; })()"), "TypeError:TypeError");
+    }
+
+    /// permissions.query: denied geolocation (a PermissionStatus EventTarget), granted clipboard-write, [SameObject], an
+    /// unknown name rejects TypeError. Chromium: `p:prompt:...` for geolocation (it can prompt); Aether denies honestly.
+    #[test]
+    fn cors_platform_permissions_query() {
+        let mut e = audit_js_page("", "", "Promise.all([navigator.permissions.query({ name: 'geolocation' }), navigator.permissions.query({ name: 'clipboard-write' })]).then(function (a) { L('p:' + a[0].state + ':' + a[0].name + ':' + (a[0] instanceof EventTarget) + ':' + (a[0] instanceof PermissionStatus) + ':' + a[1].state + ':' + (navigator.permissions === navigator.permissions)); return navigator.permissions.query({ name: 'bogus' }); }).then(function () { L('unknown:resolved'); }, function (x) { L('unknown:' + x.name); })");
+        let want = "p:denied:geolocation:true:true:granted:true,unknown:TypeError";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// Notification: permission denied, maxActions 0, requestPermission resolves denied through the callback and the
+    /// promise, a constructed one fires `error` in a later task and shows nothing.
+    #[test]
+    fn cors_platform_notification_denied() {
+        let mut e = audit_js_page("", "", "L('perm:' + Notification.permission + ':' + Notification.maxActions); Notification.requestPermission(function (p) { L('cb:' + p); }).then(function (p) { L('pr:' + p); }); var n = new Notification('t', { body: 'b' }); n.onerror = function () { L('error:' + n.title); }; L('sync')");
+        let want = "perm:denied:0,sync,cb:denied,pr:denied,error:t";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// geolocation: the error callback runs after the call returns with code 1 (PERMISSION_DENIED); watchPosition answers an
+    /// id and clearWatch takes it.
+    #[test]
+    fn cors_platform_geolocation_denied_async() {
+        let mut e = audit_js_page("", "", "navigator.geolocation.getCurrentPosition(function () { L('ok'); }, function (e) { L('err:' + e.code + ':' + (e.code === e.PERMISSION_DENIED) + ':' + (e instanceof GeolocationPositionError)); }); L('sync'); var w = navigator.geolocation.watchPosition(function () {}); navigator.geolocation.clearWatch(w); L('w:' + typeof w)");
+        let want = "sync,w:number,err:1:true:true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// two inline modules each run once with their own scope (a top-level `const x` in each), each sees
+    /// `import.meta.url === document.baseURI`, and importing the document's own URL does NOT alias an inline module: it is a
+    /// real fetch (the server saw `GET /page`), refused as a non-JavaScript MIME type.
+    #[test]
+    fn cors_platform_inline_modules_base_url_no_alias() {
+        let body = "<script type=\"module\">const x = 'a'; L('m' + x + ':' + (import.meta.url === document.baseURI));</script><script type=\"module\">const x = 'b'; L('m' + x + ':' + (import.meta.url === document.baseURI)); import(document.baseURI).then(function () { L('alias'); }, function () { L('own'); });</script>";
+        let (mut e, same, _) = cors_platform_net(body, "");
+        assert_eq!(audit_api_frames(&mut e, "ma:true,mb:true,own"), "ma:true,mb:true,own");
+        assert!(cors_platform_log(&same).contains("GET /page"), "{}", cors_platform_log(&same));
+    }
+
+    /// scrollRestoration: manual sticks, an invalid value is ignored, auto comes back. Chromium: `manual:manual:auto`.
+    #[test]
+    fn cors_platform_scroll_restoration_round_trip() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { history.scrollRestoration = 'manual'; var a = history.scrollRestoration; history.scrollRestoration = 'bogus'; var b = history.scrollRestoration; history.scrollRestoration = 'auto'; return a + ':' + b + ':' + history.scrollRestoration; })()"), "manual:manual:auto");
+    }
+
+    /// a stream body: no `duplex` or a `duplex` other than 'half' throws TypeError; 'half' constructs. Chromium:
+    /// `TypeError:TypeError:ok`.
+    #[test]
+    fn cors_platform_request_stream_duplex() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var t = function (d) { try { new Request('/x', d === undefined ? { method: 'POST', body: new ReadableStream() } : { method: 'POST', body: new ReadableStream(), duplex: d }); return 'ok'; } catch (x) { return x.name; } }; return t() + ':' + t('full') + ':' + t('half'); })()"), "TypeError:TypeError:ok");
+    }
+
+    /// CompressionStream round trips through DecompressionStream in all three formats; the gzip member starts 1f 8b and its
+    /// ISIZE trailer is the input length (17). Chromium: `deflate:true|true|deflate-raw:true|true|gzip:1f8b:17|true`.
+    #[test]
+    fn cors_platform_compression_stream_formats() {
+        let mut e = audit_js_page("", "", "var out = []; ['deflate', 'deflate-raw', 'gzip'].reduce(function (p, f) { return p.then(function () { return new Response(new Blob(['hello hello hello']).stream().pipeThrough(new CompressionStream(f))).arrayBuffer().then(function (b) { var u = new Uint8Array(b); out.push(f + ':' + (f === 'gzip' ? u[0].toString(16) + u[1].toString(16) + ':' + u[u.length - 4] : u.length > 0)); return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(f))).text(); }).then(function (t) { out.push(t === 'hello hello hello'); }); }); }, Promise.resolve()).then(function () { L(out.join('|')); }, function (x) { L('rej:' + x); })");
+        let want = "deflate:true|true|deflate-raw:true|true|gzip:1f8b:17|true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    // ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): transformed rects, the computed matrix and the shared hit predicate (named tail block) ----
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a real pointer click (down + up) at viewport (`x`, `y`).
+    fn hit_rect_transform_click(e: &mut crate::AetherEngine, x: f64, y: f64) {
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `elementFromPoint(x, y).id`.
+    fn hit_rect_transform_efp(e: &mut crate::AetherEngine, x: f64, y: f64) -> String {
+        js_page_eval(e, &format!("String(document.elementFromPoint({x}, {y}).id)"))
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a 40x20 box at (100, 50) with `transform: tf`, its getBoundingClientRect rounded.
+    fn hit_rect_transform_rect(tf: &str) -> (f64, f64, f64, f64) {
+        let mut e = audit_css_engine(&format!("#c {{ position: absolute; left: 100px; top: 50px; width: 40px; height: 20px; transform: {tf} }}"), r#"<div id="c"></div>"#);
+        let r = imgalt_rect(&mut e, "c");
+        (r.0.round(), r.1.round(), r.2.round(), r.3.round())
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the centring idiom `translate(-50%, -50%)` (percentages of the box, as the painter).
+    #[test]
+    fn hit_rect_transform_translate_centring() {
+        assert_eq!(hit_rect_transform_rect("translate(-50%, -50%)"), (80.0, 40.0, 40.0, 20.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `scale(2)` about the default centre origin doubles the rect about its centre.
+    #[test]
+    fn hit_rect_transform_scale_about_centre() {
+        assert_eq!(hit_rect_transform_rect("scale(2)"), (80.0, 40.0, 80.0, 40.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `rotate(90deg)` about the centre (120, 60) swaps width and height.
+    #[test]
+    fn hit_rect_transform_rotate_swaps() {
+        assert_eq!(hit_rect_transform_rect("rotate(90deg)"), (110.0, 40.0, 20.0, 40.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a translated child of a translated parent: the transforms compose.
+    #[test]
+    fn hit_rect_transform_nested_compose() {
+        let mut e = audit_css_engine(
+            "#p { position: absolute; left: 0; top: 0; width: 100px; height: 100px; transform: translate(10px, 0) } #k { width: 20px; height: 20px; transform: translate(0, 5px) }",
+            r#"<div id="p"><div id="k"></div></div>"#,
+        );
+        let k = imgalt_rect(&mut e, "k");
+        assert_eq!((k.0.round(), k.1.round(), k.2.round(), k.3.round()), (10.0, 5.0, 20.0, 20.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a 2 s linear `transform` transition 0 -> translateX(100px), a few frames in.
+    fn hit_rect_transform_mid_transition() -> crate::AetherEngine {
+        let mut e = live_loop_engine(
+            "<style>#t { position: absolute; left: 0; top: 0; width: 10px; height: 10px; transition: transform 2000ms linear } #t.on { transform: translateX(100px) }</style>",
+            r#"<div id="t"></div>"#,
+            "document.getElementById('t').classList.add('on')",
+        );
+        for _ in 0..5 {
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        e.tick();
+        e
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): mid-transition, getBoundingClientRect reads the CURRENT value, between the endpoints.
+    #[test]
+    fn hit_rect_transform_mid_transition_rect() {
+        let mut e = hit_rect_transform_mid_transition();
+        let x = imgalt_rect(&mut e, "t").0;
+        assert!(x > 0.0 && x < 100.0, "between the endpoints, got {x}");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): mid-transition, the computed `transform` is the current matrix.
+    #[test]
+    fn hit_rect_transform_computed_during_transition() {
+        let mut e = hit_rect_transform_mid_transition();
+        let m = audit_css_cs(&mut e, "t", "transform");
+        let tx = m.strip_prefix("matrix(1, 0, 0, 1, ").and_then(|r| r.strip_suffix(", 0)")).and_then(|v| v.parse::<f64>().ok());
+        assert!(tx.is_some_and(|v| v > 0.0 && v < 100.0), "a translation between the endpoints, got {m}");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the computed `transform` of an untransformed box is `none`.
+    #[test]
+    fn hit_rect_transform_computed_none() {
+        let mut e = audit_css_engine("", r#"<div id="x" style="height:10px"></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "x", "transform"), "none");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `rotate(30deg)` computes to its cos / sin matrix (no transform-origin), 6 digits.
+    #[test]
+    fn hit_rect_transform_computed_rotate() {
+        let mut e = audit_css_engine("#r { width: 10px; height: 10px; transform: rotate(30deg) }", r#"<div id="r"></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "r", "transform"), "matrix(0.866025, 0.5, -0.5, 0.866025, 0, 0)");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a real click through a `pointer-events: none` overlay reaches the button under it, and
+    /// `elementFromPoint` agrees (one predicate).
+    #[test]
+    fn hit_rect_transform_pointer_events_none_overlay() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
+            r#"<script>window.hits = '';</script><button id="u" onclick="hits += 'u'"></button><div id="o" onclick="hits += 'o'"></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 50.0, 50.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "u");
+        assert_eq!(hit_rect_transform_efp(&mut e, 50.0, 50.0), "u");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `pointer-events: auto` child of a `none` overlay IS hit; beside it the click passes.
+    #[test]
+    fn hit_rect_transform_auto_child_of_none() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none } #k { width: 50px; height: 50px; pointer-events: auto }",
+            r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o"><div id="k" onclick="hits += 'k'"></div></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 25.0);
+        hit_rect_transform_click(&mut e, 75.0, 75.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "ku");
+        assert_eq!((hit_rect_transform_efp(&mut e, 25.0, 25.0), hit_rect_transform_efp(&mut e, 75.0, 75.0)), ("k".into(), "u".into()));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `visibility: visible` child of a `visibility: hidden` overlay IS hit (the nearest
+    /// declared value decides); the hidden overlay itself is not.
+    #[test]
+    fn hit_rect_transform_visible_child_of_hidden() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; visibility: hidden } #k { width: 50px; height: 50px; visibility: visible }",
+            r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o"><div id="k" onclick="hits += 'k'"></div></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 25.0);
+        hit_rect_transform_click(&mut e, 75.0, 75.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "ku");
+        assert_eq!((hit_rect_transform_efp(&mut e, 25.0, 25.0), hit_rect_transform_efp(&mut e, 75.0, 75.0)), ("k".into(), "u".into()));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the custom-control idiom: an `opacity: 0` checkbox laid over its styled label receives the
+    /// real click.
+    #[test]
+    fn hit_rect_transform_opacity_zero_input_click() {
+        let mut e = audit_css_engine(
+            "#l { display: block; position: relative; width: 100px; height: 40px } #f { position: absolute; left: 0; top: 0; width: 100px; height: 40px; margin: 0; opacity: 0 }",
+            r#"<script>window.hits = '';</script><label id="l">Choose<input id="f" type="checkbox" onclick="hits += 'i'"></label>"#,
+        );
+        hit_rect_transform_click(&mut e, 50.0, 20.0);
+        assert!(js_page_eval(&mut e, "hits").starts_with('i'), "the invisible input took the click");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `translateX(100px)` button is clicked where it is PAINTED, not at its layout place.
+    #[test]
+    fn hit_rect_transform_translated_button_click() {
+        let mut e = audit_css_engine(
+            "#b { position: absolute; left: 0; top: 0; width: 50px; height: 30px; margin: 0; transform: translateX(100px) }",
+            r#"<script>window.hits = '';</script><button id="b" onclick="hits += 'b'"></button>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 15.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "", "the old place does not hit it");
+        hit_rect_transform_click(&mut e, 125.0, 15.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "b", "the painted place hits it");
     }
 
     // ---- AETHERTESTFLAKEHARDENING (LEDGER SR1288): wall-clock-bounded waits for cross-thread work (named tail block) ----

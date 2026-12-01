@@ -192,6 +192,7 @@ fn cascade_document(
     containers: Option<&ContainerSizes>,
     scope: Option<&Scope<'_>>,
     record: bool,
+    scopes: &[ShadowScope<'_>], // AETHERSHADOWRENDER (SR1262): each shadow tree's rule sets (tail block)
 ) -> (
     std::collections::HashMap<html_core::NodeId, std::rc::Rc<SpecifiedStyle>>,
     std::collections::BTreeMap<String, Vec<css_core::CV>>,
@@ -227,7 +228,7 @@ fn cascade_document(
     let mut dirty_sub: std::collections::HashSet<html_core::NodeId> = std::collections::HashSet::new();
     let mut moved_customs: std::collections::HashSet<html_core::NodeId> = std::collections::HashSet::new();
     let mut n_cascaded: u64 = 0;
-    for id in doc.descendants(html_core::Document::ROOT) {
+    for id in style_walk(doc) { // AETHERSHADOWRENDER (SR1262): shadow-including order when the document has shadow trees
         let Some(el) = doc.element(id) else { continue };
         let me_el = crate::dom::El::new(doc, id);
         let filter = doc.parent_element(id).and_then(|p| child_filter.get(&p)).copied().unwrap_or_default();
@@ -309,7 +310,7 @@ fn cascade_document(
             }
             false
         };
-        let applied = css_core::cascade::cascade_contained(rules, &me_el, &inline, None, Some(&filter), Some(&query));
+        let (applied, in_shadow) = scoped_cascade(scopes, doc, id, rules, &me_el, &inline, &filter, &query); // AETHERSHADOWRENDER (SR1262): a shadow element matches its tree's rules only; :host / ::slotted as the inner context
         let mut own_resolved: Option<Vec<(String, String)>> = want_decls
             .then(|| {
                 applied
@@ -321,7 +322,7 @@ fn cascade_document(
             .filter(|v| !v.is_empty());
         child_filter.insert(id, filter.with_element(&me_el));
         // custom properties: inherited from the parent element, overridden by this element's own
-        let parent = doc.parent_element(id).and_then(|p| customs.get(&p)).cloned().unwrap_or_else(|| empty.clone());
+        let parent = style_parent(doc, id).and_then(|p| customs.get(&p)).cloned().unwrap_or_else(|| empty.clone()); // AETHERSHADOWRENDER (SR1262): the flat-tree parent
         let own: Vec<(String, Vec<css_core::CV>)> = applied
             .iter()
             .filter(|a| a.declaration.name.starts_with("--"))
@@ -352,7 +353,7 @@ fn cascade_document(
         // pseudo-element's custom properties inherit from the originating element's.
         let mut ps: PseudoStyles = Default::default();
         for (k, prs) in pseudo_rules.iter().enumerate() {
-            if prs.entries.is_empty() {
+            if prs.entries.is_empty() || in_shadow { // AETHERSHADOWRENDER (SR1262): the document's pseudo-element rules do not reach a shadow tree
                 continue;
             }
             let applied = css_core::cascade::cascade_contained(prs, &me_el, &[], Some(&pseudo_kinds[k]), Some(&filter), Some(&query));
@@ -828,7 +829,7 @@ fn apply_stylesheets_with(
         _ => None,
     };
     let (styles, root_customs, pseudo_styles, recorded) =
-        any.with_doc(|doc, _| cascade_document(doc, &rules, &pseudo_rules, &boxed, containers, scope.as_ref(), cacheable));
+        any.with_doc(|doc, _| { let sh = shadow_sheets(doc); let sc = shadow_scopes(&sh, &ua, &cond); cascade_document(doc, &rules, &pseudo_rules, &boxed, containers, scope.as_ref(), cacheable, &sc) }); // AETHERSHADOWRENDER (SR1262): shadow sheets parsed once per cascade
     drop(scope);
     // AETHERTOP (SR146): the top layer's `::backdrop` colours, read off this cascade's rules when the tree is the
     // page's own document (the top layer is the page's); the painter reads them each frame.
@@ -1355,10 +1356,10 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             text_align: 0, text_justify: 0, underline: false, nowrap: false, white_space: 0, list_style: 1, hidden: false, rtl: false, ul_pos: 0, caret: None, ul_offset: None, scheme: None,
         };
         let mut inh: HashMap<html_core::NodeId, Inh> = HashMap::new();
-        for id in doc.descendants(html_core::Document::ROOT) {
+        for id in style_walk(doc) { // AETHERSHADOWRENDER (SR1262): shadow elements report too
             let Some(el) = doc.element(id) else { continue };
             let tag = el.local.as_str();
-            let parent = doc.parent_element(id).and_then(|p| inh.get(&p)).cloned().unwrap_or_else(|| root.clone());
+            let parent = style_parent(doc, id).and_then(|p| inh.get(&p)).cloned().unwrap_or_else(|| root.clone()); // AETHERSHADOWRENDER (SR1262): the flat-tree parent
             let tid = box_of.get(&id).copied();
             let paint = tid.and_then(|t| tree.paint_map.get(&t)).cloned().unwrap_or_default();
             let spec = tid.and_then(|t| last.get(&t)).cloned();
@@ -2836,4 +2837,145 @@ fn link_om_text(d: &html_core::Document, el: usize, text: &str, media: Option<&s
     let node = crate::dom::NodeRef { doc: arena, id: html_core::NodeId(el) };
     let mut om = crate::js::cssom::style_om_overlay(&node);
     Some(om((el, text.to_string(), media)).map(|r| r.1))
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): shadow-tree style scoping (named tail block) ----
+
+/// AETHERSHADOWRENDER (SR1262): the elements a cascade visits: the light tree when the document has no shadow root (one
+/// `shadow::any` lookup), else shadow-including tree order (each host, then its shadow tree, then its light children — a
+/// flat-tree parent is decided before its children; the shadow root fragments are skipped as non-elements).
+fn style_walk(doc: &html_core::Document) -> Box<dyn Iterator<Item = html_core::NodeId> + '_> {
+    if crate::dom::shadow::any(doc) {
+        Box::new(crate::dom::shadow::shadow_including_descendants(doc, html_core::Document::ROOT, false).into_iter())
+    } else {
+        Box::new(doc.descendants(html_core::Document::ROOT))
+    }
+}
+
+/// AETHERSHADOWRENDER (SR1262): the element `id` inherits from (CSS Scoping §2.2, the flat tree): its assigned slot, else its
+/// parent element, else the host when its parent is a shadow root. The parent element when the document has no shadow root.
+fn style_parent(doc: &html_core::Document, id: html_core::NodeId) -> Option<html_core::NodeId> {
+    use crate::dom::shadow;
+    if !shadow::any(doc) {
+        return doc.parent_element(id);
+    }
+    if let Some(slot) = shadow::find_slot(doc, id, false) {
+        return Some(slot);
+    }
+    doc.parent_element(id).or_else(|| doc.parent(id).and_then(|p| shadow::host_of(doc, p)))
+}
+
+/// AETHERSHADOWRENDER (SR1262): one shadow tree's rules: the UA sheet and the tree's `<style>` sheets (`all`), the entries
+/// whose subject is the host (`:host` / `:host(<compound>)`, rewritten to `Selectors::HOST_MARK`), and its `::slotted` entries.
+struct ShadowScope<'a> {
+    host: html_core::NodeId,
+    all: css_core::cascade::RuleSet<'a>,
+    host_rules: css_core::cascade::RuleSet<'a>,
+    slotted: Vec<css_core::cascade::RuleEntry<'a>>,
+}
+
+/// AETHERSHADOWRENDER (SR1262): each connected shadow host with its shadow root's `<style>` sheets (js/cssom.rs
+/// `shadow_style_sheets`), `:host` rewritten, parsed ONCE per cascade (not per element). Empty without shadow roots.
+fn shadow_sheets(doc: &html_core::Document) -> Vec<(html_core::NodeId, Vec<css_core::stylesheet::Stylesheet>)> {
+    use crate::dom::shadow;
+    if !shadow::any(doc) {
+        return Vec::new();
+    }
+    let parse = |t: &String| css_core::stylesheet::parse_stylesheet(&crate::dom::Selectors::host_rewritten(t).unwrap_or_else(|| t.clone()));
+    shadow::shadow_including_descendants(doc, html_core::Document::ROOT, false)
+        .into_iter()
+        .filter_map(|h| shadow::shadow_root_of(doc, h).map(|sr| (h, crate::js::cssom::shadow_style_sheets(doc, sr.root).iter().map(parse).collect())))
+        .collect()
+}
+
+/// AETHERSHADOWRENDER (SR1262): the rule sets of each shadow tree of [`shadow_sheets`], hashed like the document's. A shadow
+/// sheet's `@import` resolves through the document's loaded imports.
+fn shadow_scopes<'a, 'c: 'a>(
+    sheets: &'a [(html_core::NodeId, Vec<css_core::stylesheet::Stylesheet>)],
+    ua: &'a css_core::stylesheet::Stylesheet,
+    cond: &css_core::cascade::Conditions<'c, '_>,
+) -> Vec<ShadowScope<'a>> {
+    use css_core::cascade::{Origin, RuleEntry, RuleSet};
+    use css_core::selectors::{PseudoElement, Simple};
+    let import = |u: &str| -> Option<&'a css_core::stylesheet::Stylesheet> { (cond.import)(u) };
+    let cond = css_core::cascade::Conditions { env: cond.env, supports: cond.supports, import: &import };
+    let on_host = |e: &&RuleEntry<'a>| {
+        e.selector.pseudo_element.is_none()
+            && e.selector.compounds.last().is_some_and(|c| c.iter().any(|s| matches!(s, Simple::Attr { name, .. } if name == crate::dom::Selectors::HOST_MARK)))
+    };
+    let copy = |e: &RuleEntry<'a>| RuleEntry { selector: e.selector, declarations: e.declarations, origin: e.origin, layer: e.layer.clone(), order: e.order, container: e.container.clone() };
+    sheets
+        .iter()
+        .map(|(host, list)| {
+            let mut all = RuleSet::new();
+            all.add_sheet(ua, Origin::UserAgent, &cond);
+            for s in list {
+                all.add_sheet(s, Origin::Author, &cond);
+            }
+            let mut host_rules = RuleSet::new();
+            host_rules.entries = all.entries.iter().filter(on_host).map(copy).collect();
+            let slotted = all.entries.iter().filter(|e| matches!(e.selector.pseudo_element, Some(PseudoElement::Slotted(_)))).map(copy).collect();
+            all.build_index();
+            host_rules.build_index();
+            ShadowScope { host: *host, all, host_rules, slotted }
+        })
+        .collect()
+}
+
+/// AETHERSHADOWRENDER (SR1262): the declarations that apply to element `id`, in cascade order, and whether `id` is in a
+/// shadow tree. No shadow scope: exactly the document match. Else (CSS Scoping §3, Cascade 5 §6.2 context): an element in a
+/// shadow tree matches ONLY its tree's rules (`El::in_tree`; document rules never match inside), a light element the
+/// document's; the INNER context — the element's own shadow tree's `:host` rules (the featureless host) and, for a slotted
+/// node, its slot's tree's `::slotted()` rules (`Selectors::matches_slotted`) — goes first, and a stable sort by origin and
+/// importance keeps it there, so an outer rule wins at equal importance whatever the specificity. Owed: an inner
+/// `!important` over an outer one (AETHER-SHADOW-IMPORTANT-CONTEXT).
+#[allow(clippy::too_many_arguments)]
+fn scoped_cascade<'a>(
+    scopes: &'a [ShadowScope<'a>],
+    doc: &html_core::Document,
+    id: html_core::NodeId,
+    rules: &'a css_core::cascade::RuleSet<'a>,
+    me: &crate::dom::El<'_>,
+    inline: &'a [css_core::parser::Declaration],
+    filter: &css_core::cascade::AncestorFilter,
+    query: &dyn Fn(&css_core::container::ContainerRule) -> bool,
+) -> (Vec<css_core::cascade::Applied<'a>>, bool) {
+    use crate::dom::{shadow, El};
+    use css_core::cascade::{cascade_contained, Applied, Origin};
+    if scopes.is_empty() {
+        return (cascade_contained(rules, me, inline, None, Some(filter), Some(query)), false);
+    }
+    let scope_of = |h: html_core::NodeId| scopes.iter().find(|s| s.host == h);
+    let host = shadow::containing_host(doc, id);
+    let mut out: Vec<Applied<'a>> = Vec::new();
+    if let Some(own) = scope_of(id) {
+        out.extend(cascade_contained(&own.host_rules, &El::in_tree(doc, id, Some(id)), &[], None, None, Some(query)));
+    }
+    if let Some(sc) = shadow::find_slot(doc, id, false).and_then(|s| shadow::containing_host(doc, s)).and_then(scope_of) {
+        for e in &sc.slotted {
+            if crate::dom::Selectors(css_core::selectors::SelectorList(vec![e.selector.clone()])).matches_slotted(doc, id) {
+                out.extend(e.declarations.iter().enumerate().map(|(i, d)| Applied {
+                    declaration: d,
+                    origin: e.origin,
+                    important: d.important,
+                    inline: false,
+                    layer: e.layer.clone(),
+                    specificity: e.selector.specificity,
+                    order: e.order,
+                    index: i as u32,
+                }));
+            }
+        }
+    }
+    out.extend(match host.and_then(scope_of) {
+        Some(t) => cascade_contained(&t.all, &El::in_tree(doc, id, host), inline, None, Some(filter), Some(query)),
+        None => cascade_contained(rules, me, inline, None, Some(filter), Some(query)),
+    });
+    out.sort_by_key(|a| match (a.important, a.origin) {
+        (false, Origin::UserAgent) => 0u8,
+        (false, _) => 1,
+        (true, Origin::UserAgent) => 3,
+        (true, _) => 2,
+    });
+    (out, host.is_some())
 }
