@@ -3291,9 +3291,9 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first, last, next, prev, here, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail); STRIACLIPPICKREELPREV (SR9630): and reel-prev <name> (file tail); STRIACLIPPICKREELENDS (SR9657): and reel-first / reel-last <name> (file tail)
+        let range = if n == 1 { "1, first, last, next, prev, here, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail); STRIACLIPPICKREELPREV (SR9630): and reel-prev <name> (file tail); STRIACLIPPICKREELENDS (SR9657): and reel-first / reel-last <name> (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth <k> <name> (file tail)
         let mut reel_tail = String::new(); let pick = match arg.as_slice() { // STRIACLIPPICKREELCOUNT (SR9643): the reel forms' `, <k> of <n> of <name>` note tail (file tail)
-            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")), [w @ ("reel" | "reel-prev" | "reel-first" | "reel-last"), ..] => self.clip_pick_reel(v, t, n, &label, ReelPick::of(w)).map(|(k, tail)| { reel_tail = tail; k - 1 }), // STRIACLIPPICKREEL (SR9592): the next clip of the named reel on the listed track (file tail); STRIACLIPPICKREELPREV (SR9630): reel-prev the previous one (file tail); STRIACLIPPICKREELCOUNT (SR9643): the count tail kept for the note (file tail); STRIACLIPPICKREELENDS (SR9657): reel-first / reel-last through the same arm (file tail)
+            _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")), [w @ ("reel" | "reel-prev" | "reel-first" | "reel-last" | "reel-nth"), ..] => self.clip_pick_reel(v, t, n, &label, ReelPick::of(w)).map(|(k, tail)| { reel_tail = tail; k - 1 }), // STRIACLIPPICKREEL (SR9592): the next clip of the named reel on the listed track (file tail); STRIACLIPPICKREELPREV (SR9630): reel-prev the previous one (file tail); STRIACLIPPICKREELCOUNT (SR9643): the count tail kept for the note (file tail); STRIACLIPPICKREELENDS (SR9657): reel-first / reel-last through the same arm (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth (file tail)
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
             [w] => match self.clip_pick_number(w, t, n, &label) { // STRIACLIPPICKLAST (SR9526): first / last name the first and last clip (file tail); STRIACLIPPICKSTEP (SR9541): the word read by `clip_pick_number`, next / prev step from the selection (file tail)
                 Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
@@ -3411,11 +3411,11 @@ impl Face {
 // <label>`, `no clip of <name> after <k> of <n> on <label>`. A view word, no commit. A name holding a colon cannot ride a
 // stria-view `--do` token (tokens split on `:`).
 impl Face {
-    /// STRIACLIPPICKREEL: the 1-based place on track `t` (of `n >= 1` clips) of the next clip of the reel named in `v`, and (STRIACLIPPICKREELCOUNT SR9643) its note tail `, <k> of <n> of <name>` (STRIACLIPPICKREELENDS SR9657: or the previous / first / last, by `pick`).
+    /// STRIACLIPPICKREEL: the 1-based place on track `t` (of `n >= 1` clips) of the next clip of the reel named in `v`, and (STRIACLIPPICKREELCOUNT SR9643) its note tail `, <k> of <n> of <name>` (STRIACLIPPICKREELENDS SR9657: or the previous / first / last, by `pick`; STRIACLIPPICKREELNTH SR9669: or the k-th).
     fn clip_pick_reel(&self, v: &str, t: usize, n: usize, label: &str, pick: ReelPick) -> Result<(usize, String), String> {
-        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix(pick.word())).map_or("", |r| r.trim_ascii());
+        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix(pick.word())).map_or("", |r| r.trim_ascii()); let (pick, name) = pick.read(name)?; // STRIACLIPPICKREELNTH (SR9669): reel-nth reads its number before the name (file tail)
         if name.is_empty() {
-            return Err(format!("clip-pick: {} needs a name", pick.word()));
+            return Err(format!("clip-pick: {} needs {}", pick.word(), if matches!(pick, ReelPick::Nth(_)) { "a number and a name" } else { "a name" })); // STRIACLIPPICKREELNTH (SR9669): reel-nth needs both (file tail)
         }
         let tl = &self.state.timeline;
         let clips = &tl.tracks[t].clips;
@@ -3423,7 +3423,7 @@ impl Face {
         if !(0..n).any(|i| of(&i)) {
             return Err(format!("clip-pick: no clip of {name} on {label}"));
         }
-        let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c); if let Some(last) = pick.end() { let i = if last { (0..n).rev().find(of) } else { (0..n).find(of) }.unwrap_or(0); return if at == Some(i) { Err(format!("clip-pick: already on the {} clip of {name} on {label}", if last { "last" } else { "first" })) } else { Ok((i + 1, tail(i))) }; } if pick == ReelPick::Prev { return (0..at.unwrap_or(n)).rev().find(of).map(|i| (i + 1, tail(i))).ok_or_else(|| format!("clip-pick: no clip of {name} before {} of {n} on {label}", at.map_or(n, |c| c + 1))); }
+        let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c); if let Some(k) = pick.nth() { let m = (0..n).filter(of).count(); let Some(j) = ReelPick::place(k, m) else { return Err(format!("clip-pick: only {m} clip{} of {name} on {label}", if m == 1 { "" } else { "s" })); }; let i = (0..n).filter(of).nth(j).unwrap_or(0); return if at == Some(i) { Err(format!("clip-pick: already on {} of {name} on {label}", ReelPick::spot(k, j, m))) } else { Ok((i + 1, tail(i))) }; } if pick == ReelPick::Prev { return (0..at.unwrap_or(n)).rev().find(of).map(|i| (i + 1, tail(i))).ok_or_else(|| format!("clip-pick: no clip of {name} before {} of {n} on {label}", at.map_or(n, |c| c + 1))); } // STRIACLIPPICKREELNTH (SR9669): first / last / nth ride the one nth walk (file tail)
         (at.map_or(0, |c| c + 1)..n).find(of).map(|i| (i + 1, tail(i))).ok_or_else(|| format!("clip-pick: no clip of {name} after {} of {n} on {label}", at.map_or(0, |c| c + 1)))
     }
 }
@@ -3447,6 +3447,7 @@ enum ReelPick {
     Prev,
     First,
     Last,
+    Nth(isize), // STRIACLIPPICKREELNTH (SR9669): the k-th clip of the reel, 1-based, negative from the last (0 until `read`)
 }
 
 impl ReelPick {
@@ -3456,6 +3457,7 @@ impl ReelPick {
             "reel-prev" => ReelPick::Prev,
             "reel-first" => ReelPick::First,
             "reel-last" => ReelPick::Last,
+            "reel-nth" => ReelPick::Nth(0), // STRIACLIPPICKREELNTH (SR9669): the number is read by `read`
             _ => ReelPick::Next,
         }
     }
@@ -3467,15 +3469,66 @@ impl ReelPick {
             ReelPick::Prev => "reel-prev",
             ReelPick::First => "reel-first",
             ReelPick::Last => "reel-last",
+            ReelPick::Nth(_) => "reel-nth", // STRIACLIPPICKREELNTH (SR9669)
         }
     }
 
-    /// STRIACLIPPICKREELENDS: `Some(true)` for the last end, `Some(false)` for the first, `None` for the stepping forms.
-    fn end(self) -> Option<bool> {
+    /// STRIACLIPPICKREELENDS / STRIACLIPPICKREELNTH (SR9669): the index on the one nth walk (first `Some(1)`, last `Some(-1)`, nth `Some(k)`), `None` for the stepping forms.
+    fn nth(self) -> Option<isize> {
         match self {
-            ReelPick::First => Some(false),
-            ReelPick::Last => Some(true),
+            ReelPick::First => Some(1),
+            ReelPick::Last => Some(-1),
+            ReelPick::Nth(k) => Some(k),
             _ => None,
+        }
+    }
+}
+
+// ---- STRIACLIPPICKREELNTH (LEDGER SR9669): `clip-pick reel-nth <k> <name>` (named tail block) ----
+// The parent's four-way `ReelPick` gains `Nth(k)`; first and last are its 1 and -1, so the parent's ONE first / last
+// branch of `Face::clip_pick_reel` is the ONE nth walk for all three. The name-cut line hands the raw text after
+// `reel-nth` to `read`: `<k>` (one optional ASCII `-`, ASCII digits, from 1) then the name, trimmed, inner spaces kept.
+// Refusals keep the selection: `reel-nth needs a number and a name`, `'<k>' is not a number from 1 or -1`, `only <m>
+// clip(s) of <name> on <label>`, the parent's `no clip of <name> on <label>`, `already on the first / last clip` (k = 1 /
+// -1) or `already on clip <j> of <m>` of <name> on <label>. The note keeps the count tail. A view word, no commit.
+// Owed NLE-CLIP-PICK-KEY, NLE-CLIP-PICK-KERNEL (the parent's).
+impl ReelPick {
+    /// STRIACLIPPICKREELNTH: for `Nth`, the number read off the front of `rest` and the name after it (an empty name when
+    /// either is missing, so the caller refuses); every other pick passes `rest` through.
+    fn read(self, rest: &str) -> Result<(ReelPick, &str), String> {
+        if !matches!(self, ReelPick::Nth(_)) {
+            return Ok((self, rest));
+        }
+        let (ks, name) = rest.split_once(|c: char| c.is_ascii_whitespace()).map_or((rest, ""), |(k, r)| (k, r.trim_ascii()));
+        if ks.is_empty() || name.is_empty() {
+            return Ok((self, ""));
+        }
+        let (neg, ds) = ks.strip_prefix('-').map_or((false, ks), |d| (true, d));
+        let k = if ds.bytes().all(|b| b.is_ascii_digit()) { ds.parse::<isize>().ok().filter(|&k| k >= 1) } else { None };
+        match k {
+            Some(k) => Ok((ReelPick::Nth(if neg { -k } else { k }), name)),
+            None => Err(format!("clip-pick: '{ks}' is not a number from 1 or -1")),
+        }
+    }
+
+    /// STRIACLIPPICKREELNTH: the 0-based place among `m` clips of index `k` (1-based, negative from the last).
+    fn place(k: isize, m: usize) -> Option<usize> {
+        let a = k.unsigned_abs();
+        match k {
+            0 => None,
+            _ if a > m => None,
+            _ if k > 0 => Some(a - 1),
+            _ => Some(m - a),
+        }
+    }
+
+    /// STRIACLIPPICKREELNTH: the already-on text for index `k` at place `j` of `m`: the parent's `the first clip` /
+    /// `the last clip` for 1 / -1, else `clip <j+1> of <m>`.
+    fn spot(k: isize, j: usize, m: usize) -> String {
+        match k {
+            1 => "the first clip".to_string(),
+            -1 => "the last clip".to_string(),
+            _ => format!("clip {} of {m}", j + 1),
         }
     }
 }
