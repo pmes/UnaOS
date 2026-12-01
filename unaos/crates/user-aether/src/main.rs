@@ -833,6 +833,7 @@ pub extern "C" fn _start() -> ! {
     let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); image_inputs(&page); // AETHERIMAGEINPUTELF (SR683)
     drop(html);
     let mut fonts = txt::Fonts(RefCell::new(txt));
+    radius_witness(&mut fonts); // KERNELRADIUSTWIN (SR9679): the elliptical-corner witness, before the page's own layout
     lay(&mut page, &mut fonts, app.w, app.h);
     app.hist.push_document(&page.path);
     chrome::start(&mut app, &page); // SR109: the person's files, the first tab's title
@@ -1265,4 +1266,37 @@ fn fixed_selftest(fonts: &mut txt::Fonts) {
     }
     l.put(b" hit=").dec(hit.0 as i64).dec(hit.1 as i64).put(b" ::").wire();
     p.free();
+}
+
+// ---- KERNELRADIUSTWIN (LEDGER SR9679): the elliptical-corner witness (named tail block) ----
+
+/// The box the witness paints: 120x80, black, `border-radius: 40px / 10px`, at the canvas origin.
+const RADIUS_PAGE: &str = "<!doctype html><html><body style=\"margin:0\"><div style=\"width:120px;height:80px;background:#000;border-radius:40px / 10px\"></div></body></html>";
+
+/// Once at start: RADIUS_PAGE through this ring's whole road (html_core, the cascade, layout_core, paint.rs) on a
+/// 160x100 white canvas. Wire: `:: AETHER: radius -> PASS rx=40 ry=10 row0_x=<n> col0_y=<n> covered=<n> ::` — PASS
+/// when the cascade carried radius [40; 4] and radius_v [10; 4] and the painted corner is elliptical (column 0's first
+/// covered y above 0 and below row 0's first covered x: a square box gives 0 / 0, a 40px circle equal values); else
+/// `-> FAIL reason=<radii|shape> ...`. The spec pins the three numbers (layout_core tests/radius_calc.rs
+/// `kernel_radius_twin_witness_box` derives them through the shared painter alone).
+fn radius_witness(fonts: &mut txt::Fonts) {
+    let mut page = Page::open(RADIUS_PAGE, String::from("radius"), 160, 100);
+    lay(&mut page, fonts, 160, 100);
+    let mut cv = paint::Canvas::new(160, 100);
+    let probe = page.tree.as_ref().map(|t| paint::radius_probe(&mut cv, t, fonts, &page.inks));
+    page.free();
+    let Some((row0, col0, covered, radii)) = probe else {
+        Line::new(b":: AETHER: radius -> FAIL reason=no-tree ::").wire();
+        return;
+    };
+    let carried = radii == Some(([40.0; 4], [10.0; 4]));
+    let elliptical = col0 > 0 && col0 < row0;
+    let mut l = Line::new(b":: AETHER: radius -> ");
+    l.put(match (carried, elliptical) {
+        (true, true) => b"PASS".as_slice(),
+        (false, _) => b"FAIL reason=radii",
+        (true, false) => b"FAIL reason=shape",
+    });
+    l.put(b" rx=40 ry=10 row0_x=").dec(row0).put(b" col0_y=").dec(col0).put(b" covered=").dec(covered).put(b" ::");
+    l.wire();
 }

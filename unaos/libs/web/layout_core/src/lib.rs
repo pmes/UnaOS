@@ -26,6 +26,7 @@ pub use taffy;
 
 pub mod anim;
 pub mod blockwidth;
+pub mod boxpaint; // KERNELRADIUSTWIN (SR9679): the box painter both rings call
 pub mod collapse;
 pub mod css;
 pub mod effects;

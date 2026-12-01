@@ -128,3 +128,45 @@ fn radius_elliptical_merge_clears_stale() {
     layout_core::css::merge_paint(&mut e, &other);
     assert_eq!(e.radius_v, Some([10.0; 4]), "a declaration without border-radius leaves both arrays alone");
 }
+
+// ---- KERNELRADIUSTWIN (LEDGER SR9679): the shared box painter both rings call (named tail block) ----
+
+/// `fmath::sqrt` is std's `f32::sqrt` bit for bit over a strided sweep of every positive finite f32 (the host's pixels
+/// do not move when its painter moves into this no_std crate), plus the specials.
+#[test]
+fn kernel_radius_twin_sqrt_is_std() {
+    let mut b: u32 = 1;
+    while b < 0x7f80_0000 {
+        let x = f32::from_bits(b);
+        assert_eq!(layout_core::fmath::sqrt(x).to_bits(), x.sqrt().to_bits(), "sqrt({x:e}) bits {b:#x}");
+        b += 997;
+    }
+    for x in [0.0f32, -0.0, 1.0, 2.0, 4.0, f32::MAX, f32::MIN_POSITIVE, f32::INFINITY] {
+        assert_eq!(layout_core::fmath::sqrt(x).to_bits(), x.sqrt().to_bits(), "sqrt({x:e})");
+    }
+    assert!(layout_core::fmath::sqrt(-1.0).is_nan() && layout_core::fmath::sqrt(f32::NAN).is_nan());
+}
+
+/// The kernel gate's box (x86-aether.spec `:: AETHER: radius`): `border-radius: 40px / 10px` cascaded, a 120x80 black
+/// box painted by `boxpaint::paint` on a 160x100 canvas with the ring's rule (a pixel is covered when its alpha rounds to
+/// at least 1/255): row 0's first covered x, column 0's first covered y and the covered count. Circular 40px and
+/// the square box give different triples, so the witness tells the three roads apart.
+#[test]
+fn kernel_radius_twin_witness_box() {
+    let p = styled(&[("border-radius", "40px / 10px")]).paint;
+    assert_eq!((p.radius, p.radius_v), (Some([40.0; 4]), Some([10.0; 4])));
+    let measure = |r: [f32; 4], rv: Option<[f32; 4]>| {
+        let mut cov = vec![false; 160 * 100];
+        layout_core::boxpaint::paint(0.0, 0.0, 120.0, 80.0, (r, rv), [None; 4], Some((0, 0, 0)), 160, 100, &mut |x, y, _, a| {
+            if (a * 255.0).round() >= 1.0 {
+                cov[(y * 160 + x) as usize] = true;
+            }
+        });
+        let row0 = (0..160).find(|&x| cov[x]).unwrap_or(999);
+        let col0 = (0..100).find(|&y| cov[y * 160]).unwrap_or(999);
+        (row0, col0, cov.iter().filter(|&&c| c).count())
+    };
+    assert_eq!(measure(p.radius.unwrap(), p.radius_v), (23, 8, 9324), "elliptical 40px / 10px");
+    assert_eq!(measure([40.0; 4], None), (31, 31, 8340), "circular 40px");
+    assert_eq!(measure([0.0; 4], None), (0, 0, 9600), "square");
+}
