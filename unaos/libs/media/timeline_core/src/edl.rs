@@ -2546,8 +2546,7 @@ fn label_line(c: &Clip) -> String {
 // `* UNA NAME "<text>"` is the event line just above's own name ([`crate::Clip::name`]), quoted, ONE line written after its
 // `* UNA ALPHAKEYS` line and only when the clip is named (every other EDL writes what it always wrote). A syntax error:
 // no event above, a second line on one event, a malformed quote, an empty name, a name `crate::ClipName::new` refuses.
-// `quote` / `unquote` below are STRIATITLECLIP (SR828)'s, written here under the SAME names and bodies (SR828 is not on
-// this cut): the fold keeps ONE copy (NLE-CLIP-NAME-QUOTE-FOLD).
+// The quote is STRIATITLECLIP (SR828)'s one `quote` / `unquote` pair above (the fold kept ONE: NLE-CLIP-NAME-QUOTE-FOLD).
 
 /// STRIACLIPNAME: a `* UNA NAME` line applied to the event above (`None`: no event); any other line is left alone.
 fn name_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {

@@ -509,6 +509,7 @@ pub enum EditError {
     DurationStep, // STRIACLIPDURSTEPRIPPLE (SR9878): a word after `duration-` / `duration+` that is not `ripple`
     HoldMix, // STRIAFREEZEMIX (SR9852): a freeze with the playhead inside a transition's mix (or under a transition to black), which a one-clip hold cannot show
     SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap or reverse-order word (STRIACLIPREVERSEAUDIOPAIR SR9885) would change an implied audio fade on a track it does not move
+    SplitCount, // STRIASPLITERRORWORD (SR9932): split-count with n under 2, a missing / bad / extra argument, a clip shorter than n ticks, or past SPLIT_EVERY_MAX pieces
 }
 
 impl core::fmt::Display for EditError {
@@ -590,6 +591,7 @@ impl core::fmt::Display for EditError {
             EditError::DurationStep => "a duration step is duration- or duration+, alone or with ripple", // STRIACLIPDURSTEPRIPPLE (SR9878)
             EditError::HoldMix => "the picture at the playhead is a transition's mix, which a freeze cannot hold (freeze on the transition's cut or past its end)", // STRIAFREEZEMIX (SR9852)
             EditError::SwapFade => "the edit would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync / reverse-order sync carry a mirroring audio track)", // STRIACLIPREVERSEAUDIOPAIR (SR9885); STRIACLIPREVERSESYNC (SR9898): one text names the three sync forms
+            EditError::SplitCount => "split-count: one whole number n of 2 or more, each clip at least n ticks long, at most 256 pieces in all",
         })
     }
 }
@@ -5555,10 +5557,10 @@ impl Clip {
 
 // ---- STRIAPOINTNAVALL (LEDGER SR9150): source ticks to the ticks a clip shows, for every point kind (named tail block) ----
 // [`Clip::shown_ticks`] is THE source-to-timeline map every point kind's ticks go through (`at + (s - src_in)`, kept only
-// where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`] today.
+// where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`]; opacity points through `Clip::key_at` instead ([`Clip::opacity_point_ticks`], SR9949).
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
-// gain env (NLE-POINT-NAV-GAINENV) `.chain(c.shown_ticks(c.gain_env.points().iter().map(|p| p.0)).filter(move |_| all))`;
-// opacity (NLE-POINT-NAV-OPACITY) `.chain(c.shown_ticks(c.opacity_keys.iter().map(|p| p.0)).filter(move |_| all))`;
+// gain env (NLE-POINT-NAV-GAINENV) BUILT by SR9956 as `.chain(c.gain_env_point_ticks().filter(move |_| all))` (on `shown_ticks`);
+// opacity (NLE-POINT-NAV-OPACITY) BUILT by SR9949 as `.chain(c.opacity_point_ticks().filter(move |_| all))` (on `key_at`, not `shown_ticks`);
 // placement (NLE-POINT-NAV-XKEYS) `.chain(c.point_ticks().filter(move |_| all))`. "No point that way" is `EditError::NoPoint`.
 impl Clip {
     /// STRIAPOINTNAVALL: the timeline ticks this clip shows of the SOURCE ticks `src`, in their order.
@@ -6149,7 +6151,7 @@ impl Timeline {
         let mut hits: Vec<(i64, usize, usize)> = Vec::new();
         for (t, tr) in self.tracks.iter().enumerate() {
             for (i, c) in tr.clips.iter().enumerate() {
-                if self.source(c.src).is_some_and(|s| s.reel.to_ascii_lowercase().contains(want.as_str())) {
+                if self.find_hit(c, want.as_str()) { // STRIACLIPFINDMARKER (SR9805): the reel test, or an `@<text>` the markers (file tail)
                     hits.push((c.at, t, i));
                 }
             }
@@ -6216,12 +6218,12 @@ mod striatracklock_tests {
 
 // ---- STRIACLIPLABEL (LEDGER SR9203): the clip's colour label, the palette and its one op (named tail block) ----
 // A clip carries `label` (0 = none; n = `CLIP_LABELS[n - 1]`). The names, their order and their pixels
-// (`view::CLIP_LABEL_RGBA`) are SR984's marker palette (`MARKER_COLOURS` / `MARKER_RGBA`, on the fold line, not on this
-// cut), written once more so the fold can make them one table (owed NLE-CLIP-LABEL-PALETTE). `* UNA LABEL <name>` in the
+// (`view::CLIP_LABEL_RGBA`) ARE SR984's marker palette: `CLIP_LABELS` is `MARKER_COLOURS` and `view::CLIP_LABEL_RGBA`
+// is `view::MARKER_RGBA` by another name, ONE table (NLE-CLIP-LABEL-PALETTE, SR9890). `* UNA LABEL <name>` in the
 // EDL; the editor's `label` / `select-label` words; the painter's stripe on a labelled body.
 
-/// STRIACLIPLABEL: the label colours' names; label n (1..=8) is `CLIP_LABELS[n - 1]`.
-pub const CLIP_LABELS: [&str; 8] = ["orange", "red", "yellow", "green", "cyan", "blue", "purple", "pink"];
+/// STRIACLIPLABEL: the label colours' names; label n (1..=8) is `CLIP_LABELS[n - 1]`, the [`MARKER_COLOURS`] table.
+pub const CLIP_LABELS: [&str; 8] = MARKER_COLOURS;
 
 /// STRIACLIPLABEL: the label a word names: a [`CLIP_LABELS`] name (any case) is its index + 1, `none` is 0, digits
 /// `0..=8` are themselves; `None` for every other word.
@@ -6697,7 +6699,7 @@ impl Timeline {
 // pieces, so lengths differ by at most one tick. Both piece rules are ONE formula: piece k of n starts at
 // `c.at + k*q + min(k, r)` (split-every: q = len, r = 0; split-count: q = L/n, r = L%n), so THE cut loop lives once in
 // [`Timeline::split_pieces`], through THE model cut [`Timeline::split`], under the one bound [`SPLIT_EVERY_MAX`].
-// n under 2, or a picked clip shorter than n ticks, refuses the whole word with `EditError::SplitEvery`.
+// n under 2, or a picked clip shorter than n ticks, refuses the whole word with `EditError::SplitCount`.
 
 impl Timeline {
     /// STRIASPLITCOUNT: THE cut loop of both split words. `shape(clip len)` gives `(n, q, r)` (`None` refuses the
@@ -6726,9 +6728,9 @@ impl Timeline {
     /// STRIASPLITCOUNT: every clip of `picks` cut into `n` pieces of equal length (see the block comment).
     pub fn split_count(&self, picks: &[(usize, usize)], n: i64) -> Result<Timeline, EditError> {
         if n < 2 {
-            return Err(EditError::SplitEvery);
+            return Err(EditError::SplitCount);
         }
-        self.split_pieces(picks, |l| (l >= n).then(|| (n, l / n, l % n)))
+        self.split_pieces(picks, |l| (l >= n).then(|| (n, l / n, l % n))).map_err(EditError::for_split_count)
     }
 }
 
@@ -10107,5 +10109,72 @@ impl Timeline {
             out.push((k, klo));
         }
         Ok(out)
+    }
+}
+
+// ---- STRIAPOINTNAVGAINENV (LEDGER SR9956): the ticks a clip shows its gain-envelope points at (named tail block) ----
+// `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's gain-envelope points.
+// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, the same 1x shift the envelope's painter and grab
+// (view.rs) place a point's dot at, so the walk stops where the dots are drawn. On a rated or reversed clip that shift is
+// not where the schedule hears the point (`gain_env.at(src_at(t))`): owed NLE-POINT-NAV-GAINENV-RATE.
+impl Clip {
+    /// STRIAPOINTNAVGAINENV: the timeline ticks of the gain-envelope points this clip shows, ascending.
+    pub fn gain_env_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
+        self.shown_ticks(self.gain_env.points().iter().map(|p| p.0))
+    }
+}
+// ---- STRIAPOINTNAVOPACITY (LEDGER SR9949): the ticks a clip shows its opacity points at (named tail block) ----
+// `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's opacity points. Their
+// timeline ticks go through [`Clip::key_at`], SR9175's one road every opacity-point reader takes (so the speed fold's body
+// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. At this cut `key_at` is
+// the 1x shift, so the ticks equal `shown_ticks` over the same points.
+impl Clip {
+    /// STRIAPOINTNAVOPACITY: the timeline ticks of the opacity points this clip shows, ascending.
+    pub fn opacity_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
+        self.opacity_keys.iter().map(move |(k, _)| self.key_at(k)).filter(move |&t| self.covers(t))
+    }
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): find-clip @<text>, the clips at the markers a text names (named tail block) ----
+// NLE-CLIP-FIND-MARKER. [`Timeline::find_reel`]'s ONE walk asks [`Timeline::find_hit`] per clip: a text led by `@` finds
+// the clips at every marker whose name holds the rest (ASCII case-insensitive, [`Timeline::find_markers`]); any other
+// text is the parent's reel test, byte for byte. So `find_reel` answers both ways, and a reel holding a literal `@` can no
+// longer be found by an `@`-led text (CMX reels are alphanumeric). A clip is AT a marker when it overlaps
+// `[at, at + max(len, 1))`: a point marker's tick, a range marker's range. Fold note: the marker-find family on other
+// branches (SR9557 ..) tests marker names by the same rule; one fn at the fold.
+impl Timeline {
+    /// STRIACLIPFINDMARKER: the indices of the markers whose name contains `text` (trimmed, ASCII case-insensitive), in
+    /// time order; empty for an empty `text`.
+    pub fn find_markers(&self, text: &str) -> Vec<usize> {
+        let want = text.trim().to_ascii_lowercase();
+        if want.is_empty() {
+            return Vec::new();
+        }
+        (0..self.markers.len()).filter(|&k| self.markers[k].name.to_ascii_lowercase().contains(want.as_str())).collect()
+    }
+    /// STRIACLIPFINDMARKER: true when clip `c` answers the lowercased find text `want`: led by `@`, the clip overlaps a
+    /// marker [`Timeline::find_markers`] finds for the rest; else its source's reel contains `want`.
+    fn find_hit(&self, c: &Clip, want: &str) -> bool {
+        match want.strip_prefix('@') {
+            Some(m) => self.find_markers(m).into_iter().any(|k| {
+                let mk = &self.markers[k];
+                c.at < mk.at + mk.len.max(1) && mk.at < c.end()
+            }),
+            None => self.source(c.src).is_some_and(|s| s.reel.to_ascii_lowercase().contains(want)),
+        }
+    }
+}
+
+// ---- STRIASPLITERRORWORD (LEDGER SR9932): split-count words its own refusal (named tail block) ----
+// Both split words share THE cut loop [`Timeline::split_pieces`], whose own refusal is `EditError::SplitEvery` (its text
+// names split-every). [`Timeline::split_count`] maps that refusal to `EditError::SplitCount` on its one return line, so a
+// refused `split-count` words split-count; `split_every` and its text are unchanged; `Handle` / `NoClip` pass through.
+
+impl EditError {
+    /// STRIASPLITERRORWORD: the cut loop's `SplitEvery` as split-count's `SplitCount`; any other error as is.
+    fn for_split_count(self) -> EditError {
+        match self {
+            EditError::SplitEvery => EditError::SplitCount,
+            e => e,
+        }
     }
 }
