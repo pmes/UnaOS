@@ -3367,11 +3367,11 @@ impl Face {
             return None;
         }
         let Some((((filter, order, time, find, count), rev), slen)) = source_list_args(rest.trim()).zip(source_list_reverse_of(rest.trim())).zip(source_list_len_of(rest.trim())) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, reverse, time, len, count or find", rest.trim()));
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, by-len, reverse, time, len, count or find", rest.trim()));
             return Some(true);
         };
         if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
-        let counts = source_list_sorted(self.source_clip_counts(filter, find), order, rev); if count { self.note = Some(source_list_head_len(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev), filter, order, rev, time, slen)); return Some(true); }
+        let counts = source_list_sorted(self.source_clip_counts(filter, find), order, rev, &self.state.timeline); if count { self.note = Some(source_list_head_len(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev), filter, order, rev, time, slen)); return Some(true); }
         let n = counts.len();
         if n == 0 {
             self.note = Some(source_list_head_len(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev), filter, order, rev, time, slen));
@@ -3446,11 +3446,11 @@ fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool, Optio
 }
 
 /// STRIASOURCELISTSORT: the walk's (reel, count) list, most clips first when `by_clips` (stable: ties keep bin order).
-fn source_list_sorted(mut v: Vec<(String, usize, i64)>, order: SourceOrder, rev: bool) -> Vec<(String, usize, i64)> {
+fn source_list_sorted(mut v: Vec<(String, usize, i64)>, order: SourceOrder, rev: bool, tl: &Timeline) -> Vec<(String, usize, i64)> {
     if order == SourceOrder::ByClips {
         v.sort_by(|a, b| b.1.cmp(&a.1));
     }
-    source_list_reversed(source_list_by_time(source_list_by_name(v, order), order), rev)
+    source_list_reversed(source_list_by_len(source_list_by_time(source_list_by_name(v, order), order), order, tl), rev)
 }
 
 /// STRIASOURCELISTSORT: `source_list_head`, with ` by-clips` after the form (before its first `:`) when `by_clips`.
@@ -3477,6 +3477,7 @@ enum SourceOrder {
     ByClips,
     ByName,
     ByTime,
+    ByLen,
 }
 
 /// STRIASOURCELISTNAME: an order token of the `source-list` argument (`by-clips` / `by-name`); `None` for any other word.
@@ -3485,6 +3486,7 @@ fn source_list_order(w: &str) -> Option<SourceOrder> {
         "by-clips" => Some(SourceOrder::ByClips),
         "by-name" => Some(SourceOrder::ByName),
         "by-time" => Some(SourceOrder::ByTime),
+        "by-len" => Some(SourceOrder::ByLen),
         _ => None,
     }
 }
@@ -3496,6 +3498,7 @@ fn source_order_word(o: SourceOrder) -> &'static str {
         SourceOrder::ByClips => "by-clips",
         SourceOrder::ByName => "by-name",
         SourceOrder::ByTime => "by-time",
+        SourceOrder::ByLen => "by-len",
     }
 }
 
@@ -3763,4 +3766,23 @@ impl Face {
             None => String::new(),
         }
     }
+}
+
+// ---- STRIASOURCELISTBYLEN (LEDGER SR9753): `source-list by-len`, longest own media length first (named tail block) ----
+// `by-len` is one more order token of the `source-list` argument (`SourceOrder::ByLen`, read by `source_list_order`,
+// named by `source_order_word`): the parent's ONE sort fn (`source_list_sorted`, which takes the timeline for it) chains
+// this stable sort BEFORE the reversal, so `reverse` lists it shortest first. The key is each source's OWN media length
+// `Source.duration` (the value SR9747's `len` flag words), read per item through THE reel lookup
+// `Timeline::source_by_reel` (the walk's tuple is not widened; a missed lookup sorts as 0). Longest first, ties in bin
+// order. Limit: `source_by_reel` finds the FIRST source of a reel, so two sources sharing a reel both sort by the first's
+// length (the EDL cannot tell them apart either). The order token does NOT imply `len`: `source-list by-len` words the
+// items without ` [<len>]` unless `len` is also given. Refused beside another order. A view word: no undo step, not dirty.
+
+/// STRIASOURCELISTBYLEN: the walk's (reel, count, len) list, longest own media length first when `order` is `ByLen`
+/// (stable: ties keep bin order).
+fn source_list_by_len(mut v: Vec<(String, usize, i64)>, order: SourceOrder, tl: &Timeline) -> Vec<(String, usize, i64)> {
+    if order == SourceOrder::ByLen {
+        v.sort_by_key(|(r, _, _)| std::cmp::Reverse(tl.source_by_reel(r).map_or(0, |s| s.duration)));
+    }
+    v
 }
