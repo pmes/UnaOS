@@ -35657,9 +35657,10 @@ fn striafaceusageexact_export_usage_is_the_tables() {
     assert!(face.verb("export a b c d"));
     let u = face.last_error.take().expect("the usage refusal");
     let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
-    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
+    let plan = " [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]"; // keeper fold SR10233: trunk's rate and plan words (SR1076 / SR1091) follow the tables
+    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
     assert_eq!(u, want, "the usage is the tables, exactly");
-    let groups: Vec<&str> = u.split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
+    let groups: Vec<&str> = u.strip_suffix(plan).unwrap_or(&u).split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
     assert_eq!(groups.len(), 5, "{u}");
     let video: Vec<&str> = groups[2].split('|').collect();
     assert_eq!(video, VIDEO_NAMES.to_vec(), "the video group is VIDEO_NAMES in order: {u}");
