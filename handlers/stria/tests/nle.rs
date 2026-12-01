@@ -5057,3 +5057,73 @@ fn striakeyboundlayout_lists_the_chords_spelled_for_one_layout() {
     assert_eq!(f.state.timeline, tl0, "key-bound layout pushed no undo step");
     println!("striakeyboundlayout: 4 keys spelled for one layout; -10 2; SLIDE+ 2; mark none; zzz none");
 }
+
+// ---- STRIAKEYBOUNDGTK (LEDGER SR9764): key-bound gtk lists the chords that reach the face only on GTK (named tail block) ----
+
+/// `key-bound gtk` lists the keys AppKit never sends whose action has no AppKit-sent key (14 on this cut: the parent's one
+/// walk replayed over KEYS with the rule read from quartzite's two key paths), exact keys first, then chords, in table
+/// order; `key-bound gtk find <text>` keeps the keys whose action holds the text; the pure rule `key_gtk_only` on names
+/// the table lacks; refusals name every form; the parent chain's notes unchanged; a view word.
+#[test]
+fn striakeyboundgtk_lists_the_chords_with_no_appkit_twin() {
+    use stria::nle_face::{key_gtk_only, EditorState, Face, PixelOrder, synth_fixture};
+    for (name, act, want) in [
+        ("Escape", "cancel", true),
+        ("Ctrl+z", "undo", true),
+        ("Meta+z", "undo", true),
+        ("Ctrl+Alt+Shift+I", "marker-clips", true),
+        ("Alt+Left", "pan-", true),
+        ("Ctrl+s", "save", false),
+        ("Meta+s", "save", false),
+        ("meta+shift+s", "zzz", false),
+        ("Meta+o", "zzz", false),
+        ("Return", "zzz", false),
+        ("BackSpace", "delete", false),
+        ("Delete", "delete", false),
+        ("Home", "home", false),
+        ("Ctrl+Shift+Z", "redo", false),
+        ("j", "shuttle-", false),
+    ] {
+        assert_eq!(key_gtk_only(name, act), want, "{name} {act}");
+    }
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound gtk find", "key-bound: name the text to find (key-bound gtk find <text>)"),
+        ("key-bound GTK find   ", "key-bound: name the text to find (key-bound gtk find <text>)"),
+        ("key-bound gtk all", "key-bound: gtk takes nothing or find <text> ('all')"),
+        ("key-bound gtk layout", "key-bound: gtk takes nothing or find <text> ('layout')"),
+        ("key-bound layout gtk", "key-bound: layout takes nothing or find <text> ('gtk')"),
+        ("key-bound gtkx", "key-bound: 'gtkx' is not a modifier set"),
+        ("key-bound layout find", "key-bound: name the text to find (key-bound layout find <text>)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let all = "key-bound gtk: 14 keys with no AppKit twin: Escape cancel, Ctrl+z undo, Meta+z undo, Ctrl+comma slip-10, Meta+comma slip-10, Ctrl+period slip+10, Meta+period slip+10, Ctrl+Shift+less slide-10, Meta+Shift+less slide-10, Ctrl+Shift+greater slide+10, Meta+Shift+greater slide+10, Ctrl+Alt+Home marker-first, Ctrl+Alt+End marker-last, Ctrl+Alt+Shift+I marker-clips";
+    for (w, want) in [
+        ("key-bound gtk", all),
+        ("key-bound  GTK  ", all),
+        ("key-bound gtk find undo", "key-bound gtk find undo: 2 keys with no AppKit twin: Ctrl+z undo, Meta+z undo"),
+        ("key-bound gtk  find   slip", "key-bound gtk find slip: 4 keys with no AppKit twin: Ctrl+comma slip-10, Meta+comma slip-10, Ctrl+period slip+10, Meta+period slip+10"),
+        ("key-bound gtk find MARKER", "key-bound gtk find MARKER: 3 keys with no AppKit twin: Ctrl+Alt+Home marker-first, Ctrl+Alt+End marker-last, Ctrl+Alt+Shift+I marker-clips"),
+        ("key-bound gtk find cancel", "key-bound gtk find cancel: 1 key with no AppKit twin: Escape cancel"),
+        ("key-bound gtk find save", "key-bound gtk find save: no key holding 'save' lacks an AppKit twin"),
+        ("key-bound gtk find zzz", "key-bound gtk find zzz: no key holding 'zzz' lacks an AppKit twin"),
+        ("key-bound find gtk", "key-bound find gtk: none"),
+        ("key-bound layout", "key-bound layout: 4 keys spelled for one layout: Ctrl+Shift+less slide-10, Meta+Shift+less slide-10, Ctrl+Shift+greater slide+10, Meta+Shift+greater slide+10"),
+        ("key-bound hidden", "key-bound hidden: 7 keys not shown: delete, home, end, nudge-, nudge+, cut-, cut+"),
+        ("key-bound count", "key-bound count: 50 keys bound to 39 actions, 7 not shown"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound gtk pushed no undo step");
+    println!("striakeyboundgtk: 14 keys with no AppKit twin; undo 2; slip 4; MARKER 3; cancel 1; save none; zzz none");
+}

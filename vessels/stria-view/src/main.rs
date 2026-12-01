@@ -1319,3 +1319,24 @@ mod striakeyboundlayout_tests {
         println!("striakeyboundlayout witness: key-bound:layout -> 4 keys spelled for one layout");
     }
 }
+// ---- STRIAKEYBOUNDGTK (LEDGER SR9764): `key-bound:gtk` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundgtk_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDGTK M3: `--do key-bound:gtk` and `--do key-bound:gtk find undo` reach the face whole through the
+    /// existing two-part arm and list the keys that reach the face only on GTK; not dirty.
+    #[test]
+    fn striakeyboundgtk_witness_gtk() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:gtk");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.take().as_deref(), Some("key-bound gtk: 14 keys with no AppKit twin: Escape cancel, Ctrl+z undo, Meta+z undo, Ctrl+comma slip-10, Meta+comma slip-10, Ctrl+period slip+10, Meta+period slip+10, Ctrl+Shift+less slide-10, Meta+Shift+less slide-10, Ctrl+Shift+greater slide+10, Meta+Shift+greater slide+10, Ctrl+Alt+Home marker-first, Ctrl+Alt+End marker-last, Ctrl+Alt+Shift+I marker-clips"));
+        drive(&mut face, "key-bound:gtk find undo");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound gtk find undo: 2 keys with no AppKit twin: Ctrl+z undo, Meta+z undo"));
+        assert!(!face.dirty());
+        println!("striakeyboundgtk witness: key-bound:gtk -> 14 keys with no AppKit twin");
+    }
+}

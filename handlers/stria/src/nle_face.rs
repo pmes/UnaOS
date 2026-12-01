@@ -3625,7 +3625,7 @@ fn mod_set(word: &str, arg: &str) -> Result<(bool, String), String> {
 
 /// The `key-bound` note for `arg` (`Ok`), or its refusal (`Err`).
 fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDALL (SR9598): `all` lists every chord containing the set (file tail)
-    let (lay, arg) = lead_cut(arg, "layout"); let (hide, arg) = lead_cut(arg, "hidden"); let (multi, arg) = lead_cut(arg, "multi"); let (unbound, arg) = lead_cut(arg, "unbound"); let (count, arg) = count_cut(arg); let mut hidden = 0usize; let sets = arg.eq_ignore_ascii_case("sets"); let find = find_text(arg); let (plain, set) = if sets { (true, String::from("plain")) } else if let Some(t) = find { (true, format!("find {t}")) } else if lay { (true, String::from("layout")) } else if hide { (true, String::from("hidden")) } else if multi { (true, String::from("multi")) } else if unbound { (true, String::from("unbound")) } else if count { (true, String::from("count")) } else { mod_set("key-bound", arg)? }; let all = all || sets || find.is_some() || count || unbound || multi || hide || lay; // STRIAKEYBOUNDLAYOUT (SR9751): `layout [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDHIDDEN (SR9735): `hidden [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDMULTI (SR9719): `multi [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut first, walked as plain all, the private-use skips counted in `hidden` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` read beside `sets`, walked as plain all, the note named `find <text>` (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
+    let (gtk, arg) = lead_cut(arg, "gtk"); let (lay, arg) = lead_cut(arg, "layout"); let (hide, arg) = lead_cut(arg, "hidden"); let (multi, arg) = lead_cut(arg, "multi"); let (unbound, arg) = lead_cut(arg, "unbound"); let (count, arg) = count_cut(arg); let mut hidden = 0usize; let sets = arg.eq_ignore_ascii_case("sets"); let find = find_text(arg); let (plain, set) = if sets { (true, String::from("plain")) } else if let Some(t) = find { (true, format!("find {t}")) } else if gtk { (true, String::from("gtk")) } else if lay { (true, String::from("layout")) } else if hide { (true, String::from("hidden")) } else if multi { (true, String::from("multi")) } else if unbound { (true, String::from("unbound")) } else if count { (true, String::from("count")) } else { mod_set("key-bound", arg)? }; let all = all || sets || find.is_some() || count || unbound || multi || hide || lay || gtk; // STRIAKEYBOUNDGTK (SR9764): `gtk [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDLAYOUT (SR9751): `layout [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDHIDDEN (SR9735): `hidden [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDMULTI (SR9719): `multi [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut first, walked as plain all, the private-use skips counted in `hidden` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` read beside `sets`, walked as plain all, the note named `find <text>` (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
     let all_s = if all && find.is_none() { " all" } else { "" }; // STRIAKEYBOUNDALL (SR9598): the note echoes `all` (file tail); STRIAKEYBOUNDFIND (SR9648): not for `find` (file tail)
     let mut seen: Vec<String> = Vec::new();
     let mut bound: Vec<String> = Vec::new(); let mut nexact = 0usize; let mut tally: Vec<(String, usize)> = Vec::new(); // STRIAKEYBOUNDSETS (SR9620): the per-set counts; STRIAKEYBOUNDALL (SR9598): exact keys go before the wider chords (file tail)
@@ -3637,9 +3637,9 @@ fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDA
         }
         seen.push(spelt.clone());
         let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { hidden += count_hidden(count, find, act); if unbound || multi || hide { set_tally(&mut tally, act); } continue }; // STRIAKEYBOUNDHIDDEN (SR9735): under `hidden` only this line tallies, so the tally is the keys not shown (file tail); STRIAKEYBOUNDMULTI (SR9719): its key counted under its action (file tail); STRIAKEYBOUNDCOUNT (SR9694): a private-use entry counted as not shown (file tail); STRIAKEYBOUNDUNBOUND (SR9705): its action tallied as bound (file tail)
-        if lay && !key_layout_bound(&spelt) { continue; } if find_miss(find, act) { continue; } if count || unbound || multi { set_tally(&mut tally, act); } if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDLAYOUT (SR9751): under `layout` a name the rule does not flag is skipped (file tail); STRIAKEYBOUNDMULTI (SR9719): each key tallied under its action (file tail); STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail); STRIAKEYBOUNDFIND (SR9648): an action without the text is skipped (file tail); STRIAKEYBOUNDCOUNT (SR9694): each counted key tallied under its action (file tail)
+        if gtk && !key_gtk_only(&spelt, act) { continue; } if lay && !key_layout_bound(&spelt) { continue; } if find_miss(find, act) { continue; } if count || unbound || multi { set_tally(&mut tally, act); } if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDGTK (SR9764): under `gtk` a key with an AppKit twin is skipped (file tail); STRIAKEYBOUNDLAYOUT (SR9751): under `layout` a name the rule does not flag is skipped (file tail); STRIAKEYBOUNDMULTI (SR9719): each key tallied under its action (file tail); STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail); STRIAKEYBOUNDFIND (SR9648): an action without the text is skipped (file tail); STRIAKEYBOUNDCOUNT (SR9694): each counted key tallied under its action (file tail)
     }
-    if lay { return Ok(layout_note(find, &bound)); } if hide { return Ok(hidden_note(find, &tally, bound.is_empty())); } if multi { return Ok(multi_note(find, &tally)); } if unbound { return Ok(unbound_note(find, &tally)); } if count { return Ok(count_note(find, &tally, hidden)); } if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDLAYOUT (SR9751): the chords-spelled-for-one-layout note (file tail); STRIAKEYBOUNDHIDDEN (SR9735): the keys-not-shown note (file tail); STRIAKEYBOUNDMULTI (SR9719): the actions-with-more-than-one-key note (file tail); STRIAKEYBOUNDUNBOUND (SR9705): the words-with-no-key note (file tail); STRIAKEYBOUNDCOUNT (SR9694): the totals note (file tail); STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
+    if gtk { return Ok(gtk_note(find, &bound)); } if lay { return Ok(layout_note(find, &bound)); } if hide { return Ok(hidden_note(find, &tally, bound.is_empty())); } if multi { return Ok(multi_note(find, &tally)); } if unbound { return Ok(unbound_note(find, &tally)); } if count { return Ok(count_note(find, &tally, hidden)); } if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDGTK (SR9764): the keys-with-no-AppKit-twin note (file tail); STRIAKEYBOUNDLAYOUT (SR9751): the chords-spelled-for-one-layout note (file tail); STRIAKEYBOUNDHIDDEN (SR9735): the keys-not-shown note (file tail); STRIAKEYBOUNDMULTI (SR9719): the actions-with-more-than-one-key note (file tail); STRIAKEYBOUNDUNBOUND (SR9705): the words-with-no-key note (file tail); STRIAKEYBOUNDCOUNT (SR9694): the totals note (file tail); STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
         return Ok(format!("key-bound {set}{all_s}: none")); // STRIAKEYBOUNDALL (SR9598): ` all` echoed (file tail)
     }
     let more = if bound.len() > BOUND_SHOWN { format!(", and {} more", bound.len() - BOUND_SHOWN) } else { String::new() };
@@ -3654,7 +3654,7 @@ impl Face {
         if w.next() != Some("key-bound") {
             return None;
         }
-        let a = w.collect::<Vec<_>>(); match layout_arg(v).or_else(|| hidden_arg(v)).or_else(|| multi_arg(v)).or_else(|| unbound_arg(v)).or_else(|| count_arg(v)).or_else(|| find_arg(v)).unwrap_or_else(|| sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a))).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDLAYOUT (SR9751): `layout [find <text>]` cut from the raw word before `hidden` (file tail); STRIAKEYBOUNDHIDDEN (SR9735): `hidden [find <text>]` cut from the raw word before `multi` (file tail); STRIAKEYBOUNDMULTI (SR9719): `multi [find <text>]` cut from the raw word before `unbound` (file tail); STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut from the raw word before `count` (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut from the raw word before `find` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` cut from the raw word first (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
+        let a = w.collect::<Vec<_>>(); match gtk_arg(v).or_else(|| layout_arg(v)).or_else(|| hidden_arg(v)).or_else(|| multi_arg(v)).or_else(|| unbound_arg(v)).or_else(|| count_arg(v)).or_else(|| find_arg(v)).unwrap_or_else(|| sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a))).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDGTK (SR9764): `gtk [find <text>]` cut from the raw word before `layout` (file tail); STRIAKEYBOUNDLAYOUT (SR9751): `layout [find <text>]` cut from the raw word before `hidden` (file tail); STRIAKEYBOUNDHIDDEN (SR9735): `hidden [find <text>]` cut from the raw word before `multi` (file tail); STRIAKEYBOUNDMULTI (SR9719): `multi [find <text>]` cut from the raw word before `unbound` (file tail); STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut from the raw word before `count` (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut from the raw word before `find` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` cut from the raw word first (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
@@ -4015,4 +4015,54 @@ fn layout_note(find: Option<&str>, bound: &[String]) -> String {
         };
     }
     format!("key-bound {name}: {} {} spelled for one layout: {}", bound.len(), if bound.len() == 1 { "key" } else { "keys" }, bound.join(", "))
+}
+
+// ---- STRIAKEYBOUNDGTK (LEDGER SR9764): key-bound gtk lists the chords that reach the face only on GTK (named tail block) ----
+// `key-bound gtk` lists the key table's keys that reach the face ONLY on GTK. Read from quartzite's two key paths, not
+// run on a Mac: GTK (libs/quartzite/src/platforms/gtk/image_view.rs L80-123) sends every key but Ctrl / Meta with c, a
+// and v as `BrowserKey("<Ctrl+><Alt+><Shift+><Meta+><keysym name>")`, Meta being Meta or Super; AppKit
+// (libs/quartzite/src/platforms/macos/image_view.rs `key_down` L399-431) sends with Cmd only `Meta+s`, `Meta+Shift+s`
+// and `Meta+o` as keys and DROPS every other Cmd chord (L415), sends `BackSpace` and `Return` as keys, every other
+// non-control character as text with no modifier name (arrows, Delete, Home and End as the private-use U+F7xx), and
+// drops control characters (Escape). The face reads a one-character name only from text, a longer one only from a key
+// ([`Face::key`]). So a key has no AppKit twin when AppKit never sends its name and no table row on the same action is
+// one AppKit sends ([`key_gtk_only`]); the table's `Meta+` rows are not Mac twins (they arrive on GTK, through Super).
+// It rides the parent's ONE [`key_bound`] and its ONE walk run as `plain all` (as `layout` is): under `gtk` ONLY, the
+// push line skips a key the rule does not flag, so the walk's `bound` holds the flagged keys (exact keys first, then
+// chords, each in table order). Notes: `key-bound gtk: 14 keys with no AppKit twin: Escape cancel, Ctrl+z undo, ..`,
+// `key-bound gtk: every key has an AppKit twin`; `key-bound gtk find <text>` keeps the keys whose action holds the
+// text (the push line's own [`find_miss`] skip), `key-bound gtk find <t>: no key holding '<t>' lacks an AppKit twin`
+// when none. Parsed by the general [`lead_arg`] / [`lead_cut`]: `key-bound gtk find` alone refuses `key-bound: name the
+// text to find (key-bound gtk find <text>)`, any other word after `gtk` refuses `key-bound: gtk takes nothing or find
+// <text> ('<rest>')`. A view word: no undo step, not dirty. Owed: NLE-KEY-BOUND-KERNEL (the parent's),
+// NLE-KEY-BOUND-GTK-RUN (the rule run on a Mac), NLE-KEYS-APPKIT-META (AppKit drops the table's Meta+ chords).
+
+/// The key names AppKit sends as `BrowserKey` (macos image_view.rs L412, L420, L423); every other key it sends is one
+/// character of text, or nothing.
+const APPKIT_KEYS: [&str; 5] = ["BackSpace", "Meta+Shift+s", "Meta+o", "Meta+s", "Return"];
+
+/// Whether the key `name` bound to `act` reaches the face only on GTK: AppKit sends neither its name nor any table
+/// name bound to the same action (AppKit sends a one-character name as text, and the names in [`APPKIT_KEYS`]; names
+/// compared in their [`key_spelling`]). A rule read from quartzite's two key paths, not run on a Mac.
+pub fn key_gtk_only(name: &str, act: &str) -> bool {
+    let sends = |n: &str| n.chars().count() == 1 || APPKIT_KEYS.contains(&n);
+    !sends(key_spelling(name).as_str()) && !key_table().iter().any(|&(n, a)| a == act && sends(key_spelling(n).as_str()))
+}
+
+/// The [`key_bound`] argument for `key-bound gtk [find <text>]` (see [`lead_arg`]).
+fn gtk_arg(v: &str) -> Option<Result<(String, bool), String>> {
+    lead_arg(v, "gtk")
+}
+
+/// The `key-bound gtk` note: the walk's `bound` (under `gtk`: the keys with no AppKit twin holding the `find` text, each
+/// `<label> <action>`), the full list, the header counting keys.
+fn gtk_note(find: Option<&str>, bound: &[String]) -> String {
+    let name = find.map_or(String::from("gtk"), |t| format!("gtk find {t}"));
+    if bound.is_empty() {
+        return match find {
+            Some(t) => format!("key-bound {name}: no key holding '{t}' lacks an AppKit twin"),
+            None => format!("key-bound {name}: every key has an AppKit twin"),
+        };
+    }
+    format!("key-bound {name}: {} {} with no AppKit twin: {}", bound.len(), if bound.len() == 1 { "key" } else { "keys" }, bound.join(", "))
 }
