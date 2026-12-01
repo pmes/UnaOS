@@ -443,7 +443,7 @@ fn collect_child<H: Host>(tree: &LayoutTree<H>, k: NodeId, base_y: f32, depth: u
     let Ok(kl) = tree.taffy.layout(k).cloned() else { return };
     let top = base_y + kl.location.y - kl.margin.top.max(0.0);
     let bottom = base_y + kl.location.y + kl.size.height + kl.margin.bottom.max(0.0);
-    if splittable(tree, k) {
+    if whole_unit(tree, k, depth) { flow.push(top, bottom, Unit::Box(k)); } else if splittable(tree, k) { // AETHERLAYOUTGAPBREAKFIXES (SR1277): break-inside: avoid
         let il = &tree.inline[&k];
         let dy = base_y + kl.location.y + kl.border.top + kl.padding.top;
         if il.lines.is_empty() {
@@ -687,4 +687,15 @@ pub(crate) fn balance_blocks<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, n: u
         }
     }
     Columns { count: n, filled, width: w, gap, height: h, rule: rule_of(tree, id) }
+}
+
+// ---- AETHERLAYOUTGAPBREAKFIXES (LEDGER SR1277): break-inside: avoid keeps a box whole (named tail block) ----
+
+/// AETHERLAYOUTGAPBREAKFIXES (SR1277): css-break-3 §3.2: a `break-inside: avoid` (or `avoid-column`) box is one
+/// fragmentation unit: it moves whole to the next column when it does not fit, and the balanced height is the smallest
+/// that fits with it whole ([`balance`]'s search; its tallest-unit floor sets the column height to a box taller than the
+/// even split, as Chromium's balancer floors at the tallest unbreakable content). A wrapper holding a `column-span: all`
+/// box still splits the flow (css-multicol-1 §6.1).
+fn whole_unit<H: Host>(tree: &LayoutTree<H>, id: NodeId, depth: u32) -> bool {
+    tree.paint_map.get(&id).and_then(|p| p.break_avoid) == Some(true) && !holds_spanner(tree, id, depth)
 }

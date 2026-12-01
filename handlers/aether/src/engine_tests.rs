@@ -36786,6 +36786,193 @@ hello!</pre>
         let (_, sh, _, ch) = cssom_scroll_extent_of(&mut e, "ta");
         assert_eq!(sh, ch, "pinned until AETHER-TEXTAREA-SCROLLHEIGHT");
     }
+
+    // ---- AETHERLAYOUTGAPBREAKFIXES (LEDGER SR1277): gap only on flex / grid containers; break-inside: avoid in multicol (named tail block) ----
+
+    /// AETHERLAYOUTGAPBREAKFIXES (SR1277): a 500x400 page, body margin 0 and white, `css` in the head.
+    fn layout_gap_break_engine(css: &str, body: &str) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(500, 400));
+        e.load_html("https://example.com/", &format!("<!doctype html><html><head><style>{css}</style></head><body style=\"margin:0;background:rgb(255, 255, 255)\">{body}</body></html>"), true);
+        e.render_frame();
+        e
+    }
+
+    /// SR1277: `id`'s border-box (x, y) relative to `of`'s, rounded.
+    fn layout_gap_break_rel(e: &mut crate::AetherEngine, id: &str, of: &str) -> (f64, f64) {
+        let (a, b) = (imgalt_rect(e, id), imgalt_rect(e, of));
+        ((a.0 - b.0).round(), (a.1 - b.1).round())
+    }
+
+    /// SR1277: css-align-3 §8: `gap` / `row-gap` on a plain block move nothing (browser: the second 50px child at y 50;
+    /// armed: the gap reached the block's taffy column box, 70); getComputedStyle still reads the declared 20px.
+    #[test]
+    fn layout_gap_break_block_gap_ignored() {
+        let mut e = audit_css_engine(
+            "#b { gap: 20px } #r { row-gap: 20px } .k { height: 50px }",
+            r#"<div id="b"><div class="k"></div><div id="b2" class="k"></div></div><div id="r"><div class="k"></div><div id="r2" class="k"></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "b2").1.round(), 50.0, "gap on a block: no spacing (armed: 70)");
+        assert_eq!(imgalt_rect(&mut e, "r2").1.round(), 150.0, "row-gap on a block: no spacing (armed: 170)");
+        assert_eq!(audit_css_cs(&mut e, "b", "row-gap"), "20px");
+        assert_eq!(audit_css_cs(&mut e, "b", "column-gap"), "20px");
+        assert_eq!(audit_css_cs(&mut e, "b", "gap"), "20px");
+        assert_eq!(audit_css_cs(&mut e, "r", "row-gap"), "20px");
+    }
+
+    /// SR1277: the same gap on a column flex container and on an inline-flex row keeps its spacing.
+    #[test]
+    fn layout_gap_break_flex_keeps_gap() {
+        let mut e = audit_css_engine(
+            "#f { display: flex; flex-direction: column; gap: 20px } #i { display: inline-flex; gap: 20px } .k { width: 50px; height: 50px; flex: none }",
+            r#"<div id="f"><div class="k"></div><div id="f2" class="k"></div></div><div><span id="i"><span class="k"></span><span id="i2" class="k"></span></span></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "f2").1.round(), 70.0, "flex column: 50 + 20");
+        assert_eq!(layout_gap_break_rel(&mut e, "i2", "i").0, 70.0, "inline-flex row: 50 + 20");
+    }
+
+    /// SR1277: a block given `display: flex` by a class toggle takes its gap, and loses it again when the class goes.
+    #[test]
+    fn layout_gap_break_class_toggle() {
+        let mut e = audit_css_engine(
+            "#b { gap: 20px } .f { display: flex; flex-direction: column } .k { height: 50px }",
+            r#"<div id="b"><div class="k"></div><div id="b2" class="k"></div></div>"#,
+        );
+        assert_eq!(imgalt_rect(&mut e, "b2").1.round(), 50.0, "block: no gap");
+        js_page_eval(&mut e, "document.getElementById('b').className = 'f'; ''");
+        e.render_frame();
+        assert_eq!(imgalt_rect(&mut e, "b2").1.round(), 70.0, "flex: the gap applies");
+        js_page_eval(&mut e, "document.getElementById('b').className = ''; ''");
+        e.render_frame();
+        assert_eq!(imgalt_rect(&mut e, "b2").1.round(), 50.0, "block again: no gap");
+    }
+
+    /// SR1277: grid and inline-grid containers keep both gaps (SR1264's grid rides `flex_container`): item 4 of a
+    /// 100px x 2 grid with `gap: 10px 30px` sits at (130, 30) in the grid.
+    #[test]
+    fn layout_gap_break_grid_keeps_gap() {
+        let mut e = audit_css_engine(
+            "#g, #i { grid-template-columns: 100px 100px; gap: 10px 30px } #g { display: grid } #i { display: inline-grid } #g div, #i span { height: 20px }",
+            r#"<div id="g"><div></div><div></div><div></div><div id="gd"></div></div><div><span id="i"><span></span><span></span><span></span><span id="id"></span></span></div>"#,
+        );
+        assert_eq!(layout_gap_break_rel(&mut e, "gd", "g"), (130.0, 30.0), "grid");
+        assert_eq!(layout_gap_break_rel(&mut e, "id", "i"), (130.0, 30.0), "inline-grid");
+    }
+
+    /// SR1277: `gap: 1em` on a grid follows its font size (the refold seed carries the container kind): 20px -> row 2 at
+    /// 40; 30px -> 50.
+    #[test]
+    fn layout_gap_break_grid_em_gap_refold() {
+        let mut e = audit_css_engine(
+            "#g { display: grid; font-size: 20px; gap: 1em; grid-template-columns: 100px 100px } #g div { height: 20px }",
+            r#"<div id="g"><div></div><div></div><div></div><div id="gd"></div></div>"#,
+        );
+        assert_eq!(layout_gap_break_rel(&mut e, "gd", "g"), (120.0, 40.0), "1em at 20px");
+        js_page_eval(&mut e, "document.getElementById('g').style.fontSize = '30px'; ''");
+        e.render_frame();
+        assert_eq!(layout_gap_break_rel(&mut e, "gd", "g"), (130.0, 50.0), "1em at 30px");
+    }
+
+    /// SR1277: `column-gap` on a multicol container still sets the gutter (its own `col_gap` road): 440px, two columns,
+    /// a 40px gap: column two from x 240, the gutter white at x 220.
+    #[test]
+    fn layout_gap_break_multicol_column_gap() {
+        let e = layout_gap_break_engine(
+            "#m { width: 440px; columns: 2; column-gap: 40px } #m div { height: 20px; background: rgb(255, 0, 0) }",
+            r#"<div id="m"><div></div><div></div></div>"#,
+        );
+        assert_eq!(imgalt_px(&e, 100, 10), (255, 0, 0), "column one (armed)");
+        assert_eq!(imgalt_px(&e, 220, 10), (255, 255, 255), "the 40px gutter");
+        assert_eq!(imgalt_px(&e, 250, 10), (255, 0, 0), "column two");
+    }
+
+    const LGB_RED: (u8, u8, u8) = (255, 0, 0);
+    const LGB_GREEN: (u8, u8, u8) = (0, 255, 0);
+    const LGB_BLUE: (u8, u8, u8) = (0, 0, 255);
+    const LGB_WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// SR1277: three 100px cards (red / green / blue, five 20px rows each) in a 400px two-column box with no gap; `avoid`
+    /// is the declaration put on each card (empty = none).
+    fn layout_gap_break_cards(avoid: &str) -> crate::AetherEngine {
+        let rows = r#"<div></div><div></div><div></div><div></div><div></div>"#;
+        layout_gap_break_engine(
+            &format!("#m {{ width: 400px; columns: 2; column-gap: 0 }} .c {{ {avoid} }} .c div {{ height: 20px }} #a {{ height: 10px }}"),
+            &format!(r#"<div id="m"><div class="c" style="background:rgb(255, 0, 0)">{rows}</div><div class="c" style="background:rgb(0, 255, 0)">{rows}</div><div class="c" style="background:rgb(0, 0, 255)">{rows}</div></div><div id="a"></div>"#),
+        )
+    }
+
+    /// SR1277: css-break-3 §3.2: with `break-inside: avoid` each card lies wholly in one column: red and green in column
+    /// one (0..200), blue at column two's top, the balanced height 200 (the following box's top). Armed control without
+    /// avoid: the balanced height is 160 and the green card's last two rows open column two.
+    #[test]
+    fn layout_gap_break_avoid_cards_whole() {
+        let mut e = layout_gap_break_cards("break-inside: avoid");
+        assert_eq!(imgalt_px(&e, 100, 50), LGB_RED);
+        assert_eq!(imgalt_px(&e, 100, 150), LGB_GREEN, "the green card whole in column one");
+        assert_eq!(imgalt_px(&e, 300, 10), LGB_BLUE, "the blue card at column two's top");
+        assert_eq!(imgalt_px(&e, 300, 150), LGB_WHITE, "column two ends at 100");
+        assert_eq!(imgalt_rect(&mut e, "a").1.round(), 200.0, "balanced height 200");
+        let mut e = layout_gap_break_cards("");
+        assert_eq!(imgalt_px(&e, 300, 10), LGB_GREEN, "control: the green card split across the columns");
+        assert_eq!(imgalt_rect(&mut e, "a").1.round(), 160.0, "control: balanced height 160");
+    }
+
+    /// SR1277: the legacy aliases set the same field: `page-break-inside: avoid` and `-webkit-column-break-inside: avoid`
+    /// keep each card whole; `break-inside: auto` splits as undeclared does.
+    #[test]
+    fn layout_gap_break_legacy_aliases() {
+        for decl in ["page-break-inside: avoid", "-webkit-column-break-inside: avoid", "break-inside: avoid-column"] {
+            let mut e = layout_gap_break_cards(decl);
+            assert_eq!(imgalt_px(&e, 100, 150), LGB_GREEN, "{decl}");
+            assert_eq!(imgalt_px(&e, 300, 10), LGB_BLUE, "{decl}");
+            assert_eq!(imgalt_rect(&mut e, "a").1.round(), 200.0, "{decl}");
+        }
+        let e = layout_gap_break_cards("break-inside: auto");
+        assert_eq!(imgalt_px(&e, 300, 10), LGB_GREEN, "auto: split as undeclared");
+    }
+
+    /// SR1277: an avoid card taller than the even split (300px against 200) stays whole in column one; the column height
+    /// is its height (Chromium's balancer floors at the tallest unbreakable box) and the two 50px boxes open column two.
+    /// Armed control without avoid: the red card splits (its rows at column two's top), height 200.
+    #[test]
+    fn layout_gap_break_avoid_taller_than_column() {
+        let rows: String = (0..15).map(|_| "<div></div>").collect();
+        let page = |avoid: &str| {
+            layout_gap_break_engine(
+                &format!("#m {{ width: 400px; columns: 2; column-gap: 0 }} #t {{ {avoid}; background: rgb(255, 0, 0) }} #t div {{ height: 20px }} .b {{ height: 50px }} #a {{ height: 10px }}"),
+                &format!(r#"<div id="m"><div id="t">{rows}</div><div class="b" style="background:rgb(0, 255, 0)"></div><div class="b" style="background:rgb(0, 0, 255)"></div></div><div id="a"></div>"#),
+            )
+        };
+        let mut e = page("break-inside: avoid");
+        assert_eq!(imgalt_px(&e, 100, 10), LGB_RED);
+        assert_eq!(imgalt_px(&e, 100, 290), LGB_RED, "whole in column one");
+        assert_eq!(imgalt_px(&e, 300, 25), LGB_GREEN);
+        assert_eq!(imgalt_px(&e, 300, 75), LGB_BLUE);
+        assert_eq!(imgalt_rect(&mut e, "a").1.round(), 300.0, "the column height is the card's");
+        let mut e = page("break-inside: auto");
+        assert_eq!(imgalt_px(&e, 300, 10), LGB_RED, "control: split");
+        assert_eq!(imgalt_rect(&mut e, "a").1.round(), 200.0, "control: height 200");
+    }
+
+    /// SR1277: a line inside an avoid block is not split from its sibling lines: after a 60px box, an undecorated <p> of
+    /// four 20px lines moves whole to column two (white under the box at (25, 70), its fourth line at (225, 70)). Armed
+    /// control without avoid: the first line stays in column one under the box.
+    #[test]
+    fn layout_gap_break_avoid_lines_kept() {
+        let line = r#"<span style="display:inline-block;vertical-align:top;width:50px;height:20px;background:rgb(0, 0, 255)"></span>"#;
+        let page = |avoid: &str| {
+            layout_gap_break_engine(
+                &format!("#m {{ width: 400px; columns: 2; column-gap: 0 }} #m p {{ margin: 0; font-size: 0; line-height: 0; {avoid} }}"),
+                &format!(r#"<div id="m"><div style="height:60px;background:rgb(255, 0, 0)"></div><p>{line}<br>{line}<br>{line}<br>{line}</p></div>"#),
+            )
+        };
+        let e = page("break-inside: avoid");
+        assert_eq!(imgalt_px(&e, 25, 70), LGB_WHITE, "no line left under the box");
+        assert_eq!(imgalt_px(&e, 225, 10), LGB_BLUE, "the first line at column two's top");
+        assert_eq!(imgalt_px(&e, 225, 70), LGB_BLUE, "the fourth line in column two");
+        let e = page("");
+        assert_eq!(imgalt_px(&e, 25, 70), LGB_BLUE, "control: the first line stays in column one");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
