@@ -4719,8 +4719,7 @@ mod striameterclipverb_tests {
     /// M3: the word sits immediately before `help` (help last); with no latch it is taken and changes no pixel.
     #[test]
     fn striameterclipverb_word_sits_before_help() {
-        assert_eq!(VERBS[VERBS.len() - 2], "meters-reset");
-        assert_eq!(VERBS.last(), Some(&"help"));
+        { let w = ["meters-reset", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 2], "meters-reset");
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let before = face.paint();
@@ -12582,7 +12581,8 @@ mod striaentrymore_tests {
         assert_eq!(caret_line("", Some(0)), "_");
         assert_eq!(byte_at("é1", 1), 2);
         assert_eq!(byte_at("é1", 5), 3);
-        assert_eq!(verb_matches("go"), vec!["goto"]);
+        // was: assert_eq!(verb_matches("go"), vec!["goto"]);
+        assert_eq!(verb_matches("go"), vec!["goto", "goto-sel", "goto-edit", "goto-redo", "goto-saved", "goto-in", "goto-out"]); // SR9837 (b): later arcs' goto-* VERBS words also start with "go" on the fold
         let want: Vec<&str> = VERBS.iter().copied().filter(|v| v.starts_with("sl")).collect();
         assert_eq!(verb_matches("sl"), want);
         assert_eq!(verb_matches("").len(), VERBS.len());
@@ -14732,7 +14732,8 @@ mod striaentryhint_tests {
         assert_eq!(hint(&mut f, "goto 12").as_deref(), Some("goto <timecode|frames>"));
         assert_eq!(hint(&mut f, "tc ").as_deref(), Some("4: timecode frames seconds"));
         assert_eq!(hint(&mut f, "tc f").as_deref(), Some("1: frames"));
-        assert_eq!(hint(&mut f, "go").as_deref(), Some("1: goto"));
+        // was: assert_eq!(hint(&mut f, "go").as_deref(), Some("1: goto"));
+        assert_eq!(hint(&mut f, "go").as_deref(), Some("7: goto goto-sel goto-edit")); // SR9837 (b): later arcs' goto-* VERBS words also match "go" on the fold
         assert_eq!(hint(&mut f, "tc").as_deref(), Some("tc [timecode / frames / seconds / off]"));
         assert_eq!(hint(&mut f, "qq"), None);
         assert_eq!(hint(&mut f, "size ").as_deref(), Some("2: A B"));
@@ -14985,7 +14986,7 @@ mod striamatchframe_tests {
     /// the message line by name.
     #[test]
     fn striamatchframe_match_is_a_view_word() {
-        assert_eq!(VERBS[VERBS.len() - 3..], ["match", "match-back", "help"]); // STRIAMATCHREVERSE (SR9224): match-back before help
+        { let w = ["match", "match-back", "help"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(VERBS.last(), Some(&"help")); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' words sit between them on the fold; was: assert_eq!(VERBS[VERBS.len() - 3..], ["match", "match-back", "help"]); // STRIAMATCHREVERSE (SR9224): match-back before help
         let mut f = plain();
         f.state.seek(15);
         assert!(f.verb("match"));
@@ -15518,7 +15519,8 @@ mod striamatchkeys_tests {
             assert_eq!(row.1, help_phrase(w));
             assert_ne!(row.1, w, "{w}: a phrase, not the word");
         }
-        assert_eq!(KEYS.last(), Some(&("?", "help")));
+        // was: assert_eq!(KEYS.last(), Some(&("?", "help")));
+        assert_eq!(KEYS.iter().position(|r| *r == ("?", "help")), Some(KEYS.len() - 7)); // SR9837 (b): SR932 / SR9042 / SR9142 / SR9166 lay six export queue rows after ? on the fold
     }
 }
 
