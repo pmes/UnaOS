@@ -1085,3 +1085,29 @@ fn nle5dexportmessageetatotal_thread_reports_the_seed() {
     let _ = std::fs::remove_dir_all(&dir);
     println!("nle5dexportmessageetatotal: {} readings, total {want} each, report.frames {}", seen.len(), r.frames);
 }
+
+// ---- NLE5DCLITABLEPASS1 (LEDGER SR10146): pass 1's encoder from the one table (named tail block) ----
+use stria::nle_export::h264_with;
+
+/// tools/nle `pass1_stats`'s old hand chain (CBR 40 kbit/s at the fixture's 25 fps) against `h264_with` with the same options:
+/// the same stream and the same per-picture records; and the boxed table (`video_named_with`) codes the same stream.
+#[test]
+fn nle5dclitablepass1_h264_with_is_the_pass1_chain() {
+    let tl = timeline();
+    let src = sources(&tl);
+    let refr = reference(&tl, &src);
+    for (scenecut, aq) in [(None, None), (Some(40u8), Some(10u8))] {
+        let old = H264Encoder::new(26, 10).with_scenecut(scenecut).with_aq(aq).with_bitrate(40, 25, 1);
+        let old_stats = old.stats();
+        let old_fnv = nle5dclitable_fnv(Box::new(old), &refr.frames);
+        let opts = H264Opts { qp: 26, gop: Some(10), bitrate: Some(40), scenecut, aq, ..H264Opts::default() };
+        let new = h264_with(tl.tb, opts.clone());
+        let new_stats = new.stats();
+        let new_fnv = nle5dclitable_fnv(Box::new(new), &refr.frames);
+        assert_eq!(new_fnv, old_fnv, "scenecut {scenecut:?} aq {aq:?}: h264_with codes pass 1's old stream");
+        assert!(!old_stats.borrow().is_empty(), "the first pass kept its records");
+        assert_eq!(*new_stats.borrow(), *old_stats.borrow(), "scenecut {scenecut:?} aq {aq:?}: the same records through the stats() handle");
+        let boxed = nle5dclitable_fnv(video_named_with("h264", tl.tb, opts).unwrap(), &refr.frames);
+        assert_eq!(boxed, old_fnv, "scenecut {scenecut:?} aq {aq:?}: the boxed table is the same chain");
+    }
+}

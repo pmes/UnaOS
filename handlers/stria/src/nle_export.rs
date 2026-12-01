@@ -848,7 +848,7 @@ impl Default for H264Opts {
 }
 
 /// THE encoder table by name with the H.264 options (NLE5D-CLI-TABLE): `png` [`PngSequence`], `raw` [`RawSequence`], `i420`
-/// [`I420Raw`], `y4m` [`Y4m`] at the timeline's rate, `h264` [`H264Encoder`] built as tools/nle built it: `new(qp, gop)`,
+/// [`I420Raw`], `y4m` [`Y4m`] at the timeline's rate, `h264` [`H264Encoder`] built as tools/nle built it ([`h264_with`]): `new(qp, gop)`,
 /// scene cut, AQ, then one rate arm (two-pass, CBR with the HRD, constant quality, or constant QP). None for any other word.
 pub fn video_named_with(name: &str, tb: Timebase, opts: H264Opts) -> Option<Box<dyn VideoEncoder>> {
     let (num, den) = (tb.num.max(1) as u32, tb.den.max(1) as u32);
@@ -857,15 +857,7 @@ pub fn video_named_with(name: &str, tb: Timebase, opts: H264Opts) -> Option<Box<
         "raw" => Box::new(RawSequence),
         "i420" => Box::new(I420Raw::default()),
         "y4m" => Box::new(Y4m::new(den, num)),
-        "h264" => {
-            let e = H264Encoder::new(opts.qp, opts.gop.unwrap_or((den / num).max(1))).with_scenecut(opts.scenecut).with_aq(opts.aq).with_min_keyint(opts.min_keyint);
-            Box::new(match (opts.bitrate, opts.crf, opts.two_pass_stats) {
-                (Some(k), _, Some(stats)) => e.with_pass2_opts(pass2_of(opts.qcomp, opts.cplxblur, opts.qblur_q8, opts.qpstep)).with_two_pass(k, den, num, stats),
-                (Some(k), _, None) => e.with_hrd(opts.hrd).with_bitrate(k, den, num),
-                (None, Some(c), _) => e.with_quality(c, den, num),
-                (None, None, _) => e,
-            })
-        }
+        "h264" => Box::new(h264_with(tb, opts)), // NLE5DCLITABLEPASS1 (SR10146): the arm's chain lives in `h264_with` (file tail)
         _ => return None,
     })
 }
@@ -1179,5 +1171,20 @@ pub(crate) fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Resu
     match aac_max_bitrate(rate, ch) {
         Some(cap) if kbps as u64 * 1000 > cap as u64 => Err(ExportError::AacCap { kbps, cap_kbps: cap / 1000, rate, channels: ch }),
         _ => Ok(()),
+    }
+}
+
+// ---- NLE5DCLITABLEPASS1 (LEDGER SR10146): the table's h264 arm as a concrete encoder (named tail block) ----
+/// THE h264 arm of [`video_named_with`], handed back as the concrete [`H264Encoder`]: `new(qp, gop)`, scene cut, AQ, min
+/// keyint, then one rate arm (two-pass, CBR with the HRD, constant quality, or constant QP). A caller that needs the encoder's
+/// [`H264Encoder::stats`] handle (tools/nle `pass1_stats`) takes this; every other caller takes [`video_named_with`].
+pub fn h264_with(tb: Timebase, opts: H264Opts) -> H264Encoder {
+    let (num, den) = (tb.num.max(1) as u32, tb.den.max(1) as u32);
+    let e = H264Encoder::new(opts.qp, opts.gop.unwrap_or((den / num).max(1))).with_scenecut(opts.scenecut).with_aq(opts.aq).with_min_keyint(opts.min_keyint);
+    match (opts.bitrate, opts.crf, opts.two_pass_stats) {
+        (Some(k), _, Some(stats)) => e.with_pass2_opts(pass2_of(opts.qcomp, opts.cplxblur, opts.qblur_q8, opts.qpstep)).with_two_pass(k, den, num, stats),
+        (Some(k), _, None) => e.with_hrd(opts.hrd).with_bitrate(k, den, num),
+        (None, Some(c), _) => e.with_quality(c, den, num),
+        (None, None, _) => e,
     }
 }
