@@ -28883,3 +28883,42 @@ fn striawatchrelinksave_relink_saves_and_reopens() {
     let _ = std::fs::remove_dir_all(&out);
     println!("striawatchrelinksave: A -> moved/A-moved.mp4 (relative), B -> {} (absolute), no undo step", b2.display());
 }
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the kept versions ride the document (named tail block) ----
+
+/// Keep v1, split, save: the file holds the document then `* UNA SNAPSHOT "v1" ` lines and the face is clean; a face opened
+/// on that file (`with_doc`) lists v1 and `snapshot-restore v1` gives the fixture back as one undo step; a malformed kept
+/// line still opens the document and names the refusal on the message row. Written, not run.
+#[test]
+fn striasnapshotedl_save_open_round_trip() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, SURFACE, synth_fixture};
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: SURFACE.into(), text: w.into() });
+    let (tl0, src) = synth_fixture();
+    let path = common::fresh_dir("striasnapshotedl", "round").join("cut.edl");
+    std::fs::write(&path, edl::write(&tl0, "cut").unwrap()).unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert_eq!(face.state.snapshot_names(), Vec::<&str>::new(), "a plain document keeps none");
+    assert!(typed(&mut face, "snapshot v1"));
+    face.state.select(0, 1).unwrap();
+    face.state.seek(16);
+    assert!(typed(&mut face, "split"));
+    assert!(face.verb("save"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(!face.dirty());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with(&edl::write(&face.state.timeline, "cut").unwrap()), "the document first");
+    assert!(text.contains("\n* UNA SNAPSHOT \"v1\" TITLE: snapshot\n"), "{text}");
+    let (_, src2) = synth_fixture();
+    let opened = edl::parse(&text, 25).unwrap();
+    assert_eq!(opened, face.state.timeline, "the main timeline reads back alone");
+    let mut back = Face::new(EditorState::new(opened), src2, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert_eq!((back.last_error.take(), back.state.snapshot_names()), (None, vec!["v1"]));
+    assert!(typed(&mut back, "snapshot-restore v1"));
+    assert_eq!((back.state.timeline == tl0, back.state.undo_depth()), (true, 1), "one undo step");
+    std::fs::write(&path, format!("{text}* UNA SNAPSHOT \"v2 broken\n")).unwrap();
+    let (_, src3) = synth_fixture();
+    let bad = Face::new(EditorState::new(tl0.clone()), src3, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    let n = text.lines().count() + 1;
+    assert_eq!(bad.last_error, Some(format!("snapshots: {}: line {n}: not an EDL line", path.display())));
+    assert_eq!(bad.state.snapshot_names(), Vec::<&str>::new(), "a refused read keeps none (parse_kept reads all or nothing)");
+    println!("striasnapshotedl: keep v1, split, save -> file carries v1; reopen lists v1, restore -> fixture; broken line -> named refusal");
+}

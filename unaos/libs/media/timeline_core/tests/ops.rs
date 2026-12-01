@@ -9209,3 +9209,39 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): kept versions installed from a document (named tail block) ----
+
+/// `keep_snapshots` installs read versions through the parent's keep rule: re-keyed by reel onto the live timeline (a reel
+/// the live timeline lacks takes a fresh id above both), no undo step, the live timeline unchanged, the name rule refusing
+/// by name (the versions before it kept), the bound dropping the oldest. `snapshots_kept` reads them back. Written, not run.
+#[test]
+fn striasnapshotedl_install_and_rekey() {
+    use timeline_core::editor::{EditorState, SNAPSHOT_MAX};
+    let (tl, a, b) = base();
+    let mut st = EditorState::new(tl.clone());
+    let mut w = Timeline::new(25);
+    let wb = w.add_source("B", 60);
+    let wa = w.add_source("A", 100);
+    let wc = w.add_source("C", 40);
+    w.add_track(Kind::Video);
+    w.tracks[0].clips = vec![Clip::new(wb, 20, 30, 0), Clip::new(wa, 0, 10, 10), Clip::new(wc, 0, 5, 20)];
+    w.validate().unwrap();
+    assert_eq!((wb, wa, wc), (SourceId(0), SourceId(1), SourceId(2)));
+    assert_eq!(st.keep_snapshots(vec![("w".to_string(), w)]), Ok(()));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "no commit, the live timeline unchanged");
+    let kept = &st.snapshots_kept()[0];
+    assert_eq!(kept.0, "w");
+    let ids: Vec<(&str, SourceId)> = kept.1.sources.iter().map(|s| (s.reel.as_str(), s.id)).collect();
+    assert_eq!(ids, vec![("B", b), ("A", a), ("C", SourceId(3))], "by reel; C fresh above both");
+    let srcs: Vec<SourceId> = kept.1.tracks[0].clips.iter().map(|c| c.src).collect();
+    assert_eq!(srcs, vec![b, a, SourceId(3)], "every clip follows its reel");
+    assert_eq!(st.keep_snapshots(vec![("ok".to_string(), tl.clone()), ("a:b".to_string(), tl.clone())]), Err(EditError::SnapshotName));
+    assert_eq!(st.snapshot_names(), vec!["w", "ok"], "the version before the refusal stays kept");
+    let many: Vec<(String, Timeline)> = (0..SNAPSHOT_MAX + 1).map(|i| (format!("n{i}"), tl.clone())).collect();
+    assert_eq!(st.keep_snapshots(many), Ok(()));
+    let names = st.snapshot_names();
+    assert_eq!((names.len(), names[0], names[SNAPSHOT_MAX - 1]), (SNAPSHOT_MAX, "n1", "n16"), "the oldest dropped");
+    assert_eq!(st.undo_depth(), 0);
+    println!("striasnapshotedl: B,A,C -> ids by reel, C fresh 3; a:b refused by name; 17 -> 16 kept");
+}

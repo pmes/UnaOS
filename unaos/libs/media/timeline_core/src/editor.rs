@@ -8587,7 +8587,7 @@ impl EditorState {
 // a second snapshot of one name replaces it and becomes the newest; a full store drops the oldest. `snapshot-restore <name>`
 // puts a kept timeline back through the ONE `commit` (one undo step; none when it equals the current timeline); an unknown or
 // empty name is refused by name (`EditError::Snapshot`). `snapshots` changes nothing (the face lists the names on its note).
-// The store lives on the editor state, so both faces share it; it is not written to the EDL (NLE-SNAPSHOT-EDL owed).
+// The store lives on the editor state, so both faces share it; the host face's save writes it after the document (STRIASNAPSHOTEDL, file tail).
 
 /// STRIASNAPSHOT: the most named versions kept; the oldest is dropped past it.
 pub const SNAPSHOT_MAX: usize = 16;
@@ -13549,4 +13549,56 @@ mod striawatchrelinksave_tests {
         assert_eq!(st.keep_media_path(SourceId(9), "/m/Z.mp4".into()), Err(EditError::NoSource));
         assert_eq!(st.timeline, before);
     }
+}
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the store read and installed (named tail block) ----
+// The face's save writes the kept versions after the document (`edl::write_kept`, through [`EditorState::snapshots_kept`]);
+// its open reads them back (`edl::parse_kept`) and installs them here. Each version is re-keyed onto the live timeline's
+// source ids by reel (a reloaded version numbers its reels densely, so after a purge its ids could name another reel: a
+// wrong picture), then kept through the parent's [`EditorState::snapshot`] with it swapped in: the one name rule, a same
+// name replaced, the oldest dropped past `SNAPSHOT_MAX`. No commit: undo, redo and the timeline are unchanged.
+
+impl EditorState {
+    /// STRIASNAPSHOTEDL: the kept versions, oldest first (name, timeline).
+    pub fn snapshots_kept(&self) -> &[(String, Timeline)] {
+        &self.snapshots
+    }
+    /// STRIASNAPSHOTEDL: keep each `(name, timeline)` in order through [`EditorState::snapshot`], re-keyed by reel onto the
+    /// live timeline; the first refusal is returned (the versions before it stay kept). No commit.
+    pub fn keep_snapshots(&mut self, kept: Vec<(String, Timeline)>) -> Result<(), EditError> {
+        for (name, t) in kept {
+            let t = snapshot_rekey(t, &self.timeline);
+            let live = core::mem::replace(&mut self.timeline, t);
+            let r = self.snapshot(&name);
+            self.timeline = live;
+            r?;
+        }
+        Ok(())
+    }
+}
+
+/// STRIASNAPSHOTEDL: `t` with every source id (`Source::id`, `Clip::src`) moved to `main`'s id for the same reel; a reel
+/// `main` lacks takes a fresh id above both timelines' highest.
+fn snapshot_rekey(mut t: Timeline, main: &Timeline) -> Timeline {
+    let mut next = main.sources.iter().chain(t.sources.iter()).map(|s| s.id.0 + 1).max().unwrap_or(0);
+    let mut map: Vec<(crate::SourceId, crate::SourceId)> = Vec::new();
+    for s in &t.sources {
+        let to = match main.source_by_reel(&s.reel) {
+            Some(m) => m.id,
+            None => {
+                next += 1;
+                crate::SourceId(next - 1)
+            }
+        };
+        map.push((s.id, to));
+    }
+    let key = |id: crate::SourceId| map.iter().find(|m| m.0 == id).map_or(id, |m| m.1);
+    for s in t.sources.iter_mut() {
+        s.id = key(s.id);
+    }
+    for tr in t.tracks.iter_mut() {
+        for c in tr.clips.iter_mut() {
+            c.src = key(c.src);
+        }
+    }
+    t
 }
