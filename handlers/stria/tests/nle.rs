@@ -28816,3 +28816,53 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIAENTRYARGTRACK (LEDGER SR9906): Tab completes a track label through the one table (named tail block) ----
+
+/// M3: Tab past `mute ` cycles the tracks by their labels and wraps; a prefix narrows; no match is taken and changes nothing;
+/// Return fires the completed word through the one verb road.
+#[test]
+fn striaentryargtrack_tab_completes_a_track() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "mute "));
+    for w in ["mute V1", "mute A1", "mute V1"] {
+        assert!(striagotomore_key(&mut face, "Tab"));
+        assert_eq!(face.entry(), Some(w));
+    }
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "track-lock A"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("track-lock A1"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "clips-to x"));
+    assert!(!striagotomore_key(&mut face, "Tab"), "no track label starts with `x`");
+    assert_eq!(face.entry(), Some("clips-to x"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "mute A"));
+    assert!(striagotomore_key(&mut face, "Tab"));
+    assert_eq!(face.entry(), Some("mute A1"));
+    assert!(striagotomore_key(&mut face, "Return"));
+    assert!(face.state.timeline.tracks[1].muted, "A1 muted through the one verb road");
+    assert!(!face.state.timeline.tracks[0].muted);
+    println!("striaentryargtrack: mute <Tab> -> V1, A1, V1; track-lock A -> A1; clips-to x refused");
+}
+
+/// M3: the open entry's hint past a track word lists the tracks (count and first labels) from the same table.
+#[test]
+fn striaentryargtrack_hint_lists_tracks() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "solo "));
+    assert_eq!(face.entry_hint().as_deref(), Some("2: V1 A1"));
+    assert!(striagotomore_key(&mut face, "Escape"));
+    assert!(striagotomore_key(&mut face, "Ctrl+Return"));
+    assert!(striagotomore_text(&mut face, "track-gain "));
+    assert_eq!(face.entry_hint().as_deref(), Some("2: V1 A1"), "track-gain's first argument offers the tracks");
+    assert!(striagotomore_key(&mut face, "Escape"));
+    println!("striaentryargtrack: solo / track-gain hint -> 2: V1 A1");
+}

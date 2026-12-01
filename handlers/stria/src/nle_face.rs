@@ -13359,7 +13359,7 @@ impl LufsRun {
 // `ENTRY_ARGS`, the ONE table of which verb takes what, with values from the model's own lists (the timeline's reels,
 // `SizePolicy::ALL`, `Ease::ALL`); the cycle and wrap are the parent's (`EntryEd.tab`, reset by every other key in
 // `entry_edit`). Nothing here runs while the entry is closed.
-// Owed: NLE-ENTRY-ARG-MARKER (no named marker on this cut), NLE-ENTRY-ARG-TRACK (`Track` has no name), NLE-ENTRY-ARG-WORDS.
+// Owed: NLE-ENTRY-ARG-MARKER (no named marker on this cut), NLE-ENTRY-ARG-TRACK (built by STRIAENTRYARGTRACK, SR9906, file tail), NLE-ENTRY-ARG-WORDS.
 
 /// STRIAENTRYARGS (SR9141): what an argument of a face word names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13371,10 +13371,11 @@ enum ArgKind {
     /// An ease word (`Ease::ALL`).
     Ease,
     Word(WordList), // STRIAENTRYWORDS (SR9169): one of a fixed argument word list (file tail)
+    Track, // STRIAENTRYARGTRACK (SR9906): a track label, `Timeline::track_label` in track order (file tail)
 }
 
 /// STRIAENTRYARGS (SR9141): THE table of which verb takes what, one kind per argument position.
-const ENTRY_ARGS: [(&str, &[ArgKind]); 7] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease]), ("kind", &[ArgKind::Word(WordList::Kind)]), ("tc", &[ArgKind::Word(WordList::Tc)]), ("export", &[ArgKind::Word(WordList::Export); 4]), ("mark", &[ArgKind::Word(WordList::Mark)]), ("rtrim", &[ArgKind::Word(WordList::Edge)])]; // STRIAENTRYWORDS (SR9169): the fixed-word rows (file tail)
+const ENTRY_ARGS: [(&str, &[ArgKind]); 15] = [("size", &[ArgKind::Reel, ArgKind::Policy]), ("ease", &[ArgKind::Ease]), ("kind", &[ArgKind::Word(WordList::Kind)]), ("tc", &[ArgKind::Word(WordList::Tc)]), ("export", &[ArgKind::Word(WordList::Export); 4]), ("mark", &[ArgKind::Word(WordList::Mark)]), ("rtrim", &[ArgKind::Word(WordList::Edge)]), ("mute", &[ArgKind::Track]), ("solo", &[ArgKind::Track]), ("track-", &[ArgKind::Track]), ("track-gain", &[ArgKind::Track]), ("track-gain-", &[ArgKind::Track]), ("track-gain+", &[ArgKind::Track]), ("track-lock", &[ArgKind::Track]), ("clips-to", &[ArgKind::Track])]; // STRIAENTRYWORDS (SR9169): the fixed-word rows (file tail); STRIAENTRYARGTRACK (SR9906): the track rows (file tail)
 
 /// The values argument `k` (0: the first after the verb) of `verb` takes, in the model's order; empty when the table names none.
 fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
@@ -13384,6 +13385,7 @@ fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
         ArgKind::Policy => timeline_core::SizePolicy::ALL.iter().map(|p| p.name().to_string()).collect(),
         ArgKind::Ease => timeline_core::Ease::ALL.iter().map(|e| e.name().to_string()).collect(),
         ArgKind::Word(w) => w.words(), // STRIAENTRYWORDS (SR9169): a fixed argument word list (file tail)
+        ArgKind::Track => track_labels(tl), // STRIAENTRYARGTRACK (SR9906): the document's tracks (file tail)
     }
 }
 
@@ -20110,5 +20112,37 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIAENTRYARGTRACK (LEDGER SR9906): Tab completes a track label through the one table (named tail block) ----
+// SR9141's table (`ENTRY_ARGS`) gains ONE kind `ArgKind::Track` and a row for each word whose first argument is a track:
+// `mute`, `solo`, `track-`, `track-gain`, `track-gain-`, `track-gain+`, `track-lock` and `clips-to`. Its values are the
+// document's tracks in track order through `Timeline::track_label` (`V1`, `A2`: THE spelling, which every parser of a track
+// word reads back). Tab (`Face::entry_arg_complete`) and the hint (`Face::entry_hint`) both read it through `arg_values`.
+// `copy-here track <label>` is not positional (the label follows a fixed word), `track-lock all|none|others` has no const a
+// row could read, and `track+ video|audio` is not completed.
+
+/// STRIAENTRYARGTRACK (SR9906): every track's label (`Timeline::track_label`), in track order.
+fn track_labels(tl: &Timeline) -> Vec<String> {
+    (0..tl.tracks.len()).map(|t| tl.track_label(t)).collect()
+}
+
+#[cfg(test)]
+mod striaentryargtrack_tests {
+    use super::*;
+
+    /// Each track row reads `track_label` in track order; each label names its own track back; no second position, and a
+    /// word with no row offers nothing.
+    #[test]
+    fn striaentryargtrack_rows_read_track_label() {
+        let (tl, _) = synth_fixture();
+        for w in ["mute", "solo", "track-", "track-gain", "track-gain-", "track-gain+", "track-lock", "clips-to"] {
+            assert_eq!(arg_values(&tl, w, 0), ["V1", "A1"], "{w}");
+            assert!(arg_values(&tl, w, 1).is_empty(), "{w}");
+        }
+        for (t, l) in track_labels(&tl).iter().enumerate() {
+            assert_eq!(tl.track_named(l), Some(t), "{l}");
+        }
+        assert!(arg_values(&tl, "copy-here", 0).is_empty());
     }
 }
