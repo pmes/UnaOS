@@ -2635,7 +2635,7 @@ mod striaexportpresetedlcolon_tests {
         let a = tl.add_source("A", 50);
         tl.add_track(Kind::Video);
         tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
-        let p = |name: &str| ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from("png"), audio: String::from("wav"), range: PresetRange::Whole };
+        let p = |name: &str| ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from("png"), audio: String::from("wav"), range: PresetRange::Whole, knob: None }; // fold3 round three: SR9917 added the knob field
         let tl = tl.put_export_preset(p("a:b")).unwrap().put_export_preset(p("x,y")).unwrap();
         let text = write(&tl, "T").unwrap();
         assert!(text.contains("* UNA EXPORT \"a:b\" png wav all \"/out\"\n"), "{text}");
