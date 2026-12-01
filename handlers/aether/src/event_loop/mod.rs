@@ -397,7 +397,7 @@ pub fn settle(engine: &mut Engine, budget_ms: u64) {
                 advance_clock(16);
             }
         }
-    }
+    } { let _pg = engine.scope(); crate::js::loader::window_load_tail(&mut engine.vm, true); } // AETHERWINDOWLOADWAITSIMAGES (SR1223): a driver that never ticks still gets the window's load: an owed one fires at the settle's end, whatever is in flight
 }
 
 // ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the armed-timer mirror and the idle callback list follow the engine running script (named tail block) ----

@@ -624,7 +624,7 @@ impl AetherEngine {
         crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); // AETHERSTYLE3C (SR122): scroll-state(stuck) reads it
         if let Some(js) = &mut self.js_engine {
             js.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
-            js.tick();
+            js.tick(); js::loader::window_load_tail(&mut js.vm, false); // AETHERWINDOWLOADWAITSIMAGES (SR1223): an owed window load fires the tick after the last eager img settled (its load / error task ran in this js.tick)
         }
         if let Some(url) = js::take_script_navigation() {
             self.pending_nav = Some(forms::OpenDocument::get(url));
