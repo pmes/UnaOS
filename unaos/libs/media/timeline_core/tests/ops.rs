@@ -13137,3 +13137,52 @@ fn striapointnavxkeys_ticks_are_point_ticks() {
     assert_eq!(st.playhead, 15, "pan next skips the placement point at 10");
     assert_eq!((st.undo_depth(), &st.timeline), (0, &both), "view-only");
 }
+
+// ---- STRIAPOINTNAVGAINENVRATE (LEDGER SR10095): the gain point walk on a rated and a reversed clip (named tail block) ----
+// NLE-POINT-NAV-GAINENV-RATE was built by SR10024 (`Clip::shown_ticks` on `Clip::shown_at`, the rated `key_at` of SR9972).
+// These two tests pin it: the walk stops on the first tick that plays the point, where the schedule hears it
+// (`gain_env.at(key_tick(t))`) and the dot is painted (`key_at`). The nav clamp at a skipped last tick (`key_shown`) against
+// the unclamped dot paint is SR10024's own owed fold line (NLE-POINT-SHOWN-FOLD), not pinned here.
+
+/// HAND-WORKED: B[0,20)@10 at 2x (ticks 10..20), gain points on source 8 and 30. `key_at(8)` = 10 + (8 << 16) / 0x2_0000
+/// = 14 (the old 1x shift said 18); `src_at(14)` = 8; source 30 is outside the window, not shown. `point next` from 10
+/// stops at 14, then `NoPoint`; `point prev` from 19 stops at 14; view-only.
+#[test]
+fn striapointnavgainenvrate_rated_clip_stops_where_heard() {
+    let (mut tl, _, b) = base();
+    let env = timeline_core::GainEnv::EMPTY.with(8, -600).unwrap().with(30, 0).unwrap();
+    let c = Clip { gain_env: env, ..Clip::new(b, 0, 20, 10).at_rate(0x2_0000) };
+    assert_eq!(c.end(), 20, "20 source ticks at 2x take 10 timeline ticks");
+    assert_eq!(c.gain_env_point_ticks().collect::<Vec<_>>(), vec![14], "hand-worked: source 8 at tick 14, source 30 not shown");
+    assert_eq!((c.src_at(14), c.key_tick(14), c.src_at(13)), (8, 8, 6), "tick 14 is the first to play source 8");
+    tl.tracks[1].clips = vec![c];
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "hand-worked: not the 1x shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(19);
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 14);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// HAND-WORKED: B[0,20)@10 reversed at 1x (ticks 10..30), gain point on source 8. `key_at(8)` = 10 + (20 - 1 - 8) = 21
+/// (the 1x forward shift said 18); `src_at(21)` = 19 - 11 = 8. `point next` from 10 stops at 21, then `NoPoint`; view-only.
+#[test]
+fn striapointnavgainenvrate_reversed_clip_stops_where_heard() {
+    let (mut tl, _, b) = base();
+    let env = timeline_core::GainEnv::EMPTY.with(8, -600).unwrap();
+    let c = Clip { gain_env: env, ..Clip::new(b, 0, 20, 10).reversed(true) };
+    assert_eq!(c.gain_env_point_ticks().collect::<Vec<_>>(), vec![21], "hand-worked: source 8 at tick 21");
+    assert_eq!((c.src_at(21), c.key_tick(21)), (8, 8), "tick 21 plays source 8");
+    tl.tracks[1].clips = vec![c];
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 21, "hand-worked: not the forward shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}

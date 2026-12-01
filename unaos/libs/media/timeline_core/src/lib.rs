@@ -10339,9 +10339,10 @@ impl Timeline {
 
 // ---- STRIAPOINTNAVGAINENV (LEDGER SR9956): the ticks a clip shows its gain-envelope points at (named tail block) ----
 // `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's gain-envelope points.
-// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, the same 1x shift the envelope's painter and grab
-// (view.rs) place a point's dot at, so the walk stops where the dots are drawn. On a rated or reversed clip that shift is
-// not where the schedule hears the point (`gain_env.at(src_at(t))`): owed NLE-POINT-NAV-GAINENV-RATE.
+// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, on [`Clip::shown_at`] (SR10024) over the rated and
+// reversed `key_at` (SR9972): the first tick that plays the point, where the schedule hears it (`gain_env.at(key_tick(t))`)
+// and the envelope's painter and grab (view.rs, `key_at`, SR10009) place its dot. NLE-POINT-NAV-GAINENV-RATE BUILT by SR10024,
+// pinned by SR10095 (tests/ops.rs tail). The nav clamp at a skipped last tick is SR10024's owed NLE-POINT-SHOWN-FOLD.
 impl Clip {
     /// STRIAPOINTNAVGAINENV: the timeline ticks of the gain-envelope points this clip shows, ascending.
     pub fn gain_env_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
