@@ -109,7 +109,7 @@ struct Op {
     cmd: Option<Sender<Cmd>>,
 }
 
-struct NetState {
+pub(super) struct NetState {
     epoch: u64,
     tx: Sender<(u64, NetMsg)>,
     rx: Receiver<(u64, NetMsg)>,
@@ -751,3 +751,7 @@ const PRELUDE: &str = r#"
     });
 })();
 "#;
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the network state (in-flight operations, the response channel, the document entry) follows the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&NET, &mut r.net); }
+impl Default for NetState { fn default() -> Self { Self::new() } }

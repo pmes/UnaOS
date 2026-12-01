@@ -32,16 +32,16 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
     for &k in &kids { abs_shrink(tree, k, block, saved); } // ABSSHRINK (SR420)
     if block {
         for &k in &kids {
-            let Ok(kst) = tree.taffy.style(k).cloned() else { continue };
+            let Ok(kst) = tree.taffy.style(k).cloned() else { continue }; let kst = author_maxwidth_road(tree, k, kst, saved);
             if !crate::collapse::in_flow_block_pub(tree, k, &kst)
                 || kst.position == Position::Absolute
-                || kst.size.width != Dimension::percent(1.0)
+                || (kst.size.width != Dimension::percent(1.0) && !author_auto_fill(tree, k, &kst))
             {
                 continue;
             }
             let auto_l = kst.margin.left == LengthPercentageAuto::auto();
             let auto_r = kst.margin.right == LengthPercentageAuto::auto();
-            if (auto_l || auto_r) && (!kst.max_size.width.is_auto() || shrink_table(tree, k)) {
+            if (auto_l || auto_r || centred_maxwidth(&kst, crate::tree::rule_align_mark(tree, k))) && (!kst.max_size.width.is_auto() || shrink_table(tree, k)) {
                 continue; // centred under a max-width: keep the clamped 100%
             }
             let mut n = kst.clone();
@@ -148,6 +148,9 @@ pub(crate) fn auto_overflow<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Saved
             let Ok(kst) = tree.taffy.style(k).cloned() else { continue };
             let auto_l = kst.margin.left == LengthPercentageAuto::auto();
             let auto_r = kst.margin.right == LengthPercentageAuto::auto();
+            if !(auto_l || auto_r) && centred_maxwidth(&kst, crate::tree::rule_align_mark(tree, k)) {
+                if tree.taffy.layout(k).is_ok_and(|kl| kl.size.width + kl.margin.left + kl.margin.right > cb + 0.01) { let mut n = kst.clone(); n.size.width = Dimension::auto(); n.align_self = Some(AlignSelf::STRETCH); saved.push((k, kst)); let _ = tree.taffy.set_style(k, n); changed = true; }
+                continue; } // AETHERCENTERMAXWIDTH (SR1164): an overflowing centred max-width placeholder goes back to blockwidth's STRETCH road
             if !(auto_l || auto_r)
                 || kst.position == Position::Absolute
                 || !crate::collapse::in_flow_block_pub(tree, k, &kst)
@@ -183,4 +186,60 @@ pub(crate) fn auto_overflow<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Saved
 fn shrink_table<H: Host>(tree: &LayoutTree<H>, k: NodeId) -> bool {
     use crate::DomNode;
     tree.node_map.get(&k).and_then(|n| n.tag()).is_some_and(|t| t == "table")
+}
+
+// ---- AETHERCENTERMAXWIDTH (LEDGER SR1164): a max-width placeholder under a centring column is placed like a narrow block (named tail block) ----
+
+/// AETHERCENTERMAXWIDTH (SR1164): whether block child style `kst` is the builder's 100% placeholder with a max-width
+/// under a column whose centring road (`tree::place_narrow_blocks`, its `rule_align` record) aligns it CENTER / END
+/// (`<center>`, `align=center`, -webkit-center / -webkit-right, an rtl column's inline start). Blink places such a box
+/// like a definite narrower block (`<center><div style="max-width: 300px">` at x 250 in 800): `place_narrow_blocks`
+/// writes the align-self and its mark, [`walk`] keeps the clamped 100% (the margin-auto + max-width road), and
+/// [`auto_overflow`] puts the box back on `width: auto` + STRETCH when its edges would overflow the container.
+pub(crate) fn centred_maxwidth(kst: &Style, to: Option<AlignSelf>) -> bool {
+    kst.size.width == Dimension::percent(1.0)
+        && !kst.max_size.width.is_auto()
+        && matches!(to, Some(AlignSelf::CENTER | AlignSelf::END))
+}
+
+// ---- AETHERCENTERAUTOWIDTHAUTOMARGIN (LEDGER SR1184): an author width: auto block's auto margins are 0 (named tail block) ----
+
+/// AETHERCENTERAUTOWIDTHAUTOMARGIN (SR1184): CSS 2.1 §10.3.3 "If 'width' is set to 'auto', any other 'auto' values
+/// become '0'": whether block child `k` (style `kst`) is an author `width: auto` box with an auto horizontal margin
+/// that fills its line. [`walk`] then puts it on the placeholder road (auto margins 0, STRETCH, the same [`Saved`] so
+/// [`restore`] and the kept-tree undo give the author's margins back); taffy's cross-axis auto margins had shrunk it to
+/// its content. Not for a float, an absolutely positioned / fixed box (its static-position fallback is taffy
+/// `Relative`), a table part, or what `tree::centres_as_block` names (a max-width, a table, a replaced or widget
+/// element, an author flex / grid container: owed AETHER-CENTER-MAXWIDTH-AUTHOR-AUTO / AETHER-CENTER-AUTOWIDTH-FLEX-CHILD).
+fn author_auto_fill<H: Host>(tree: &LayoutTree<H>, k: NodeId, kst: &Style) -> bool {
+    use crate::DomNode;
+    let paint = tree.paint_map.get(&k);
+    kst.size.width.is_auto()
+        && (kst.margin.left == LengthPercentageAuto::auto() || kst.margin.right == LengthPercentageAuto::auto())
+        && paint.and_then(|p| p.float).unwrap_or(0) == 0
+        && !paint.is_some_and(|p| matches!(p.position_kind, Some(2 | 3)))
+        && !tree.node_map.get(&k).and_then(|n| n.tag()).is_some_and(|t| crate::tree::is_table_part(&t))
+        && !crate::tree::centres_as_block(tree, k)
+}
+
+// ---- AETHERCENTERMAXWIDTHAUTHORAUTO (LEDGER SR1196): an author width: auto + max-width block takes the placeholder road (named tail block) ----
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): an author `width: auto` block with a max-width (`tree::author_maxwidth`) that
+/// is centred (an auto horizontal margin, or the CENTER / END mark `tree::place_narrow_blocks` wrote) is the builder's
+/// 100% placeholder for the run: [`walk`] then keeps the clamped 100% (taffy's auto margins or SR1164's align-self place
+/// it, `min(container, max-width)` wide) and [`auto_overflow`] reverts an overflowing one. The original style joins the
+/// same [`Saved`], so [`restore`] and the kept-tree undo give the author's `auto` back. Before SR1196 the column's
+/// align_items / taffy's auto margins shrank it to its text. A start-aligned one keeps today's road (no write).
+fn author_maxwidth_road<H: Host>(tree: &mut LayoutTree<H>, k: NodeId, kst: Style, saved: &mut Saved) -> Style {
+    let centred = kst.margin.left == LengthPercentageAuto::auto()
+        || kst.margin.right == LengthPercentageAuto::auto()
+        || matches!(crate::tree::rule_align_mark(tree, k), Some(AlignSelf::CENTER | AlignSelf::END));
+    if !centred || kst.position == Position::Absolute || !crate::tree::author_maxwidth(tree, k, &kst) || !crate::collapse::in_flow_block_pub(tree, k, &kst) {
+        return kst;
+    }
+    let mut n = kst.clone();
+    n.size.width = Dimension::percent(1.0);
+    saved.push((k, kst));
+    let _ = tree.taffy.set_style(k, n.clone());
+    n
 }

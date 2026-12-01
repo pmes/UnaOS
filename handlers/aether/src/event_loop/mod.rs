@@ -399,3 +399,6 @@ pub fn settle(engine: &mut Engine, budget_ms: u64) {
         }
     }
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the armed-timer mirror and the idle callback list follow the engine running script (named tail block) ----
+pub(crate) fn realm_swap(armed: &mut usize, idle: &mut (u32, Vec<(u32, Option<u64>)>)) { crate::js::swap_cell(&ARMED, armed); crate::js::swap_ref(&IDLE, idle); }

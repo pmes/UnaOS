@@ -21,7 +21,7 @@ struct Inherited {
     /// The box whose `text-shadow` is in effect (inherited; `PaintStyle::text_shadows` holds the layers).
     text_shadow: Option<NodeId>,
     line_height: f32, // multiplier of font size
-    underline: bool, deco_color: Option<(u8, u8, u8)>, deco_alpha: f32, deco_style: u8, deco_thick: Option<f32>, ul_offset: Option<f32>, ul_pos: u8,
+    underline: bool, deco_color: Option<(u8, u8, u8)>, deco_alpha: f32, deco_style: u8, deco_thick: Option<f32>, ul_offset: Option<f32>, ul_pos: u8, deco_outer: DecoOuter,
     nowrap: bool,
     white_space: u8,
     word_break: u8,
@@ -486,7 +486,7 @@ fn root_inherited() -> Inherited {
         rtl: false, bidi_ovr: 0,
         text_shadow: None,
         line_height: 0.0, // natural
-        underline: false, deco_color: None, deco_alpha: 1.0, deco_style: 0, deco_thick: None, ul_offset: None, ul_pos: 0,
+        underline: false, deco_color: None, deco_alpha: 1.0, deco_style: 0, deco_thick: None, ul_offset: None, ul_pos: 0, deco_outer: DecoOuter::default(),
         nowrap: false,
         white_space: 0,
         word_break: 0,
@@ -515,7 +515,7 @@ pub fn control_advancer(layout: &LayoutTree, id: NodeId) -> Option<Advancer> {
 #[derive(Clone, Debug)]
 pub struct FocusPaint {
     pub node: crate::dom::NodeRef,
-    pub caret: usize,
+    pub caret: usize, pub upstream: bool, // AETHERTEXTAREAWRAPAFFINITY (SR1213): the caret's soft-wrap affinity (forms::edit::EditState::upstream)
     pub anchor: usize,
     pub caret_visible: bool,
 }
@@ -556,21 +556,6 @@ fn fill_rect(
                 }
             }
         }
-    }
-}
-
-/// Where the caret before byte `idx` of a textarea's value sits: (line index, x from the content box's
-/// left), on the same pre-wrap line breaking the value is painted with.
-fn textarea_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode) -> (usize, f32) {
-    let prefix = &text[..idx.min(text.len())];
-    let breaks = |s: &str| if s.is_empty() { Vec::new() } else { crate::fonts::lines::break_lines(adv, s, mode, max_w) };
-    let mut segs: Vec<&str> = prefix.split('\n').collect();
-    let cur = segs.pop().unwrap_or("");
-    let above: usize = segs.iter().map(|l| breaks(l).len().max(1)).sum();
-    let ls = breaks(cur);
-    match ls.last() {
-        Some(last) => (above + ls.len() - 1, adv.str(&last.text)),
-        None => (above, 0.0),
     }
 }
 
@@ -690,7 +675,7 @@ fn draw_decorations(
     face: &Font, size: f32, deco: Deco, x0: f32, x1: f32, baseline: f32, color: (u8, u8, u8),
     surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
 ) {
-    if !(deco.underline || deco.line_through || deco.overline) || x1 <= x0 {
+    draw_deco_outer(face, size, &deco.outer, x0, x1, baseline, color, surface, width, height, damage_rects, clip); if !(deco.underline || deco.line_through || deco.overline) || x1 <= x0 { // SR1210: the ancestors' entries first, this run's own on top
         return;
     }
     let m = crate::fonts::decoration_metrics(face, size); let color = deco.color.unwrap_or(color); let t = deco.thickness.unwrap_or(m.thickness); let k = deco_line_alpha(&deco);
@@ -969,7 +954,7 @@ fn draw_text(
     damage_rects: &[(u32, u32, u32, u32)],
     clip: Clip,
 ) {
-    let deco = Deco { underline, line_through: false, overline: false, color: None, alpha: 1.0, style: 0, thickness: None, ul_offset: None, ul_pos: 0 };
+    let deco = Deco { underline, line_through: false, overline: false, color: None, alpha: 1.0, style: 0, thickness: None, ul_offset: None, ul_pos: 0, outer: DecoOuter::default() };
     draw_lines(
         text, origin_x, origin_y, max_width, adv, line_height_mult, color,
         &crate::fonts::lines::TextMode::default(), deco, &[], surface, width, height, damage_rects, clip,
@@ -983,7 +968,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     if spec.text_shadows.is_some() {
         inherited.text_shadow = Some(node);
     }
-    let parent_font_size = inherited.font_size;
+    let parent_font_size = inherited.font_size; let parent_deco = deco_now(inherited); // SR1210: the parent's decoration chain, read before the line writes below
     let own_family = spec
         .family
         .unwrap_or_else(|| layout_core::paint::or_tag(Some(spec), layout_core::paint::INHERIT_FAMILY, inherited.family, |f| crate::layout::default_family(tag, f)));
@@ -1003,7 +988,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     if let Some(ws) = spec.word_spacing {
         inherited.word_spacing = ws;
     }
-    inherited.rtl = spec.rtl.unwrap_or_else(|| layout_core::paint::or_tag(Some(spec), layout_core::paint::INHERIT_DIRECTION, inherited.rtl, |r| crate::layout::default_rtl(dom_node, r))); inherited.bidi_ovr = bidi_override_of(inherited.bidi_ovr, inherited.rtl, unicode_bidi_of(tag, spec, dom_node));
+    inherited.rtl = spec.rtl.unwrap_or_else(|| layout_core::paint::or_tag(Some(spec), layout_core::paint::INHERIT_DIRECTION, inherited.rtl, |r| crate::layout::default_rtl(dom_node, r))); inherited.bidi_ovr = bidi_override_of(inherited.bidi_ovr, inherited.rtl, unicode_bidi_of(tag, spec, dom_node)); inherited.rtl = layout_core::plaintext_rtl(dom_node, unicode_bidi_of(tag, spec, dom_node), inherited.rtl);
     inherited.family = spec
         .family
         .unwrap_or_else(|| layout_core::paint::or_tag(Some(spec), layout_core::paint::INHERIT_FAMILY, inherited.family, |f| crate::layout::default_family(tag, f)));
@@ -1014,10 +999,10 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         inherited.text_transform = tt;
     }
 
-    if matches!(tag, "input" | "textarea" | "select" | "button") { // SR1058 fold (trunk red since SR1053): css-text-decor-3 §2.1: an ancestor's decoration is not propagated into an atomic inline (a control); it resets here, and only the control's own rule decorates its text
+    if deco_chain_restarts(tag, spec) { // SR1058 fold (trunk red since SR1053): css-text-decor-3 §2.1: an ancestor's decoration is not propagated into an atomic inline (a control); it resets here, and only the control's own rule decorates its text // SR1212: + atomic inlines, floats, abspos / fixed (deco_chain_restarts)
         inherited.underline = false; inherited.line_through = false; inherited.overline = false; inherited.deco_color = None;
     }
-    if (tag == "a" || tag == "u") && spec.underline != Some(false) {
+    if layout_core::ua_underline_style(tag, dom_node).is_some() && spec.underline != Some(false) { // SR1189: the a / u table is layout_core's shared reader (SR1207: abbr / acronym [title] by node)
         inherited.underline = true;
     }
     if let Some(u) = spec.underline.filter(|&u| u) {
@@ -1040,9 +1025,9 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
     inherited.list_style = list_style_of(tag, inherited.list_style, spec, dom_node);
     // Blink: super raises by parent-size/3 + 1, sub lowers by
     // parent-size/5 + 1.
-    match tag {
-        "sup" => inherited.shift_y -= parent_font_size / 3.0 + 1.0,
-        "sub" => inherited.shift_y += parent_font_size / 5.0 + 1.0,
+    match layout_core::default_vertical_align(tag).map(|v| v.0) { // SR1207: the ONE UA vertical-align table
+        Some(2) => inherited.shift_y -= parent_font_size / 3.0 + 1.0,
+        Some(1) => inherited.shift_y += parent_font_size / 5.0 + 1.0,
         _ => {}
     }
     if spec.text_hidden == Some(true) {
@@ -1052,7 +1037,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         ua_color(tag, c, inherited.scheme)
         // AETHEROUTLINECURRENTCOLORUA (SR1131): the a / control (SR1001 ButtonText) / html UA table is `ua_color` (file tail),
         // read by computed_report too
-    })); inherited.color_alpha = color_alpha_of(spec, tag, inherited.color_alpha); deco_ink(inherited, tag, spec); // AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): after the colour write, so currentcolor is this element's ink
+    })); inherited.color_alpha = color_alpha_of(spec, tag, inherited.color_alpha); deco_ink(inherited, parent_deco, tag, layout_core::ua_underline_style(tag, dom_node), spec); // AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): after the colour write, so currentcolor is this element's ink
 }
 
 /// Draws one line's worth of text with its baseline at `baseline_y` — an
@@ -1154,7 +1139,7 @@ fn cell_valign_offset(layout: &LayoutTree, id: NodeId, content_h: f32) -> f32 {
 #[derive(Clone, Copy, Default)]
 struct Deco {
     underline: bool,
-    line_through: bool, overline: bool, color: Option<(u8, u8, u8)>, alpha: f32, style: u8, thickness: Option<f32>, ul_offset: Option<f32>, ul_pos: u8,
+    line_through: bool, overline: bool, color: Option<(u8, u8, u8)>, alpha: f32, style: u8, thickness: Option<f32>, ul_offset: Option<f32>, ul_pos: u8, outer: DecoOuter,
 }
 
 /// Draws a run on the lines fonts::lines breaks it into — the same breaker
@@ -2363,12 +2348,12 @@ fn frame_walk(
         };
         if walk_mode() == 1 {
             // AETHERPAINTPERF: a transformed, filtered or clip-pathed group lands where its matrix sends it.
-            ink_add(INK_ALL);
+            let fx = filter_ink_open(tf.is_none() && shape.is_none(), filter.as_deref(), &fcx); // AETHERPAINTINDEXFILTEREXTENT (SR1158)
             draw_node_op(
                 node_id, abs_x, abs_y, inherited, layout, font, font_bold, surface, width, height, sx, sy,
                 damage_rects, clip,
             );
-            return;
+            filter_ink_close(fx, filter.as_deref(), &fcx); return;
         }
         let (w, h) = (lb.size.width, lb.size.height);
         let (ox, oy) = placed_origin(layout, node_id, abs_x, abs_y, &lb, width, height, sx, sy);
@@ -2717,8 +2702,8 @@ fn frame_walk(
                     };
                     // Outer box shadows paint under the box, outside it.
                     if let Some(sh) = spec.shadows.as_ref().filter(|s| !s.is_empty()) {
-                        let radii = boxpaint::used_radii(spec.radius.unwrap_or([0.0; 4]), bw, bh);
-                        effects::paint_shadows(sh, box_sx, box_sy, bw, bh, radii, width, height, &boxpaint::sdf, &mut blend_at);
+                        let radii = boxpaint::used_radii_xy((spec.radius.unwrap_or([0.0; 4]), spec.radius_v).into(), bw, bh);
+                        effects::paint_shadows(sh, box_sx, box_sy, bw, bh, (radii.0, radii.1), width, height, &boxpaint::sdf_xy, &mut blend_at);
                     }
                     // css-color-4: a translucent background composites source-over.
                     let bga = layout_core::css::bg_alpha_ink(&spec, inherited.color_alpha).clamp(0.0, 1.0);
@@ -2726,7 +2711,7 @@ fn frame_walk(
                     if fancy && mask.is_none() && background.is_some() {
                         let mut blend_a = |x: u32, y: u32, c: (u8, u8, u8), a: f32| blend_at(x, y, c, a * bga);
                         boxpaint::paint(
-                            box_sx, box_sy, bw, bh, spec.radius.unwrap_or([0.0; 4]),
+                            box_sx, box_sy, bw, bh, (spec.radius.unwrap_or([0.0; 4]), spec.radius_v),
                             [None; 4], background, width, height, &mut blend_a,
                         );
                     } else if let Some(bg) = background {
@@ -2746,9 +2731,9 @@ fn frame_walk(
                     }
 
                     for layer in spec.bg_layers_bottom_up() { if let Some(g) = layer.gradient() {
-                        let radii = boxpaint::used_radii(spec.radius.unwrap_or([0.0; 4]), bw, bh);
+                        let boxpaint::Radii(radii, radii_v) = boxpaint::used_radii_xy((spec.radius.unwrap_or([0.0; 4]), spec.radius_v).into(), bw, bh);
                         let (gx, gy) = (box_sx, box_sy);
-                        let cover = move |fx: f32, fy: f32| (0.5 - boxpaint::sdf(fx, fy, gx, gy, gx + bw, gy + bh, radii)).clamp(0.0, 1.0);
+                        let cover = move |fx: f32, fy: f32| (0.5 - boxpaint::sdf_xy(fx, fy, gx, gy, gx + bw, gy + bh, radii, radii_v)).clamp(0.0, 1.0);
                         let mut blend_g = |x: u32, y: u32, c: (u8, u8, u8), a: f32| {
                             if !in_damage(x, y, damage_rects) || !in_clip(x, y, clip) {
                                 return;
@@ -2799,7 +2784,7 @@ fn frame_walk(
                     if let Some(sh) = spec.shadows.as_ref().filter(|s| s.iter().any(|s| s.inset)) {
                         let (bl, bt) = (layout_box.border.left, layout_box.border.top);
                         let (br, bb) = (layout_box.border.right, layout_box.border.bottom);
-                        let outer = boxpaint::used_radii(spec.radius.unwrap_or([0.0; 4]), bw, bh);
+                        let boxpaint::Radii(outer, outer_v) = boxpaint::used_radii_xy((spec.radius.unwrap_or([0.0; 4]), spec.radius_v).into(), bw, bh);
                         let inner = [
                             (outer[0] - bl.max(bt)).max(0.0),
                             (outer[1] - br.max(bt)).max(0.0),
@@ -2817,8 +2802,8 @@ fn frame_walk(
                             }
                         };
                         effects::paint_inset_shadows(
-                            sh, box_sx + bl, box_sy + bt, (bw - bl - br).max(0.0), (bh - bt - bb).max(0.0), inner,
-                            width, height, &boxpaint::sdf, &mut blend_i,
+                            sh, box_sx + bl, box_sy + bt, (bw - bl - br).max(0.0), (bh - bt - bb).max(0.0), boxpaint::inner_xy(outer, outer_v, inner, [bt, br, bb, bl]),
+                            width, height, &boxpaint::sdf_xy, &mut blend_i,
                         );
                     }
                 }
@@ -3040,22 +3025,22 @@ fn frame_walk(
                     if let Some(f) = focus.as_ref().filter(|f| f.caret != f.anchor) {
                         // The selection: one band per visual line it covers.
                         let (a, b) = (f.caret.min(f.anchor), f.caret.max(f.anchor));
-                        let (la, xa) = textarea_caret(&text, a, &adv, max_w, &mode);
-                        let (lb, xb) = textarea_caret(&text, b, &adv, max_w, &mode);
-                        for l in la..=lb {
+                        let (la, xa) = textarea_row_caret(&text, a, &adv, max_w, &mode, content_w, true); // AETHERTEXTAREAWRAPCLICK (SR1209)
+                        let (lb, xb) = textarea_row_caret(&text, b, &adv, max_w, &mode, content_w, true); // AETHERTEXTAREAWRAPCLICK (SR1209)
+                        if adv.dir == font_core::bidi::Direction::Rtl { textarea_rtl_sel(&text, a, b, &adv, max_w, &mode, content_x, content_y, content_w, lh, surface, width, height, damage_rects, clip); } else { for l in la..=lb { // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's rows select by SR1202's field_sel_spans
                             let x0 = if l == la { xa } else { 0.0 };
                             let x1 = if l == lb { xb } else { content_w };
                             let y0 = content_y + l as f32 * lh;
                             fill_rect(content_x + x0, y0, content_x + x1, y0 + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
-                        }
+                        } }
                     }
-                    draw_lines(
+                    if adv.dir == font_core::bidi::Direction::Rtl { draw_textarea_rtl(&text, content_x, content_y, content_w, max_w, &adv, lh, color, &mode, surface, width, height, damage_rects, clip) } else { draw_lines( // AETHERRTLTEXTAREAALIGN (SR1206): each rtl row at its own run start
                         &text, content_x, content_y, max_w, &adv,
                         0.0, color, &mode, Deco::default(), &[],
                         surface, width, height, damage_rects, clip,
-                    );
+                    ); }
                     if let Some(f) = focus.filter(|f| f.caret_visible) {
-                        let (l, x) = textarea_caret(&text, f.caret, &adv, max_w, &mode);
+                        let (l, x) = textarea_row_caret(&text, f.caret, &adv, max_w, &mode, content_w, f.upstream); // AETHERRTLTEXTAREAALIGN (SR1206); AETHERTEXTAREAWRAPCLICK (SR1209): ltr reads the same rows; AETHERTEXTAREAWRAPAFFINITY (SR1213): at the caret's affinity
                         let cx = (content_x + x).floor().min(content_x + content_w - 1.0);
                         let cy = content_y + l as f32 * lh;
                         if let Some((c, a)) = caret_ink(&inherited, color) { fill_rect(cx, cy, cx + 1.0, cy + lh, c, a, surface, width, height, damage_rects, clip); }
@@ -3141,7 +3126,7 @@ fn frame_walk(
                                 } else {
                                     content_y
                                 };
-                                let left = if tag == "select" { content_x + 4.0 } else { content_x };
+                                let left = if tag == "select" { content_x + 4.0 } else if is_field { field_run_left(inherited.rtl, text_w, content_x, content_w) } else { content_x }; // AETHERDIRAUTOINPUTVALUE (SR1199): an rtl field's value / placeholder starts at the right edge
                                 (left, ty, f32::MAX)
                             };
                             if is_field {
@@ -3151,12 +3136,11 @@ fn frame_walk(
                                 let real = if is_placeholder { String::new() } else { crate::forms::control_value(dom_node) };
                                 let x_at = |i: usize| -> f32 {
                                     let i = i.min(real.len());
-                                    let prefix = if password { "\u{2022}".repeat(real[..i].chars().count()) } else { real[..i].to_string() };
-                                    tx + adv.str(&prefix)
+                                    field_x(&adv, &real, password, i, tx)
                                 };
                                 if let Some(f) = focus.as_ref().filter(|f| f.caret != f.anchor && !is_placeholder) {
                                     let (a, b) = (f.caret.min(f.anchor), f.caret.max(f.anchor));
-                                    fill_rect(x_at(a), ty, x_at(b), ty + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
+                                    for (x0, x1) in field_sel_spans(&adv, &real, password, a, b, tx) { fill_rect(x0, ty, x1, ty + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip); }
                                 }
                                 if !value.is_empty() {
                                     let mode = crate::fonts::lines::TextMode { white_space: 2, ..Default::default() };
@@ -3240,7 +3224,7 @@ fn frame_walk(
                             }
                         };
                         boxpaint::paint(
-                            box_sx, box_sy, bw, bh, spec.radius.unwrap_or([0.0; 4]),
+                            box_sx, box_sy, bw, bh, (spec.radius.unwrap_or([0.0; 4]), spec.radius_v),
                             bs, None, width, height, &mut blend_at, // SR1151: each side's alpha is in boxpaint's coverage (alpha 0: its diagonal half, unpainted)
                         );
                     } else if let Some(sides) = border {
@@ -3428,7 +3412,7 @@ fn frame_walk(
                             inherited.line_height,
                             inherited.color,
                             &mode,
-                            Deco { underline: inherited.underline, line_through: inherited.line_through, overline: inherited.overline, color: inherited.deco_color, alpha: inherited.deco_alpha, style: inherited.deco_style, thickness: inherited.deco_thick, ul_offset: inherited.ul_offset, ul_pos: inherited.ul_pos },
+                            deco_now(&inherited), // SR1210: the one builder (ancestors' entries included)
                             inherited.shadows(layout),
                             surface,
                             width,
@@ -3470,7 +3454,7 @@ fn frame_walk(
             .filter(|p| walk_mode() != 1 && p.clip.unwrap_or(false) && p.radius.is_some_and(|r| r.iter().any(|&v| v != 0.0)))
             .map(|p| {
                 let (bw, bh) = (layout_box.size.width, layout_box.size.height);
-                let outer = boxpaint::used_radii(p.radius.unwrap_or([0.0; 4]), bw, bh);
+                let boxpaint::Radii(outer, outer_v) = boxpaint::used_radii_xy((p.radius.unwrap_or([0.0; 4]), p.radius_v).into(), bw, bh);
                 let b = layout_box.border;
                 let inner = [
                     (outer[0] - b.left.max(b.top)).max(0.0),
@@ -3479,7 +3463,7 @@ fn frame_walk(
                     (outer[3] - b.left.max(b.bottom)).max(0.0),
                 ];
                 let (x0, y0) = (current_x - sx as f32 + b.left, current_y - sy as f32 + b.top);
-                ((x0, y0, x0 + bw - b.left - b.right, y0 + bh - b.top - b.bottom), inner, surface.to_vec())
+                ((x0, y0, x0 + bw - b.left - b.right, y0 + bh - b.top - b.bottom), boxpaint::inner_xy(outer, outer_v, inner, [b.top, b.right, b.bottom, b.left]), surface.to_vec())
             });
         let finish_round_clip = |surface: &mut [u8]| {
             if let Some(((x0, y0, x1, y1), r, snap)) = &round_clip {
@@ -3487,7 +3471,7 @@ fn frame_walk(
                 let (bx, by) = ((x1.ceil().max(0.0) as u32).min(width), (y1.ceil().max(0.0) as u32).min(height));
                 for y in ay..by {
                     for x in ax..bx {
-                        let cov = (0.5 - boxpaint::sdf(x as f32 + 0.5, y as f32 + 0.5, *x0, *y0, *x1, *y1, *r)).clamp(0.0, 1.0);
+                        let cov = (0.5 - boxpaint::sdf_xy(x as f32 + 0.5, y as f32 + 0.5, *x0, *y0, *x1, *y1, r.0, r.1)).clamp(0.0, 1.0);
                         if cov >= 1.0 {
                             continue;
                         }
@@ -3762,7 +3746,7 @@ fn frame_walk(
                         if i.text_hidden {
                             continue;
                         }
-                        let adv = i.advancer();
+                        let adv = plaintext_line_adv(i.advancer(), ifc, *baseline, i.rtl, inherited.rtl); // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the line's paragraph direction orders its glyphs
                         let ox = content_x + x - sx as f32;
                         let by = (exact_content_y + baseline).round() - sy as f32;
                         // The line box the fragment sits on (selection highlights span it, as Blink's do).
@@ -3796,7 +3780,7 @@ fn frame_walk(
                             }
                             continue;
                         }
-                        let deco = Deco { underline: i.underline, line_through: i.line_through, overline: i.overline, color: i.deco_color, alpha: i.deco_alpha, style: i.deco_style, thickness: i.deco_thick, ul_offset: i.ul_offset, ul_pos: i.ul_pos };
+                        let deco = deco_now(&i); // SR1210: the one builder (ancestors' entries included)
                         // AETHERRENDER3 (SR126): the caret of an editable vertical field — `layout_core::hit::caret_rect` maps the
                         // caret offset of this text box to the physical bar (a horizontal bar across the column), painted on the
                         // page once the staging buffer is composited.
@@ -4614,12 +4598,23 @@ pub(crate) fn control_tag(tag: &str) -> bool {
 /// AETHERCSSTEXTDECORATIONPROPAGATEINK (SR1053): css-text-decor-3 §2.1 / §2.3: currentcolor resolves HERE, at the
 /// decorating box, to its own `color` (inherit_element calls this after its colour write), so a descendant's text keeps
 /// the decorating box's ink; None now means only "no decorating ancestor" (draw_decorations' run-ink fallback).
-fn deco_ink(inherited: &mut Inherited, tag: &str, spec: &crate::layout::PaintStyle) {
-    let own = tag == "a" || tag == "u" || spec.underline.is_some() || spec.line_through.is_some() || spec.overline.is_some(); if own {
-        inherited.deco_color = None; inherited.deco_alpha = 1.0; inherited.deco_style = 0; inherited.deco_thick = None; // SR1116: ul_offset is inherited (css-text-decor-4 §2.6): kept at a decorating box
+/// AETHERDECOPERLINEINK (SR1210): css-text-decor-3 §2.1: decorations PROPAGATE, each box's lines with its own colour,
+/// style and thickness. A box decorates when it has a line of its own (the UA underline unless an author `none`, an
+/// author line, the UA strike of s / del / strike); it appends `parent` (the chain before `inherit_element`'s line
+/// writes) to `deco_outer` and keeps ONLY its own bits as the current entry, so `<s>` under a red underline strikes in
+/// its own ink and a nested underline stacks. A box with no line of its own (`text-decoration: none`, a bare
+/// `text-decoration-color` / -style / -thickness) changes no entry. A control starts an empty chain (SR1058's reset).
+fn deco_ink(inherited: &mut Inherited, parent: Deco, tag: &str, ua: Option<u8>, spec: &crate::layout::PaintStyle) {
+    let parent = if deco_chain_restarts(tag, spec) { Deco::default() } else { parent }; inherited.deco_outer = parent.outer;
+    let (ou, ol, oo) = ((ua.is_some() && spec.underline != Some(false)) || spec.underline == Some(true), spec.line_through.unwrap_or_else(|| crate::layout::default_line_through(tag, false)), spec.overline == Some(true));
+    let own = ou || ol || oo; if own {
+        deco_outer_push(&mut inherited.deco_outer, parent); inherited.underline = ou; inherited.line_through = ol; inherited.overline = oo;
+        inherited.deco_color = None; inherited.deco_alpha = 1.0; inherited.deco_style = ua.unwrap_or(0); inherited.deco_thick = None; // SR1116: ul_offset is inherited (css-text-decor-4 §2.6): kept at a decorating box
     }
-    if let Some(s) = spec.decoration_style { inherited.deco_style = s; } if let Some(t) = spec.decoration_thickness { inherited.deco_thick = t; } if let Some(o) = spec.underline_offset { inherited.ul_offset = o; } if let Some(p) = spec.underline_position { inherited.ul_pos = p; } if let Some(c) = spec.decoration_color {
-        inherited.deco_color = c; inherited.deco_alpha = spec.deco_alpha.unwrap_or(1.0);
+    if let Some(o) = spec.underline_offset { inherited.ul_offset = o; } if let Some(p) = spec.underline_position { inherited.ul_pos = p; } if own {
+        if let Some(s) = spec.decoration_style { inherited.deco_style = s; } if let Some(t) = spec.decoration_thickness { inherited.deco_thick = t; } if let Some(c) = spec.decoration_color {
+            inherited.deco_color = c; inherited.deco_alpha = spec.deco_alpha.unwrap_or(1.0);
+        }
     }
     if own && inherited.deco_color.is_none() { inherited.deco_color = Some(inherited.color); inherited.deco_alpha = inherited.color_alpha; }
 }
@@ -4630,20 +4625,10 @@ fn deco_ink(inherited: &mut Inherited, tag: &str, spec: &crate::layout::PaintSty
 /// its own declared value, else Blink's UA defaults: html.css `bdo { unicode-bidi: isolate-override }` (4), `bdi, output
 /// { unicode-bidi: isolate }` (2), and the `dir` presentation attribute on any other element (HTMLElement::
 /// CollectStyleForPresentationAttribute: isolate, `dir=auto` on pre / textarea plaintext 5); else normal (0). Not
-/// inherited. ONE fn for the painter (`inherit_element`) and `css::computed_report`.
+/// inherited. ONE fn for the painter (`inherit_element`) and `css::computed_report`. AETHERBIDIPLAINTEXT (SR1160): the road
+/// moved to `layout_core::unicode_bidi_tag` so layout pass 1 reads it too.
 pub(crate) fn unicode_bidi_of(tag: &str, spec: &crate::layout::PaintStyle, dom_node: &crate::dom::NodeRef) -> u8 {
-    if let Some(u) = spec.unicode_bidi {
-        return u;
-    }
-    match tag {
-        "bdo" => 4,
-        "bdi" | "output" => 2,
-        _ => match layout_core::DomNode::attr(dom_node, "dir").map(|d| d.trim().to_ascii_lowercase()) {
-            Some(d) if d == "auto" && matches!(tag, "pre" | "textarea") => 5,
-            Some(_) => 2,
-            None => 0,
-        },
-    }
+    layout_core::unicode_bidi_tag(tag, spec.unicode_bidi, dom_node)
 }
 
 /// AETHERCSSOMUNICODEBIDI (SR1008): the override in effect inside an element (0 none, 1 LRO, 2 RLO; the shaper's
@@ -4957,7 +4942,7 @@ fn sticky_scrollport(
         Some(((bx, by), (shx, shy))) => (abs_x - shx - bx, abs_y - shy - by),
         None => (0.0, 0.0),
     };
-    let held = if sticky_scroller(layout, node_id).is_some() { d } else { (0.0, 0.0) };
+    let held = sticky_scroller(layout, node_id).map_or((0.0, 0.0), |s| layout_core::scroll::sticky_shift(layout, s, vs, (width as f32, height as f32))); // AETHERSTICKYOUTERHOLD (SR1167): an inner scroller's port moves by the scroller's OWN painted shift, not the parent's outer hold
     let (pl, pt, pr, pb, cl, ct, cr, cb) = layout_core::scroll::sticky_scrollport(layout, node_id, vs, (width as f32, height as f32));
     (pl + held.0, pt + held.1, pr + held.0, pb + held.1, cl + d.0, ct + d.1, cr + d.0, cb + d.1)
 }
@@ -5006,4 +4991,514 @@ fn inherited_at(layout: &LayoutTree, id: NodeId) -> Inherited {
 /// walk before the colour, so the color column reads `ua_color` at the same scheme the render paints with.
 pub(crate) fn scheme_of(spec: &crate::layout::PaintStyle, parent: Option<u8>) -> Option<u8> {
     spec.color_scheme.or(parent)
+}
+
+// ---- AETHERPAINTINDEXFILTEREXTENT (LEDGER SR1158): a filter group's finite ink (named tail block) ----
+
+/// The index walk opens a group (`draw_node_body`'s group road): a plain filter (no transform, no clip-path) whose
+/// list has a computable reach (`layout_core::effects::filter_extent`) adds no ink now — its subtree ink is grown at
+/// [`filter_ink_close`] — and marks the call's own ink unbounded, so `relayout_damage` keeps the viewport for a box
+/// that changed inside the group (the group re-filters it: its pixels spread by the reach). Anything else adds the
+/// unbounded ink as before. True for the bounded road.
+fn filter_ink_open(plain: bool, filter: Option<&str>, cx: &layout_core::effects::FilterCx) -> bool {
+    let bounded = plain && filter.is_some_and(|f| layout_core::effects::filter_extent(f, cx, 0.0, 0.0, 0.0, 0.0).is_some());
+    if !bounded {
+        ink_add(INK_ALL);
+        return false;
+    }
+    INDEX.with(|x| {
+        if let Some(o) = x.borrow_mut().open.last_mut() {
+            o.1 = true;
+        };
+    });
+    true
+}
+
+/// The group's subtree is walked: on the bounded road its subtree ink (the open call's, own and descendants') becomes
+/// that ink through the filter list; an empty ink stays empty (a group that draws nothing paints nothing).
+fn filter_ink_close(bounded: bool, filter: Option<&str>, cx: &layout_core::effects::FilterCx) {
+    let Some(f) = filter.filter(|_| bounded) else { return };
+    INDEX.with(|x| {
+        let mut x = x.borrow_mut();
+        if let Some(top) = x.stack.last_mut() {
+            if top.0 < top.2 && top.1 < top.3 {
+                *top = layout_core::effects::filter_extent(f, cx, top.0, top.1, top.2, top.3).unwrap_or(INK_ALL);
+            }
+        }
+    });
+}
+
+// ---- AETHERSCROLLDAMAGEUNSTUCKEXACT (LEDGER SR1162): a sticky holder damages only what the scroll blit got wrong (named tail block) ----
+
+/// AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): the damage a blitted scroll from `old_sy` to `new_sy` owes the sticky holder
+/// `id`, whose last-frame subtree ink the blit moved to `ghost`. The index recorded the walk origin the painter handed
+/// the box (`BoxSnap::abs`); `placed_origin` (the painter's own fn, its sticky arm and `sticky_scrollport` included)
+/// places the box from it at both scrolls. The blit moved the box with the flow, so its new screen place is the ghost
+/// moved by the change of its placed origin: none (unstuck at both: zero hold, or held at the same page place) owes no
+/// damage; else the ghost and the ghost moved by it, one hull when they meet. None — the caller keeps SR1139's hull —
+/// when `snap` is not the frame at (`sx`, `old_sy`) and this size (a horizontal scroll included), the box was not on
+/// it, or a fixed / sticky ancestor moves its walk origin with the scroll (owed AETHER-STICKY-OUTER-HOLD).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sticky_blit_damage(
+    layout: &LayoutTree,
+    snap: &FrameSnap,
+    id: NodeId,
+    ghost: Ink,
+    width: u32,
+    height: u32,
+    sx: i32,
+    old_sy: i32,
+    new_sy: i32,
+) -> Option<Vec<Ink>> {
+    if snap.scroll != (sx, old_sy) || snap.size != (width, height) {
+        return None;
+    }
+    let b = snap.boxes.get(&id)?;
+    let lb = b.layout.as_ref()?;
+    let mut up = layout.taffy.parent(id);
+    while let Some(a) = up {
+        if matches!(layout.paint_map.get(&a).and_then(|p| p.position_kind), Some(3 | 4)) {
+            return None;
+        }
+        up = layout.taffy.parent(a);
+    }
+    let old = placed_origin(layout, id, b.abs.0, b.abs.1, lb, width, height, sx, old_sy);
+    let new = placed_origin(layout, id, b.abs.0, b.abs.1, lb, width, height, sx, new_sy);
+    let (dx, dy) = (new.0 - old.0, new.1 - old.1);
+    if dx == 0.0 && dy == 0.0 {
+        return Some(Vec::new());
+    }
+    let moved = (ghost.0 + dx, ghost.1 + dy, ghost.2 + dx, ghost.3 + dy);
+    if moved.0 < ghost.2 && ghost.0 < moved.2 && moved.1 < ghost.3 && ghost.1 < moved.3 {
+        Some(vec![ink_union(ghost, moved)])
+    } else {
+        Some(vec![ghost, moved])
+    }
+}
+
+// ---- AETHERRTLFIELDCARET (LEDGER SR1202): ONE x-mapping for a single-line field's caret / selection / click (named tail block) ----
+
+/// AETHERRTLFIELDCARET (SR1202): the run a single-line field paints for its value `real`: one bullet per character for a
+/// password (the caret, the selection and the click map over the bullets, never over the real text), else the value.
+fn field_run(real: &str, password: bool) -> String {
+    if password { "\u{2022}".repeat(real.chars().count()) } else { real.to_string() }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the byte of [`field_run`] that real byte `i` (clamped) maps to.
+fn field_run_byte(real: &str, password: bool, i: usize) -> usize {
+    let i = i.min(real.len());
+    if password { real[..i].chars().count() * '\u{2022}'.len_utf8() } else { i }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): where a single-line field's run starts, SR1199's rule lifted: an rtl field whose run
+/// (`run_w` wide) fits starts at the content box's right edge, every other run at its left (there is no field scroll).
+pub(crate) fn field_run_left(rtl: bool, run_w: f32, content_x: f32, content_w: f32) -> f32 {
+    if rtl && run_w <= content_w { content_x + content_w - run_w } else { content_x }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the x of the caret before byte `i` of a single-line field's value `real`, its run painted
+/// with the pen at `tx`. Ltr: `tx` plus the logical prefix's width, exactly as before. Rtl: from the painter's own
+/// placement (`Advancer::place`, visual order) and the run's resolved bidi levels: the LEADING edge of the cluster holding
+/// the first character at or after `i` (an rtl character's right edge, an ltr one's left edge); at the end, the trailing
+/// edge of the last character. At a bidi run boundary the downstream character's edge wins (affinity owed).
+pub(crate) fn field_x(adv: &Advancer, real: &str, password: bool, i: usize, tx: f32) -> f32 {
+    let i = i.min(real.len());
+    if adv.dir != font_core::bidi::Direction::Rtl {
+        let prefix = if password { "\u{2022}".repeat(real[..i].chars().count()) } else { real[..i].to_string() };
+        return tx + adv.str(&prefix);
+    }
+    let run = field_run(real, password);
+    tx + field_rtl_edge(adv, &run, field_run_byte(real, password, i))
+}
+
+/// AETHERRTLFIELDCARET (SR1202): each cluster of `run` as placed by the painter: (cluster byte, left pen x, right pen x),
+/// in visual order of its first glyph.
+fn field_clusters(adv: &Advancer, run: &str) -> Vec<(usize, f32, f32)> {
+    let mut out: Vec<(usize, f32, f32)> = Vec::new();
+    for (g, x, _) in adv.place(run) {
+        let pen = x - g.dx * adv.size;
+        let hi = pen + g.adv * adv.size;
+        if let Some(c) = out.iter_mut().find(|c| c.0 == g.cluster) {
+            c.1 = c.1.min(pen);
+            c.2 = c.2.max(hi);
+        } else {
+            out.push((g.cluster, pen, hi));
+        }
+    }
+    out
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the bidi level of the character holding byte `b` of `run` in an rtl field: font_core's
+/// UAX #9 resolution at paragraph level 1 (after L1, the analysis the shaper reorders by); `unicode-bidi: bidi-override`
+/// forces every character to the override's direction (LRO even, RLO odd), as `shape_override` does.
+fn field_level(adv: &Advancer, run: &str, b: usize) -> u8 {
+    match adv.ovr {
+        1 => return 2,
+        2 => return 1,
+        _ => {}
+    }
+    let info = font_core::bidi::BidiInfo::new(run, font_core::bidi::Direction::Rtl);
+    let lv = info.line_levels(0, info.chars.len());
+    let k = info.offsets.partition_point(|&o| o <= b).saturating_sub(1);
+    lv.get(k).copied().unwrap_or(1)
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the caret x before run byte `j` relative to the run's pen (see [`field_x`]).
+fn field_rtl_edge(adv: &Advancer, run: &str, j: usize) -> f32 {
+    let cl = field_clusters(adv, run);
+    if j < run.len() {
+        if let Some(&(c, lo, hi)) = cl.iter().filter(|c| c.0 >= j).min_by_key(|c| c.0) {
+            return if field_level(adv, run, c) % 2 == 1 { hi } else { lo };
+        }
+    }
+    match cl.iter().max_by_key(|c| c.0) {
+        Some(&(c, lo, hi)) => {
+            if field_level(adv, run, c) % 2 == 1 { lo } else { hi }
+        }
+        None => 0.0,
+    }
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the selection [a, b) of a single-line field as screen x spans. Ltr: the one span between
+/// the two carets, exactly as before. Rtl: the visual spans of the glyphs whose cluster lies in the selection, glyphs
+/// adjacent in visual order merged (one span per visual run; `fill_rect` tiles them with no double blend).
+pub(crate) fn field_sel_spans(adv: &Advancer, real: &str, password: bool, a: usize, b: usize, tx: f32) -> Vec<(f32, f32)> {
+    if adv.dir != font_core::bidi::Direction::Rtl {
+        return vec![(field_x(adv, real, password, a, tx), field_x(adv, real, password, b, tx))];
+    }
+    let run = field_run(real, password);
+    let (ja, jb) = (field_run_byte(real, password, a), field_run_byte(real, password, b));
+    let mut spans: Vec<(f32, f32)> = Vec::new();
+    let mut prev = false;
+    for (g, x, _) in adv.place(&run) {
+        let sel = g.cluster >= ja && g.cluster < jb;
+        if sel {
+            let pen = x - g.dx * adv.size;
+            let hi = pen + g.adv * adv.size;
+            match spans.last_mut() {
+                Some(s) if prev => {
+                    s.0 = s.0.min(pen);
+                    s.1 = s.1.max(hi);
+                }
+                _ => spans.push((pen, hi)),
+            }
+        }
+        prev = sel;
+    }
+    spans.into_iter().map(|(l, h)| (tx + l, tx + h)).collect()
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the inverse of [`field_x`]: the grapheme boundary of `real` (or its end) whose caret x is
+/// nearest `x`, the first on a tie (the rule `caret_from_point` always had).
+pub(crate) fn field_caret_at(adv: &Advancer, real: &str, password: bool, x: f32, tx: f32) -> usize {
+    let mut best = (f32::INFINITY, real.len());
+    let bounds = font_core::grapheme::clusters(real).into_iter().map(|(a, _)| a).chain(std::iter::once(real.len()));
+    for b in bounds {
+        let d = (field_x(adv, real, password, b, tx) - x).abs();
+        if d < best.0 {
+            best = (d, b);
+        }
+    }
+    best.1
+}
+
+/// AETHERRTLFIELDCARET (SR1202): the caret byte of single-line field `node` nearest `lx` (px from its content box's left):
+/// the run start rebuilt from the same taffy box and rule the painter uses, then [`field_caret_at`]. None when the node has
+/// no box.
+pub fn field_caret_from_point(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, password: bool, lx: f32) -> Option<usize> {
+    let id = layout.node_map.iter().find(|(_, n)| *n == node).map(|(id, _)| *id)?;
+    let l = layout.taffy.layout(id).ok()?;
+    let content_w = (l.size.width.max(0.0) - (l.padding.left + l.border.left) - (l.padding.right + l.border.right)).max(0.0);
+    let run_w = measure_text_width(&field_run(value, password), adv);
+    let tx = field_run_left(adv.dir == font_core::bidi::Direction::Rtl, run_w, 0.0, content_w);
+    Some(field_caret_at(adv, value, password, lx, tx))
+}
+
+// ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): a plaintext paragraph's glyph runs are ordered by its own direction (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): UAX #9 P2/P3 per paragraph under `unicode-bidi: plaintext` (css-writing-modes-3
+/// §2.4.2): the text frag at `baseline` in `ifc` is shaped (bidi-ordered) with its line's paragraph direction, which
+/// layout_core stamps in `InlineLayout::line_rtl` from SR1183's `plaintext_align`, instead of the block's. Only a frag whose
+/// node shares the IFC root's direction (`own_rtl == root_rtl`) takes it: a span with its own `dir` / `direction` keeps it
+/// (AETHER-BIDI-PLAINTEXT-AUTHOR-ISOLATE owed). Any other IFC has no `line_rtl`: `adv` unchanged. Widths are layout's
+/// (its measurer is untouched); caret x, hit and highlights follow through the TextBox that records this advancer.
+fn plaintext_line_adv(adv: Advancer, ifc: &layout_core::inline::InlineLayout, baseline: f32, own_rtl: bool, root_rtl: bool) -> Advancer {
+    match crate::selection::line_of(ifc, baseline).and_then(|(li, _, _)| ifc.line_rtl.get(li)) {
+        Some(&rtl) if own_rtl == root_rtl => adv.with_dir(rtl),
+        _ => adv,
+    }
+}
+
+// ---- AETHERDECOPERLINEINK (LEDGER SR1210): each decorating box's own line entry, ancestors' entries stacked (named tail block) ----
+
+/// AETHERDECOPERLINEINK (SR1210): how many ANCESTOR decoration entries a run carries inline beside its own (`Deco`'s fields):
+/// four decorating boxes in one chain; a fifth box's parent entry is not kept (AETHER-DECO-CHAIN-DEPTH owed). Fixed and
+/// `Copy`, so a frag's `Deco` costs no heap.
+const DECO_OUTER_CAP: usize = 3;
+
+/// AETHERDECOPERLINEINK (SR1210): one decorating box's lines as css-text-decor-3 §2.1 propagates them: its own bits, its
+/// used colour (currentcolor resolved at THAT box by `deco_ink`), alpha, style, thickness and underline placement.
+#[derive(Clone, Copy, Default)]
+struct DecoLine {
+    underline: bool, line_through: bool, overline: bool, color: Option<(u8, u8, u8)>, alpha: f32, style: u8, thickness: Option<f32>, ul_offset: Option<f32>, ul_pos: u8,
+}
+
+/// AETHERDECOPERLINEINK (SR1210): the ancestors' entries a run's text draws under its innermost box's own (`Deco`'s
+/// fields), outermost first; `n` of `e` are live.
+#[derive(Clone, Copy, Default)]
+struct DecoOuter {
+    n: u8,
+    e: [DecoLine; DECO_OUTER_CAP],
+}
+
+impl Deco {
+    /// AETHERDECOPERLINEINK (SR1210): this run's innermost entry, without its ancestors.
+    fn line(&self) -> DecoLine {
+        DecoLine { underline: self.underline, line_through: self.line_through, overline: self.overline, color: self.color, alpha: self.alpha, style: self.style, thickness: self.thickness, ul_offset: self.ul_offset, ul_pos: self.ul_pos }
+    }
+}
+
+impl DecoLine {
+    /// AETHERDECOPERLINEINK (SR1210): the entry as a `Deco` with no ancestors (what `draw_decorations` paints).
+    fn deco(&self) -> Deco {
+        Deco { underline: self.underline, line_through: self.line_through, overline: self.overline, color: self.color, alpha: self.alpha, style: self.style, thickness: self.thickness, ul_offset: self.ul_offset, ul_pos: self.ul_pos, outer: DecoOuter::default() }
+    }
+}
+
+/// AETHERDECOPERLINEINK (SR1210): a decorating box appends its parent's innermost entry (`parent`, read before
+/// `inherit_element`'s writes) to the chain its descendants draw; a parent with no line adds nothing; a full chain keeps
+/// its outer entries.
+fn deco_outer_push(outer: &mut DecoOuter, parent: Deco) {
+    if (parent.underline || parent.line_through || parent.overline) && (outer.n as usize) < DECO_OUTER_CAP {
+        outer.e[outer.n as usize] = parent.line();
+        outer.n += 1;
+    }
+}
+
+/// AETHERDECOPERLINEINK (SR1210): the `Deco` a run under `i` paints: the innermost decorating box's entry from the
+/// inherited fields and the ancestors' entries (the one builder both text paint sites use).
+fn deco_now(i: &Inherited) -> Deco {
+    Deco { underline: i.underline, line_through: i.line_through, overline: i.overline, color: i.deco_color, alpha: i.deco_alpha, style: i.deco_style, thickness: i.deco_thick, ul_offset: i.ul_offset, ul_pos: i.ul_pos, outer: i.deco_outer }
+}
+
+/// AETHERDECOPERLINEINK (SR1210): the ancestors' lines of one painted span, outermost first, each through the one
+/// painter `draw_decorations` with its own colour, style, thickness and placement (the entries carry no ancestors, so
+/// this is one level deep); `draw_decorations` then paints the run's own entry over them.
+#[allow(clippy::too_many_arguments)]
+fn draw_deco_outer(
+    face: &Font, size: f32, outer: &DecoOuter, x0: f32, x1: f32, baseline: f32, color: (u8, u8, u8),
+    surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    for l in &outer.e[..outer.n as usize] {
+        draw_decorations(face, size, l.deco(), x0, x1, baseline, color, surface, width, height, damage_rects, clip);
+    }
+}
+
+// ---- AETHERRTLTEXTAREAALIGN (LEDGER SR1206): an rtl textarea's rows take SR1202's field mapping at each row's own run start (named tail block) ----
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): one visual row of a textarea's value: the value byte its '\n' paragraph starts at, the
+/// row's start inside that paragraph's tab-expanded text, and the row as `fonts::lines::break_lines` breaks and paints it.
+struct TaRow {
+    para: usize,
+    off: usize,
+    line: crate::fonts::lines::Line,
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the textarea's visual rows, the ONE breaker an rtl textarea's paint, caret, selection
+/// and click all read: per '\n' paragraph `break_lines` (pre-wrap), an empty paragraph one empty row (as `textarea_caret`
+/// counts it).
+fn textarea_rows(text: &str, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode) -> Vec<TaRow> {
+    let mut out = Vec::new();
+    let mut para = 0;
+    for p in text.split('\n') {
+        let ls = if p.is_empty() { Vec::new() } else { crate::fonts::lines::break_lines(adv, p, mode, max_w) };
+        if ls.is_empty() {
+            out.push(TaRow { para, off: 0, line: crate::fonts::lines::Line { text: String::new(), width: 0.0 } });
+        }
+        let mut off = 0;
+        for line in ls {
+            let n = line.text.len();
+            out.push(TaRow { para, off, line });
+            off += n;
+        }
+        para += p.len() + 1;
+    }
+    out
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the byte length of paragraph prefix `src` as `break_lines` expands it (a tab to the
+/// next 8-column stop in spaces, '\r' dropped): a value byte's offset in its paragraph's rows.
+pub(crate) fn textarea_expanded_len(src: &str) -> usize {
+    let (mut col, mut n) = (0usize, 0usize);
+    for c in src.chars() {
+        if c == '\t' {
+            let k = 8 - col % 8;
+            col += k;
+            n += k;
+        } else if c != '\r' {
+            col += 1;
+            n += c.len_utf8();
+        }
+    }
+    n
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the inverse of [`textarea_expanded_len`]: the first char boundary of paragraph `para`
+/// whose expanded offset reaches `exp` (the paragraph's end past it).
+pub(crate) fn textarea_src_byte(para: &str, exp: usize) -> usize {
+    para.char_indices().map(|(b, _)| b).chain(std::iter::once(para.len())).find(|&b| textarea_expanded_len(&para[..b]) >= exp).unwrap_or(para.len())
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): (row index, row-local byte) of value byte `idx`: the row of idx's paragraph holding it;
+/// a byte on a soft-wrap boundary stays at the END of the row before (`textarea_caret`'s rule). AETHERTEXTAREAWRAPAFFINITY (SR1213):
+/// that is the `up` (upstream) reading; downstream (`!up`) a boundary byte is the next row's start.
+fn textarea_row_of(rows: &[TaRow], text: &str, idx: usize, up: bool) -> (usize, usize) {
+    let idx = idx.min(text.len());
+    let para = text[..idx].rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let exp = textarea_expanded_len(&text[para..idx]);
+    let Some(first) = rows.iter().position(|r| r.para == para) else { return (rows.len().saturating_sub(1), 0) };
+    let mut k = first;
+    while rows.get(k + 1).is_some_and(|r| r.para == para && (r.off < exp || (!up && r.off == exp))) {
+        k += 1;
+    }
+    (k, exp.saturating_sub(rows[k].off).min(rows[k].line.text.len()))
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): THE per-row run start of an rtl textarea (px from the content box's left): SR1202's
+/// `field_run_left` over the row's painted width (`break_lines`' width, spaces kept; a trailing pre-wrap space at a soft
+/// wrap counts, no hang).
+fn textarea_row_left(line: &crate::fonts::lines::Line, content_w: f32) -> f32 {
+    field_run_left(true, line.width, 0.0, content_w)
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): paints an rtl textarea's value: each row through the unchanged `draw_lines` at its own
+/// run start, row `r` at `content_y + r * lh`.
+#[allow(clippy::too_many_arguments)]
+fn draw_textarea_rtl(
+    text: &str, content_x: f32, content_y: f32, content_w: f32, max_w: f32, adv: &Advancer, lh: f32, color: (u8, u8, u8),
+    mode: &crate::fonts::lines::TextMode, surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    for (r, row) in textarea_rows(text, adv, max_w, mode).iter().enumerate() {
+        let x = content_x + textarea_row_left(&row.line, content_w);
+        draw_lines(&row.line.text, x, content_y + r as f32 * lh, f32::MAX, adv, 0.0, color, mode, Deco::default(), &[], surface, width, height, damage_rects, clip);
+    }
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's caret before byte `idx`: (row, x from the content box's left), the
+/// row's SR1202 `field_x` at that row's run start. AETHERTEXTAREAWRAPCLICK (SR1209): ltr too, its run start 0.
+fn textarea_row_caret(text: &str, idx: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_w: f32, up: bool) -> (usize, f32) {
+    let rows = textarea_rows(text, adv, max_w, mode);
+    let (k, j) = textarea_row_of(&rows, text, idx, up);
+    match rows.get(k) {
+        Some(r) => (k, field_x(adv, &r.line.text, false, j, if adv.dir == font_core::bidi::Direction::Rtl { textarea_row_left(&r.line, content_w) } else { 0.0 })),
+        None => (0, 0.0),
+    }
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's selection [a, b): per row it covers, SR1202's `field_sel_spans` on the
+/// row's part at its run start; a row the selection runs past also fills its line-end band (content left to the row's
+/// start), the rtl image of the ltr band to the content's right edge.
+#[allow(clippy::too_many_arguments)]
+fn textarea_rtl_sel(
+    text: &str, a: usize, b: usize, adv: &Advancer, max_w: f32, mode: &crate::fonts::lines::TextMode, content_x: f32, content_y: f32,
+    content_w: f32, lh: f32, surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    let rows = textarea_rows(text, adv, max_w, mode);
+    let ((la, ja), (lb, jb)) = (textarea_row_of(&rows, text, a, true), textarea_row_of(&rows, text, b, true));
+    for (l, r) in rows.iter().enumerate().take(lb + 1).skip(la) {
+        let (ra, rb) = (if l == la { ja } else { 0 }, if l == lb { jb } else { r.line.text.len() });
+        let left = content_x + textarea_row_left(&r.line, content_w);
+        let y0 = content_y + l as f32 * lh;
+        for (x0, x1) in field_sel_spans(adv, &r.line.text, false, ra, rb, left) {
+            fill_rect(x0, y0, x1, y0 + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
+        }
+        if l < lb {
+            fill_rect(content_x, y0, left, y0 + lh, SELECTION_BG, SELECTION_ALPHA, surface, width, height, damage_rects, clip);
+        }
+    }
+}
+
+/// AETHERRTLTEXTAREAALIGN (SR1206): the caret byte of an rtl textarea `node` nearest `lx` (px from its content box's left) on
+/// VISUAL row `row` (clamped to the last): the same rows and run start the painter uses, then SR1202's `field_caret_at`,
+/// mapped back to a value byte. AETHERTEXTAREAWRAPCLICK (SR1209): an ltr textarea the same, its run start 0. None with no box.
+pub fn textarea_caret_from_point(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, lx: f32, row: usize) -> Option<usize> {
+    let content_w = textarea_content_w(layout, node)?;
+    let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &mode);
+    let r = rows.get(row).or(rows.last())?;
+    let j = field_caret_at(adv, &r.line.text, false, lx, if adv.dir == font_core::bidi::Direction::Rtl { textarea_row_left(&r.line, content_w) } else { 0.0 });
+    let para = &value[r.para..crate::forms::edit::line_end(value, r.para)];
+    Some(r.para + textarea_src_byte(para, r.off + j))
+}
+
+// ---- AETHERTEXTAREAWRAPCLICK (LEDGER SR1209): an ltr textarea's click, caret, selection and Up / Down read SR1206's visual rows (named tail block) ----
+
+/// AETHERTEXTAREAWRAPCLICK (SR1209): textarea `node`'s content-box width from its taffy box (border box minus padding and
+/// border), the width its rows break at. None with no box.
+fn textarea_content_w(layout: &LayoutTree, node: &crate::dom::NodeRef) -> Option<f32> {
+    let id = layout.node_map.iter().find(|(_, n)| *n == node).map(|(id, _)| *id)?;
+    let l = layout.taffy.layout(id).ok()?;
+    Some((l.size.width.max(0.0) - (l.padding.left + l.border.left) - (l.padding.right + l.border.right)).max(0.0))
+}
+
+/// AETHERTEXTAREAWRAPCLICK (SR1209): ArrowUp / ArrowDown in textarea `node` (either direction): the caret byte on the VISUAL
+/// row above / below `caret`'s (SR1206's `textarea_rows` / `textarea_row_of`) nearest the caret's own x (`textarea_row_caret`),
+/// through `textarea_caret_from_point`; above the first row 0, below the last row the value's end. A byte landing on a
+/// soft-wrap boundary takes the affinity of the row it landed on (AETHERTEXTAREAWRAPAFFINITY, SR1213: was a step one boundary
+/// on); x is the goal x `goal` when kept. (byte, upstream, goal x); None with no box.
+#[allow(clippy::too_many_arguments)]
+pub fn textarea_caret_vertical(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, caret: usize, down: bool, up: bool, goal: Option<f32>) -> Option<(usize, bool, Option<f32>)> {
+    let content_w = textarea_content_w(layout, node)?;
+    let mode = crate::fonts::lines::TextMode { white_space: 3, ..Default::default() };
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &mode);
+    let (k, x) = textarea_row_caret(value, caret, adv, content_w.max(1.0), &mode, content_w, up);
+    let x = goal.unwrap_or(x);
+    if !down && k == 0 {
+        return Some((0, false, Some(x)));
+    }
+    if down && k + 1 >= rows.len() {
+        return Some((value.len(), false, Some(x)));
+    }
+    let t = if down { k + 1 } else { k - 1 };
+    let at = textarea_caret_from_point(layout, node, adv, value, x, t)?;
+    Some((at, textarea_row_of(&rows, value, at, false).0 > t, Some(x)))
+}
+
+// ---- AETHERTEXTAREAWRAPAFFINITY (LEDGER SR1213): a wrapped textarea's caret carries affinity and a goal x; Home / End by visual row (named tail block) ----
+
+/// AETHERTEXTAREAWRAPAFFINITY (SR1213): a textarea's visual caret key `k` (Up / Down / Home / End; Ctrl+Home / End stay
+/// forms::edit's) from `caret` at affinity `up`: Up / Down through [`textarea_caret_vertical`] (goal x kept); Home / End to
+/// the caret row's start (downstream) / end (upstream), goal cleared. (byte, upstream, goal x); None with no box.
+#[allow(clippy::too_many_arguments)]
+pub fn textarea_caret_key(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, caret: usize, up: bool, goal: Option<f32>, k: crate::forms::edit::Key) -> Option<(usize, bool, Option<f32>)> {
+    use crate::forms::edit::Key;
+    if matches!(k, Key::Up | Key::Down) {
+        return textarea_caret_vertical(layout, node, adv, value, caret, k == Key::Down, up, goal);
+    }
+    let content_w = textarea_content_w(layout, node)?;
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &crate::fonts::lines::TextMode { white_space: 3, ..Default::default() });
+    let r = rows.get(textarea_row_of(&rows, value, caret, up).0)?;
+    let end = k == Key::End;
+    let para = &value[r.para..crate::forms::edit::line_end(value, r.para)];
+    Some((r.para + textarea_src_byte(para, r.off + if end { r.line.text.len() } else { 0 }), end, None))
+}
+
+/// AETHERTEXTAREAWRAPAFFINITY (SR1213): the affinity a click on visual row `row` (clamped to the last) that placed byte `at`
+/// gives it: upstream iff `at` read downstream lies on a LATER row (a click past a wrapped row's end); false with no box.
+pub fn textarea_upstream_at(layout: &LayoutTree, node: &crate::dom::NodeRef, adv: &Advancer, value: &str, at: usize, row: usize) -> bool {
+    let Some(content_w) = textarea_content_w(layout, node) else { return false };
+    let rows = textarea_rows(value, adv, content_w.max(1.0), &crate::fonts::lines::TextMode { white_space: 3, ..Default::default() });
+    textarea_row_of(&rows, value, at, false).0 > row.min(rows.len().saturating_sub(1))
+}
+
+// ---- AETHERDECOPROPAGATIONATOMIC (LEDGER SR1212): the decoration chain restarts at atomic inlines, floats and abspos (named tail block) ----
+
+/// AETHERDECOPROPAGATIONATOMIC (SR1212): css-text-decor-3 §2.1: decorations are NOT propagated to floating or absolutely
+/// positioned descendants, nor to the contents of atomic inline-level descendants (inline-block, inline-flex / grid /
+/// table; a control). At such a box the painter's chain restarts empty (SR1058's control reset, both halves:
+/// `inherit_element`'s flags and `deco_ink`'s ancestors' entries); the box's OWN text-decoration still decorates its
+/// content. Reads only the facts `PaintStyle` carries (the same ones `layout_core`'s `establishes_bfc` reads); a
+/// relative / sticky box and a block-level child still receive the line.
+fn deco_chain_restarts(tag: &str, spec: &crate::layout::PaintStyle) -> bool {
+    control_tag(tag) || spec.display_kind == Some(2) || spec.float.is_some_and(|f| f != 0) || matches!(spec.position_kind, Some(2 | 3))
 }

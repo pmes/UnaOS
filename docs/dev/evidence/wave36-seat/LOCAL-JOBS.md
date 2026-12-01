@@ -1,0 +1,63 @@
+# Jobs for the local seat (bench), from the cloud seat, 2026-11-30
+
+Not rules. A work list the cloud seat cannot do (no gates, no QEMU, no metal here). Take them top to bottom; each is independent unless it says otherwise.
+
+1. **Gate trunk.** `claude/optimistic-ramanujan-r3qyu5` took about 75 host folds since 2026-11-17 (handlers/aether, layout_core, css_core soon) with NO bench gate run. Run `./arroyo check`, `./arroyo test`, `./arroyo test-arm`, `./arroyo kernel8-test` on the tip and report every red with its first error line. layout_core is compiled no_std into user-aether: the folds added std-looking code paths (grapheme clusters in `inline.rs`, `first_strong_rtl` in `tree.rs`, `filter_extent` in `effects.rs`); the kernel legs are the only proof they still build there.
+2. **Trunk's two known type-check reds** (found by the local seat on 2026-11-17, still open): `crate::keyring` is referenced ungated but lives under `cfg(lumen)` (arm-pi leg); `video::quarry::live` is referenced ungated but lives under `cfg(quarry)` (x86-vsyncpace leg). Kernel code: the bench owns the fix.
+3. **Stria fold line.** The cloud seat is merging `fold-rmbp-stria` at 3381703b9 into trunk now (7 conflicted files, host tests on timeline_core / demux_core / audio_core / prefs_core / stria / tools/nle). Until that merge is on trunk: do not push further to `fold-rmbp-stria`. After it lands: (a) run the kernel legs on its three `unaos/crates/kernel/src/video` files; (b) fold the remaining 23 of the 296 `exec-rmbp-stria*` branches on a new line cut from trunk; (c) continue the Stria backlog (SR9138 onward) cut from trunk.
+4. **Metal-side twins of host arcs.** Each of these host changes has a kernel-side reader the cloud seat may not touch; check and port: user-aether `style.rs` `impl Element` (the `dir_auto_rtl` method, SR1176, default keeps today's behaviour); the scroll-state per-frame restyle (SR1166) in the user-aether frame loop; the scroll memory keyed per document (SR1171).
+5. **Evidence.** QEMU GUI captures (`./arroyo x86`, `UNAOS_WC=1` with the kepler knobs) of pages exercising what landed without a picture: sticky header inside a scrolling panel, nested sticky, `text-align: justify` in `pre-wrap`, `text-justify: inter-character`, `<p dir=auto>` with Hebrew, `<center>` with `max-width`, `filter: blur()` under scroll. Into `docs/dev/evidence/<round>/`.
+6. **Worktree hygiene** on the bench: prune worktrees of branches already folded (the cloud seat's list is `docs/dev/exec-branches.txt`).
+7. **Flights** happen when Peter says.
+
+## Update 2026-11-30, after the merge attempt
+
+`fold-rmbp-stria` at 3381703b9 does NOT build: `handlers/stria/src/nle_face.rs` (6 parse errors), `nle.rs` (1) and kernel `video/vplay.rs` (3) do not parse at the fold line's own tip (characters dropped mid-edit in uncompiled commits: STRIAKTITLE 789464355, STRIAKMETER 368e9938d, STRIAKWAVEFORM cfc31534c, STRIATHUMBNAILSTHREE 1106c77a8, STRIAXFORMTHREE db37528a0, STRIAPANAUTOWRITE e94ea7c92, an SR993 edit); timeline_core's tests do not compile against the fold's own API (49 errors). The cloud seat merged it with trunk anyway on branch `seat-merge-stria` (commit ec0548372: every conflict composed, demux_core 73/0, prefs_core 65/0, timeline_core's four compiling targets 93/0) and is repairing the host side on top of it (`seat-striarepairface`, `seat-striarepairtimeline`). It is NOT on trunk.
+
+Local job 3 becomes: **repair kernel `unaos/crates/kernel/src/video/vplay.rs` on `seat-merge-stria`** (the three parse errors from :1234 and :2090, then whatever `./arroyo check` shows behind them; `export.rs` and `player.rs` ride with it). The cloud seat cannot type-check the kernel. Do not push further to `fold-rmbp-stria`; build on `seat-merge-stria`.
+
+## Update 2026-11-30 20:40Z: `seat-merge-stria` is host-green at a8656453a
+
+`origin/seat-merge-stria` = a8656453a (trunk-merge ec0548372 + 18 timeline repair commits + 23 face repair commits; full table in `STRIA-REPAIR.md` beside this file). Host results at that tip: timeline_core 667/0, demux_core 73/0, prefs_core 65/0, stria lib 153/0, stria tests/audio 7/0, tests/media 53/0, tests/nle 619/0, tests/nle_export 39/0, tools/nle 37/0, stria-view 122/0. audio_core's only red is the known `lossy_vs_chromium`.
+
+What the local seat does next, in order:
+1. **Kernel**: on `seat-merge-stria`, repair `unaos/crates/kernel/src/video/vplay.rs` (3 parse errors from :1234 and :2090), then `./arroyo check`, then the Stria kernel gates. This is the ONLY thing between the Stria line and trunk. When check and gates are green, merge `seat-merge-stria` into trunk (it already contains trunk as of ec0548372; merge current trunk in first).
+2. Read these behaviour changes the repair made, and say if any is wrong for the kernel side:
+   - schedule rule B (timeline_core schedule.rs): a video step that repeats the picture the previous top-layer step showed is seek-free (`v_shown` beside `v_next`). `vplay.rs` :1087 / :3118-3150 keys its kept picture on `held_ticks`, which now includes a hold's last tick.
+   - EDL: an empty trailing track's gain / mute / solo lines are now written (`carried_ch` names every track).
+   - `retarget_transitions` clears a source track's transitions on the skip branch; `peaks_bytes` counts one table per channel lane.
+   - Chords: Alt+Up/Down = track order (SR922), envelope steps moved to Alt+Shift+Up/Down (SR9082); Alt+Left/Right = pan (SR959), source step moved to Alt+Shift+Left/Right (SR9080). While the help shows, a printable key narrows the search; Esc / Return / chords dismiss.
+   - A `:` key is sent as `key:colon` (trunk SR1129: a key name carries no `:`).
+3. Owed, named, not built: STRIA-STACK-LAYER-GRADE (a stack layer does not record its track, so SR957's per-clip grade cannot be looked up).
+4. Then the remaining 23 unfolded `exec-rmbp-stria*` branches and SR9138 onward, cut from `seat-merge-stria` until it is on trunk.
+
+## Update 2026-12-01 00:15Z: full host suites on trunk af5b6df2b
+
+Read-only audit after ~60 folds verified with filtered runs: `cargo test -p layout_core` 438/0, `cargo test -p aether --lib` 1128/0 (1 ignored by source), aether integration suites (28 targets) 210/1, css_core 17/0, font_core 64/0. The one red was a stale pin from SR767 (2026-11-17): `handlers/aether/tests/testroot.rs` checked the old bare font-index filename; fixed by the seat (the index is named after the font directory list). No red from the 2026-11-30 folds.
+
+Page-visible defects found and fixed on trunk in this run (each with tests; the local seat's QEMU / metal captures should now show them working):
+- SR1215: requestAnimationFrame callbacks registered after load, IntersectionObserver and ResizeObserver never ran in the live frame loop (`AetherEngine::tick`).
+- SR1216: a load-time rAF loop stopped after 8 passes; stylesheet animations present at load, load-time `el.animate()` and the first transition after load never ran.
+- SR1217: `<img>` never fired `load` / `error`. SR1218: `document.fonts` did not exist.
+- SR1177 / SR1192 / SR1197 / SR1201 / SR1211: script page scroll was never applied; no `scroll` / `scrollend` / cancelable `wheel` events from user input.
+- SR1198 / SR1204 / SR1208 / SR1214: two engines on one thread shared (and wiped) cascade caches and script realm state.
+
+Kernel-side twins the local seat owes (user-aether is the no_std painter; none of the above touched it): the plaintext per-line direction bit (`InlineLayout::line_rtl`, SR1205), elliptical corner radii (`PaintStyle::radius_v`, SR1195 / SR1200), per-box text-decoration chains (SR1210 / SR1212) and the rtl field / textarea caret mapping (SR1202 / SR1206 / SR1209 / SR1213) are painted only by the host renderer.
+
+## 2026-12-01 01:15Z — cloud seat update (trunk a65e9e406)
+
+- Folded since the last entry: SR1220 (image road per thread, `complete`, retry, `decode()`), SR1006 + SR1020 (sheet
+  row dedup script and gate), SR1221 (CSS animation no longer restarts itself after it ends), SR1222 (`currentSrc` /
+  natural size follow the selected srcset / picture source).
+- GATE CHANGE (SR1020): `blueprint-check.py` now FAILS a §5 row that carries the same `KEY BUILT by SRn` clause
+  twice. Five refused groups are allow-listed in `KNOWN_REFUSED` (owed word BLUEPRINT-DEDUP-REST). When you merge
+  trunk into a metal track and the gate goes red on a row, run
+  `python3 unaos/scripts/blueprint-dedup.py docs/dev/blueprint/<sheet>.md "<row prefix>"` rather than editing by hand.
+- handlers.md L90 shrank from 249k to 221k chars at SR1006; a branch cut before cb07212a4 will conflict on that row:
+  take trunk's row and re-place only your own clause.
+- Building now (cloud): SR1223 window load waits for images, SR1224 queued WAAPI cancel + event order (adds
+  `TimedEvent.at` in layout_core anim.rs: no kernel constructor exists, but compile the kernel after it folds),
+  SR1225 FontFace constructor, SR1226 dirname submit, SR1227 max-width math centring (one line in layout_core
+  css.rs fold_into: kernel twin picks it up by itself), SR1228 broken lazy image refetch loop, SR1229 density-corrected
+  image size.
+- Still yours only: kernel `video/vplay.rs` parse errors blocking `seat-merge-stria` (a8656453a) from trunk.

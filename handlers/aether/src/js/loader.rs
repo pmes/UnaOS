@@ -56,7 +56,7 @@ pub struct ScriptRec {
     pub external: bool,
 }
 
-struct ParserCtx {
+pub(super) struct ParserCtx {
     tb: TreeBuilder,
     tz: Tokenizer,
     /// The document node the parser builds into is `Document::ROOT` of the main arena.
@@ -149,6 +149,7 @@ fn parser_inserted(vm: &mut Vm, current: Option<usize>) {
     super::shadow::attach_declarative_where(Document::ROOT.0, &fresh);
     let end = with_doc(|d| d.nodes.len());
     PARSED_UPTO.with(|w| w.set(end));
+    for i in from..end { super::html::img_update_data(i); } // AETHERIMGLOADEVENT (SR1217): parser-inserted imgs queue their load / error (run in the_end's spin, before window load)
     // DOM "insert" steps for the top of each inserted subtree (still in the tree after the pass).
     with_doc(|d| {
         for i in from..end {
@@ -859,3 +860,6 @@ fn reparse_opened(vm: &mut Vm, doc: usize) {
     crate::css::note_change(page(|p| p.version), crate::css::Change::Children { parent: doc, added: dom::children_of(doc) }); // AETHERPAINTPERF2 (SR132): the re-parsed document
     let _ = vm;
 }
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the parser and the script records follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&PARSER, &mut r.parser); super::swap_ref(&SCRIPTS, &mut r.scripts); super::swap_ref(&OPENED, &mut r.opened); super::swap_cell(&EXTERNAL_ASYNC_RUNNING, &mut r.external_async_running); super::swap_cell(&PARSED_UPTO, &mut r.parsed_upto); }

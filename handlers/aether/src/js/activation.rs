@@ -115,3 +115,6 @@ const PRELUDE: &str = r#"
     }
 })();
 "#;
+
+// ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the user activation state follows the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&LAST, &mut r.activation_last); super::swap_cell(&STICKY, &mut r.activation_sticky); super::swap_cell(&HISTORY, &mut r.activation_history); }

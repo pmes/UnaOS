@@ -59,7 +59,7 @@ pub struct AetherEngine {
     /// (innermost first). Empty when the pointer is over nothing or has not moved yet.
     pub hover_path: Vec<crate::dom::NodeRef>,
     /// The last pointer position (viewport px) a `MouseMove` delivered.
-    pub pointer: Option<(f64, f64)>,
+    pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
     pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
@@ -77,7 +77,7 @@ pub struct AetherEngine {
     sel_gen: u64,
     /// Bumped whenever the layout tree is replaced; `painted_epoch` is the one the last full frame drew
     /// (the frame whose text fragments a pointer is hit-tested against).
-    layout_epoch: u64, holders: (u64, Vec<taffy::prelude::NodeId>), // AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): (epoch, the fixed / sticky boxes), `holder_damage`
+    layout_epoch: u64, holders: (u64, Vec<taffy::prelude::NodeId>), scroll_seen: (u64, Vec<(taffy::prelude::NodeId, css_core::container::ScrollState)>), // AETHERCSSSTICKYSCROLLDAMAGERECTS (SR1139): (epoch, the fixed / sticky boxes), `holder_damage`
     painted_epoch: u64,
     /// AETHERPAINTPERF (SR130): the layout epoch the paint index (`render::subtree_ink`) was last built for.
     index_epoch: u64,
@@ -155,7 +155,7 @@ impl AetherEngine {
             stylesheets: Vec::new(),
             pending_nav: None,
             hover_path: Vec::new(),
-            pointer: None,
+            pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
             pending_cursor: None, pending_save: None,
             button_down: false,
@@ -163,7 +163,7 @@ impl AetherEngine {
             last_press: None,
             shift_held: false,
             sel_gen: selection::generation(),
-            layout_epoch: 1, holders: (0, Vec::new()),
+            layout_epoch: 1, holders: (0, Vec::new()), scroll_seen: (0, Vec::new()),
             painted_epoch: 0,
             index_epoch: 0,
             last_snap: None,
@@ -271,7 +271,8 @@ impl AetherEngine {
     /// Rebuilds layout from the (possibly script-mutated) DOM and re-applies
     /// the page's stylesheets. The M3 mutation→relayout half-loop.
     pub fn relayout(&mut self) {
-        let Some(document) = self.document.clone() else { return };
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
+        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return };
         // A script may have inserted media elements: register them (poster requests queue).
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         media::scan(&document, &base);
@@ -292,7 +293,7 @@ impl AetherEngine {
         css::apply_stylesheets_scoped(&mut layout_tree, &self.stylesheets, &hover);
         layout::end_kept();
         self.layout_tree = Some(layout_tree);
-        self.layout_epoch += 1;
+        self.layout_epoch += 1; self.scroll_state_restyle(false);
         self.needs_repaint = true;
         // AETHERPAINTPERF2 (SR132): the next frame damages what differs from the last frame (the viewport when that
         // frame is not known, or the scopes are off).
@@ -347,6 +348,7 @@ impl AetherEngine {
     /// Shift extends the current selection's focus to the pointer. The drag that follows extends it at
     /// the same granularity while the button is held.
     pub fn press_at(&mut self, x: f64, y: f64, clicks: u8, shift: bool) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.button_down = true;
         if self.pdf.is_some() { return self.pdf_press(x, y, clicks, shift); } // PDF4 (SR324)
         // AETHERSTYLE3 (SR103): a press on a scroll container's scrollbar drags its thumb, or pages the
@@ -395,6 +397,7 @@ impl AetherEngine {
     /// Pointer motion (viewport px). While the button is held, extends the selection's focus to the
     /// pointer at the press's granularity. Called by the hover arc's `pointer_moved` (the fold's wiring).
     pub fn selection_pointer_moved(&mut self, x: f64, y: f64) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if !self.button_down {
             return;
         }
@@ -436,7 +439,7 @@ impl AetherEngine {
         let vs = (self.scroll_x as i32 as f32, self.scroll_y as i32 as f32);
         let (px, py) = ((x + self.scroll_x) as f32, (y + self.scroll_y) as f32);
         for id in layout_core::scroll::scrollers_at(tree, px, py, vs) {
-            let Some((ox, oy)) = layout_core::scroll::box_origin(tree, id, vs) else { continue };
+            let Some((ox, oy)) = layout_core::scroll::box_origin_painted(tree, id, vs, (self.width as f32, self.height as f32)) else { continue }; // AETHEROUTLINESTICKYHELD (SR1174): the bar is hit where it is painted (sticky holds)
             let Some((axis, on_thumb, along)) = layout_core::scroll::hit_scrollbar(tree, id, px - ox, py - oy) else { continue };
             let (cur_x, cur_y) = layout_core::scroll::offset(tree, id);
             if on_thumb {
@@ -455,7 +458,7 @@ impl AetherEngine {
                 } else {
                     layout_core::scroll::set_offset(tree, id, cur_x + step, cur_y);
                 }
-                layout::remember_scroll(tree);
+                if layout_core::scroll::offset(tree, id) != (cur_x, cur_y) { if let Some(n) = tree.node_map.get(&id) { self.scroll_events.push(n.id().0); } } layout::remember_scroll(tree); // AETHERSCROLLEVENTPANELROADS (SR1197): a track page that moved the panel owes `scroll`
             }
             self.damage_rects.push((0, 0, self.width, self.height));
             self.needs_repaint = true;
@@ -468,7 +471,7 @@ impl AetherEngine {
     fn scrollbar_drag(&mut self, x: f64, y: f64) -> bool {
         let Some(tree) = self.layout_tree.as_mut() else { return false };
         let (px, py) = ((x + self.scroll_x) as f32, (y + self.scroll_y) as f32);
-        if !layout::continue_scroll_drag(tree, px, py) {
+        if !layout::continue_scroll_drag(tree, px, py, &mut self.scroll_events) { // AETHERSCROLLEVENTPANELROADS (SR1197): the drag marks a moved panel
             return false;
         }
         self.damage_rects.push((0, 0, self.width, self.height));
@@ -478,6 +481,7 @@ impl AetherEngine {
 
     /// Ctrl/Cmd+A: select the document's contents (the body's children).
     pub fn select_all(&mut self) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { return self.pdf_select_all(); } // PDF4 (SR324)
         let Some(doc) = self.document.clone() else { return };
         let root = doc.select_first("body").map(|b| b.as_node().clone()).ok().or_else(|| doc.first_child());
@@ -511,6 +515,7 @@ impl AetherEngine {
     /// Requests for Stria queued by the page's media elements (posters on layout, play/pause
     /// on click, stops on navigation). The shell fires each on the bus.
     pub fn take_media_requests(&mut self) -> Vec<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::take_outbox()
     }
 
@@ -518,6 +523,7 @@ impl AetherEngine {
     /// `MediaError`) to the page. Returns true when the page needs a repaint (the element's
     /// box is pushed as damage; a changed intrinsic size relayouts).
     pub fn on_media_message(&mut self, msg: &bandy::SMessage) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let fx = media::on_message(msg);
         if !fx.handled {
             return false;
@@ -542,16 +548,19 @@ impl AetherEngine {
 
     /// Play the `i`th media element (document order). False when there is none.
     pub fn media_play(&mut self, i: usize) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::snapshot().get(i).is_some_and(|e| media::play(&e.node))
     }
 
     /// Pause the `i`th media element.
     pub fn media_pause(&mut self, i: usize) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::snapshot().get(i).is_some_and(|e| media::pause(&e.node))
     }
 
     /// Seek the `i`th media element to `position_ns`.
     pub fn media_seek(&mut self, i: usize, position_ns: u64) -> bool {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         media::snapshot().get(i).is_some_and(|e| media::seek(&e.node, position_ns))
     }
 
@@ -583,29 +592,9 @@ impl AetherEngine {
         }
     }
 
-    /// Absolute (document) border box of `node`'s layout box: (x, y, w, h).
+    /// Absolute (document) border box of `node`'s layout box where the painter draws it: (x, y, w, h).
     pub fn box_of(&self, node: &crate::dom::NodeRef) -> Option<(f32, f32, f32, f32)> {
-        let layout = self.layout_tree.as_ref()?;
-        fn walk(
-            id: taffy::prelude::NodeId,
-            cx: f32,
-            cy: f32,
-            layout: &layout::LayoutTree,
-            want: &crate::dom::NodeRef,
-        ) -> Option<(f32, f32, f32, f32)> {
-            let l = layout.taffy.layout(id).ok()?;
-            let (nx, ny) = (cx + l.location.x, cy + l.location.y);
-            if layout.node_map.get(&id) == Some(want) {
-                return Some((nx, ny, l.size.width, l.size.height));
-            }
-            for c in layout.taffy.children(id).ok()? {
-                if let Some(r) = walk(c, nx, ny, layout, want) {
-                    return Some(r);
-                }
-            }
-            None
-        }
-        walk(layout.root_node, 0.0, 0.0, layout, node)
+        self.box_rect(node, true) // AETHERENGINEBOXOFPAINTED (SR1191): layout_core's painted origin (scroller shifts, the fixed pin, sticky holds), not a taffy location sum
     }
 
     /// `node`'s box as a damage rect in viewport pixels, clamped; None when off screen.
@@ -631,7 +620,8 @@ impl AetherEngine {
     /// therefore always returns — which is the whole point, since the shell's
     /// `select!` loop cannot service navigation while it is inside one.
     pub fn tick(&mut self) -> bool {
-        crate::css::set_page_scroll(self.scroll_x, self.scroll_y); // AETHERSTYLE3C (SR122): scroll-state(stuck) reads it
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
+        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); // AETHERSTYLE3C (SR122): scroll-state(stuck) reads it
         if let Some(js) = &mut self.js_engine {
             js.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
             js.tick();
@@ -646,9 +636,10 @@ impl AetherEngine {
         if js::take_mutated() {
             self.relayout();
         }
+        self.apply_script_page_scroll(); let scrolled = self.layout_tree.as_mut().map(|t| layout::scroll_frame(t, &mut self.scroll_events)).unwrap_or(false); self.fire_scroll_events(); // AETHERWINDOWSCROLLAPPLY (SR1177): a script's page scroll applies through the wheel's arm; AETHERSCROLLEVENTRAFTIMING (SR1215): script / smooth panel scrolls step before the one flush, so they fire in this frame
         // AETHERSTYLE3 (SR103): CSS transitions and animations advance one frame on the shell's tick.
         // AETHERPAINTPERF (SR130): a frame that only moved ink-bounded values damages the animated boxes' ink.
-        let (frame, animated) = self.layout_tree.as_mut().map(css::animation_frame_scoped).unwrap_or((css::anim::Frame::Idle, None));
+        let (frame, animated) = self.layout_tree.as_mut().map(|t| css::animation_frame_scoped(t, scrolled)).unwrap_or((css::anim::Frame::Idle, None)); // AETHERSCROLLEVENTRAFTIMING (SR1215): the panel scroll step ran before the flush; a moved offset repaints
         match frame {
             css::anim::Frame::Relayout => self.relayout(),
             css::anim::Frame::Repaint => {
@@ -660,7 +651,9 @@ impl AetherEngine {
             }
             css::anim::Frame::Idle => {}
         }
-        if images::take_lazy_loaded() > 0 {
+        if self.js_engine.as_mut().map_or(0, |js| js::animations::poll(&mut js.vm)) > 0 && js::take_mutated() { self.relayout(); } // AETHERANIMATIONEVENTSSAMEFRAME (SR1219): HTML §8.1.7.3 "update animations and send events": the frame's animation events, `ready` and `finish` go out after the scroll steps and the timeline advance, before the rAF callbacks; a handler's write lays out this frame
+        if self.js_engine.as_mut().map_or(0, |js| js.drain_raf_once()) > 0 && js::take_mutated() { self.relayout(); } // AETHERSCROLLEVENTRAFTIMING (SR1215): HTML §8.1.7.3: one rAF pass and the observer updates after the scroll steps and the animation update, before paint; a callback's DOM write lays out this frame
+        self.scroll_state_restyle(true); if images::take_lazy_loaded() > 0 {
             self.relayout(); // AETHERMEDIA (SR107): a lazy image arrived — its box takes its size
             self.lazy_images_pass();
         }
@@ -693,6 +686,7 @@ impl AetherEngine {
     /// to its parent element, as UI Events targets do) and whether the point is over a glyph run (the
     /// `auto` cursor's I-beam). A point inside the viewport over no box hits the root element.
     pub fn hit_test_at(&self, x: f64, y: f64) -> Option<(crate::dom::NodeRef, bool)> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let layout = self.layout_tree.as_ref()?;
         let cx = HitCtx {
             layout,
@@ -743,6 +737,7 @@ impl AetherEngine {
     /// is recomputed (a change is staged for [`Self::take_cursor_change`]). A motion that stays on the
     /// same element costs one hit test and one `mousemove`.
     pub fn pointer_moved(&mut self, x: f64, y: f64) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.selection_pointer_moved(x, y); if self.pdf.is_some() { return self.pdf_hover(x, y); } // AETHERSELECT (SR69): the drag extends while the button is held
         self.pointer = Some((x, y));
         let hit = self.hit_test_at(x, y);
@@ -829,8 +824,10 @@ impl AetherEngine {
     }
 
     pub fn handle_event(&mut self, event: api::events::Event) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         match event {
             api::events::Event::Scroll(dx, dy) => {
+                if self.wheel_canceled(dx, dy) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
                 // AETHERSTYLE3 (SR103): the innermost user-scrollable box under the pointer takes the delta
                 // first; what its chain cannot take scrolls the viewport (css-overscroll-1 §2).
                 let dy = match (self.pointer, self.layout_tree.as_mut()) {
@@ -840,7 +837,7 @@ impl AetherEngine {
                         if chain.is_empty() {
                             dy
                         } else {
-                            let (_, ry) = layout_core::scroll::scroll_by(tree, &chain, dx as f32, dy as f32);
+                            let (_, ry) = Self::scroll_panels(tree, &chain, dx as f32, dy as f32, &mut self.scroll_events); // AETHERSCROLLEVENTWHEEL (SR1192): a panel that moved owes `scroll`
                             if (ry as f64 - dy).abs() > 1e-6 {
                                 layout::remember_scroll(tree);
                                 self.damage_rects.push((0, 0, self.width, self.height));
@@ -861,6 +858,7 @@ impl AetherEngine {
                     .unwrap_or(f64::MAX);
                 let max_scroll = self.pdf.as_ref().map_or(max_scroll, |p| p.max_scroll(self.height as f64)); // PDF4 (SR324)
                 self.scroll_y = (self.scroll_y + dy).clamp(0.0, max_scroll); self.pdf_scroll_x(dx); // PDF4-HSCROLL (SR360): the clamp's x half on a PDF (pdf/mod.rs)
+                if self.scroll_y != old_sy { self.scroll_events.push(js::dom::main_doc()); } // AETHERSCROLLEVENTWHEEL (SR1192): a page scroll that moved owes `scroll` at the document
                 self.lazy_images_pass(); // AETHERMEDIA (SR107): loading=lazy images nearing the viewport
                 // Integer shift must equal the difference of the TRUNCATED
                 // positions the renderer will actually paint at — deriving it
@@ -994,7 +992,7 @@ impl AetherEngine {
                                     // The caret goes where the click landed (the nearest grapheme
                                     // boundary on the painted run).
                                     let at = self.caret_from_point(&n, x, y);
-                                    self.edit = forms::edit::EditState::at(at);
+                                    self.edit = forms::edit::EditState::at(at); self.edit.upstream = Self::is_textarea(&n) && self.textarea_click_upstream(&n, y, at); // AETHERTEXTAREAWRAPAFFINITY (SR1213): a click past a wrapped row's end is upstream, one at a row's start downstream
                                     self.after_edit(&n, false);
                                 } else {
                                     self.control_clicked(&n, coords);
@@ -1077,7 +1075,7 @@ impl AetherEngine {
         if let Some(node) = self.editing_node() {
             let multiline = Self::is_textarea(&node);
             let mut value = forms::control_value(&node);
-            let before = value.clone();
+            let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down | forms::edit::Key::Home | forms::edit::Key::End)))) = (multiline, forms::edit::parse_key(&key)) { if let Some((to, up, goal)) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).filter(|_| !m.ctrl || matches!(k, forms::edit::Key::Up | forms::edit::Key::Down)).and_then(|(l, adv)| render::textarea_caret_key(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), self.edit.upstream, self.edit.goal_x.map(f32::from_bits), k)) { self.edit.caret = to; self.edit.upstream = up; self.edit.goal_x = goal.map(f32::to_bits); if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends; AETHERTEXTAREAWRAPAFFINITY (SR1213): Home / End by visual row too (Ctrl+Home / End stay the value's), with the caret's affinity and goal x
             match self.edit.key(&mut value, &key, multiline) {
                 forms::edit::Outcome::Edited => {
                     if value != before {
@@ -1249,6 +1247,7 @@ impl AetherEngine {
     /// Pastes `text` (the shell's `BrowserPaste`, from the platform clipboard) into the focused text
     /// control at its caret: the same insertion as typing, line breaks kept only in a textarea.
     pub fn paste(&mut self, text: &str) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         crate::js::clipboard::set_platform_text(text);
         self.insert_text(text);
     }
@@ -1261,7 +1260,7 @@ impl AetherEngine {
 
     /// The caret position (byte offset into the value) nearest to the viewport point (`x`, `y`) inside
     /// text control `node`: the grapheme boundary whose caret x is closest on the painted run (the
-    /// `text_host::line::Line::hit` rule), on the logical line under `y` in a textarea.
+    /// `text_host::line::Line::hit` rule), on the visual row under `y` in a textarea (SR1209: SR1206's rows).
     fn caret_from_point(&self, node: &crate::dom::NodeRef, x: f64, y: f64) -> usize {
         let value = forms::control_value(node);
         let Some((bx, by, _, _)) = self.box_of(node) else { return value.len() };
@@ -1269,21 +1268,13 @@ impl AetherEngine {
         let (pad_l, pad_t) = self.control_insets(node);
         let lx = (x + self.scroll_x) as f32 - bx - pad_l;
         let (start, end) = if Self::is_textarea(node) {
-            let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
-            let row = (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize;
-            let mut s = 0;
-            for _ in 0..row {
-                match value[s..].find('\n') {
-                    Some(p) => s += p + 1,
-                    None => break,
-                }
-            }
-            (s, forms::edit::line_end(&value, s))
+            let row = self.textarea_point_row(&adv, y, by, pad_t); // AETHERTEXTAREAWRAPAFFINITY (SR1213): the y-to-visual-row formula lives in the tail fn the click's affinity reads too
+            return self.layout_tree.as_ref().and_then(|l| render::textarea_caret_from_point(l, node, &adv, &value, lx, row)).unwrap_or(value.len()); // AETHERRTLTEXTAREAALIGN (SR1206): an rtl textarea's VISUAL row inverts the painter's per-row field mapping; AETHERTEXTAREAWRAPCLICK (SR1209): every textarea, ltr too
         } else {
             (0, value.len())
         };
         let password = forms::input_type(node) == "password" && !Self::is_textarea(node);
-        let line = &value[start..end];
+        if let Some(at) = self.layout_tree.as_ref().filter(|_| !Self::is_textarea(node)).and_then(|l| render::field_caret_from_point(l, node, &adv, &value, password, lx)) { return at; } let line = &value[start..end]; // AETHERRTLFIELDCARET (SR1202): a single-line field inverts the ONE field_x mapping
         let mut best = (f32::INFINITY, end);
         let bounds = font_core::grapheme::clusters(line).into_iter().map(|(a, _)| a).chain(std::iter::once(line.len()));
         for b in bounds {
@@ -1476,12 +1467,13 @@ impl AetherEngine {
             Key::End => f64::MAX / 4.0,
             _ => return,
         };
-        self.handle_event(api::events::Event::Scroll(0.0, dy));
+        self.scroll_without_wheel(0.0, dy);
     }
 
     /// Builds the submission of `control`'s form with no submitter (HTML §4.10.21.3 through
     /// `forms::build_form_submission`), against the current page URL.
     pub fn build_form_submission(&self, control: &crate::dom::NodeRef) -> Option<forms::OpenDocument> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         forms::build_form_submission(&base, control, None, (0, 0))
     }
@@ -1490,6 +1482,7 @@ impl AetherEngine {
     /// its `formaction`/`formmethod`/`formenctype` in force) — what the click stages, without the
     /// `submit` event.
     pub fn submission_for(&self, submitter: &crate::dom::NodeRef) -> Option<forms::OpenDocument> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         forms::build_form_submission(&base, submitter, Some(submitter), (0, 0))
     }
@@ -1504,6 +1497,7 @@ impl AetherEngine {
     /// document). The shell uses [`Self::traverse`], which also fires `popstate` for a same-document
     /// entry; this is the URL-only form.
     pub fn get_back_url(&mut self) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let url = self.session.go(-1).map(Self::traversal_url);
         self.sync_history();
         url
@@ -1523,6 +1517,7 @@ impl AetherEngine {
 
     /// [`Self::get_back_url`]'s forward twin.
     pub fn get_forward_url(&mut self) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         let url = self.session.go(1).map(Self::traversal_url);
         self.sync_history();
         url
@@ -1546,6 +1541,7 @@ impl AetherEngine {
     /// (URL in place, `popstate` queued on the page's loop); another document's entry returns its URL
     /// for the shell to fetch and [`Self::load_page`] with `add_history = false`.
     pub fn traverse(&mut self, delta: i32) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let out = match self.session.go(delta)? {
             chrome::history::Traversal::SameDocument { url, state, from_url } => {
                 if let Some(js) = &mut self.js_engine {
@@ -1561,6 +1557,7 @@ impl AetherEngine {
 
     /// A cross-document traversal the PAGE asked for (`history.back()` landing on another document).
     pub fn take_pending_traversal(&mut self) -> Option<String> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.drain_history_ops();
         self.pending_traversal.take()
     }
@@ -1611,6 +1608,7 @@ impl AetherEngine {
     /// Lay the page out at `pct` % zoom: the CSS viewport becomes `device / zoom` (a real reflow —
     /// media queries and wrap widths see it) and `devicePixelRatio` reports the zoom.
     pub fn set_zoom_pct(&mut self, pct: u32) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let pct = pct.clamp(chrome::zoom::LEVELS[0], chrome::zoom::LEVELS[chrome::zoom::LEVELS.len() - 1]);
         if pct == self.zoom_pct {
             return;
@@ -1623,6 +1621,7 @@ impl AetherEngine {
 
     /// The shell's surface is `w`×`h` device pixels (a window resize).
     pub fn set_device_size(&mut self, w: u32, h: u32) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.device = (w.max(1), h.max(1));
         self.apply_device_size();
     }
@@ -1677,6 +1676,7 @@ impl AetherEngine {
     /// current)` (1-based; 0 = none). AETHERDEBT SR93: a hit may span element boundaries inside one
     /// block (`<b>un</b>a` finds "una"), over the text with its white space collapsed.
     pub fn find(&mut self, query: &str, forward: bool) -> (u32, u32) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { return self.pdf_find(query, forward); } // PDF4 (SR324)
         let cur = if self.find.is_repeat(query) && self.find_epoch == self.layout_epoch {
             self.find.step(forward)
@@ -1700,6 +1700,7 @@ impl AetherEngine {
 
     /// The find bar closed: the active hit's highlight goes.
     pub fn find_close(&mut self) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         if self.pdf.is_some() { self.pdf_find_close(); } // PDF4 (SR324)
         if self.find.current.is_some() {
             selection::set(None);
@@ -1795,11 +1796,11 @@ impl AetherEngine {
         self.sel_changed();
         let Some(doc) = self.document.clone() else { return };
         let Some(parent) = doc.node_at(html_core::NodeId(node)).parent() else { return };
-        if let Some((_, y, _, h)) = self.box_of(&parent) {
+        if let Some((_, y, _, h)) = self.box_of_flow(&parent) {
             let (top, bottom, vh) = (y as f64, (y + h) as f64, self.height as f64);
-            if top < self.scroll_y || bottom > self.scroll_y + vh {
+            if (top < self.scroll_y || bottom > self.scroll_y + vh) && !self.box_in_view(&parent) { // AETHERENGINEBOXOFPAINTED (SR1191): scroll only when the painted rect is not in view; the target is the flow rect
                 let target = (top - vh / 3.0).max(0.0);
-                self.handle_event(api::events::Event::Scroll(0.0, target - self.scroll_y));
+                self.scroll_without_wheel(0.0, target - self.scroll_y);
             }
         }
     }
@@ -1850,6 +1851,7 @@ impl AetherEngine {
     /// The staged navigation from the last link click / form submit, if
     /// any. The shell consumes it and drives the async load.
     pub fn take_pending_nav(&mut self) -> Option<forms::OpenDocument> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.drain_history_ops();
         self.pending_nav.take()
     }
@@ -1873,6 +1875,7 @@ impl AetherEngine {
     /// Like `load_html`, with pre-fetched external stylesheets (see
     /// `net::fetch_page`) applied after the document's own `<style>` blocks.
     pub fn load_html_styled(&mut self, url: &str, html: &str, external_css: &[String], add_history: bool) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST (SR1214): this engine's page and realm stores for the whole entry
         self.load_impl(url, html, external_css, None, add_history);
     }
 
@@ -1881,6 +1884,7 @@ impl AetherEngine {
     /// for scripted sites: the page's own JS drives its state; no per-site
     /// code anywhere.
     pub fn load_page(&mut self, page: net::Page, add_history: bool) {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         if let Some(bytes) = page.pdf { return self.load_pdf(&page.base_url, bytes, add_history); } // PDF4 (SR324)
         images::set_page(&page.base_url, page.images);
         self.load_impl(
@@ -1917,7 +1921,7 @@ impl AetherEngine {
         self.find_hits.clear();
         
         // The previous document's media stop; this one's register below.
-        media::reset("Aether Browser");
+        media::reset("Aether Browser"); css::anim::reset(); // AETHERLIVELOOPAUDIT (SR1216): the old document's animations end BEFORE the new one's scripts and first cascade, so its stylesheet animations, load-time el.animate() and before-change styles survive
         // Nothing of the new document is hovered until the pointer moves over it (SR67).
         self.hover_path.clear();
         crate::dom::El::clear_hover_chain();
@@ -1990,18 +1994,18 @@ impl AetherEngine {
 
         let mut layout_tree = layout::build_tree(&document, self.width as f32, self.height as f32);
         // AETHERPAINTPERF (SR130): a new document's first cascade is whole and records itself for the restyles after it.
-        css::forget_restyle();
+        css::forget_restyle(); layout::forget_scroll(self.document.as_ref()); // AETHERSCROLLBLITNESTEDSCROLLERPIXELS (SR1163): before the first cascade's restore_scroll, so no offset of the last document lands on this one
         css::apply_stylesheets_scoped(&mut layout_tree, &sheets, &[]);
         self.stylesheets = sheets;
         
         self.document = Some(document);
         self.layout_tree = Some(layout_tree);
+        self.scroll_events.clear(); self.scroll_ending.clear(); // AETHERSCROLLEVENTWHEEL (SR1192): a new document owes no scroll event
         self.layout_epoch += 1;
         self.js_engine = Some(js_engine);
         self.scroll_x = 0.0;
         self.scroll_y = 0.0;
-        layout::forget_scroll(); // AETHERSTYLE3 (SR103): a new document's boxes start unscrolled
-        css::anim::reset(); // AETHERSTYLE3 (SR103): and nothing of the old one keeps animating
+        layout::forget_scroll(self.document.as_ref()); // AETHERSTYLE3 (SR103): a new document's boxes start unscrolled
         self.lazy_images_pass(); // AETHERMEDIA (SR107): lazy images already near the first viewport
         self.needs_repaint = true;
         self.damage_rects.push((0, 0, self.width, self.height));
@@ -2034,10 +2038,11 @@ impl AetherEngine {
         let node = self.editing_node()?;
         let mut e = self.edit;
         e.clamp(&forms::control_value(&node));
-        Some(render::FocusPaint { node, caret: e.caret, anchor: e.anchor, caret_visible: self.caret_on })
+        Some(render::FocusPaint { node, caret: e.caret, upstream: e.upstream, anchor: e.anchor, caret_visible: self.caret_on })
     }
 
     pub fn render_frame(&mut self) -> Vec<(u32, u32, u32, u32)> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         // AETHERPAINTPERF2 (SR132): after a relayout, the boxes that moved or changed since the last frame (the
         // viewport while a selection, a find highlight or a focused element paints from state the diff does not read).
         if let Some(before) = self.paint_diff.take() {
@@ -2375,6 +2380,7 @@ impl AetherEngine {
     /// - Set Permission (Permissions §3.2): the state recorded for the Permissions API;
     /// - Get All Cookies / Get Named Cookie / Delete All Cookies (§16): the engine's jar.
     pub fn pump_automation(&mut self) -> usize {
+        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         let cmds = js::testdriver::take();
         let n = cmds.len();
         for cmd in cmds {
@@ -2468,7 +2474,7 @@ impl AetherEngine {
                                         _ => true,
                                     };
                                     if ok {
-                                        self.handle_event(api::events::Event::Scroll(dx, dy));
+                                        self.scroll_without_wheel(dx, dy);
                                     }
                                 }
                             }
@@ -2690,7 +2696,7 @@ impl AetherEngine {
                 continue; // not painted by the last frame
             }
             let sticky = self.layout_tree.as_ref().and_then(|l| l.paint_map.get(&id)).and_then(|p| p.position_kind) == Some(4);
-            let g = (r.0, r.1 - idy, r.2, r.3 - idy);
+            let g = (r.0, r.1 - idy, r.2, r.3 - idy); if let Some(exact) = self.layout_tree.as_ref().zip(self.last_snap.as_ref().filter(|s| sticky && s.0 == self.layout_epoch)).and_then(|(l, s)| render::sticky_blit_damage(l, &s.1, id, g, self.width, self.height, self.scroll_x as i32, old_sy, self.scroll_y as i32)) { rects.extend(exact); continue; } // AETHERSCROLLDAMAGEUNSTUCKEXACT (SR1162): the sticky holder's placed origin at both scrolls
             if sticky || (g.1 < r.3 && r.1 < g.3) {
                 rects.push((r.0, r.1.min(g.1), r.2, r.3.max(g.3)));
             } else {
@@ -2708,5 +2714,212 @@ impl AetherEngine {
             out = vec![(0, 0, self.width, self.height)];
         }
         self.damage_rects.extend(out);
+    }
+}
+
+// ---- AETHERWINDOWSCROLLAPPLY (LEDGER SR1177): a script's page scroll is applied by the frame through the wheel road (named tail block) ----
+impl AetherEngine {
+    /// Applies the viewport scroll a script requested since the last frame (`layout::request_page_scroll`) by CALLING the
+    /// `Event::Scroll` arm with the delta: the wheel's clamp, lazy images, blit, exposed-strip and holder damage all run.
+    /// The pointer is withheld for the call (and restored on every path) so no panel under it takes a script's page
+    /// scroll. When the viewport moved, CSSOM View's scroll steps fire `scroll` at the document (bubbling to the Window)
+    /// once for the frame; a request equal to the current offset applies nothing and fires nothing.
+    fn apply_script_page_scroll(&mut self) {
+        let Some((x, y)) = layout::take_page_scroll() else { return };
+        let old = (self.scroll_x, self.scroll_y);
+        let pointer = self.pointer.take();
+        self.handle_event(api::events::Event::Scroll(x - self.scroll_x, y - self.scroll_y));
+        self.pointer = pointer;
+        if (self.scroll_x, self.scroll_y) == old {
+            return;
+        }
+        if js::take_mutated() {
+            self.relayout();
+        }
+    }
+}
+
+// ---- AETHERSCROLLEVENTWHEEL (LEDGER SR1192): the wheel / key page and panel scrolls fire `scroll` once per frame through one flush (named tail block) ----
+impl AetherEngine {
+    /// The `Event::Scroll` arm's panel step: `layout_core::scroll::scroll_by` over `chain` unchanged, and the DOM id of every
+    /// chain member whose offset it changed (either axis) pushed onto `owed` (CSSOM View: an element that scrolled owes a
+    /// `scroll` event at the next frame). Returns `scroll_by`'s remainder.
+    fn scroll_panels(tree: &mut layout::LayoutTree, chain: &[taffy::prelude::NodeId], dx: f32, dy: f32, owed: &mut Vec<usize>) -> (f32, f32) {
+        let before: Vec<(f32, f32)> = chain.iter().map(|&c| layout_core::scroll::offset(tree, c)).collect();
+        let rest = layout_core::scroll::scroll_by(tree, chain, dx, dy);
+        for (&c, b) in chain.iter().zip(before) {
+            if layout_core::scroll::offset(tree, c) != b {
+                if let Some(n) = tree.node_map.get(&c) {
+                    owed.push(n.id().0);
+                }
+            }
+        }
+        rest
+    }
+
+    /// CSSOM View's scroll steps for the frame: every target the `Event::Scroll` arm marked since the last frame (the
+    /// wheel, the keys, find-in-page, a script scroll applied by `apply_script_page_scroll`) gets ONE `scroll`, in marking
+    /// order: the document's bubbles to the Window, an element's does not. The `scrollY` mirror is set first and a panel's
+    /// `scrollTop` / `scrollLeft` (`layout::element_scroll_offset`) is recorded first, so a listener reads the new offset.
+    /// A handler's own scroll is a request: it applies at the next tick, never inside this flush. Nothing marked: no work.
+    /// AETHERSCROLLENDEVENT (SR1201): a target that fired `scroll` at an earlier flush gets ONE `scrollend` at the first flush that owes it no `scroll` while no scroll of it is in progress (`layout::scroll_in_progress`), after that flush's `scroll` events.
+    fn fire_scroll_events(&mut self) {
+        let owed = std::mem::take(&mut self.scroll_events);
+        if owed.is_empty() && self.scroll_ending.is_empty() {
+            return;
+        }
+        let mut targets: Vec<usize> = Vec::with_capacity(owed.len());
+        for id in owed {
+            if !targets.contains(&id) {
+                targets.push(id);
+            }
+        }
+        let doc = js::dom::main_doc();
+        if targets.iter().any(|&t| t != doc) {
+            if let Some(tree) = &self.layout_tree {
+                layout::remember_scroll(tree);
+            }
+        }
+        let ended: Vec<usize> = self.scroll_ending.iter().copied().filter(|t| !targets.contains(t) && !layout::scroll_in_progress(*t)).collect();
+        self.scroll_ending.retain(|t| !ended.contains(t));
+        for &t in &targets { if !self.scroll_ending.contains(&t) { self.scroll_ending.push(t); } }
+        let Some(js_engine) = &mut self.js_engine else { return };
+        js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        for id in targets {
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scroll", id == doc, false);
+        }
+        for id in ended {
+            js::events::fire_simple(&mut js_engine.vm, js::TargetKey::Node(id), "scrollend", id == doc, false);
+        }
+        if js::take_mutated() {
+            self.relayout();
+        }
+    }
+}
+
+// ---- AETHERWHEELEVENTCANCEL (LEDGER SR1211): a user wheel dispatches a cancelable WheelEvent before its default scroll (named tail block) ----
+impl AetherEngine {
+    /// UI Events §wheel: the `Event::Scroll` arm's first step. A user wheel (the shell's, with the pointer set) dispatches ONE
+    /// trusted `WheelEvent` at the element under the pointer through `js::events::user_wheel` (the WebDriver road's builder,
+    /// unchanged: deltaX / deltaY px, deltaMode 0, clientX / clientY, bubbling, cancelable) BEFORE the default scroll, and
+    /// returns `true` when a non-passive listener canceled it (DOM §2.10's passive default for the Window, the Document, its
+    /// document element and its body is `default_passive`'s): the arm then returns before any panel or page offset, scroll
+    /// mark or damage is written. `wheel_quiet` is TAKEN first, on every path, so it can never stay set past one arm entry;
+    /// it marks a non-wheel re-entry ([`Self::scroll_without_wheel`]). No pointer (a script page scroll withholds it), no
+    /// script engine, or no live `wheel` listener anywhere on the page (one scan, `onwheel` included): no hit test, no event.
+    /// A listener's DOM change relayouts before the default scroll runs on the new tree (the automation road's order).
+    fn wheel_canceled(&mut self, dx: f64, dy: f64) -> bool {
+        if std::mem::take(&mut self.wheel_quiet) {
+            return false;
+        }
+        let Some((x, y)) = self.pointer else { return false };
+        if self.js_engine.is_none() || !js::page(|p| p.listeners.values().any(|ls| ls.iter().any(|l| l.ty == "wheel" && !l.removed))) {
+            return false;
+        }
+        let Some(node) = self.hit_test(x, y) else { return false };
+        let Some(js_engine) = &mut self.js_engine else { return false };
+        js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        let ok = js::events::user_wheel(&mut js_engine.vm, node.id().0, (x, y), (dx, dy));
+        if js::take_mutated() {
+            self.relayout();
+        }
+        !ok
+    }
+
+    /// A scroll that is not a user wheel (the keys, find-in-page, the automation road that dispatched its own wheel): the
+    /// `Event::Scroll` arm's default scroll with no `wheel` dispatched. The flag is taken by [`Self::wheel_canceled`] at the
+    /// arm's top and cleared again here.
+    fn scroll_without_wheel(&mut self, dx: f64, dy: f64) {
+        self.wheel_quiet = true;
+        self.handle_event(api::events::Event::Scroll(dx, dy));
+        self.wheel_quiet = false;
+    }
+}
+
+// ---- AETHERENGINEBOXOFPAINTED (LEDGER SR1191): the engine's element rect at the painted place and its flow sibling (named tail block) ----
+impl AetherEngine {
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s first box in tree order (the box `box_of` and devtools' `box_model`
+    /// measure), with the layout tree it lives in.
+    fn box_id(&self, node: &crate::dom::NodeRef) -> Option<(&layout::LayoutTree, taffy::prelude::NodeId)> {
+        let layout = self.layout_tree.as_ref()?;
+        fn find(id: taffy::prelude::NodeId, layout: &layout::LayoutTree, want: &crate::dom::NodeRef) -> Option<taffy::prelude::NodeId> {
+            if layout.node_map.get(&id) == Some(want) {
+                return Some(id);
+            }
+            layout.taffy.children(id).ok()?.into_iter().find_map(|c| find(c, layout, want))
+        }
+        Some((layout, find(layout.root_node, layout, node)?))
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s document border box: its origin from layout_core's ONE placement rule
+    /// (`painted`: `scroll::box_origin_painted`, the painter's place incl. sticky holds; else `scroll::box_origin`, the
+    /// flow place incl. scroller content shifts and the fixed pin), its size the taffy size. The page scroll and the
+    /// viewport are the ones `scrollbar_press` hands the same rule.
+    fn box_rect(&self, node: &crate::dom::NodeRef, painted: bool) -> Option<(f32, f32, f32, f32)> {
+        let (tree, id) = self.box_id(node)?;
+        let vs = (self.scroll_x as i32 as f32, self.scroll_y as i32 as f32);
+        let (x, y) = if painted { layout_core::scroll::box_origin_painted(tree, id, vs, (self.width as f32, self.height as f32))? } else { layout_core::scroll::box_origin(tree, id, vs)? };
+        let size = tree.taffy.layout(id).ok()?.size;
+        Some((x, y, size.width, size.height))
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): `node`'s border box at its FLOW place (no sticky hold): the target of a scroll
+    /// that brings it into view (css-position-3 §3.4: an operation targeting the scroll position of a sticky box or a
+    /// descendant sees the box at its non-offset position; SR1169's script road reads the same rule).
+    pub fn box_of_flow(&self, node: &crate::dom::NodeRef) -> Option<(f32, f32, f32, f32)> {
+        self.box_rect(node, false)
+    }
+
+    /// AETHERENGINEBOXOFPAINTED (SR1191): whether `node`'s PAINTED border box lies wholly inside the viewport's block
+    /// extent: a focus or find scroll is "if needed", so a box already on screen (a link in a stuck sticky header, under
+    /// a fixed bar) never moves the page; only a box not in view is scrolled to its flow rect.
+    pub(crate) fn box_in_view(&self, node: &crate::dom::NodeRef) -> bool {
+        self.box_of(node).is_some_and(|(_, y, _, h)| y as f64 >= self.scroll_y && (y + h) as f64 <= self.scroll_y + self.height as f64)
+    }
+}
+
+// ---- AETHERSCROLLSTATERESTYLEONPANELSCROLL (LEDGER SR1166): a scroll that moves a scroll-state bit restyles (named tail block) ----
+impl AetherEngine {
+    /// css-conditional-5 §2.3: `@container scroll-state()` queries follow the scroll. `scroll_seen` is (layout epoch, each
+    /// `container-type: scroll-state` element box's state as that layout left it), read by `layout_core::scroll::scroll_state`,
+    /// the cascade's own reader (`css::container_sizes`). `check` false (the end of `relayout`): record this layout's states.
+    /// `check` true (once a frame in `tick`, after the frame's scrolls: a panel wheel, the scrollbar, script `scrollTop` /
+    /// `scrollTo` / `scrollIntoView`, smooth steps, the page): re-read the recorded boxes and relayout only when a stuck /
+    /// snapped / scrollable bit moved — at most once a frame, since the relayout re-records the round-2 layout (a style that
+    /// unsticks its own container settles there instead of looping). An empty record (no scroll-state container) calls no
+    /// `scroll_state`; a layout this engine has not recorded (a new document) is recorded, not restyled.
+    fn scroll_state_restyle(&mut self, check: bool) {
+        let Some(tree) = self.layout_tree.as_ref() else { return };
+        let (vs, vp) = ((self.scroll_x as f32, self.scroll_y as f32), tree.viewport);
+        if check && self.scroll_seen.0 == self.layout_epoch {
+            if self.scroll_seen.1.iter().all(|(id, st)| layout_core::scroll::scroll_state(tree, *id, vs, vp) == *st) {
+                return;
+            }
+            return self.relayout();
+        }
+        let now = tree
+            .paint_map
+            .iter()
+            .filter(|(id, p)| p.container_scroll == Some(true) && tree.node_map.get(*id).is_some_and(|n| n.is_element()))
+            .map(|(id, _)| (*id, layout_core::scroll::scroll_state(tree, *id, vs, vp)))
+            .collect::<Vec<_>>();
+        self.scroll_seen = (self.layout_epoch, now);
+    }
+}
+
+// ---- AETHERTEXTAREAWRAPAFFINITY (LEDGER SR1213): a wrapped textarea's caret carries affinity and a goal x; Home / End by visual row (named tail block) ----
+impl AetherEngine {
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): the visual row of a textarea under viewport `y` (box top `by`, top inset `pad_t`, the
+    /// painter's line height): moved here from `caret_from_point`, which the click's affinity shares.
+    fn textarea_point_row(&self, adv: &crate::fonts::lines::Advancer, y: f64, by: f32, pad_t: f32) -> usize {
+        let line_h = crate::fonts::face(&adv.sel).map(|f| crate::fonts::line_height(f, adv.size, 0.0)).unwrap_or(adv.size * 1.2);
+        (((y + self.scroll_y) as f32 - by - pad_t) / line_h).floor().max(0.0) as usize
+    }
+
+    /// AETHERTEXTAREAWRAPAFFINITY (SR1213): the affinity of a click at viewport `y` in textarea `node` that placed byte `at`
+    /// (render `textarea_upstream_at` on the clicked visual row).
+    fn textarea_click_upstream(&self, node: &crate::dom::NodeRef, y: f64, at: usize) -> bool {
+        let (Some((_, by, _, _)), Some(adv), Some(l)) = (self.box_of(node), self.control_advancer(node), self.layout_tree.as_ref()) else { return false };
+        render::textarea_upstream_at(l, node, &adv, &forms::control_value(node), at, self.textarea_point_row(&adv, y, by, self.control_insets(node).1))
     }
 }

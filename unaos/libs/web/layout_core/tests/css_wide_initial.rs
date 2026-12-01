@@ -1819,7 +1819,8 @@ fn text_align_last_inherits() {
 }
 
 /// AETHERTEXTALIGNLAST (SR1062): the parse codes (the text-align table, 255 auto), merge_paint carries the field
-/// across rules, and the arm's name is in ALL_LONGHANDS.
+/// across rules, and the arm's name is in ALL_LONGHANDS. `inherit` is still None after SR1168: css_wide clears the
+/// field and sets `INHERIT_TEXT_ALIGN_LAST` instead of the arm dropping it (the bit is pinned in `text_align_last_wide_*`).
 #[test]
 fn text_align_last_codes() {
     let code = |v: &str| styled(&[("text-align-last", v)]).paint.text_align_last;
@@ -2890,6 +2891,81 @@ fn text_justify_inter_word_pin() {
     assert_eq!(cut[0][0].0, 0.0);
 }
 
+
+// ---- AETHERTEXTALIGNLASTWIDE (LEDGER SR1168): text-align-last inherit / unset / initial / revert through the explicit-inherit bit (named tail block) ----
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): a later `inherit` clears an earlier `center` and sets the bit, alone and as a later
+/// rule (armed: before SR1168 the arm dropped it and `center` stood); laid out under a `right` parent the last line
+/// takes the parent's right (x0 30, right 200), not the stale centre (x0 15).
+#[test]
+fn text_align_last_wide_inherit_after_center() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    let s = cascade(&[&[("text-align-last", "center")], &[("text-align-last", "inherit")]]);
+    assert_eq!(s.paint.text_align_last, None, "inherit clears the earlier center");
+    assert!(s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "inherit writes the bit");
+    let c = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center", fifteen());
+    assert!((left_edge(&c[2]) - 15.0).abs() <= 0.5, "armed: an own center wins over the parent: {:?}", c[2]);
+    let i = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: inherit", fifteen());
+    assert!((left_edge(&i[2]) - 30.0).abs() <= 0.5 && (right_edge(&i[2]) - 200.0).abs() <= 0.5, "inherit takes the parent's right: {:?}", i[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `unset` on an inherited property is `inherit` (css-cascade-4 §7.3.3), alone and
+/// through `all: unset`; laid out it takes the parent's value.
+#[test]
+fn text_align_last_wide_unset_is_inherit() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    for later in [&[("text-align-last", "unset")][..], &[("all", "unset")][..]] {
+        let s = cascade(&[&[("text-align-last", "center")], later]);
+        assert_eq!(s.paint.text_align_last, None, "{later:?} clears the earlier center");
+        assert!(s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "{later:?} writes the bit");
+    }
+    let u = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: unset", fifteen());
+    assert!((left_edge(&u[2]) - 30.0).abs() <= 0.5, "unset takes the parent's right: {:?}", u[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `initial` is `auto` (255), no bit, so it beats both an earlier value and the
+/// parent's (the last line stays at the start: right edge 170).
+#[test]
+fn text_align_last_wide_initial_is_auto() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    let s = cascade(&[&[("text-align-last", "center")], &[("text-align-last", "initial")]]);
+    assert_eq!(s.paint.text_align_last, Some(255), "initial is auto");
+    assert!(!s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "no inherit bit");
+    let a = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: initial", fifteen());
+    assert!(left_edge(&a[2]).abs() <= 0.5 && (right_edge(&a[2]) - 170.0).abs() <= 0.5, "initial: auto, not the parent's: {:?}", a[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `revert` (no UA rule for text-align-last) erases the earlier value through
+/// `set_revert`: the field None, the revert mark, no inherit bit; the walk then carries the parent's value.
+#[test]
+fn text_align_last_wide_revert_parent() {
+    use layout_core::paint::INHERIT_TEXT_ALIGN_LAST;
+    let s = cascade(&[&[("text-align-last", "center")], &[("text-align-last", "revert")]]);
+    assert_eq!(s.paint.text_align_last, None, "revert clears the earlier center");
+    assert!(!s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "no inherit bit");
+    assert_eq!(s.paint.revert & INHERIT_TEXT_ALIGN_LAST, INHERIT_TEXT_ALIGN_LAST, "the revert mark");
+    let r = align_last_lines("text-align-last: right", "text-align: justify; text-align-last: center; text-align-last: revert", fifteen());
+    assert!((left_edge(&r[2]) - 30.0).abs() <= 0.5, "revert takes the parent's right: {:?}", r[2]);
+}
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): the bit is 32768 (the next free after SR1116's 16384), `inherit_bit` maps the
+/// property to it, `valued` carries it while the field holds a value, `set_inherit` clears the field, and a later value
+/// clears the bit across the merge.
+#[test]
+fn text_align_last_wide_bit() {
+    use layout_core::paint::{inherit_bit, INHERIT_TEXT_ALIGN_LAST, INHERIT_UNDERLINE_OFFSET};
+    assert_eq!(INHERIT_TEXT_ALIGN_LAST, 32768);
+    assert_eq!(INHERIT_TEXT_ALIGN_LAST, INHERIT_UNDERLINE_OFFSET << 1, "the next free bit");
+    assert_eq!(inherit_bit("text-align-last"), INHERIT_TEXT_ALIGN_LAST);
+    let mut s = styled(&[("text-align-last", "justify")]);
+    assert_ne!(s.paint.valued() & INHERIT_TEXT_ALIGN_LAST, 0, "a value is valued");
+    s.paint.set_inherit(INHERIT_TEXT_ALIGN_LAST);
+    assert_eq!(s.paint.text_align_last, None, "set_inherit clears the field");
+    assert!(s.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "and sets the bit");
+    let m = cascade(&[&[("text-align-last", "inherit")], &[("text-align-last", "left")]]);
+    assert_eq!(m.paint.text_align_last, Some(4), "the later value stands");
+    assert!(!m.paint.inherits(INHERIT_TEXT_ALIGN_LAST), "and clears the bit");
+}
 /// AETHERTEXTJUSTIFY (SR1156): `inter-character` on a line of three words spreads the free space over every cluster
 /// gap: 35 clusters (the two spaces included), natural 175, free 25, so the first two letters sit 5 + 25/34 apart (frag
 /// x on whole pixels: within 0.5) and the line ends flush; armed: inter-word keeps one frag per word.
@@ -3046,13 +3122,13 @@ fn text_decoration_line_reset_shorthand_omitted_line() {
 }
 
 /// AETHERCSSTEXTDECORATIONLINERESET (SR1122): the CSS-wide keywords write neither flag (no inherit bit for these two
-/// properties: AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed), so an earlier rule stands as before.
+/// properties: AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed), so an earlier rule stands as before. SR1182: initial / unset / revert built (its tail tests); inherit stays.
 #[test]
 fn text_decoration_line_reset_css_wide_untouched() {
     for p in ["text-decoration-line", "text-decoration"] {
-        for kw in ["inherit", "initial", "unset", "revert"] {
+        for kw in ["inherit"] {
             assert_eq!(deco_lines(&[&[(p, kw)]]), (None, None), "{p}: {kw}");
-            assert_eq!(deco_lines(&[&[(p, "underline")], &[(p, kw)]]), (Some(true), Some(false)), "{p}: {kw} after underline");
+            assert_eq!(deco_lines(&[&[(p, "underline")], &[(p, kw)]]), (None, None), "{p}: {kw} after underline"); // SR1189: the explicit-inherit bit clears the earlier set
         }
     }
 }
@@ -3104,3 +3180,570 @@ fn text_decoration_overline_none_resets() {
     assert_eq!(deco_lines3(&[&[("text-decoration-line", "overline")], &[("text-decoration-line", "overline overline")]]), (Some(false), Some(false), Some(true)));
     assert_eq!(deco_lines3(&[&[("text-decoration-line", "none overline")]]), (None, None, None));
 }
+
+// ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all and text-align: justify-all (named tail block) ----
+
+/// AETHERTEXTALIGNALL (SR1185): `text-align-all: center` centres every line (x0 15; the armed start twin sits at 0);
+/// a later `text-align: right` overrides it through the one store (x0 30, code 2 across rules).
+#[test]
+fn text_align_all_center_centres_lines() {
+    let s = justify_lines("text-align: start", fifteen());
+    assert!(left_edge(&s[0]).abs() <= 0.5, "armed: start sits at 0: {s:?}");
+    let c = justify_lines("text-align-all: center", fifteen());
+    assert_eq!(c.len(), 3, "three lines: {c:?}");
+    for l in &c {
+        assert!((left_edge(l) - 15.0).abs() <= 0.5, "text-align-all: center centres each line: {c:?}");
+    }
+    assert_eq!(styled(&[("text-align-all", "center")]).paint.text_align, Some(1), "the text-align code");
+    let r = justify_lines("text-align-all: center; text-align: right", fifteen());
+    assert!((left_edge(&r[0]) - 30.0).abs() <= 0.5, "a later text-align overrides: {r:?}");
+    assert_eq!(cascade(&[&[("text-align-all", "center")], &[("text-align", "right")]]).paint.text_align, Some(2), "one store across rules");
+    assert_eq!(cascade(&[&[("text-align", "right")], &[("text-align-all", "center")]]).paint.text_align, Some(1), "and the other way");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): `text-align-all: justify; text-align-last: center`: lines 1-2 flush at 200, the last
+/// line centred (15..185).
+#[test]
+fn text_align_all_justify_last_center() {
+    let c = justify_lines("text-align-all: justify; text-align-last: center", fifteen());
+    assert_eq!(c.len(), 3, "three lines: {c:?}");
+    for l in &c[..2] {
+        assert!((right_edge(l) - 200.0).abs() <= 0.5 && left_edge(l) == 0.0, "lines 1-2 justified: {c:?}");
+    }
+    assert!((left_edge(&c[2]) - 15.0).abs() <= 0.5 && (right_edge(&c[2]) - 185.0).abs() <= 0.5, "the last line centred: {:?}", c[2]);
+}
+
+/// AETHERTEXTALIGNALL (SR1185): `text-align: justify-all` justifies the last line too (flush 0..200; the armed
+/// `justify` twin leaves it at 170): codes 8 / 8. `justify-all` is a shorthand value only: text-align-all drops it.
+#[test]
+fn text_align_all_justify_all_last_flush() {
+    let armed = justify_lines("text-align: justify", fifteen());
+    assert!((right_edge(&armed[2]) - 170.0).abs() <= 0.5, "armed: justify leaves the last line at start: {armed:?}");
+    let j = justify_lines("text-align: justify-all", fifteen());
+    assert_eq!(j.len(), 3, "three lines: {j:?}");
+    for l in &j {
+        assert!((right_edge(l) - 200.0).abs() <= 0.5 && left_edge(l) == 0.0, "every line flush, the last too: {j:?}");
+    }
+    let s = styled(&[("text-align", "justify-all")]);
+    assert_eq!((s.paint.text_align, s.paint.text_align_last), (Some(8), Some(8)), "justify + last justify");
+    let d = styled(&[("text-align-all", "justify-all")]);
+    assert_eq!((d.paint.text_align, d.paint.text_align_last), (None, None), "text-align-all: justify-all is dropped");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the Chromium pin: `text-align: center` after `text-align-last: right` keeps the last
+/// line right (x0 30) while lines 1-2 centre (15); in a later rule too.
+#[test]
+fn text_align_all_center_keeps_last() {
+    let l = justify_lines("text-align-last: right; text-align: center", fifteen());
+    for line in &l[..2] {
+        assert!((left_edge(line) - 15.0).abs() <= 0.5, "lines 1-2 centred: {l:?}");
+    }
+    assert!((left_edge(&l[2]) - 30.0).abs() <= 0.5, "text-align does not reset text-align-last: {:?}", l[2]);
+    let s = cascade(&[&[("text-align-last", "right")], &[("text-align", "center")]]);
+    assert_eq!((s.paint.text_align, s.paint.text_align_last), (Some(1), Some(2)), "across rules too");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the legacy -webkit-* words are text-align spellings only: under text-align-all they
+/// are dropped (no code, no justify); the armed text-align twin writes 5. Two values stay invalid (pin).
+#[test]
+fn text_align_all_webkit_dropped() {
+    let w = styled(&[("text-align-all", "-webkit-center")]);
+    assert!(w.paint.text_align.is_none() && w.justify.is_none(), "text-align-all: -webkit-center is dropped");
+    assert_eq!(styled(&[("text-align", "-webkit-center")]).paint.text_align, Some(5), "armed: text-align takes it");
+    assert_eq!(styled(&[("text-align-all", "-moz-left")]).paint.text_align, None, "-moz-left too");
+    assert_eq!(styled(&[("text-align", "start end")]).paint.text_align, None, "text-align: start end is invalid");
+    assert_eq!(styled(&[("text-align-all", "match-parent")]).paint.text_align, None, "match-parent inherits");
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the arm's name is in ALL_LONGHANDS (the @supports and `all:` list).
+#[test]
+fn text_align_all_listed() {
+    assert!(ALL_LONGHANDS.contains(&"text-align-all"), "text-align-all is listed");
+}
+
+// ---- AETHERTEXTALIGNLASTPRE (LEDGER SR1161): css-text-3 §7.2 a preserved newline is a forced break (named tail block) ----
+
+/// AETHERTEXTALIGNLASTPRE (SR1161): one paragraph, then a 16-word one, under `{ws}` at 98px (5px glyphs): pre-wrap
+/// lines `aa bb` (25) | `cc..hh ` (90) | `ii..nn ` (90) | `oo pp qq rr` (55); pre-line the same with 85px middles.
+fn pre_lines(ws: &str, extra: &str) -> Vec<Vec<(f32, f32)>> {
+    justify_lines(&format!("width: 98px; white-space: {ws}; text-align: justify; {extra}"), vec![text("aa bb\ncc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr")])
+}
+
+/// AETHERTEXTALIGNLASTPRE (SR1161): justify under `ws`: the newline line keeps its natural 25 (pin: it was forced
+/// before too), the two wrapped lines end flush at 98 (armed: before SR1161 every preserved-mode line was forced and
+/// stayed ragged), the last line is natural (55).
+fn pre_justify_facts(ws: &str) {
+    let j = pre_lines(ws, "");
+    assert_eq!(j.len(), 4, "{ws}: four lines: {j:?}");
+    assert!((right_edge(&j[0]) - 25.0).abs() <= 0.5 && left_edge(&j[0]) == 0.0, "{ws}: the newline line is natural: {j:?}");
+    for l in &j[1..3] {
+        assert!((right_edge(l) - 98.0).abs() <= 0.5 && left_edge(l) == 0.0, "{ws}: armed: a wrapped line is justified: {j:?}");
+    }
+    assert!((right_edge(&j[3]) - 55.0).abs() <= 0.5, "{ws}: the last line is natural: {j:?}");
+}
+
+/// AETHERTEXTALIGNLASTPRE (SR1161): with `text-align-last: center` the newline line is centred (armed: it took
+/// `text-align`, start) like the paragraph's last line; the wrapped lines stay flush.
+fn pre_center_facts(ws: &str) {
+    let c = pre_lines(ws, "text-align-last: center");
+    assert_eq!(c.len(), 4, "{ws}: four lines: {c:?}");
+    assert!((left_edge(&c[0]) - 36.5).abs() <= 0.6 && (right_edge(&c[0]) - 61.5).abs() <= 0.6, "{ws}: armed: the newline line is centred: {c:?}");
+    for l in &c[1..3] {
+        assert!((right_edge(l) - 98.0).abs() <= 0.5 && left_edge(l) == 0.0, "{ws}: the wrapped lines stay justified: {c:?}");
+    }
+    assert!((left_edge(&c[3]) - 21.5).abs() <= 0.6, "{ws}: the last line is centred: {c:?}");
+}
+
+#[test]
+fn text_align_last_pre_wrap_justify() {
+    pre_justify_facts("pre-wrap");
+}
+
+#[test]
+fn text_align_last_pre_wrap_center() {
+    pre_center_facts("pre-wrap");
+}
+
+/// AETHERTEXTALIGNLASTPRE (SR1161): pre-line is the same road and the same mark (collapsed spaces, kept newlines).
+#[test]
+fn text_align_last_pre_line() {
+    pre_justify_facts("pre-line");
+    pre_center_facts("pre-line");
+}
+
+/// AETHERTEXTALIGNLASTPRE (SR1161): white-space: normal collapses the source newline: 18 words, 6 per line, lines 1-2
+/// flush, the last natural (pin: unchanged).
+#[test]
+fn text_align_last_pre_collapsed() {
+    let n = pre_lines("normal", "text-align-last: center");
+    assert_eq!(n.len(), 3, "the newline is a space: {n:?}");
+    for l in &n[..2] {
+        assert!((right_edge(l) - 98.0).abs() <= 0.5 && left_edge(l) == 0.0, "lines 1-2 justified: {n:?}");
+    }
+    assert!((left_edge(&n[2]) - 6.5).abs() <= 0.6, "the last line centred: {n:?}");
+}
+
+/// AETHERTEXTALIGNLASTPRE (SR1161): a `<br>` in pre-wrap is unchanged (pin): its line centred under text-align-last:
+/// center; the wrapped lines after it flush, the last centred.
+#[test]
+fn text_align_last_pre_br() {
+    let kids = vec![text("aa bb"), el("br", &[], vec![]), text("cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr")];
+    let b = justify_lines("width: 98px; white-space: pre-wrap; text-align: justify; text-align-last: center", kids);
+    assert_eq!(b.len(), 4, "four lines: {b:?}");
+    assert!((left_edge(&b[0]) - 36.5).abs() <= 0.6, "the <br> line is centred: {b:?}");
+    for l in &b[1..3] {
+        assert!((right_edge(l) - 98.0).abs() <= 0.5, "the wrapped lines are justified: {b:?}");
+    }
+    assert!((left_edge(&b[3]) - 21.5).abs() <= 0.6, "the last line is centred: {b:?}");
+}
+
+// ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): initial / unset write the line set none; revert erases it to the tag road (named tail block) ----
+
+use layout_core::css::REVERT_DECO_LINE;
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `initial` / `unset` on the longhand and the shorthand write all three flags
+/// false, alone and over an earlier `underline` rule (armed: before SR1182 the keyword was dropped, (None, None, None) alone
+/// and the earlier underline stood).
+#[test]
+fn text_decoration_line_csswide_initial_unset_none() {
+    let none = (Some(false), Some(false), Some(false));
+    for p in ["text-decoration-line", "text-decoration"] {
+        for kw in ["initial", "unset", "INITIAL"] {
+            assert_eq!(deco_lines3(&[&[(p, kw)]]), none, "{p}: {kw} alone");
+            assert_eq!(deco_lines3(&[&[(p, "underline overline")], &[(p, kw)]]), none, "{p}: {kw} after underline overline");
+        }
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `revert` erases the flags to None (the tag road answers: a / u / ins
+/// underline, s / del strike) and marks REVERT_DECO_LINE, alone and over an earlier `none` rule (armed: before SR1182 the
+/// earlier none stood, (Some(false) x3)); a later value beats the revert.
+#[test]
+fn text_decoration_line_csswide_revert_tag_road() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        assert_eq!(deco_lines3(&[&[(p, "revert")]]), (None, None, None), "{p}: revert alone");
+        assert_eq!(deco_lines3(&[&[(p, "none")], &[(p, "revert")]]), (None, None, None), "{p}: revert after none");
+        assert_eq!(cascade(&[&[(p, "none")], &[(p, "revert")]]).revert_spec & REVERT_DECO_LINE, REVERT_DECO_LINE, "{p}: the mark");
+        assert_eq!(deco_lines3(&[&[(p, "revert")], &[(p, "line-through")]]), (Some(false), Some(true), Some(false)), "{p}: a later value wins");
+    }
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `inherit` was dropped (the earlier rule stood); SR1189: it writes
+/// INHERIT_BOX_DECO_LINE and clears the earlier set.
+#[test]
+fn text_decoration_line_csswide_inherit_owed() {
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline")], &[("text-decoration-line", "inherit")]]), (None, None, None)); // SR1189: built: the bit clears the earlier set (the parent's set resolves at tree build)
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): `all: initial` / `all: unset` reset the line set to none over an earlier
+/// underline (text-decoration-line is in ALL_LONGHANDS; armed); `all: revert` erases it to the tag road (None x3).
+#[test]
+fn text_decoration_line_csswide_all() {
+    for kw in ["initial", "unset"] {
+        assert_eq!(deco_lines3(&[&[("text-decoration-line", "underline")], &[("all", kw)]]), (Some(false), Some(false), Some(false)), "all: {kw}");
+    }
+    assert_eq!(deco_lines3(&[&[("text-decoration-line", "none")], &[("all", "revert")]]), (None, None, None), "all: revert");
+}
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): the shorthand's other longhands under `unset` / `initial` / `revert` read
+/// their initial values (colour currentcolor Some(None), style solid Some(0), thickness auto Some(None)) over an earlier
+/// `wavy blue 3px` (state: unset / initial reset them this way before SR1182 too; revert is new and the same).
+#[test]
+fn text_decoration_line_csswide_shorthand_longhands() {
+    for kw in ["unset", "initial", "revert"] {
+        let s = cascade(&[&[("text-decoration", "underline wavy blue 3px")], &[("text-decoration", kw)]]);
+        assert_eq!(s.paint.decoration_color, Some(None), "{kw}: colour");
+        assert_eq!(s.paint.decoration_style, Some(0), "{kw}: style");
+        assert_eq!(s.paint.decoration_thickness, Some(None), "{kw}: thickness");
+    }
+}
+
+// ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): text-decoration-line / unicode-bidi inherit take the parent's computed value (named tail block) ----
+
+use layout_core::css::{INHERIT_BOX_DECO_LINE, INHERIT_BOX_UNICODE_BIDI};
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `<ptag id=p ..pattrs><ctag id=c><span id=g>x</span></ctag></ptag>` with the
+/// parent's, the child's (cascaded rules) and the grandchild's styles given.
+fn noninherited_inherit_lay(ptag: &'static str, pattrs: &[(&'static str, &str)], parent: &[(&str, &str)], ctag: &'static str, child: &[&[(&str, &str)]], grand: &[(&str, &str)]) -> (Tree, N) {
+    let mut attrs = vec![("id", "p")];
+    attrs.extend_from_slice(pattrs);
+    let doc = page(vec![el(ptag, &attrs, vec![el(ctag, &[("id", "c")], vec![el("span", &[("id", "g")], vec![text("x")])])])]);
+    let sheet = Sheet(vec![
+        (doc.by_id("p").id, std::rc::Rc::new(styled(parent))),
+        (doc.by_id("c").id, std::rc::Rc::new(cascade(child))),
+        (doc.by_id("g").id, std::rc::Rc::new(styled(grand))),
+    ]);
+    let tree = lay_styled(&doc, &sheet, 400.0, 300.0);
+    (tree, doc)
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the resolved (underline, line_through, overline) of box `id`.
+fn noninherited_inherit_lines(tree: &Tree, doc: &N, id: &str) -> (Option<bool>, Option<bool>, Option<bool>) {
+    let p = &tree.paint_map[&id_of(tree, &doc.by_id(id))];
+    (p.underline, p.line_through, p.overline)
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `inherit` on the longhand and the shorthand clears an earlier line set and
+/// writes INHERIT_BOX_DECO_LINE; a later line value beats the bit (same block, later rule); unicode-bidi likewise;
+/// `all: inherit` writes the line bit and not the bidi one (`all` skips unicode-bidi).
+#[test]
+fn noninherited_inherit_bits() {
+    for p in ["text-decoration-line", "text-decoration"] {
+        let s = cascade(&[&[(p, "underline overline")], &[(p, "inherit")]]);
+        assert_eq!((s.paint.underline, s.paint.line_through, s.paint.overline), (None, None, None), "{p}: inherit clears the earlier set");
+        assert_eq!(s.inherits_box(), INHERIT_BOX_DECO_LINE, "{p}: the bit");
+        let s = styled(&[(p, "inherit"), ("text-decoration-line", "line-through")]);
+        assert_eq!((s.inherits_box(), s.paint.line_through), (0, Some(true)), "{p}: a later value in the block beats the bit");
+        assert_eq!(cascade(&[&[(p, "inherit")], &[("text-decoration-line", "underline")]]).inherits_box(), 0, "{p}: a later rule beats the bit");
+    }
+    let s = cascade(&[&[("unicode-bidi", "isolate")], &[("unicode-bidi", "inherit")]]);
+    assert_eq!((s.paint.unicode_bidi, s.inherits_box()), (None, INHERIT_BOX_UNICODE_BIDI), "unicode-bidi: inherit");
+    assert_eq!(cascade(&[&[("unicode-bidi", "inherit")], &[("unicode-bidi", "embed")]]).inherits_box(), 0, "a later unicode-bidi beats the bit");
+    let all = styled(&[("all", "inherit")]).inherits_box();
+    assert_eq!(all & (INHERIT_BOX_DECO_LINE | INHERIT_BOX_UNICODE_BIDI), INHERIT_BOX_DECO_LINE, "all: inherit: the line set, not unicode-bidi");
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `<s><a style="text-decoration-line: inherit">` copies the parent's own set:
+/// line-through, NO underline (the a tag's UA underline is beaten); the plain link twin keeps no own value (armed:
+/// None x3, the tag road underlines it); `<div><a style="text-decoration: inherit">` copies the plain div's none.
+#[test]
+fn noninherited_inherit_text_decoration_tag_roads() {
+    let (tree, doc) = noninherited_inherit_lay("s", &[], &[], "a", &[&[]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (None, None, None), "the plain link twin (armed)");
+    let (tree, doc) = noninherited_inherit_lay("s", &[], &[], "a", &[&[("text-decoration-line", "inherit")]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (Some(false), Some(true), Some(false)), "<s><a inherit>: line-through, no underline");
+    let (tree, doc) = noninherited_inherit_lay("div", &[], &[], "a", &[&[("text-decoration-line", "underline")], &[("text-decoration", "inherit")]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (Some(false), Some(false), Some(false)), "<div><a text-decoration: inherit>: none");
+    let (tree, doc) = noninherited_inherit_lay("a", &[], &[], "span", &[&[("text-decoration-line", "inherit")]], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(true), "under an <a>: the a tag's underline");
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): a declared `underline overline` parent: the child copies both; a chained
+/// grandchild inherit reads the child already resolved (shallowest first).
+#[test]
+fn noninherited_inherit_text_decoration_declared_and_chained() {
+    let inh: &[(&str, &str)] = &[("text-decoration-line", "inherit")];
+    let (tree, doc) = noninherited_inherit_lay("div", &[], &[("text-decoration-line", "underline overline")], "span", &[inh], inh);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c"), (Some(true), Some(false), Some(true)), "both lines copied");
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "g"), (Some(true), Some(false), Some(true)), "chained");
+    let (tree, doc) = noninherited_inherit_lay("s", &[], &[], "span", &[inh], inh);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "g"), (Some(false), Some(true), Some(false)), "chained under <s>");
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): `unicode-bidi: inherit` copies the parent's computed code: `<bdo dir=rtl>`
+/// isolate-override 4 (armed: the child twin has no value), a plain div normal 0, a `dir=` span isolate 2, `<pre dir=auto>`
+/// plaintext 5, a declared bidi-override 3.
+#[test]
+fn noninherited_inherit_unicode_bidi() {
+    let inh: &[(&str, &str)] = &[("unicode-bidi", "inherit")];
+    let bidi = |tree: &Tree, doc: &N| tree.paint_map[&id_of(tree, &doc.by_id("c"))].unicode_bidi;
+    let (tree, doc) = noninherited_inherit_lay("bdo", &[("dir", "rtl")], &[], "span", &[&[]], &[]);
+    assert_eq!(bidi(&tree, &doc), None, "the twin (armed)");
+    for (ptag, attrs, decl, want) in [
+        ("bdo", &[("dir", "rtl")][..], &[][..], 4u8),
+        ("div", &[][..], &[][..], 0),
+        ("span", &[("dir", "ltr")][..], &[][..], 2),
+        ("pre", &[("dir", "auto")][..], &[][..], 5),
+        ("div", &[][..], &[("unicode-bidi", "bidi-override")][..], 3),
+    ] {
+        let (tree, doc) = noninherited_inherit_lay(ptag, attrs, decl, "span", &[inh], &[]);
+        assert_eq!(bidi(&tree, &doc), Some(want), "under <{ptag} {attrs:?}> {decl:?}");
+    }
+}
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the two shared readers (aether render delegates to both).
+#[test]
+fn noninherited_inherit_shared_readers() {
+    for (t, u) in [("a", true), ("u", true), ("span", false), ("ins", true), ("s", false)] { // SR1203
+        assert_eq!(layout_core::default_underline(t), u, "default_underline({t})");
+    }
+    let doc = page(vec![
+        el("bdo", &[("id", "b")], vec![]), el("bdi", &[("id", "i")], vec![]), el("output", &[("id", "o")], vec![]),
+        el("span", &[("id", "d"), ("dir", "rtl")], vec![]), el("pre", &[("id", "pa"), ("dir", " AUTO ")], vec![]),
+        el("div", &[("id", "da"), ("dir", "auto")], vec![]), el("div", &[("id", "n")], vec![]),
+    ]);
+    for (id, tag, want) in [("b", "bdo", 4u8), ("i", "bdi", 2), ("o", "output", 2), ("d", "span", 2), ("pa", "pre", 5), ("da", "div", 2), ("n", "div", 0)] {
+        assert_eq!(layout_core::unicode_bidi_tag(tag, None, &doc.by_id(id)), want, "#{id}");
+    }
+}
+
+// ---- AETHERTEXTJUSTIFYWIDE (LEDGER SR1188): text-justify inherit / unset / initial / revert through the explicit-inherit bit (named tail block) ----
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): a later `inherit` clears an earlier `none` and sets the bit (armed: before SR1188 the
+/// arm dropped it and `none` stood); laid out under an `inter-word` parent the first justified line stretches to 200
+/// again, where the own `none` control stays at its natural 170.
+#[test]
+fn text_justify_wide_inherit_after_none() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "inherit")]]);
+    assert_eq!(s.paint.text_justify, None, "inherit clears the earlier none");
+
+// ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): the node-aware UA underline style and the UA vertical-align tag reader (named tail block) ----
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): HTML §15.3.4 `abbr[title], acronym[title] { text-decoration: dotted underline }`:
+/// the node-aware reader answers dotted (2) for both with a title, None for a bare abbr and a span, solid (0) for the
+/// a / u / ins tag table, which itself is unchanged (a bare tag `abbr` still does not underline).
+#[test]
+fn ua_abbr_title_underline_style_reader() {
+    let doc = page(vec![
+        el("abbr", &[("id", "at"), ("title", "x")], vec![]), el("acronym", &[("id", "ct"), ("title", "")], vec![]),
+        el("abbr", &[("id", "ab")], vec![]), el("span", &[("id", "st"), ("title", "x")], vec![]),
+        el("a", &[("id", "a")], vec![]), el("u", &[("id", "u")], vec![]), el("ins", &[("id", "i")], vec![]),
+    ]);
+    for (id, tag, want) in [("at", "abbr", Some(2u8)), ("ct", "acronym", Some(2)), ("ab", "abbr", None), ("st", "span", None), ("a", "a", Some(0)), ("u", "u", Some(0)), ("i", "ins", Some(0))] {
+        assert_eq!(layout_core::ua_underline_style(tag, &doc.by_id(id)), want, "#{id} <{tag}>");
+    }
+    assert!(!layout_core::default_underline("abbr"), "the tag table stays a / u / ins");
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): `text-decoration-line: inherit` under `<abbr title>` copies its UA underline (armed:
+/// Some(false) before SR1207, the tag road alone); under a bare `<abbr>` it copies none.
+#[test]
+fn ua_abbr_title_inherit_line() {
+    let inh: &[(&str, &str)] = &[("text-decoration-line", "inherit")];
+    let (tree, doc) = noninherited_inherit_lay("abbr", &[("title", "x")], &[], "span", &[inh], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(true), "under <abbr title>: underline");
+    let (tree, doc) = noninherited_inherit_lay("abbr", &[], &[], "span", &[inh], &[]);
+    assert_eq!(noninherited_inherit_lines(&tree, &doc, "c").0, Some(false), "under a bare <abbr>: none");
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): the ONE UA vertical-align table (lifted from the inline layout's own closure):
+/// sup super (2), sub sub (1), anything else None (the author value or baseline).
+#[test]
+fn vertical_align_ua_tag_reader() {
+    assert_eq!(layout_core::default_vertical_align("sup"), Some((2, 0.0)));
+    assert_eq!(layout_core::default_vertical_align("sub"), Some((1, 0.0)));
+    assert_eq!(layout_core::default_vertical_align("span"), None);
+}
+    assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "inherit writes the bit");
+    let n = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none", fifteen());
+    assert!((right_edge(&n[0]) - 170.0).abs() <= 0.5, "armed: an own none wins over the parent: {:?}", n[0]);
+    let i = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: inherit", fifteen());
+    assert!((right_edge(&i[0]) - 200.0).abs() <= 0.5 && left_edge(&i[0]) == 0.0, "inherit takes the parent's inter-word: {:?}", i[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `unset` on an inherited property is `inherit` (css-cascade-4 §7.3.3), alone and
+/// through `all: unset`; laid out it takes the parent's value.
+#[test]
+fn text_justify_wide_unset_is_inherit() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    for later in [&[("text-justify", "unset")][..], &[("all", "unset")][..]] {
+        let s = cascade(&[&[("text-justify", "none")], later]);
+        assert_eq!(s.paint.text_justify, None, "{later:?} clears the earlier none");
+        assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "{later:?} writes the bit");
+    }
+    let u = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: unset", fifteen());
+    assert!((right_edge(&u[0]) - 200.0).abs() <= 0.5, "unset takes the parent's inter-word: {:?}", u[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `initial` is `auto` (0), no bit, so it beats both an earlier value and the parent's
+/// `none` (the first line stretches to 200).
+#[test]
+fn text_justify_wide_initial_is_auto() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "initial")]]);
+    assert_eq!(s.paint.text_justify, Some(0), "initial is auto");
+    assert!(!s.paint.inherits(INHERIT_TEXT_JUSTIFY), "no inherit bit");
+    let a = align_last_lines("text-justify: none", "text-align: justify; text-justify: none; text-justify: initial", fifteen());
+    assert!((right_edge(&a[0]) - 200.0).abs() <= 0.5, "initial: auto, not the parent's none: {:?}", a[0]);
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `revert` (no UA rule for text-justify) erases the earlier value through
+/// `set_revert`: the field None, the revert mark, no inherit bit; the walk then carries the parent's value.
+#[test]
+fn text_justify_wide_revert_parent() {
+    use layout_core::paint::INHERIT_TEXT_JUSTIFY;
+    let s = cascade(&[&[("text-justify", "none")], &[("text-justify", "revert")]]);
+    assert_eq!(s.paint.text_justify, None, "revert clears the earlier none");
+    assert!(!s.paint.inherits(INHERIT_TEXT_JUSTIFY), "no inherit bit");
+    assert_eq!(s.paint.revert & INHERIT_TEXT_JUSTIFY, INHERIT_TEXT_JUSTIFY, "the revert mark");
+    let r = align_last_lines("text-justify: inter-word", "text-align: justify; text-justify: none; text-justify: revert", fifteen());
+    assert!((right_edge(&r[0]) - 200.0).abs() <= 0.5, "revert takes the parent's inter-word: {:?}", r[0]);
+
+// ---- AETHERUAINSUNDERLINE (LEDGER SR1203): the UA phrasing tag road's table readers (named tail block) ----
+
+/// AETHERUAINSUNDERLINE (SR1203): HTML §15.3.4 `ins, u { text-decoration: underline }` and `a:any-link`: the ONE underline
+/// reader takes `ins` (armed: false before SR1203); a span, `del` (line-through) and a bare `abbr` do not underline.
+#[test]
+fn ua_phrasing_underline_table() {
+    for tag in ["ins", "u", "a"] {
+        assert!(layout_core::default_underline(tag), "{tag} underlines");
+    }
+    for tag in ["span", "del", "abbr", "s"] {
+        assert!(!layout_core::default_underline(tag), "{tag} does not underline");
+    }
+    assert!(layout_core::default_line_through("del", false), "del keeps its line-through");
+}
+
+/// AETHERUAINSUNDERLINE (SR1203): `acronym` is phrasing content, an inline box (armed: it laid out as a block).
+#[test]
+fn ua_phrasing_acronym_inline() {
+    assert!(layout_core::is_inline("acronym"), "acronym is inline");
+    assert!(layout_core::is_inline("abbr"), "abbr stays inline");
+}
+
+/// AETHERUAINSUNDERLINE (SR1203): html.css `big { font-size: larger }` (Blink: x1.2 off the keyword table): 20 -> 24
+/// (armed: 20); `small` stays `smaller` (/1.2) and a span keeps its parent's size.
+#[test]
+fn ua_phrasing_big_larger() {
+    assert!((layout_core::default_font_size("big", 20.0) - 24.0).abs() < 1e-4, "big is larger");
+    assert!((layout_core::default_font_size("small", 20.0) - 20.0 / 1.2).abs() < 1e-4, "small is smaller");
+    assert_eq!(layout_core::default_font_size("span", 20.0), 20.0, "span keeps the parent size");
+}
+}
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): the bit is 65536 (the next free after SR1168's 32768), `inherit_bit` maps the
+/// property to it, `valued` carries it while the field holds a value, `set_inherit` clears the field, and a later value
+/// clears the bit across the merge.
+#[test]
+fn text_justify_wide_bit() {
+    use layout_core::paint::{inherit_bit, INHERIT_TEXT_ALIGN_LAST, INHERIT_TEXT_JUSTIFY};
+    assert_eq!(INHERIT_TEXT_JUSTIFY, 65536);
+    assert_eq!(INHERIT_TEXT_JUSTIFY, INHERIT_TEXT_ALIGN_LAST << 1, "the next free bit");
+    assert_eq!(inherit_bit("text-justify"), INHERIT_TEXT_JUSTIFY);
+    let mut s = styled(&[("text-justify", "inter-character")]);
+    assert_ne!(s.paint.valued() & INHERIT_TEXT_JUSTIFY, 0, "a value is valued");
+    s.paint.set_inherit(INHERIT_TEXT_JUSTIFY);
+    assert_eq!(s.paint.text_justify, None, "set_inherit clears the field");
+    assert!(s.paint.inherits(INHERIT_TEXT_JUSTIFY), "and sets the bit");
+    let m = cascade(&[&[("text-justify", "inherit")], &[("text-justify", "inter-word")]]);
+    assert_eq!(m.paint.text_justify, Some(2), "the later value stands");
+    assert!(!m.paint.inherits(INHERIT_TEXT_JUSTIFY), "and clears the bit");
+}
+
+// ---- AETHERBIDIPLAINTEXTPERLINE (LEDGER SR1183): unicode-bidi: plaintext aligns each paragraph by its own first strong character (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): lays `kids` in the 98px pre-wrap `<p>` (5px glyphs) under `extra`.
+fn plaintext_lines(extra: &str, kids: Vec<Spec>) -> Vec<Vec<(f32, f32)>> {
+    justify_lines(&format!("width: 98px; white-space: pre-wrap; {extra}"), kids)
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): `שלום\nhello\n123` under plaintext: the Hebrew paragraph is right-aligned (78..98),
+/// the Latin paragraph LEFT-aligned (armed: before SR1183 the block's first strong character set every line rtl), the
+/// neutral-only paragraph takes the block's resolution (rtl, right). Without plaintext every line is the element's
+/// start (pin), and under `direction: rtl` every line right (pin).
+#[test]
+fn bidi_plaintext_per_line_newline_paragraphs() {
+    let p = plaintext_lines("unicode-bidi: plaintext", vec![text("שלום\nhello\n123")]);
+    assert_eq!(p.len(), 3, "three paragraphs: {p:?}");
+    assert!((right_edge(&p[0]) - 98.0).abs() <= 1.0 && (left_edge(&p[0]) - 78.0).abs() <= 1.0, "the Hebrew paragraph is right-aligned: {p:?}");
+    assert!(left_edge(&p[1]) <= 0.5 && (right_edge(&p[1]) - 25.0).abs() <= 1.0, "armed: the Latin paragraph is left-aligned: {p:?}");
+    assert!((right_edge(&p[2]) - 98.0).abs() <= 1.0, "the neutral paragraph keeps the block's rtl: {p:?}");
+    let l = plaintext_lines("", vec![text("שלום\nhello\n123")]);
+    assert!(l.iter().all(|ln| left_edge(ln) <= 0.5), "no plaintext: every line at the left (pin): {l:?}");
+    let r = plaintext_lines("direction: rtl", vec![text("שלום\nhello\n123")]);
+    assert!(r.iter().all(|ln| (right_edge(ln) - 98.0).abs() <= 1.0), "direction: rtl: every line at the right (pin): {r:?}");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): a Hebrew paragraph that wraps (five words, 120px at 98) keeps its rtl on its
+/// continuation line; the Latin paragraph after its newline is left-aligned.
+#[test]
+fn bidi_plaintext_per_line_wrapped_paragraph() {
+    let p = plaintext_lines("unicode-bidi: plaintext", vec![text("שלום שלום שלום שלום שלום\nhello")]);
+    assert_eq!(p.len(), 3, "two wrapped Hebrew lines, one Latin line: {p:?}");
+    assert!(left_edge(&p[0]) > 0.5, "the first Hebrew line sits right: {p:?}");
+    assert!((right_edge(&p[1]) - 98.0).abs() <= 1.0 && left_edge(&p[1]) > 0.5, "the continuation line shares its paragraph's rtl: {p:?}");
+    assert!(left_edge(&p[2]) <= 0.5, "armed: the Latin paragraph is left-aligned: {p:?}");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183): `<br>`-separated paragraphs (separate text nodes) resolve each their own
+/// direction too: the Hebrew line right, the Latin line after the `<br>` left (armed).
+#[test]
+fn bidi_plaintext_per_line_br_paragraphs() {
+    let p = plaintext_lines("white-space: normal; unicode-bidi: plaintext", vec![text("שלום"), el("br", &[], vec![]), text("hello")]);
+    assert_eq!(p.len(), 2, "two lines: {p:?}");
+    assert!((right_edge(&p[0]) - 98.0).abs() <= 1.0, "the Hebrew line is right-aligned: {p:?}");
+    assert!(left_edge(&p[1]) <= 0.5, "armed: the Latin line after the <br> is left-aligned: {p:?}");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINE (SR1183, the seat's MEASURE condition 2): under `text-align: justify` the last line of a
+/// paragraph takes justify's start in ITS OWN direction: Latin-first block, so before SR1183 the Hebrew paragraph's
+/// last line sat at the left (armed); now right.
+#[test]
+fn bidi_plaintext_per_line_justify_last() {
+    let p = plaintext_lines("text-align: justify; unicode-bidi: plaintext", vec![text("hello world\nשלום")]);
+    assert_eq!(p.len(), 2, "two paragraphs: {p:?}");
+    assert!(left_edge(&p[0]) <= 0.5 && (right_edge(&p[1]) - 98.0).abs() <= 1.0, "armed: the Hebrew paragraph's last line sits at its own start (right): {p:?}");
+}
+
+// ---- AETHERBIDIPLAINTEXTPERLINESHAPE (LEDGER SR1205): each plaintext paragraph's direction rides on its lines for the painter (named tail block) ----
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the per-line paragraph directions (`InlineLayout::line_rtl`) of the 98px `<p>`
+/// (5px glyphs) under `style`, beside its line count.
+fn plaintext_line_rtl(style: &str, kids: Vec<Spec>) -> (Vec<bool>, usize) {
+    let doc = page(vec![el("p", &[("id", "p"), ("style", &format!("margin: 0; font-size: 10px; width: 98px; {style}"))], kids)]);
+    let tree = lay(&doc, 600.0, 400.0);
+    let il = &tree.inline[&id_of(&tree, &doc.by_id("p"))];
+    (il.line_rtl.clone(), il.lines.len())
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): `שלום!\nhello!\n123` under plaintext: line 1 rtl, line 2 ltr (its own L), line 3
+/// (no strong character) the block's rtl; Latin-first the mirror.
+#[test]
+fn bidi_plaintext_per_line_shape_newline_paragraphs() {
+    let (r, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("שלום!\nhello!\n123")]);
+    assert_eq!((r.as_slice(), n), (&[true, false, true][..], 3), "Hebrew-first: rtl, ltr, the block's rtl");
+    let (l, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("hello!\nשלום!\n123")]);
+    assert_eq!((l.as_slice(), n), (&[false, true, false][..], 3), "Latin-first: ltr, rtl, the block's ltr");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): a wrapped Hebrew paragraph stamps both its lines rtl; `<br>` paragraphs each
+/// their own.
+#[test]
+fn bidi_plaintext_per_line_shape_wrap_and_br() {
+    let (w, n) = plaintext_line_rtl("white-space: pre-wrap; unicode-bidi: plaintext", vec![text("שלום שלום שלום שלום שלום\nhello")]);
+    assert_eq!((w.as_slice(), n), (&[true, true, false][..], 3), "two wrapped rtl lines, one ltr line");
+    let (b, n) = plaintext_line_rtl("unicode-bidi: plaintext", vec![text("שלום"), el("br", &[], vec![]), text("hello")]);
+    assert_eq!((b.as_slice(), n), (&[true, false][..], 2), "the <br> paragraphs");
+}
+
+/// AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): without plaintext the bit is never set (no line carries a direction: the painter
+/// keeps the block's), with or without `direction: rtl`.
+#[test]
+fn bidi_plaintext_per_line_shape_unset_without_plaintext() {
+    for style in ["white-space: pre-wrap", "white-space: pre-wrap; direction: rtl"] {
+        let (r, n) = plaintext_line_rtl(style, vec![text("שלום!\nhello!\n123")]);
+        assert!(r.is_empty() && n == 3, "{style}: line_rtl empty over {n} lines: {r:?}");
+    }
+}
+

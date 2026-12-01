@@ -1676,21 +1676,21 @@ fn template_content(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn img_complete(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_element(vm, ctx)?;
-    Ok(Value::Bool(true))
+    let el = this_element(vm, ctx)?;
+    Ok(Value::Bool(!img_selected_url(el).is_some_and(|u| crate::images::pending(&u) || img_lazy_unrequested(el, &u)))) // AETHERIMGNATURALSRCSET (SR1222): or a loading=lazy source not yet asked; AETHERIMGCOMPLETEPENDING (SR1220): HTML: false only while the selected source's fetch is in flight
 }
 
 fn img_natural(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let which = callee_str(vm, ctx);
-    let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
+    let src = img_selected_url(el); // AETHERIMGNATURALSRCSET (SR1222): the selected source's image (srcset / sizes / picture), raw size: density correction owed
     let dims = src.and_then(|u| crate::images::get(&u)).map(|i| (i.width(), i.height()));
     Ok(num(dims.map(|(w, h)| if which == "w" { w } else { h }).unwrap_or(0) as f64))
 }
 
 fn img_current_src(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let src = attr_value(el, "src").and_then(|x| dom::resolve_url(dom::node_document(el), &x));
+    let src = img_selected_url(el); // AETHERIMGNATURALSRCSET (SR1222): HTML currentSrc: the selected source's absolute url, "" when none
     Ok(s(&src.unwrap_or_default()))
 }
 
@@ -2142,7 +2142,7 @@ pub fn install(vm: &mut Vm) {
     op(vm, tr, "deleteCell", 1, delete_cell);
     attr(vm, iface("HTMLTableCellElement").unwrap().proto, "cellIndex", cell_index, None);
     let img = iface("HTMLImageElement").unwrap().proto;
-    attr(vm, img, "complete", img_complete, None);
+    attr(vm, img, "complete", img_complete, None); img_decode_install(vm);
     attr(vm, img, "currentSrc", img_current_src, None);
     attr_with(vm, img, "naturalWidth", img_natural, None, s("w"));
     attr_with(vm, img, "naturalHeight", img_natural, None, s("h"));
@@ -2224,4 +2224,104 @@ pub fn install(vm: &mut Vm) {
     }
     root(vm, Value::Object(handler));
     DATASET_HANDLER.with(|h| h.set(Some(handler)));
+}
+
+// ---- AETHERIMGLOADEVENT (LEDGER SR1217): the img element's `load` / `error` — HTML §4.8.4.3 "update the image data" (named tail block) ----
+
+/// AETHERIMGLOADEVENT (SR1217): HTML §4.8.4.3 "update the image data" for `<img>` `el`, run where its source is set (the
+/// `src` setter and setAttribute, the parser, innerHTML): ONE element task, never sync. A data: URL that decodes or an
+/// image the store holds queues `load`; an undecodable data: URL, a present but empty / unresolvable `src` or a non-http
+/// url the store lacks queues `error`; an http(s) image not yet stored is asked of the one off-thread road
+/// (`images::request_lazy`; a `loading=lazy` one waits for the lazy pass) and settles in [`img_fetch_settled`].
+pub fn img_update_data(el: usize) {
+    if !with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.is_html("img"))) {
+        return;
+    }
+    let Some(abs) = img_selected_url(el) else {
+        if attr_value(el, "src").is_some() {
+            img_queue(el, false);
+        }
+        return;
+    };
+    let ok = if abs.starts_with("data:") {
+        crate::images::get(&abs).is_some()
+    } else if crate::images::has(&abs) {
+        true
+    } else if abs.starts_with("http://") || abs.starts_with("https://") {
+        if !dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) {
+            crate::images::request_lazy(&abs);
+        }
+        return;
+    } else {
+        false
+    };
+    img_queue(el, ok);
+}
+
+/// The absolute url of `el`'s selected source (srcset / picture aware: the url layout and the fetch use).
+fn img_selected_url(el: usize) -> Option<String> {
+    crate::images::img_source(&dom::node_ref(el), crate::images::SELECTION_VIEWPORT).and_then(|s| dom::resolve_url(dom::node_document(el), &s))
+}
+
+fn img_queue(el: usize, ok: bool) {
+    page(|p| p.tasks.push_back(super::Task::Event(super::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+}
+
+/// AETHERIMGLOADEVENT (SR1217): the off-thread road settled `abs` (`images::take_lazy_loaded`): every img whose selected
+/// source is `abs` gets its `load` (stored) or `error` (refused, failed, undecodable). Runs only when a fetch settles.
+pub fn img_fetch_settled(abs: &str, ok: bool) {
+    if !super::PAGE.try_with(|p| p.try_borrow().is_ok_and(|p| p.doc.is_some())).unwrap_or(false) {
+        return;
+    }
+    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
+    for el in imgs {
+        if img_selected_url(el).as_deref() == Some(abs) {
+            img_queue(el, ok);
+        }
+    }
+}
+
+// ---- AETHERIMGCOMPLETEPENDING (LEDGER SR1220): the img relevant mutations past `src`, and `img.decode()` (named tail block) ----
+
+/// AETHERIMGCOMPLETEPENDING (SR1220): HTML §4.8.4.3 relevant mutations, each through the ONE [`img_update_data`]: an img's
+/// `src` set (even to its old value), its `srcset` or `sizes` set, changed or removed; a `<picture>` `<source>`'s `srcset`,
+/// `sizes`, `media` or `type` (that picture's imgs).
+pub fn img_relevant_mutation(el: usize, local: &str, set: bool) {
+    let imgs: Vec<usize> = with_doc(|d| match d.element(NodeId(el)) {
+        Some(e) if e.is_html("img") && (local == "src" && set || matches!(local, "srcset" | "sizes")) => vec![el],
+        Some(e) if e.is_html("source") && matches!(local, "srcset" | "sizes" | "media" | "type") => d.parent(NodeId(el)).filter(|&pa| d.element(pa).is_some_and(|pe| pe.is_html("picture"))).map(|pa| d.children(pa).filter(|c| d.element(*c).is_some_and(|ce| ce.is_html("img"))).map(|c| c.0).collect()).unwrap_or_default(),
+        _ => Vec::new(),
+    });
+    for i in imgs { img_update_data(i); }
+}
+
+fn img_decode_install(vm: &mut Vm) {
+    if let Err(e) = vm.run_script_str(IMG_DECODE) {
+        let m = vm.error_string(&e);
+        crate::ledger::record_js(&format!("img-decode-prelude-failed:{}", super::clip(&m, 64)));
+    }
+}
+
+/// AETHERIMGCOMPLETEPENDING (SR1220): HTML §4.8.4.3 `decode()`, settled by the same load / error path: a complete image
+/// resolves (rejects `EncodingError` when broken, naturalWidth 0); a pending one waits for its next `load` / `error`.
+const IMG_DECODE: &str = r#"
+Object.defineProperty(HTMLImageElement.prototype, 'decode', { writable: true, configurable: true, enumerable: false, value: function decode() {
+    var img = this;
+    return new Promise(function (res, rej) {
+        var fail = function () { rej(new DOMException('The source image cannot be decoded.', 'EncodingError')); };
+        if (img.complete) { if (img.naturalWidth > 0) { res(); } else { fail(); } return; }
+        var done = function (e) { img.removeEventListener('load', done); img.removeEventListener('error', done); if (e.type === 'load') { res(); } else { fail(); } };
+        img.addEventListener('load', done); img.addEventListener('error', done);
+    });
+} });
+"#;
+
+// ---- AETHERIMGNATURALSRCSET (LEDGER SR1222): an unasked loading=lazy img is not complete (named tail block) ----
+
+/// AETHERIMGNATURALSRCSET (SR1222): HTML §4.8.4.3: a `loading=lazy` img whose selected http(s) source the lazy pass has
+/// not yet asked (not stored, not in flight) has a current request that is not completely available: the lazy pass's own
+/// ask rule (`AetherEngine::lazy_images_pass`). A lazy img whose fetch FAILED also reads here (no settled-failed record:
+/// owed AETHER-IMG-LAZY-BROKEN, as layout reads it Pending).
+fn img_lazy_unrequested(el: usize, abs: &str) -> bool {
+    (abs.starts_with("http://") || abs.starts_with("https://")) && !crate::images::has(abs) && dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
 }

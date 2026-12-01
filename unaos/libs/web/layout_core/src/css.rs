@@ -84,7 +84,7 @@ pub struct SpecifiedStyle<H: Host> {
     /// nowrap by default, stretch by default, children sized by content.
     pub flex_container: Option<bool>,
     pub flex_wrap: Option<taffy::style::FlexWrap>,
-    pub row_gap: Option<LengthPercentage>,
+    pub row_gap: Option<LengthPercentage>, pub row_gap_normal: Option<bool>, // AETHERCSSOMGAPCOLUMNS (SR1181): the row gap was written by the keyword `normal` (Some(true)) or a length (Some(false)); every row write sets it (the column axis keeps its fact in `PaintStyle::col_gap`)
     pub column_gap: Option<LengthPercentage>,
     pub flex_grow: Option<f32>,
     pub flex_shrink: Option<f32>,
@@ -321,7 +321,7 @@ impl<H: Host> SpecifiedStyle<H> {
         // min wins over max in taffy, and blocks carry a UA min-height
         // default — a specified max must clear it (an explicit min-* below
         // still overrides, it folds after).
-        if let Some(v) = self.max_width {
+        if let Some(v) = self.max_width.or_else(|| self.paint.pct_math.as_ref().and_then(|m| m[2].as_ref()).map(|_| Dimension::percent(1.0))) { // AETHERCSSOMMINMAXUSED (SR1227): a deferred %-math max-width folds as a provisional 100% so pass 1 sees a max-width; `passes` pass 2 writes its resolved length
             node_style.max_size.width = lpa(v);
             node_style.min_size.width = LengthPercentageAuto::auto();
         }
@@ -532,14 +532,14 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             let col = parts.get(1).and_then(|v| gap_length(v, cx)).or(row);
             match (row, col) {
                 (Some(r), Some(c)) => {
-                    style.row_gap = Some(r);
+                    style.row_gap = Some(r); style.row_gap_normal = Some(parts.first().is_some_and(|v| v.trim() == "normal")); // SR1181
                     style.column_gap = Some(c); if let Some(g) = parts.get(1).or(parts.first()).and_then(|v| col_gap_of(v, cx)) { style.paint.col_gap = Some(g) }
                 }
                 _ => { font_rel_undo(&mut style.paint, prop, &fr); H::record_css(&format!("gap-value:{}", clip(value))) }
             }
         }
         "row-gap" | "grid-row-gap" => match gap_length(value, cx) {
-            Some(v) => style.row_gap = Some(v),
+            Some(v) => { style.row_gap = Some(v); style.row_gap_normal = Some(value.trim() == "normal") } // SR1181
             None => { font_rel_undo(&mut style.paint, prop, &fr); H::record_css(&format!("gap-value:{}", clip(value))) }
         },
         "column-gap" | "grid-column-gap" => {
@@ -1120,22 +1120,22 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             // the value, so it records the UNHANDLED value only (a real element's clearance stays owed: `clear-value:`).
             style.paint.clear = match value {
                 "none" => Some(0),
-                "left" | "inline-start" => Some(1),
-                "right" | "inline-end" => Some(2),
+                "left" => Some(1), "inline-start" => Some(4),
+                "right" => Some(2), "inline-end" => Some(5),
                 "both" => Some(3),
                 _ => { if !is_neutral_keyword(value) { H::record_css(&format!("clear-value:{}", clip(value))); } style.paint.clear }
             };
         }
         "float" => match value {
-            "left" => {
+            "left" | "inline-start" => {
                 style.width = Some(Dimension::auto());
                 style.align_self = Some(taffy::style::AlignSelf::START);
-                style.paint.float = Some(1);
+                style.paint.float = Some(if value == "left" { 1 } else { 3 });
             }
-            "right" => {
+            "right" | "inline-end" => {
                 style.width = Some(Dimension::auto());
                 style.align_self = Some(taffy::style::AlignSelf::END);
-                style.paint.float = Some(2);
+                style.paint.float = Some(if value == "right" { 2 } else { 4 });
             }
             "none" => style.paint.float = Some(0),
             "inherit" | "initial" | "unset" => {}
@@ -1158,49 +1158,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // descendant block, not just this box's own flex children. The
         // paint field carries it down (see layout::remeasure); the justify
         // here is the immediate effect on this box's own row.
-        "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" => match value { // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code
-            "center" => {
-                style.justify = Some(taffy::style::JustifyContent::CENTER);
-                style.paint.text_align = Some(1);
-            }
-            // AETHERCENTERLAYOUT (SR421): -webkit-center (5) / -webkit-right (6) also place narrow block children
-            // (tree.rs `place_narrow_blocks`); the inline formatter reads them as center / right.
-            "-webkit-center" | "-moz-center" => {
-                style.justify = Some(taffy::style::JustifyContent::CENTER);
-                style.paint.text_align = Some(5);
-            }
-            "-webkit-right" | "-moz-right" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(6);
-            }
-            // AETHERTEXTALIGNCODES (SR724): -webkit-left (7, Blink's align=left) is the physical left: blocks stay left in rtl.
-            "-webkit-left" | "-moz-left" => {
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(7);
-            }
-            // codes: 0 start, 1 center, 2 right, 3 end, 4 left, 5 -webkit-center, 6 -webkit-right, 7 -webkit-left, 8 justify — start/end
-            // resolve against `direction` (css-text-3 §6.1) where lines are placed (layout::inline).
-            "right" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(2);
-            }
-            "end" => {
-                style.justify = Some(taffy::style::JustifyContent::END);
-                style.paint.text_align = Some(3);
-            }
-            "left" => {
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(4);
-            }
-            "justify" => { style.justify = Some(taffy::style::JustifyContent::START); style.paint.text_align = Some(8); } "start" => { // AETHERTEXTALIGNJUSTIFY (SR1057): justify is its own code 8 (inline::justify_line)
-                style.justify = Some(taffy::style::JustifyContent::START);
-                style.paint.text_align = Some(0);
-            }
-            // css-text-4 §6.1: match-parent is the parent's value — inheritance, which an unspecified
-            // text-align already is (the parent's start/end against ITS direction is the nuance left).
-            "inherit" | "initial" | "unset" | "revert" | "match-parent" | "-webkit-match-parent" => {}
-            other => H::record_css(&format!("text-align:{}", other)),
-        },
+        "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" | "text-align-all" => text_align_apply::<H>(prop, value, style), // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code; AETHERTEXTALIGNALL (SR1185): text-align and its css-text-4 longhand text-align-all share ONE table (text_align_code)
         "justify-content" => match align_word::<H>(value) {
             "center" => style.justify = Some(taffy::style::JustifyContent::CENTER),
             "flex-end" | "end" => style.justify = Some(taffy::style::JustifyContent::END),
@@ -1345,7 +1303,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 style.paint.stretch = Some(p);
             }
         }
-        "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" => apply_font_synthesis(prop, value, &mut style.paint), "font-variant" | "font-variant-caps" => apply_font_variant_caps(prop, value, &mut style.paint),
+        "font-synthesis" | "font-synthesis-weight" | "font-synthesis-style" | "font-synthesis-small-caps" | "font-synthesis-position" => apply_font_synthesis(prop, value, &mut style.paint), "font-variant" | "font-variant-caps" => apply_font_variant_caps(prop, value, &mut style.paint),
         // css-text-3 §7.1
         "word-spacing" => {
             if value == "normal" {
@@ -1706,7 +1664,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // AETHERRADIUSCALC (SR416): a radius may be a math function (css-values-4 §10): the components and the `/` are
         // split at paren depth 0, so `calc(10px + 10px)` or `calc(20px / 2)` is one radius, not a dropped declaration.
         "border-radius" => {
-            let horiz = split_top_level_slash(value).0;
+            let (horiz, vert) = split_top_level_slash(value);
             let parts: Option<Vec<f32>> = split_top_level(horiz).into_iter().map(|v| parse_radius(v, cx)).collect();
             if let Some(p) = parts {
                 let r = match p.as_slice() {
@@ -1716,7 +1674,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                     [a, b, c, d] => [*a, *b, *c, *d],
                     _ => return font_rel_undo(&mut style.paint, prop, &fr),
                 };
-                style.paint.radius = Some(r);
+                match radius_v_list(&r, vert, cx) { Some(v) => { style.paint.radius = Some(r); style.paint.radius_v = v; } None => font_rel_undo(&mut style.paint, prop, &fr) }
             } else { font_rel_undo(&mut style.paint, prop, &fr); }
         }
         "border-top-left-radius" | "border-top-right-radius"
@@ -1730,7 +1688,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 };
                 let mut r = style.paint.radius.unwrap_or([0.0; 4]);
                 r[i] = v;
-                style.paint.radius = Some(r);
+                style.paint.radius = Some(r); style.paint.radius_v = radius_v_corner(style.paint.radius_v, &r, i, value, cx);
             }
         }
         // A11YFACE (SR124): css-ui-4 §4 — the outline is its own paint (outside the border box, no space), never
@@ -1918,7 +1876,7 @@ fn apply_logical<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>
         let phys = |side: &str| -> String {
             if fam == "inset" { side.to_string() } else { format!("{fam}-{side}{suffix}") }
         };
-        match edge {
+        let kept = logical_dir_keep(inline && (edge != 0 || fam == "border" || matches!(split_top_level(value).len(), 1 | 2)), mode, style); match edge { // SR1172: font_rel keeps the logical name (the rtl resolver's store)
             1 => apply_declaration(&phys(start), value, style, cx),
             2 => apply_declaration(&phys(end), value, style, cx),
             _ if fam == "border" => {
@@ -1940,7 +1898,7 @@ fn apply_logical<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>
                 apply_declaration(&phys(end), b, style, cx);
             }
         }
-        return true;
+        logical_dir_store(kept, prop, value, style); return true;
     }
     false
 }
@@ -2494,7 +2452,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
     macro_rules! clone {
         ($($f:ident),* $(,)?) => { $( if src.$f.is_some() { dst.$f = src.$f.clone(); } )* };
     }
-    merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
+    merge_border_pending(dst, src); merge_border_alpha(dst, src); if src.radius.is_some() { dst.radius_v = src.radius_v; } if src.color.is_some() { dst.color_alpha = src.color_alpha; } if src.decoration_color.is_some() { dst.deco_alpha = src.deco_alpha; } copy!(
         background, color, font_size, weight, border, line_height, hidden, clip, underline,
         nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
@@ -2506,7 +2464,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         writing_mode, text_orientation, container_type, contain_size,
         scrollbar_gutter, scroll_smooth, snap_type, snap_align, snap_stop, scroll_padding, col_span,
         deco_clone, text_combine, scroll_margin, container_scroll,
-        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, small_caps, color_scheme,
+        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
     );
     clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
@@ -2648,7 +2606,7 @@ pub fn merge_specified<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyl
     take!(display, flex_direction, width, height, position,
           inset_top, inset_left, inset_right, inset_bottom, justify, align_items, align_content, align_self, justify_items, justify_self,
           max_width, max_height, min_width, min_height, box_sizing,
-          flex_container, flex_wrap, row_gap, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio);
+          flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio); // SR1181: row_gap_normal
     merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src);
     dst.transition.merge(&src.transition);
     dst.animation.merge(&src.animation);
@@ -3400,41 +3358,43 @@ fn hex_color(hex: &str) -> Option<(u8, u8, u8)> {
 /// value, `inherit` and `unset` change nothing (the property inherits). `font` does not reset it (css-fonts-4 §2.8's
 /// reset list omits it; Chromium's `font` longhands too).
 fn apply_font_synthesis<H: Host>(prop: &str, value: &str, paint: &mut PaintStyle<H>) {
-    let Some((w, s, c)) = parse_font_synthesis(prop, value) else { return };
+    let Some((w, s, c, p)) = parse_font_synthesis(prop, value) else { return };
     if w.is_some() {
         paint.synth_weight = w;
     }
     if s.is_some() {
         paint.synth_style = s;
     }
-    if c.is_some() { paint.synth_small_caps = c; }
+    if c.is_some() { paint.synth_small_caps = c; } if p.is_some() { paint.synth_position = p; }
 }
 
 /// AETHERFONTSYNTHESISCSSOM (SR764): the ONE `font-synthesis` keyword parse, shared by the setter above and Aether's
 /// CSSOM (`expand`): the shorthand gives both halves (`initial` both auto, `none` both none, a keyword it omits none,
 /// `small-caps` its third half, AETHERFONTSYNTHESISSMALLCAPS SR772), a longhand `auto | none | initial` its own half (Some(true) = auto). None for an
-/// invalid value and for `inherit` / `unset` (the values the setter ignores: the property inherits).
-pub fn parse_font_synthesis(prop: &str, value: &str) -> Option<(Option<bool>, Option<bool>, Option<bool>)> {
+/// invalid value and for `inherit` / `unset` (the values the setter ignores: the property inherits). AETHERFONTSYNTHESISPOSITION (SR1080): `position` its fourth half (its longhand's initial is `none`).
+pub fn parse_font_synthesis(prop: &str, value: &str) -> Option<(Option<bool>, Option<bool>, Option<bool>, Option<bool>)> {
     let v = value.trim().to_ascii_lowercase();
     let auto = |s: &str| match s {
         "auto" | "initial" => Some(true),
         "none" => Some(false),
         _ => None,
     };
-    let (w, s, c) = match prop {
-        "font-synthesis-weight" => (Some(auto(&v)?), None, None),
-        "font-synthesis-style" => (None, Some(auto(&v)?), None),
-        "font-synthesis-small-caps" => (None, None, Some(auto(&v)?)),
+    let (w, s, c, p) = match prop {
+        "font-synthesis-weight" => (Some(auto(&v)?), None, None, None),
+        "font-synthesis-style" => (None, Some(auto(&v)?), None, None),
+        "font-synthesis-small-caps" => (None, None, Some(auto(&v)?), None),
+        "font-synthesis-position" => (None, None, None, Some(match v.as_str() { "auto" => true, "none" | "initial" => false, _ => return None })),
         _ => match v.as_str() {
-            "initial" => (Some(true), Some(true), Some(true)),
-            "none" => (Some(false), Some(false), Some(false)),
+            "initial" => (Some(true), Some(true), Some(true), Some(false)),
+            "none" => (Some(false), Some(false), Some(false), Some(false)),
             _ => {
-                let (mut w, mut s, mut c) = (false, false, false);
+                let (mut w, mut s, mut c, mut p) = (false, false, false, false);
                 for k in v.split_whitespace() {
                     let seen = match k {
                         "weight" => &mut w,
                         "style" => &mut s,
                         "small-caps" => &mut c,
+                        "position" => &mut p,
                         _ => return None,
                     };
                     if *seen {
@@ -3442,14 +3402,14 @@ pub fn parse_font_synthesis(prop: &str, value: &str) -> Option<(Option<bool>, Op
                     }
                     *seen = true;
                 }
-                if !(w || s || c) {
+                if !(w || s || c || p) {
                     return None;
                 }
-                (Some(w), Some(s), Some(c))
+                (Some(w), Some(s), Some(c), Some(p))
             }
         },
     };
-    Some((w, s, c))
+    Some((w, s, c, p))
 }
 
 // ---- AETHERFONTVARIANTSMALLCAPS (LEDGER SR800): css-fonts-4 §6.6 font-variant-caps and font-variant's caps half (named tail block) ----
@@ -3602,6 +3562,7 @@ fn noninherited_initial<'a>(prop: &str, value: &'a str) -> &'a str {
         "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-style"
         | "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => "none",
         "border-width" => "3px", "text-decoration-style" => "solid", "text-decoration-thickness" => "auto", "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" => "currentcolor", "text-underline-offset" if value.eq_ignore_ascii_case("initial") => "auto", // SR1116: unset reaches css_wide (inherited); SR1014 fold: the branch's table row; SR1045 the offset's
+        "text-decoration" | "text-decoration-line" => "none", // AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): initial / unset write the line set none over the tag default
         // AETHERCSSWIDENONINHERITEDREST (SR848): the rest of the non-inherited arms, each its arm's own literal.
         "position" => "static",
         "float" | "clear" => "none",
@@ -3614,7 +3575,7 @@ fn noninherited_initial<'a>(prop: &str, value: &'a str) -> &'a str {
         "flex-basis" => "auto",
         "flex" => "0 1 auto",
         "align-items" | "justify-content" | "align-content" | "justify-items" => "normal", "align-self" | "justify-self" => "auto",
-        "gap" | "grid-gap" | "row-gap" | "grid-row-gap" => "0px", "column-gap" | "grid-column-gap" => "normal",
+        "gap" | "grid-gap" | "row-gap" | "grid-row-gap" | "column-gap" | "grid-column-gap" => "normal", // AETHERCSSOMGAPCOLUMNS (SR1181): css-align-3 §8.1 initial `normal` (gap_length stores the flex / grid 0; a multicol `gap: initial` gutter is normal = 1em)
         "background-repeat" => "repeat",
         "background-position" => "0% 0%",
         "background-size" => "auto",
@@ -3818,7 +3779,7 @@ fn deco_shorthand_rest<H: Host>(prop: &str, v: &str, paint: &mut PaintStyle<H>, 
 
 /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): css-cascade-4 §7.3.2: `inherit` on a NON-inherited property is the
 /// parent's computed value. The arms dropped it, so an earlier rule's value stood (`td { padding: inherit }` kept its
-/// earlier padding). Eight families carry an explicit-inherit bit on [`SpecifiedStyle::inherit_box`], SR815's shape
+/// earlier padding). Ten families carry an explicit-inherit bit on [`SpecifiedStyle::inherit_box`], SR815's shape
 /// (`PaintStyle::inherit`): the bit clears the family's earlier value, a later value beats the bit (`valued_box`), and
 /// `merge_specified` carries later-wins both ways (`merge_inherit_box`). layout_core's `apply_specs` resolves each set
 /// bit against the parent's resolved style (tree.rs `inherit_box_pass`). Margin and padding: one bit per side.
@@ -3831,6 +3792,9 @@ pub const INHERIT_BOX_POSITION: u32 = 2048;
 /// The `border` shorthand only (its longhands: AETHER-CSS-WIDE-NONINHERITED-INHERIT-REST owed).
 pub const INHERIT_BOX_BORDER: u32 = 4096;
 pub const INHERIT_BOX_BACKGROUND_COLOR: u32 = 8192;
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the text-decoration line set (underline / line_through / overline), from the longhand or the shorthand.
+pub const INHERIT_BOX_DECO_LINE: u32 = 16384;
+pub const INHERIT_BOX_UNICODE_BIDI: u32 = 32768; // SR1189
 
 /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): THE table: the explicit-inherit bit(s) of a non-inherited property,
 /// else 0 (its `inherit` is dropped as before).
@@ -3852,6 +3816,8 @@ pub fn inherit_box_bit(prop: &str) -> u32 {
         "position" => INHERIT_BOX_POSITION,
         "border" => INHERIT_BOX_BORDER,
         "background-color" => INHERIT_BOX_BACKGROUND_COLOR,
+        "text-decoration" | "text-decoration-line" => INHERIT_BOX_DECO_LINE, // SR1189: the shorthand's colour / style / thickness: inherit dropped (REST owed)
+        "unicode-bidi" => INHERIT_BOX_UNICODE_BIDI, // SR1189
         _ => 0,
     }
 }
@@ -3870,6 +3836,8 @@ impl<H: Host> SpecifiedStyle<H> {
             | on(self.position.is_some() || self.paint.position_kind.is_some(), INHERIT_BOX_POSITION)
             | on(self.paint.border.is_some(), INHERIT_BOX_BORDER)
             | on(self.paint.background.is_some() || self.paint.bg_alpha.is_some(), INHERIT_BOX_BACKGROUND_COLOR)
+            | on(self.paint.underline.is_some() || self.paint.line_through.is_some() || self.paint.overline.is_some(), INHERIT_BOX_DECO_LINE) // SR1189
+            | on(self.paint.unicode_bidi.is_some(), INHERIT_BOX_UNICODE_BIDI) // SR1189
     }
 
     /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): the families this style explicitly inherits (bit set, no later value).
@@ -3895,6 +3863,8 @@ impl<H: Host> SpecifiedStyle<H> {
             (self.paint.border, self.paint.border_width, self.paint.border_style, self.paint.border_alpha) = (None, None, None, None); self.paint.border_pending = None;
         }
         if bits & INHERIT_BOX_BACKGROUND_COLOR != 0 { (self.paint.background, self.paint.bg_alpha) = (None, None); }
+        if bits & INHERIT_BOX_DECO_LINE != 0 { (self.paint.underline, self.paint.line_through, self.paint.overline) = (None, None, None); } // SR1189
+        if bits & INHERIT_BOX_UNICODE_BIDI != 0 { self.paint.unicode_bidi = None; } // SR1189
         self.inherit_box |= bits;
     }
 
@@ -4035,9 +4005,9 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "writing-mode", "text-combine-upright", "text-orientation",
     "column-count", "column-width", "column-fill", "column-rule-width", "column-rule-style", "column-rule-color", "column-span", "box-decoration-break",
     "filter", "backdrop-filter", "break-before", "break-after", "break-inside",
-    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
+    "vertical-align", "clear", "float", "text-indent", "text-align", "text-align-all", "text-align-last", "text-justify", "justify-content", "align-items", "align-content", "align-self", "justify-items", "justify-self", // SR1068 SR1088
     "background-color", "background-image", "background-size", "background-position", "background-repeat", "box-shadow",
-    "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
+    "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
     "word-spacing", "letter-spacing", "text-shadow", "visibility", "opacity",
     "text-decoration-line", "white-space", "white-space-collapse", "text-wrap-mode", "word-break", "overflow-wrap", "box-sizing", "text-transform",
     "object-fit", "object-position", "mask-image", "mask-size", "mask-position", "mask-repeat",
@@ -4127,6 +4097,8 @@ fn apply_revert_spec<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyl
             apply_declaration(prop, "initial", style, cx);
             return true;
         }
+        "text-decoration-line" => REVERT_DECO_LINE, // AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): the line set erases to the tag road
+        "text-decoration" => { apply_declaration("text-decoration", "none", style, cx); REVERT_DECO_LINE } // SR1182: colour / style / thickness have no tag road: revert == initial
         _ => return false,
     };
     erase_reverted(style, bits);
@@ -4175,6 +4147,7 @@ pub fn erase_reverted<H: Host>(s: &mut SpecifiedStyle<H>, bits: u32) {
         s.paint.bg_alpha = None;
         s.paint.currentcolor &= !crate::paint::CC_BG;
     }
+    if bits & REVERT_DECO_LINE != 0 { (s.paint.underline, s.paint.line_through, s.paint.overline) = (None, None, None); } // AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182)
 }
 
 // ---- AETHERFONTSHORTHANDSYSTEM (LEDGER SR1022): css-fonts-4 §4.3.1 the six system-font keywords of `font` (named tail block) ----
@@ -4796,8 +4769,8 @@ fn bg_shorthand_layer_props<H: Host>(paint: &mut PaintStyle<H>, value: &str) {
 
 /// AETHERTEXTALIGNLAST (SR1062): css-text-3 §7.2 `text-align-last` to its code (the `text-align` table: 0 start,
 /// 1 center, 2 right, 3 end, 4 left, 8 justify; 255 = `auto`, which `initial` also writes, so an explicit auto overrides
-/// an inherited value). `inherit` / `unset` / `revert` are dropped as the `text-align` arm drops them (the field stays
-/// unspecified and inherits: AETHER-TEXT-ALIGN-LAST-WIDE owed); anything else is recorded and dropped.
+/// an inherited value). `inherit` / `unset` / `revert` never reach this fn since SR1168: `css_wide` takes them first
+/// through `paint::INHERIT_TEXT_ALIGN_LAST`; `revert-layer` is dropped here; anything else is recorded and dropped.
 fn text_align_last_code<H: Host>(value: &str) -> Option<u8> {
     match value.trim().to_ascii_lowercase().as_str() {
         "auto" | "initial" => Some(255),
@@ -4807,7 +4780,7 @@ fn text_align_last_code<H: Host>(value: &str) -> Option<u8> {
         "end" => Some(3),
         "left" => Some(4),
         "justify" => Some(8),
-        "inherit" | "unset" | "revert" | "revert-layer" => None,
+        "inherit" | "unset" | "revert" | "revert-layer" => None, // SR1168: only revert-layer arrives (AETHER-CSS-WIDE-REVERT-LAYER owed); the rest take css_wide's bit
         other => {
             H::record_css(&format!("text-align-last:{}", clip(other)));
             None
@@ -5044,7 +5017,7 @@ fn apply_align_self<H: Host>(word: &str, style: &mut SpecifiedStyle<H>) {
             return;
         }
     };
-    if matches!(style.paint.float, Some(1 | 2)) {
+    if matches!(style.paint.float, Some(1..=4)) {
         return;
     }
     style.align_self = v;
@@ -5219,8 +5192,8 @@ pub fn border_style_word(code: u8) -> &'static str {
 /// `<a style="text-decoration: line-through">` paints no underline; a later `line-through` rule over `underline` paints
 /// only the strike). The shorthand's omitted line is `none` (`text-decoration: red` is (false, false)); its other words
 /// are [`deco_shorthand_rest`]'s. The longhand takes `none` alone or a set of underline / overline / line-through / blink,
-/// each once, else None (invalid: dropped). The CSS-wide keywords are None, untouched as before (no inherit bit:
-/// AETHER-CSS-TEXT-DECORATION-LINE-CSSWIDE owed). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
+/// each once, else None (invalid: dropped). The CSS-wide keywords are None here: initial / unset / revert are answered before
+/// the arm (SR1182: `noninherited_initial`, `apply_revert_spec`), inherit rides SR1007's road (SR1189: `INHERIT_BOX_DECO_LINE`). AETHERCSSTEXTDECORATIONOVERLINE (SR1128): the set is (underline, line_through, overline).
 fn deco_line_flags(prop: &str, v: &str) -> Option<(bool, bool, bool)> {
     if v.is_empty() || ["inherit", "initial", "unset", "revert", "revert-layer"].iter().any(|k| v.eq_ignore_ascii_case(k)) {
         return None;
@@ -5243,8 +5216,8 @@ fn deco_line_flags(prop: &str, v: &str) -> Option<(bool, bool, bool)> {
 
 /// AETHERTEXTJUSTIFY (SR1156): css-text-3 §7.4 `text-justify` to its code: 0 `auto` (which `initial` also writes, so an
 /// explicit auto overrides an inherited value), 1 `none`, 2 `inter-word`, 3 `inter-character` (the legacy `distribute`
-/// too). `inherit` / `unset` / `revert` / `revert-layer` are dropped as [`text_align_last_code`] drops them (the field
-/// stays unspecified and inherits); anything else is recorded and dropped.
+/// too). `inherit` / `unset` / `revert` never reach this fn since SR1188: `css_wide` takes them first through
+/// `paint::INHERIT_TEXT_JUSTIFY`; `revert-layer` is dropped here; anything else is recorded and dropped.
 fn text_justify_code<H: Host>(value: &str) -> Option<u8> {
     match value.trim().to_ascii_lowercase().as_str() {
         "auto" | "initial" => Some(0),
@@ -5257,4 +5230,172 @@ fn text_justify_code<H: Host>(value: &str) -> Option<u8> {
             None
         }
     }
+}
+
+// ---- AETHERRTLFLOATSTART (LEDGER SR1157): logical float / clear sides resolved against the containing block's direction (named tail block) ----
+
+/// AETHERRTLFLOATSTART (SR1157): css-logical-1 §3.1 `float: inline-start | inline-end` (codes 3 / 4 on
+/// `PaintStyle::float`) resolved to the physical side the float readers place by (1 left, 2 right) against the
+/// containing block's direction `rtl`: inline-start is the left edge in ltr and the right edge in rtl. 0 / 1 / 2 pass
+/// through unchanged.
+pub fn float_side(code: u8, rtl: bool) -> u8 {
+    match code {
+        3 => if rtl { 2 } else { 1 },
+        4 => if rtl { 1 } else { 2 },
+        c => c,
+    }
+}
+
+/// AETHERRTLFLOATSTART (SR1157): css-logical-1 §3.2 `clear: inline-start | inline-end` (codes 4 / 5 on
+/// `PaintStyle::clear`) resolved to the physical side `clear_floats` compares (1 left, 2 right; 3 both and 0 none pass
+/// through) against the clearing box's containing block direction `rtl`.
+pub fn clear_side(code: u8, rtl: bool) -> u8 {
+    match code {
+        4 => if rtl { 2 } else { 1 },
+        5 => if rtl { 1 } else { 2 },
+        c => c,
+    }
+}
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): an inline-axis logical side keeps its logical name in font_rel for the rtl resolver (named tail block) ----
+
+/// AETHERLOGICALDIRATTR (SR1172): css-logical-1 §2 — an inline-axis side logical in horizontal-tb on an element with no
+/// declared `direction` yet still writes the ltr physical side (today's result), but its `PaintStyle::font_rel` entry
+/// is the LOGICAL declaration, so `tree::logical_dir_resolve` can re-map it once the used direction (the `dir`
+/// attribute, inheritance) is known. Takes font_rel aside for the nested physical writes: `Some(saved)` when kept.
+fn logical_dir_keep<H: Host>(inline: bool, mode: u8, style: &mut SpecifiedStyle<H>) -> Option<Option<Vec<(String, String)>>> {
+    (inline && !crate::writing::is_vertical(mode) && style.paint.rtl.is_none()).then(|| style.paint.font_rel.take())
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): puts back what [`logical_dir_keep`] took aside and, when a physical arm accepted the
+/// value (its nested `font_rel_record` survived), records `(prop, value)` last: one entry per property, in cascade
+/// order beside the physical declarations (css-logical-1 §4: the later of a logical and a physical one wins).
+fn logical_dir_store<H: Host>(kept: Option<Option<Vec<(String, String)>>>, prop: &str, value: &str, style: &mut SpecifiedStyle<H>) {
+    let Some(saved) = kept else { return };
+    let accepted = style.paint.font_rel.as_ref().is_some_and(|l| !l.is_empty());
+    style.paint.font_rel = saved;
+    if accepted {
+        let list = style.paint.font_rel.get_or_insert_with(Vec::new);
+        list.retain(|(p, _)| p != prop);
+        list.push((prop.to_string(), value.to_string()));
+    }
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): the box-side family (`margin` / `padding` / `inset` / `border`) of an inline-axis
+/// logical property (`padding-inline-start`, `border-inline-end-width`, `margin-inline`), else None.
+pub(crate) fn logical_inline_family(prop: &str) -> Option<&'static str> {
+    ["margin", "padding", "inset", "border"]
+        .into_iter()
+        .find(|fam| prop.strip_prefix(fam).and_then(|r| r.strip_prefix('-')).is_some_and(|r| r.starts_with("inline")))
+}
+
+/// AETHERLOGICALDIRATTR (SR1172): whether a `font_rel` entry `prop` writes a side of family `fam` (physical, shorthand
+/// or logical): the declarations [`logical_inline_family`]'s resolver replays.
+pub(crate) fn logical_family_member(fam: &str, prop: &str) -> bool {
+    match fam {
+        "inset" => matches!(prop, "inset" | "top" | "right" | "bottom" | "left") || prop.starts_with("inset-"),
+        "border" => prop.starts_with("border") && !matches!(prop, "border-radius" | "border-spacing"),
+        _ => prop == fam || prop.strip_prefix(fam).is_some_and(|r| r.starts_with('-')),
+    }
+}
+
+// ---- AETHERCSSOMTEXTJUSTIFYCOLUMN (LEDGER SR1179): the computed keyword of a text-justify code (named tail block) ----
+
+/// AETHERCSSOMTEXTJUSTIFYCOLUMN (SR1179): the inverse of [`text_justify_code`] (0 auto 1 none 2 inter-word
+/// 3 inter-character), the ONE keyword table getComputedStyle's `text-justify` column reads; the legacy `distribute`
+/// parses to 3 and so computes to `inter-character` (Chromium's serialization).
+pub fn text_justify_word(code: u8) -> &'static str {
+    ["auto", "none", "inter-word", "inter-character"].get(code as usize).copied().unwrap_or("auto")
+}
+
+// ---- AETHERCSSTEXTDECORATIONLINECSSWIDE (LEDGER SR1182): revert on text-decoration-line erases the line set to the tag road (named tail block) ----
+
+/// AETHERCSSTEXTDECORATIONLINECSSWIDE (SR1182): css-cascade-4 §7.3 on the NON-inherited text-decoration-line: `initial` /
+/// `unset` are `none` ([`noninherited_initial`]'s row: all three flags Some(false), over the tag default); `revert` is the
+/// UA value, the tag road (a / u underline: `default_underline`, `ins` too since SR1203; s / strike / del line-through), so [`apply_revert_spec`] sets this `revert_spec`
+/// bit and [`erase_reverted`] erases underline / line_through / overline to None, here and over an earlier rule in
+/// `merge_specified`. `inherit` writes `INHERIT_BOX_DECO_LINE` instead (SR1189: the parent's computed set at tree build).
+pub const REVERT_DECO_LINE: u32 = 1 << 14;
+
+// ---- AETHERTEXTALIGNALL (LEDGER SR1185): css-text-4 §6.1 text-align-all and justify-all through ONE text-align table (named tail block) ----
+
+/// AETHERTEXTALIGNALL (SR1185): the `text-align` keyword table, extracted verbatim from the arm so its css-text-4 §6.1
+/// longhand `text-align-all` writes the SAME code into the SAME store. Codes: 0 start, 1 center, 2 right, 3 end, 4 left,
+/// 5 -webkit-center, 6 -webkit-right, 7 -webkit-left, 8 justify — start/end resolve against `direction` (css-text-3 §6.1)
+/// where lines are placed (layout::inline). AETHERCENTERLAYOUT (SR421): -webkit-center (5) / -webkit-right (6) also place
+/// narrow block children (tree.rs `place_narrow_blocks`); the inline formatter reads them as center / right.
+/// AETHERTEXTALIGNCODES (SR724): -webkit-left (7, Blink's align=left) is the physical left: blocks stay left in rtl.
+/// AETHERTEXTALIGNJUSTIFY (SR1057): justify is its own code 8 (inline::justify_line). The legacy -webkit-* / -moz-* words
+/// and -webkit-match-parent are `text-align` spellings only: under `text-align-all` they are recorded and dropped.
+/// css-text-4 §6.1: match-parent is the parent's value — inheritance, which an unspecified text-align already is (the
+/// parent's start/end against ITS direction is the nuance left: AETHER-TEXT-ALIGN-MATCH-PARENT owed). The CSS-wide
+/// words leave the field unspecified; anything else records `<prop>:<value>` (`text-align:<v>` exactly as before).
+fn text_align_code<H: Host>(prop: &str, value: &str) -> Option<u8> {
+    let legacy = prop == "text-align";
+    match value {
+        "start" => Some(0),
+        "center" => Some(1),
+        "right" => Some(2),
+        "end" => Some(3),
+        "left" => Some(4),
+        "-webkit-center" | "-moz-center" if legacy => Some(5),
+        "-webkit-right" | "-moz-right" if legacy => Some(6),
+        "-webkit-left" | "-moz-left" if legacy => Some(7),
+        "justify" => Some(8),
+        "inherit" | "initial" | "unset" | "revert" | "match-parent" => None,
+        "-webkit-match-parent" if legacy => None,
+        other => {
+            H::record_css(&format!("{}:{}", prop, other));
+            None
+        }
+    }
+}
+
+/// AETHERTEXTALIGNALL (SR1185): the `text-align` / `text-align-all` arm. A code writes the box's own row justify (1 / 5
+/// center, 2 / 3 / 6 end, else start: the arm's mapping before the extraction) and the inherited `paint.text_align`.
+/// `text-align` does NOT reset `text-align-last` (Chromium ships no text-align-all and keeps text-align-last: pinned).
+/// `text-align: justify-all` (the shorthand only) is justify plus `text_align_last` 8, the code SR1062's
+/// `last_line_align` stretches; built without a live Chromium check (Chromium does not list justify-all).
+fn text_align_apply<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>) {
+    let all = prop == "text-align" && value == "justify-all";
+    let Some(code) = text_align_code::<H>(prop, if all { "justify" } else { value }) else {
+        return;
+    };
+    style.justify = Some(match code {
+        1 | 5 => taffy::style::JustifyContent::CENTER,
+        2 | 3 | 6 => taffy::style::JustifyContent::END,
+        _ => taffy::style::JustifyContent::START,
+    });
+    style.paint.text_align = Some(code);
+    if all {
+        style.paint.text_align_last = Some(8);
+    }
+}
+
+// ---- AETHERBORDERRADIUSELLIPTICALPAINT (LEDGER SR1195): the vertical radii (named tail block) ----
+/// css-backgrounds-3 §5.1: the vertical radii of `border-radius: h{1,4} [ / v{1,4} ]`. Outer None: an invalid `/` list (the
+/// declaration drops). Inner None: every corner circular and px only (`radius_v == radius`, the painter's old road).
+fn radius_v_list(h: &[f32; 4], vert: Option<&str>, cx: &ParseCx) -> Option<Option<[f32; 4]>> {
+    let Some(vert) = vert else { return Some(radius_v_norm(h, *h)) };
+    let p: Vec<f32> = split_top_level(vert).into_iter().map(|v| parse_radius(v, cx)).collect::<Option<_>>()?;
+    let v = match p.as_slice() {
+        [a] => [*a; 4],
+        [a, b] => [*a, *b, *a, *b],
+        [a, b, c] => [*a, *b, *c, *b],
+        [a, b, c, d] => [*a, *b, *c, *d],
+        _ => return None,
+    };
+    Some(radius_v_norm(h, v))
+}
+
+/// A corner longhand `h [v]`: its vertical radius is the second component, else the first; the other corners keep theirs.
+fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str, cx: &ParseCx) -> Option<[f32; 4]> {
+    let mut v = prior.unwrap_or(*r);
+    v[i] = split_top_level(value).get(1).and_then(|s| parse_radius(s, cx)).unwrap_or(r[i]);
+    radius_v_norm(r, v)
+}
+
+/// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
+fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
+    if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
 }

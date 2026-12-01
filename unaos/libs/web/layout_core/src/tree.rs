@@ -167,7 +167,7 @@ pub fn is_inline(name: &str) -> bool {
         "a" | "span" | "b" | "strong" | "i" | "em" | "u" | "s" | "code" | "small" | "big"
             | "sup" | "sub" | "label" | "abbr" | "cite" | "q" | "time" | "img" | "wbr" | "br"
             | "video" | "audio"
-            | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt"
+            | "mark" | "del" | "ins" | "strike" | "var" | "dfn" | "kbd" | "samp" | "tt" | "acronym"
             | "bdi" | "bdo" | "data" | "output" | "nobr" | "font" | "ruby"
             | "td" | "th" | "button" | "input" | "select"
     )
@@ -1131,7 +1131,7 @@ pub fn default_weight(tag: &str, inherited: u16) -> u16 {
 }
 
 /// The inherited direction unless the element's `dir` attribute sets it (HTML §3.2.6.4 → the UA sheet's
-/// `[dir=rtl] { direction: rtl }`).
+/// `[dir=rtl] { direction: rtl }`); `dir=auto` takes [`dir_auto_rtl`] (AETHERDIRAUTOFIRSTSTRONG SR1165).
 pub fn default_rtl<N: DomNode>(node: &N, inherited: bool) -> bool {
     if !node.is_element() {
         return inherited;
@@ -1139,7 +1139,7 @@ pub fn default_rtl<N: DomNode>(node: &N, inherited: bool) -> bool {
     match node.attr("dir").map(|d| d.trim().to_ascii_lowercase()) {
         Some(d) if d == "rtl" => true,
         Some(d) if d == "ltr" => false,
-        _ => inherited,
+        Some(d) if d == "auto" => dir_auto_value_strong(node).map_or_else(|| dir_auto_rtl(node, inherited), |s| s.unwrap_or(false)), _ => inherited, // AETHERDIRAUTOINPUTVALUE (SR1199): a text control's value, empty -> ltr
     }
 }
 
@@ -1171,6 +1171,7 @@ pub fn default_font_size(tag: &str, inherited: f32) -> f32 {
         "h5" => inherited * 0.83,
         "h6" => inherited * 0.67,
         "small" => inherited / 1.2,
+        "big" => inherited * 1.2, // AETHERUAINSUNDERLINE (SR1203): html.css `big { font-size: larger }`
         "input" | "select" | "textarea" | "button" => CONTROL_FONT_PX,
         // vertical-align: super/sub with font-size: smaller (html.css).
         "sup" | "sub" => inherited / 1.2,
@@ -1186,7 +1187,7 @@ pub fn default_font_size(tag: &str, inherited: f32) -> f32 {
 /// anywhere down the tree still wins.
 fn propagate_text_align<H: Host>(tree: &mut LayoutTree<H>) {
     fn walk<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, inherited: Option<u8>) {
-        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); rtl_start_blocks(tree, id, effective);
+        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); logical_dir_resolve(tree, id); rtl_start_blocks(tree, id, effective); float_logical_align(tree, id);
         if let Some(align) = effective.filter(|&a| a != 0 && a != 4 && a != 7 && a != 8) {
             if let Ok(st) = tree.taffy.style(id) {
                 let mut st = st.clone();
@@ -1244,8 +1245,8 @@ fn place_narrow_blocks<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, ali
         }
         let Some(tag) = tree.node_map.get(&k).and_then(|n| n.tag()) else { continue };
         let table = tag == "table";
-        if (!table && is_table_part(&tag)) || (!table && (kst.size.width.is_auto() || kst.size.width == Dimension::percent(1.0))) {
-            continue;
+        if (!table && is_table_part(&tag)) || (!table && ((kst.size.width.is_auto() && !(author_maxwidth(tree, k, &kst) && to != taffy::style::AlignSelf::START)) || (kst.size.width == Dimension::percent(1.0) && !crate::blockwidth::centred_maxwidth(&kst, Some(to))))) {
+            if !table && kst.size.width.is_auto() && !is_table_part(&tag) && tree.paint_map.get(&k).and_then(|p| p.float).unwrap_or(0) == 0 && !centres_as_block(tree, k) { let mut n = kst; n.align_self = Some(taffy::style::AlignSelf::STRETCH); tree.rule_align.insert(k, taffy::style::AlignSelf::STRETCH); let _ = tree.taffy.set_style(k, n); } continue; // AETHERCENTERAUTOWIDTH (SR1159)
         }
         let mut n = kst;
         n.align_self = Some(to); tree.rule_align.insert(k, to);
@@ -1892,7 +1893,7 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                 if let Some(st) = paint.and_then(|p| p.stretch) {
                     size.stretch = st;
                 }
-                size.mode.rtl = paint.and_then(|p| p.rtl).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_DIRECTION, inherited.mode.rtl, |r| default_rtl(dom_node, r)));
+                size.mode.rtl = paint.and_then(|p| p.rtl).unwrap_or_else(|| crate::paint::or_tag(paint, crate::paint::INHERIT_DIRECTION, inherited.mode.rtl, |r| default_rtl(dom_node, r))); size.mode.rtl = plaintext_rtl(dom_node, unicode_bidi_tag(tag, paint.and_then(|p| p.unicode_bidi), dom_node), size.mode.rtl);
                 if let Some(tt) = paint.and_then(|p| p.text_transform) {
                     size.text_transform = tt;
                 }
@@ -2741,7 +2742,7 @@ fn clear_floats<H: Host>(tree: &LayoutTree<H>, root: taffy::NodeId, h: f32) -> f
     let Some(clear) = kids
         .last()
         .filter(|k| is_generated_box(tree, **k))
-        .and_then(|k| tree.paint_map.get(k).and_then(|p| p.clear))
+        .and_then(|k| tree.paint_map.get(k).and_then(|p| p.clear)).map(|c| crate::css::clear_side(c, is_rtl(tree, root)))
         .filter(|&c| c != 0)
     else {
         return h;
@@ -2750,7 +2751,7 @@ fn clear_floats<H: Host>(tree: &LayoutTree<H>, root: taffy::NodeId, h: f32) -> f
     let mut bottom = h;
     for f in &il.frags {
         let inline::Frag::Atomic { node, y, .. } = f else { continue };
-        let side = tree.paint_map.get(node).and_then(|p| p.float).unwrap_or(0);
+        let side = crate::css::float_side(tree.paint_map.get(node).and_then(|p| p.float).unwrap_or(0), is_rtl(tree, tree.taffy.parent(*node).unwrap_or(root)));
         if side == 0 || (clear != 3 && clear != side) {
             continue;
         }
@@ -2841,7 +2842,7 @@ fn block_auto(d: Dimension) -> bool {
 }
 
 /// The document-space border-box origin of `id` as taffy placed it (the parent chain's `location` sum).
-fn chain_origin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId) -> (f32, f32) {
+pub fn chain_origin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId) -> (f32, f32) {
     let (mut x, mut y) = (0.0f32, 0.0f32);
     let mut cur = Some(id);
     while let Some(n) = cur {
@@ -3001,7 +3002,7 @@ fn record_fixed<H: Host>(tree: &mut LayoutTree<H>, saved: &[FixedSaved]) {
 /// `parent` (anonymous boxes carry none and are skipped). Returns that rectangle in document space, as
 /// [`fixed_viewport`] measures its parent's area; None when `parent` itself is positioned (taffy already lays the
 /// box against it).
-fn abs_containing_block<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<(f32, f32, f32, f32)> {
+pub fn abs_containing_block<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<(f32, f32, f32, f32)> {
     let positioned = |n: taffy::NodeId| matches!(tree.paint_map.get(&n).and_then(|p| p.position_kind), Some(1..=4));
     if positioned(parent) {
         return None;
@@ -3791,7 +3792,7 @@ fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, 
         let Some(parent) = parent else { continue };
         let (Ok(parent_style), Ok(child_style)) = (tree.taffy.style(parent).cloned(), tree.taffy.style(id).cloned()) else { continue };
         let parent_paint = tree.paint_map.get(&parent).cloned().unwrap_or_default();
-        let patch = inherit_box(spec, &parent_style, &parent_paint, is_inline_level(tree, parent));
+        let patch = inherit_box(spec, &parent_style, &parent_paint, is_inline_level(tree, parent), tree.node_map.get(&parent)); // SR1189: the parent's node for the tag roads
         let mut child_style = child_style;
         patch.fold_into(&mut child_style);
         let _ = tree.taffy.set_style(id, child_style);
@@ -3811,7 +3812,7 @@ fn inherit_box_pass<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, 
 /// AETHERCSSWIDENONINHERITEDINHERIT (SR1007): the patch that gives `child` its parent's resolved value for each family
 /// it explicitly inherits, ONE line per family. Display keeps the child's own flex-direction / -wrap / align-items for
 /// `fold_into`; a parent with no border is `border: none`, one with no background colour is transparent.
-fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H>, inline_parent: bool) -> SpecifiedStyle<H> {
+fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H>, inline_parent: bool, pn: Option<&H::Node>) -> SpecifiedStyle<H> {
     let bits = child.inherits_box();
     let mut p = SpecifiedStyle::<H>::default();
     let (margin, padding) = ([ps.margin.top, ps.margin.right, ps.margin.bottom, ps.margin.left], [ps.padding.top, ps.padding.right, ps.padding.bottom, ps.padding.left]);
@@ -3832,6 +3833,11 @@ fn inherit_box<H: Host>(child: &SpecifiedStyle<H>, ps: &Style, pp: &PaintStyle<H
     if bits & css::INHERIT_BOX_BACKGROUND_COLOR != 0 {
         (p.paint.background, p.paint.bg_alpha) = (pp.background, pp.bg_alpha.or(pp.background.is_none().then_some(0.0)));
     }
+    let ptag = pn.and_then(|n| n.tag()).unwrap_or_default(); // SR1189: the parent's own line set / unicode-bidi as render computes it (its declared value, else its tag road)
+    if bits & css::INHERIT_BOX_DECO_LINE != 0 {
+        (p.paint.underline, p.paint.line_through, p.paint.overline) = (Some(pp.underline.unwrap_or_else(|| pn.is_some_and(|n| ua_underline_style(&ptag, n).is_some()))), Some(pp.line_through.unwrap_or_else(|| default_line_through(&ptag, false))), Some(pp.overline.unwrap_or(false)));
+    }
+    if bits & css::INHERIT_BOX_UNICODE_BIDI != 0 { p.paint.unicode_bidi = Some(pn.map_or(pp.unicode_bidi.unwrap_or(0), |n| unicode_bidi_tag(&ptag, pp.unicode_bidi, n))); } // SR1160's one table (own value first), composed at the fold
     p
 }
 
@@ -4046,4 +4052,268 @@ pub fn font_units<F: Fonts + ?Sized>(fonts: &F, sel: FontSel, fs: f32, root_fs: 
     let ex = fonts.x_height(sel, fs);
     let ch = fonts.measure("0", &Adv::new(sel, fs, 0.0));
     (fs, root_fs, if ex > 0.0 { ex } else { fs * 0.5 }, ch)
+}
+
+// ---- AETHERCENTERAUTOWIDTH (LEDGER SR1159): which blocks the centring road centres (named tail block) ----
+
+/// AETHERCENTERAUTOWIDTH (SR1159): whether in-flow block child `k` is one the text-align centring road (`<center>`,
+/// `align=center`, `-webkit-center`, and the column's align_items CENTER / END) may move, or whether it fills its line.
+/// Blink's -webkit-center moves only a block narrower than its containing block; CSS 2.1 §10.3.3 makes a non-replaced
+/// `width: auto` block exactly as wide as the line, so it never moves. True for: a definite width (not auto, not the
+/// builder's 100% placeholder), a max-width (clamped narrower; owed AETHER-CENTER-MAXWIDTH), a table (shrink-to-fit,
+/// §17.5.2), a replaced or widget element (intrinsic width, §10.3.4), and an author flex / grid container (left as it
+/// was: owed AETHER-CENTER-AUTOWIDTH-FLEX-CHILD). `place_narrow_blocks` gives every other auto-width block STRETCH.
+pub(crate) fn centres_as_block<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId) -> bool {
+    let Ok(st) = tree.taffy.style(k) else { return true };
+    let tag = tree.node_map.get(&k).and_then(|n| n.tag()).unwrap_or_default();
+    (!st.size.width.is_auto() && st.size.width != Dimension::percent(1.0))
+        || !st.max_size.width.is_auto()
+        || centres_intrinsic(tree, k, st, &tag)
+}
+
+/// AETHERCENTERAUTOWIDTH (SR1159): the align-self the centring road last wrote on box `id` (its `rule_align` mark),
+/// None when the rule holds no mark for it; read by the center_layout tests to see the undo road clear a mark.
+pub fn rule_align_mark<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId) -> Option<taffy::style::AlignSelf> {
+    tree.rule_align.get(&id).copied()
+}
+
+// ---- AETHERBIDIPLAINTEXT (LEDGER SR1160): unicode-bidi: plaintext takes its paragraph direction from the first strong character (named tail block) ----
+
+/// AETHERBIDIPLAINTEXT (SR1160): the `unicode-bidi` code an element takes (`css::unicode_bidi_code`'s codes): its own
+/// declared value `own`, else Blink's UA defaults: html.css `bdo { unicode-bidi: isolate-override }` (4), `bdi, output
+/// { unicode-bidi: isolate }` (2), and the `dir` presentation attribute on any other element (HTMLElement::
+/// CollectStyleForPresentationAttribute: isolate, `dir=auto` on pre / textarea plaintext 5); else normal (0). Not
+/// inherited. Moved from render's `unicode_bidi_of` (SR1008) so pass 1 and the painter read ONE road.
+pub fn unicode_bidi_tag<N: DomNode>(tag: &str, own: Option<u8>, node: &N) -> u8 {
+    if let Some(u) = own {
+        return u;
+    }
+    match tag {
+        "bdo" => 4,
+        "bdi" | "output" => 2,
+        _ => match node.attr("dir").map(|d| d.trim().to_ascii_lowercase()) {
+            Some(d) if d == "auto" && matches!(tag, "pre" | "textarea") => 5,
+            Some(_) => 2,
+            None => 0,
+        },
+    }
+}
+
+/// AETHERBIDIPLAINTEXT (SR1160): the paragraph direction inside an element whose `unicode-bidi` code is `ub`, given its
+/// direction `rtl` (css-writing-modes-3 §2.2, UAX #9 P2-P3): under plaintext (5) the first strong character of its
+/// content ([`first_strong_rtl`]), else `rtl`; every other code returns `rtl` without scanning. Read where the direction
+/// is decided: pass 1's `mode.rtl` (the inline formatter's `align_code` and the measurer) and render's `inherited.rtl`
+/// (the painter's shaper), so measure and paint agree. The computed `direction` is not changed. Per BLOCK: the first
+/// strong character of the whole content decides every line (AETHER-BIDI-PLAINTEXT-PER-LINE owed).
+pub fn plaintext_rtl<N: DomNode>(node: &N, ub: u8, rtl: bool) -> bool {
+    if ub != 5 {
+        return rtl;
+    }
+    dir_auto_value_strong(node).unwrap_or_else(|| first_strong_rtl(node, &|tag: &str, c: &N| matches!(tag, "script" | "style") || matches!(unicode_bidi_tag(tag, None, c), 2 | 4 | 5))).unwrap_or(rtl) // AETHERDIRAUTOINPUTVALUE (SR1199): a dir=auto textarea's paragraph reads its value
+}
+
+/// AETHERBIDIPLAINTEXT (SR1160): UAX #9 P2 over the DOM: the first character of Bidi_Class L (Some(false)) or R / AL
+/// (Some(true)) among `node`'s text descendants in tree order, stopping there; None when there is none. A descendant
+/// element for which `skip(tag, el)` holds is skipped whole: [`plaintext_rtl`] passes P2's isolates (bdi, output, bdo, any
+/// `dir=`: [`unicode_bidi_tag`] 2 / 4 / 5 with no author value, and script / style), [`dir_auto_rtl`] HTML's auto list
+/// (SR1165). Bidi_Class is font_core's UCD table.
+pub fn first_strong_rtl<N: DomNode>(node: &N, skip: &dyn Fn(&str, &N) -> bool) -> Option<bool> {
+    for c in node.children() {
+        if c.is_text() {
+            if let Some(r) = first_strong_text(&c.text()) { return Some(r); } // AETHERDIRAUTOINPUTVALUE (SR1199): the ONE char scanner, shared with a control's value
+        } else if c.is_element() {
+            let tag = c.tag().unwrap_or_default().to_ascii_lowercase();
+            if skip(tag.as_str(), &c) {
+                continue;
+            }
+            if let Some(r) = first_strong_rtl(&c, skip) {
+                return Some(r);
+            }
+        }
+    }
+    None
+}
+
+// ---- AETHERDIRAUTOFIRSTSTRONG (LEDGER SR1165): dir=auto takes its direction from the first strong character (named tail block) ----
+
+/// AETHERDIRAUTOFIRSTSTRONG (SR1165): HTML §3.2.6.4, the directionality of an element in the auto state: the first strong
+/// character (Bidi_Class L ltr, R / AL rtl) of its text in tree order, skipping bdi, script, style and textarea
+/// descendants and any descendant whose `dir` is in a defined state (ltr / rtl / auto); none found: `parent_rtl`, the
+/// parent's direction (ltr at the root). Read through [`default_rtl`]'s `auto` arm, so pass 1, the painter, the computed
+/// `direction` column and [`is_rtl`]'s probe pair agree; ONE walk with SR1160's [`first_strong_rtl`]. A textarea scans its
+/// default text (its children); the live input / textarea value is not reachable from the node (AETHER-DIR-AUTO-INPUT-VALUE).
+pub fn dir_auto_rtl<N: DomNode>(node: &N, parent_rtl: bool) -> bool {
+    first_strong_rtl(node, &|tag: &str, c: &N| matches!(tag, "bdi" | "script" | "style" | "textarea") || c.attr("dir").is_some_and(|d| matches!(d.trim().to_ascii_lowercase().as_str(), "ltr" | "rtl" | "auto"))).unwrap_or(parent_rtl)
+}
+
+// ---- AETHERRTLFLOATSTART (LEDGER SR1157): a block-level logical float's align-self follows its containing block's direction (named tail block) ----
+
+/// AETHERRTLFLOATSTART (SR1157): the `float` arm writes a logical float's align-self (START for inline-start, END for
+/// inline-end) before direction is known, i.e. the ltr resolution; this re-derives it in the prepass walk from the code
+/// and the containing block's direction through [`crate::css::float_side`] (a block-level float among block siblings
+/// is placed by that align-self: taffy's START is the physical left). Written only when it differs, so in ltr nothing
+/// moves, and a restyle back to ltr writes the parse value again. Physical floats (1 / 2) are never touched.
+fn float_logical_align<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
+    let Some(code) = tree.paint_map.get(&id).and_then(|p| p.float).filter(|f| matches!(f, 3 | 4)) else { return };
+    let cb = tree.taffy.parent(id).unwrap_or(id);
+    let want = if crate::css::float_side(code, is_rtl(tree, cb)) == 1 { taffy::style::AlignSelf::START } else { taffy::style::AlignSelf::END };
+    let Ok(st) = tree.taffy.style(id) else { return };
+    if st.align_self == Some(want) {
+        return;
+    }
+    let mut st = st.clone();
+    st.align_self = Some(want);
+    let _ = tree.taffy.set_style(id, st);
+}
+
+// ---- AETHERDIRAUTOINPUTVALUE (LEDGER SR1199): dir=auto on a text control reads its value (named tail block) ----
+
+/// AETHERDIRAUTOINPUTVALUE (SR1199): UAX #9 P2 over one string: Some(false) at the first Bidi_Class L, Some(true) at the
+/// first R / AL, None when it holds no strong character. The ONE char scanner: [`first_strong_rtl`]'s text arm and
+/// [`dir_auto_value_strong`]'s value both call it (HTML §3.2.6.4: "no character of type L anywhere before it").
+pub fn first_strong_text(s: &str) -> Option<bool> {
+    use font_core::bidi::BidiClass;
+    s.chars().find_map(|ch| match font_core::bidi::bidi_class(ch) {
+        BidiClass::L => Some(false),
+        BidiClass::R | BidiClass::AL => Some(true),
+        _ => None,
+    })
+}
+
+/// AETHERDIRAUTOINPUTVALUE (SR1199): HTML §3.2.6.4's auto-directionality form-associated elements: a `dir=auto` input in
+/// the Hidden, Text, Search, Telephone, URL, Email, Password, Submit Button, Reset Button or Button state (an unknown or
+/// missing type is Text) and a `dir=auto` textarea take their direction from their VALUE, not their text content:
+/// Some(first strong character of the value) — the caller reads None inside as ltr ([`default_rtl`]: an empty value or
+/// one with no strong character is ltr, the parent is not read; the placeholder is not the value) or as the element's
+/// direction ([`plaintext_rtl`]). The value is the ring's live one ([`DomNode::control_value`], the dirty value the user or
+/// a script set), else the default value (a textarea's text, an input's `value` attribute). None for every other node,
+/// which keeps SR1165's text walk; the hook is asked only for these controls.
+pub fn dir_auto_value_strong<N: DomNode>(node: &N) -> Option<Option<bool>> {
+    let tag = node.tag()?.to_ascii_lowercase();
+    if !matches!(tag.as_str(), "input" | "textarea") || !node.attr("dir").is_some_and(|d| d.trim().eq_ignore_ascii_case("auto")) {
+        return None;
+    }
+    let ty = node.attr("type").map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+    if tag == "input" && matches!(ty.as_str(), "number" | "range" | "color" | "checkbox" | "radio" | "file" | "image" | "date" | "month" | "week" | "time" | "datetime-local") {
+        return None;
+    }
+    let value = node.control_value().unwrap_or_else(|| if tag == "textarea" { node.text() } else { node.attr("value").unwrap_or_default() });
+    Some(first_strong_text(&value))
+}
+
+// ---- AETHERLOGICALDIRATTR (LEDGER SR1172): css-logical-1 §2 the inline-axis logical sides resolve against the box's used direction (named tail block) ----
+
+/// AETHERLOGICALDIRATTR (SR1172): the ONE resolver of the logical declarations `css::apply_logical` kept in
+/// `PaintStyle::font_rel` (an inline-axis side on an element with no declared direction, parsed as ltr). On a box whose
+/// used direction is rtl ([`is_rtl`]: the `dir` attribute, a later `direction`, inheritance) the physical sides the
+/// parse wrote go back to the property's initial value, every font_rel declaration of the touched families replays in
+/// cascade order through `css::apply_declaration` (the physical arms; the logical ones now map rtl), the spec folds
+/// through [`refold`], and font_rel keeps the replay's physical names, so the later font-relative / container-unit
+/// replays stay on the rtl side and a second prepass writes nothing. An ltr box returns at once (byte-identical).
+fn logical_dir_resolve<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
+    let Some(p) = tree.paint_map.get(&id) else { return };
+    let Some(list) = p.font_rel.as_ref() else { return };
+    let mut fams: Vec<&'static str> = Vec::new();
+    for (q, _) in list {
+        if let Some(f) = css::logical_inline_family(q).filter(|f| !fams.contains(f)) {
+            fams.push(f);
+        }
+    }
+    if fams.is_empty() || p.writing_mode.is_some_and(crate::writing::is_vertical) || !is_rtl(tree, id) {
+        return; // AETHER-LOGICAL-VERTICAL owed: a vertical box keeps its own-mode mapping
+    }
+    let list = list.clone();
+    let cx = ParseCx::new(tree.viewport.0, tree.viewport.1);
+    let mut spec = SpecifiedStyle::<H>::default();
+    if fams.contains(&"border") {
+        (spec.paint.border, spec.paint.border_style, spec.paint.border_width) = (p.border, p.border_style, p.border_width);
+    }
+    if fams.contains(&"inset") {
+        spec.paint.inset_px = p.inset_px; // merge_paint copies the side arrays whole: start from the box's own
+    }
+    for (q, v) in list.iter().filter(|(q, _)| css::logical_inline_family(q).is_some()) {
+        let mut probe = SpecifiedStyle::<H>::default();
+        probe.paint.rtl = Some(false);
+        css::apply_declaration(q, v, &mut probe, &cx);
+        for (side, _) in probe.paint.font_rel.unwrap_or_default() {
+            css::apply_declaration(&side, if side.ends_with("-width") { "medium" } else { "initial" }, &mut spec, &cx);
+        }
+    }
+    spec.paint.rtl = Some(true);
+    let member = |q: &str| fams.iter().any(|f| css::logical_family_member(f, q));
+    for (q, v) in list.iter().filter(|(q, _)| member(q)) {
+        css::apply_declaration(q, v, &mut spec, &cx);
+    }
+    spec.paint.rtl = None;
+    let replayed = spec.paint.font_rel.take().unwrap_or_default();
+    let mut kept: Vec<(String, String)> = list.iter().filter(|(q, _)| !member(q)).cloned().collect();
+    kept.extend(replayed);
+    refold(tree, id, spec);
+    if let Some(p) = tree.paint_map.get_mut(&id) {
+        p.font_rel = Some(kept);
+    }
+}
+
+// ---- AETHERCENTERMAXWIDTHAUTHORAUTO (LEDGER SR1196): an author width: auto + max-width block takes the placeholder road (named tail block) ----
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): the kinds [`centres_as_block`] names for their own width whatever their
+/// `width` / `max-width`: a table (shrink-to-fit, §17.5.2), a replaced or widget element (intrinsic width, §10.3.4), an
+/// author flex / grid container (owed AETHER-CENTER-AUTOWIDTH-FLEX-CHILD). Read by [`centres_as_block`] and [`author_maxwidth`].
+pub(crate) fn centres_intrinsic<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId, st: &Style, tag: &str) -> bool {
+    tag == "table"
+        || matches!(tag, "img" | "video" | "audio" | "canvas" | "iframe" | "embed" | "object" | "svg" | "input" | "select" | "textarea" | "button" | "meter" | "progress")
+        || tree.paint_map.get(&k).and_then(|p| p.flex_container) == Some(true)
+        || st.display == Display::Grid
+}
+
+/// AETHERCENTERMAXWIDTHAUTHORAUTO (SR1196): whether block child `k` (style `kst`) is an AUTHOR `width: auto` box with a
+/// max-width that CSS computes exactly as the no-declaration box (both `auto`), which the builder encodes as the 100%
+/// placeholder: not a float, an absolutely positioned / fixed box, a table part or a [`centres_intrinsic`] kind.
+/// [`place_narrow_blocks`] gives it SR1164's CENTER / END write and `blockwidth::walk` puts it on the placeholder road,
+/// so `<center><div style="width: auto; max-width: 300px">` is 300 wide at x 250 in 800 (Chromium), not its text's width.
+pub(crate) fn author_maxwidth<H: Host>(tree: &LayoutTree<H>, k: taffy::NodeId, kst: &Style) -> bool {
+    let paint = tree.paint_map.get(&k);
+    let tag = tree.node_map.get(&k).and_then(|n| n.tag()).unwrap_or_default();
+    kst.size.width.is_auto()
+        && !kst.max_size.width.is_auto()
+        && paint.and_then(|p| p.float).unwrap_or(0) == 0
+        && !paint.is_some_and(|p| matches!(p.position_kind, Some(2 | 3)))
+        && !is_table_part(&tag)
+        && !centres_intrinsic(tree, k, kst, &tag)
+}
+
+// ---- AETHERCSSWIDENONINHERITEDINHERIT (LEDGER SR1189): the a / u underline and unicode-bidi tag roads as shared readers (named tail block) ----
+
+/// AETHERCSSWIDENONINHERITEDINHERIT (SR1189): the UA underline by tag (html.css `a:any-link, u`; aether underlines every
+/// `a`): ONE reader for aether render's `inherit_element` and the `text-decoration-line: inherit` resolve in
+/// [`inherit_box`] (the parent's own line set).
+pub fn default_underline(tag: &str) -> bool {
+    matches!(tag, "a" | "u" | "ins") // SR1203: html.css `ins, u { text-decoration: underline }`
+}
+
+// ---- AETHERUAABBRTITLEDOTTED (LEDGER SR1207): the node-aware UA underline style and the UA vertical-align tag reader (named tail block) ----
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): the UA underline an element takes, by tag AND node: `Some(0)` (solid) for
+/// [`default_underline`]'s a / u / ins, `Some(2)` (dotted, [`css::deco_style_code`]'s code) for HTML §15.3.4
+/// `abbr[title], acronym[title] { text-decoration: dotted underline }`, else None. The ONE node-aware reader: aether
+/// render's `inherit_element` / `deco_ink`, the computed report and [`inherit_box`]'s `text-decoration-line: inherit`.
+pub fn ua_underline_style<N: DomNode>(tag: &str, node: &N) -> Option<u8> {
+    if default_underline(tag) {
+        Some(0)
+    } else if matches!(tag, "abbr" | "acronym") && node.has_attr("title") {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// AETHERUAABBRTITLEDOTTED (SR1207): html.css `sub { vertical-align: sub }`, `sup { vertical-align: super }` as
+/// [`PaintStyle::vertical_align`]'s (kind, value): the ONE UA table the inline layout's shift (an element with no author
+/// value), aether render's legacy shift and the CSSOM computed `vertical-align` read.
+pub fn default_vertical_align(tag: &str) -> Option<(u8, f32)> {
+    match tag {
+        "sup" => Some((2, 0.0)),
+        "sub" => Some((1, 0.0)),
+        _ => None,
+    }
 }

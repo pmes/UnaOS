@@ -84,7 +84,7 @@ pub struct PaintStyle<H: Host> {
     /// border-radius per corner [top-left, top-right, bottom-right,
     /// bottom-left]: px when >= 0, a fraction of the box width when < 0
     /// (-0.5 = 50%).
-    pub radius: Option<[f32; 4]>,
+    pub radius: Option<[f32; 4]>, /** AETHERBORDERRADIUSELLIPTICALPAINT (SR1195): vertical radii, same encoding (a % is of the box height); None = equal to `radius`, px only (css-backgrounds-3 §5.1). */ pub radius_v: Option<[f32; 4]>,
     /// white-space (css-text-3 §3): 0 normal, 1 nowrap, 2 pre, 3 pre-wrap,
     /// 4 pre-line, 5 break-spaces. Inherited.
     pub white_space: Option<u8>,
@@ -162,7 +162,7 @@ pub struct PaintStyle<H: Host> {
     /// 2 super, 3 middle, 4 text-top, 5 text-bottom, 6 top, 7 bottom,
     /// 8 a length in px (raise), 9 a percentage of line-height (fraction).
     pub vertical_align: Option<(u8, f32)>,
-    /// float: 0 none, 1 left, 2 right.
+    /// float: 0 none, 1 left, 2 right, 3 inline-start, 4 inline-end (SR1157: resolved by `css::float_side`).
     pub float: Option<u8>,
     /// opacity in [0, 1] (0 also sets `hidden`).
     pub opacity: Option<f32>,
@@ -185,8 +185,8 @@ pub struct PaintStyle<H: Host> {
     pub font_rel: Option<Vec<(String, String)>>,
     /// font-stretch in percent (css-fonts-4 §2.3).
     pub stretch: Option<u16>,
-    /// AETHERFONTSYNTHESISPROPERTY (SR750): css-fonts-4 §6 font-synthesis-weight / -style / -small-caps (SR772), Some(true) = auto.
-    pub synth_weight: Option<bool>, pub synth_style: Option<bool>, pub synth_small_caps: Option<bool>, pub small_caps: Option<Caps>, pub inherit: u32, pub revert: u32, // fold seam SR806/SR815
+    /// AETHERFONTSYNTHESISPROPERTY (SR750): css-fonts-4 §6 font-synthesis-weight / -style / -small-caps (SR772) / -position (SR1080: nothing paints it), Some(true) = auto.
+    pub synth_weight: Option<bool>, pub synth_style: Option<bool>, pub synth_small_caps: Option<bool>, pub synth_position: Option<bool>, pub small_caps: Option<Caps>, pub inherit: u32, pub revert: u32, // fold seam SR806/SR815
     /// word-spacing in px (css-text-3 §7.1).
     pub word_spacing: Option<f32>,
     /// direction: rtl (true) / ltr (false) (css-writing-modes-4 §2.1; `dir` maps onto it).
@@ -195,7 +195,7 @@ pub struct PaintStyle<H: Host> {
     pub text_shadows: Option<Vec<H::Shadow>>,
     /// AETHERGEN (SR71): the author-styled `::marker` of a list item (`generated::generate`).
     pub marker: Option<Rc<MarkerPaint>>,
-    /// clear (CSS 2.2 §9.5.2): 0 none, 1 left, 2 right, 3 both. Acted on for a generated clearfix
+    /// clear (CSS 2.2 §9.5.2): 0 none, 1 left, 2 right, 3 both, 4 inline-start, 5 inline-end (SR1157: `css::clear_side`). Acted on for a generated clearfix
     /// box at the end of an inline formatting context (`generated`, `clear_floats`).
     pub clear: Option<u8>,
     /// AETHERSTYLE2 (SR95): `transform` (css-transforms-1 §5) as its function list; empty = `none`.
@@ -324,7 +324,7 @@ impl<H: Host> Default for PaintStyle<H> {
             object_position: None,
             flex_container: None,
             border_style: None,
-            radius: None,
+            radius: None, radius_v: None,
             white_space: None, ws_collapse: None, ws_wrap: None,
             word_break: None,
             overflow_wrap: None,
@@ -356,7 +356,7 @@ impl<H: Host> Default for PaintStyle<H> {
             font_size_rel: None,
             used_font_size: None,
             font_rel: None,
-            stretch: None, synth_weight: None, synth_style: None, synth_small_caps: None, small_caps: None, inherit: 0, revert: 0,
+            stretch: None, synth_weight: None, synth_style: None, synth_small_caps: None, synth_position: None, small_caps: None, inherit: 0, revert: 0,
             word_spacing: None,
             rtl: None, unicode_bidi: None,
             text_shadows: None,
@@ -942,7 +942,7 @@ pub fn inherit_bit(prop: &str) -> u32 {
         "color" => INHERIT_COLOR,
         "white-space" | "white-space-collapse" | "text-wrap-mode" | "text-wrap" => INHERIT_WHITE_SPACE,
         "direction" => INHERIT_DIRECTION,
-        "list-style-type" | "list-style" => INHERIT_LIST_STYLE, "color-scheme" => INHERIT_COLOR_SCHEME, "text-underline-position" => INHERIT_UNDERLINE_POSITION, "caret-color" => INHERIT_CARET_COLOR, "text-underline-offset" => INHERIT_UNDERLINE_OFFSET,
+        "list-style-type" | "list-style" => INHERIT_LIST_STYLE, "color-scheme" => INHERIT_COLOR_SCHEME, "text-underline-position" => INHERIT_UNDERLINE_POSITION, "caret-color" => INHERIT_CARET_COLOR, "text-underline-offset" => INHERIT_UNDERLINE_OFFSET, "text-align-last" => INHERIT_TEXT_ALIGN_LAST, "text-justify" => INHERIT_TEXT_JUSTIFY,
         _ => 0,
     }
 }
@@ -962,7 +962,7 @@ impl<H: Host> PaintStyle<H> {
             | on(self.color.is_some(), INHERIT_COLOR)
             | on(self.white_space.is_some() || self.ws_collapse.is_some() || self.ws_wrap.is_some(), INHERIT_WHITE_SPACE)
             | on(self.rtl.is_some(), INHERIT_DIRECTION)
-            | on(self.list_style.is_some(), INHERIT_LIST_STYLE) | on(self.color_scheme.is_some(), INHERIT_COLOR_SCHEME) | on(self.underline_position.is_some(), INHERIT_UNDERLINE_POSITION) | on(self.caret_color.is_some(), INHERIT_CARET_COLOR) | on(self.underline_offset.is_some(), INHERIT_UNDERLINE_OFFSET)
+            | on(self.list_style.is_some(), INHERIT_LIST_STYLE) | on(self.color_scheme.is_some(), INHERIT_COLOR_SCHEME) | on(self.underline_position.is_some(), INHERIT_UNDERLINE_POSITION) | on(self.caret_color.is_some(), INHERIT_CARET_COLOR) | on(self.underline_offset.is_some(), INHERIT_UNDERLINE_OFFSET) | on(self.text_align_last.is_some(), INHERIT_TEXT_ALIGN_LAST) | on(self.text_justify.is_some(), INHERIT_TEXT_JUSTIFY)
     }
 
     /// AETHERCSSWIDELONGHANDS (SR815): this style explicitly inherits the field of `bit` (the bit is set and no later
@@ -998,7 +998,7 @@ impl<H: Host> PaintStyle<H> {
         if bits & INHERIT_COLOR != 0 { self.color = None; self.color_alpha = None; }
         if bits & INHERIT_WHITE_SPACE != 0 { self.white_space = None; self.nowrap = None; self.ws_collapse = None; self.ws_wrap = None; } // SR831: the arm's pair
         if bits & INHERIT_DIRECTION != 0 { self.rtl = None; }
-        if bits & INHERIT_LIST_STYLE != 0 { self.list_style = None; } if bits & INHERIT_COLOR_SCHEME != 0 { self.color_scheme = None; } if bits & INHERIT_UNDERLINE_POSITION != 0 { self.underline_position = None; } if bits & INHERIT_CARET_COLOR != 0 { self.caret_color = None; } if bits & INHERIT_UNDERLINE_OFFSET != 0 { self.underline_offset = None; }
+        if bits & INHERIT_LIST_STYLE != 0 { self.list_style = None; } if bits & INHERIT_COLOR_SCHEME != 0 { self.color_scheme = None; } if bits & INHERIT_UNDERLINE_POSITION != 0 { self.underline_position = None; } if bits & INHERIT_CARET_COLOR != 0 { self.caret_color = None; } if bits & INHERIT_UNDERLINE_OFFSET != 0 { self.underline_offset = None; } if bits & INHERIT_TEXT_ALIGN_LAST != 0 { self.text_align_last = None; } if bits & INHERIT_TEXT_JUSTIFY != 0 { self.text_justify = None; }
         self.inherit |= bits; self.revert &= !bits; // SR1028: a later inherit beats an earlier revert
     }
 
@@ -1243,3 +1243,17 @@ pub const INHERIT_UNDERLINE_OFFSET: u32 = 16384;
 /// [`OUTLINE_MEDIUM`] alias) and by css.rs `border_medium`. Before SR1084 the 3.0 lived as `OUTLINE_MEDIUM` and as
 /// border_medium's parse of the SR832 `"3px"` row.
 pub const LINE_WIDTH_MEDIUM: f32 = 3.0;
+
+// ---- AETHERTEXTALIGNLASTWIDE (LEDGER SR1168): the explicit inherit of text-align-last (named tail block) ----
+
+/// AETHERTEXTALIGNLASTWIDE (SR1168): `text-align-last` is inherited (css-text-3 §7.2; no tag road: tree.rs takes the
+/// parent's value for a None field), so `inherit` / `unset` / `revert` clear an earlier value through css.rs `css_wide`
+/// and `set_inherit` / `set_revert` in SR1116's [`INHERIT_UNDERLINE_OFFSET`] shape (the next free bit after its 16384).
+pub const INHERIT_TEXT_ALIGN_LAST: u32 = 32768;
+
+// ---- AETHERTEXTJUSTIFYWIDE (LEDGER SR1188): the explicit inherit of text-justify (named tail block) ----
+
+/// AETHERTEXTJUSTIFYWIDE (SR1188): `text-justify` is inherited (css-text-3 §7.4; no tag road: tree.rs takes the parent's
+/// value for a None field), so `inherit` / `unset` / `revert` clear an earlier value through css.rs `css_wide` and
+/// `set_inherit` / `set_revert` in SR1168's [`INHERIT_TEXT_ALIGN_LAST`] shape (the next free bit after its 32768).
+pub const INHERIT_TEXT_JUSTIFY: u32 = 65536;

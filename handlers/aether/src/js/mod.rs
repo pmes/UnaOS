@@ -331,6 +331,7 @@ pub(crate) struct PageState {
     /// JSPOS: console index of an uncaught error's line -> its frames and source excerpt (the devtools
     /// Console prints them under the line; `console_lines` stays the one-line form).
     pub console_details: HashMap<usize, String>,
+    realm: Realm, // AETHERJSREALMSTORESPERENGINE (SR1208): a parked engine's realm stores (junk while resident)
 }
 
 /// Bytes of page-script source kept for console excerpts.
@@ -551,7 +552,7 @@ pub fn option_selectedness(node: &NodeRef) -> Option<bool> {
 pub fn set_control_value(node: &NodeRef, value: String) {
     page(|p| {
         if is_page_node(p, node) {
-            p.values.insert(node.id().0, value);
+            p.values.insert(node.id().0, value); cssom::reset(); // AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
         }
     });
 }
@@ -778,7 +779,7 @@ pub(crate) fn rejection_handled(promise: Obj) {
 
 /// One page's script engine: a js_core VM whose realm carries the page's Window.
 pub struct Engine {
-    pub vm: Vm,
+    pub vm: Vm, page: PageSlot, // AETHERJSPAGEPERENGINE (SR1204): this engine's parked page (`PageScope`)
 }
 
 impl Engine {
@@ -790,7 +791,7 @@ impl Engine {
 
     pub fn with_viewport(document: NodeRef, width: f32, height: f32, external_css: Vec<String>) -> Engine {
         // Reset the page state (the previous page's wrappers die with its VM).
-        page(|p| {
+        let slot = adopt_page(); page(|p| {
             *p = PageState::default();
             p.doc = Some(document.document_node());
             p.viewport = (width, height);
@@ -878,13 +879,14 @@ impl Engine {
         clipboard::install(&mut vm);
         observers::install(&mut vm);
         typed_om::install(&mut vm);
-        Engine { vm }
+        Engine { vm, page: slot }
     }
 
     /// Evaluates one classic script in the page's realm (no `currentScript`). An uncaught exception is
     /// reported (window `error` event, console) and returned as `Err(message)`. A microtask checkpoint
     /// follows, as after any script.
     pub fn execute(&mut self, script: &str) -> Result<Value, String> {
+        let _pg = self.scope();
         match run_classic(&mut self.vm, script, "script") {
             Ok(v) => Ok(v),
             Err(e) => Err(self.error_message(&e)),
@@ -893,6 +895,7 @@ impl Engine {
 
     /// `execute`, with the completion value converted to a string.
     pub fn eval_string(&mut self, script: &str) -> Result<String, String> {
+        let _pg = self.scope();
         let v = self.execute(script)?;
         let vm = &mut self.vm;
         match enter(vm, "to-string", |vm| vm.to_string(&v).map(|s| s.to_rust())) {
@@ -904,6 +907,7 @@ impl Engine {
 
     /// `execute`, with the completion value converted to a number.
     pub fn eval_number(&mut self, script: &str) -> Result<f64, String> {
+        let _pg = self.scope();
         let v = self.execute(script)?;
         let vm = &mut self.vm;
         match enter(vm, "to-number", |vm| vm.to_number(&v)) {
@@ -914,12 +918,14 @@ impl Engine {
     }
 
     pub fn error_message(&mut self, e: &Value) -> String {
+        let _pg = self.scope();
         let vm = &mut self.vm;
         enter(vm, "error-string", |vm| vm.error_string(e)).unwrap_or_else(|| "js engine poisoned".to_string())
     }
 
     /// Points `location` and `document.URL` at `url` and the cookie accessor at its origin.
     pub fn set_location(&mut self, url: &str) {
+        let _pg = self.scope();
         page(|p| {
             p.url = url.to_string();
             let root = p.doc.as_ref().map(|d| d.id().0).unwrap_or(0);
@@ -930,6 +936,7 @@ impl Engine {
 
     /// A microtask checkpoint.
     pub fn checkpoint(&mut self) {
+        let _pg = self.scope();
         checkpoint(&mut self.vm);
     }
 
@@ -937,6 +944,7 @@ impl Engine {
     /// microtask checkpoint. Only what is queued at entry runs: a task queued by a task waits for the
     /// next turn. Returns how many ran.
     pub fn run_tasks(&mut self) -> usize {
+        let _pg = self.scope();
         let batch: Vec<Task> = page(|p| p.tasks.drain(..).collect());
         let mut n = 0;
         for t in batch {
@@ -965,6 +973,7 @@ impl Engine {
     /// One event-loop turn: queued tasks, then the timers due on the page clock (each its own task),
     /// each followed by a microtask checkpoint.
     pub fn tick(&mut self) -> usize {
+        let _pg = self.scope();
         let mut n = self.run_tasks();
         n += net::poll(&mut self.vm);
         n += broadcast::poll(&mut self.vm);
@@ -977,21 +986,25 @@ impl Engine {
     /// Dispatches a trusted `click` (a MouseEvent that bubbles) at `node`, with the element's activation
     /// behavior. Returns true when a listener or handler ran.
     pub fn click(&mut self, node: &NodeRef) -> bool {
+        let _pg = self.scope();
         events::user_click(&mut self.vm, node.id().0)
     }
 
     /// Fires a simple trusted event at `node`.
     pub fn fire(&mut self, node: &NodeRef, ty: &str, bubbles: bool) -> bool {
+        let _pg = self.scope();
         events::fire_simple(&mut self.vm, TargetKey::Node(node.id().0), ty, bubbles, false)
     }
 
     /// Runs the queued `requestAnimationFrame` callbacks in bounded passes.
     pub fn drain_raf(&mut self) {
-        window::drain_raf(&mut self.vm, 8);
+        let _pg = self.scope();
+        for _ in 0..8 { if engine_poisoned() || window::run_raf_pass(&mut self.vm) == 0 { break; } } // AETHERLIVELOOPAUDIT (SR1216): the load's bounded drain keeps what is still registered after its last pass: the live frame loop continues an animation loop
     }
 
     /// One animation frame: the callbacks registered so far. Returns how many ran.
     pub fn drain_raf_once(&mut self) -> usize {
+        let _pg = self.scope();
         let n = page(|p| p.raf.len());
         if n > 0 {
             window::run_raf_pass(&mut self.vm);
@@ -1003,12 +1016,14 @@ impl Engine {
 
     /// Whether tasks are queued.
     pub fn has_tasks(&self) -> bool {
+        let _pg = self.scope();
         page(|p| !p.tasks.is_empty())
     }
 
     /// Runs the queued network tasks (body chunks, socket messages, server-sent events, storage events
     /// from other documents). Returns how many ran.
     pub fn run_network_tasks(&mut self) -> usize {
+        let _pg = self.scope();
         net::poll(&mut self.vm) + broadcast::poll(&mut self.vm)
     }
 
@@ -1024,12 +1039,13 @@ impl Engine {
 
     /// Updates the viewport geometry and scroll offset layout queries answer against.
     pub fn set_viewport(&mut self, width: f32, height: f32, scroll: (f64, f64)) {
+        let _pg = self.scope();
         page(|p| {
             if p.viewport != (width, height) {
                 p.layout = None;
             }
             p.viewport = (width, height);
-            p.scroll = scroll;
+            p.scroll = crate::layout::pending_page_scroll().unwrap_or(scroll); // AETHERWINDOWSCROLLAPPLY (SR1177): the mirror holds a pending script scroll
         });
     }
 
@@ -1050,4 +1066,168 @@ pub fn dispatch_event(engine: &mut Engine, node: &NodeRef, event: &str) -> bool 
 /// Runs the queued `requestAnimationFrame` callbacks in bounded passes.
 pub fn drain_raf(engine: &mut Engine) {
     engine.drain_raf();
+}
+
+// ---- AETHERJSPAGEPERENGINE (LEDGER SR1204): the page state follows the engine running script (named tail block) ----
+
+/// AETHERJSPAGEPERENGINE (SR1204): an engine's own `PageState` while another engine's state is installed in [`PAGE`].
+type PageSlot = std::rc::Rc<RefCell<PageState>>;
+
+thread_local! {
+    /// Whose state [`PAGE`] holds (dead or empty: nobody's; the next install discards it).
+    static OWNER: RefCell<std::rc::Weak<RefCell<PageState>>> = RefCell::new(std::rc::Weak::new());
+    /// Test-only: how many scopes swapped (a single engine never does).
+    #[cfg(test)]
+    static SWAPS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn page_swaps() -> u64 {
+    SWAPS.with(Cell::get)
+}
+
+fn owner_is(target: Option<&PageSlot>) -> bool {
+    OWNER.with(|o| match (o.borrow().upgrade(), target) {
+        (Some(cur), Some(t)) => std::rc::Rc::ptr_eq(&cur, t),
+        (None, None) => true,
+        _ => false,
+    })
+}
+
+/// Installs `target`'s state into [`PAGE`]: the resident owner's state goes home to its slot (a dropped owner's is
+/// discarded), then `target`'s comes in. Called only at entry points, never under a `page()` borrow: a held borrow is
+/// a bug (debug asserts); release skips the install (PAGE stays as it is, the owner unchanged), never panics.
+fn install_page(target: Option<&PageSlot>) {
+    if owner_is(target) {
+        return;
+    }
+    PAGE.with(|p| {
+        let Ok(mut pg) = p.try_borrow_mut() else {
+            debug_assert!(false, "AETHERJSPAGEPERENGINE: js::PAGE borrowed across an engine switch");
+            return;
+        };
+        match OWNER.with(|o| o.borrow().upgrade()) {
+            Some(home) => { std::mem::swap(&mut *pg, &mut *home.borrow_mut()); realm_swap(&mut home.borrow_mut().realm) }
+            None => { drop(std::mem::take(&mut *pg)); realm_swap(&mut Realm::default()) }
+        }
+        if let Some(t) = target {
+            std::mem::swap(&mut *pg, &mut *t.borrow_mut()); realm_swap(&mut pg.realm);
+        }
+        OWNER.with(|o| *o.borrow_mut() = target.map(std::rc::Rc::downgrade).unwrap_or_default());
+    });
+}
+
+/// A new engine's slot, installed (the previous owner's state is parked in its own slot, not wiped).
+fn adopt_page() -> PageSlot {
+    let slot = PageSlot::default();
+    install_page(Some(&slot));
+    slot
+}
+
+/// While alive, [`PAGE`] holds its engine's state; on drop the previous resident is restored. Inactive (no swap)
+/// when the engine was already installed: nested entry and the single-engine case.
+pub struct PageScope {
+    prev: Option<std::rc::Weak<RefCell<PageState>>>,
+}
+
+impl Drop for PageScope {
+    fn drop(&mut self) {
+        if let Some(prev) = self.prev.take() {
+            install_page(prev.upgrade().as_ref());
+        }
+    }
+}
+
+impl Engine {
+    /// Installs this engine's page state for the scope's lifetime.
+    pub(crate) fn scope(&self) -> PageScope {
+        if owner_is(Some(&self.page)) {
+            return PageScope { prev: None };
+        }
+        #[cfg(test)]
+        {
+            SWAPS.with(|n| n.set(n.get() + 1));
+        }
+        let prev = OWNER.with(|o| o.borrow().clone());
+        install_page(Some(&self.page));
+        PageScope { prev: Some(prev) }
+    }
+}
+
+/// [`Engine::scope`] for an AetherEngine entry point (no engine: nothing installed).
+pub fn scope(engine: &Option<Engine>) -> Option<PageScope> {
+    engine.as_ref().map(Engine::scope)
+}
+
+// ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the realm stores follow the engine running script (named tail block) ----
+
+/// AETHERJSREALMSTORESPERENGINE (SR1208): one engine's per-VM realm stores (host-root free list, heap handles, realm ids
+/// and node-id maps) while another engine is resident. The stores' thread-locals stay (call sites unchanged): the same
+/// [`install_page`] that swaps [`PAGE`] exchanges them with this, parked in the engine's own `PageState`.
+#[derive(Default)]
+struct Realm {
+    free_roots: Vec<usize>,
+    domexc_proto: Option<Obj>,
+    is_trusted_getter: Option<Obj>,
+    last_hr: f64,
+    toggle_pending: HashMap<usize, bool>,
+    forms_helpers: forms::Helpers,
+    constructing: HashSet<usize>,
+    past_names: HashMap<usize, Vec<(String, usize)>>,
+    form_handler: Option<Obj>,
+    select_handler: Option<Obj>,
+    files: HashMap<usize, Vec<usize>>,
+    file_names: HashMap<usize, Vec<String>>,
+    selection: HashMap<usize, controls::Sel>,
+    custom: HashMap<usize, String>,
+    indeterminate: HashSet<usize>,
+    ranges: Vec<range::Live>,
+    iters: Vec<traversal::Iter>,
+    mutation_state: crate::dom::mutation::State, // AETHERJSREALMSTORESREST (SR1214): the rest of the stores, one line per store file
+    ce_registry: crate::dom::custom::Registry,
+    net: net::NetState,
+    parser: Option<Box<loader::ParserCtx>>, scripts: HashMap<usize, loader::ScriptRec>, opened: HashMap<usize, String>, external_async_running: u32, parsed_upto: usize,
+    armed: usize, idle: (u32, Vec<(u32, Option<u64>)>),
+    cascaded: Option<(u64, HashMap<html_core::NodeId, cssom::Block>)>, flushed: Option<cssom::Flushed>,
+    tracked: u32, top: Vec<(usize, u8)>,
+    fullscreen: Option<usize>,
+    pointer_pending: HashMap<i32, usize>, pointer_current: HashMap<i32, usize>, buttons: u16, prevent_mouse: bool,
+    activation_last: Option<f64>, activation_sticky: bool, activation_history: bool,
+    surfaces: HashMap<u32, crate::canvas::context::Canvas2D>, canvas_elements: HashMap<usize, u32>, gl: HashMap<u32, crate::canvas::GlSurface>,
+    import_map: importmap::ImportMap, resolved: Vec<(String, String, Option<String>)>,
+}
+
+/// Exchanges every realm store's thread-local with `r` (one line per store file).
+fn realm_swap(r: &mut Realm) {
+    idl::realm_swap(r);
+    events::realm_swap(r);
+    forms::realm_swap(r);
+    controls::realm_swap(r);
+    range::realm_swap(r);
+    traversal::realm_swap(r);
+    crate::dom::mutation::realm_swap(&mut r.mutation_state);
+    crate::dom::custom::realm_swap(&mut r.ce_registry);
+    net::realm_swap(r);
+    loader::realm_swap(r);
+    crate::event_loop::realm_swap(&mut r.armed, &mut r.idle);
+    cssom::realm_swap(r);
+    toplayer::realm_swap(r);
+    fullscreen::realm_swap(r);
+    pointer::realm_swap(r);
+    activation::realm_swap(r);
+    crate::canvas::realm_swap(&mut r.surfaces, &mut r.canvas_elements, &mut r.gl);
+    importmap::realm_swap(r);
+}
+
+/// A `RefCell` store's value and `v`, exchanged.
+pub(crate) fn swap_ref<T: 'static>(k: &'static std::thread::LocalKey<RefCell<T>>, v: &mut T) {
+    k.with(|c| std::mem::swap(&mut *c.borrow_mut(), v));
+}
+
+/// A `Cell` store's value and `v`, exchanged.
+pub(crate) fn swap_cell<T: Default + 'static>(k: &'static std::thread::LocalKey<Cell<T>>, v: &mut T) {
+    k.with(|c| {
+        let cur = c.take();
+        c.set(std::mem::replace(v, cur));
+    });
 }
