@@ -4607,3 +4607,37 @@ fn striasourcelistreverse_face_reverse() {
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
     println!("striasourcelistreverse: reverse E D C B A; by-time reverse C B D A E (ties reversed); composes with used time count find; refusals name reverse");
 }
+
+// ---- STRIASOURCELISTKEYS (LEDGER SR9736): Alt+x / Alt+Shift+X fire `source-list` / `source-list unused` (named tail block) ----
+
+/// On the synthetic cut with reel C added (no clip plays it): `Alt+x` (BrowserKey, GTK's spelling) does what `source-list`
+/// does (`source-list: A 4 clips, B 2 clips, C unused`), `Alt+Shift+X` what `source-list unused` does (`source-list unused:
+/// 1 source: C unused`); neither pushes an undo step, dirties the document or moves the timeline; `BrowserText("x")` is
+/// not taken; while the help shows, `Alt+x` only dismisses it (the note stays); `source-list` is a VERBS word and
+/// `source-list unused` is not; the keys help names each chord with a phrase.
+#[test]
+fn striasourcelistkeys_chords_fire_the_source_list() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut tl1 = tl0.clone();
+    tl1.add_source("C", 50);
+    let mut face = Face::new(EditorState::new(tl1.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+x".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list: A 4 clips, B 2 clips, C unused")));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+X".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("source-list unused: 1 source: C unused")));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl1));
+    assert!(!face.on(&bandy::SMessage::BrowserText("x".into())), "x is not a text key");
+    assert!(face.verb("help"));
+    assert!(face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+x".into())));
+    assert!(!face.help_shown(), "a taken key while the help shows dismisses it");
+    assert_eq!(face.note.as_deref(), Some("source-list unused: 1 source: C unused"), "the dismissing key is not applied");
+    assert!(VERBS.contains(&"source-list") && !VERBS.contains(&"source-list unused"));
+    let rows = help_rows();
+    for (k, a) in [("Alt+x", "source-list"), ("Alt+Shift+X", "source-list unused")] {
+        assert_ne!(help_phrase(a), a, "{a} has a phrase");
+        assert!(rows.iter().any(|(keys, p)| *p == help_phrase(a) && keys.split(" / ").any(|x| x == k)), "{k} {a}");
+    }
+    println!("striasourcelistkeys: Alt+x source-list: A 4 clips, B 2 clips, C unused; Alt+Shift+X source-list unused: 1 source: C unused");
+}

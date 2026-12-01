@@ -390,6 +390,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+Shift+U", "used"), ("Ctrl+Alt+Shift+N", "unused"), ("Ctrl+Alt+Shift+X", "purge-unused"), // STRIASOURCEUSEDKEYS (SR9373): GTK's Ctrl+Alt+Shift chords fire the parent chain's source words through Face::verb
+    ("Alt+x", "source-list"), // STRIASOURCELISTKEYS (SR9736): GTK's Alt+x fires the bare `source-list` word through Face::verb
+    ("Alt+Shift+X", "source-list unused"), // STRIASOURCELISTKEYS (SR9736): GTK's Alt+Shift+X fires `source-list unused` (the one argument row through Face::verb)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -499,7 +501,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "source-list unused" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIASOURCELISTKEYS (SR9736): the one argument row through Face::verb
             return self.verb(act);
         }
         let r = match act {
@@ -2608,6 +2610,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("used", "select the clips that play this clip's source range"), ("unused", "name the reels no clip plays"), ("purge-unused", "remove the reels no clip plays"), // STRIASOURCEUSEDKEYS (SR9373)
+    ("source-list", "note each source's clip count"), // STRIASOURCELISTKEYS (SR9736)
+    ("source-list unused", "note the sources no clip plays"), // STRIASOURCELISTKEYS (SR9736)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
