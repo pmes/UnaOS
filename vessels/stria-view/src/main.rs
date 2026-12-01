@@ -4482,6 +4482,7 @@ const WAIT_TICKS: u32 = 3000;
 /// STRIAWITNESSWAITMORE (SR9237): `wait:<kind>:<ticks>` sets the bound (`<ticks>` ASCII digits, a u32 of at least 1;
 /// [`WAIT_TICKS`] without it); a bad bound (empty, 0, a sign, a non-digit, an overflow, a further `:`) and `wait::<n>`
 /// are bad tokens.
+/// STRIAWITNESSWAITWATCH (SR9979): on a served face (`scan.thread`) every fps-th tick also runs one `watch` pass.
 fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Vec<SMessage>> {
     let (kind, bound) = match tok.strip_prefix("wait") {
         Some("") => ("", WAIT_TICKS),
@@ -4501,7 +4502,7 @@ fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Ve
         None => return None,
     };
     let frame = std::time::Duration::from_nanos(1_000_000_000 / face.state.timeline.fps().unwrap_or(25).max(1) as u64);
-    for _ in 0..bound {
+    for n in 0..bound { // STRIAWITNESSWAITWATCH (SR9979): n counts the ticks for the served 1 s watch pass (file tail)
         if !face.busy(kind) {
             return Some(Vec::new());
         }
@@ -4509,6 +4510,7 @@ fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Ve
         if face.clock_tick() {
             let _ = face.frames();
         }
+        striawitnesswaitwatch_pass(face, n, errors); // STRIAWITNESSWAITWATCH (SR9979): a served face runs SR9255's watch pass once every fps ticks, as `serve`'s 1 s arm does (file tail)
         if let Some(e) = face.last_error.take() {
             errors.push(e);
         }
@@ -4981,7 +4983,7 @@ mod striastatsmore_tests {
 // pass (acting tokens scan through `Face::on`, but a script could not ask for a quiet-input scan). `watch` calls the SAME
 // fn once, now, with no sleep; the reload verdict (`Face.note`, `watch: A: reloaded <n> bytes`) goes into the witness's
 // message row (`errors`), a refusal through `last_error` as before. Every face is armed at open (`with_reel_paths`), so
-// the token needs no `--served`. Owed: NLE-WITNESS-WAIT-WATCH, NLE-WITNESS-NOTE-JSON.
+// the token needs no `--served`. NLE-WITNESS-WAIT-WATCH BUILT by SR9979; NLE-WITNESS-NOTE-JSON BUILT by SR9268.
 
 /// `watch`: one idle reel-watch pass ([`Face::watch_wake`], what `serve`'s 1 s arm calls); a pass that moved the note to
 /// a `watch:` line pushes it to `errors`. Any other token is `None` (so `watchx` stays a bad token).
@@ -9170,5 +9172,79 @@ mod striawitnessjsonescrest_tests {
     fn striawitnessjsonescrest_no_swap_left() {
         let swap = ["replace('", "\"', \"'\")"].concat();
         assert!(!include_str!("main.rs").contains(&swap), "an inline quote swap is left");
+    }
+}
+
+// ---- STRIAWITNESSWAITWATCH (LEDGER SR9979): the served wait loop's 1 s watch pass (named tail block) ----
+// `serve` runs `Face::watch_wake` every second on its own arm; the witness's `wait` loop drove the clock and never ran it.
+// Now a served face (`scan.thread`, the field only `serve_threads` writes) runs SR9255's ONE watch fn, `watch_token`, once
+// every fps ticks of the wait loop (one second of frames at the timeline rate); its `watch:` verdict lands in errors. A face
+// that is not served, or a wait shorter than fps ticks, is byte-identical. Owed: NLE-WITNESS-WAIT-WATCH-WALL (ticks, not
+// `serve`'s wall interval; a wait with nothing busy returns at once with no pass).
+
+/// One served watch pass on tick `n` (0-based) of a `wait` loop: on every fps-th tick of a served face, `watch` once.
+fn striawitnesswaitwatch_pass(face: &mut Face, n: u32, errors: &mut Vec<String>) {
+    let fps = face.state.timeline.fps().unwrap_or(25).max(1);
+    if face.scan.thread && (n + 1) % fps == 0 {
+        let _ = watch_token(face, "watch", errors);
+    }
+}
+
+#[cfg(test)]
+mod striawitnesswaitwatch_tests {
+    use super::*;
+
+    /// A face over reel A's file with a held export, served or not; A's file is rewritten after the face opens.
+    /// Returns the dir, the face and its fps.
+    fn held_face(case: &str, served: bool) -> (std::path::PathBuf, Face, u32) {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join(case);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pa = dir.join("A.mp4");
+        std::fs::write(&pa, stria::nle::synth_source(0, 50, 25)).unwrap();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(vec![("A".into(), pa.clone())]);
+        if served {
+            f.serve_threads();
+        }
+        f.export_paused_at(&dir.join("out"), "png", 3).unwrap();
+        std::fs::write(&pa, stria::nle::synth_source(5000, 60, 25)).unwrap();
+        let fps = f.state.timeline.fps().unwrap_or(25).max(1);
+        (dir, f, fps)
+    }
+
+    /// STRIAWITNESSWAITWATCH M3: a served face's `wait:export:<fps>` runs one watch pass on its fps-th tick: a `watch: A: `
+    /// line (the reload, or the note that it reloads after the running job) beside the timeout line.
+    #[test]
+    fn striawitnesswaitwatch_served_reloads() {
+        let (dir, mut f, fps) = held_face("striawitnesswaitwatch-served", true);
+        let errors = drive(&mut f, &format!("wait:export:{fps}"));
+        assert!(errors.iter().any(|e| e.starts_with("watch: A: ")), "{errors:?}");
+        assert!(errors.contains(&format!("wait:export:{fps}: still running after {fps} ticks")), "{errors:?}");
+        assert!(f.cancel_export());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawitnesswaitwatch served: {errors:?}");
+    }
+
+    /// STRIAWITNESSWAITWATCH M3: a served wait one tick short of fps runs no watch pass.
+    #[test]
+    fn striawitnesswaitwatch_short_wait_quiet() {
+        let (dir, mut f, fps) = held_face("striawitnesswaitwatch-short", true);
+        let errors = drive(&mut f, &format!("wait:export:{}", fps - 1));
+        assert!(!errors.iter().any(|e| e.starts_with("watch:")), "{errors:?}");
+        assert!(f.cancel_export());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// STRIAWITNESSWAITWATCH M3: a face that is not served runs no watch pass in its wait: only the timeout line.
+    #[test]
+    fn striawitnesswaitwatch_unserved_quiet() {
+        let (dir, mut f, fps) = held_face("striawitnesswaitwatch-unserved", false);
+        let errors = drive(&mut f, &format!("wait:export:{fps}"));
+        assert!(!errors.iter().any(|e| e.starts_with("watch:")), "{errors:?}");
+        assert!(errors.contains(&format!("wait:export:{fps}: still running after {fps} ticks")), "{errors:?}");
+        assert!(f.cancel_export());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
