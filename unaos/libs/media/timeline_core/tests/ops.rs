@@ -9247,7 +9247,7 @@ fn striafillgaprate_fast_clip_fills_both_edges() {
 }
 
 /// B 40..45@20 at 0.5x (len 10): a 4-tick gap is 2 source ticks, so `fill-gap` ends B on C at 34; a 3-tick gap has no
-/// source span (off the 0.5x grid) and is refused `Rate`, nothing changed.
+/// source span (off the 0.5x grid) and is refused `OffGrid` (SR9848; was `Rate`), nothing changed.
 #[test]
 fn striafillgaprate_slow_clip_on_and_off_grid() {
     use timeline_core::editor::EditorState;
@@ -9269,9 +9269,9 @@ fn striafillgaprate_slow_clip_on_and_off_grid() {
     let tl = track(33);
     let mut st = EditorState::new(tl.clone());
     st.select(0, 0).unwrap();
-    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::Rate)));
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::OffGrid))); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
-    println!("striafillgaprate: 0.5x gap 4 -> end 34; gap 3 refused {}", EditError::Rate);
+    println!("striafillgaprate: 0.5x gap 4 -> end 34; gap 3 refused {}", EditError::OffGrid);
 }
 
 /// A reversed 1x clip B 40..50@20 (A ends 10, C @40) shows `src_in` at its end: `fill-gap` lowers `src_in` by 10 (start
@@ -9307,4 +9307,25 @@ fn striafillgaprate_walk_counts_the_rated_clip() {
     assert_eq!(st.fill_gaps(), Ok((2, 0)));
     assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[0].clips[1].end(), st.undo_depth()), (20, 50, 1));
     println!("striafillgaprate: fill-gaps -> 2 gaps filled over a 2x clip");
+}
+
+// ---- STRIARATEOFFGRIDTEXT (LEDGER SR9848): an off-grid fill reads its own refusal text (named tail block) ----
+
+/// SR9845's 0.5x B 40..45@20 with C at 33 (a 3-tick gap, no source span): `fill-gap` refuses `OffGrid`, nothing changes,
+/// and the row both faces show (`refusal_note`) names the split source frame, not a bad rate.
+#[test]
+fn striarateoffgridtext_fill_face_text() {
+    use timeline_core::editor::{refusal_note, EditorState};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 200);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 40, 45, 20).at_rate(0x8000), Clip::new(a, 0, 10, 33)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let e = st.verb("fill-gap").unwrap().unwrap_err();
+    assert_eq!(e, EditError::OffGrid);
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    assert_eq!(refusal_note("fill-gap", &e), "fill-gap: the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed");
+    println!("striarateoffgridtext: {}", refusal_note("fill-gap", &e));
 }

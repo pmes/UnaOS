@@ -406,7 +406,7 @@ pub enum EditError {
     /// NLE4: a gain outside `GAIN_MIN_CDB..=GAIN_MAX_CDB`.
     Gain,
     /// EDITMAP (SR223): an edit-list segment at a rate <= 0 (a rate-0 dwell hold, or reverse); STRIACLIPSPEED (SR829): a clip
-    /// at rate 0, an M2 speed <= 0, or an op that would cut a rated clip off its frame grid; STRIASPEEDREVERSE (SR9067): an op a reversed clip does not support (an outgoing handle; STRIAREVERSEEDIT (SR9094) lifted the cut, the trim and the slide's follow;its is carried since STRIAREVERSERATE SR9152).
+    /// at rate 0, or an M2 speed <= 0 (an op that would cut a rated clip off its frame grid is `OffGrid` since STRIARATEOFFGRIDTEXT SR9848); STRIASPEEDREVERSE (SR9067): an op a reversed clip does not support (an outgoing handle; STRIAREVERSEEDIT (SR9094) lifted the cut, the trim and the slide's follow;its is carried since STRIAREVERSERATE SR9152).
     Rate,
     /// NLESIZEPOLICYUI (SR402): the editor's `size` verb named no [`SizePolicy`] word (or the wrong number of words).
     Policy,
@@ -498,6 +498,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
+    OffGrid, // STRIARATEOFFGRIDTEXT (SR9848): a cut, follow or fill that would split a source frame of a speed-changed clip
 }
 
 impl core::fmt::Display for EditError {
@@ -572,6 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
+            EditError::OffGrid => "the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed", // STRIARATEOFFGRIDTEXT (SR9848)
         })
     }
 }
@@ -778,12 +780,12 @@ impl Timeline {
         let t = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
         match mode {
             Mode::Insert | Mode::InsertAll => {
-                if !cut_clean(t, clip.at) { return Err(EditError::Rate); } split_at(t, clip.at); // STRIACLIPSPEED (SR829): a rated clip cuts on its frame grid (file tail)
+                if !cut_clean(t, clip.at) { return Err(EditError::OffGrid); } split_at(t, clip.at); // STRIACLIPSPEED (SR829): a rated clip cuts on its frame grid (file tail)
                 for c in t.clips.iter_mut().filter(|c| c.at >= clip.at) {
                     c.at += clip.len();
                 }
             }
-            Mode::Overwrite => { if !cut_clean(t, clip.at) || !cut_clean(t, clip.end()) { return Err(EditError::Rate); } carve(t, clip.at, clip.end()) } // STRIACLIPSPEED (SR829)
+            Mode::Overwrite => { if !cut_clean(t, clip.at) || !cut_clean(t, clip.end()) { return Err(EditError::OffGrid); } carve(t, clip.at, clip.end()) } // STRIACLIPSPEED (SR829)
         }
         t.clips.push(clip);
         sort(t);
@@ -798,7 +800,7 @@ impl Timeline {
         if !tr.clips.iter().any(|c| c.at < t && t < c.end()) {
             return Err(EditError::NoClip);
         }
-        if !cut_clean(tr, t) { return Err(EditError::Rate); } split_at(tr, t); // STRIACLIPSPEED (SR829): off the frame grid refused by name
+        if !cut_clean(tr, t) { return Err(EditError::OffGrid); } split_at(tr, t); // STRIACLIPSPEED (SR829): off the frame grid refused by name
         tl.validate()?;
         Ok(tl)
     }
@@ -1621,7 +1623,7 @@ impl Timeline {
     pub fn slide(&self, track: usize, idx: usize, delta: i64) -> Result<Timeline, EditError> {
         let mut tl = self.clone();
         let c = *clip_mut(&mut tl, track, idx)?;
-        if slide_follows_rated(&tl.tracks[track], idx, delta) { return Err(EditError::Rate); } let (cut_in, cut_out) = (c.at, c.end()); // STRIACLIPSPEED (SR829): a rated butted neighbour cannot follow tick for tick (file tail); STRIACLIPSPEEDMORE (SR951): only one that cannot land exactly
+        if slide_follows_rated(&tl.tracks[track], idx, delta) { return Err(EditError::OffGrid); } let (cut_in, cut_out) = (c.at, c.end()); // STRIACLIPSPEED (SR829): a rated butted neighbour cannot follow tick for tick (file tail); STRIACLIPSPEEDMORE (SR951): only one that cannot land exactly
         let tr = &mut tl.tracks[track];
         if let Some(p) = idx.checked_sub(1).and_then(|i| tr.clips.get_mut(i)).filter(|p| p.end() == cut_in) {
             if p.reverse { p.src_in = cut_halves(p, cut_in.saturating_add(delta)).0.src_in; } else { p.src_out = follow_src(*p, cut_in, p.src_out, delta); } // STRIAREVERSEEDIT (SR9094): a reversed p's end shows src_in (file tail); STRIACLIPSPEEDMORE (SR951): through src_at at a rate (1x: src_out + delta) (file tail)
@@ -1808,7 +1810,7 @@ mod striatrackmutesolo_tests {
 // identity, so a 1x timeline is unchanged everywhere. A rate-0 clip (refused `Rate` by `validate`) measures as 1x. A
 // transition's outgoing handle iscontinues `src_at` `src_at`the clip's rateend() (STRIACLIPSPEEDTHREE`Clip::handle_at`, SR9031STRIAREVERSERATE SR9152). The ops that cut a rated clip (`split`,
 // `place` Insert / Overwrite) cut it only ON ITS FRAME GRID (both halves keep every tick and frame: `cut_clean`), else
-// `Rate` by name. `slide` refuses a rated butted neighbour (`Rate`: it cannot follow tick for tick). `set_rate` is
+// `OffGrid` by name (SR9848). `slide` refuses a rated butted neighbour (`OffGrid`: it cannot follow tick for tick). `set_rate` is
 // `trim_out`'s shape: `at` and the source window stay, the out edge moves, nothing ripples. `validate` stays the one gate.
 
 /// STRIACLIPSPEED: the rate a length is measured at (0, refused by `validate`, measures as 1x).
@@ -1949,10 +1951,10 @@ mod striaclipspeed_tests {
         slow.add_track(Kind::Video);
         slow.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(0x8000)];
         assert!(slow.split(0, 4).is_ok(), "a 0.5x clip cuts on a frame boundary");
-        assert_eq!(slow.split(0, 3), Err(EditError::Rate), "mid-hold");
-        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Insert), Err(EditError::Rate));
-        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Overwrite), Err(EditError::Rate));
-        std::println!("striaclipspeed: 2x split at 2 keeps frames 0,2 | 4,6,8; 0.5x split at 3 -> {}", EditError::Rate);
+        assert_eq!(slow.split(0, 3), Err(EditError::OffGrid), "mid-hold"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Insert), Err(EditError::OffGrid)); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Overwrite), Err(EditError::OffGrid)); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
+        std::println!("striaclipspeed: 2x split at 2 keeps frames 0,2 | 4,6,8; 0.5x split at 3 -> {}", EditError::OffGrid);
     }
 
     #[test]
@@ -2720,7 +2722,7 @@ impl Timeline {
     /// STRIAFREEZEFRAME: hold the frame shown at tick `t` for `ticks` ticks: on the topmost video track with a clip covering
     /// `t` (`schedule::top`, what the preview shows), that clip's source tick `f = src_at(t)` laid as `f..f+1` at
     /// [`hold_rate`] by `place` (`Mode::Insert`) at `t`. Returns the new timeline and the track. Refused by name: `ticks < 1`
-    /// `Empty`; no video clip covers `t` `NoClip`; a rated clip under `t` off its frame grid `Rate` (`place`'s own); any
+    /// `Empty`; no video clip covers `t` `NoClip`; a rated clip under `t` off its frame grid `OffGrid` (`place`'s own; SR9848); any
     /// transition / `validate` refusal is `place`'s. Only that track ripples (other tracks stay: NLE-FREEZE-SYNC owed).
     pub fn freeze(&self, t: i64, ticks: i64) -> Result<(Timeline, usize), EditError> {
         if ticks < 1 {
@@ -2802,7 +2804,7 @@ mod striafreezeframe_tests {
         assert_eq!(audio.freeze(7, 50), Err(EditError::NoClip), "an audio clip is not a picture");
         let mut slow = tl.clone();
         slow.tracks[0].clips[0] = Clip::new(SourceId(0), 0, 10, 0).at_rate(0x8000);
-        assert_eq!(slow.freeze(3, 50), Err(EditError::Rate), "mid-hold of a 0.5x clip");
+        assert_eq!(slow.freeze(3, 50), Err(EditError::OffGrid), "mid-hold of a 0.5x clip"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         assert!(slow.freeze(2, 50).is_ok(), "on the 0.5x clip's frame grid");
     }
 
@@ -3083,7 +3085,7 @@ impl Timeline {
 // lay exactly: `len(hold) == ticks` holds for 511 counts in 1..=65536 (every n <= 256, n(n-1) <= 0x1_0000 being sufficient, not
 // necessary: 258, 512, 65536 are exact, 257 and 500 are not). `freeze_all` is `freeze` and then, on EVERY other track, the same
 // gap opened at the playhead (`ripple_gap`: `place` Insert's room-making without the clip), in ONE value: a refusal on any track
-// (`Rate` off a rated clip's grid, `Transition` for a transition or audio crossfade on a cut at the playhead) refuses the whole
+// (`OffGrid` off a rated clip's grid (SR9848), `Transition` for a transition or audio crossfade on a cut at the playhead) refuses the whole
 // op. The export marks at or after the playhead move with `freeze_all` (STRIAFREEZEMARKS SR931); plain `freeze` leaves them.
 impl Timeline {
     /// STRIAFREEZELEN: [`Timeline::freeze`] at tick `t` for `ticks` ticks, and every other track rippled by `ticks` at `t` (the
@@ -3098,13 +3100,13 @@ impl Timeline {
     }
 
     /// STRIAFREEZELEN: open a gap of `len` ticks at tick `at` on `track`: the clip strictly spanning `at` is split there (a
-    /// rated clip off its frame grid `Rate`), every clip from `at` on moves later by `len`, the track's transitions and audio
+    /// rated clip off its frame grid `OffGrid`, SR9848), every clip from `at` on moves later by `len`, the track's transitions and audio
     /// crossfades follow (`retarget_transitions`; one on a cut at `at` is gone: `Transition`); `validate` is the gate.
     fn ripple_gap(&self, track: usize, at: i64, len: i64) -> Result<Timeline, EditError> {
         let mut tl = self.clone();
         let t = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
         if !cut_clean(t, at) {
-            return Err(EditError::Rate);
+            return Err(EditError::OffGrid);
         }
         split_at(t, at);
         for c in t.clips.iter_mut().filter(|c| c.at >= at) {
@@ -3171,7 +3173,7 @@ mod striafreezelen_tests {
     fn striafreezelen_all_or_nothing() {
         let mut slow = fixture();
         slow.tracks[1].clips[0] = Clip::new(SourceId(0), 0, 10, 0).at_rate(0x8000);
-        assert_eq!(slow.freeze_all(3, 50), Err(EditError::Rate), "A1's 0.5x clip is off its grid at 3");
+        assert_eq!(slow.freeze_all(3, 50), Err(EditError::OffGrid), "A1's 0.5x clip is off its grid at 3"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         assert!(slow.freeze(3, 50).is_ok(), "the hold's own track alone is fine");
         let mut xf = Timeline::new(25);
         let a = xf.add_source("A", 50);
@@ -3391,7 +3393,7 @@ impl Timeline {
 // ---- STRIACLIPSPEEDMORE (LEDGER SR951): a rated clip edits like a 1x clip — slide follows through src_at, the rippling speed change (named tail block) ----
 // `slide` makes its butted neighbours follow through ONE `follow_src`: at 1x the old `saturating_add` (so every 1x slide is
 // unchanged), at a rate the source point THE `Clip::src_at` of the PRE-move clip gives at the moved edge; the parent's
-// `slide_follows_rated` now refuses (`Rate`) only a rated neighbour that cannot land exactly there (a 0.5x hold's half
+// `slide_follows_rated` now refuses (`OffGrid` since SR9848) only a rated neighbour that cannot land exactly there (a 0.5x hold's half
 // frame). `ripple_set_rate` is the existing ripple body (`ripple_trim`) on the re-rated clip: later clips, transitions and
 // explicit audio crossfades of its track at or past its old end shift by the length change (NLE-SPEED-RIPPLE), where
 // `set_rate` refuses `Overlap`. The drag's timeline delta is converted in `EditorState::trim_by_ticks` (editor.rs tail).
@@ -3448,11 +3450,11 @@ mod striaclipspeedmore_tests {
             assert_eq!(r.tracks[0].clips[2].src_at(t), n.src_at(t), "N tick {t}");
         }
         let slow = tl(alloc::vec![a(0, 10, 0).at_rate(0x8000), a(20, 30, 20)]);
-        assert_eq!(slow.slide(0, 1, 1), Err(EditError::Rate), "a 0.5x neighbour cannot end on a held half frame");
+        assert_eq!(slow.slide(0, 1, 1), Err(EditError::OffGrid), "a 0.5x neighbour cannot end on a held half frame"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         assert_eq!(slow.slide(0, 1, 2).map(|s| s.tracks[0].clips.clone()), Ok(alloc::vec![a(0, 11, 0).at_rate(0x8000), a(20, 30, 22)]));
         let one = tl(alloc::vec![a(0, 10, 0), a(20, 30, 10)]);
         assert_eq!(one.slide(0, 1, -1).map(|s| s.tracks[0].clips.clone()), Ok(alloc::vec![a(0, 9, 0), a(20, 30, 9)]), "1x unchanged");
-        std::println!("striaclipspeedmore: slide +1 over 2x neighbours lands at 6 / 16; a 0.5x neighbour +1 -> {}", EditError::Rate);
+        std::println!("striaclipspeedmore: slide +1 over 2x neighbours lands at 6 / 16; a 0.5x neighbour +1 -> {}", EditError::OffGrid);
     }
 
     #[test]
@@ -5111,7 +5113,7 @@ mod striachaptersmp4_tests {
 // the LAST source tick and `end() - 1` a tick >= `src_in` (`len` is the ceiling). `len` is unchanged. The schedule needs no
 // arm: its continuity (`src_at(t + 1)`) holds on a descending clip, so a reversed clip seeks once and its run continues
 // backwards (the host's `vid_back` / `take_reversed` serve that). What a reversed clip does not support yet is refused
-// `Rate` by name (NLE-REVERSE-EDIT / NLE-REVERSE-HANDLE owed): a cut through it (`cut_clean`: `split`, `place`), a
+// `Rate` by name (since SR9094 / SR9152 lifted; an off-grid cut or follow is `OffGrid` since SR9848) (NLE-REVERSE-EDIT / NLE-REVERSE-HANDLE owed): a cut through it (`cut_clean`: `split`, `place`), a
 // slide's butted follow (`slide_follows_rated`), and the editor's trims (`EditorState::trim` / `ripple_trim`). Its outgoing
 // handle runs below `src_in` at its rate (`Clip::handle_at`: STRIAREVERSEHANDLE SR9130 at 1x, STRIAREVERSERATE SR9152 at
 // any rate), so no handle is refused for being reversed.
@@ -5347,7 +5349,7 @@ mod striachaptersmkv_tests {
 // `trim_out` the start, as before; reversed, the anchors flip, so every untouched tick keeps its frame. `moved_cut` keys a
 // cut on the source tick it sees (`head_edge` / `tail_edge`). The editor names the TIMELINE edge on a reversed selection
 // (editor.rs tail `timeline_edge`). Still refused by name: a reversed OUTGOING of a handle (`validate_reverse`,
-// NLE-REVERSE-HANDLE owed), a cut or follow off a rated clip's frame grid (`Rate`).
+// NLE-REVERSE-HANDLE owed), a cut or follow off a rated clip's frame grid (`OffGrid` since SR9848).
 
 /// STRIAREVERSEEDIT: clip `c` cut at timeline tick `at` (head keeps `at`, the tail starts at `at`), either direction; `at`
 /// may lie past an edge (a slide's follow). `k = floor((at - c.at) * rate)` source ticks go to the head: forward the head
@@ -5417,7 +5419,7 @@ mod striareverseedit_tests {
         assert_eq!(s2.tracks[0].clips, alloc::vec![r(22, 30, 0).at_rate(0x2_0000), r(10, 22, 4).at_rate(0x2_0000)]);
         assert_eq!(shown(&s2, 0, 10), shown(&two, 0, 10));
         let odd = tl(alloc::vec![r(0, 9, 0).at_rate(0x1_8000)]);
-        assert_eq!(odd.split(0, 1), Err(EditError::Rate), "off a 1.5x frame grid stays refused by name");
+        assert_eq!(odd.split(0, 1), Err(EditError::OffGrid), "off a 1.5x frame grid stays refused by name"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         let ow = tl(alloc::vec![r(10, 20, 0), a(30, 40, 10)]).place(0, a(40, 42, 4), Mode::Overwrite).unwrap();
         assert_eq!(ow.tracks[0].clips, alloc::vec![r(16, 20, 0), a(40, 42, 4), r(10, 14, 6), a(30, 40, 10)]);
         assert_eq!(shown(&ow, 6, 10), shown(&tl(alloc::vec![r(10, 20, 0)]), 6, 10), "the carved tail keeps its frames");
@@ -8077,5 +8079,55 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+
+// ---- STRIARATEOFFGRIDTEXT (LEDGER SR9848): an off-grid cut is refused OffGrid, a bad rate Rate (named tail block) ----
+// `EditError::Rate` reads "rate is not a positive speed (a dwell or reverse)", true for a rate-0 clip (`validate`), a
+// dwell edit (`from_edits`) and an EDL `M2` speed of 0 or two signs, false for a cut, follow or fill that would split a
+// source frame of a speed-changed clip: `place` Insert / Overwrite (and `freeze`), `split`, `slide`'s follow,
+// `ripple_gap` (`freeze_all`) and editor.rs `fill_src_delta`. Those six sites keep their exact checks (`cut_clean`,
+// `slide_follows_rated`, `rated_len`) and name `OffGrid`, whose ONE Display line both faces show through `refusal_note`.
+
+#[cfg(test)]
+mod striarateoffgridtext_tests {
+    extern crate std;
+    use super::*;
+
+    const OFF: &str = "the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed";
+
+    /// The new text, the old one unchanged, and the row both faces show (`<word>: <text>`).
+    #[test]
+    fn striarateoffgridtext_texts() {
+        assert_eq!(alloc::format!("{}", EditError::OffGrid), OFF);
+        assert_eq!(alloc::format!("{}", EditError::Rate), "rate is not a positive speed (a dwell or reverse)");
+        assert_eq!(crate::editor::refusal_note("split", &EditError::OffGrid), alloc::format!("split: {OFF}"));
+        std::println!("striarateoffgridtext: {}", crate::editor::refusal_note("split", &EditError::OffGrid));
+    }
+
+    /// V1 = A[0,10)@0 at 0.5x (len 20, frames on even ticks) butted to A[20,30)@20: every off-grid site refuses
+    /// `OffGrid`, the same op on the grid is laid, and a rate-0 clip stays `Rate`.
+    #[test]
+    fn striarateoffgridtext_sites_sort() {
+        let mut slow = Timeline::new(25);
+        let a = slow.add_source("A", 50);
+        slow.add_track(Kind::Video);
+        slow.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(0x8000), Clip::new(a, 20, 30, 20)];
+        assert_eq!(slow.validate(), Ok(()));
+        assert_eq!(slow.split(0, 3), Err(EditError::OffGrid), "split mid-hold");
+        assert!(slow.split(0, 4).is_ok(), "split on the grid");
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Insert), Err(EditError::OffGrid), "insert mid-hold");
+        assert!(slow.place(0, Clip::new(a, 0, 2, 4), Mode::Insert).is_ok(), "insert on the grid");
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Overwrite), Err(EditError::OffGrid), "overwrite mid-hold");
+        assert!(slow.place(0, Clip::new(a, 0, 2, 4), Mode::Overwrite).is_ok(), "overwrite on the grid");
+        assert_eq!(slow.slide(0, 1, 1), Err(EditError::OffGrid), "the 0.5x neighbour cannot end on a held half frame");
+        assert!(slow.slide(0, 1, 2).is_ok(), "a whole source frame");
+        assert_eq!(slow.freeze(3, 50).map(|r| r.1), Err(EditError::OffGrid), "freeze mid-hold");
+        assert_eq!(slow.freeze_all(3, 50).map(|r| r.1), Err(EditError::OffGrid), "freeze-all mid-hold");
+        assert_eq!(slow.set_rate(0, 0, 0), Err(EditError::Rate), "rate 0 is a bad rate");
+        let mut dwell = slow.clone();
+        dwell.tracks[0].clips[1].rate_q16 = 0;
+        assert_eq!(dwell.validate(), Err(EditError::Rate), "a rate-0 clip is a bad rate");
+        std::println!("striarateoffgridtext: 0.5x split / insert / overwrite / slide / freeze / freeze-all off grid -> {}; rate 0 -> {}", EditError::OffGrid, EditError::Rate);
     }
 }
