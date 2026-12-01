@@ -1719,7 +1719,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
             let (phase, it_progress, iteration) = timing_state(s, a.iteration_start, local);
             if a.script {
                 // script animations fire no CSS events; their finish is reported (the `finish` event, `finished`)
-                let fin = a.finished_at(local);
+                let fin = a.finished_at(local) && !(a.paused_at.is_some() && a.rate != 0.0); // AETHERWAAPIFINISHSYNC (SR1251): paused outranks finished, as `info`'s play state: a paused animation reports no finish until it runs
                 if fin && !a.finish_reported {
                     a.finish_reported = true;
                     self.finished.push(a.id);
@@ -1976,6 +1976,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
         a.idle = false;
         a.pending = true;
         a.paused_at = Some(local);
+        a.finish_reported = false; // AETHERWAAPIFINISHSYNC (SR1251): paused leaves finished; the next finish reports again
         true
     }
 
@@ -2037,6 +2038,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
             a.paused_at = None;
             a.start = now - local / rate;
         }
+        if !a.finished_at(local) { a.finish_reported = false; } // AETHERWAAPIFINISHSYNC (SR1251): a rate that leaves finished re-arms the report; one that stays finished does not
         true
     }
 

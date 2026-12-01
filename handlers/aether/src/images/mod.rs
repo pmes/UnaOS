@@ -20,7 +20,7 @@ struct PageImages {
 
 /// Installs the current page's decoded images (see net::fetch_page).
 pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
-    forget_failed(); STORE.with(|s| {
+    forget_failed(); forget_env_upgrades(); STORE.with(|s| {
         let mut s = s.borrow_mut();
         s.base_url = base_url.to_string();
         s.images = images.into_iter().map(|(k, v)| (k, Rc::new(v))).collect();
@@ -486,7 +486,7 @@ pub fn take_lazy_loaded() -> usize {
                 let ok = img.is_some(); if let Some(img) = img { s.images.insert(k.clone(), Rc::new(img)); } settled.push((k, ok));
             }
         });
-        for (k, ok) in settled { lazy_settled(&k, ok); crate::js::html::img_fetch_settled(&k, ok); }
+        for (k, ok) in settled { lazy_settled(&k, ok); crate::js::html::img_fetch_settled(&k, ok); env_upgrade_settled(&k, ok); } // AETHERIMGENVIRONMENTCHANGE (SR1246): a stored upgrade leaves the record
     }
     n
 }
@@ -710,9 +710,88 @@ fn select_kept(set: &[Candidate], source_size: f32, dpr: f32) -> Option<(String,
     let pick = select_candidate_density(set, source_size, dpr)?;
     let base = page_base();
     let abs = resolve(&base, &pick.0);
-    if !(abs.starts_with("http://") || abs.starts_with("https://")) || has(&abs) || pending(&abs) || failed(&abs) {
+    if raw_select() || !(abs.starts_with("http://") || abs.starts_with("https://")) || has(&abs) || pending(&abs) || failed(&abs) { if !raw_select() && !has(&abs) { if let Some(k) = env_kept(&abs) { return Some(k); } } // AETHERIMGENVIRONMENTCHANGE (SR1246): the raw pick under img_source_wanted; an upgrade in flight or settled failed answers what the img was showing
         return Some(pick);
     }
     let avail: Vec<Candidate> = set.iter().filter(|c| { let a = resolve(&base, &c.url); a.starts_with("data:") || has(&a) }).cloned().collect();
     select_candidate_density(&avail, source_size, dpr).or(Some(pick))
+}
+
+// ---- AETHERIMGENVIRONMENTCHANGE (LEDGER SR1246): an environment change re-selects; the shown candidate stays while the upgrade is in flight (named tail block) ----
+
+thread_local! {
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): the upgrades `js::html::img_environment_change` asked for: the wanted absolute url ->
+    /// the candidate (raw url, density) the img showed when it was asked; [`select_kept`] answers it while the url is in flight
+    /// or settled failed. Bound: keyed by url, so at most the document's distinct candidate urls whatever the number of zoom
+    /// changes; an entry leaves when its fetch settles stored ([`env_upgrade_settled`]), and all at this thread's next page.
+    static ENV_UPGRADE: RefCell<HashMap<String, (String, f32)>> = RefCell::new(HashMap::new());
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): set only inside [`img_source_wanted`]'s guard: [`select_kept`] answers the raw pick.
+    static RAW_SELECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn raw_select() -> bool {
+    RAW_SELECT.with(|r| r.get())
+}
+
+fn env_kept(abs: &str) -> Option<(String, f32)> {
+    ENV_UPGRADE.with(|m| m.borrow().get(abs).cloned())
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): the environment pass asks `abs` for an img showing `shown`.
+pub fn record_env_upgrade(abs: &str, shown: (String, f32)) {
+    ENV_UPGRADE.with(|m| m.borrow_mut().insert(abs.to_string(), shown));
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): how many upgrades are recorded (the bound the tests read).
+pub fn env_upgrades() -> usize {
+    ENV_UPGRADE.with(|m| m.borrow().len())
+}
+
+fn forget_env_upgrades() {
+    ENV_UPGRADE.with(|m| m.borrow_mut().clear());
+}
+
+fn env_upgrade_settled(abs: &str, ok: bool) {
+    if ok {
+        ENV_UPGRADE.with(|m| m.borrow_mut().remove(abs));
+    }
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): restores `RAW_SELECT` on every exit, unwinding included.
+struct RawSelectGuard(bool);
+
+impl Drop for RawSelectGuard {
+    fn drop(&mut self) {
+        RAW_SELECT.with(|r| r.set(self.0));
+    }
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): the selection the current environment WANTS for `img` (rule K and recorded upgrades
+/// ignored): [`img_source_density`]'s one walk under the raw switch.
+pub fn img_source_wanted(img: &crate::dom::NodeRef) -> Option<(String, f32)> {
+    let _raw = RawSelectGuard(RAW_SELECT.with(|r| r.replace(true)));
+    img_source_density(img, SELECTION_VIEWPORT)
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): the best stored (or data:) candidate of ANY of `img`'s sets — its picture's `<source>`s
+/// in order, then its own — at the current environment: what an art-direction flip keeps showing while the new set's pick loads.
+pub fn img_stored_fallback(img: &crate::dom::NodeRef) -> Option<(String, f32)> {
+    let el = img.as_element()?;
+    let ((vp, dpr), base) = (selection_environment(), page_base());
+    let mut sets: Vec<(Vec<Candidate>, Option<String>)> = Vec::new();
+    if let Some(parent) = img.parent().filter(|p| p.as_element().is_some_and(|p| p.name.local.as_ref() == "picture")) {
+        for child in parent.children() {
+            let Some(c) = child.as_element() else { continue };
+            if c.name.local.as_ref() == "source" {
+                let a = c.attributes.borrow();
+                sets.push((source_set(a.get("srcset"), None), a.get("sizes").map(str::to_string)));
+            }
+        }
+    }
+    let a = el.attributes.borrow();
+    sets.push((source_set(a.get("srcset"), a.get("src")), a.get("sizes").map(str::to_string)));
+    sets.into_iter().find_map(|(set, sizes)| {
+        let avail: Vec<Candidate> = set.into_iter().filter(|c| { let u = resolve(&base, &c.url); u.starts_with("data:") || has(&u) }).collect();
+        select_candidate_density(&avail, source_size(sizes.as_deref(), vp), dpr)
+    })
 }

@@ -653,7 +653,7 @@ pub fn author_declarations(
     vw: f32,
     vh: f32,
 ) -> std::collections::HashMap<html_core::NodeId, Vec<css_core::parser::Declaration>> {
-    let mut all: Vec<String> = sheets.to_vec(); all.extend(script_link_sheets(doc, root)); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the same composed list the cascade reads
+    let mut all: Vec<String> = sheets_tree_order(doc, root, sheets).into_owned(); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the same composed list the cascade reads; AETHERSHEETTREEORDER (SR1247): in tree order
     ADOPTED.with(|a| {
         if let Some((d, list)) = a.borrow().as_ref() {
             if d.id() == root {
@@ -2380,7 +2380,7 @@ pub fn take_script_links_settled() -> usize {
 
 /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `d`'s script-link sheets in the TREE ORDER of their links (a disconnected, disabled
 /// or no-longer-stylesheet link gives nothing; `media` wraps the text in `@media`); empty when no script link settled in `d`.
-fn script_link_sheets(d: &html_core::Document, root: html_core::NodeId) -> Vec<String> {
+fn script_link_sheets(d: &html_core::Document, root: html_core::NodeId) -> Vec<(usize, String)> {
     let mine: Vec<(usize, String)> = LINKED.with(|l| l.borrow().iter().filter(|e| e.0.upgrade().is_some_and(|a| std::ptr::eq(a.as_ptr() as *const html_core::Document, d))).map(|e| (e.1, e.3.clone())).collect());
     if mine.is_empty() {
         return Vec::new();
@@ -2391,8 +2391,8 @@ fn script_link_sheets(d: &html_core::Document, root: html_core::NodeId) -> Vec<S
             let e = d.element(i).filter(|e| e.attr("disabled").is_none() && e.attr("rel").is_some_and(|r| r.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet"))))?;
             match e.attr("media").map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all")) {
                 Some(m) if m.contains(['{', '}', ';']) => None,
-                Some(m) => Some(format!("@media {m} {{\n{text}\n}}")),
-                None => Some(text.clone()),
+                Some(m) => Some((i.0, format!("@media {m} {{\n{text}\n}}"))),
+                None => Some((i.0, text.clone())),
             }
         })
         .collect()
@@ -2465,7 +2465,7 @@ pub fn seed_parser_links(external: &[String]) -> Vec<String> {
 /// `:hover` gate, the webfont restore, the kept-tree `@container` check, the `:focus-visible` table) read the same list.
 pub fn with_page_links<'a>(root: Option<&crate::dom::NodeRef>, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
     let extra = match root {
-        Some(root) if !LINKED.with(|l| l.borrow().is_empty()) => root.arena().try_borrow().map(|d| script_link_sheets(&d, root.id())).unwrap_or_default(),
+        Some(root) if !LINKED.with(|l| l.borrow().is_empty()) => return root.arena().try_borrow().map(|d| sheets_tree_order(&d, root.id(), sheets)).unwrap_or(std::borrow::Cow::Borrowed(sheets)), // AETHERSHEETTREEORDER (SR1247): merged in tree order
         _ => Vec::new(),
     };
     if extra.is_empty() {
@@ -2593,4 +2593,66 @@ fn with_imported_faces<'a>(d: Option<*const html_core::Document>, sheets: &[Stri
     }
     let (own, imported) = import_sheets(d, sheets, parsed.to_vec());
     std::borrow::Cow::Owned(imported.into_iter().map(|e| e.1).chain(own).collect())
+}
+
+// ---- AETHERSHEETTREEORDER (LEDGER SR1247): one author-sheet list in document tree order (named tail block) ----
+
+thread_local! {
+    /// AETHERSHEETTREEORDER (SR1247): per document, the elements (and text lengths) of the style-element sheets js/cssom.rs's
+    /// collector produced at its last collection, in its order: the ordering key [`sheets_tree_order`] merges link sheets by.
+    static STYLE_ORDER: std::cell::RefCell<Vec<(LinkDoc, Vec<(usize, usize)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// AETHERSHEETTREEORDER (SR1247): merges that found no matching record and appended the link sheets (tests).
+    #[cfg(test)]
+    static TREE_ORDER_FALLBACKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERSHEETTREEORDER (SR1247): the fallbacks [`sheets_tree_order`] took on this thread (tests).
+#[cfg(test)]
+pub(crate) fn tree_order_fallbacks() -> u64 {
+    TREE_ORDER_FALLBACKS.with(|c| c.get())
+}
+
+/// AETHERSHEETTREEORDER (SR1247): js/cssom.rs `style_element_sheets`' exit: records `keyed`'s elements for `root`'s document and
+/// answers the texts.
+pub(crate) fn note_style_order(root: &crate::dom::NodeRef, keyed: Vec<(usize, String)>) -> Vec<String> {
+    let w = std::rc::Rc::downgrade(root.arena());
+    let order: Vec<(usize, usize)> = keyed.iter().map(|(e, t)| (*e, t.len())).collect();
+    STYLE_ORDER.with(|s| {
+        let mut s = s.borrow_mut();
+        s.retain(|e| e.0.strong_count() > 0 && !e.0.ptr_eq(&w));
+        s.push((w, order));
+    });
+    keyed.into_iter().map(|e| e.1).collect()
+}
+
+/// AETHERSHEETTREEORDER (SR1247): CSSOM "document CSS style sheets": `sheets` (the collector's style-element sheets, then the
+/// positional sheets with no element) and `d`'s link sheets merged in the TREE ORDER of their elements (one stable merge by
+/// `js::dom::precedes`); the positional sheets stay right after the last style-element sheet. Borrowed with no link sheet; with no
+/// record of `d`'s collection matching `sheets` (count and lengths), the link sheets go after `sheets`, as before.
+fn sheets_tree_order<'a>(d: &html_core::Document, root: html_core::NodeId, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
+    let links = script_link_sheets(d, root);
+    if links.is_empty() {
+        return std::borrow::Cow::Borrowed(sheets);
+    }
+    let record = STYLE_ORDER
+        .with(|s| s.borrow().iter().find(|e| e.0.upgrade().is_some_and(|a| std::ptr::eq(a.as_ptr() as *const html_core::Document, d))).map(|e| e.1.clone()))
+        .filter(|r| r.len() <= sheets.len() && r.iter().zip(sheets).all(|((_, n), t)| *n == t.len()));
+    #[cfg(test)]
+    {
+        if record.is_none() {
+            TREE_ORDER_FALLBACKS.with(|c| c.set(c.get() + 1));
+        }
+    }
+    let styles: Vec<usize> = record.map(|r| r.into_iter().map(|e| e.0).collect()).unwrap_or_default();
+    let mut out = Vec::with_capacity(sheets.len() + links.len());
+    let mut li = links.into_iter().peekable();
+    for (i, &el) in styles.iter().enumerate() {
+        while let Some(l) = li.next_if(|l| crate::js::dom::precedes(d, l.0, el)) {
+            out.push(l.1);
+        }
+        out.push(sheets[i].clone());
+    }
+    out.extend(sheets[styles.len()..].iter().cloned());
+    out.extend(li.map(|l| l.1));
+    std::borrow::Cow::Owned(out)
 }
