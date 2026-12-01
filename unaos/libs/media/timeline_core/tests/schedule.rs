@@ -872,7 +872,7 @@ fn striastackindex_stack_runs_hand_on() {
     let g = Gop { dur: 50 };
     let steps = schedule(&striastackindex_four(), 0..30, &g).unwrap();
     let s10 = steps[10];
-    assert_eq!((s10.src, s10.seek), (Some(SourceId(3)), Some(10 * NS)), "D opens");
+    assert_eq!((s10.src, s10.seek), (Some(SourceId(3)), Some(0)), "D opens"); // SR9837 round seven (d1): was Some(10 * NS), the timeline tick; D[0,10)@10 shows source tick 0 at tick 10 and Gop's keyframe for 0 is 0
     assert_eq!(s10.vmix.map(|m| (m.src, m.seek)), Some((Some(SourceId(2)), None)));
     assert_eq!(s10.stack.map(|m| m.map(|m| (m.src, m.src_t, m.seek))), [Some((Some(SourceId(0)), 10, None)), Some((Some(SourceId(1)), 10, None))]);
     let s20 = steps[20];
