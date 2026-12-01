@@ -8571,3 +8571,29 @@ mod striaselectkind_tests {
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
 }
+
+// ---- STRIABINDRAG (LEDGER SR9981): a bin row dragged onto the tracks through the existing bin tokens (named tail block) ----
+#[cfg(test)]
+mod striabindrag_tests {
+    use super::*;
+    use timeline_core::{Clip, Mode, SourceId};
+
+    /// `binpress` on row B, `binmove` / `binrelease` above the bin (a negative y: the tracks Surface above it) at V1's
+    /// tick 10: B 0..50 inserted at 10 on V1 and A1, one undo step; no new token.
+    #[test]
+    fn striabindrag_bin_tokens_carry_onto_the_tracks() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+        let th = face.canvas.1 as f64;
+        let (x, yt) = face.layout().point(0, 10);
+        let yb = timeline_core::view::bin_point(1).1;
+        let script = format!("binpress:{x}:{yb},binmove:{x}:{},binrelease:{x}:{}", yt - th, yt - th);
+        let errors = drive(&mut face, &script);
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = Clip::new(SourceId(1), 0, 50, 10);
+        assert_eq!(face.state.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap());
+        assert_eq!(face.state.undo_depth(), 1);
+        println!("striabindrag witness: --split --bin --do {script} -> B 0..50 at 10 on V1 and A1");
+    }
+}

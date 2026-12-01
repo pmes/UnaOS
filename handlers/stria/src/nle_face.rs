@@ -5515,8 +5515,8 @@ impl Face {
 // The split editor's third Surface, [`BIN_SURFACE`]: timeline_core view's `paint_bin` (one row per source: the reel, its
 // duration as timecode, the kind read from the tracks its clips sit on) and `bin_hit`. A click on a row is SR852's word
 // `insert <reel> 0 <duration>` (`view::bin_word`) through [`Face::verb`]: the reel's whole range at the playhead on the first
-// track holding it, ONE commit and one undo step, a refusal on the message line by name. Drag-to-timeline is owed
-// (NLE-BIN-DRAG): a `Drag` is one Surface's frozen layout and cannot cross onto the tracks Surface.
+// track holding it, ONE commit and one undo step, a refusal on the message line by name. A row dragged up off the bin
+// onto the tracks becomes SR9081's source drag (NLE-BIN-DRAG: STRIABINDRAG SR9981, file tail).
 
 /// The split editor's bin Surface (the sources list).
 pub const BIN_SURFACE: &str = "stria.nle.bin";
@@ -5552,6 +5552,7 @@ impl Face {
         if msg.surface() != Some(b.n) {
             return None;
         }
+        if let Some(r) = self.bin_carry(msg) { return Some(r); } // STRIABINDRAG (SR9981): a row dragged up onto the tracks is the source drag (file tail)
         let set = |f: &mut Face, b: BinSurface| f.split = Some(Split { bin: Some(b), ..s });
         Some(match *msg {
             SMessage::BrowserResize(w, h, _) => {
@@ -20110,5 +20111,158 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIABINDRAG (LEDGER SR9981): a bin row dragged onto the tracks becomes the source drag (named tail block) ----
+// SR885 / SR9025 owed NLE-BIN-DRAG. A press on a bin row arms SR9025's `BinGrab::Range`; the first move that leaves the
+// bin upward (y < 0: the witness tree is `VStack[preview, transport, tracks, bin]`, so the bin sits directly below the
+// tracks at the same x and bin (x, y) is tracks (x, y + canvas.1)) CARRIES it: SR9045's ONE load `Face::bin_load` puts
+// the row's reel in the source monitor (replacing a loaded source and its marks), its marks set to the range the bin
+// would lay (`view::bin_range` from the press x to the crossing x when at least `view::BIN_RANGE_MIN` px, else the whole
+// reel 0..duration, as the click: a reel's kept marks are not read), and SR9081's `Face::begin_source_drag` begins THE
+// drag model's `DragKind::Source` (Insert, as the bin click's `insert`). The platform's implicit grab keeps the moves and
+// the release on the bin Surface: while that drag lives they are the existing `hover` / `release` in tracks pixels, so the
+// tracks paint the reel laid at the drop and the release is ONE `EditorState::drop_source` (one commit, one undo step);
+// released back over the bin, nothing is laid and the reel stays loaded. A thumb grab or a move inside the bin is as before.
+
+impl Face {
+    /// A bin-Surface message for the carried drag (`Some(repaint)`): while a source drag lives, a move is its `hover` and
+    /// the release its `release` in tracks pixels; a move above the bin with a row armed begins the carry. `None` otherwise.
+    fn bin_carry(&mut self, msg: &SMessage) -> Option<bool> {
+        let th = self.canvas.1 as f64;
+        let live = self.drag.is_some_and(|d| d.kind == DragKind::Source);
+        match *msg {
+            SMessage::BrowserMouseMove(x, y, _) if live => Some(self.hover(x, y + th)),
+            SMessage::BrowserButton { down: false, x, y, .. } if live => Some(self.release(x, y + th)),
+            SMessage::BrowserMouseMove(x, y, _) if y < 0.0 => self.bin_carry_begin(x, y),
+            _ => None,
+        }
+    }
+    /// The carry at bin point `(x, y)` (above the bin): the armed row's reel loaded through `bin_load` and marked with the
+    /// bin's range, then the source drag at the tracks point. `None` with no row armed (a thumb grab, no grab); a refused
+    /// load ends the row's drag with the refusal on the message line and begins nothing.
+    fn bin_carry_begin(&mut self, x: f64, y: f64) -> Option<bool> {
+        let s = self.split?;
+        let b = s.bin?;
+        let Some(BinGrab::Range { row, x0, .. }) = b.grab else { return None };
+        let tl = &self.state.timeline;
+        let (src, dur) = tl.sources.get(row).map(|r| (r.id, r.duration))?;
+        let ranged = (x as i64 - x0).abs() >= view::BIN_RANGE_MIN;
+        let (a, z) = (if ranged { view::bin_range(tl, b.canvas.0, row, x0 as f64, x) } else { None }).unwrap_or((0, dur));
+        let y_row = view::bin_point(row).1 - view::bin_offset(view::bin_clamp(tl, b.canvas.1, b.top)) as f64;
+        self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
+        self.bin_load(x0 as f64, y_row);
+        if self.state.source.as_ref().map(|m| m.src) != Some(src) {
+            return Some(true);
+        }
+        if let Some(m) = self.state.source.as_mut() {
+            m.marks = (Some(a), Some(z));
+        }
+        let th = self.canvas.1 as f64;
+        self.begin_source_drag(x, y + th, bandy::MOD_SHIFT)?;
+        self.hover(x, y + th);
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod striabindrag_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    /// The split fixture (A, B on V1 / A1) with the bin on Surface 2.
+    fn binned() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
+    fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
+        let c = Clip::new(SourceId(1), a, z, at);
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+    }
+
+    /// Row B pressed and moved straight up onto V1 at tick 10 (B's start: the snap keeps it): the source drag lives with
+    /// B loaded and marked 0..50 and V1 under the pointer, nothing committed; the release inserts B 0..50 at 10 on V1 and
+    /// A1 in ONE undo step.
+    #[test]
+    fn striabindrag_row_carried_onto_v1_inserts_the_reel() {
+        let mut f = binned();
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        assert!(f.on(&mv((x, yt - th))));
+        assert_eq!(f.dragging().map(|d| (d.kind, d.to_track)), Some((DragKind::Source, 0)));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(0), Some(50)))));
+        assert_eq!(f.bin().unwrap().grab, None, "the range bar goes");
+        assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 50, 10));
+        assert_eq!((f.state.undo_depth(), f.dragging().is_none()), (1, true));
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// A drag along row B from the strip's start to its middle (SR9025's 0..25), then up onto V1 at tick 10: the carried
+    /// range is the one the bin would lay.
+    #[test]
+    fn striabindrag_ranged_row_carries_its_range() {
+        let mut f = binned();
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        let w = f.bin().unwrap().canvas.0;
+        assert_eq!(view::bin_range(&f.state.timeline, w, 1, 20.0, 168.0), Some((0, 25)));
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+        let (x, _) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.undo_depth(), 1);
+    }
+
+    /// Carried onto V1, then moved back over the bin and released there: nothing laid, no undo step, B left loaded.
+    #[test]
+    fn striabindrag_released_over_the_bin_lays_nothing() {
+        let mut f = binned();
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        f.on(&mv((x, yt - th)));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+        f.on(&mv((x + 30.0, yb)));
+        f.on(&button(false, (x + 30.0, yb)));
+        assert_eq!((&f.state.timeline, f.state.undo_depth(), f.dragging().is_none()), (&tl0, 0, true));
+        assert_eq!(f.state.source.as_ref().map(|m| m.src), Some(SourceId(1)));
+    }
+
+    /// A thumb grab moved above the bin carries nothing: no drag, nothing loaded.
+    #[test]
+    fn striabindrag_thumb_grab_does_not_carry() {
+        let mut f = binned();
+        assert!(f.on(&SMessage::BrowserResize(320, view::BIN_ROW_H, 2)));
+        let (y0, _) = view::bin_thumb(&f.state.timeline, view::BIN_ROW_H, 0).unwrap();
+        f.on(&button(true, (319.0, y0 as f64 + 1.0)));
+        f.on(&mv((319.0, -5.0)));
+        assert!(f.dragging().is_none());
+        assert!(f.state.source.is_none());
     }
 }
