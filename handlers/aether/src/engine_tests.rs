@@ -19250,13 +19250,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 4), want);
     }
 
-    /// AETHERFONTFACECONSTRUCTOR (SR1225): a source that is no font and an http font no @font-face prefetched (owed
-    /// AETHER-FONTFACE-NET-SOURCE) both reject with NetworkError and end "error".
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): a source that is no font and an http font no @font-face prefetched (fetched since
+    /// SR1235: a locally refused url rejects once the request fails) both reject with NetworkError and end "error".
     #[test]
     fn fontface_ctor_load_bad_url() {
-        let mut e = live_loop_engine("", "", "var a = new FontFace('KatBad', 'url(data:,garbage)'); var b = new FontFace('KatNet', 'url(https://fonts.example.invalid/x.woff)'); Promise.all([a, b].map(function (f) { return f.load().then(function () { return 'resolved'; }, function (x) { return x.name + '/' + f.status; }); })).then(function (r) { L(r.join('+')); })");
+        let mut e = live_loop_engine("", "", "var a = new FontFace('KatBad', 'url(data:,garbage)'); var b = new FontFace('KatNet', 'url(http://127.0.0.1:1/x.woff)'); Promise.all([a, b].map(function (f) { return f.load().then(function () { return 'resolved'; }, function (x) { return x.name + '/' + f.status; }); })).then(function (r) { L(r.join('+')); })");
         let want = "NetworkError/error+NetworkError/error";
-        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+        assert_eq!(live_loop_frames(&mut e, want, 300), want);
     }
 
     /// AETHERFONTFACECONSTRUCTOR (SR1225): text that could close the composed rule is refused: a family carrying a quote and
@@ -19990,13 +19990,13 @@ hello!</pre>
         );
     }
 
-    /// AETHERIMGAUTOWIDTHASPECT (SR1234): KNOWN DEFECT, unchanged by SR1234 (owed AETHER-IMG-ATTR-HINT-HEIGHT-AUTO): `<img width=12
-    /// height=8>` with CSS `max-width:100%; height:auto` in a 3px container keeps the attribute height, 3x8 before and after
-    /// (browsers 3x2: the cascade does not record that `height:auto` was specified, so the attribute hint is not overridden).
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234), fixed by AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `<img width=12 height=8>` with CSS
+    /// `max-width:100%; height:auto` in a 3px container is 3x2 as in browsers (the cascade records the specified `height:auto`
+    /// as `PaintStyle::has_height`, which overrides the attribute hint; armed: 3x8).
     #[test]
-    fn img_autowidth_aspect_attr_hint_height_auto_known_defect() {
+    fn img_autowidth_aspect_attr_hint_height_auto() {
         let b = img_natural_png(6, 4);
-        assert_eq!(img_density_probe(&format!("<div style=\"width:3px\"><img id=\"d\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["d"]), "d:3x8:6x4");
+        assert_eq!(img_density_probe(&format!("<div style=\"width:3px\"><img id=\"d\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["d"]), "d:3x2:6x4");
     }
 
     /// AETHERIMGAUTOWIDTHASPECT (SR1234): an img with no decoded image (a broken data: PNG, no alt) sizes as before: the 16x16
@@ -20091,6 +20091,317 @@ hello!</pre>
         let (port, _) = img_complete_pending_server();
         let e = window_load_waits_page(port, "<p>x</p><div>y</div>", true);
         assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    // ---- AETHERIMGATTRHINTHEIGHTAUTO (LEDGER SR1239): an author `height:auto` / `width:auto` overrides the width / height attribute hints, the attributes give the ratio before load, a column-flex img stretches (named tail block) ----
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `ids`' boxes (`id:WxH`, rounded to 0.01) on a file:// page whose `loading=lazy`
+    /// imgs are never fetched (SR681's pending harness: the lazy pass starts no fetch on a file page), so they stay Pending.
+    fn img_attr_hint_pending_box(body: &str, ids: &[&str]) -> String {
+        let html = format!("<!doctype html><html><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("file:///imgattrhint.html", &html, true);
+        e.render_frame();
+        let r = |v: f64| (v * 100.0).round() / 100.0;
+        ids.iter().map(|k| { let (_, _, w, h) = imgalt_rect(&mut e, k); format!("{k}:{}x{}", r(w), r(h)) }).collect::<Vec<_>>().join(";")
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): the responsive pair (`width=12 height=8` + `max-width:100%;height:auto`) on a 6x4
+    /// image in a 3px container is 3x2 (HTML §15.4.3: the attributes are presentational hints the author's `height:auto`
+    /// overrides; armed: 3x8), inline and block-level.
+    #[test]
+    fn img_attr_hint_pair_3px() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<div style=\"width:3px\"><img id=\"i\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div><div style=\"width:3px\"><img id=\"k\" width=\"12\" height=\"8\" style=\"display:block;max-width:100%;height:auto\" src=\"{b}\"></div>"), &["i", "k"]),
+            "i:3x2:6x4;k:3x2:6x4"
+        );
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): the same pair in a 400px container is the attribute size, 12x8 (before and after).
+    #[test]
+    fn img_attr_hint_pair_400px() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<div style=\"width:400px\"><img id=\"p\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["p"]), "p:12x8:6x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `height:auto` alone with both attributes keeps 12x8 (the width hint stays, the
+    /// height follows the 6x4 ratio: 8; before and after).
+    #[test]
+    fn img_attr_hint_height_auto_alone() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"a\" width=\"12\" height=\"8\" style=\"height:auto\" src=\"{b}\">"), &["a"]), "a:12x8:6x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): CSS `width:6px; height:auto` with attributes 12x8 is 6x4 (armed: 6x8, the attribute
+    /// height pinned).
+    #[test]
+    fn img_attr_hint_css_width_height_auto() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"c\" width=\"12\" height=\"8\" style=\"width:6px;height:auto\" src=\"{b}\">"), &["c"]), "c:6x4:6x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): the attributes alone (no author CSS) are as given, 12x8, inline and block (before and
+    /// after).
+    #[test]
+    fn img_attr_hint_attrs_only() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"o\" width=\"12\" height=\"8\" src=\"{b}\"><img id=\"g\" style=\"display:block\" width=\"12\" height=\"8\" src=\"{b}\">"), &["o", "g"]),
+            "o:12x8:6x4;g:12x8:6x4"
+        );
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `width:auto` overrides the width hint too: attributes 12x8 on a 4x4 image
+    /// with `width:auto` keep the height 8 and take the width from the image's own 1:1 ratio, 8x8 (armed: 12x8).
+    #[test]
+    fn img_attr_hint_width_auto_overrides() {
+        let b = img_natural_png(4, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"w\" width=\"12\" height=\"8\" style=\"width:auto\" src=\"{b}\">"), &["w"]), "w:8x8:4x4");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an UNLOADED (pending) img with the pair in 3px reserves 3x2 before load, the
+    /// attributes' ratio (the UA `aspect-ratio: auto attr(width) / attr(height)`; armed: 3x8), and its loaded 6x4 twin lays
+    /// out the same 3x2: no shift when it loads.
+    #[test]
+    fn img_attr_hint_unloaded_reserves() {
+        assert_eq!(
+            img_attr_hint_pending_box("<div style=\"width:3px\"><img id=\"u\" loading=\"lazy\" src=\"x.png\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\"></div>", &["u"]),
+            "u:3x2"
+        );
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_autowidth_box(&format!("<div style=\"width:3px\"><img id=\"u\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["u"]), "u:3x2");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an unloaded INLINE img with both attributes and no author CSS reserves exactly what
+    /// it did, 12x8 (before and after).
+    #[test]
+    fn img_attr_hint_unloaded_inline_unchanged() {
+        assert_eq!(img_attr_hint_pending_box("<img id=\"n\" loading=\"lazy\" src=\"x.png\" width=\"12\" height=\"8\">", &["n"]), "n:12x8");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): THE NAMED BEHAVIOUR CHANGE: an unloaded BLOCK-level img with both attributes is now
+    /// pinned to them, 12x8, as a loaded one is (SR1234's pin, reached before load; browsers 12x8; armed: 400x8, the block
+    /// builder's placeholder width).
+    #[test]
+    fn img_attr_hint_unloaded_block_pinned() {
+        assert_eq!(img_attr_hint_pending_box("<img id=\"bk\" loading=\"lazy\" src=\"x.png\" style=\"display:block\" width=\"12\" height=\"8\">", &["bk"]), "bk:12x8");
+    }
+
+    /// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): a 6x4 img in a 400px column flex container stretches on the cross axis and keeps
+    /// its ratio, 400x266.67 (267 snapped; css-align-3 §6.1 normal = stretch, css-flexbox-1 §9.4 step 11, §9.8, §9.2 3B; armed:
+    /// 6x4). Controls: `align-items:flex-start` 6x4, a width attribute 12x8, a row flex container 6x4.
+    #[test]
+    fn img_attr_hint_flex_column_stretch() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_autowidth_box(&format!("<div style=\"display:flex;flex-direction:column;width:400px\"><img id=\"s\" src=\"{b}\"></div><div style=\"display:flex;flex-direction:column;align-items:flex-start;width:400px\"><img id=\"fs\" src=\"{b}\"></div><div style=\"display:flex;flex-direction:column;width:400px\"><img id=\"wa\" width=\"12\" src=\"{b}\"></div><div style=\"display:flex;width:400px\"><img id=\"rw\" src=\"{b}\"></div>"), &["s", "fs", "wa", "rw"]),
+            "s:400x267;fs:6x4;wa:12x8;rw:6x4"
+        );
+    }
+
+    // ---- AETHERDOCUMENTSTYLESHEETS (LEDGER SR1243): a style element's own CSSStyleSheet, its CSSOM edits in paint, document.styleSheets (named tail block) ----
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): an empty style element appended, as CSS-in-JS in production mode appends it.
+    const DSS_EMPTY: &str = "window.s = document.createElement('style'); document.head.appendChild(s)";
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): the probe: `s.sheet.insertRule` on an appended empty style paints, getComputedStyle
+    /// agrees, and the element's text is untouched (armed: `s.sheet` was undefined, a TypeError).
+    #[test]
+    fn document_stylesheets_insert_rule_paints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let (p, cs) = sesi(&mut e, &format!("{DSS_EMPTY}; s.sheet.insertRule('#t{{background-color:rgb(255, 0, 0)}}')"));
+        assert_eq!(p, SESI_RED, "the inserted rule paints");
+        assert_eq!(cs, "rgb(255, 0, 0)", "getComputedStyle agrees with the pixels");
+        assert_eq!(js_page_eval(&mut e, "String(s.sheet instanceof CSSStyleSheet) + '|' + s.textContent.length + '|' + s.sheet.cssRules.length"), "true|0|1");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): 2,000 insertRule calls then getComputedStyle in the SAME task read the last rule;
+    /// each call sent exactly ONE serialised rule (the publish is incremental, not the whole sheet again); the next frames
+    /// re-collect ONCE.
+    #[test]
+    fn document_stylesheets_two_thousand_inserts_incremental() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let rules = crate::js::cssom::style_om_rules();
+        let base = crate::js::cssom::style_recollects();
+        let cs = js_page_eval(
+            &mut e,
+            &format!("{DSS_EMPTY}; for (var i = 0; i < 1999; i++) {{ s.sheet.insertRule('.c' + i + '{{color:red}}', s.sheet.cssRules.length); }} s.sheet.insertRule('#t{{background-color:rgb(0, 0, 255)}}', s.sheet.cssRules.length); getComputedStyle(document.getElementById('t')).backgroundColor"),
+        );
+        assert_eq!(cs, "rgb(0, 0, 255)", "getComputedStyle in the same task reads the last rule");
+        assert_eq!(crate::js::cssom::style_om_rules() - rules, 2000, "one rule serialised per insertRule");
+        assert_eq!(sesi(&mut e, "0").0, SESI_BLUE, "the 2,000-rule sheet paints");
+        assert_eq!(crate::js::cssom::style_recollects() - base, 1, "one re-collect for the whole task");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): deleteRule unpaints.
+    #[test]
+    fn document_stylesheets_delete_rule_unpaints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, &format!("{DSS_EMPTY}; s.sheet.insertRule('#t{{background-color:rgb(255, 0, 0)}}')")).0, SESI_RED);
+        let (p, cs) = sesi(&mut e, "s.sheet.deleteRule(0)");
+        assert_eq!(p, SESI_WHITE, "the deleted rule no longer paints");
+        assert_ne!(cs, "rgb(255, 0, 0)");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): a declaration edit, a selectorText edit and a nested grouping rule's insertRule on a
+    /// parsed sheet repaint (each re-serialises its one top-level rule).
+    #[test]
+    fn document_stylesheets_rule_edits_repaint() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let setup = "window.s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)} @media all {#zz{color:red}}'; document.head.appendChild(s)";
+        assert_eq!(sesi(&mut e, setup).0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s.sheet.cssRules[0].style.setProperty('background-color', 'rgb(0, 0, 255)')"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "style edit");
+        assert_eq!(sesi(&mut e, "s.sheet.cssRules[0].selectorText = '#nope'").0, SESI_WHITE, "selectorText edit");
+        assert_eq!(sesi(&mut e, "s.sheet.cssRules[1].insertRule('#t{background-color:rgb(255, 0, 0)}', 0)"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "nested insertRule");
+        assert_eq!(js_page_eval(&mut e, "String(s.textContent.indexOf('#nope'))"), "-1", "the element's text is untouched");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): `sheet.disabled` and `style.disabled` drop and restore the sheet, CSSOM edits kept.
+    #[test]
+    fn document_stylesheets_disabled_toggles() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, &format!("{DSS_EMPTY}; s.sheet.insertRule('#t{{background-color:rgb(255, 0, 0)}}')")).0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s.sheet.disabled = true").0, SESI_WHITE, "sheet.disabled drops it");
+        assert_eq!(js_page_eval(&mut e, "String(s.disabled) + '|' + s.hasAttribute('disabled')"), "true|false");
+        assert_eq!(sesi(&mut e, "s.disabled = false").0, SESI_RED, "style.disabled = false restores it with its edits");
+        let plain = "window.p = document.createElement('style'); p.textContent = '#t{background-color:rgb(0, 0, 255)}'; document.head.appendChild(p)";
+        assert_eq!(sesi(&mut e, plain).0, SESI_BLUE);
+        assert_eq!(sesi(&mut e, "p.disabled = true").0, SESI_RED, "an unmutated sheet disabled drops too");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): the stale guard: rewriting the text after CSSOM edits recreates the sheet (a new
+    /// object, the edits gone, the new text paints); an old sheet's later edit never paints.
+    #[test]
+    fn document_stylesheets_text_replaces_sheet() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, &format!("{DSS_EMPTY}; window.old = s.sheet; old.insertRule('#t{{background-color:rgb(255, 0, 0)}}')")).0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s.textContent = '#t{background-color:rgb(0, 0, 255)}'"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "the new text paints");
+        assert_eq!(js_page_eval(&mut e, "String(s.sheet !== old) + '|' + s.sheet.cssRules.length + '|' + s.sheet.cssRules[0].selectorText + '|' + old.ownerNode"), "true|1|#t|null");
+        assert_eq!(sesi(&mut e, "old.insertRule('#t{background-color:rgb(255, 0, 0)}', 0)").0, SESI_BLUE, "the old sheet's edit never paints");
+        assert_eq!(sesi(&mut e, "s.media = 'print'").0, SESI_WHITE, "a media change applies");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): document.styleSheets is a live StyleSheetList in tree order; ownerNode, href, media,
+    /// identity.
+    #[test]
+    fn document_stylesheets_list_order_owner() {
+        let mut e = live_loop_engine("<style id=\"a\" media=\"screen\">#q{}</style>", SESI_BODY, "");
+        let got = js_page_eval(
+            &mut e,
+            "var l = document.styleSheets; var n0 = l.length; var b = document.createElement('style'); b.id = 'b'; document.body.appendChild(b); var c = document.createElement('style'); c.id = 'c'; document.head.insertBefore(c, document.getElementById('a')); \
+             var ids = []; for (var x of l) { ids.push(x.ownerNode.id); } \
+             [l instanceof StyleSheetList, l === document.styleSheets, n0, l.length, ids.join(','), l[0] === c.sheet, l.item(2) === b.sheet, l.item(9), l[1].href, l[1].media.mediaText, c.sheet === c.sheet, String(l)].join('|')",
+        );
+        assert_eq!(got, "true|true|1|3|c,a,b|true|true|||screen|true|[object StyleSheetList]");
+    }
+
+    /// AETHERDOCUMENTSTYLESHEETS (SR1243): a disconnected or non-CSS style has no sheet and is not listed.
+    #[test]
+    fn document_stylesheets_disconnected_null() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let got = js_page_eval(
+            &mut e,
+            "var d = document.createElement('style'); var r1 = d.sheet; document.head.appendChild(d); var r2 = d.sheet !== null; d.remove(); var r3 = d.sheet; \
+             var t = document.createElement('style'); t.setAttribute('type', 'text/plain'); document.head.appendChild(t); \
+             [r1, r2, r3, t.sheet, document.styleSheets.length].join('|')",
+        );
+        assert_eq!(got, "|true|||0");
+    }
+
+    // ---- AETHERFONTFACENETSOURCE (LEDGER SR1235): a script FontFace's http(s) source fetched off-thread, settled at the tick (named tail block) ----
+
+    /// AETHERFONTFACENETSOURCE (SR1235): a 127.0.0.1 server, one thread per connection: `/missing.otf` is a 404, `/garbage.otf`
+    /// 2 KB that is no font, anything else SR1218's Loma.otf fixture; `/shared.otf` hits are counted. None where the font is
+    /// not installed.
+    fn fontface_net_server() -> Option<(u16, std::sync::Arc<std::sync::atomic::AtomicUsize>)> {
+        use std::io::{BufRead, Write};
+        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let shared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = shared.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (otf, hits) = (otf.clone(), hits.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    if first.contains("/shared.otf") {
+                        hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    let body: Vec<u8> = if first.contains("/garbage.otf") { b"not a font, ".repeat(171) } else { otf };
+                    if first.contains("/missing.otf") {
+                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    } else {
+                        let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: font/otf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                        let _ = c.write_all(&body);
+                    }
+                });
+            }
+        });
+        Some((port, shared))
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): a page at the server's origin, `L(x)` logging into `<html data-log>`, rendered once.
+    fn fontface_net_engine(port: u16, body: &str) -> crate::AetherEngine {
+        let base = format!("http://127.0.0.1:{port}/page");
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&base, Vec::new());
+        e.load_html_styled(&base, &html, &[], true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): `new FontFace(f, "url(/f.otf)")` added and loaded by a page script reads "loading"
+    /// until the tick settles its fetch, then `load()` resolves with the face, "loaded"; `document.fonts.ready` resolves only
+    /// after it; a span in that family re-measures (the swap). Armed: before SR1235 the load ended `err:NetworkError` (no
+    /// bytes for a url no @font-face prefetched) and `ready` resolved at the first cascade.
+    #[test]
+    fn fontface_net_source_loads_after_frames() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let body = "<span id=\"t\" style=\"font: 40px KatNet, monospace\">abcdefgh</span><script>var f = new FontFace('KatNet', 'url(/f.otf)'); document.fonts.add(f); L(f.status); f.load().then(function (x) { L('ok:' + f.status + ':' + (x === f)); }, function (e) { L('err:' + e.name); }); L(f.status); document.fonts.ready.then(function () { L('ready:' + f.status); });</script>";
+        let mut e = fontface_net_engine(port, body);
+        e.js_engine.as_mut().unwrap().eval_string("window.w0 = document.getElementById('t').getBoundingClientRect().width; ''").unwrap();
+        assert_eq!(live_loop_log(&e), "unloaded,loading", "nothing settles before a tick");
+        let want = "unloaded,loading,ok:loaded:true,ready:loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+        live_loop_frames(&mut e, "-", 3);
+        e.js_engine.as_mut().unwrap().eval_string("L('swap:' + (document.getElementById('t').getBoundingClientRect().width !== w0)); ''").unwrap();
+        assert_eq!(live_loop_log(&e), format!("{want},swap:true"), "the text re-measures in the loaded face");
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): a 404 and a body that is no font both reject `load()` with NetworkError (the spec's
+    /// one load-failure error), status "error".
+    #[test]
+    fn fontface_net_source_404_and_garbage_reject() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "");
+        e.js_engine.as_mut().unwrap().eval_string("var a = new FontFace('KatMiss', 'url(/missing.otf)'), b = new FontFace('KatBad', 'url(/garbage.otf)'), out = {}, n = 0; var done = function (k, v) { out[k] = v; if (++n === 2) { L(out.a + '+' + out.b + ':' + a.status + b.status); } }; a.load().then(function () { done('a', 'ok'); }, function (x) { done('a', x.name); }); b.load().then(function () { done('b', 'ok'); }, function (x) { done('b', x.name); }); ''").unwrap();
+        let want = "NetworkError+NetworkError:errorerror";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): two FontFaces of one url while it is in flight share ONE request and both load; a
+    /// third after it settled loads from the byte store with no second request.
+    #[test]
+    fn fontface_net_source_one_request_per_url() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "");
+        e.js_engine.as_mut().unwrap().eval_string("var s1 = new FontFace('KatS1', 'url(/shared.otf)'), s2 = new FontFace('KatS2', 'url(/shared.otf)'), k = 0; var one = function () { if (++k === 2) { L('both:' + s1.status + s2.status); } }; s1.load().then(one); s2.load().then(one); ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "both:loadedloaded", 500), "both:loadedloaded");
+        e.js_engine.as_mut().unwrap().eval_string("var s3 = new FontFace('KatS3', 'url(/shared.otf)'); s3.load().then(function () { L('third:' + s3.status); }); ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "both:loadedloaded,third:loaded", 50), "both:loadedloaded,third:loaded");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request per url");
     }
 
     // ---- AETHERANIMPERDOCUMENT (LEDGER SR1237): two engines on one thread keep their own animation timelines (named tail block) ----

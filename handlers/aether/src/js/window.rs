@@ -1789,7 +1789,7 @@ const SO_FONTS_READY: u8 = 44;
 /// the cascade, so once one has run every face the document can get is registered; `ready`'s resolver runs as the next task
 /// (both drivers run tasks). A no-op once taken, or with no page armed.
 pub fn fontfaceset_settle() {
-    page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONTS_READY)) { p.tasks.push_back(super::Task::Callback(r)) });
+    if crate::fonts::webfont::net_pending() { return; } page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONTS_READY)) { p.tasks.push_back(super::Task::Callback(r)) }); // AETHERFONTFACENETSOURCE (SR1235): `ready` waits while a script font fetch is in flight; its drain settles it
 }
 
 /// AETHERFONTFACESETREADY (SR1218): `__fonts(op, a)`: "arm" roots `ready`'s resolver; "faces" the registered faces; "check"
@@ -1800,7 +1800,7 @@ fn fonts_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         if let Value::Object(o) = arg(vm, ctx, 1) { let r = idl::root(vm, Value::Object(o)); page(|p| p.same_object.insert((usize::MAX, SO_FONTS_READY), (o, r))); }
         return Ok(Value::Undefined);
     }
-    if op.starts_with("face-") { return fontface_native(vm, ctx, &op); } if op == "faces" { return Ok(s(&crate::fonts::webfont::faces_json())); } // AETHERFONTFACECONSTRUCTOR (SR1225): the FontFace ops (face-n / face-probe / face-set / face-reset)
+    if op == "face-fetch" || op == "face-wait" { return fontface_net_native(vm, ctx, &op); } if op.starts_with("face-") { return fontface_native(vm, ctx, &op); } if op == "faces" { return Ok(s(&crate::fonts::webfont::faces_json())); } // AETHERFONTFACECONSTRUCTOR (SR1225): the FontFace ops (face-n / face-probe / face-set / face-reset)
     let a = { let v = arg(vm, ctx, 1); vm.to_string(&v)?.to_rust() };
     let Some(sel) = crate::canvas::text::parse_font(&a).map(|f| f.sel(None)) else { return Ok(Value::Null) };
     Ok(if op == "check" { Value::Bool(crate::fonts::face(&sel).is_some()) } else { s(&crate::fonts::webfont::matched_json(&crate::fonts::stack(&sel))) })
@@ -1810,7 +1810,7 @@ fn install_font_face_set(vm: &mut Vm) {
     global_op(vm, "__fonts", 2, fonts_native, None);
     let g = vm.realm().global;
     if let Some(p) = vm.heap.get_mut(g).props.get_mut(&PropertyKey::from_str("__fonts")) { p.flags = WC; }
-    if let Err(e) = vm.run_script_str(FONT_FACE_SET).and_then(|_| vm.run_script_str(FONT_FACE_CTOR)) { // AETHERFONTFACECONSTRUCTOR (SR1225): `new FontFace`, add / delete / clear and the load events, after the set
+    if let Err(e) = vm.run_script_str(FONT_FACE_SET).and_then(|_| vm.run_script_str(FONT_FACE_CTOR)).and_then(|_| vm.run_script_str(FONT_FACE_NET)) { // AETHERFONTFACECONSTRUCTOR (SR1225): `new FontFace`, add / delete / clear and the load events, after the set
         let m = vm.error_string(&e);
         crate::ledger::record_js(&format!("fontfaceset-prelude-failed:{}", super::clip(&m, 64)));
     }
@@ -1946,7 +1946,7 @@ const FONT_FACE_CTOR: &str = r#"
             if (r.status === 'unloaded') {
                 r.status = 'loading';
                 started(face);
-                Promise.resolve().then(function () { finish(face, F('face-probe', rule(r)) === 1); });
+                Promise.resolve().then(function () { F.net(function () { return rule(r); }, function (ok) { finish(face, ok); }); });
             }
             return r.loaded;
         }
@@ -1999,5 +1999,46 @@ const FONT_FACE_CTOR: &str = r#"
     F.pick = function (all, i) { var css = all.length - added.length; return i < css ? all[i] : added.filter(isLoaded)[i - css]; };
     Object.defineProperty(globalThis, 'FontFace', { value: FontFace, writable: true, configurable: true, enumerable: false });
     Object.defineProperty(globalThis, 'FontFaceSetLoadEvent', { value: FontFaceSetLoadEvent, writable: true, configurable: true, enumerable: false });
+})();
+"#;
+
+// ---- AETHERFONTFACENETSOURCE (LEDGER SR1235): a script FontFace's http(s) source stays loading until the off-thread font fetch settles, then re-probes through the one registration (named tail block) ----
+
+/// AETHERFONTFACENETSOURCE (SR1235): the page's `same_object` slot holding the prelude's ONE wake fn while a face waits.
+const SO_FONT_NET: u8 = 45;
+
+/// AETHERFONTFACENETSOURCE (SR1235): `__fonts('face-fetch', rule)`: whether the rule's http(s) source is in flight after asking
+/// (`fonts::webfont::net_fetch`; 0 = stored, failed or none); `__fonts('face-wait', fn)`: roots the wake fn (once) until the
+/// tick's drain queues it.
+fn fontface_net_native(vm: &mut Vm, ctx: &CallCtx, op: &str) -> JsResult<Value> {
+    if op == "face-wait" {
+        if let Value::Object(o) = arg(vm, ctx, 1) {
+            if !page(|p| p.same_object.contains_key(&(usize::MAX, SO_FONT_NET))) { let r = idl::root(vm, Value::Object(o)); page(|p| p.same_object.insert((usize::MAX, SO_FONT_NET), (o, r))); }
+        }
+        return Ok(Value::Undefined);
+    }
+    let a = { let v = arg(vm, ctx, 1); vm.to_string(&v)?.to_rust() };
+    Ok(Value::Number(crate::fonts::webfont::net_fetch(&a) as f64))
+}
+
+/// AETHERFONTFACENETSOURCE (SR1235): the drain's hook (`fonts::webfont::take_net_settled`, VM-free, the engine tick): the wake
+/// fn runs as the next task (each waiting face re-probes); with no fetch left in flight `ready`'s held settle follows it.
+pub fn fontface_net_settled(left: bool) {
+    page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONT_NET)) { p.tasks.push_back(super::Task::Callback(r)) });
+    if !left { fontfaceset_settle(); }
+}
+
+/// AETHERFONTFACENETSOURCE (SR1235): `F.net(css, done)`, load()'s probe: a source that registers now (data:, file:, a buffer,
+/// bytes the loader prefetched) answers at once as SR1225 did, with no fetch; else an http(s) source in flight waits for the
+/// wake and probes again (stored -> loaded; failed, 404, bad data -> error, NetworkError); else it fails.
+const FONT_FACE_NET: &str = r#"
+(function () {
+    var F = __fonts, waiting = [];
+    var wake = function () { var w = waiting; waiting = []; w.forEach(function (f) { f(); }); };
+    F.net = function (css, done) {
+        if (F('face-probe', css()) === 1) { done(true); return; }
+        if (F('face-fetch', css()) > 0) { waiting.push(function () { F.net(css, done); }); F('face-wait', wake); return; }
+        done(false);
+    };
 })();
 "#;
