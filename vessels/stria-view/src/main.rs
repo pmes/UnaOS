@@ -8605,3 +8605,33 @@ mod striafacenoteundo_tests {
         println!("striafacenoteundo witness: undo:1 landing -> note; undo:1 of nothing -> errors");
     }
 }
+
+// ---- STRIAFACENOTEAUTOSAVE (LEDGER SR10053): the open-time autosave offer is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenoteautosave_tests {
+    use super::*;
+
+    /// A newer `<stem>.autosave.edl` is offered at open on the note (no error); the `recover` token is a taken input, so it
+    /// clears the note, applies the autosave in one step and leaves no error.
+    #[test]
+    fn striafacenoteautosave_witness_note() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join("striafacenoteautosave-witness");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("cut.edl");
+        let (tl, src) = nle_face::synth_fixture();
+        std::fs::write(&doc, edl::write(&tl, "cut").unwrap()).unwrap();
+        std::fs::write(nle_face::autosave_path(&doc), edl::write(&tl.split(0, 15).unwrap(), "cut").unwrap()).unwrap();
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&doc).unwrap().set_modified(past).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+        assert_eq!(face.last_error, None);
+        assert_eq!(note_json(&face), r#","note":"autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it""#);
+        assert_eq!(drive(&mut face, "recover"), Vec::<String>::new());
+        assert_eq!(note_json(&face), "", "the taken input cleared the offer");
+        assert_eq!(face.state.undo_depth(), 1, "recover is one step");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striafacenoteautosave witness: the offer on the note at open; recover clears it with no error");
+    }
+}
