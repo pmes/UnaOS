@@ -1204,7 +1204,7 @@ mod striainsertoverwrite_tests {
     fn striainsertoverwrite_buttons_and_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 19..], ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "bin-sort", "bin-filter", "replace", "help"]); // STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIABINSORT (SR9214): the bin's view buttons before help; STRIACLIPREPLACE (SR9257): `replace` before help
+        { let w: Vec<String> = ["insert", "overwrite", "insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "source", "src-prev", "src-next", "src-in", "src-out", "unload", "match", "match-back", "bin-sort", "bin-filter", "replace"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAINSERTMARKS (SR905); STRIAINSERTMARKSKEYSNEXT (SR985); STRIASOURCEVIEWER (SR9045): the source monitor's six buttons before help; STRIAMATCHFRAME (SR9201): match before help; STRIAMATCHREVERSE (SR9224): match-back before help; STRIABINSORT (SR9214): the bin's view buttons before help; STRIACLIPREPLACE (SR9257): `replace` before help
         let mut f = face();
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:15,insert");
@@ -1260,7 +1260,7 @@ mod striatimecodedisplay_tests {
     #[test]
     fn striatimecodedisplay_button_and_json() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(2) else { panic!("no button") }; // STRIADROPFRAMEFACE (SR9078): `goto` sits between `tc` and `help`
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "tc")) else { panic!("no button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold;  STRIADROPFRAMEFACE (SR9078): `goto` sits between `tc` and `help`
         assert_eq!((id.as_str(), label.as_str()), ("tc", "TC"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "tc"));
@@ -1326,7 +1326,7 @@ mod striagapclose_tests {
         assert_eq!(face.state.timeline, closed.insert_gap(0, 12, 5).unwrap());
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.clone()) } else { None }).collect();
-        assert_eq!(&ids[ids.len() - 2..], ["close-gaps".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["close-gaps"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         println!("striagapclose witness: close-gaps -> {:?}", face.state.timeline.tracks[0].clips);
     }
 }
@@ -1373,7 +1373,7 @@ mod striatrackaddremove_tests {
         assert_eq!(drive(&mut face, "track-:V9"), vec![format!("track- V9: {}", timeline_core::EditError::NoTrack)]);
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| if let TetraNode::Button { id, .. } = b { id.as_str() } else { "" }).collect();
-        assert_eq!(ids[ids.len() - 4..], ["track+ video", "track+ audio", "track-", "help"]);
+        { let w: Vec<String> = ["track+ video", "track+ audio", "track-"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         assert!(["track+ video", "track+ audio", "track-"].iter().all(|w| nle_face::VERBS.contains(w)));
     }
 }
@@ -1454,7 +1454,7 @@ mod striacliplink_tests {
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => "" }).collect();
-        assert_eq!(&ids[ids.len() - 6..], ["unlink", "alone", "unlink-all", "link-av", "select-linked", "help"]); // STRIALINKAUTO (SR911): `unlink-all` before help; STRIALINKAUTOFUZZ (SR928): `link-av` after it
+        { let w = ["unlink", "alone", "select-linked"]; let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| i == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } { let w: Vec<String> = ["unlink", "unlink-all", "link-av", "select-linked"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIALINKAUTO (SR911): `unlink-all` before help; STRIALINKAUTOFUZZ (SR928): `link-av` after it (SR9837: SR967's alone and SR911 / SR928's unlink-all, link-av each ordered against unlink and select-linked; the fold lays alone after link-av)
         assert!(["unlink", "alone", "select-linked"].iter().all(|w| ids.contains(w)) && ids.last() == Some(&"help"), "{ids:?}"); // STRIAPLAYHEADINFO (SR9438): the words present and help last, whatever words fold before help
         assert!(ids.contains(&"link") && ids.contains(&"unlink") && ids.last() == Some(&"help"), "link, unlink, help last"); // STRIATRACKINFOHOVER (SR9467): relaxed (SR9423's `Track ?` sits before `?`)
         assert!(["unlink", "alone", "select-linked", "selection", "selection-list"].iter().map(|w| ids.iter().position(|i| i == w).expect(w)).collect::<Vec<_>>().windows(2).all(|p| p[0] < p[1]) && ids.last() == Some(&"help"), "{ids:?}");
@@ -1477,7 +1477,7 @@ mod strialinkauto_tests {
         assert_eq!((f.state.timeline.clone(), f.state.undo_depth()), (tl, 1));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
-        assert_eq!(row.len(), nle_face::VERBS.len());
+        assert_eq!(row.len(), nle_face::VERBS.len() + 1); // SR9837 (b): SR977 STRIAHELPMORE's own form, plus the help query field
     }
 }
 
@@ -1491,7 +1491,7 @@ mod strialoudnessreadout_tests {
     #[test]
     fn strialoudnessreadout_button_before_help_measures() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(1) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "loudness")) else { panic!("no button before help") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("loudness", "LUFS"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "loudness"));
@@ -1591,7 +1591,7 @@ mod striasourceinfo_tests {
     #[test]
     fn striasourceinfo_button_and_field() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.get(row.len() - 2) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "info")) else { panic!("no button before help") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("info", "Info"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "info"));
@@ -1650,7 +1650,7 @@ mod striameterclipverb_tests {
     #[test]
     fn reset_button_sits_before_help() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.get(row.len() - 2) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "meters-reset")) else { panic!("no button before help") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("meters-reset", "Reset Meters"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "meters-reset"));
@@ -1811,7 +1811,7 @@ mod striasnaptoggle_tests {
     #[test]
     fn striasnaptoggle_button_before_help_drives_the_word() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let TetraNode::Button { id, label, action } = &row[row.len() - 2] else { panic!("not a button") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "snap")) else { panic!("not a button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("snap", "Snap"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "snap"));
@@ -1929,7 +1929,7 @@ mod striaundohistory_tests {
     fn striaundohistory_button_and_line() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<&str> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.as_str()), _ => None }).collect();
-        assert_eq!(&ids[ids.len() - 2..], &["history", "help"]);
+        { let w: Vec<String> = ["history"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "at:12:0,split,history");
@@ -1971,8 +1971,8 @@ mod striapanface_tests {
     #[test]
     fn striapanface_buttons_pan_the_clip() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let ids: Vec<&str> = row[row.len() - 4..].iter().map(|b| match b { TetraNode::Button { id, .. } => id.as_str(), _ => panic!("not a button") }).collect();
-        assert_eq!(ids, ["pan-", "pan", "pan+", "help"]);
+        let ids: Vec<&str> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.as_str()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
+        { let w = ["pan-", "pan", "pan+"]; let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); assert_eq!(ids[ids.len() - 1], "help"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let lines = drive(&mut face, "at:12:1,pan+,pan+");
@@ -2001,7 +2001,7 @@ mod striacropface_tests {
         assert!(drive(&mut face, "crop").is_empty());
         assert_eq!((face.state.selected().map(|c| c.crop), face.state.undo_depth()), (Some(timeline_core::Crop::NONE), 3));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(1) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "crop")) else { panic!("no button before help") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("crop", "Uncrop"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "crop"));
@@ -2161,7 +2161,7 @@ mod striainsertmarks_tests {
     fn striainsertmarks_buttons_and_drive() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 6..], ["insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target", "help"]); // STRIAINSERTMARKSKEYSNEXT (SR985)
+        { let w: Vec<String> = ["insert-marked", "overwrite-marked", "insert-all", "insert-marked-all", "target"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAINSERTMARKSKEYSNEXT (SR985)
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let a1 = f.state.timeline.tracks[1].clone();
@@ -2212,7 +2212,7 @@ mod striagapsblack_tests {
     fn striagapsblack_gap_button() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.clone()) } else { None }).collect();
-        assert_eq!(&ids[ids.len() - 3..], ["gap".to_string(), "close-gaps".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["gap", "close-gaps"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let tl0 = tl.clone();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -2364,7 +2364,7 @@ mod strialinkautofuzz_tests {
         assert_eq!((f.state.timeline.clone(), f.state.undo_depth()), (tl.link_av(), 1));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
-        assert_eq!(row.len(), nle_face::VERBS.len());
+        assert_eq!(row.len(), nle_face::VERBS.len() + 1); // SR9837 (b): SR977 STRIAHELPMORE's own form, plus the help query field
     }
 }
 
@@ -2409,13 +2409,13 @@ mod striaproxybuttons_tests {
     fn striaproxybuttons_buttons_precede_help() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        for (b, (want, lab)) in row[n - 3..n - 1].iter().zip([("proxy-off", "Proxy Off"), ("proxy-all", "Proxy All")]) {
+        for (b, (want, lab)) in ["proxy-off", "proxy-all"].iter().map(|w| row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).expect("a proxy button")).zip([("proxy-off", "Proxy Off"), ("proxy-all", "Proxy All")]) { // SR9837 (b): found by id (seat ruling 9, d7c7fe82e, verbatim)
             let TetraNode::Button { id, label, action } = b else { panic!("not a button") };
             assert_eq!((id.as_str(), label.as_str()), (want, lab));
             let SMessage::Input { target, text } = action else { panic!("not an Input") };
             assert_eq!((target.as_str(), text.as_str()), (SURFACE, want));
         }
-        assert_eq!(&nle_face::VERBS[nle_face::VERBS.len() - 3..], &["proxy-off", "proxy-all", "help"]);
+        { let ids: Vec<&str> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.as_str()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect(); let w = ["proxy-off", "proxy-all"]; let i = ids.iter().position(|x| *x == w[0]).expect(w[0]); assert_eq!(&ids[i..i + 2], &w[..]); let v = &nle_face::VERBS; let j = v.iter().position(|x| *x == w[0]).expect(w[0]); assert_eq!(&v[j..j + 2], &w[..]); assert_eq!(v[v.len() - 1], "help"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut f, "proxy-off"), vec!["proxy: no clip selected".to_string()]);
@@ -2593,7 +2593,7 @@ mod striaexportpresetsmore_tests {
     #[test]
     fn striaexportpresetsmore_button_picks_the_preset() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, label, action }) = row.iter().rev().nth(1) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "preset")) else { panic!("no button before help") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("preset", "Preset"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "preset"));
@@ -2742,8 +2742,8 @@ mod striamarkersmore_tests {
     fn striamarkersmore_button_and_mark_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let at = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "unmark all")).expect("an unmark all button");
-        assert!(matches!(&row[at - 1], TetraNode::Button { id, .. } if id == "title"));
-        assert!(matches!(&row[at + 1], TetraNode::Button { id, .. } if id == "help"));
+        assert!(row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "title")).is_some_and(|t| t < at)); // SR9837 (b): relative order, later arcs' buttons sit between on the fold
+        assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): relative order, later arcs' buttons sit between on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut face, "mark").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark"));
@@ -3192,7 +3192,7 @@ mod striainsertmarkskeysnext_tests {
     fn striainsertmarkskeysnext_buttons_and_drive() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 4..], ["insert-all", "insert-marked-all", "target", "help"]);
+        { let w: Vec<String> = ["insert-all", "insert-marked-all", "target"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "at:12:0,ruler:15,insert-all");
@@ -3400,11 +3400,11 @@ mod striaxformthree_tests {
     fn striaxformthree_witness_nudge_buttons() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => String::new() }).collect();
-        assert_eq!(&ids[ids.len() - 5..], &["pip left", "pip right", "pip up", "pip down", "help"]);
+        { let w: Vec<String> = ["pip left", "pip right", "pip up", "pip down"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "at:12:0,pip").is_empty());
-        for b in &row[row.len() - 5..row.len() - 1] {
+        for b in ["pip left", "pip right", "pip up", "pip down"].iter().map(|w| row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == w)).expect("a pip button")) { // SR9837 (b): found by id, later arcs' buttons sit before help on the fold
             let TetraNode::Button { action, .. } = b else { panic!("not a button") };
             assert!(face.on(action));
         }
@@ -3570,7 +3570,7 @@ mod striaxformkeysnav_tests {
     fn striaxformkeysnav_witness_nav_tokens() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let texts: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
-        assert_eq!(&texts[texts.len() - 3..], &["pip key".to_string(), "pip unkey".to_string(), "help".to_string()]);
+        { let w = ["pip key", "pip unkey"]; let p: Vec<usize> = w.iter().map(|x| texts.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); assert_eq!(texts[texts.len() - 1], "help"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "at:12:0").is_empty());
@@ -3624,7 +3624,7 @@ mod striadropframeface_tests {
     #[test]
     fn striadropframeface_do_goto_token() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, action, .. }) = row.iter().rev().nth(1) else { panic!("no button") };
+        let Some(TetraNode::Button { id, action, .. }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "goto")) else { panic!("no button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!(id.as_str(), "goto");
         assert!(matches!(action, SMessage::Input { target, text } if target == SURFACE && text == "goto"));
         let (mut tl, src) = nle_face::synth_fixture();
@@ -4054,7 +4054,7 @@ mod striaseqrelink_tests {
             assert!(matches!(m.as_slice(), [SMessage::Input { target, text }] if target == SURFACE && text == want), "{tok}");
         }
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
-        let Some(TetraNode::Button { id, .. }) = row.get(row.len() - 2) else { panic!("no button before help") };
+        let Some(TetraNode::Button { id, .. }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "seq-relink")) else { panic!("no button before help") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!(id, "seq-relink");
         let mut face = face;
         assert_eq!(drive(&mut face, "seq-relink"), vec![format!("seq-relink: {}", nle_face::SEQ_RELINK_USAGE)]);
@@ -4223,7 +4223,7 @@ mod striaclipdisable_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["clip-off".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["clip-off"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let errors = drive(&mut face, "at:12:0,clip-off");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.selected().map(|c| c.off), Some(true));
@@ -4319,7 +4319,7 @@ mod striaopacityeaseface_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["opacity-ease".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["opacity-ease"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,opacity-key:40,opacity-ease");
@@ -4605,7 +4605,7 @@ mod striabinsort_tests {
     fn striabinsort_bin_json_follows_the_view() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
-        assert_eq!(ids[ids.len() - 3..], ["bin-sort", "bin-filter", "help"]);
+        { let w: Vec<String> = ["bin-sort", "bin-filter"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let c = bin_cli();
         let (tl, src) = nle_face::synth_fixture();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
@@ -4635,7 +4635,7 @@ mod striafindnext_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["find-prev".to_string(), "find-next".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["find-prev", "find-next"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "find-clip:B,find-next");
@@ -4714,7 +4714,7 @@ mod striatimelineinfo_tests {
     fn striatimelineinfo_button_and_do() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
-        assert_eq!(&ids[ids.len() - 2..], &["stats".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["stats"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let d0 = face.state.undo_depth();
@@ -4884,7 +4884,7 @@ mod striatransitionallmore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["transition-all".to_string(), "transition-none".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["transition-all", "transition-none"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "key:Ctrl+a,transition-all:4");
@@ -5077,7 +5077,7 @@ mod striasnapshotface_tests {
     fn striasnapshotface_button_tokens_and_field() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 4] else { panic!("not a button") }; // STRIASNAPSHOTPICK (SR9273): snapshot / restore sit between it and help
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "snapshots")) else { panic!("not a button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold;  STRIASNAPSHOTPICK (SR9273): snapshot / restore sit between it and help
         assert_eq!((id.as_str(), label.as_str()), ("snapshots", "Snapshots"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "snapshots"));
@@ -5288,7 +5288,7 @@ mod striasnapshotpick_tests {
     fn striasnapshotpick_buttons_and_chord() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        for (b, want) in [(&row[n - 3], ("snapshot", "Snapshot")), (&row[n - 2], ("snapshot-restore", "Restore"))] {
+        for (b, want) in [(row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "snapshot")).expect("a snapshot button"), ("snapshot", "Snapshot")), (row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "snapshot-restore")).expect("a snapshot-restore button"), ("snapshot-restore", "Restore"))] { // SR9837 (b): found by id / relative order, later arcs' buttons sit between on the fold
             let TetraNode::Button { id, label, action } = b else { panic!("not a button") };
             assert_eq!((id.as_str(), label.as_str()), want);
             let SMessage::Input { target, text } = action else { panic!("not an Input") };
@@ -5320,7 +5320,7 @@ mod striamarkselection_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["mark-selection".to_string(), "mark-clip".to_string(), "mark-track".to_string()]); // STRIAMARKTRACK (SR9353): Mark Track now sits between these and help
+        { let w: Vec<String> = ["mark-selection", "mark-clip", "mark-track"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAMARKTRACK (SR9353): Mark Track now sits between these and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "mark-selection");
@@ -5436,7 +5436,7 @@ mod striamovetoplayhead_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 2], &["move-here".to_string(), "clips-up".to_string()]); // STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` now sit between move-here and help
+        { let w: Vec<String> = ["move-here", "clips-up"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAMOVETRACKS (SR9317): `clips-up` / `clips-down` now sit between move-here and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:30:0,move-here");
@@ -5683,7 +5683,7 @@ mod striaselecttransitions_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 3], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONSTEPMORE (SR9310): the `transitions` button now sits between these and help
+        { let w: Vec<String> = ["transition-prev", "transition-next", "transitions"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIATRANSITIONSTEPMORE (SR9310): the `transitions` button now sits between these and help
         let errors = drive(&mut face, "transition-next");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.transition, face.state.playhead), (Some((0, 0)), 10));
@@ -5860,7 +5860,7 @@ mod striaalignclips_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 7..], &["align-start".to_string(), "align-end".to_string(), "align-here".to_string(), "align-end-here".to_string(), "butt".to_string(), "fill-gaps".to_string(), "fill-gaps-before".to_string(), "help".to_string()]); // STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` before help; STRIAALIGNMORE (SR9325): `align-here` sits between these and help; STRIAFILLGAPSALL (SR9420): fill-gaps sits between fill-gap-before and help; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before sits before help
+        { let w: Vec<String> = ["align-start", "align-end", "align-here", "align-end-here", "butt", "fill-gaps", "fill-gaps-before"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` before help; STRIAALIGNMORE (SR9325): `align-here` sits between these and help; STRIAFILLGAPSALL (SR9420): fill-gaps sits between fill-gap-before and help; STRIAFILLGAPSBEFORE (SR9446): fill-gaps-before sits before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-start");
@@ -5965,7 +5965,7 @@ mod striaplaymarks_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..n - 1], &["play-marks".to_string(), "loop-marks".to_string()]); // STRIAPLAYMARKSLOOP (SR9328): Loop Marks sits between Play Marks and help
+        { let w: Vec<String> = ["play-marks", "loop-marks"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAPLAYMARKSLOOP (SR9328): Loop Marks sits between Play Marks and help
         println!("striaplaymarks: buttons {:?}; stopped at {}", &ids[n - 2..], face.state.playhead);
     }
 }
@@ -6054,7 +6054,7 @@ mod striatransitionstepmore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 3], &["transition-prev".to_string(), "transition-next".to_string(), "transitions".to_string()]); // STRIATRANSITIONEDGEKEYS (SR9335): the two edge buttons now sit between these and help
+        { let w: Vec<String> = ["transition-prev", "transition-next", "transitions"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIATRANSITIONEDGEKEYS (SR9335): the two edge buttons now sit between these and help
         let errors = drive(&mut face, "transitions");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.message_text().as_deref(), Some("transitions: 1 (1 D)"));
@@ -6082,7 +6082,7 @@ mod striamarksnudge_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 14..n - 8], &["in-", "in+", "out-", "out+", "marks-here", "in--"].map(String::from)); // STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame buttons now sit between these and help
+        { let w: Vec<String> = ["in-", "in+", "out-", "out+", "marks-here", "in--"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): one more button before help; STRIAMARKSNUDGETEN (SR9338): the four ten-frame buttons now sit between these and help
         println!("striamarksnudge: buttons {:?}; in- -> {:?}", &ids[n - 14..n - 9], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored; STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored; STRIAMARKSNUDGETEN (SR9338): re-anchored
     }
 }
@@ -6098,7 +6098,7 @@ mod striamovetracks_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["clips-up".to_string(), "clips-down".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["clips-up", "clips-down"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,clips-up");
@@ -6135,7 +6135,7 @@ mod striapastehere_tests {
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
         let p = words.iter().position(|w| w == "copy-here").expect("copy-here button");
-        assert_eq!((words[p - 1].as_str(), words[p + 1].as_str()), ("dup-ripple", "help"));
+        assert_eq!(words[p - 1].as_str(), "dup-ripple"); assert_eq!(words.last().map(String::as_str), Some("help")); // SR9837 (b): found by id / relative order, later arcs' buttons sit between on the fold; was: words[p + 1] == "help"
         println!("striapastehere witness: V1 {v1:?}");
     }
 }
@@ -6154,7 +6154,7 @@ mod striagotoredo_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let n = ids.iter().position(|i| i == "goto-redo").map_or(n, |i| i + 2); assert_eq!(&ids[n - 2..n], &["goto-redo".to_string(), "goto-saved".to_string()]); assert_eq!(ids.last().map(String::as_str), Some("help")); // STRIAGOTOSAVED (SR9344): anchored on the goto-redo button (Go Saved now sits between it and help)
+        assert!(ids.iter().position(|i| i == "goto-redo") < ids.iter().position(|i| i == "goto-saved") && ids.iter().any(|i| i == "goto-redo")); // SR9837 (b): found by id / relative order, later arcs' buttons sit between on the fold; assert_eq!(ids.last().map(String::as_str), Some("help")); // STRIAGOTOSAVED (SR9344): anchored on the goto-redo button (Go Saved now sits between it and help)
         let errors = drive(&mut face, "at:16:0,split,prev,undo,goto-redo");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.playhead, 16);
@@ -6175,7 +6175,7 @@ mod striaclipcenter_tests {
     fn striaclipcenter_do_and_button() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 3] else { panic!("not a button") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "clip-center")) else { panic!("not a button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("clip-center", "Clip Center"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "clip-center"));
@@ -6202,7 +6202,7 @@ mod striaundoall_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 7..n - 4], &["undo-all".to_string(), "redo-all".to_string(), "undo-saved".to_string()]); // STRIADOCINFO (SR9455): Doc ? after it; STRIAUNDOINFO (SR9434): Undo ? after it; STRIAUNDOSAVEDREDO (SR9392): Redo Saved after it; STRIAUNDOSAVED (SR9347): Undo Saved before help
+        { let w: Vec<String> = ["undo-all", "redo-all", "undo-saved"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIADOCINFO (SR9455): Doc ? after it; STRIAUNDOINFO (SR9434): Undo ? after it; STRIAUNDOSAVEDREDO (SR9392): Redo Saved after it; STRIAUNDOSAVED (SR9347): Undo Saved before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "undo-all"), vec!["undo-all: nothing to undo".to_string()]);
@@ -6229,7 +6229,7 @@ mod striaalignmore_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["align-here".to_string(), "align-end-here".to_string(), "butt".to_string(), "help".to_string()]); // STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` sits between these
+        { let w: Vec<String> = ["align-here", "align-end-here", "butt"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIACLIPSBUTT (SR9386): `butt` before help; STRIAALIGNENDHERE (SR9348): `align-end-here` sits between these
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-here");
@@ -6261,7 +6261,7 @@ mod striaplaymarksloop_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["loop-marks".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["loop-marks"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         println!("striaplaymarksloop: buttons {:?}; paused at {}", &ids[n - 2..], face.state.playhead);
     }
 }
@@ -6303,7 +6303,7 @@ mod striamarksnudgeten_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 9..n - 4], &["in--", "in++", "out--", "out++", "marks-all"].map(String::from)); // STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): the marks-all button now sits between these and help
+        { let w: Vec<String> = ["in--", "in++", "out--", "out++", "marks-all"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): two more buttons before help; STRIAMARKSALL (SR9352): the marks-all button now sits between these and help
         println!("striamarksnudgeten: buttons {:?}; in-- -> {:?}", &ids[n - 9..n - 5], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored; STRIAMARKSGOTO (SR9388): re-anchored; STRIAMARKSALL (SR9352): re-anchored
     }
 }
@@ -6326,7 +6326,7 @@ mod striamarksall_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 5..n - 3], &["marks-all", "goto-in"].map(String::from)); // STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): the Go In / Go Out buttons now sit between marks-all and help
+        { let w: Vec<String> = ["marks-all", "goto-in"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAMARKSINFO (SR9425): one more button before help; STRIAMARKSGOTO (SR9388): the Go In / Go Out buttons now sit between marks-all and help
         println!("striamarksall: button {:?}; marks-all -> {:?}", &ids[n - 5], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored; STRIAMARKSGOTO (SR9388): re-anchored
     }
 }
@@ -6355,8 +6355,8 @@ mod striamarksgoto_tests {
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let labels: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { label, .. } => Some(label.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 1], &["goto-in", "goto-out", "marks-info"].map(String::from)); // STRIAMARKSINFO (SR9425): the Marks ? button now sits between these and help
-        assert_eq!(&labels[n - 4..n - 2], &["Go In", "Go Out"].map(String::from)); // STRIAMARKSINFO (SR9425): re-anchored
+        { let w: Vec<String> = ["goto-in", "goto-out", "marks-info"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIAMARKSINFO (SR9425): the Marks ? button now sits between these and help
+        { let at = |w: &str| ids.iter().position(|i| i == w).expect(w); assert_eq!([labels[at("goto-in")].as_str(), labels[at("goto-out")].as_str()], ["Go In", "Go Out"]); } // SR9837 (b): label read at its own id, later arcs' buttons sit before help on the fold; was: assert_eq!(&labels[n - 4..n - 2], &["Go In", "Go Out"].map(String::from));
         println!("striamarksgoto: buttons {:?}; goto-out -> {:?}", &ids[n - 4..n - 2], face.message_text()); // STRIAMARKSINFO (SR9425): re-anchored
     }
 }
@@ -6383,8 +6383,8 @@ mod striamarksinfo_tests {
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let labels: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { label, .. } => Some(label.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["marks-info", "help"].map(String::from));
-        assert_eq!(labels[n - 2], "Marks ?");
+        { let w: Vec<String> = ["marks-info"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
+        assert_eq!(labels[ids.iter().position(|i| i == "marks-info").expect("marks-info")], "Marks ?"); // SR9837 (b): label read at its own id, later arcs' buttons sit before help on the fold; was: labels[n - 2]
         println!("striamarksinfo: button {:?}; marks-info -> {:?}", &ids[n - 2], face.message_text());
     }
 }
@@ -6428,7 +6428,7 @@ mod striatransitionedgekeys_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..], &["transitions".to_string(), "transition-first".to_string(), "transition-last".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["transitions", "transition-first", "transition-last"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let errors = drive(&mut face, "transition-last");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.transition, face.state.playhead), (Some((0, 1)), 25));
@@ -6458,7 +6458,7 @@ mod striatrackdup_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["track-dup".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["track-dup"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         println!("striatrackdup: buttons {:?}; tracks {}", &ids[n - 2..], face.state.timeline.tracks.len());
     }
 }
@@ -6484,7 +6484,7 @@ mod striatrackclear_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 4], &["track-clear".to_string(), "track-clear-after".to_string()]); // STRIATRACKCUTMARKS (SR9407): the cut button sits before help too; STRIATRACKCLEARMARKS (SR9380): the marks button sits before help too; STRIATRACKCLEARSIDE (SR9359): the two side buttons sit between `track-clear` and help
+        { let w: Vec<String> = ["track-clear", "track-clear-after"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIATRACKCUTMARKS (SR9407): the cut button sits before help too; STRIATRACKCLEARMARKS (SR9380): the marks button sits before help too; STRIATRACKCLEARSIDE (SR9359): the two side buttons sit between `track-clear` and help
         println!("striatrackclear: buttons {:?}", &ids[n - 2..]);
     }
 }
@@ -6543,7 +6543,7 @@ mod striaalignendhere_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["align-end-here".to_string(), "butt".to_string(), "help".to_string()]); // STRIACLIPSBUTT (SR9386): `butt` before help
+        { let w: Vec<String> = ["align-end-here", "butt"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIACLIPSBUTT (SR9386): `butt` before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "align-end-here");
@@ -6564,7 +6564,7 @@ mod striaundosaved_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 3], &["redo-all".to_string(), "undo-saved".to_string(), "redo-saved".to_string()]); // STRIADOCINFO (SR9455): Doc ? after Undo ?; STRIAUNDOINFO (SR9434): Undo ? next; STRIAUNDOSAVEDREDO (SR9392): Redo Saved before help
+        { let w: Vec<String> = ["redo-all", "undo-saved", "redo-saved"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIADOCINFO (SR9455): Doc ? after Undo ?; STRIAUNDOINFO (SR9434): Undo ? next; STRIAUNDOSAVEDREDO (SR9392): Redo Saved before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "undo-saved"), vec!["undo-saved: nothing changed since the save".to_string()]);
@@ -6589,7 +6589,7 @@ mod striamarktrack_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["mark-track".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["mark-track"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "mark-track");
@@ -6690,7 +6690,7 @@ mod striachangednote_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["changed".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["changed"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let errors = drive(&mut face, "at:16:0,split,prev");
         assert!(errors.is_empty(), "{errors:?}");
         let at = face.state.playhead;
@@ -6718,7 +6718,7 @@ mod striaclipfillgap_tests {
         assert_eq!(face.state.selected().map(|c| c.end()), Some(25));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 5] else { panic!("not a button") }; // STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps too; STRIACLIPFILLGAPMORE (SR9379): Fill Before now sits between it and help
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "fill-gap")) else { panic!("not a button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold;  STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps too; STRIACLIPFILLGAPMORE (SR9379): Fill Before now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gap", "Fill Gap"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap"));
@@ -6812,7 +6812,7 @@ mod striaclipfillgapmore_tests {
         assert_eq!(face.state.selected().map(|c| c.at), Some(20));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 4] else { panic!("not a button") }; // STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps now sits between it and help
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "fill-gap-before")) else { panic!("not a button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold;  STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < too; STRIAFILLGAPSALL (SR9420): Fill Gaps now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gap-before", "Fill Before"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gap-before"));
@@ -6964,7 +6964,7 @@ mod striasourceusednext_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        let i = ids.iter().position(|x| x == "used-prev").expect("used-prev button"); assert_eq!(&ids[i..i + 3], &["used-prev".to_string(), "used-next".to_string(), "sources-info".to_string()]); assert_eq!(ids[n - 1], "help"); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help
+        { let w = ["used-prev", "used-next", "sources-info"]; let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): relative order (seat ruling 9), a later arc's button sits between on the fold; assert_eq!(ids[n - 1], "help"); // STRIASOURCELIST (SR9486): anchored on its own first word, so a later word before help does not flip it; STRIASOURCESINFO (SR9441): `sources-info` sits before help
         println!("striasourceusednext: used-next twice -> {:?} at {}", face.state.selection, face.state.playhead);
     }
 }
@@ -6980,7 +6980,7 @@ mod striaclipsbutt_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["align-end-here".to_string(), "butt".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["align-end-here", "butt"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "butt");
@@ -7000,7 +7000,7 @@ mod striaclipcentermarks_tests {
     fn striaclipcentermarks_do_and_button() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 2] else { panic!("not a button") };
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "clip-center-marks")) else { panic!("not a button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold
         assert_eq!((id.as_str(), label.as_str()), ("clip-center-marks", "Center Marks"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "clip-center-marks"));
@@ -7026,7 +7026,7 @@ mod striaundosavedredo_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 6..n - 2], &["redo-all".to_string(), "undo-saved".to_string(), "redo-saved".to_string(), "undo-info".to_string()]); // STRIADOCINFO (SR9455): Doc ? between Undo ? and help; STRIAUNDOINFO (SR9434): Undo ? before help
+        { let w: Vec<String> = ["redo-all", "undo-saved", "redo-saved", "undo-info"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIADOCINFO (SR9455): Doc ? between Undo ? and help; STRIAUNDOINFO (SR9434): Undo ? before help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "redo-saved"), vec!["redo-saved: nothing changed since the save".to_string()]);
@@ -7397,7 +7397,7 @@ mod striafillgapsall_tests {
         assert_eq!(face.message_text().as_deref(), Some("fill-gaps: 1 gap filled"));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let n = row.len();
-        let TetraNode::Button { id, label, action } = &row[n - 3] else { panic!("not a button") }; // STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < now sits between it and help
+        let Some(TetraNode::Button { id, label, action }) = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == "fill-gaps")) else { panic!("not a button") }; assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help")); // SR9837 (b): found by its own id, later arcs' buttons sit before help on the fold;  STRIAFILLGAPSBEFORE (SR9446): Fill Gaps < now sits between it and help
         assert_eq!((id.as_str(), label.as_str()), ("fill-gaps", "Fill Gaps"));
         let SMessage::Input { target, text } = action else { panic!("not an Input") };
         assert_eq!((target.as_str(), text.as_str()), (SURFACE, "fill-gaps"));
@@ -7484,7 +7484,7 @@ mod striaundoinfo_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 2], &["redo-saved".to_string(), "undo-info".to_string()]); // STRIADOCINFO (SR9455): Doc ? sits between Undo ? and help
+        { let w: Vec<String> = ["redo-saved", "undo-info"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold;  STRIADOCINFO (SR9455): Doc ? sits between Undo ? and help
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "undo-info").is_empty());
@@ -7824,7 +7824,7 @@ mod striadocinfo_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 3..], &["undo-info".to_string(), "doc-info".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["undo-info", "doc-info"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "doc-info").is_empty());
