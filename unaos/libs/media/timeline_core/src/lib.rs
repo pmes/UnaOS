@@ -6979,7 +6979,7 @@ impl Timeline {
 // `ripple` `ripple_trim_out`, so what follows on its track moves) on ONE running value. Neither op reorders clips, so the
 // picks stay valid across the fold. A neighbour in the way (`Overlap`), a source with no more (`OutOfSource`), fades
 // longer than the new length (`Fade`) or a transition the trim breaks (`Transition` / `Handle`) refuses the whole set by
-// the op's own named error; a length under 1 is `EditError::Duration`. 1x only on this cut (NLE-CLIP-DURATION-RATE).
+// the op's own named error; a length under 1 is `EditError::Duration`. A rated or reversed clip: STRIACLIPDURATIONRATE (SR9850).
 impl Timeline {
     /// STRIACLIPDURATION: every clip in `picks` (`(track, index)`) `len` ticks long by its out edge, as ONE edit.
     pub fn set_duration(&self, picks: &[(usize, usize)], len: i64, ripple: bool) -> Result<Timeline, EditError> {
@@ -6992,6 +6992,7 @@ impl Timeline {
         let mut tl = self.clone();
         for (track, idx) in sorted {
             let c = *tl.tracks.get(track).ok_or(EditError::NoTrack)?.clips.get(idx).ok_or(EditError::NoClip)?;
+            if c.rate_q16 != 0x1_0000 || c.reverse { tl = rated_duration(&tl, track, idx, c, len, ripple)?; continue; } // STRIACLIPDURATIONRATE (SR9850): a rated or reversed clip by its timeline out edge (file tail)
             let out = c.src_in + len;
             tl = if ripple { tl.ripple_trim_out(track, idx, out)? } else { tl.trim_out(track, idx, out)? };
         }
@@ -8173,5 +8174,94 @@ mod striafreezetbtext_tests {
         assert_eq!(crate::editor::freeze_words("freeze", None), Some(Err(EditError::FreezeBase)));
         assert_eq!(crate::editor::freeze_words("freeze", Some(25)), Some(Ok((50, false))));
         assert_eq!(crate::editor::freeze_words("freezer", None), None, "not the word");
+    }
+}
+
+// ---- STRIACLIPDURATIONRATE (LEDGER SR9850): a rated or reversed clip set by its timeline out edge (named tail block) ----
+// SR9286's `set_duration` took the asked length as SOURCE ticks (`src_in + len`): a fast clip came out short, a slow one
+// long, and on a reversed clip (SR9067) `trim_out` moves the START (`trimmed_at` anchors on the source edge the start
+// shows), so the clip grew the wrong side even at 1x. A rated or reversed pick now takes `rated_span`: the source span
+// whose timeline length (THE `Clip::len` road, `rated_len`) is the asked one, the largest such, `scale_q16(len)`. A slow
+// clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::Rate` as `cut_clean`
+// refuses an off-grid cut (its Display text reads false here: NLE-RATE-OFFGRID-TEXT). The span is laid on the source edge
+// the timeline END shows: forward `src_out` through `trim_out` / `ripple_trim_out`, reversed `src_in` through `trim_in` /
+// `ripple_trim_in` (both keep `at` on a reversed clip). The 1x forward path is SR9286's, unchanged.
+// Fold note (NLE-RATED-SPAN-ONE): SR9845's `fill_src_delta` (editor.rs, exec-rmbp-striafillgaprate) words the same span
+// (`scale_q16(want)`, `rated_len(n) != want` refused `Rate`); at the fold its two lines become
+// `let n = crate::rated_span(&c, want)?;`, one conversion for fill and duration.
+
+/// STRIACLIPDURATIONRATE: the source span whose timeline length at `c`'s rate is exactly `want`; `Rate` when none.
+pub(crate) fn rated_span(c: &Clip, want: i64) -> Result<i64, EditError> {
+    let n = scale_q16(want, eff_rate(c.rate_q16));
+    if rated_len(n, c.rate_q16) != want {
+        return Err(EditError::OffGrid);
+    }
+    Ok(n)
+}
+
+/// STRIACLIPDURATIONRATE: clip `idx` of `track` (its value `c`, rated or reversed) `len` timeline ticks long by its
+/// timeline out edge (`ripple`: the rest of its track follows), through the trim op of the source edge that edge shows.
+fn rated_duration(tl: &Timeline, track: usize, idx: usize, c: Clip, len: i64, ripple: bool) -> Result<Timeline, EditError> {
+    let n = rated_span(&c, len)?;
+    match (c.reverse, ripple) {
+        (false, false) => tl.trim_out(track, idx, c.src_in + n),
+        (false, true) => tl.ripple_trim_out(track, idx, c.src_in + n),
+        (true, false) => tl.trim_in(track, idx, c.src_out - n),
+        (true, true) => tl.ripple_trim_in(track, idx, c.src_out - n),
+    }
+}
+// ---- STRIACLIPDURATIONSTEPRATE (LEDGER SR9854): the next reachable length of a duration step (named tail block) ----
+// SR9302's `duration-` / `duration+` asked `len() + d`, one timeline tick, but a slow clip reaches only the lengths on its
+// frame grid (0.5x: even ones), so the parent's `rated_span` refused the step `Rate` every time. The derivation (nothing
+// was run): write L(n) = `rated_len(n, r)`. At r >= 1x, L(n+1) - L(n) is 0 or 1, so every length is reachable and
+// `rated_span(len + d)` is exact: the step stays `len() + d`, one tick, as SR9302 had it (1x, fast, reversed 1x). At r < 1x,
+// 0x10000 / r > 1, so L is STRICTLY increasing in n: every reachable length is L(m) for exactly one m, the smallest above
+// L(n0) is L(n0 + 1) and the largest below is L(n0 - 1) (n0 the clip's source span). And `rated_span(L(m))` is m: from
+// want = ceil(m * 0x10000 / r), m <= want * r / 0x10000 < m + r / 0x10000 < m + 1, so the floor is m and the step is never
+// refused `Rate`. So the slow step is `rated_len(n0 + d, r)`: a closed form, no search (one evaluation). Read with
+// |d| > 1 it steps |d| source frames, not |d| ticks (the words send only -1 / +1). Below one source frame (n0 + d <= 0)
+// `rated_len` returns the span as it is, and `set_duration`'s own `len < 1` refuses it `EditError::Duration`. A reversed
+// clip's length goes through the same `set_duration` -> `rated_duration`, so it steps on the side the parent picks.
+
+/// STRIACLIPDURATIONSTEPRATE: the length a duration step of `d` asks of `c`: `len() + d` at 1x and faster, else the
+/// length of its source span plus `d` frames (the next reachable length in that direction).
+pub(crate) fn step_len(c: &Clip, d: i64) -> i64 {
+    let r = eff_rate(c.rate_q16);
+    if r >= 0x1_0000 {
+        return c.len() + d;
+    }
+    rated_len(c.src_out - c.src_in + d, r)
+}
+
+#[cfg(test)]
+mod striaclipdurationsteprate_tests {
+    use super::*;
+
+    /// The derivation, numerically: over spans 1..200 at 0.25x..2x, a step up (and a step down that leaves 1 or more)
+    /// has a source span (`rated_span` Ok); at 1x and faster it moves exactly one tick; at a slow rate it moves and no
+    /// reachable length lies strictly between the old and the new.
+    #[test]
+    fn striaclipdurationsteprate_step_len_derivation() {
+        for rate in [0x4000u32, 0x6666, 0x8000, 0xC000, 0x1_0000, 0x1_8000, 0x2_0000] {
+            for span in 1..=200i64 {
+                let c = Clip::new(SourceId(0), 0, span, 0).at_rate(rate);
+                let old = c.len();
+                let (up, down) = (step_len(&c, 1), step_len(&c, -1));
+                assert!(rated_span(&c, up).is_ok(), "rate {rate:#x} span {span}: up {up}");
+                if down >= 1 {
+                    assert!(rated_span(&c, down).is_ok(), "rate {rate:#x} span {span}: down {down}");
+                }
+                if rate >= 0x1_0000 {
+                    assert_eq!((up, down), (old + 1, old - 1), "rate {rate:#x} span {span}: one tick");
+                    continue;
+                }
+                assert!(down < old && old < up, "rate {rate:#x} span {span}: {down} < {old} < {up}");
+                for m in 1..=span + 2 {
+                    let l = rated_len(m, rate);
+                    assert!(!(old < l && l < up), "rate {rate:#x} span {span}: {l} between {old} and {up}");
+                    assert!(!(down < l && l < old), "rate {rate:#x} span {span}: {l} between {down} and {old}");
+                }
+            }
+        }
     }
 }

@@ -9871,7 +9871,7 @@ impl EditorState {
         let mut tl = self.timeline.clone();
         for &(track, idx) in &self.set {
             let c = *tl.tracks.get(track).ok_or(EditError::NoTrack)?.clips.get(idx).ok_or(EditError::NoClip)?;
-            tl = tl.set_duration(&[(track, idx)], c.len() + d, ripple)?;
+            tl = tl.set_duration(&[(track, idx)], crate::step_len(&c, d), ripple)?; // STRIACLIPDURATIONSTEPRATE (SR9854): the next reachable length (lib.rs tail)
         }
         if tl != self.timeline {
             self.commit(tl);
