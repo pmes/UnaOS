@@ -3119,7 +3119,7 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 }
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail (named tail block) ----
 // A video clip body at least two heads wide shows more than its head: [`head_tiles`] (THE tile rule, read by BOTH this
-// painter and the face's fill, Stria's `Thumbs::fill_strip`) lays the head (`src_in`) at the body's left, the TAIL
+// painter and the face's fill, Stria's `Thumbs::fill_strip`) lays the head ([`head_tick`]: `src_in`, `src_out - 1` reversed) at the body's left, the TAIL
 // (the frame its last tick shows: `src_out - 1` at or below 1x) right-aligned, and between them a FILMSTRIP: a still every head-width px, each the frame under the tile's
 // left column (anchored to the clip, so a scroll keeps the keys; a zoom changes them). The gap left of the tail stays the
 // colour bar. A narrower body is SR839's head exactly. [`paint_strip`] blits every tile through SR839's unchanged
@@ -3129,8 +3129,8 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 // one line in `head_tiles`), NLE-THUMBNAILS-STRIP-CACHE (more visible tiles than the face's THUMB_CACHE re-decode each paint).
 
 /// THE tile rule: the stills `(x, w, src_tick)` of a video clip body `x0..x1` whose head still is `sw` px wide at `zoom` px
-/// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), src_in)`.
-/// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
+/// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), head_tick(clip))`.
+/// Otherwise the head `(x0, sw, head_tick(clip))`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
 /// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_at(at + len - 1))`.
 pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> Vec<(i64, i64, i64)> {
     let bw = x1 - x0;
@@ -3138,23 +3138,23 @@ pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> V
         return Vec::new();
     }
     if bw < 2 * sw {
-        return vec![(x0, sw.min(bw), clip.src_in)];
+        return vec![(x0, sw.min(bw), head_tick(clip))]; // STRIATHUMBSREVERSE (SR10154): the frame the clip's first tick shows (file tail)
     }
     let (z, last) = (zoom.max(1) as i64, (clip.len() - 1).max(0));
-    let mut tiles = vec![(x0, sw, clip.src_in)];
+    let mut tiles = vec![(x0, sw, head_tick(clip))]; // STRIATHUMBSREVERSE (SR10154): the frame the clip's first tick shows (file tail)
     let mut k = 1i64;
     while x0 + (k + 1) * sw <= x1 - sw {
-        tiles.push((x0 + k * sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate, forward arm (file tail)
+        tiles.push((x0 + k * sw, sw, clip.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate; STRIATHUMBSREVERSE (SR10154): in played order, the forward arm dropped (file tail)
         k += 1;
     }
-    tiles.push((x1 - sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + last))); // STRIATHUMBSRATETAIL (SR10084): the frame the clip's last tick shows, forward arm (file tail)
+    tiles.push((x1 - sw, sw, clip.src_at(clip.at + last))); // STRIATHUMBSRATETAIL (SR10084): the frame the clip's last tick shows; STRIATHUMBSREVERSE (SR10154): in played order, the forward arm dropped (file tail)
     tiles
 }
 
-/// The video body's stills: the head still's width sets the tiles ([`head_tiles`] at the layout's zoom), each tile blitted by
+/// The video body's stills: the head still's ([`head_tick`]'s) width sets the tiles ([`head_tiles`] at the layout's zoom), each tile blitted by
 /// [`paint_head`] into its own `x..x + w` slice of `body` with the clip's `src_in` set to the tile's tick. No head still: nothing.
 pub fn paint_strip(c: &mut Canvas, l: &Layout, body: (i64, i64, i64, i64), clip: &crate::Clip, src: &dyn PeakSource) {
-    let Some(sw) = src.thumb(clip.src, clip.src_in).map(|s| s.width as i64) else { return };
+    let Some(sw) = src.thumb(clip.src, head_tick(clip)).map(|s| s.width as i64) else { return }; // STRIATHUMBSREVERSE (SR10154): the head key (file tail)
     let (x0, y0, x1, y1) = body;
     for (x, w, tick) in head_tiles(x0, x1, sw, l.zoom, clip) {
         paint_head(c, (x, y0, x + w, y1), &crate::Clip { src_in: tick, ..*clip }, src);
@@ -4611,7 +4611,7 @@ impl Drag {
 // WHICH still a face decodes next for the stills [`paint_strip`] paints: lifted from Stria's `Thumbs::fill` / `fill_strip`
 // so the host face and the kernel Player (vplay.rs `thumbs_wait`) read ONE rule. Pass 1, the HEADS: video rows on the
 // canvas, a clip whose body left `x_of(at) + 1` lies in `0..w` and whose body is at least [`THUMB_MIN_W`] px wide, its
-// `(src, src_in)` not asked yet. Pass 2, once every such head is asked, the STRIP: a body whose visible part is at least
+// `(src, head_tick)` not asked yet (SR10154: `src_out - 1` for a reversed clip). Pass 2, once every such head is asked, the STRIP: a body whose visible part is at least
 // [`THUMB_MIN_W`] px; a body starting left of the canvas asks its head first (the head still's width sets the tiles); a
 // head asked with no picture asks nothing more; then the [`head_tiles`] after the head whose left column is on the canvas,
 // not asked yet. The face owns the cache, the decode and the budget; this fn only names the next key.
@@ -4633,10 +4633,10 @@ pub fn thumb_want(tl: &Timeline, l: &Layout, have: &dyn Fn(crate::SourceId, i64)
     for (_, tr) in rows() {
         for c in &tr.clips {
             let (x0, x1) = (l.x_of(c.at) + 1, l.x_of(c.end()) - 1);
-            if x0 < 0 || x0 >= w || x1 - x0 < THUMB_MIN_W || have(c.src, c.src_in).is_some() {
+            if x0 < 0 || x0 >= w || x1 - x0 < THUMB_MIN_W || have(c.src, head_tick(c)).is_some() { // STRIATHUMBSREVERSE (SR10154): the head key (file tail)
                 continue;
             }
-            return Some((c.src, c.src_in));
+            return Some((c.src, head_tick(c))); // STRIATHUMBSREVERSE (SR10154) (file tail)
         }
     }
     for (_, tr) in rows() {
@@ -4645,9 +4645,9 @@ pub fn thumb_want(tl: &Timeline, l: &Layout, have: &dyn Fn(crate::SourceId, i64)
             if x1 <= 0 || x0 >= w || x1.min(w) - x0.max(0) < THUMB_MIN_W {
                 continue;
             }
-            let sw = match have(c.src, c.src_in) {
+            let sw = match have(c.src, head_tick(c)) { // STRIATHUMBSREVERSE (SR10154): the head key (file tail)
                 None if x0 >= 0 => continue, // the head pass left it: no strip either
-                None => return Some((c.src, c.src_in)),
+                None => return Some((c.src, head_tick(c))), // STRIATHUMBSREVERSE (SR10154) (file tail)
                 Some(None) => continue,
                 Some(Some(sw)) => sw,
             };
@@ -12902,10 +12902,10 @@ impl Drag {
 // RULES. A filmstrip middle in [`head_tiles`] shows the source frame under the tile's left column at the clip's speed:
 // `src_at(at + min(k * sw / zoom, len - 1))` (STRIACLIPSPEED SR829's map; `len` is already the rated length, so the tick is
 // always below `src_out`). At 1x `src_at(at + d)` is `src_in + d`, so every 1x tile, golden and existing assert is unchanged.
-// A reversed clip takes the FORWARD arm (`reverse: false`): its strip stays in source order, as its head (`src_in`) and tail
-// (`src_out - 1`) are, now at its rate. The head key is unchanged; the tail is SR10084's. `head_tiles` is read by `paint_strip` and
+// A reversed clip took the FORWARD arm here; since SR10154 its strip reads `src_at`'s reverse arm, in played order, its head
+// [`head_tick`] (`src_out - 1`). The tail is SR10084's. `head_tiles` is read by `paint_strip` and
 // `thumb_want`, so the painter, Stria's fill and the kernel Player's fill move together, with no edit outside this line.
-// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`); NLE-THUMBNAILS-RATE-TAIL
+// NLE-THUMBNAILS-REVERSE BUILT by SR10154 (a reversed strip in played order, the head key `head_tick`); NLE-THUMBNAILS-RATE-TAIL
 // BUILT by SR10084 (the tail tile is `src_at` of the clip's last tick, not `src_out - 1`: 10 source ticks at 2x show 8, as
 // the clip plays).
 
@@ -12921,7 +12921,7 @@ mod striathumbsrate_tests {
         assert_eq!(c.len(), 25);
         assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 53)], "middles every 6 ticks show source every 12, the tail the last played frame");
         let r = Clip { reverse: true, ..c };
-        assert_eq!(head_tiles(17, 215, 48, 8, &r), head_tiles(17, 215, 48, 8, &c), "a reversed clip's strip keeps source order");
+        assert_eq!(head_tiles(17, 215, 48, 8, &r), alloc::vec![(17, 48, 54), (65, 48, 42), (113, 48, 30), (167, 48, 6)], "a reversed clip's strip in played order (SR10154)");
     }
 
     #[test]
@@ -13460,8 +13460,8 @@ mod striaundohistrippledrag_tests {
 // RULES. [`head_tiles`]'s tail is `src_at(at + len - 1)` on the forward arm, the frame the clip's last timeline tick shows,
 // not `src_out - 1`. `len` is the rated (ceiling) length, so the tick is at most `src_out - 1`, and exactly that at or below
 // 1x (every 1x, slowed and held tail is unchanged). Above 1x it can be lower: 10 source ticks at 2x play 0, 2, 4, 6, 8, so
-// the tail shows 8 (it showed 9, a frame the clip never plays). A reversed clip keeps SR9952's source order (forward arm);
-// its played order stays owed as NLE-THUMBNAILS-REVERSE. `paint_strip` and `thumb_want` read the one rule, so the painter,
+// the tail shows 8 (it showed 9, a frame the clip never plays). A reversed clip kept SR9952's source order (forward arm);
+// since SR10154 (NLE-THUMBNAILS-REVERSE BUILT) its tail is the frame its last tick plays on the reverse arm. `paint_strip` and `thumb_want` read the one rule, so the painter,
 // Stria's fill and the kernel Player's fill ask and paint the same tail key.
 
 #[cfg(test)]
@@ -13476,7 +13476,7 @@ mod striathumbsratetail_tests {
         assert_eq!(c.src_at(c.end() - 1), 8);
         assert_eq!(head_tiles(0, 10, 4, 2, &c), alloc::vec![(0, 4, 0), (6, 4, 8)], "the tail is source 8, the last frame played");
         let r = Clip { reverse: true, ..c };
-        assert_eq!(head_tiles(0, 10, 4, 2, &r), head_tiles(0, 10, 4, 2, &c), "a reversed clip keeps source order");
+        assert_eq!(head_tiles(0, 10, 4, 2, &r), alloc::vec![(0, 4, 9), (6, 4, 1)], "a reversed clip in played order (SR10154)");
     }
 
     #[test]
@@ -13578,5 +13578,79 @@ impl MeterHold {
         };
         self.held = core::mem::take(&mut self.held).into_iter().filter_map(|(k, db, n)| key(k).map(|k| (k, db, n))).collect();
         self.clipped = core::mem::take(&mut self.clipped).into_iter().filter_map(|k| key(k)).collect();
+    }
+}
+// ---- STRIATHUMBSREVERSE (LEDGER SR10154): a reversed clip's filmstrip in played order (named tail block) ----
+// RULES. NLE-THUMBNAILS-REVERSE: a reversed clip's strip showed source order (head `src_in`, the LAST frame it plays; tail
+// `src_out - 1`, its FIRST). [`head_tiles`] now reads SR829's `src_at` on its own arm for the middles and the tail, and keys
+// the head on [`head_tick`] (`src_at(at)`): head `src_out - 1`, middles descending, tail the frame its last tick plays
+// (`src_in` at 1x). [`paint_strip`] keys the tile width and [`thumb_want`] asks the head on the same `head_tick`, so the
+// painter, Stria's fill and the kernel Player's fill ask and paint one key. [`paint_head`] is unchanged: it blits the tick
+// `paint_strip` hands it as `src_in`. A forward clip's `head_tick` is `src_in` and its arm the old one: every forward strip,
+// golden and existing assert is unchanged.
+
+/// THE head key: the source tick a video clip's first timeline tick shows, `src_at(at)`: `src_in` for every forward clip
+/// (1x, rated, held), `src_out - 1` for a reversed one.
+pub fn head_tick(clip: &crate::Clip) -> i64 {
+    clip.src_at(clip.at)
+}
+
+#[cfg(test)]
+mod striathumbsreverse_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, SourceId, Timeline};
+
+    #[test]
+    fn striathumbsreverse_head_tick_is_the_first_played_frame() {
+        // hand-worked: forward src_at(at) = src_in; reversed src_out - 1 - 0
+        let c = Clip::new(SourceId(0), 5, 55, 0);
+        assert_eq!(head_tick(&c), 5);
+        assert_eq!(head_tick(&c.reversed(true)), 54);
+        assert_eq!(head_tick(&c.at_rate(0x2_0000).reversed(true)), 54);
+        let h = Clip::new(SourceId(0), 7, 8, 0).at_rate(crate::hold_rate(50));
+        assert_eq!(head_tick(&h), 7);
+        assert_eq!(head_tick(&h.reversed(true)), 7);
+    }
+
+    #[test]
+    fn striathumbsreverse_one_x_strip_in_played_order() {
+        // hand-worked: 5..55 reversed at 1x, tick d shows 54 - d; middles every 6 ticks, tail d = 49 -> 5
+        let c = Clip::new(SourceId(0), 5, 55, 0);
+        let r = c.reversed(true);
+        let mut want = alloc::vec![(17, 48, 54)];
+        for k in 1..=6 {
+            want.push((17 + 48 * k, 48, 54 - 6 * k));
+        }
+        want.push((367, 48, 5));
+        assert_eq!(head_tiles(17, 415, 48, 8, &r), want, "head src_out - 1, middles descending, tail src_in");
+        assert_eq!(head_tiles(10, 30, 48, 8, &r), alloc::vec![(10, 20, 54)], "a narrow reversed body: its first played frame");
+        let mut fwd = alloc::vec![(17, 48, 5)];
+        for k in 1..=6 {
+            fwd.push((17 + 48 * k, 48, 5 + 6 * k));
+        }
+        fwd.push((367, 48, 54));
+        assert_eq!(head_tiles(17, 415, 48, 8, &c), fwd, "the forward strip is unchanged");
+    }
+
+    #[test]
+    fn striathumbsreverse_want_names_played_keys() {
+        // the parent's 2x setup (forward keys 0, 12, 24, 48), reversed: hand-worked 49 - each
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 60);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(SourceId(0), 0, 50, 0).at_rate(0x2_0000).reversed(true)];
+        let st = EditorState::new(tl);
+        let l = Layout::of(480, 200, &st);
+        assert_eq!(l.zoom, 8, "the default zoom this test's ticks are written for");
+        let held = core::cell::RefCell::new(alloc::collections::BTreeMap::new());
+        let mut order = Vec::new();
+        while let Some(k) = { let h = held.borrow(); thumb_want(&st.timeline, &l, &|s, t| h.get(&(s, t)).copied()) } {
+            assert!(order.len() < 50, "the want rule must run dry");
+            order.push(k);
+            held.borrow_mut().insert(k, Some(48i64));
+        }
+        assert_eq!(order, alloc::vec![(SourceId(0), 49), (SourceId(0), 37), (SourceId(0), 25), (SourceId(0), 1)], "the head src_out - 1, then the played middles and tail");
+        std::println!("striathumbsreverse: 2x reversed keys {order:?}");
     }
 }

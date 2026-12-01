@@ -7618,7 +7618,7 @@ mod striametersmore_tests {
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail stills (named tail block) ----
 // STRIAKTHUMBS (SR9019): SR949's `Thumbs::fill_strip` rule (a wide body's filmstrip and tail tiles after every head, a body
 // starting left of the canvas asking its head first) is timeline_core view.rs `thumb_want`'s second pass; `Thumbs::fill`
-// loops over it. Owed: NLE-THUMBNAILS-STRIP-CACHE; NLE-THUMBNAILS-RATE BUILT by SR9952 (SR829's `src_at` in `head_tiles`; its tail by SR10084).
+// loops over it. Owed: NLE-THUMBNAILS-STRIP-CACHE; NLE-THUMBNAILS-RATE BUILT by SR9952 (SR829's `src_at` in `head_tiles`; its tail by SR10084; a reversed strip in played order by SR10154).
 // ---- STRIAROLLMORE (LEDGER SR954): the roll tool — a face mode that turns the trim-handle drag into a roll (named tail block) ----
 // Every gesture on the selected clip's edge zone is taken (none = trim, Alt = no snap, Ctrl / Cmd = slide, Shift = ripple,
 // Shift + Ctrl / Cmd = slip), so the roll drag is a TOOL: `roll-tool` (a VERBS word, the `r` key, stria-view's Roll tool
