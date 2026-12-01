@@ -25116,6 +25116,146 @@ hello!</pre>
         assert!(stylesheet_import_wait(&mut e, 300, |e| e.cursor_image().is_some_and(|(_, h)| h == (2, 2))), "the hovered cursor arrives");
         assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg"), e.cursor().to_string()), (1, 0, "pointer".to_string()));
     }
+
+    // ---- AETHERLISTSTYLECONTENTIMAGE (LEDGER SR1258): list-style-image paints in the marker slot; a list or generated image the store misses is asked once (named tail block) ----
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a red 8x8 SVG as a data: url (decoded by the store, never fetched).
+    const LSCI_RED: &str = "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='red'/></svg>\")";
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): 400x300, `css` in a style element, one `<ul style="margin:0">` item at the top.
+    fn lsci_engine(css: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head><style>{css}</style></head><body style=\"margin:0\"><div><ul style=\"margin:0\"><li>Item</li></ul></div></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html_styled("http://127.0.0.1:9/page", &html, &[], true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): pixels matching `f` in x0..x1 by y0..y1.
+    fn lsci_count(e: &crate::AetherEngine, (x0, x1, y0, y1): (usize, usize, usize, usize), f: impl Fn((u8, u8, u8)) -> bool) -> usize {
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| f(imgalt_px(e, x, y))).count()
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): (red pixels, dark pixels) in the outside marker area (left of the 40px content edge).
+    fn lsci_marker(e: &crate::AetherEngine) -> (usize, usize) {
+        (lsci_count(e, (0, 40, 0, 30), |p| p == (255, 0, 0)), lsci_count(e, (0, 40, 0, 30), |(r, g, b)| r < 100 && g < 100 && b < 100))
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a data: list-style-image paints its 8x8 at the marker position (right edge 7px before the
+    /// content edge, x 25..33) instead of the disc, and the item's text paints the same pixels as the disc twin (armed: a disc).
+    #[test]
+    fn list_style_content_image_data_marker() {
+        let img = lsci_engine(&format!("ul {{ list-style-image: {LSCI_RED} }}"));
+        let disc = lsci_engine("");
+        assert_eq!(lsci_marker(&img), (64, 0), "the image, no disc");
+        assert_eq!(lsci_count(&img, (25, 33, 0, 30), |p| p == (255, 0, 0)), 64, "in the marker slot");
+        assert!(lsci_marker(&disc).1 > 0 && lsci_marker(&disc).0 == 0, "the twin paints a disc");
+        let text = |e: &crate::AetherEngine| (0..30).flat_map(|y| (40..120).map(move |x| (x, y))).map(|(x, y)| imgalt_px(e, x, y)).collect::<Vec<_>>();
+        assert!(text(&img) == text(&disc), "the item's text is unmoved");
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): the shorthand in any order, inheritance from an ancestor, and `none` (image none restores
+    /// the type; `list-style: none` removes the marker).
+    #[test]
+    fn list_style_content_image_shorthand_forms() {
+        let mut got = Vec::new();
+        for css in [
+            format!("ul {{ list-style: {LSCI_RED} inside }}"),
+            format!("ul {{ list-style: square {LSCI_RED} }}"),
+            format!("div {{ list-style-image: {LSCI_RED} }}"),
+            format!("ul {{ list-style-image: {LSCI_RED} }} li {{ list-style-image: none }}"),
+            format!("ul {{ list-style-image: {LSCI_RED} }} li {{ list-style: none }}"),
+        ] {
+            let (red, dark) = lsci_marker(&lsci_engine(&css));
+            got.push(format!("{red}/{}", dark > 0));
+        }
+        assert_eq!(got.join(","), "64/false,64/false,64/false,0/true,0/false");
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): SR1257's engine with `css` and a list inserted at the top after load.
+    fn lsci_live(port: u16, css: &str, body: &str) -> crate::AetherEngine {
+        let mut e = css_image_late_fetch_engine(port, &format!("<style>{css}</style>"), &[]);
+        sis_eval(&mut e, &format!("document.body.insertAdjacentHTML('afterbegin', '{body}')"));
+        e
+    }
+
+    const LSCI_GREEN: (u8, u8, u8) = (0, 128, 0);
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): an http list-style-image no shell prefetched: the disc paints while it loads, the image
+    /// after it arrives, with one request (armed: never asked, the disc for good).
+    #[test]
+    fn list_style_content_image_http_marker() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = lsci_live(port, "ul { margin: 0; list-style-image: url(/ub/late/a.svg) }", "<ul><li>Item</li></ul>");
+        e.tick();
+        e.render_frame();
+        assert!(lsci_marker(&e).1 > 0, "the disc while loading");
+        let green = |e: &crate::AetherEngine| lsci_count(e, (0, 40, 0, 30), |p| p == LSCI_GREEN);
+        let painted = stylesheet_import_wait(&mut e, 300, |e| green(e) >= 9);
+        let cascaded: Vec<_> = e.layout_tree.as_ref().unwrap().paint_map.values().filter_map(|p| p.list_image.clone()).collect();
+        assert!(painted, "the image paints (hits {}, cascaded {cascaded:?}, marker {:?})", sis_hits(&hits, "/ub/late/a.svg"), lsci_marker(&e));
+        assert_eq!(lsci_marker(&e).1, 0, "the disc is gone");
+        stylesheet_import_wait(&mut e, 20, |_| false);
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 1);
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a 404 list-style-image settles failed (SR1228), the disc stays, asked once.
+    #[test]
+    fn list_style_content_image_404_bullet() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = lsci_live(port, "ul { margin: 0; list-style-image: url(/lsi404.svg) }", "<ul><li>Item</li></ul>");
+        let abs = format!("http://127.0.0.1:{port}/lsi404.svg");
+        assert!(stylesheet_import_wait(&mut e, 300, |_| crate::images::failed(&abs)), "the 404 settles failed");
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert!(lsci_marker(&e).1 > 0, "the disc stays");
+        assert_eq!(sis_hits(&hits, "/lsi404.svg"), 1, "asked once");
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): `#t::before { content: url(...) }` applied after load, no shell prefetch: nothing paints
+    /// while it loads (no broken-image icon), one request, then the 4x4 is laid out at its intrinsic size at #t's start; a 404
+    /// `#u::before` url settles failed and paints nothing (armed: never requested, a broken-image icon for good).
+    #[test]
+    fn list_style_content_image_before_url() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>.g::before { content: url(/ub/late/b.svg) } .f::before { content: url(/lsi404.svg) }</style>", &[]);
+        sis_eval(&mut e, "document.getElementById('t').className = 'g'; document.getElementById('u').className = 'f'");
+        e.tick();
+        e.render_frame();
+        let area = (0, 30, 0, 40);
+        let abs = format!("http://127.0.0.1:{port}/ub/late/b.svg");
+        assert!(crate::images::has(&abs) || lsci_count(&e, area, |p| p != (255, 255, 255)) == 0, "nothing while it loads");
+        let failed = format!("http://127.0.0.1:{port}/lsi404.svg");
+        assert!(stylesheet_import_wait(&mut e, 300, |_| crate::images::failed(&failed)), "the 404 settles failed");
+        assert_eq!(lsci_count(&e, (0, 30, 40, 80), |p| p != (255, 255, 255)), 0, "a failed generated image paints nothing");
+        assert!(stylesheet_import_wait(&mut e, 300, |e| lsci_count(e, area, |p| p == LSCI_GREEN) > 0), "the image arrives and paints");
+        stylesheet_import_wait(&mut e, 10, |_| false);
+        assert_eq!(lsci_count(&e, area, |p| p == LSCI_GREEN), 16, "laid out 4x4");
+        assert_eq!(sis_hits(&hits, "/ub/late/b.svg"), 1);
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a display:none subtree's list image and `::before` url are not asked; shown, once each.
+    #[test]
+    fn list_style_content_image_display_none() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let css = "#hid { display: none } #hid.on { display: block } #hid ul { list-style-image: url(/ub/late/a.svg) } #hid p::before { content: url(/ub/late/b.svg) }";
+        let mut e = lsci_live(port, css, "<div id=\"hid\"><ul><li>Item</li></ul><p>y</p></div>");
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg")), (0, 0), "display:none: not asked");
+        sis_eval(&mut e, "document.getElementById('hid').className = 'on'");
+        stylesheet_import_wait(&mut e, 300, |_| sis_hits(&hits, "/ub/late/a.svg") + sis_hits(&hits, "/ub/late/b.svg") >= 2);
+        stylesheet_import_wait(&mut e, 20, |_| false);
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg")), (1, 1));
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): lists and a text `::before` with no image anywhere: zero requests in 60 frames.
+    #[test]
+    fn list_style_content_image_neither() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = lsci_live(port, "p::before { content: '> ' } ul { list-style: square }", "<ul><li>Item</li></ul><p>y</p>");
+        stylesheet_import_wait(&mut e, 60, |_| false);
+        assert_eq!(pll_total(&hits), 0);
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

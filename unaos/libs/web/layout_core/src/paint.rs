@@ -153,7 +153,7 @@ pub struct PaintStyle<H: Host> {
     /// list-style-type: 0 none, 1 disc, 2 circle, 3 square, 4 decimal,
     /// 5 lower-alpha, 6 upper-alpha, 7 lower-roman, 8 upper-roman,
     /// 9 decimal-leading-zero. Inherited.
-    pub list_style: Option<u8>,
+    pub list_style: Option<u8>, pub list_image: Option<Option<String>>, // AETHERLISTSTYLECONTENTIMAGE (SR1258): list-style-image url (Some(None) = none); inherited through the painter's box road
     /// A linear-gradient background layer (Some(None) = `none` cleared it).
     pub bg_gradient: Option<Option<H::Gradient>>,
     /// Outer box shadows (empty = none).
@@ -343,7 +343,7 @@ impl<H: Host> Default for PaintStyle<H> {
             position_kind: None,
             z_index: None,
             list_item: None,
-            list_style: None,
+            list_style: None, list_image: None,
             bg_gradient: None,
             shadows: None,
             vertical_align: None,
