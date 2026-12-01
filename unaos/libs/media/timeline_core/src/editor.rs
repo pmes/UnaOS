@@ -53,12 +53,12 @@ pub struct EditorState {
     pub target: Option<usize>, // STRIAINSERTMARKSKEYSNEXT (SR985): the insert words' target track, session state like `selection` (file tail)
     pub source: Option<SourceMon>, // STRIASOURCEVIEWER (SR9045): the loaded source monitor, session state (file tail)
     snapshots: Vec<(alloc::string::String, Timeline)>, // STRIASNAPSHOT (SR9239): the named versions kept this session, oldest first (file tail)
-    pub attrs: Option<crate::ClipAttrs>, // STRIAATTRSCLIP (SR9358): the attrs clipboard slot (`attrs-copy` / `attrs-paste`); not the document: no undo step, not dirty
+    pub attrs: Option<crate::ClipAttrs>, pub magnets: Vec<(usize, usize, i64)>, // STRIASNAPMAGNETAUDIO (SR9989): `magnets` is session data, never in undo, never dirty: each audio onset as (track, clip index, timeline tick), set by a snapping press (view.rs `magnets_of`), read by `view::snap_targets`; STRIAATTRSCLIP (SR9358): the attrs clipboard slot (`attrs-copy` / `attrs-paste`); not the document: no undo step, not dirty
 }
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None } // STRIASOURCEVIEWER (SR9045): no source loaded
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None, magnets: Vec::new() } // STRIASOURCEVIEWER (SR9045): no source loaded; STRIASNAPMAGNETAUDIO (SR9989): no onsets
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
