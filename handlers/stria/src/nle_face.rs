@@ -12864,7 +12864,7 @@ impl Face {
     fn seqimport_verb(&mut self, v: &str) -> Option<bool> {
         let rest = if v == "seq" { "" } else { v.strip_prefix("seq ")?.trim() };
         let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
-        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_USAGE)) } else { self.seq_import(reel, pat) };
+        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_USAGE)) } else { self.seq_import(reel, &self.seqrelink_docrel(pat)) }; // STRIASEQRELINKDOCREL (SR9942): a relative pattern read against the document's folder (file tail)
         if let Err(e) = r {
             self.last_error = Some(format!("seq: {e}"));
         }
@@ -14051,7 +14051,7 @@ impl Face {
     fn seqrelink_verb(&mut self, v: &str) -> Option<bool> {
         let rest = if v == "seq-relink" { "" } else { v.strip_prefix("seq-relink ")?.trim() };
         let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
-        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_RELINK_USAGE)) } else { self.seq_relink(reel, pat) };
+        let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_RELINK_USAGE)) } else { self.seq_relink(reel, &self.seqrelink_docrel(pat)) }; // STRIASEQRELINKDOCREL (SR9942): a relative pattern read against the document's folder (file tail)
         if let Err(e) = r {
             self.last_error = Some(format!("seq-relink: {e}"));
         }
@@ -20110,5 +20110,23 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIASEQRELINKDOCREL (LEDGER SR9942): `seq` / `seq-relink` read a relative pattern against the document's folder (named tail block) ----
+// On a face with a document, the `seq` and `seq-relink` words hand THE one open road (`Sources::add_sequence`, through
+// `seq_import` / `Sources::seq_relink`) a relative pattern joined onto the document's folder by the loaders' one join
+// (nle.rs `seq_doc_join`); an absolute pattern, or any pattern on a face with no document, goes on as typed. The stored
+// pattern is unchanged in rule: the save's `seq_doc_rel` writes one under the folder relative to it. A refusal from the
+// open road now names the absolute pattern it read. Face thread only, no lock, no new state. Kernel: no line (the Player
+// opens no sequence and never sees either word).
+
+impl Face {
+    /// STRIASEQRELINKDOCREL (SR9942): the pattern `pat` a `seq` / `seq-relink` word opens: joined onto the document's
+    /// folder ([`crate::nle::seq_doc_join`]) when the face has a document, else as typed.
+    fn seqrelink_docrel(&self, pat: &str) -> String {
+        match &self.doc_path {
+            Some(doc) => crate::nle::seq_doc_join(pat, doc),
+            None => String::from(pat),
+        }
     }
 }

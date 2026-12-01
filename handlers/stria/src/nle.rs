@@ -2690,7 +2690,7 @@ pub fn seq_doc_rel(mut tl: Timeline, doc: &std::path::Path) -> Timeline {
 pub fn seq_doc_resolve(s: &timeline_core::Source, doc: &std::path::Path) -> timeline_core::Source {
     let mut out = s.clone();
     if let Some(p) = out.seq_path.as_deref().filter(|p| !p.starts_with('/')) {
-        out.seq_path = Some(format!("{}/{p}", seq_doc_dir(doc)));
+        out.seq_path = Some(seq_doc_join(p, doc)); // STRIASEQRELINKDOCREL (SR9942): the one join, shared with the face's `seq` / `seq-relink` words (file tail)
     }
     out
 }
@@ -2946,5 +2946,20 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
+    }
+}
+
+// ---- STRIASEQRELINKDOCREL (LEDGER SR9942): the one join of a relative pattern onto the document's folder (named tail block) ----
+// The loaders ([`seq_doc_resolve`]) and the face's `seq` / `seq-relink` words read a relative sequence pattern against the
+// document's folder through this ONE join, so a word and a load cannot disagree about where a relative pattern lives. With
+// no document the face hands the pattern on as typed (read against the working directory, as before).
+
+/// STRIASEQRELINKDOCREL (SR9942): pattern `p` read against the document `doc`'s folder: an absolute `p` unchanged, a
+/// relative one joined onto [`seq_doc_dir`] (a trailing `@R` rides along in the suffix).
+pub fn seq_doc_join(p: &str, doc: &std::path::Path) -> String {
+    if p.starts_with('/') {
+        String::from(p)
+    } else {
+        format!("{}/{p}", seq_doc_dir(doc))
     }
 }
