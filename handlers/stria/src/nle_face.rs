@@ -1920,6 +1920,7 @@ struct PlayAudio {
     shown: Option<i64>,
     pending: Option<(i64, Option<Still>)>,
     source_mem: PlayMemory, // STRIASOURCEMEMORY (SR9129): the source playhead's play memory, swapped in with the reel (file tail)
+    no_picture: Option<timeline_core::SourceId>, // SR10230: the picture-less reel this run already said (`Face::note_no_picture`)
     renders: u64,
     pushed: u64,
     run_base: u64,
@@ -2054,6 +2055,7 @@ impl Face {
             return true;
         }
         if self.play.next != Some(ph) {
+            self.play.no_picture = None; // SR10230: a new run says a picture-less reel again
             self.meters.reset(); if let Some(w) = self.play.stretch.as_mut() { w.reset(); } // STRIAJKLTRANSPORT (SR873): the stretch restarts with the ring
             if let Some(o) = self.play.out.as_mut() {
                 o.flush();
@@ -2066,7 +2068,19 @@ impl Face {
             sink.blind = true;
             r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink);
         }
+        let mut no_picture = None;
+        if let Err(RenderError::Schedule(timeline_core::schedule::ScheduleError::NoKeyframe(_))) = r { // SR10230: a video clip whose reel has no video stream: the tick plays with it off (no picture), said once a run
+            if let Some((tl, src)) = crate::nle::picture_off(programme(&mut self.play.view, &mut self.play.views, &self.state), &self.sources) {
+                r = render(&tl, ph..end, &self.sources, &mut sink);
+                if matches!(r, Err(RenderError::NoSize)) {
+                    sink.blind = true;
+                    r = render(&tl, ph..end, &self.sources, &mut sink);
+                }
+                no_picture = r.is_ok().then_some(src);
+            }
+        }
         let (still, pushed) = (sink.still, sink.pushed);
+        self.note_no_picture(no_picture);
         self.play.renders += 1; self.pcache.played(&self.state.timeline, ph, end); // STRIAPERFMORE (SR974): a one-tick render may seed the preview key (file tail)
         self.play.pushed += pushed;
         match r {
@@ -2078,6 +2092,25 @@ impl Face {
         }
         (self.play.shown, self.play.next) = (Some(ph), Some(end)); self.play.rev_next = None; self.pace(end); self.pace_queued(); // STRIAPACETAIL (SR9087): stills left queued held at the preview size (file tail); STRIAPLAYSYNCPACE (SR9055): the still shown when the AudioClock reaches it (file tail); STRIAJKLMORE (SR945): a forward tick ends a reverse run (the next reverse tick flushes)
         true
+    }
+}
+
+impl Face {
+    /// SR10230: after a played tick: `src` is the reel of a video clip it played with no picture because the reel has no
+    /// video stream (`nle::picture_off`), said once a run on the message row, `play: <reel> has no picture`; a gap is not
+    /// this (the preview's field is the gap, nothing said). A tick with no such clip forgets the reel, so a later clip of it
+    /// is said again.
+    fn note_no_picture(&mut self, src: Option<timeline_core::SourceId>) {
+        let Some(src) = src else {
+            self.play.no_picture = None;
+            return;
+        };
+        if self.play.no_picture == Some(src) {
+            return;
+        }
+        self.play.no_picture = Some(src);
+        let reel = self.state.timeline.source(src).map_or_else(|| String::from("the source"), |s| s.reel.clone());
+        self.last_error = Some(format!("play: {reel} has no picture"));
     }
 }
 
@@ -7110,6 +7143,7 @@ impl Face {
             return true;
         }
         if self.play.rev_next != Some(ph) {
+            self.play.no_picture = None; // SR10230: a new run says a picture-less reel again
             self.meters.reset();
             if let Some(w) = self.play.stretch.as_mut() {
                 w.reset();
@@ -7124,7 +7158,19 @@ impl Face {
             sink.blind = true;
             r = render(&self.state.timeline, lo..ph, &self.sources, &mut sink);
         }
+        let mut no_picture = None;
+        if let Err(RenderError::Schedule(timeline_core::schedule::ScheduleError::NoKeyframe(_))) = r { // SR10230: a picture-less reel's clip: the tick plays with it off, said once a run (the forward tick's rule)
+            if let Some((tl, src)) = crate::nle::picture_off(&self.state.timeline, &self.sources) {
+                r = render(&tl, lo..ph, &self.sources, &mut sink);
+                if matches!(r, Err(RenderError::NoSize)) {
+                    sink.blind = true;
+                    r = render(&tl, lo..ph, &self.sources, &mut sink);
+                }
+                no_picture = r.is_ok().then_some(src);
+            }
+        }
         let (still, back) = (sink.still, sink.rev.unwrap_or_default());
+        self.note_no_picture(no_picture);
         self.play.renders += 1;
         if let Some(o) = self.play.out.as_mut() {
             let took = o.push(&shuttle_pcm(self.play.stretch.as_mut(), reversed_frames(&back)));
@@ -24463,3 +24509,125 @@ mod striathumbstripwant_tests {
 // writes only when none stands). Busy Sources owe the follow (SR9936). A same-session recover reopens a reel already open
 // at that pattern, once per recover. The lock guard (SR9836) is untouched; a refused recover follows nothing.
 // Owed: NLE-SEQ-SNAPSHOT-RESTORE-OPEN (`snapshot-restore` of a version holding a sequence reel the Sources lack opens nothing).
+
+// ---- REDREVIEW (LEDGER SR10230): a played tick over a video gap, and a picture-less reel said once (named tail block) ----
+// SR10226's blind pass (`PlaySink.blind`) plays a gap tick's sound with no still. These tests hold it to one push, one
+// meter feed, no still and no error, forward and reverse; a video clip whose source has no video stream is not a gap
+// (schedule refuses it: no stream to seek): the tick plays with it off (`nle::picture_off`) and `Face::note_no_picture`
+// says `play: <reel> has no picture` once a run.
+
+#[cfg(test)]
+mod redreview_gap_tests {
+    use super::playaudio_tests::{face, pushes};
+    use super::*;
+    use crate::nle::SYNTH_RATE;
+
+    const PER: usize = (SYNTH_RATE / 25) as usize;
+
+    /// The synth fixture with V1's B@10 lifted: a video gap 10..20 over A1's B.
+    fn gap_face() -> (Face, std::sync::Arc<std::sync::Mutex<Vec<super::playaudio_tests::Ev>>>) {
+        let (mut f, log) = face();
+        f.state.timeline.tracks[0].clips.remove(1);
+        (f, log)
+    }
+
+    /// The meters a full fixture (V1 intact: the audio is the same) holds after ONE feed of `range`.
+    fn meters_once(range: std::ops::Range<i64>) -> Vec<crate::nle::MeterLevel> {
+        let (tl, src) = synth_fixture();
+        let mut m = MixMeters::default();
+        m.feed(&tl, range, &src).unwrap();
+        m.levels()
+    }
+
+    /// Forward over the gap at 12: one push of one tick, the same samples a full fixture pushes there, the meters fed once,
+    /// no still, no error.
+    #[test]
+    fn redreview_gap_tick_forward_once() {
+        let (mut full, flog) = face();
+        full.state.seek(12);
+        full.verb("play");
+        assert!(full.tick());
+        let ahead = pushes(&flog);
+        let (mut f, log) = gap_face();
+        f.state.seek(12);
+        f.verb("play");
+        assert!(f.tick());
+        assert_eq!(f.last_error, None);
+        let p = pushes(&log);
+        assert_eq!(p.len(), 1, "one push for one tick");
+        assert_eq!(p[0].len(), 2 * PER);
+        assert_eq!(p, ahead, "the gap tick's sound is the full fixture's");
+        assert_eq!(f.played().pushed, PER as u64);
+        assert_eq!(f.meters().levels(), meters_once(12..13), "the meters fed once");
+        assert_eq!(f.play.pending.as_ref().map(|p| (p.0, p.1.is_none())), Some((12, true)), "no still: the preview's gap");
+        println!("redreview: gap tick forward -> 1 push of {} frames, meters once, no still", PER);
+    }
+
+    /// Reverse over the gap from 13: one push of one tick (the full fixture's 12..13 frames reversed), the meters fed once,
+    /// no still, no error.
+    #[test]
+    fn redreview_gap_tick_reverse_once() {
+        let (mut full, flog) = face();
+        full.state.seek(12);
+        full.verb("play");
+        assert!(full.tick());
+        let ahead = pushes(&flog).concat();
+        let (mut f, log) = gap_face();
+        f.state.seek(13);
+        assert!(f.on(&SMessage::BrowserText("j".into())));
+        assert_eq!((f.playing, f.rate, f.played().live), (true, -1, true));
+        assert!(f.tick());
+        assert_eq!(f.last_error, None);
+        let p = pushes(&log);
+        assert_eq!(p.len(), 1, "one push for one tick");
+        assert_eq!(p[0], reversed_frames(&ahead), "the full fixture's sound, frames reversed");
+        assert_eq!(f.meters().levels(), meters_once(12..13), "the meters fed once");
+        assert_eq!(f.play.pending.as_ref().map(|p| (p.0, p.1.is_none())), Some((12, true)), "no still: the preview's gap");
+        assert_eq!(f.state.playhead, 12);
+        println!("redreview: gap tick reverse -> 1 push, meters once, no still");
+    }
+
+    /// V1's B@10 replaced by C, a reel with sound and no video stream: the first tick on it says `play: C has no picture`,
+    /// the next tick of the run says nothing, its sound plays each tick; a new run says it again.
+    #[test]
+    fn redreview_pictureless_reel_said_once() {
+        let (mut tl, _) = synth_fixture();
+        let c = tl.add_source("C", 50);
+        tl.tracks[0].clips[1] = Clip::new(c, 0, 10, 10);
+        let mut src = Sources::new(&tl);
+        let (a, b) = (tl.tracks[0].clips[0].src, tl.tracks[1].clips[1].src);
+        src.add(a, crate::nle::synth_source(0, 50, 25)).unwrap();
+        src.add(b, crate::nle::synth_source(1000, 50, 25)).unwrap();
+        let frames = 50 * PER as u64;
+        let mut wav = crate::nle_export::wav_header(SYNTH_RATE, 1, frames).to_vec();
+        wav.extend((0..frames).flat_map(|i| ((i % 1000) as i16 * 8).to_le_bytes()));
+        src.add(c, wav).unwrap();
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_audio(Box::new(super::playaudio_tests::RecordingOut(log.clone())), SYNTH_RATE);
+        f.state.seek(12);
+        f.verb("play");
+        assert!(f.tick());
+        assert_eq!(f.last_error.take().as_deref(), Some("play: C has no picture"));
+        assert!(f.tick());
+        assert_eq!(f.last_error.take(), None, "said once, not every tick");
+        let (mut full, flog) = face();
+        full.state.seek(12);
+        full.verb("play");
+        assert!(full.tick() && full.tick());
+        assert_eq!(pushes(&log), pushes(&flog), "A1's sound plays each tick, once");
+        assert_eq!(f.play.pending.as_ref().map(|p| (p.0, p.1.is_none())), Some((13, true)), "no picture");
+        f.verb("play");
+        f.state.seek(15);
+        f.verb("play");
+        assert!(f.tick());
+        assert_eq!(f.last_error.take().as_deref(), Some("play: C has no picture"), "a new run says it again");
+        f.verb("play");
+        f.state.seek(18);
+        assert!(f.on(&SMessage::BrowserText("j".into())));
+        assert!(f.tick());
+        assert_eq!((f.state.playhead, f.last_error.take().as_deref()), (17, Some("play: C has no picture")), "reverse too");
+        assert!(f.tick());
+        assert_eq!(f.last_error.take(), None, "once a run in reverse");
+        println!("redreview: picture-less reel -> said once a run");
+    }
+}
