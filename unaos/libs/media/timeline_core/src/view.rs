@@ -2917,7 +2917,7 @@ impl DragShown {
             return None;
         };
         if let Some((kd, tl, sel, set, ph, zoom, src)) = &self.key {
-            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.scale() && *set == st.set && *tl == st.timeline && *src == shown_source(d, st) { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): a squeeze step at equal zoom misses (file tail); STRIADRAGSHOWNSOURCE (SR10027): a source change during a source drag misses (file tail)
+            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some() || d.shown_playhead_free()) && *zoom == st.scale() && *set == st.set && *tl == st.timeline && *src == shown_source(d, st) { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): a squeeze step at equal zoom misses (file tail); STRIADRAGSHOWNSOURCE (SR10027): a source change during a source drag misses (file tail)
                 return self.kept(d, st); // STRIADRAGSHOWNSCRUB (SR9985): a scrub hit takes the playhead (file tail)
             }
         }
@@ -2950,8 +2950,9 @@ mod striaperfdragshown_tests {
         (st, l, z, y)
     }
 
-    /// STRIAPERFDRAGSHOWN (SR936) M3: one replay per (drag, state) value; a moved pointer, a moved playhead and a fresh
-    /// drag after none each replay once; the kept preview is `Drag::shown`'s.
+    /// STRIAPERFDRAGSHOWN (SR936) M3: one replay per (drag, state) value; a moved pointer and a fresh drag after none each
+    /// replay once; a moved playhead replays only for a drag whose preview reads it (SR10228: a source drop, not a move,
+    /// whose kept preview takes the new playhead); the kept preview is `Drag::shown`'s.
     #[test]
     fn striaperfdragshown_get_replays_once_per_drag_value() {
         let (mut st, l, z, y) = fixture();
@@ -2970,11 +2971,17 @@ mod striaperfdragshown_tests {
         assert_eq!(c.replays, 2, "the pointer moved");
         st.playhead = 5;
         let got = c.get(Some(&d), &st).expect("previews");
-        assert_eq!((got.playhead, c.replays), (d.shown(&st).unwrap().playhead, 3), "the playhead is a key field");
+        assert_eq!((&*got, c.replays), (&d.shown(&st).unwrap(), 2), "SR10228: a move reads no playhead: the seek hits and the kept preview takes the playhead");
+        let src = Drag { kind: DragKind::Source, ..d };
+        assert_eq!(c.get(Some(&src), &st).as_deref(), src.shown(&st).as_ref());
+        assert_eq!(c.replays, 3, "another drag replays");
+        st.playhead = 7;
+        assert_eq!(c.get(Some(&src), &st).as_deref(), src.shown(&st).as_ref());
+        assert_eq!(c.replays, 4, "SR10228: a source drop places at the playhead, so for it the playhead is a key field");
         assert!(c.get(None, &st).is_none());
-        assert_eq!(c.replays, 3, "no drag, no replay");
+        assert_eq!(c.replays, 4, "no drag, no replay");
         assert!(c.get(Some(&d), &st).is_some());
-        assert_eq!(c.replays, 4, "a released drag left nothing kept");
+        assert_eq!(c.replays, 5, "a released drag left nothing kept");
     }
 
     /// STRIAPERFDRAGSHOWN (SR936) M3: a refused slip (the first clip's source window past 0) is kept as `None`.
@@ -11542,10 +11549,15 @@ mod striagradeslider_tests {
 // exactly (no settle, no clamp). Each step moved the drag's delta / at / guide and the face's seek moved the playhead,
 // so SR936's slot missed on every step and cloned the whole timeline. A scrub now keys on whether it moved only; a hit
 // copies the playhead into the kept state. Every other drag keys and hits exactly as before.
+// SR10228: except that a drag whose preview reads no playhead no longer keys it either (`Drag::shown_playhead_free`, below).
 
 /// The drag as [`DragShown`] keys it: a scrub reduced to what its preview reads (whether it moved: [`Drag::moved`] is
-/// kept by `delta` 1 or 0 with `to_track` at `track`); every other drag unchanged.
+/// kept by `delta` 1 or 0 with `to_track` at `track`); SR10228: a [`Drag::shown_playhead_free`] drag with its pointer and
+/// snap guide normalised (its commit reads the delta and the row); every other drag unchanged.
 fn shown_key(d: &Drag) -> Drag {
+    if d.shown_playhead_free() {
+        return Drag { at: d.origin, guide: None, ..*d }; // SR10228: these commits read the delta and the row, never the pointer itself or the snap guide (SR9282's `drag_key` rule)
+    }
     if d.scrub_tick().is_none() {
         return *d;
     }
@@ -11562,7 +11574,27 @@ impl DragShown {
                 alloc::sync::Arc::make_mut(s).playhead = st.playhead;
             }
         }
+        if d.shown_playhead_free() {
+            if let Some(s) = self.shown.as_mut().filter(|s| s.playhead != st.playhead) {
+                alloc::sync::Arc::make_mut(s).seek(st.playhead); // SR10228: what `Drag::shown` gives: the playhead copied, then the commit's settle seeks it
+            }
+        }
         self.shown.clone()
+    }
+}
+
+// SR10228 (STRIADRAGSHOWNCOST SR9293 against STRIAPERFDRAGSHOWN SR936): the playhead is a key field only for a drag whose
+// preview reads it, and for the same drags `shown_key` drops the pointer and the snap guide (a move that leaves the delta
+// and the row is the same preview, as SR9293 asked). The commits of a move, trim (roll and ripple too), slip, slide, transition edge, crossfade edge and
+// track gain drag read no playhead (each is an op on the timeline, the selection and the drag's own delta, then
+// `commit` -> `settle`, which seeks the copied playhead into the new timeline), so a seek during such a drag hits the
+// kept preview and `kept` seeks the playhead in, the same state `Drag::shown` would build. A source drop (`drop_source`
+// places at the playhead), a pan drag (`set_selected_pan` writes a pan key at the playhead), the envelope, opacity and
+// pan point drags and a marquee keep the playhead in the key and rebuild on a seek: the picture is never stale.
+impl Drag {
+    /// SR10228: true when this drag's preview does not depend on the playhead beyond the copy `kept` refreshes.
+    pub fn shown_playhead_free(&self) -> bool {
+        matches!(self.kind, DragKind::Move | DragKind::TrimIn | DragKind::TrimOut | DragKind::Slip | DragKind::Slide | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::XfadeIn | DragKind::XfadeOut | DragKind::TrackGain)
     }
 }
 

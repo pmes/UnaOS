@@ -22015,7 +22015,9 @@ fn striamovetoplayhead_word_before_help() {
 /// synth_fixture (B[0,10)@10 on V1): an Alt-press (no snap: no guide, so `paint_drag` paints nothing) on B's body, moves
 /// and the release. The face builds the drag's shown state once per CHANGE of the drag (press, delta 2, delta 3), never
 /// per paint and not for a pointer move that leaves the delta; the release drops it with no build. Every paint's bytes
-/// equal a fresh face's that replays the same events, seeks and paints once (the uncached road).
+/// equal a fresh face's that replays the same events, seeks and paints once (the uncached road). SR10228: the seeks to
+/// 5 / 12 / 27 between paints build nothing (a move's preview reads no playhead; timeline_core `Drag::shown_playhead_free`)
+/// and the kept preview takes each new playhead, so the bytes still match the fresh face's.
 #[test]
 fn striadragshowncost_shown_built_once_per_change() {
     use stria::nle_face::{EditorState, Face, PixelOrder, Role, synth_fixture};

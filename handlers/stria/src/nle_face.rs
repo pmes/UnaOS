@@ -16139,6 +16139,8 @@ impl Face {
 // fold: DRAG-SHOWN-TWO (seat ruling owed): SR936 STRIAPERFDRAGSHOWN already keeps the drag's shown state in ONE
 // slot (timeline_core view `DragShown`, which also carries the crop and placement drags); this branch's second slot
 // (its DragShown, drag_shown, shown_builds) is not folded in, and paint_role keeps SR936's read.
+// SR10228: SR936's slot now skips the rebuild on a seek or a same-delta pointer move for the drags whose preview reads
+// neither (timeline_core view.rs `Drag::shown_playhead_free`), so this block's test holds on that one slot.
 
 impl Face {
     /// STRIADRAGSHOWNCOST: how many times the paint built the live drag's shown state (fold: SR936's slot's `replays`).
