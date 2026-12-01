@@ -1584,6 +1584,7 @@ pub enum MarkerPick {
     Set(u8),
     /// Every marker steps to the next colour after its own ([`next_marker_colour`]).
     Next,
+    Prev, // STRIAMARKERFINDCOLOURPREV (SR9711): every marker steps to the colour before its own (`prev_marker_colour`, file tail)
 }
 
 impl EditorState {
@@ -1603,6 +1604,7 @@ impl EditorState {
                     Some(m) => next_marker_colour(m.colour),
                     None => continue,
                 },
+                MarkerPick::Prev => match tl.marker_at(at) { Some(m) => prev_marker_colour(m.colour), None => continue }, // STRIAMARKERFINDCOLOURPREV (SR9711): each marker steps back from ITS OWN colour (file tail)
             };
             if let Some(t) = tl.colour_marker(at, colour) {
                 tl = t;
@@ -1642,5 +1644,48 @@ mod striamarkerfindcycle_tests {
         st.seek(20);
         assert_eq!(st.colour_marker(None), Ok(()));
         assert_eq!(st.timeline.marker_at(20).map(|m| m.colour), Some(0), "the word cycles by THE same rule");
+    }
+}
+
+// ---- STRIAMARKERFINDCOLOURPREV (LEDGER SR9711): the colour before, THE cycle rule's inverse (named tail block) ----
+// `prev_marker_colour` is `next_marker_colour`'s inverse over THE SAME table (`MARKER_COLOURS`, its length; never a
+// second table): the colour before `c`, orange wrapping to pink. `MarkerPick::Prev` resolves through it in THE ONE fold
+// `colour_markers_pick` (one commit, one undo step, dirty; a tick with no marker skipped; the playhead kept).
+
+/// STRIAMARKERFINDCOLOURPREV (SR9711): the colour before `c` in [`crate::MARKER_COLOURS`], wrapping (the inverse of
+/// [`next_marker_colour`]).
+pub fn prev_marker_colour(c: u8) -> u8 {
+    ((usize::from(c) + crate::MARKER_COLOURS.len() - 1) % crate::MARKER_COLOURS.len()) as u8
+}
+
+#[cfg(test)]
+mod striamarkerfindcolourprev_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDCOLOURPREV M3: `Prev` steps every listed marker back from its own colour (orange wraps to pink) in
+    /// one undo step, a tick with no marker skipped, the playhead kept; nothing to step commits nothing; undo restores
+    /// every colour at once; `prev_marker_colour` inverts THE cycle rule over the one table.
+    #[test]
+    fn striamarkerfindcolourprev_colour_markers_prev() {
+        let name = |c: u8| crate::MARKER_COLOURS[usize::from(c)];
+        assert_eq!((prev_marker_colour(0), prev_marker_colour(1), prev_marker_colour(7)), (7, 0, 6));
+        assert_eq!((name(prev_marker_colour(0)), name(prev_marker_colour(1)), name(prev_marker_colour(7))), ("pink", "orange", "purple"));
+        for c in 0..crate::MARKER_COLOURS.len() as u8 {
+            assert_eq!(prev_marker_colour(next_marker_colour(c)), c, "{c}");
+            assert_eq!(next_marker_colour(prev_marker_colour(c)), c, "{c}");
+        }
+        let tl = Timeline::new(25).mark(5, "A").unwrap().mark(12, "B").unwrap().mark(20, "C").unwrap();
+        let mut st = EditorState::new(tl.colour_marker(12, 1).unwrap().colour_marker(20, 7).unwrap());
+        st.seek(3);
+        let ph = st.playhead;
+        assert_eq!(st.colour_markers_pick(&[], MarkerPick::Prev), Err(EditError::Marker), "nothing listed");
+        assert_eq!(st.colour_markers_pick(&[7], MarkerPick::Prev), Err(EditError::Marker), "no marker there");
+        assert_eq!(st.undo_depth(), 0);
+        assert_eq!(st.colour_markers_pick(&[5, 12, 20, 7], MarkerPick::Prev), Ok(3));
+        assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![7, 0, 6], "orange to pink, red to orange, pink to purple");
+        assert_eq!(st.timeline.markers.iter().map(|m| name(m.colour)).collect::<Vec<_>>(), alloc::vec!["pink", "orange", "purple"]);
+        assert_eq!((st.undo_depth(), st.playhead), (1, ph));
+        assert!(st.undo());
+        assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![0, 1, 7]);
     }
 }

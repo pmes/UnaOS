@@ -3792,10 +3792,10 @@ impl Face {
         let rest = rest.trim_start();
         let (x, text) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(c, t)| (c, t.trim()));
         if x.is_empty() || text.is_empty() {
-            self.last_error = Some(format!("{word}: usage: {word} <colour>|next <text>")); // STRIAMARKERFINDCYCLE (SR9699): the usage line names the `next` form (file tail)
+            self.last_error = Some(format!("{word}: usage: {word} <colour>|next|prev <text>")); // STRIAMARKERFINDCYCLE (SR9699): the usage line names the `next` form (file tail); STRIAMARKERFINDCOLOURPREV (SR9711): and the `prev` form
             return Some(true);
         }
-        if x.eq_ignore_ascii_case("next") { return self.marker_find_cycle_verb(text); } let Some(c) = timeline_core::marker_colour(x) else { // STRIAMARKERFINDCYCLE (SR9699): `next` steps every hit to its next colour (file tail)
+        if x.eq_ignore_ascii_case("prev") { return self.marker_find_cycle_verb(text, timeline_core::editor::MarkerPick::Prev); } if x.eq_ignore_ascii_case("next") { return self.marker_find_cycle_verb(text, timeline_core::editor::MarkerPick::Next); } let Some(c) = timeline_core::marker_colour(x) else { // STRIAMARKERFINDCYCLE (SR9699): `next` steps every hit to its next colour (file tail); STRIAMARKERFINDCOLOURPREV (SR9711): `prev` to the colour before
             self.last_error = Some(format!("{word}: no colour {x} ({})", timeline_core::MARKER_COLOURS.join(", ")));
             return Some(true);
         };
@@ -3824,17 +3824,27 @@ impl Face {
 
 impl Face {
     /// STRIAMARKERFINDCYCLE (SR9699): the `marker-find-colour next <text>` form (`text` trimmed, non-empty).
-    fn marker_find_cycle_verb(&mut self, text: &str) -> Option<bool> {
-        let word = "marker-find-colour next";
+    fn marker_find_cycle_verb(&mut self, text: &str, pick: timeline_core::editor::MarkerPick) -> Option<bool> { // STRIAMARKERFINDCOLOURPREV (SR9711): the pick (`Next` or `Prev`) is a parameter
+        let (word, dir) = if pick == timeline_core::editor::MarkerPick::Prev { ("marker-find-colour prev", "previous") } else { ("marker-find-colour next", "next") }; // STRIAMARKERFINDCOLOURPREV (SR9711): the form names its direction
         let hits = self.marker_find_hits(&text.to_ascii_lowercase());
         if hits.is_empty() {
             self.last_error = Some(format!("{word} {text}: no marker holds '{text}'"));
             return Some(true);
         }
-        match self.state.colour_markers_pick(&hits, timeline_core::editor::MarkerPick::Next) {
-            Ok(k) => self.note = Some(format!("{word} {text}: {k} {} to the next colour", if k == 1 { "marker" } else { "markers" })),
+        match self.state.colour_markers_pick(&hits, pick) { // STRIAMARKERFINDCOLOURPREV (SR9711): THE fold takes the pick
+            Ok(k) => self.note = Some(format!("{word} {text}: {k} {} to the {dir} colour", if k == 1 { "marker" } else { "markers" })), // STRIAMARKERFINDCOLOURPREV (SR9711): `next` or `previous`
             Err(e) => self.last_error = Some(format!("{word} {text}: {e}")),
         }
         Some(true)
     }
 }
+
+// ---- STRIAMARKERFINDCOLOURPREV (LEDGER SR9711): marker-find-colour prev <text> steps every hit to the colour before (named tail block) ----
+// `marker-find-colour prev <text>`: `prev` is read beside `next` where SR9683's word reads the colour name (ASCII case
+// ignored; no colour is named `prev`) and rides SR9699's ONE form fn `marker_find_cycle_verb` with `MarkerPick::Prev`:
+// THE walk `marker_find_hits`, THE fold `EditorState::colour_markers_pick` (one commit, one undo step, dirty), each hit
+// stepping back from ITS OWN colour by timeline_core's `prev_marker_colour` (THE cycle rule's inverse over the one table;
+// orange wraps to pink). The playhead and the selection do not move. The note:
+// `marker-find-colour prev <text>: <k> marker(s) to the previous colour`. Refusals on `last_error`, nothing committed:
+// the usage line `<colour>|next|prev <text>`, `no marker holds '<text>'`, and the fold's own `EditError` text
+// (unreachable while every hit is a marker). The bare `marker colour` word is unchanged (next only).

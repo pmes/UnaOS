@@ -1418,3 +1418,31 @@ mod striamarkerfindcycle_tests {
         println!("striamarkerfindcycle witness: {}", face.message_text().unwrap_or_default());
     }
 }
+
+// ---- STRIAMARKERFINDCOLOURPREV (LEDGER SR9711): `marker-find-colour:prev:<text>` rides the find token arm (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerfindcolourprev_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDCOLOURPREV M3: `marker-find-colour:prev:Scene:A` is the face's `marker-find-colour prev Scene A`
+    /// (THE find token arm, no new line); driven, every match steps to the colour before its own in one undo step
+    /// (orange 0 wraps to pink 7, pink 7 to purple 6), the playhead kept, and the message row is the count note.
+    #[test]
+    fn striamarkerfindcolourprev_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-find-colour:prev:Scene:A").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-find-colour prev Scene A"));
+        face.state.timeline = face.state.timeline.mark(5, "Scene A").unwrap().mark(12, "Other").unwrap().mark(20, "scene B").unwrap();
+        face.state.timeline = face.state.timeline.colour_marker(20, 7).unwrap();
+        let (depth, ph) = (face.state.undo_depth(), face.state.playhead);
+        let errors = drive(&mut face, "marker-find-colour:prev:scene");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), vec![7, 0, 6]);
+        assert_eq!(face.state.timeline.markers.iter().map(|m| timeline_core::MARKER_COLOURS[usize::from(m.colour)]).collect::<Vec<_>>(), vec!["pink", "orange", "purple"]);
+        assert_eq!(face.state.playhead, ph);
+        assert_eq!(face.message_text().as_deref(), Some("marker-find-colour prev scene: 2 markers to the previous colour"));
+        assert_eq!(face.state.undo_depth(), depth + 1);
+        println!("striamarkerfindcolourprev witness: {}", face.message_text().unwrap_or_default());
+    }
+}
