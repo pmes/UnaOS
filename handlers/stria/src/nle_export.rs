@@ -807,7 +807,7 @@ impl ExportSink {
 // ---- NLE5DCLITABLE (LEDGER SR718): the encoder table's H.264 options (named tail block) ----
 /// The H.264 options of [`video_named_with`] (`nle export --qp --gop --bitrate --crf --scenecut --min-keyint --aq --hrd --two-pass`).
 /// Default = [`video_named`]'s: QP 26, a one-second GOP, constant QP, every coding option off.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)] // STRIAEXPORTAGAINOPTS (SR9908): PartialEq, so the face tells a preset's settings from the defaults (file tail of nle_face.rs)
 pub struct H264Opts {
     /// The constant QP, or the rate controller's starting QP.
     pub qp: u8,

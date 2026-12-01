@@ -28816,3 +28816,73 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAEXPORTAGAINOPTS (LEDGER SR9908): export-again keeps the export's encoder settings (named tail block) ----
+
+/// An export with `--preset proxy` (crf 32, scale 1/2), then `export-again`: the replay renders with the preset's settings,
+/// byte-equal to the first run (the encoder is deterministic: striaexportpresetsnext_face_proxy_is_the_scaled_table_encoder).
+#[test]
+fn striaexportagainopts_replays_the_preset_settings() {
+    let a = nlefaceexport_dir("againopts-proxy");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let first = f.last_error.take().expect("the first line");
+    assert!(first.starts_with("export: 35 frames, ") && first.contains(" h264 + aac:64 in "), "{first}");
+    let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
+    let _ = std::fs::remove_dir_all(&a);
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    let second = f.last_error.take().expect("the replay's line");
+    assert!(second.starts_with("export: 35 frames, ") && second.contains(" h264 + aac:64 in "), "{second}");
+    assert_eq!(std::fs::read(a.join("movie.mp4")).unwrap(), bytes, "the replay is the proxy preset's encoder, not the defaults");
+    assert!(!f.dirty());
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportagainopts: replayed \"{second}\"");
+}
+
+/// A preset export that waited in the queue keeps its settings through the job: `export-again` replays it byte-equal.
+#[test]
+fn striaexportagainopts_queued_preset_replays_its_settings() {
+    let (held, b) = (nlefaceexport_dir("againopts-held"), nlefaceexport_dir("againopts-queued"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    f.export_paused_at(&held, "png", 1).unwrap();
+    assert!(f.verb(&format!("export --all {} --preset proxy", b.display())));
+    assert_eq!(f.last_error.take().as_deref(), Some("export: queued (1 waiting)"));
+    assert!(f.export_skip());
+    assert_eq!(f.wait_exports(), 2);
+    let line = f.last_error.take().expect("the queued job's line");
+    assert!(line.contains(" h264 + aac:64 in "), "{line}");
+    let bytes = std::fs::read(b.join("movie.mp4")).unwrap();
+    let _ = std::fs::remove_dir_all(&b);
+    assert!(f.verb("export-again"));
+    assert_eq!(f.wait_exports(), 1);
+    assert_eq!(std::fs::read(b.join("movie.mp4")).unwrap(), bytes, "the queued request's settings rode the job into export-again");
+    let _ = std::fs::remove_dir_all(&held);
+    let _ = std::fs::remove_dir_all(&b);
+    println!("striaexportagainopts: queued proxy replayed, {} bytes", bytes.len());
+}
+
+/// A document preset keeps no encoder settings: saving after a preset export says so; after a default export the note
+/// stays as it was.
+#[test]
+fn striaexportagainopts_preset_save_says_settings_not_kept() {
+    let (a, c) = (nlefaceexport_dir("againopts-save-proxy"), nlefaceexport_dir("againopts-save-png"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save P"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved P (encoder settings not kept: a run uses the defaults)")));
+    assert!(f.verb(&format!("export --all {} png", c.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Q"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved Q")));
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&c);
+    println!("striaexportagainopts: proxy save noted, png save plain");
+}

@@ -2226,6 +2226,7 @@ pub struct ExportJob {
     /// NLE5DEXPORTRANGE (SR717): the marked range exported (`None`: the whole timeline), named in the result line.
     range: Option<std::ops::Range<i64>>, video: String, audio: AudioOut, started: std::time::Instant, rate_ema: f64, rate_at: (std::time::Instant, u64), chapters: String, named: bool, marker: Option<String>, // NLE5DEXPORTMESSAGEAUDIO (SR756): the video word and the audio the result line and the witness name; STRIAEXPORTRANGEBAND (SR9099): the entry is named on the running row (a queued start or a marker word, file tail); STRIAEXPORTNAMES (SR9124): the marker entry's real name, on the result line (file tail)
     sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIAPROXYWORKERSCAN (SR9132): the sources the exported range reads (None: unknown, every reel) (file tail); STRIAPROXYSCAN (SR9116): the sources generation the export cloned (file tail)
+    opts: (H264Opts, u8), // STRIAEXPORTAGAINOPTS (SR9908): the H.264 options and scale the job started with, kept for export-again (file tail)
 }
 
 impl Face {
@@ -2262,6 +2263,7 @@ impl Face {
         self.range_check(&range)?; std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let span = range.clone().unwrap_or(0..self.state.timeline.end_playing()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
+        let kept = (opts.clone(), scale); // STRIAEXPORTAGAINOPTS (SR9908): the settings kept on the job before the thread takes them (file tail)
         let video = fmt.to_string(); let (tl, sources, path, fmt, span) = (self.state.timeline.clone(), Arc::clone(&self.sources), dir.to_path_buf(), fmt.to_string(), span);
         let handle = std::thread::Builder::new()
             .name("nle-export".into())
@@ -2283,7 +2285,7 @@ impl Face {
                 export_as_with(&tl, span, &sources, &path, video, audio, Container::Mp4, &mut progress)
             })
             .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, chapters: self.export_chapters(&range), range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false, sgen: self.sources_gen, marker: None, used: range_sources(&self.state.timeline, &span_used, &*self.sources, audio) }); // STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail); STRIAPROXYWORKERSCAN (SR9132): the range's reels, for the stale clause (file tail)
+        let started = std::time::Instant::now(); self.export = Some(ExportJob { dir: dir.to_path_buf(), done, total, cancel, handle: Some(handle), shown: 0, chapters: self.export_chapters(&range), range, video, audio, started, rate_ema: 0.0, rate_at: (started, 0), named: false, sgen: self.sources_gen, marker: None, used: range_sources(&self.state.timeline, &span_used, &*self.sources, audio), opts: kept }); // STRIAEXPORTRANGEBAND (SR9099): a plain start is unnamed (file tail); STRIAPROXYWORKERSCAN (SR9132): the range's reels, for the stale clause (file tail)
         Ok(())
     }
     /// The deterministic seam: start an export of `fmt` into `dir` that holds after frame `k` until it is cancelled (Esc,
@@ -14072,7 +14074,7 @@ impl Face {
 }
 // ---- STRIAEXPORTAGAIN (LEDGER SR9183): export-again replays the last reported export (named tail block) ----
 // Every export job ends in `finish_export` (finished, cancelled, or failed: all three stay replayable), which keeps the
-// ended request in `Face.last_export` (`remember_export`): its directory, format word, audio word and where its range
+// ended request in `Face.last_export` (`remember_export`): its directory, format word, audio word, encoder settings (SR9908) and where its range
 // came from (read off the job: no range = the whole timeline, a range with no marker = the marks, a marker name = an
 // `export marker(s)` entry). `export-again` puts that request back on SR881's ONE queue road (`export_or_queue`: idle
 // starts at once, running queues it, the message is the queue line), the range re-read at the word: the marks through
@@ -14100,6 +14102,7 @@ pub struct ExportAgain {
     fmt: String,
     range: AgainRange,
     audio: AudioOut,
+    opts: (H264Opts, u8), // STRIAEXPORTAGAINOPTS (SR9908): the H.264 options and scale the job ran with (a preset run: the defaults) (file tail)
 }
 
 impl Face {
@@ -14110,7 +14113,7 @@ impl Face {
             (None, Some(r)) => AgainRange::Marks(r.clone()),
             (None, None) => AgainRange::Whole,
         };
-        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio });
+        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio, opts: j.opts.clone() });
     }
     /// The directory `export-again` would export into; `None` before any export has ended.
     pub fn last_export_dir(&self) -> Option<&std::path::Path> {
@@ -14154,7 +14157,7 @@ impl Face {
             },
         };
         let idle = self.export.is_none();
-        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, (H264Opts::default(), 1)) { // fold: the presets' opts argument (SR871) as the range band's replay passes it
+        if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, a.opts.clone()) { // STRIAEXPORTAGAINOPTS (SR9908): the settings the replayed job ran with (file tail)
             self.last_error = Some(format!("{word}: {e}"));
             return true;
         }
@@ -14170,7 +14173,7 @@ impl Face {
 
 // ---- STRIAEXPORTPRESET (LEDGER SR9198): named export presets kept in the document (named tail block) ----
 // `export-preset save <name>` stores SR9183's last ended export request (`Face.last_export`: directory, format word, audio
-// word, and whether it took the whole timeline, the marks, or a named marker) as a timeline_core `ExportPreset` on the
+// word (not its encoder settings: SR9908's save note says so), and whether it took the whole timeline, the marks, or a named marker) as a timeline_core `ExportPreset` on the
 // document (`Timeline.export_presets`, `* UNA EXPORT` in the EDL) through `EditorState::save_export_preset`: ONE commit (a
 // same-named preset replaced in place; an identical one refused). `export-preset drop <name>` removes one (ONE commit).
 // `export-preset run <name>` turns the preset back into an `ExportAgain` and replays it through `replay_export`, THE replay
@@ -14241,7 +14244,7 @@ impl Face {
         };
         let p = timeline_core::ExportPreset { name: name.to_string(), dir: crate::nle::preset_store_dir(std::path::Path::new(dir), self.doc_path.as_deref()), fmt: a.fmt.clone(), audio: crate::nle_export::audio_word(&a.audio), range }; // STRIAEXPORTPRESETDIR (SR9218): the directory made absolute, then relative to the document's folder when under it (nle.rs tail)
         if self.state.save_export_preset(p) {
-            self.note = Some(format!("export-preset: saved {name}"));
+            self.note = Some(format!("export-preset: saved {name}{}", opts_not_kept(&a.opts))); // STRIAEXPORTAGAINOPTS (SR9908): a non-default export says its settings are not kept (file tail)
         } else {
             self.last_error = Some(format!("export-preset save: {name} is already saved"));
         }
@@ -14262,7 +14265,7 @@ impl Face {
             timeline_core::PresetRange::Marks(a, b) => AgainRange::Marks(a..b),
             timeline_core::PresetRange::Marker(m) => AgainRange::Marker(m),
         };
-        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio }); // STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
+        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, opts: (H264Opts::default(), 1) }); // STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
     }
 }
 
@@ -20110,5 +20113,26 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAEXPORTAGAINOPTS (LEDGER SR9908): export-again keeps the export's encoder settings (named tail block) ----
+// `start_export` (the one start) keeps a clone of its `(H264Opts, scale)` on the job (`ExportJob.opts`) before the
+// export thread takes them; `finish_export` -> `remember_export` copies them into `Face.last_export`, and `replay_export`
+// (THE replay `export-again` and `export-preset run` call) passes them back to `export_or_queue`. So `export-again` after
+// an `export --preset <p>` (or a picked preset) renders with that preset's settings where it rendered at the defaults.
+// A document preset (`timeline_core::ExportPreset`, `* UNA EXPORT`) has no place for encoder settings: `run_preset`
+// replays at the defaults and `save_preset`'s note says so when the last export ran with other settings.
+// Owed: NLE-EXPORT-PRESET-OPTS (the `* UNA EXPORT` line carrying the preset word or the H.264 options and scale).
+
+/// STRIAEXPORTAGAINOPTS (SR9908): the save note's suffix when the saved export ran with non-default encoder settings.
+const PRESET_OPTS_NOT_KEPT: &str = " (encoder settings not kept: a run uses the defaults)";
+
+/// STRIAEXPORTAGAINOPTS (SR9908): [`PRESET_OPTS_NOT_KEPT`] for settings other than the face's defaults, else "".
+fn opts_not_kept(o: &(H264Opts, u8)) -> &'static str {
+    if *o == (H264Opts::default(), 1) {
+        ""
+    } else {
+        PRESET_OPTS_NOT_KEPT
     }
 }
