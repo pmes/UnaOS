@@ -386,7 +386,7 @@ pub fn apply_rules(sheets: &[css_core::stylesheet::Stylesheet], base: &str) -> u
         let unicode_range: Vec<(u32, u32)> = ff
             .descriptor("unicode-range")
             .map(|v| {
-                css_core::urange::parse_urange_list(&css_core::serialize::to_css(v)).into_iter().flatten().collect()
+                urange_of(v) // AETHERFONTFACELAZYLOAD (SR1253): rebuilt from the tokens (the serialized form loses the `<urange>` text)
             })
             .unwrap_or_default();
         let mut chosen: Option<(&'static Face, String)> = None; let mut net = false;
@@ -417,7 +417,7 @@ pub fn apply_rules(sheets: &[css_core::stylesheet::Stylesheet], base: &str) -> u
                             break;
                         }
                     } else {
-                        if !net { net = css_net_ask(&abs); } crate::ledger::record_css(&format!("font-face-src-unavailable:{}", &abs[..abs.len().min(48)])); // AETHERFONTFACECSSINSERTEDNET (SR1249): a url the parser-time sheets never named is asked of SR1235's one road (one source per rule)
+                        if !net { net = lazy_defer(&family, weight, slant, stretch, &unicode_range, &abs); } crate::ledger::record_css(&format!("font-face-src-unavailable:{}", &abs[..abs.len().min(48)])); // AETHERFONTFACECSSINSERTEDNET (SR1249): a url the parser-time sheets never named is asked of SR1235's one road (one source per rule); AETHERFONTFACELAZYLOAD (SR1253): deferred to the needed check (`lazy_ask`), never asked unused
                     }
                 }
             }
@@ -426,7 +426,7 @@ pub fn apply_rules(sheets: &[css_core::stylesheet::Stylesheet], base: &str) -> u
         let key = format!("{family}|{weight:?}|{slant:?}|{stretch:?}|{unicode_range:?}|{src_key}");
         wanted.push(WebFace { family, face, weight, slant, stretch, unicode_range, key });
     }
-    crate::js::window::fontfaceset_settle(); // AETHERFONTFACESETREADY (SR1218): every face this cascade can get is registered when it returns (loads are synchronous): `document.fonts.ready` settles as the next task
+    lazy_ask(&wanted, sheets.is_empty()); crate::js::window::fontfaceset_settle(); // AETHERFONTFACELAZYLOAD (SR1253): the deferred rules a used family / style / code point needs are asked before the settle; AETHERFONTFACESETREADY (SR1218): every face this cascade can get is registered when it returns (loads are synchronous): `document.fonts.ready` settles as the next task
     FACES.with(|cell| {
         let mut faces = cell.borrow_mut();
         let same = faces.len() == wanted.len() && faces.iter().zip(&wanted).all(|(a, b)| a.key == b.key);
@@ -452,7 +452,7 @@ pub fn font_urls(css: &str, base: &str) -> Vec<String> {
     let mut out = Vec::new();
     for r in &sheet.rules {
         if let CssRule::FontFace(ff) = r {
-            for s in ff.sources() {
+            for s in ff.sources().into_iter().filter(|_| !prefetch_skips(ff)) { // AETHERFONTFACELAZYLOAD (SR1253): the loader's prefetch skips a rule whose unicode-range misses U+0000-00FF
                 if let FontSource::Url { url, format } = s {
                     if format_supported(format.as_deref()) && !url.starts_with("data:") {
                         let abs = crate::images::resolve(base, &url);
@@ -726,7 +726,7 @@ pub fn net_pending() -> bool {
 /// AETHERFONTFACENETSOURCE (SR1235): the engine tick's drain: this thread's settled fetches of THIS document go into the one
 /// byte store ([`store_bytes`], read by `url_sfnt`) or are marked failed; the prelude's wake fn then re-probes each face.
 pub fn take_net_settled() -> bool {
-    let (me, epoch) = (std::thread::current().id(), NET_EPOCH.with(|e| e.get()));
+    lazy_recheck(); let (me, epoch) = (std::thread::current().id(), NET_EPOCH.with(|e| e.get()));
     let mine: Vec<_> = {
         let mut d = NET_DONE.lock().unwrap();
         let (m, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *d).into_iter().partition(|x| x.0 == me);
@@ -772,7 +772,7 @@ const CSS_NET_MAX: usize = 6;
 /// the loader asked; [`apply_rules`] never fetches those.
 pub fn css_net_known(html: &str, external: &[String]) {
     let base = crate::images::page_base();
-    let known = crate::net::inline_style_blocks(html).iter().chain(external).flat_map(|css| font_urls(css, &base)).collect();
+    let known = crate::net::inline_style_blocks(html).iter().chain(external).flat_map(|css| prefetch_font_urls(css, &base)).collect(); // AETHERFONTFACELAZYLOAD (SR1253): what the loader prefetched (a lazy subset is left to the lazy road)
     CSS_NET_KNOWN.with(|k| *k.borrow_mut() = Some(known));
 }
 
@@ -797,4 +797,280 @@ fn css_net_ask(abs: &str) -> bool {
         return true;
     }
     net_fetch(&format!("@font-face{{font-family:a;src:url(\"{}\")}}", abs.replace('\\', "\\\\").replace('"', "\\\""))) > 0
+}
+
+// ---- AETHERFONTFACELAZYLOAD (LEDGER SR1253): a CSS @font-face face is fetched only when text needs it: the families / styles / code points the shaper's cache misses record, decided by the one style matcher, the loader prefetching only range-less or Latin-covering faces (named tail block) ----
+
+/// AETHERFONTFACELAZYLOAD (SR1253): one deferred `@font-face` rule: family (lower case), descriptors, `unicode-range` and the
+/// http(s) source SR1249's road would ask.
+#[derive(Clone)]
+struct LazyRule {
+    family: String,
+    weight: (f32, f32),
+    slant: Slant,
+    stretch: (f32, f32),
+    urange: Vec<(u32, u32)>,
+    abs: String,
+}
+
+type LazyCand = (String, (f32, f32), Slant, (f32, f32));
+
+/// AETHERFONTFACELAZYLOAD (SR1253): this engine thread's record and the last cascade's declared-not-needed rules. The record
+/// is per engine thread and only grows (the shaper has no document in hand: AETHER-FONTFACE-LAZY-PER-DOCUMENT owed).
+#[derive(Default)]
+struct Lazy {
+    /// family -> the (weight, italic, stretch) runs ask of it and the code points shaped in runs listing it.
+    used: HashMap<String, (Vec<(u16, bool, u16)>, std::collections::HashSet<u32>)>,
+    /// the families any @font-face of the last cascade declares (registered or deferred).
+    declared: std::collections::HashSet<String>,
+    /// family-list id -> does it list a declared family (reset when `declared` changes).
+    lists: HashMap<u16, bool>,
+    grew: bool,
+    hold: bool,
+    waiting: bool,
+    pending: Vec<LazyRule>,
+    idle: Vec<LazyRule>,
+    cands: Vec<LazyCand>,
+    records: u64,
+    rechecks: u64,
+}
+
+thread_local! {
+    static LAZY: std::cell::RefCell<Lazy> = std::cell::RefCell::new(Lazy::default());
+    /// AETHERFONTFACELAZYLOAD (SR1253): armed by [`prefetch_font_urls`] around [`font_urls`].
+    static PREFETCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): `shape`'s cache miss. Cost: with no declared family, one RefCell borrow and one empty
+/// check; else one map probe by family-list id (the list is read once per id), and only a run listing a declared family
+/// pays the per-character set insert.
+pub(super) fn lazy_used(sel: &super::FontSel, text: &str) {
+    LAZY.with(|cell| {
+        let mut g = cell.borrow_mut();
+        let l = &mut *g;
+        if l.declared.is_empty() {
+            return;
+        }
+        let hit = match l.lists.get(&sel.family).copied() {
+            Some(h) => h,
+            None => {
+                let h = super::family_list(sel.family).iter().any(|f| matches!(f, super::Family::Named(n) if l.declared.contains(&n.to_ascii_lowercase())));
+                l.lists.insert(sel.family, h);
+                h
+            }
+        };
+        if !hit {
+            return;
+        }
+        l.records += 1;
+        let style = (sel.weight, sel.italic, sel.stretch);
+        for f in super::family_list(sel.family) {
+            let super::Family::Named(n) = f else { continue };
+            let n = n.to_ascii_lowercase();
+            if !l.declared.contains(&n) {
+                continue;
+            }
+            let e = l.used.entry(n).or_default();
+            let mut grew = !e.0.contains(&style);
+            if grew {
+                e.0.push(style);
+            }
+            for c in text.chars() {
+                grew |= e.1.insert(c as u32);
+            }
+            l.grew |= grew;
+        }
+    });
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): [`apply_rules`]' no-bytes branch: a source [`css_net_ask`] would take (http(s), not a
+/// nested frame, not the loader's, not failed) is deferred to [`lazy_ask`] (true: the rule tries no other source).
+fn lazy_defer(family: &str, weight: (f32, f32), slant: Slant, stretch: (f32, f32), urange: &[(u32, u32)], abs: &str) -> bool {
+    if !(abs.starts_with("http://") || abs.starts_with("https://")) || CSS_NET_OFF.with(|o| o.get()) || !CSS_NET_KNOWN.with(|k| k.borrow().as_ref().is_some_and(|k| !k.contains(abs))) {
+        return false;
+    }
+    let me = std::thread::current().id();
+    if NET_ASKED.lock().unwrap().as_ref().is_some_and(|a| a.get(&(me, abs.to_string())) == Some(&false)) {
+        return false;
+    }
+    let rule = LazyRule { family: family.to_ascii_lowercase(), weight, slant, stretch, urange: urange.to_vec(), abs: abs.to_string() };
+    LAZY.with(|l| l.borrow_mut().pending.push(rule));
+    true
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): needed = some used style of its family picks THIS rule's descriptors by css-fonts-4 §5.2
+/// (`match_style` over the family's declared sets, clamped as [`select_all`] does) and its range (empty = all) holds a
+/// code point shaped in that family.
+fn lazy_needed(r: &LazyRule, cands: &[LazyCand], used: &HashMap<String, (Vec<(u16, bool, u16)>, std::collections::HashSet<u32>)>) -> bool {
+    let Some((styles, cps)) = used.get(&r.family) else { return false };
+    let fam: Vec<&LazyCand> = cands.iter().filter(|c| c.0 == r.family).collect();
+    let picks = styles.iter().any(|&(w, it, st)| {
+        let want = Style { weight: w as f32, slant: if it { Slant::Italic } else { Slant::Normal }, stretch: st as f32 };
+        let styles: Vec<Style> = fam.iter().map(|c| Style { weight: want.weight.clamp(c.1 .0, c.1 .1), slant: c.2, stretch: want.stretch.clamp(c.3 .0, c.3 .1) }).collect();
+        match_style(&styles, want).is_some_and(|k| (fam[k].1, fam[k].2, fam[k].3) == (r.weight, r.slant, r.stretch))
+    });
+    picks && (r.urange.is_empty() || cps.iter().any(|&c| r.urange.iter().any(|&(lo, hi)| (lo..=hi).contains(&c))))
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): a needed url not yet asked (behind [`CSS_NET_MAX`]): `ready` waits for it.
+fn lazy_unasked(abs: &str) -> bool {
+    let me = std::thread::current().id();
+    !NET_ASKED.lock().unwrap().as_ref().is_some_and(|a| a.contains_key(&(me, abs.to_string()))) && !reg().lock().is_ok_and(|r| r.bytes.contains_key(abs))
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): the end of [`apply_rules`]: this cascade's deferred rules that are needed go to
+/// [`css_net_ask`]; the rest are kept as declared-not-needed for the tick's re-check. A family newly declared moves the
+/// generation once, so text shaped before the rule existed re-misses and is recorded. Skipped (dropped) for the script
+/// faces' `apply_rules(&[])` and a nested frame's cascade.
+fn lazy_ask(loaded: &[WebFace], skip: bool) {
+    let pending = LAZY.with(|l| std::mem::take(&mut l.borrow_mut().pending));
+    if skip || CSS_NET_OFF.with(|o| o.get()) {
+        return;
+    }
+    let cands: Vec<LazyCand> = loaded.iter().map(|w| (w.family.to_ascii_lowercase(), w.weight, w.slant, w.stretch)).chain(pending.iter().map(|p| (p.family.clone(), p.weight, p.slant, p.stretch))).collect();
+    let declared: std::collections::HashSet<String> = cands.iter().map(|c| c.0.clone()).collect();
+    let (need, idle): (Vec<LazyRule>, Vec<LazyRule>) = LAZY.with(|l| {
+        let l = l.borrow();
+        pending.into_iter().partition(|p| lazy_needed(p, &cands, &l.used))
+    });
+    for p in &need {
+        css_net_ask(&p.abs);
+    }
+    let waiting = need.iter().any(|p| lazy_unasked(&p.abs));
+    LAZY.with(|cell| {
+        let mut g = cell.borrow_mut();
+        let l = &mut *g;
+        if declared.iter().any(|f| !l.declared.contains(f)) {
+            GENERATION.fetch_add(1, Ordering::Relaxed);
+        }
+        if declared != l.declared {
+            l.lists.clear();
+            l.declared = declared;
+        }
+        l.hold |= !idle.is_empty() && (idle.len() != l.idle.len() || idle.iter().zip(&l.idle).any(|(a, b)| a.abs != b.abs));
+        l.idle = idle;
+        l.cands = cands;
+        l.waiting = waiting;
+    });
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): the tick (first line of [`take_net_settled`]): only when the record grew or a cascade
+/// changed the declared-not-needed set (two flag reads otherwise) does it re-check those rules, ask the ones now needed,
+/// and let a held `ready` settle.
+fn lazy_recheck() {
+    let Some(need) = LAZY.with(|cell| {
+        let mut g = cell.borrow_mut();
+        let l = &mut *g;
+        let due = (l.grew || l.hold) && !l.idle.is_empty();
+        l.grew = false;
+        l.hold = false;
+        if !due {
+            return None;
+        }
+        l.rechecks += 1;
+        let (need, idle): (Vec<LazyRule>, Vec<LazyRule>) = std::mem::take(&mut l.idle).into_iter().partition(|p| lazy_needed(p, &l.cands, &l.used));
+        l.idle = idle;
+        Some(need)
+    }) else {
+        return;
+    };
+    for p in &need {
+        css_net_ask(&p.abs);
+    }
+    let waiting = need.iter().any(|p| lazy_unasked(&p.abs));
+    LAZY.with(|l| l.borrow_mut().waiting |= waiting);
+    crate::js::window::fontfaceset_settle();
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): `document.fonts.ready` holds while a needed face waits behind the cap, a cascade's new
+/// declared-not-needed set awaits its post-layout re-check, or the record grew past one.
+pub fn lazy_holds() -> bool {
+    LAZY.with(|l| {
+        let l = l.borrow();
+        l.waiting || l.hold || (l.grew && !l.idle.is_empty())
+    })
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): (runs recorded, re-checks run) on this engine thread (the tests' counters).
+pub fn lazy_counts() -> (u64, u64) {
+    LAZY.with(|l| {
+        let l = l.borrow();
+        (l.records, l.rechecks)
+    })
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): with [`PREFETCH`] armed, a rule whose `unicode-range` parses and misses U+0000-00FF.
+fn prefetch_skips(ff: &css_core::stylesheet::FontFace) -> bool {
+    PREFETCH.with(|p| p.get())
+        && ff.descriptor("unicode-range").is_some_and(|v| {
+            let r = urange_of(v);
+            !r.is_empty() && r.iter().all(|&(lo, _)| lo > 0xFF)
+        })
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): the page loader's font urls: [`font_urls`] without the rules [`prefetch_skips`] (no
+/// layout exists yet: a range-less or Latin-covering face is prefetched, the other subsets wait for the lazy road).
+pub fn prefetch_font_urls(css: &str, base: &str) -> Vec<String> {
+    let was = PREFETCH.with(|p| p.replace(true));
+    let out = font_urls(css, base);
+    PREFETCH.with(|p| p.set(was));
+    out
+}
+
+/// AETHERFONTFACELAZYLOAD (SR1253): a `unicode-range` descriptor's ranges (empty = all). css_core keeps a number as its value,
+/// not its text (`tokenizer.rs` `consume_number` drops `repr`; `serialize::number` prints the value), so the serialized
+/// descriptor never parsed: each item's source is rebuilt here from its tokens for `css_core::urange::parse_urange_list`.
+/// A non-integer number (an exponent-shaped hex such as `+0E00`, its digits already gone) makes the whole range unknown, read
+/// as all: never a missed face (AETHER-FONTFACE-URANGE-SOURCE owed).
+pub fn urange_of(v: &[css_core::CV]) -> Vec<(u32, u32)> {
+    use css_core::Token;
+    let mut src = String::new();
+    for cv in v {
+        let css_core::CV::Token(t) = cv else { return Vec::new() };
+        match t {
+            Token::Ident(s) => src.push_str(s),
+            Token::Delim(c) => src.push(*c),
+            Token::Comma => src.push(','),
+            Token::Whitespace => src.push(' '),
+            Token::Number(n) | Token::Dimension(n, _) => {
+                if !n.is_integer {
+                    return Vec::new();
+                }
+                if n.has_sign {
+                    src.push(if n.value.is_sign_negative() { '-' } else { '+' });
+                }
+                src.push_str(&format!("{}", n.value.abs() as u64));
+                if let Token::Dimension(_, u) = t {
+                    src.push_str(u);
+                }
+            }
+            _ => return Vec::new(),
+        }
+    }
+    css_core::urange::parse_urange_list(&src).into_iter().flatten().collect()
+}
+
+#[cfg(test)]
+mod lazy_load_tests {
+    /// AETHERFONTFACELAZYLOAD (SR1253): `urange_of` over the shapes real font CSS uses, through css_core's own parse of an
+    /// `@font-face`; the exponent-shaped `U+0E00-0E7F` / `U+1E00-1EFF` read as all (empty: their digits are lost at tokenizing).
+    #[test]
+    fn fontface_lazy_load_urange_of_kat() {
+        let r = |v: &str| {
+            let sheet = css_core::stylesheet::parse_stylesheet(&format!("@font-face {{ font-family: K; src: url(k.otf); unicode-range: {v}; }}"));
+            let css_core::stylesheet::CssRule::FontFace(ff) = &sheet.rules[0] else { panic!("no @font-face") };
+            super::urange_of(ff.descriptor("unicode-range").unwrap())
+        };
+        assert_eq!(r("U+0000-00FF"), vec![(0, 0xFF)]);
+        assert_eq!(r("U+0131"), vec![(0x131, 0x131)]);
+        assert_eq!(r("U+0152-0153"), vec![(0x152, 0x153)]);
+        assert_eq!(r("U+2000-206F"), vec![(0x2000, 0x206F)]);
+        assert_eq!(r("U+20AC"), vec![(0x20AC, 0x20AC)]);
+        assert_eq!(r("U+0400-045F"), vec![(0x400, 0x45F)]);
+        assert_eq!(r("U+1F00-1FFF"), vec![(0x1F00, 0x1FFF)]);
+        assert_eq!(r("U+4??"), vec![(0x400, 0x4FF)]);
+        assert_eq!(r("U+0000-00FF, U+0131, U+0152-0153, U+A720-A7FF"), vec![(0, 0xFF), (0x131, 0x131), (0x152, 0x153), (0xA720, 0xA7FF)]);
+        assert_eq!(r("U+0E00-0E7F"), vec![], "exponent-shaped: read as all");
+        assert_eq!(r("U+1E00-1EFF"), vec![], "exponent-shaped: read as all");
+    }
 }
