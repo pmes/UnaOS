@@ -1135,7 +1135,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
             return "none".into();
         }
     }
-    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } } if prop == "transform" { if let Some(v) = transform_computed(el).or_else(|| svg_transform_computed(el)) { return v; } } // AETHERHITRECTTRANSFORM (SR1266): the computed matrix
+    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } } if prop == "transform" { if let Some(v) = transform_computed(el).or_else(|| svg_transform_computed(el)) { return v; } } if let Some(v) = overflow_aspect_computed(el, prop) { return v; } // AETHERHITRECTTRANSFORM (SR1266): the computed matrix; AETHERLAYOUTREMAINDERS (SR1299): the overflow pair, aspect-ratio
     if matches!(prop, "width" | "height") {
         if let Some(v) = with_layout(|f| size_used(f, el, prop == "width")) { // AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's used size for a box (block-level or atomic inline), else the computed value below
             return format!("{}px", trim_num(v as f64));
@@ -1439,6 +1439,7 @@ fn scroll_pos_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let v = vm.to_number(&arg(vm, ctx, 0))? as f32;
     let (x, y) = if callee_str(vm, ctx) == "scrollTop" { (None, Some(v)) } else { (Some(v), None) };
+    if !is_page_root(el) && no_scroll_container(el) { return Ok(Value::Undefined); } // AETHERLAYOUTREMAINDERS (SR1299): no scroll container, no scroll
     if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), false) } else { crate::layout::request_element_scroll(NodeId(el), x, y, crate::layout::ScrollBehavior::Auto) } // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
     Ok(Value::Undefined)
 }
@@ -3253,7 +3254,7 @@ mod shorthand_computed_tests {
             ("a", "border-color", "rgb(0, 0, 0)"), // SR1104: the four colour longhands are report columns, so border-color composes
             ("a", "outline", "rgb(0, 0, 0) none 0px"), // SR1124: the three outline longhands are report columns; Chromium's computed form
             ("a", "background", ""),
-            ("o", "overflow", "hidden visible"),
+            ("o", "overflow", "hidden auto"), // AETHERLAYOUTREMAINDERS (SR1299): the computed pair (Chromium 158: hidden auto)
             // SR1100: a fully declared box shorthand composes from its report columns before the cascaded road (Chromium's resolved px).
             ("f", "margin", "16px"),
             ("p", "place-items", "center"),
@@ -4358,4 +4359,52 @@ pub(crate) fn svg_hover_sync(svg: usize, k: u64) {
     if SVG_HOVER.with(|m| m.borrow_mut().insert(svg, k).is_some_and(|o| o != k)) {
         CASCADED.with(|c| *c.borrow_mut() = None);
     }
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): the computed overflow pair, aspect-ratio serialisation, the scroll write on a non-scroll container (named tail block) ----
+
+/// AETHERLAYOUTREMAINDERS (SR1299): the computed (overflow-x, overflow-y) from the cascaded pair, css-overflow-3 §3.1 as Chromium
+/// 158 computes it: a `visible` axis beside a `hidden` / `scroll` / `auto` one becomes `auto`; `clip` stays `clip`.
+fn overflow_pair(el: usize) -> (String, String) {
+    let side = |p: &str| cascaded_value(el, p).map(|v| v.to_ascii_lowercase()).unwrap_or_else(|| "visible".into());
+    let (x, y) = (side("overflow-x"), side("overflow-y"));
+    let scrolls = |v: &str| matches!(v, "hidden" | "scroll" | "auto" | "overlay");
+    let fix = |v: &str, o: &str| if v == "visible" && scrolls(o) { "auto".to_string() } else { v.to_string() };
+    (fix(&x, &y), fix(&y, &x))
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): `computed_value` for overflow-x / overflow-y / overflow (the pair; the shorthand is `x`, or
+/// `x y` when they differ: Chromium 158 `hidden auto`) and aspect-ratio (`<a> / <b>` with `b` 1 when omitted, `auto ` kept in
+/// front: Chromium 158 `16 / 9`, `auto 2 / 1`, `2 / 1`); None for every other property.
+fn overflow_aspect_computed(el: usize, prop: &str) -> Option<String> {
+    match prop {
+        "overflow-x" => Some(overflow_pair(el).0),
+        "overflow-y" => Some(overflow_pair(el).1),
+        "overflow" => {
+            let (x, y) = overflow_pair(el);
+            Some(if x == y { x } else { format!("{x} {y}") })
+        }
+        "aspect-ratio" => {
+            let v = cascaded_value(el, prop)?.to_ascii_lowercase();
+            let auto = v.split_whitespace().any(|t| t == "auto");
+            let nums: Vec<f64> = v.replace('/', " ").split_whitespace().filter(|t| *t != "auto").map(|t| t.parse::<f64>()).collect::<Result<_, _>>().ok()?;
+            let (a, b) = match nums.as_slice() {
+                [] => return Some(v),
+                [a] => (*a, 1.0),
+                [a, b] => (*a, *b),
+                _ => return None,
+            };
+            Some(format!("{}{} / {}", if auto { "auto " } else { "" }, trim_num(a), trim_num(b)))
+        }
+        _ => None,
+    }
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): CSSOM View §7: a scrollTop / scrollLeft write on an element that is no scroll container
+/// does nothing (Chromium 158: an `overflow: clip` or `visible` box reads back 0). The pair is visible / clip on both axes;
+/// form controls keep the write (their UA overflow, which the author cascade does not hold: a textarea scrolls).
+fn no_scroll_container(el: usize) -> bool {
+    let (x, y) = overflow_pair(el);
+    let still = |v: &str| matches!(v, "visible" | "clip");
+    still(&x) && still(&y) && !with_doc(|d| ["textarea", "select", "input", "iframe"].iter().any(|t| dom::is_html_tag(d, el, t)))
 }

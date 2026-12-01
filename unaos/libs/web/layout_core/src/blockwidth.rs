@@ -29,7 +29,7 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
     let Ok(st) = tree.taffy.style(id).cloned() else { return };
     let kids = tree.taffy.children(id).unwrap_or_default();
     let block = crate::collapse::is_block_container_pub(tree, id, &st);
-    for &k in &kids { abs_shrink(tree, k, block, saved); float_out(tree, id, k, block, saved); } // ABSSHRINK (SR420); AETHERFLOATBFC (SR1292): a block-level float leaves the flow
+    for &k in &kids { abs_shrink(tree, k, block, saved); float_out(tree, id, k, block, saved); replaced_block_fit(tree, k, block, saved); } // ABSSHRINK (SR420); AETHERFLOATBFC (SR1292): a block-level float leaves the flow; AETHERLAYOUTREMAINDERS (SR1299): a block replaced box is not stretched
     if block {
         for &k in &kids {
             let Ok(kst) = tree.taffy.style(k).cloned() else { continue }; let kst = author_maxwidth_road(tree, k, kst, saved);
@@ -67,7 +67,7 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
 pub(crate) fn apply<H: Host>(tree: &mut LayoutTree<H>) -> Saved {
     let mut saved = Saved::new();
     let root = tree.root_node;
-    walk(tree, root, &mut saved);
+    walk(tree, root, &mut saved); rel_pct_auto(tree, &mut saved); // AETHERLAYOUTREMAINDERS (SR1299): a relative % top / bottom against an indefinite height is auto
     saved
 }
 
@@ -80,7 +80,7 @@ pub(crate) fn restore<H: Host>(tree: &mut LayoutTree<H>, saved: Saved) {
             st.size.width = old.size.width;
             st.margin.left = old.margin.left;
             st.margin.right = old.margin.right;
-            st.align_self = old.align_self; st.position = old.position; st.inset = old.inset; // AETHERFLOATBFC (SR1292): `float_out` / `tree::float_flow`'s float placement
+            st.align_self = old.align_self; st.position = old.position; st.inset = old.inset; st.aspect_ratio = old.aspect_ratio; st.min_size.height = old.min_size.height; st.max_size.height = old.max_size.height; // AETHERFLOATBFC (SR1292): `float_out` / `tree::float_flow`'s float placement; AETHERLAYOUTREMAINDERS (SR1299)
             let _ = tree.taffy.set_style(id, st);
         }
     }
@@ -175,7 +175,7 @@ pub(crate) fn auto_overflow<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Saved
             changed = true;
         }
     }
-    changed
+    changed | aspect_min(tree, saved) // AETHERLAYOUTREMAINDERS (SR1299): the aspect-ratio automatic minimum
 }
 
 // ---- AETHERTABLEALIGN (LEDGER SR1071): a shrink-to-fit table keeps its auto margins (named tail block) ----
@@ -285,4 +285,96 @@ fn float_out<H: Host>(tree: &mut LayoutTree<H>, parent: NodeId, k: NodeId, block
 pub(crate) fn is_block_float<H: Host>(tree: &LayoutTree<H>, k: NodeId) -> bool {
     tree.paint_map.get(&k).is_some_and(|p| p.float.is_some_and(|f| f != 0) && !p.position_kind.is_some_and(|q| q != 0))
         && tree.taffy.style(k).is_ok_and(|s| s.position == Position::Absolute && s.display != Display::None)
+}
+
+// ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): block replaced boxes, relative % insets, the aspect-ratio minimum (named tail block) ----
+
+/// AETHERLAYOUTREMAINDERS (SR1299): whether `k` is a replaced element (its own natural size, CSS 2.2 §10.3.2).
+fn replaced_tag<H: Host>(tree: &LayoutTree<H>, k: NodeId) -> bool {
+    use crate::DomNode;
+    tree.node_map.get(&k).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "img" | "canvas" | "video" | "svg" | "iframe" | "embed" | "object"))
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): CSS 2.2 §10.3.4: a block-level replaced element with an auto width takes its own width
+/// (from its ratio and a specified height: `tree::img_pin_style` leaves it `auto` + `aspect_ratio`), never the container's.
+/// Under a block container taffy's column stretch would make it the line's width, so it takes `align-self: start` for the run
+/// (auto margins still centre it; rtl start is the right). A pinned width, `width: 100%` and an inline image are untouched.
+fn replaced_block_fit<H: Host>(tree: &mut LayoutTree<H>, k: NodeId, block: bool, saved: &mut Saved) {
+    let Ok(kst) = tree.taffy.style(k).cloned() else { return };
+    if !block || !kst.size.width.is_auto() || kst.align_self.is_some() || kst.position == Position::Absolute || !replaced_tag(tree, k) || !crate::collapse::in_flow_block_pub(tree, k, &kst) {
+        return;
+    }
+    let mut n = kst.clone();
+    n.align_self = Some(AlignSelf::START);
+    saved.push((k, kst));
+    let _ = tree.taffy.set_style(k, n);
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): whether `id`'s height is definite for a percentage (CSS 2.2 §10.5): a length, or a
+/// percentage of a definite parent (the html box's is a length after `tree::root_pct_height`); anonymous boxes are passed.
+fn definite_height<H: Host>(tree: &LayoutTree<H>, id: NodeId, depth: u8) -> bool {
+    let Ok(st) = tree.taffy.style(id) else { return false };
+    let raw = st.size.height.into_raw();
+    if tree.node_map.get(&id).is_none() && raw.tag() != taffy::style::CompactLength::LENGTH_TAG {
+        return depth < 8 && tree.taffy.parent(id).is_some_and(|p| definite_height(tree, p, depth + 1));
+    }
+    raw.tag() == taffy::style::CompactLength::LENGTH_TAG || (raw.tag() == taffy::style::CompactLength::PERCENT_TAG && depth < 8 && tree.taffy.parent(id).is_some_and(|p| definite_height(tree, p, depth + 1)))
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-position-3 §3.1 / CSS 2.2 §9.3.2: a relatively positioned box's percentage `top` /
+/// `bottom` resolve against its containing block's height only when that height is definite, else they compute to auto (no
+/// shift). Rewritten to auto for the run (this [`Saved`] restores the insets); `left` / `right` are untouched.
+fn rel_pct_auto<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Saved) {
+    let ids: Vec<NodeId> = tree.paint_map.iter().filter(|(_, p)| p.position_kind == Some(1)).map(|(id, _)| *id).collect();
+    let pct = |v: LengthPercentageAuto| v.into_raw().tag() == taffy::style::CompactLength::PERCENT_TAG;
+    for id in ids {
+        let Ok(st) = tree.taffy.style(id).cloned() else { continue };
+        if !(pct(st.inset.top) || pct(st.inset.bottom)) || tree.taffy.parent(id).is_none_or(|p| definite_height(tree, p, 0)) {
+            continue;
+        }
+        let mut n = st.clone();
+        if pct(n.inset.top) { n.inset.top = LengthPercentageAuto::auto(); }
+        if pct(n.inset.bottom) { n.inset.bottom = LengthPercentageAuto::auto(); }
+        saved.push((id, st));
+        let _ = tree.taffy.set_style(id, n);
+    }
+}
+
+/// AETHERLAYOUTREMAINDERS (SR1299): css-sizing-4 §5.2: a non-replaced block box with an `aspect-ratio` and an auto height takes
+/// the ratio's height from its width, with css-sizing-4's automatic minimum (its content: the box grows) unless a min-height
+/// is set or its overflow is not visible. Aether's blocks are taffy column items, where taffy applies flexbox's minimum
+/// (min(content, transferred)) and moves a min-height through the ratio onto the width; so after the first pass the ratio is
+/// resolved here from the width (the style length, else the laid-out box-sizing width): the taffy ratio is dropped, min-height
+/// = W / r (auto min, visible overflow) or min = max(min-height, W / r) with max the same when max-height is auto. True when a
+/// style changed; this [`Saved`] restores the ratio and the min / max heights.
+fn aspect_min<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Saved) -> bool {
+    use taffy::style::CompactLength as C;
+    let mut changed = false;
+    let ids: Vec<NodeId> = tree.paint_map.keys().copied().collect();
+    for id in ids {
+        let Ok(st) = tree.taffy.style(id).cloned() else { continue };
+        let (Some(r), Some(parent), Ok(l)) = (st.aspect_ratio, tree.taffy.parent(id), tree.taffy.layout(id).copied()) else { continue };
+        let Ok(ps) = tree.taffy.style(parent).cloned() else { continue };
+        if r <= 0.0 || !st.size.height.is_auto() || st.position == Position::Absolute || replaced_tag(tree, id) || !crate::collapse::is_block_container_pub(tree, parent, &ps) || !crate::collapse::in_flow_block_pub(tree, id, &st) {
+            continue;
+        }
+        let w = st.size.width.into_raw();
+        let edges = if st.box_sizing == taffy::style::BoxSizing::ContentBox { l.padding.left + l.padding.right + l.border.left + l.border.right } else { 0.0 };
+        let h = if w.tag() == C::LENGTH_TAG { w.value() } else { l.size.width - edges } / r;
+        let visible = tree.paint_map.get(&id).and_then(|p| p.overflow).is_none_or(|o| o.iter().all(|v| *v == crate::scroll::VISIBLE));
+        let min = st.min_size.height.into_raw();
+        let mut n = st.clone();
+        n.aspect_ratio = None;
+        if st.min_size.height.is_auto() && visible {
+            n.min_size.height = LengthPercentageAuto::length(h);
+        } else {
+            let lo = h.max(if min.tag() == C::LENGTH_TAG { min.value() } else { 0.0 });
+            n.min_size.height = LengthPercentageAuto::length(lo);
+            if st.max_size.height.is_auto() { n.max_size.height = LengthPercentageAuto::length(lo); }
+        }
+        saved.push((id, st));
+        let _ = tree.taffy.set_style(id, n);
+        changed = true;
+    }
+    changed
 }
