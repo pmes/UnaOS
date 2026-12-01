@@ -448,7 +448,7 @@ impl layout_core::DomNode for NodeRef {
     }
     fn control_value(&self) -> Option<String> { dir_auto_control_value(self) } // AETHERDIRAUTOINPUTVALUE (SR1199)
     fn children(&self) -> Vec<NodeRef> {
-        NodeRef::children(self).collect()
+        contents_children(self, NodeRef::children(self).collect()) // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): display: contents splices (tail block)
     }
     fn parent(&self) -> Option<NodeRef> {
         NodeRef::parent(self)
@@ -661,4 +661,79 @@ pub(crate) fn take_page_scroll() -> Option<(f64, f64)> {
 /// thumb drag held in [`SCROLL_DRAG`] — its scroll has not ended, so the engine's flush owes it no `scrollend` yet.
 pub(crate) fn scroll_in_progress(el: usize) -> bool {
     SCROLL_DRAG.with(|d| d.get()).is_some_and(|(_, n, ..)| n.0 == el) || SMOOTH.with(|s| s.borrow().keys().any(|k| k.1.0 == el)) // SR1190's (document, element) keys, composed at the fold
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): a `display: contents` element's children are its parent's box children (named tail block) ----
+
+thread_local! {
+    /// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): by document (its arena's address, `doc_key`'s value), the elements whose last
+    /// cascade computed `display: contents` (true: a replaced / form element, which computes `none`, css-display-3 App. B).
+    /// A document with none has no entry, so a page without `contents` pays one empty check per child walk.
+    static CONTENTS: std::cell::RefCell<Vec<(usize, std::collections::HashMap<html_core::NodeId, bool>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn arena_key(n: &NodeRef) -> usize {
+    std::rc::Rc::as_ptr(n.arena()) as *const () as usize
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): records `set` as `n`'s document's contents elements; true when it differs from
+/// the set the document's box tree was built with (the caller's cue to rebuild).
+pub(crate) fn set_contents(n: &NodeRef, set: std::collections::HashMap<html_core::NodeId, bool>) -> bool {
+    let d = arena_key(n);
+    CONTENTS.with(|c| {
+        let mut c = c.borrow_mut();
+        let old = c.iter().position(|e| e.0 == d);
+        if old.map_or(set.is_empty(), |i| c[i].1 == set) {
+            return false;
+        }
+        if let Some(i) = old {
+            c.swap_remove(i);
+        }
+        if !set.is_empty() {
+            c.push((d, set));
+        }
+        true
+    })
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): whether element `id` of `n`'s document is a contents element (Some(true): one
+/// that computes `none`); None otherwise or when no document has one.
+pub(crate) fn contents_flag(n: &NodeRef, id: html_core::NodeId) -> Option<bool> {
+    CONTENTS.with(|c| {
+        let c = c.borrow();
+        if c.is_empty() {
+            return None;
+        }
+        let d = arena_key(n);
+        c.iter().find(|e| e.0 == d).and_then(|e| e.1.get(&id).copied())
+    })
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): `n`'s document's contents elements (cascaded although they have no box).
+pub(crate) fn contents_ids(n: &NodeRef) -> Vec<html_core::NodeId> {
+    let d = arena_key(n);
+    CONTENTS.with(|c| c.borrow().iter().find(|e| e.0 == d).map(|e| e.1.keys().copied().collect()).unwrap_or_default())
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): drops the dead documents' sets (`css::forget_dead_cascades`).
+pub(crate) fn forget_contents(dead: &[usize]) {
+    CONTENTS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the box children: each contents child replaced by ITS box children (through the
+/// same accessor, so nested contents and SR1262's flat tree compose), a replaced / form contents child by none.
+fn contents_children(n: &NodeRef, kids: Vec<NodeRef>) -> Vec<NodeRef> {
+    if CONTENTS.with(|c| c.borrow().is_empty()) {
+        return kids;
+    }
+    let flags: Vec<Option<bool>> = kids.iter().map(|k| if k.is_element() { contents_flag(n, k.id()) } else { None }).collect();
+    let mut out = Vec::with_capacity(kids.len());
+    for (k, f) in kids.into_iter().zip(flags) {
+        match f {
+            None => out.push(k),
+            Some(true) => {}
+            Some(false) => out.extend(layout_core::DomNode::children(&k)),
+        }
+    }
+    out
 }

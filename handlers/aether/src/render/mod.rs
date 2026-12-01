@@ -964,7 +964,7 @@ fn draw_text(
 /// The inherited paint state of an element's subtree: font, colour,
 /// decorations, white-space, list style, super/sub shift (CSS 2.2 §6.2,
 /// with the html.css UA defaults by tag).
-fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::PaintStyle, dom_node: &crate::dom::NodeRef, node: NodeId) {
+fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::PaintStyle, dom_node: &crate::dom::NodeRef, node: NodeId) { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the inherited fields a display: contents parent hands its promoted children are css::contents_fold's list (keep in step)
     if spec.text_shadows.is_some() {
         inherited.text_shadow = Some(node);
     }
@@ -3082,7 +3082,7 @@ fn frame_walk(
                                 .or_else(|| attrs.get("value"))
                                 .filter(|v| !v.is_empty())
                         };
-                        let is_placeholder = shown.is_none();
+                        let is_placeholder = shown.is_none(); let adv = if is_placeholder { placeholder_adv(dom_node, adv) } else { adv }; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::placeholder font
                         let password = attrs.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("password"));
                         let mut value = shown.or_else(|| attrs.get("placeholder").filter(|_| !is_push_button)).unwrap_or("").to_string();
                         if password && !is_placeholder {
@@ -3091,7 +3091,7 @@ fn frame_walk(
                         drop(attrs);
                         // Field text is black (FieldText), a placeholder
                         // #757575 (html.css ::placeholder darkGray).
-                        let value_color = if is_placeholder { (117, 117, 117) } else { spec.color.unwrap_or_else(|| layout_core::paint::or_tag(Some(&spec), layout_core::paint::INHERIT_COLOR, inherited.color, |_| (0, 0, 0))) };
+                        let (value_color, ph_alpha) = if is_placeholder { placeholder_ink(dom_node) } else { (spec.color.unwrap_or_else(|| layout_core::paint::or_tag(Some(&spec), layout_core::paint::INHERIT_COLOR, inherited.color, |_| (0, 0, 0))), 1.0) }; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::placeholder ink (UA darkGray without a rule)
                         let fs = inherited.font_size;
                         let is_field = kind == Some(crate::layout::Control::Field);
                         let focus = if is_field { focus_of(dom_node) } else { None };
@@ -3144,10 +3144,10 @@ fn frame_walk(
                                 }
                                 if !value.is_empty() {
                                     let mode = crate::fonts::lines::TextMode { white_space: 2, ..Default::default() };
-                                    draw_lines(
+                                    with_ink_alpha(ph_alpha, || draw_lines( // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::placeholder alpha (the typed value 1.0)
                                         &value, tx, ty, f32::MAX, &adv, 0.0, value_color, &mode, Deco::default(), &[],
                                         surface, width, height, damage_rects, clip,
-                                    );
+                                    ));
                                 }
                                 if let Some(f) = focus.filter(|f| f.caret_visible) {
                                     let caret = if is_placeholder { 0 } else { f.caret };
@@ -3817,7 +3817,7 @@ fn frame_walk(
                                 // Inverse video: the highlight behind the glyphs (pixel-snapped, the line
                                 // box tall, a space wider when the line break is selected), the selected
                                 // glyphs in the highlight text colour, the rest as they were.
-                                let mut x1 = crate::selection::caret_x(&adv, text, fs.end);
+                                let (hl, hla, hlt) = selection_ink(layout, *node, i.color); let mut x1 = crate::selection::caret_x(&adv, text, fs.end); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::selection colours
                                 if fs.newline {
                                     x1 += adv.char(' ');
                                 }
@@ -3828,7 +3828,7 @@ fn frame_walk(
                                 for yy in ay..by1 {
                                     for xx in ax..bx {
                                         if in_damage(xx, yy, damage_rects) {
-                                            blend_px(surface, width, xx, yy, crate::selection::HIGHLIGHT, crate::selection::HIGHLIGHT_ALPHA);
+                                            blend_px(surface, width, xx, yy, hl, hla); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
                                         }
                                     }
                                 }
@@ -3838,7 +3838,7 @@ fn frame_walk(
                                 for (c, color, shadows) in [
                                     (left, i.color, i.shadows(layout)),
                                     (right, i.color, i.shadows(layout)),
-                                    (mid, crate::selection::HIGHLIGHT_TEXT, &[][..]),
+                                    (mid, hlt, &[][..]), // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
                                 ] {
                                     if c.2 > c.0 {
                                         with_ink_alpha(if c == mid { 1.0 } else { i.color_alpha }, || draw_glyph_run(text, ox, by, &adv, color, deco, shadows, surface, width, height, damage_rects, c));
@@ -5585,4 +5585,39 @@ pub(crate) fn css_image_ask_off<R>(f: impl FnOnce() -> R) -> R {
     let r = f();
     CSS_IMAGE_ASK_OFF.with(|o| o.set(was));
     r
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): the ::placeholder and ::selection inks (named tail block) ----
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a field's placeholder ink: its `::placeholder` colour (else html.css darkGray
+/// #757575) and alpha (`color` alpha x `opacity`).
+fn placeholder_ink(n: &crate::dom::NodeRef) -> ((u8, u8, u8), f32) {
+    let s = crate::css::placeholder_style(n);
+    let c = s.as_ref().and_then(|s| s.paint.color).unwrap_or((117, 117, 117));
+    (c, s.as_ref().map_or(1.0, |s| s.paint.color_alpha.unwrap_or(1.0) * s.paint.opacity.unwrap_or(1.0)))
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the placeholder's font: `::placeholder` font-style, font-weight and an absolute
+/// font-size over the field's (the line box stays the field's).
+fn placeholder_adv(n: &crate::dom::NodeRef, mut adv: Advancer) -> Advancer {
+    if let Some(s) = crate::css::placeholder_style(n) {
+        if let Some(i) = s.paint.italic { adv.sel.italic = i; }
+        if let Some(w) = s.paint.weight { adv.sel.weight = w.resolve(adv.sel.weight); }
+        if let Some(px) = s.paint.font_size.filter(|_| s.paint.font_size_rel.is_none()) { adv.size = px; }
+    }
+    adv
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the selection's (background, alpha, text colour) for text box `tid`: its
+/// `::selection` (`css::selection_style`, inherited) background (opaque unless its alpha says) and colour (else the
+/// text's own `own`); with no rule the selection.rs defaults.
+fn selection_ink(layout: &LayoutTree, tid: NodeId, own: (u8, u8, u8)) -> ((u8, u8, u8), u8, (u8, u8, u8)) {
+    use crate::selection::{HIGHLIGHT, HIGHLIGHT_ALPHA, HIGHLIGHT_TEXT};
+    match layout.node_map.get(&tid).and_then(crate::css::selection_style) {
+        None => (HIGHLIGHT, HIGHLIGHT_ALPHA, HIGHLIGHT_TEXT),
+        Some(s) => {
+            let (bg, a) = s.paint.background.map_or((HIGHLIGHT, HIGHLIGHT_ALPHA), |b| (b, (s.paint.bg_alpha.unwrap_or(1.0) * 255.0).round() as u8));
+            (bg, a, s.paint.color.unwrap_or(own))
+        }
+    }
 }

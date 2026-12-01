@@ -139,8 +139,8 @@ fn ledger_rules(rules: &[css_core::stylesheet::CssRule]) {
                         None | Some(PE::Before | PE::After | PE::Marker) => continue,
                         Some(PE::FirstLine) => "first-line",
                         Some(PE::FirstLetter) => "first-letter",
-                        Some(PE::Placeholder) => "placeholder",
-                        Some(PE::Selection) => "selection",
+                        Some(PE::Placeholder) => continue, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): styled (the pseudo store slot 3, painted by render::placeholder_ink)
+                        Some(PE::Selection) => continue, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): styled (the pseudo store slot 4, painted by render::selection_ink)
                         // AETHERTOP (SR146): `::backdrop` is painted (`top_layer_backdrops`).
                         Some(PE::Backdrop) => continue,
                         Some(PE::FileSelectorButton) => "file-selector-button",
@@ -187,7 +187,7 @@ pub fn apply_css(layout_tree: &mut LayoutTree, css: &str) {
 fn cascade_document(
     doc: &html_core::Document,
     rules: &css_core::cascade::RuleSet<'_>,
-    pseudo_rules: &[css_core::cascade::RuleSet<'_>; 3],
+    pseudo_rules: &[css_core::cascade::RuleSet<'_>; 5], // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection
     boxed: &std::collections::HashSet<html_core::NodeId>,
     containers: Option<&ContainerSizes>,
     scope: Option<&Scope<'_>>,
@@ -213,7 +213,7 @@ fn cascade_document(
     let pseudo_kinds = [
         css_core::selectors::PseudoElement::Marker,
         css_core::selectors::PseudoElement::Before,
-        css_core::selectors::PseudoElement::After,
+        css_core::selectors::PseudoElement::After, css_core::selectors::PseudoElement::Placeholder, css_core::selectors::PseudoElement::Selection, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
     ];
     let mut root_customs = BTreeMap::new();
     // AETHERSTYLE3C (SR122): each element's resolved declarations (name, value text), kept only when a
@@ -453,7 +453,7 @@ fn cascade_document(
 
 /// The cascaded styles of an element's ::marker, ::before and ::after (in that order; `None` = no
 /// rule styles it).
-pub(crate) type PseudoStyles = [Option<std::rc::Rc<SpecifiedStyle>>; 3];
+pub(crate) type PseudoStyles = [Option<std::rc::Rc<SpecifiedStyle>>; 5]; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): [3] ::placeholder, [4] ::selection
 
 /// AETHERSTYLE3 (SR103): each query container's names and content-box size, by element, from a first layout.
 pub(crate) struct QueryContainer {
@@ -694,12 +694,12 @@ pub fn apply_stylesheets_scoped(layout_tree: &mut LayoutTree, sheets: &[String],
 fn apply_stylesheets_inner(layout_tree: &mut LayoutTree, sheets: &[String], hover: Option<&[html_core::NodeId]>) {
     let linked = with_script_links(layout_tree, sheets); let effective = with_adopted(layout_tree, &linked); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the document's script-link sheets (tree order) after the caller's, before the adopted
     let sheets: &[String] = &effective;
-    let mut round = apply_stylesheets_with(layout_tree, sheets, None, hover);
+    let mut round = apply_stylesheets_with(layout_tree, sheets, None, hover); let rebuilt = round.containers.is_none() && contents_round(layout_tree, sheets, &mut round, None, true); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): at most one rebuild per apply when the display: contents set moved; with an @container round owed, the set is decided there (against the sizes)
     if let Some(sizes) = round.containers.take() {
         if let Some(root) = layout_tree.node_map.get(&layout_tree.root_node).cloned() {
             let (vw, vh) = layout_tree.viewport;
             *layout_tree = crate::layout::build_tree(&root, vw, vh);
-            round = apply_stylesheets_with(layout_tree, sheets, Some(&sizes), None);
+            round = apply_stylesheets_with(layout_tree, sheets, Some(&sizes), None); contents_round(layout_tree, sheets, &mut round, Some(&sizes), !rebuilt); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a set the @container round moved rebuilds only when the first call did not
         }
     }
     // AETHERSTYLE3 (SR103): transitions start from the style change, animations follow the names, and the
@@ -772,14 +772,14 @@ fn apply_stylesheets_with(
         STYLE_TIMING.with(|t| t.set((t0.elapsed(), std::time::Duration::ZERO)));
         return Round::default();
     };
-    let boxed: std::collections::HashSet<html_core::NodeId> = boxes.keys().copied().collect();
+    let boxed: std::collections::HashSet<html_core::NodeId> = boxes.keys().copied().chain(crate::layout::contents_ids(&any)).collect(); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a contents element has no box but is cascaded
     // AETHERGEN (SR71): the rules that style ::marker, ::before and ::after, one hashed set each.
-    let pseudo_rules: [css_core::cascade::RuleSet<'_>; 3] = std::array::from_fn(|k| {
+    let pseudo_rules: [css_core::cascade::RuleSet<'_>; 5] = std::array::from_fn(|k| { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection
         use css_core::selectors::PseudoElement as PE;
         let mut set = css_core::cascade::RuleSet::new();
         for e in &rules.entries {
             let hit = match (&e.selector.pseudo_element, k) {
-                (Some(PE::Marker), 0) | (Some(PE::Before), 1) | (Some(PE::After), 2) => true,
+                (Some(PE::Marker), 0) | (Some(PE::Before), 1) | (Some(PE::After), 2) | (Some(PE::Placeholder), 3) | (Some(PE::Selection), 4) => true, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
                 _ => false,
             };
             if hit {
@@ -829,7 +829,7 @@ fn apply_stylesheets_with(
     };
     let (styles, root_customs, pseudo_styles, recorded) =
         any.with_doc(|doc, _| cascade_document(doc, &rules, &pseudo_rules, &boxed, containers, scope.as_ref(), cacheable));
-    drop(scope);
+    drop(scope); publish_highlight_pseudos(dk, &pseudo_styles); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
     // AETHERTOP (SR146): the top layer's `::backdrop` colours, read off this cascade's rules when the tree is the
     // page's own document (the top layer is the page's); the painter reads them each frame.
     if hover.is_some() {
@@ -895,7 +895,7 @@ fn apply_stylesheets_with(
     // LAYOUTCORE (SR76): the fold onto the boxes, the flex-item auto widths and the static-position fallback
     // are layout_core's `apply_specs` (the same pass AETHER.ELF's cascade ends in).
     let specs: Vec<(taffy::NodeId, std::rc::Rc<SpecifiedStyle>)> = acc.iter().map(|(k, v)| (*k, v.clone())).collect();
-    layout_core::apply_specs(layout_tree, &specs);
+    layout_core::apply_specs(layout_tree, &specs); contents_fold(layout_tree, &any, &boxes, &round_styles); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a contents element's inherited paint reaches its promoted children
     LAST_CASCADE.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| Some(e.0) != dk); if let Some(d) = dk { l.push((d, acc.clone())); } }); // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
     let t1 = std::time::Instant::now();
     // set_style only marks nodes dirty; re-lay out with text measurement.
@@ -1642,7 +1642,7 @@ mod tests {
         assert_eq!(tree.paint_map.get(&first).and_then(|p| p.color), Some((1, 2, 3)));
         let dump = format!("{:?}", crate::ledger::snapshot());
         assert!(!dump.contains("pseudo-element-rule:before"), "{dump}");
-        assert!(dump.contains("pseudo-element-rule:selection"), "{dump}");
+        assert!(!dump.contains("pseudo-element-rule:selection"), "{dump}"); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): ::selection is styled, no longer ledgered
         let css = ".x:-moz-ui-invalid, .y { color: rgb(1, 2, 3); }";
         assert_eq!(color_of(LOWER_HTML, css, "b"), None, "an unknown pseudo-class invalidates the rule");
         let css = ".x:is(:-moz-ui-invalid, .x), .y { color: rgb(1, 2, 3); }";
@@ -2049,7 +2049,7 @@ fn forget_dead_cascades(dead: &[usize]) {
     STYLE_CACHE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
     LAST_CURSORS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
     LAST_CASCADE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
-    TOP_LAYER_PAINT.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0))); // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): and the top-layer paint lists
+    TOP_LAYER_PAINT.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0))); HIGHLIGHT_PSEUDOS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0))); crate::layout::forget_contents(dead); // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): and the top-layer paint lists; AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the highlight pseudos and contents sets
 }
 
 /// AETHERENGINETHREADSTATEISOLATION (SR1198): the documents each store holds — [CHANGES, STYLE_CACHE, LAST_CURSORS,
@@ -2836,4 +2836,119 @@ fn link_om_text(d: &html_core::Document, el: usize, text: &str, media: Option<&s
     let node = crate::dom::NodeRef { doc: arena, id: html_core::NodeId(el) };
     let mut om = crate::js::cssom::style_om_overlay(&node);
     Some(om((el, text.to_string(), media)).map(|r| r.1))
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): ::placeholder / ::selection paint data and the display: contents round (named tail block) ----
+
+thread_local! {
+    /// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): by document (`layout::doc_key`), the elements whose ::placeholder (0) or
+    /// ::selection (1) a rule styles (the pseudo store's slots 3 / 4); a document with none has no entry, so the painters'
+    /// lookups end on one empty check.
+    static HIGHLIGHT_PSEUDOS: std::cell::RefCell<Vec<(usize, std::collections::HashMap<html_core::NodeId, [Option<std::rc::Rc<SpecifiedStyle>>; 2]>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn publish_highlight_pseudos(dk: Option<usize>, ps: &std::collections::HashMap<html_core::NodeId, PseudoStyles>) {
+    let Some(d) = dk else { return };
+    let m: std::collections::HashMap<_, _> = ps.iter().filter(|(_, p)| p[3].is_some() || p[4].is_some()).map(|(id, p)| (*id, [p[3].clone(), p[4].clone()])).collect();
+    HIGHLIGHT_PSEUDOS.with(|h| {
+        let mut h = h.borrow_mut();
+        h.retain(|e| e.0 != d);
+        if !m.is_empty() {
+            h.push((d, m));
+        }
+    });
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): element `id`'s styled highlight pseudo `k` (0 ::placeholder, 1 ::selection).
+fn highlight_pseudo(n: &crate::dom::NodeRef, id: html_core::NodeId, k: usize) -> Option<std::rc::Rc<SpecifiedStyle>> {
+    HIGHLIGHT_PSEUDOS.with(|h| {
+        let h = h.borrow();
+        if h.is_empty() {
+            return None;
+        }
+        let d = std::rc::Rc::as_ptr(n.arena()) as *const () as usize;
+        h.iter().find(|e| e.0 == d).and_then(|e| e.1.get(&id)).and_then(|p| p[k].clone())
+    })
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the cascaded `::placeholder` of a field `n` (None: the UA's darkGray).
+pub(crate) fn placeholder_style(n: &crate::dom::NodeRef) -> Option<std::rc::Rc<SpecifiedStyle>> {
+    highlight_pseudo(n, n.id(), 0)
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the `::selection` that styles node `n`'s selected text: the nearest inclusive
+/// ancestor element with a ::selection rule (CSS Pseudo 4 §3.6, originating-element inheritance); None: the defaults.
+pub(crate) fn selection_style(n: &crate::dom::NodeRef) -> Option<std::rc::Rc<SpecifiedStyle>> {
+    if HIGHLIGHT_PSEUDOS.with(|h| h.borrow().is_empty()) {
+        return None;
+    }
+    let mut cur = Some(n.clone());
+    while let Some(c) = cur {
+        if c.is_element() {
+            if let Some(s) = highlight_pseudo(&c, c.id(), 1) {
+                return Some(s);
+            }
+        }
+        cur = c.parent();
+    }
+    None
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the elements `styles` computes `display: contents` (true: a replaced / form
+/// element, which computes `none`, css-display-3 App. B).
+fn contents_set(doc: &crate::dom::NodeRef, styles: &std::collections::HashMap<html_core::NodeId, std::rc::Rc<SpecifiedStyle>>) -> std::collections::HashMap<html_core::NodeId, bool> {
+    const REPLACED: [&str; 12] = ["img", "video", "audio", "canvas", "iframe", "embed", "object", "input", "select", "textarea", "meter", "progress"];
+    styles.iter().filter(|(_, s)| s.paint.contents == Some(true))
+        .map(|(id, _)| (*id, doc.with_doc(|d, _| d.element(*id).is_some_and(|e| REPLACED.contains(&e.local.as_str())))))
+        .collect()
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the display: contents round. The box tree is built before the cascade, so
+/// when this cascade's contents set differs from the one the tree was built with, the set is recorded and (with
+/// `rebuild`) the tree is rebuilt and cascaded ONCE more against `sizes` (the @container round's shape); the set that
+/// cascade computes is taken as final and recorded, never looped. Returns whether it rebuilt. `apply_stylesheets_inner`
+/// calls it after the first cascade (rebuild allowed) and after the @container round (rebuild allowed only when the first
+/// call did not; skipped when the @container round is owed, whose sizes the set may depend on): at most ONE rebuild
+/// per apply, three cascades at most (first, container, contents, in either order).
+/// A page with no contents element records an empty set over an empty one: no rebuild.
+fn contents_round(layout_tree: &mut LayoutTree, sheets: &[String], round: &mut Round, sizes: Option<&ContainerSizes>, rebuild: bool) -> bool {
+    let Some(root) = layout_tree.node_map.get(&layout_tree.root_node).cloned() else { return false };
+    if !(crate::layout::set_contents(&root, contents_set(&root, &round.styles)) && rebuild) {
+        return false;
+    }
+    let (vw, vh) = layout_tree.viewport;
+    *layout_tree = crate::layout::build_tree(&root, vw, vh);
+    *round = apply_stylesheets_with(layout_tree, sheets, sizes, None);
+    crate::layout::set_contents(&root, contents_set(&root, &round.styles));
+    true
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a box whose DOM parent chain is contents elements takes their INHERITED paint
+/// (nearest first) for each field its own cascade leaves unset, since render inherits down the BOX tree. The field list
+/// mirrors the render inheritance, `render::inherit_element` (code, not a list: its comment points back here); the rest
+/// of the inherited properties (and a promoted text child, which takes its box parent's values) are owed
+/// (AETHER-DISPLAY-CONTENTS-TEXT-INHERIT).
+fn contents_fold(tree: &mut LayoutTree, any: &crate::dom::NodeRef, boxes: &std::collections::HashMap<html_core::NodeId, Vec<taffy::NodeId>>, styles: &std::collections::HashMap<html_core::NodeId, std::rc::Rc<SpecifiedStyle>>) {
+    if crate::layout::contents_ids(any).is_empty() {
+        return;
+    }
+    for (id, tids) in boxes {
+        let mut chain: Vec<&std::rc::Rc<SpecifiedStyle>> = Vec::new();
+        let mut p = any.with_doc(|d, _| d.parent_element(*id));
+        while let Some(pid) = p.filter(|&q| crate::layout::contents_flag(any, q) == Some(false)) {
+            chain.extend(styles.get(&pid));
+            p = any.with_doc(|d, _| d.parent_element(pid));
+        }
+        let own = styles.get(id).map(|s| &s.paint);
+        for tid in tids.iter().filter(|_| !chain.is_empty()) {
+            let paint = tree.paint_map.entry(*tid).or_default();
+            for q in chain.iter().rev().map(|s| &s.paint) {
+                let free = |f: fn(&crate::layout::PaintStyle) -> bool| own.is_none_or(|o| !f(o));
+                if q.color.is_some() && free(|o| o.color.is_some()) { (paint.color, paint.color_alpha) = (q.color, q.color_alpha); }
+                if q.font_size.is_some() && free(|o| o.font_size.is_some()) { (paint.font_size, paint.font_size_rel) = (q.font_size, q.font_size_rel); }
+                macro_rules! inh { ($($f:ident),*) => { $( if q.$f.is_some() && free(|o| o.$f.is_some()) { paint.$f = q.$f.clone(); } )* } }
+                inh!(weight, italic, family, line_height, text_align, white_space, letter_spacing, word_spacing, text_transform);
+            }
+        }
+    }
 }

@@ -165,7 +165,7 @@ pub struct PaintStyle<H: Host> {
     /// float: 0 none, 1 left, 2 right, 3 inline-start, 4 inline-end (SR1157: resolved by `css::float_side`).
     pub float: Option<u8>,
     /// opacity in [0, 1] (0 also sets `hidden`).
-    pub opacity: Option<f32>,
+    pub opacity: Option<f32>, /** AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): `display: contents` (css-display-3 §2.5) was the winning display keyword (Some(false): another keyword won): the element generates no box; the host splices its children into its parent's (handlers/aether layout `contents_children`). */ pub contents: Option<bool>,
     /// table-layout: fixed (true) / auto (false). On tables.
     pub table_fixed: Option<bool>,
     /// Alpha of the background colour (css-color-4; absent = opaque).
@@ -348,7 +348,7 @@ impl<H: Host> Default for PaintStyle<H> {
             shadows: None,
             vertical_align: None,
             float: None,
-            opacity: None,
+            opacity: None, contents: None, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
             table_fixed: None,
             bg_alpha: None,
             color_alpha: None,

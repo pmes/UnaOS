@@ -3067,7 +3067,7 @@ impl MathParser<'_> {
 
 /// `display` value -> Aether's box approximation (flex-backed).
 fn apply_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
-    match value {
+    contents_display(value, style); match value { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the `contents` flag first (tail block)
         "none" => style.display = Some(Display::None),
         // Real flex containers: CSS flex semantics (see fold_into).
         "flex" | "inline-flex" | "-webkit-box" | "-webkit-inline-box" | "-webkit-flex"
@@ -3089,6 +3089,7 @@ fn apply_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
             style.flex_container = Some(false);
             style.flex_direction = Some(FlexDirection::Row);
         }
+        "contents" => {} // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): no box (the host splices the children; AETHER.ELF's builder does not yet, owed)
         "inherit" | "initial" | "unset" | "revert" => {}
         other => H::record_css(&format!("display:{}", other)),
     }
@@ -5398,4 +5399,14 @@ fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str,
 /// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
 fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
     if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): the `display: contents` flag (named tail block) ----
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a display keyword other than the CSS-wide four records whether it is
+/// `contents` (a later `display: block` clears an earlier `contents`); `display` itself keeps the last box keyword.
+fn contents_display<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
+    if !matches!(value, "inherit" | "initial" | "unset" | "revert") {
+        style.paint.contents = Some(value == "contents");
+    }
 }
