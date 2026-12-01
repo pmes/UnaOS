@@ -3304,7 +3304,7 @@ impl Face {
 impl Face {
     /// STRIASELECTIONREELS: the `selection-reels` word's note; `None` for any other word.
     fn selection_reels_word(&mut self, v: &str) -> Option<bool> {
-        if let Some(r) = self.selection_reels_keep_word(v) { return Some(r); } let (v, find) = selection_reels_find(v); let Some(arg) = selection_reels_arg(v).map(|a| a.and_then(|f| find.clone().map(|_| f))) else { // STRIASELECTIONREELSFIND (SR9696): `find <text>` cut off the raw word first, the argument's refusal before find's (file tail); STRIASELECTIONREELSKEEP (SR9746): `keep <text>` answered before both (file tail)
+        if let Some(r) = self.selection_reels_keep_word(v, "keep").or_else(|| self.selection_reels_keep_word(v, "drop")) { return Some(r); } let (v, find) = selection_reels_find(v); let Some(arg) = selection_reels_arg(v).map(|a| a.and_then(|f| find.clone().map(|_| f))) else { // STRIASELECTIONREELSFIND (SR9696): `find <text>` cut off the raw word first, the argument's refusal before find's (file tail); STRIASELECTIONREELSKEEP (SR9746): `keep <text>` answered before both (file tail); STRIASELECTIONREELSDROP (SR9756): then `drop <text>` (file tail)
             return None;
         };
         let ((by_track, order), head) = match arg { Ok(f) => (f, selection_reels_head(f) + &selection_reels_find_head(&find)), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail); STRIASELECTIONREELSTIME (SR9659): the pair and its head (file tail); STRIASELECTIONREELSCOUNT (SR9684): the pair's second part is the order (file tail)
@@ -3354,7 +3354,7 @@ impl Face {
 // NLE-SELECTION-REELS-TRACKS. `selection-reels tracks` groups the parent's note by TRACK instead of by reel: the same one
 // bucket pass keyed by the track index, entries `<V1> <n> clip(s) <total>` in track order through the chain's
 // `selection_label` / `selection_tc`, the same cap of six and `, and <k> more` tail, the prefix `selection-reels tracks:`.
-// Any other argument refuses `selection-reels: '<arg>' is not tracks, by-time, by-count or find <text>, or keep <text> alone` on the message row, the note left as it was; the
+// Any other argument refuses `selection-reels: '<arg>' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone` on the message row, the note left as it was; the
 // bare word is byte-identical. A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-TRACKS-KEY (no
 // button or key for the argument form).
 
@@ -3373,7 +3373,7 @@ fn selection_reels_arg(v: &str) -> Option<Result<(bool, SelectionReelsOrder), St
         ["tracks", "by-time"] | ["by-time", "tracks"] => Ok((true, SelectionReelsOrder::ByTime)), // STRIASELECTIONREELSTIME (SR9659): either order
         ["by-count"] => Ok((false, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684)
         ["tracks", "by-count"] | ["by-count", "tracks"] => Ok((true, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684): either order; beside by-time it falls to the refusal
-        _ => Err(format!("selection-reels: '{}' is not tracks, by-time, by-count or find <text>, or keep <text> alone", rest.join(" "))), // STRIASELECTIONREELSFIND (SR9696): the refusal names find; STRIASELECTIONREELSKEEP (SR9746): and keep
+        _ => Err(format!("selection-reels: '{}' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone", rest.join(" "))), // STRIASELECTIONREELSFIND (SR9696): the refusal names find; STRIASELECTIONREELSKEEP (SR9746): and keep; STRIASELECTIONREELSDROP (SR9756): and drop
     })
 }
 
@@ -3501,9 +3501,9 @@ impl Face {
         self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| ((t, i), *c))).collect()
     }
 
-    /// STRIASELECTIONREELSKEEP: the `selection-reels keep <text>` word; `None` for any other word or form.
-    fn selection_reels_keep_word(&mut self, v: &str) -> Option<bool> {
-        let (before, cut) = selection_reels_cut(v, "keep");
+    /// STRIASELECTIONREELSKEEP: the `selection-reels keep <text>` word; `None` for any other word or form. STRIASELECTIONREELSDROP (SR9756): it serves both ways, `way` is `keep` or `drop` (file tail).
+    fn selection_reels_keep_word(&mut self, v: &str, way: &str) -> Option<bool> { // STRIASELECTIONREELSDROP (SR9756): the way, keep or drop (file tail)
+        let (before, cut) = selection_reels_cut(v, way); // STRIASELECTIONREELSDROP (SR9756): the cut at the way's word (file tail)
         if cut == Ok(None) || before.split_whitespace().count() != 1 {
             return None;
         }
@@ -3517,19 +3517,19 @@ impl Face {
         };
         let picks = self.selection_reels_picks();
         if picks.is_empty() {
-            self.last_error = Some(String::from("selection-reels keep: nothing selected"));
+            self.last_error = Some(format!("selection-reels {way}: nothing selected")); // STRIASELECTIONREELSDROP (SR9756): the way formatted in (file tail)
             return Some(true);
         }
         let tl = &self.state.timeline;
-        let kept: Vec<(usize, usize)> = picks.iter().filter(|(_, c)| selection_reels_holds(tl.source(c.src).map_or("?", |s| s.reel.as_str()), text)).map(|p| p.0).collect();
-        if kept.is_empty() {
-            self.last_error = Some(format!("selection-reels keep {text}: none of the selection"));
+        let kept: Vec<(usize, usize)> = picks.iter().filter(|(_, c)| selection_reels_holds(tl.source(c.src).map_or("?", |s| s.reel.as_str()), text) == (way == "keep")).map(|p| p.0).collect(); // STRIASELECTIONREELSDROP (SR9756): drop keeps the clips that do NOT match (file tail)
+        if kept.is_empty() || (way == "drop" && kept.len() == picks.len()) { // STRIASELECTIONREELSDROP (SR9756): drop refuses when none matches (file tail)
+            self.last_error = Some(format!("selection-reels {way} {text}: {}", if way == "drop" && kept.is_empty() { "that would drop the whole selection" } else { "none of the selection" })); // STRIASELECTIONREELSDROP (SR9756): dropping every clip refused (file tail)
             return Some(true);
         }
         self.state.select_many(&kept, false);
         self.last_error = None;
         let (k, n) = (self.state.set.len(), picks.len());
-        self.note = Some(format!("selection-reels keep {text}: {k} of {n} clip{} kept", if n == 1 { "" } else { "s" }));
+        self.note = Some(format!("selection-reels {way} {text}: {k} of {n} clip{} kept{}", if n == 1 { "" } else { "s" }, if way == "drop" && k == n { ", the matching ones are linked to kept clips" } else { "" })); // STRIASELECTIONREELSDROP (SR9756): the way, and drop's linked-mates suffix (file tail)
         Some(true)
     }
 }
@@ -3538,3 +3538,18 @@ impl Face {
 fn selection_reels_holds(name: &str, find: &str) -> bool {
     name.to_lowercase().contains(&find.to_lowercase())
 }
+
+// ---- STRIASELECTIONREELSDROP (LEDGER SR9756): the selection-reels drop word, keep's mirror (named tail block) ----
+// NLE-SELECTION-REELS-DROP. `selection-reels drop <text>` REMOVES from the selection the selected clips whose reel name
+// holds the text, case-insensitively, and keeps the rest. It is keep's one fn (`Face::selection_reels_keep_word`) with
+// `way` = `drop`, tried after keep on the word fn's line 1: the same cut (`selection_reels_cut`, `drop` only as the second
+// token), resolve (`selection_reels_picks`), name test (`selection_reels_holds`, the kept set by the one condition that
+// flips with the way) and selection road (`EditorState::select_many`). Every keep text is byte-identical. A kept clip's
+// link mates come along, so a dropped clip linked to a kept one comes back: the note
+// `selection-reels drop <text>: <k> of <n> clip(s) kept` counts k from the set after the call and, when k equals n,
+// ends `, the matching ones are linked to kept clips`. Refusals on the message row, note and selection as they were:
+// `selection-reels: drop needs a text`, `selection-reels drop: nothing selected`, `selection-reels drop <text>: none of
+// the selection` (no selected clip matches), `selection-reels drop <text>: that would drop the whole selection` (every
+// one matches; the face has no deselect word, the empty selection's road is the bare click on an empty track spot). A
+// view act: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-DROP-KEY (no key or chord: the form needs a
+// text), NLE-SELECTION-REELS-DROP-KERNEL (the Player has no selection-reels word).

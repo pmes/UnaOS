@@ -3965,7 +3965,7 @@ fn striaselectionreelstrack_face_tracks() {
     face.state.select_add(0, 2).unwrap();
     face.state.select_add(1, 1).unwrap();
     assert!(face.verb("selection-reels reels"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'reels' is not tracks, by-time, by-count or find <text>, or keep <text> alone"), None), "any other argument refuses, the note left as it was");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'reels' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone"), None), "any other argument refuses, the note left as it was");
     let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
     assert!(face.verb("selection-reels tracks"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels tracks: V1 2 clips 00:00:00:20, A1 1 clip 00:00:00:10")), "by track, in track order");
@@ -4006,7 +4006,7 @@ fn striaselectionreelstime_face_by_time() {
     face.state.select_add(1, 0).unwrap();
     face.state.select_add(1, 1).unwrap();
     assert!(face.verb("selection-reels by-time bogus"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'by-time bogus' is not tracks, by-time, by-count or find <text>, or keep <text> alone"), None), "any other argument refuses, the note left as it was");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels: 'by-time bogus' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone"), None), "any other argument refuses, the note left as it was");
     assert!(face.verb("selection-reels"));
     assert_eq!(face.note.as_deref(), Some("selection-reels: A 1 clip 00:00:00:10, B 2 clips 00:00:00:20"), "the bare word is byte-identical: bin order");
     let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
@@ -4059,7 +4059,7 @@ fn striaselectionreelscount_face_by_count() {
         let note = face.note.clone();
         assert!(face.verb(v));
         let arg = v.trim_start_matches("selection-reels ");
-        assert_eq!((face.last_error.take(), face.note.clone()), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>, or keep <text> alone")), note), "{v}: one order at a time, the note left as it was");
+        assert_eq!((face.last_error.take(), face.note.clone()), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")), note), "{v}: one order at a time, the note left as it was");
     }
     face.state.select(0, 1).unwrap();
     face.state.select_add(1, 0).unwrap();
@@ -4094,7 +4094,7 @@ fn striaselectionreelsfind_face_find() {
     }
     for (v, arg) in [("selection-reels bogus find a", "bogus"), ("selection-reels finder", "finder")] {
         assert!(face.verb(v));
-        assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>, or keep <text> alone")), None), "{v}: the argument's refusal names find");
+        assert_eq!((face.last_error.take(), face.note.as_deref()), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")), None), "{v}: the argument's refusal names find");
     }
     let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
     assert!(face.verb("selection-reels find b"));
@@ -4216,7 +4216,7 @@ fn striaselectionreelskeep_face_keep() {
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), &face.state.set), (Some("selection-reels keep 2: none of the selection"), None, &set), "no selected reel holds the text: refused, the selection kept");
     for (v, arg) in [("selection-reels tracks keep a", "tracks keep a"), ("selection-reels keeper", "keeper")] {
         assert!(face.verb(v));
-        assert_eq!((face.last_error.take(), face.note.as_deref(), &face.state.set), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>, or keep <text> alone")), None, &set), "{v}: keep is only the second token; the refusal names keep");
+        assert_eq!((face.last_error.take(), face.note.as_deref(), &face.state.set), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")), None, &set), "{v}: keep is only the second token; the refusal names keep");
     }
     assert!(face.verb("selection-reels find keep"));
     assert_eq!((face.last_error.take(), face.note.as_deref(), &face.state.set), (None, Some("selection-reels find keep: none of the selection"), &set), "after find, `keep` is find's text");
@@ -4244,4 +4244,48 @@ fn striaselectionreelskeep_face_keep() {
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels keep a: 2 of 3 clips kept")), "k counts the set after the call, the B mate included");
     assert_eq!((face.state.selection, face.state.set.clone(), face.state.undo_depth()), (Some((0, 0)), vec![(0, 0), (1, 1)], depth), "the mate came along; no undo step");
     println!("striaselectionreelskeep: {:?}", face.note);
+}
+
+// ---- STRIASELECTIONREELSDROP (LEDGER SR9756): `selection-reels drop <text>` removes the matching clips from the selection (named tail block) ----
+#[test]
+fn striaselectionreelsdrop_face_drop() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("selection-reels drop a"), "the drop form is a face word");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels drop: nothing selected"), None), "nothing selected refuses");
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 2).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    for v in ["selection-reels drop", "selection-reels drop   "] {
+        assert!(face.verb(v));
+        assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), &face.state.set), (Some("selection-reels: drop needs a text"), None, &set), "{v}: an empty text refuses, the selection kept");
+    }
+    assert!(face.verb("selection-reels drop 2"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), &face.state.set), (Some("selection-reels drop 2: none of the selection"), None, &set), "no selected reel holds the text: nothing to drop, the selection kept");
+    for (v, arg) in [("selection-reels tracks drop a", "tracks drop a"), ("selection-reels dropper", "dropper")] {
+        assert!(face.verb(v));
+        assert_eq!((face.last_error.take(), face.note.as_deref(), &face.state.set), (Some(format!("selection-reels: '{arg}' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> alone")), None, &set), "{v}: drop is only the second token; the refusal names drop");
+    }
+    assert!(face.verb("selection-reels drop b"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels drop b: 2 of 3 clips kept")), "case-insensitive on the reel name");
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2)]), "the B clip dropped, the primary the set's first");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), face.dirty()), (&before, ph, marks, depth, false), "a view act: no edit, no undo step, not dirty");
+    let set = face.state.set.clone();
+    assert!(face.verb("selection-reels drop A"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref(), &face.state.set), (Some("selection-reels drop A: that would drop the whole selection"), Some("selection-reels drop b: 2 of 3 clips kept"), &set), "every selected clip matches: refused, the selection and the note kept");
+    assert!(face.verb("selection-reels keep a"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels keep a: 2 of 2 clips kept")), "keep still answers, its note byte-identical");
+    // A dropped clip linked to a kept clip comes back through `select_many`'s link mates; the note says so.
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(1, 0).unwrap();
+    face.state.link_selected().unwrap();
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(0, 1).unwrap();
+    assert_eq!(face.state.set, vec![(0, 0), (0, 1), (1, 0)]);
+    let depth = face.state.undo_depth();
+    assert!(face.verb("selection-reels drop b"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels drop b: 3 of 3 clips kept, the matching ones are linked to kept clips")), "k counts the set after the call: the B clip came back with its A mate");
+    assert_eq!((face.state.set.clone(), face.state.undo_depth()), (vec![(0, 0), (0, 1), (1, 0)], depth), "the mate came back; no undo step");
+    println!("striaselectionreelsdrop: {:?}", face.note);
 }
