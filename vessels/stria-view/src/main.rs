@@ -6011,11 +6011,11 @@ mod striaundocount_tests {
         assert_eq!(drive(&mut face, "undo"), vec!["undo: nothing to undo".to_string()]);
         let errors = drive(&mut face, "at:12:0,split,undo");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 1 forward"));
+        assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 1 forward; duration: 10 (00:00:00:10)")); // SR10228: the undo gives B back its length 10, so SR9818's length line follows the depths
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
         let errors = drive(&mut face, "redo");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.message_text().as_deref(), Some("redo: 1 back, 0 forward"));
+        assert_eq!(face.message_text().as_deref(), Some("redo: 1 back, 0 forward; duration: 8 (00:00:00:08)")); // SR10228: the redo splits B again and the selected right half is 8 long
         assert_eq!(drive(&mut face, "redo"), vec!["redo: nothing to redo".to_string()]);
         println!("striaundocount: witness undo / redo tokens");
     }
@@ -8059,7 +8059,8 @@ mod striadragnote_tests {
     use super::*;
 
     /// NLE2B's gesture (`at:12:0,press:81:100,move:105:100,release`: B's in handle 3 ticks right) leaves the note
-    /// `trim: B in by +00:00:00:03` past `release`'s BrowserClick, with no error; the next input (`zoom+`) clears it. SR10224: was
+    /// `trim: B in by +00:00:00:03, duration 00:00:00:07` (SR10228: the length it lands) past `release`'s BrowserClick,
+    /// with no error; the next input (`zoom+`) clears it. SR10224: was
     /// `ruler:0`, a bare BrowserClick, which on a face whose surface sends buttons is a release's twin and no taken input
     /// (STRIANOTEONE SR9243; it does not seek there either), so it no longer clears the note.
     #[test]
@@ -8068,10 +8069,10 @@ mod striadragnote_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,press:81:100,move:105:100,release");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03"));
+        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03, duration 00:00:00:07"));
         assert!(drive(&mut face, "zoom+").is_empty());
         assert_eq!(face.note, None, "the next input clears it");
-        println!("striadragnote: release token -> trim: B in by +00:00:00:03 kept; zoom+ clears it");
+        println!("striadragnote: release token -> trim: B in by +00:00:00:03, duration 00:00:00:07 kept; zoom+ clears it");
     }
 }
 // ---- STRIADOCINFOPATH (LEDGER SR9475): the `doc-info:<arg>` token (named tail block) ----
@@ -8355,17 +8356,18 @@ mod striadraglive_tests {
     use super::*;
 
     /// NLE2B's gesture held (`at:12:0,press:81:100,move:105:100`: B's in handle 3 ticks right) reads
-    /// `trim: B in by +00:00:00:03 ..` with no error and nothing committed; `release` leaves `trim: B in by +00:00:00:03`.
+    /// `trim: B in by +00:00:00:03, duration 00:00:00:07 ..` with no error and nothing committed; `release` leaves the same
+    /// line without ` ..` (SR10228: the length it lands).
     #[test]
     fn striadraglive_move_token_shows_the_live_line() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,press:81:100,move:105:100");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!((face.note.as_deref(), face.state.undo_depth()), (Some("trim: B in by +00:00:00:03 .."), 0));
+        assert_eq!((face.note.as_deref(), face.state.undo_depth()), (Some("trim: B in by +00:00:00:03, duration 00:00:00:07 .."), 0));
         assert!(drive(&mut face, "release").is_empty());
-        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03"));
-        println!("striadraglive: press,move -> trim: B in by +00:00:00:03 ..; release -> trim: B in by +00:00:00:03");
+        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03, duration 00:00:00:07"));
+        println!("striadraglive: press,move -> trim: B in by +00:00:00:03, duration 00:00:00:07 ..; release -> trim: B in by +00:00:00:03, duration 00:00:00:07");
     }
 }
 // ---- STRIATRANSITIONPICK (LEDGER SR9497): the `transition-pick` word and its button through `--do` (named tail block) ----

@@ -622,7 +622,8 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let land = self.gain_env_land(&d); let oland = d.finish_note(&self.state, &|t: i64| self.note_tick(t)); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }).inspect(|_| self.drag_move_note(&d)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAMOVENOTEDRAG (SR9443) / STRIADRAGNOTE (SR9466): the drag's own note after SR9170's (DRAG-NOTES-TWO); STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; STRIADRAGNOTETC SR9190: the one formatter; STRIADRAGNOTESTCHOST SR9969: the face's tc unit; file tail)
+        let t0 = drag_transition_len(&self.state, &d); // SR10228: a transition edge's length before the commit, for the drag note's `by`
+        let land = self.gain_env_land(&d); let oland = d.finish_note(&self.state, &|t: i64| self.note_tick(t)); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }).inspect(|_| self.drag_move_note(&d, t0)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAMOVENOTEDRAG (SR9443) / STRIADRAGNOTE (SR9466): the drag's own note after SR9170's (DRAG-NOTES-TWO); STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; STRIADRAGNOTETC SR9190: the one formatter; STRIADRAGNOTESTCHOST SR9969: the face's tc unit; file tail)
             self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)); // STRIAKBANDDRAGREFUSAL (SR9171): timeline_core's drag_refusal_note, the text the kernel Player's band shows too
         }
         true
@@ -5299,7 +5300,7 @@ impl Face {
         let armed = self.state.arm_word(v);
         let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
         let r = self.verb_unnamed(v);
-        self.duration_after(r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
+        self.duration_after(v, r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
         self.meters_follow(mark); // STRIATRACKDUPMETERS (SR10121): a track-list word, or its plain undo / redo, moves the meters, holds and latches with its tracks (file tail)
         self.state.disarm_word(armed);
         r
@@ -10552,18 +10553,15 @@ impl Face {
     }
 }
 // ---- STRIATRANSITIONKERNEL (LEDGER SR9057): a released transition edge drag names its new length (named tail block) ----
-// `release`'s commit goes through [`Face::finish_drag`]: `Drag::finish` as before, then for a `TransitionIn` /
-// `TransitionOut` drag that committed, the SR991 note from [`Face::transition_note`] (`transition: HH:MM:SS:FF (<n> ticks)`).
+// `release`'s commit goes through [`Face::finish_drag`]: `Drag::finish` as before.
+// SR10228: the committed edge drag's note is STRIADRAGNOTE's one drag wording (`Face::drag_note_text`):
+// `transition: out by +00:00:00:03, duration 00:00:00:07`, the edge, its signed move and the length it lands.
 // A refused drag sets none (the error stays `drag: <e>`); the next press drops the note (`clear_note`).
 
 impl Face {
-    /// The drag's ONE commit (`Drag::finish`); a committed transition edge drag sets the length note.
+    /// The drag's ONE commit (`Drag::finish`); the note is written by `release` (STRIADRAGNOTE).
     fn finish_drag(&mut self, d: Drag) -> Result<(), EditError> {
-        d.finish(&mut self.state)?;
-        if matches!(d.kind, DragKind::TransitionIn | DragKind::TransitionOut) {
-            self.note = self.transition_note();
-        }
-        Ok(())
+        d.finish(&mut self.state)
     }
 }
 
@@ -16141,6 +16139,8 @@ impl Face {
 // fold: DRAG-SHOWN-TWO (seat ruling owed): SR936 STRIAPERFDRAGSHOWN already keeps the drag's shown state in ONE
 // slot (timeline_core view `DragShown`, which also carries the crop and placement drags); this branch's second slot
 // (its DragShown, drag_shown, shown_builds) is not folded in, and paint_role keeps SR936's read.
+// SR10228: SR936's slot now skips the rebuild on a seek or a same-delta pointer move for the drags whose preview reads
+// neither (timeline_core view.rs `Drag::shown_playhead_free`), so this block's test holds on that one slot.
 
 impl Face {
     /// STRIADRAGSHOWNCOST: how many times the paint built the live drag's shown state (fold: SR936's slot's `replays`).
@@ -18224,8 +18224,8 @@ impl Face {
 
 impl Face {
     /// STRIAMOVENOTEDRAG: the note for the committed drag `d`; see the block comment.
-    fn drag_move_note(&mut self, d: &Drag) {
-        self.drag_note(d) // STRIADRAGNOTE (SR9466) / STRIADRAGLIVE (SR9491): every finished drag's note through the one `drag_note_text` (file tail)
+    fn drag_move_note(&mut self, d: &Drag, t0: Option<i64>) {
+        self.drag_note(d, t0) // STRIADRAGNOTE (SR9466) / STRIADRAGLIVE (SR9491): every finished drag's note through the one `drag_note_text` (file tail)
     }
 }
 
@@ -18985,40 +18985,54 @@ mod striaselectview_tests {
 }
 // ---- STRIADRAGNOTE (LEDGER SR9466): every finished drag's note (named tail block) ----
 // NLE-DRAG-NOTE. STRIAMOVENOTEDRAG's `drag_move_note` (the ONE hook on `Face::release`'s commit) hands every drag it does
-// not word here: a move along its own rows `move: 1 clip by +<length>` / `move: <n> clips by -<length>`, a trim
-// `trim: <reel> in by +<length>` / `out by -<length>`, a slip `slip: <reel> by +<length>`, a slide `slide: <reel> by
-// +<length>`, a transition edge `transition: <length> long` (the length it has after the commit); a marquee leaves none.
-// The sign is `Drag::delta`'s; the refusal line `drag: <EditError>` is untouched (a refusal never arrives). A written
+// not word here. SR10228: ONE family, `<word>: <what> by <signed amount>, <where it lands>`, the same while dragging
+// (with ` ..`) and after the release, so a person reads which clip or edge, which way, how far and the result:
+// a move along its own rows `move: 1 clip by +<length>, at <start>` / `move: <n> clips by -<length>`,
+// a trim `trim: <reel> in by +<length>, duration <length>` / `trim: <reel> out by -<length>, duration <length>`,
+// a slip `slip: <reel> by +<length>, source in <time>`, a slide `slide: <reel> by +<length>, at <start>`,
+// a transition edge `transition: in by -<length>, duration <length>` / `transition: out by +<length>, duration <length>`
+// (the edge's own move, so a drag clamped at one tick says how far the edge really went); a marquee leaves none.
+// The words `duration` and `transition` are the ones the typed length words leave (SR9818, SR991).
+// The sign is the edge's or clip's move, later `+`, earlier `-`; the refusal line `drag: <EditError>` is untouched (a refusal never arrives). A written
 // note sets `drag_noted`, so the `BrowserClick` a surface sends after the button-up does not clear it; the next taken
 // message resets the flag and an input clears the note as before.
 
 impl Face {
     /// STRIADRAGNOTE: the note for the committed drag `d` (every kind, through [`Face::drag_note_text`]); see the block comment.
-    fn drag_note(&mut self, d: &Drag) {
-        let Some(note) = self.drag_note_text(&self.state, d) else { return };
+    fn drag_note(&mut self, d: &Drag, t0: Option<i64>) {
+        let Some(note) = self.drag_note_text(&self.state, d, t0) else { return };
         self.last_error = None;
         self.drag_noted = true;
         self.note = Some(note);
     }
     /// STRIADRAGNOTE / STRIADRAGLIVE (SR9491): THE wording of drag `d` read from `st`, the state AFTER that drag's commit:
     /// the committed state for the finished note, `Drag::shown`'s scratch commit for the live line; `None`: no note.
-    fn drag_note_text(&self, st: &EditorState, d: &Drag) -> Option<String> {
+    /// `t0`: a transition edge drag's length before the drag (`drag_transition_len` on the uncommitted state).
+    fn drag_note_text(&self, st: &EditorState, d: &Drag, t0: Option<i64>) -> Option<String> {
         if d.kind == DragKind::Move && d.to_track != d.track {
             return Some(move_note("move", &st.timeline, &st.set));
         }
-        let reel = st.selected().map(|c| st.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()));
-        Some(match (d.kind, reel) {
-            (DragKind::Move, _) => {
+        let sel = st.selected();
+        let reel = sel.map(|c| st.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()));
+        let by = self.drag_note_len(d.delta, true);
+        Some(match (d.kind, sel, reel) {
+            (DragKind::Move, c, _) => {
                 let n = st.set.len().max(1);
-                format!("move: {n} clip{} by {}", if n == 1 { "" } else { "s" }, self.drag_note_len(d.delta, true))
+                let at = c.filter(|_| n == 1).map_or_else(String::new, |c| format!(", at {}", self.drag_note_len(c.at, false)));
+                format!("move: {n} clip{} by {by}{at}", if n == 1 { "" } else { "s" })
             }
-            (DragKind::TrimIn, Some(r)) => format!("trim: {r} in by {}", self.drag_note_len(d.delta, true)),
-            (DragKind::TrimOut, Some(r)) => format!("trim: {r} out by {}", self.drag_note_len(d.delta, true)),
-            (DragKind::Slip, Some(r)) => format!("slip: {r} by {}", self.drag_note_len(d.delta, true)),
-            (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
-            (DragKind::TransitionIn | DragKind::TransitionOut, _) => format!("transition: {} long", self.drag_note_len(st.selected_transition()?.dur, false)),
-            (DragKind::TrackGain, _) => d.track_gain_note(&st.timeline)?, // STRIATRACKGAINDRAG (SR9987): timeline_core's line, live and finished
-            (DragKind::GainEnv, _) if d.at.1 != d.origin.1 && st.selected().is_some_and(|c| c.gain_env.is_empty()) => audio_line("gain", &st.selected()?, &[]), // STRIACLIPGAINDRAG (SR9982): a gain line drag reads `gain <dB>` (timeline_core view.rs tail)
+            (DragKind::TrimIn, Some(c), Some(r)) => format!("trim: {r} in by {by}, duration {}", self.drag_note_len(c.len(), false)),
+            (DragKind::TrimOut, Some(c), Some(r)) => format!("trim: {r} out by {by}, duration {}", self.drag_note_len(c.len(), false)),
+            (DragKind::Slip, Some(c), Some(r)) => format!("slip: {r} by {by}, source in {}", self.drag_note_len(c.src_in, false)),
+            (DragKind::Slide, Some(c), Some(r)) => format!("slide: {r} by {by}, at {}", self.drag_note_len(c.at, false)),
+            (DragKind::TransitionIn | DragKind::TransitionOut, _, _) => {
+                let len = drag_transition_len(st, d)?;
+                let edge = if d.kind == DragKind::TransitionIn { "in" } else { "out" };
+                let moved = t0.map_or(d.delta, |was| if d.kind == DragKind::TransitionIn { was - len } else { len - was });
+                format!("transition: {edge} by {}, duration {}", self.drag_note_len(moved, true), self.drag_note_len(len, false))
+            }
+            (DragKind::TrackGain, _, _) => d.track_gain_note(&st.timeline)?, // STRIATRACKGAINDRAG (SR9987): timeline_core's line, live and finished
+            (DragKind::GainEnv, _, _) if d.at.1 != d.origin.1 && st.selected().is_some_and(|c| c.gain_env.is_empty()) => audio_line("gain", &st.selected()?, &[]), // STRIACLIPGAINDRAG (SR9982): a gain line drag reads `gain <dB>` (timeline_core view.rs tail)
             _ => return None,
         })
     }
@@ -19039,13 +19053,22 @@ impl Face {
     }
 }
 
+/// SR10228: the length of the transition a transition edge drag `d` holds, read from `st`; `None` for any other drag.
+fn drag_transition_len(st: &EditorState, d: &Drag) -> Option<i64> {
+    if !matches!(d.kind, DragKind::TransitionIn | DragKind::TransitionOut) {
+        return None;
+    }
+    Some(st.timeline.tracks.get(d.track)?.transitions.get(d.idx)?.dur)
+}
+
 #[cfg(test)]
 mod striadragnote_tests {
     use super::*;
     use timeline_core::TransitionKind;
 
     /// A 4-tick dissolve on V1's cut at 10 (NLE1's fixture; the widget's right edge zone at x 108..112, y 113 at zoom 8):
-    /// its right edge dragged +24 px (3 ticks) leaves `transition: 00:00:00:07 long`; the trailing click keeps it.
+    /// its right edge dragged +24 px (3 ticks) leaves `transition: out by +00:00:00:03, duration 00:00:00:07` (SR10228); the
+    /// trailing click keeps it.
     #[test]
     fn striadragnote_transition_edge_notes_length() {
         let (tl, src) = synth_fixture();
@@ -19056,9 +19079,24 @@ mod striadragnote_tests {
         face.on(&SMessage::BrowserButton { down: false, x: 134.0, y: 113.0, mods: 0, surface: 0 });
         assert_eq!(face.state.selected_transition().map(|x| x.dur), Some(7));
         assert!(face.last_error.is_none(), "{:?}", face.last_error);
-        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"));
+        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"));
         face.on(&SMessage::BrowserClick(134.0, 113.0, 0));
-        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"), "the trailing click keeps it");
+        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"), "the trailing click keeps it");
+    }
+
+    /// SR10228: the left edge dragged +48 px (6 ticks) past the 4-tick dissolve's far side lands the one-tick floor, and
+    /// the note says how far the edge really went (+3), not how far the pointer went.
+    #[test]
+    fn striadragnote_transition_edge_clamped_names_the_real_move() {
+        let (tl, src) = synth_fixture();
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.on(&SMessage::BrowserButton { down: true, x: 82.0, y: 113.0, mods: 0, surface: 0 });
+        face.on(&SMessage::BrowserMouseMove(130.0, 113.0, 0));
+        face.on(&SMessage::BrowserButton { down: false, x: 130.0, y: 113.0, mods: 0, surface: 0 });
+        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert_eq!(face.state.selected_transition().map(|x| x.dur), Some(1));
+        assert_eq!(face.note.as_deref(), Some("transition: in by +00:00:00:03, duration 00:00:00:01"));
     }
 }
 // ---- STRIARAZORNOTE (LEDGER SR9469): split-all / split-sel name what they cut on the face note (named tail block) ----
@@ -19690,7 +19728,8 @@ impl Face {
     /// STRIADRAGLIVE: the live line for the live drag; see the block comment.
     fn drag_live(&mut self) {
         let Some(d) = self.drag else { return };
-        self.note = d.shown(&self.state).and_then(|st| self.drag_note_text(&st, &d)).map(|n| format!("{n} .."));
+        let t0 = drag_transition_len(&self.state, &d); // SR10228: the edge's length before the drag
+        self.note = d.shown(&self.state).and_then(|st| self.drag_note_text(&st, &d, t0)).map(|n| format!("{n} .."));
     }
 }
 
@@ -19699,8 +19738,9 @@ mod striadraglive_tests {
     use super::*;
     use timeline_core::TransitionKind;
 
-    /// STRIADRAGNOTE's transition fixture: the right edge dragged +24 px (3 ticks) reads `transition: 00:00:00:07 long ..`
-    /// while the button is held (nothing committed), and the release leaves `transition: 00:00:00:07 long`.
+    /// STRIADRAGNOTE's transition fixture: the right edge dragged +24 px (3 ticks) reads `transition: out by +00:00:00:03,
+    /// duration 00:00:00:07 ..` while the button is held (nothing committed), and the release leaves the same line without
+    /// ` ..` (SR10228).
     #[test]
     fn striadraglive_transition_edge_live_line() {
         let (tl, src) = synth_fixture();
@@ -19709,10 +19749,10 @@ mod striadraglive_tests {
         face.on(&SMessage::BrowserButton { down: true, x: 110.0, y: 113.0, mods: 0, surface: 0 });
         assert_eq!(face.note, None, "a drag that has not moved shows nothing");
         face.on(&SMessage::BrowserMouseMove(134.0, 113.0, 0));
-        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long .."));
+        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07 .."));
         assert_eq!((face.state.selected_transition().map(|x| x.dur), face.state.undo_depth()), (Some(4), 0), "nothing committed yet");
         face.on(&SMessage::BrowserButton { down: false, x: 134.0, y: 113.0, mods: 0, surface: 0 });
-        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 long"));
+        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"));
     }
 }
 
@@ -23543,19 +23583,27 @@ fn duration_ripple_alias(v: &str) -> &str {
 // is not a clip change), and the word left no refusal or success line in `last_error` and no note of its own (the opacity /
 // xfade / title / duration notes stand). View-only: no commit, no dirty. Known gap: the `undo <n>` / `redo <n>` and history
 // row words return before the hook in `Face::verb` and leave no length note.
+// SR10228: a bare undo / redo / undo-all / redo-all keeps its own depths line first and the length line follows it after `; `.
 impl Face {
     /// STRIACLIPDURNOTEALL: the selection set, its clip lengths and the note, read before a word.
     fn duration_before(&self) -> (Vec<(usize, usize)>, Vec<i64>, Option<String>) {
         (self.state.set.clone(), self.state.selection_lens(), self.note.clone())
     }
     /// STRIACLIPDURNOTEALL: after a taken word that changed the selection's lengths (set unchanged, no refusal, no note of
-    /// its own) the note is the length line.
-    fn duration_after(&mut self, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
+    /// its own) the note is the length line. SR10228: a bare undo / redo (and `undo-all` / `redo-all`) always leaves its
+    /// own depths note (SR9311), and the row says undo / redo that restore a length leave the length note too: the length
+    /// line is joined after the depths (`undo: 0 back, 1 forward; duration: 10 (00:00:00:10)`), so both are said once.
+    fn duration_after(&mut self, v: &str, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
         let (set, lens, note) = before;
-        if taken && self.last_error.is_none() && self.note == note && self.state.set == set && self.state.selection_lens() != lens {
+        let stepped = matches!(v, "undo" | "redo" | "undo-all" | "redo-all");
+        if taken && self.last_error.is_none() && (self.note == note || stepped) && self.state.set == set && self.state.selection_lens() != lens {
             let line = self.state.duration_note();
-            if line.is_some() {
-                self.set_note(line);
+            if let Some(line) = line {
+                let joined = match self.note.take() {
+                    Some(own) if stepped && note.as_deref() != Some(own.as_str()) => format!("{own}; {line}"),
+                    _ => line,
+                };
+                self.set_note(Some(joined));
             }
         }
     }
