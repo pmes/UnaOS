@@ -9236,9 +9236,12 @@ fn striaexportqueuelist_key_skips() {
     assert_eq!(face.last_error.take().as_deref(), Some("export: queued (1 waiting)"));
     assert!(face.verb("help"));
     assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
-    assert!(!face.help_shown(), "E while the help shows only dismisses it");
+    assert!(face.help_shown(), "E while the help shows narrows its filter (STRIAHELPSEARCHLIVE SR941, after SR932), it is not applied"); // SR10223: the old assert (E only dismisses) predates SR941
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
-    assert_eq!(face.export_progress(), Some((3, 35)), "no skip while dismissing");
+    assert_eq!(face.export_progress(), Some((3, 35)), "no skip while the help shows");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Escape".into())));
+    assert!(!face.help_shown(), "Escape closes the help");
+    assert_eq!(face.export_progress(), Some((3, 35)), "Escape under the help only dismisses it");
     assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
     assert_eq!(face.last_error.take().as_deref(), Some("export: skipping (1 waiting)"));
     striaexportqueueskip_drain(&mut face);
@@ -18546,24 +18549,26 @@ fn striaexportagain_queues_behind_a_running_job() {
 
 // ---- STRIAKTARGET (LEDGER SR9182): the host's `A` key fires the bare `target` step (named tail block) ----
 
-/// `A` (Shift+a, text) is a KEYS row naming `target`, the word the kernel Player's `A` byte names: each press steps the
-/// insert target off -> V1 -> A1 -> off through `EditorState::verb`, the message row reads timeline_core's `edit_note`,
-/// no undo step, the document untouched; `A` as `BrowserKey` alone is not taken.
+/// Alt+Shift+A is the KEYS row naming `target` (seat ruling SR10223: SR9034, earlier, keeps `A` for ripple-all; the kernel
+/// Player's `A` byte still names target, owed NLE-TARGET-KEY-KERNEL): each press steps the insert target off -> V1 -> A1
+/// -> off through `EditorState::verb`, the message row reads timeline_core's `edit_note`, no undo step, the document
+/// untouched; the chord sent as text is not taken.
 #[test]
 fn striaktarget_face_a_steps_the_target_and_notes() {
-    assert!(KEYS.contains(&("A", "target")));
+    assert!(KEYS.contains(&("Alt+Shift+A", "target")));
+    assert!(!KEYS.contains(&("A", "target")));
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
-    assert!(!face.on(&bandy::SMessage::BrowserKey("A".to_string())), "a one-char BrowserKey alone");
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+A".to_string())), "a named key is not text");
     assert_eq!(face.state.target, None);
     for (want, note) in [(Some(0), "target: V1"), (Some(1), "target: A1"), (None, "target: off")] {
-        assert!(nle5drangekeys_press(&mut face, "A"));
+        assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+A".to_string())));
         assert_eq!(face.state.target, want);
         assert_eq!(face.message_text().as_deref(), Some(note));
         assert_eq!(face.message_text(), timeline_core::editor::edit_note(&face.state, "target"));
     }
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl), "the target is not the document");
-    println!("striaktarget: A A A -> target V1 / A1 / off (message row == editor::edit_note)");
+    println!("striaktarget: Alt+Shift+A x3 -> target V1 / A1 / off (message row == editor::edit_note)");
 }
 
 // ---- STRIAWATCHRELINK (LEDGER SR9181): a lost reel is said once and keeps its frames; relink through the watch's reload (named tail block) ----
@@ -18993,7 +18998,7 @@ fn striakeyslive_reset_defines_the_whole_table() {
 #[test]
 fn striakeyslive_dump_of_a_reset_table_starts_with_reset() {
     let builtin = stria::nle_face::parse_keys("").expect("the built-in map");
-    assert!(!stria::nle_face::keys_dump(&builtin).contains("reset"));
+    assert!(!stria::nle_face::keys_dump(&builtin).starts_with("reset\n"), "the built-in dump is the plain one"); // SR10223: `contains("reset")` also hit the KEYS word meters-reset (SR962, `Ctrl+Shift+M = meters-reset`)
     let t = stria::nle_face::parse_keys("reset\nq = play\nSpace = help\nj = stop\n").expect("a reset table");
     let text = stria::nle_face::keys_dump(&t);
     assert!(text.starts_with("reset\n"), "{text}");
@@ -20120,19 +20125,21 @@ fn striabinsort_bare_sort_cycles_bare_filter_clears() {
 }
 // ---- STRIATRACKLOCKALL (LEDGER SR9226): the lock chord, its help row, the note naming the locked tracks (named tail block) ----
 
-/// Ctrl / Cmd+Shift+L are KEYS rows of the bare `track-lock` with a help phrase; the chord on a selected A1 clip locks A1
+/// Ctrl+Alt+l is the KEYS row of the bare `track-lock` with a help phrase (seat ruling SR10223: SR9039, earlier, keeps
+/// Ctrl / Cmd+Shift+L for unlink-all); the chord on a selected A1 clip locks A1
 /// and the note reads `track-lock: A1 locked` (no error); `all` names V1 A1, `none` reads `no track locked` and a second
 /// `none` adds no undo step; `others` with nothing selected is refused on the error line.
 #[test]
 fn striatracklockall_key_help_and_note() {
     use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, help_phrase, synth_fixture};
-    assert!(KEYS.contains(&("Ctrl+Shift+L", "track-lock")) && KEYS.contains(&("Meta+Shift+L", "track-lock")));
+    assert!(KEYS.contains(&("Ctrl+Alt+l", "track-lock")));
+    assert!(!KEYS.contains(&("Ctrl+Shift+L", "track-lock")) && !KEYS.contains(&("Meta+Shift+L", "track-lock")));
     assert!(HELP.iter().any(|(a, _)| *a == "track-lock"));
     assert_eq!(help_phrase("track-lock"), "lock / unlock the selected clip's track");
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+L".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+l".into())));
     assert_eq!(face.last_error.take(), None);
     assert!(face.state.timeline.tracks[1].locked && !face.state.timeline.tracks[0].locked);
     assert_eq!(face.note.as_deref(), Some("track-lock: A1 locked"));
@@ -20149,7 +20156,7 @@ fn striatracklockall_key_help_and_note() {
     assert!(face.verb("track-lock others"));
     assert_eq!(face.last_error.take().as_deref(), Some("track-lock: no such track"));
     assert_eq!(face.note, None);
-    println!("striatracklockall: Ctrl+Shift+L locks, the note names the locked tracks");
+    println!("striatracklockall: Ctrl+Alt+l locks, the note names the locked tracks");
 }
 // ---- STRIAFINDNEXT (LEDGER SR9225): `find-next` / `find-prev` on the face, the position note and Escape (named tail block) ----
 
@@ -20239,25 +20246,26 @@ fn striaclipoffmore_play_and_export_stop_at_the_programme() {
     println!("striaclipoffmore: stop at 20, marks 5..30 -> 5..20, all off refused: {e}");
 }
 
-/// `E` (Shift+e, text) switches the selected clip off as one undo step and back on; `BrowserKey("E")` is not taken; the
-/// help row for `E` reads the `clip-off` phrase.
+/// Ctrl+Shift+E switches the selected clip off as one undo step and back on; the text `E` is not clip-off (seat ruling
+/// SR10223: SR932, earlier, keeps `E` for export-skip); the help row for the chord reads the `clip-off` phrase.
 #[test]
 fn striaclipoffmore_key_e_and_help() {
     use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
-    assert!(!face.on(&bandy::SMessage::BrowserKey("E".into())), "a one-character key is text only");
-    assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Shift+E".into())), "a named key is not text");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+E".into())));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.tracks[0].clips[1].off, face.state.undo_depth()), (true, 1));
-    assert!(face.on(&bandy::SMessage::BrowserText("E".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+E".into())));
     assert_eq!(face.state.timeline, tl0, "back on");
-    assert!(KEYS.contains(&("E", "clip-off")));
+    assert!(KEYS.contains(&("Ctrl+Shift+E", "clip-off")) && KEYS.contains(&("Meta+Shift+E", "clip-off")));
+    assert!(!KEYS.contains(&("E", "clip-off")));
     let rows = help_rows();
-    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("clip-off") && keys.split(" / ").any(|x| x == "E")));
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("clip-off") && keys.split(" / ").any(|x| x == "Ctrl+Shift+E")));
     assert_ne!(help_phrase("clip-off"), "clip-off", "a phrase, not the word");
-    println!("striaclipoffmore: E off then on; help {:?}", help_phrase("clip-off"));
+    println!("striaclipoffmore: Ctrl+Shift+E off then on; help {:?}", help_phrase("clip-off"));
 }
 
 /// The preview of a timeline with B@10 off is the preview of the same timeline with B lifted (the one playing view).
@@ -20721,7 +20729,7 @@ fn striatracklockkernel_text_key_one_wording() {
     let rows = help_rows();
     let row = rows.iter().find(|r| r.1 == help_phrase("track-lock")).expect("the lock's help row");
     assert!(row.0.split(" / ").any(|k| k == "F"), "{:?}", row.0);
-    assert!(row.0.split(" / ").any(|k| k == "Ctrl+Shift+L"), "{:?}", row.0);
+    assert!(row.0.split(" / ").any(|k| k == "Ctrl+Alt+l"), "{:?}", row.0);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
@@ -20753,7 +20761,7 @@ fn striarazorkernel_keys_and_help() {
     assert!(face.on(&bandy::SMessage::BrowserText("#".into())));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len(), face.state.undo_depth()), (4, 4, 1));
-    for (k, text) in [("Ctrl+Shift+M", false), ("Meta+Shift+M", false), ("`", true)] {
+    for (k, text) in [("Alt+Shift+M", false), ("`", true)] { // seat ruling (SR10223): SR962 (earlier) keeps Ctrl / Cmd+Shift+M for meters-reset
         assert!(KEYS.contains(&(k, "split-marks")), "{k}");
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -20773,9 +20781,9 @@ fn striarazorkernel_keys_and_help() {
     let all = rows.iter().find(|r| r.1 == help_phrase("split-all")).expect("the split-all help row");
     assert_eq!(all.0, "Ctrl+Shift+K / Meta+Shift+K / #");
     let marks = rows.iter().find(|r| r.1 == help_phrase("split-marks")).expect("the split-marks help row");
-    assert_eq!(marks.0, "Ctrl+Shift+M / Meta+Shift+M / `");
+    assert_eq!(marks.0, "Alt+Shift+M / `");
     assert_ne!(marks.1, "split-marks", "a phrase, not the word");
-    println!("striarazorkernel: # split-all, Ctrl/Meta+Shift+M and ` split-marks; help rows {:?} {:?}", all, marks);
+    println!("striarazorkernel: # split-all, Alt+Shift+M and ` split-marks; help rows {:?} {:?}", all, marks);
 }
 
 // ---- STRIABINSORTMORE (LEDGER SR9240): the bin's direction, field filter and header click on the face (named tail block) ----
@@ -20899,12 +20907,41 @@ fn striaclipoffkernel_play_builds_one_playing_view_per_edit() {
     println!("striaclipoffkernel: views 0 (none off) -> 1 (5 ticks + meters) -> 2 (edit) -> 3 (undo)");
 }
 
-/// The host's `E` is `clip-off`, the same character the kernel Player's EDIT_KEYS binds (vplay.rs).
+// ---- STRIAKEYSONCE (LEDGER SR10223): no chord is bound twice in KEYS (named tail block) ----
+
+/// Every KEYS chord names one action: the first row wins in `Face::key`, so a second row for the same chord is an action
+/// with no working key. The modifiers are compared as a set (GTK spells `Shift+Meta+L`, the AppKit rows `Meta+Shift+L`:
+/// one physical chord); a one-character key is compared as itself (it arrives as text).
+#[test]
+fn striakeysonce_no_chord_bound_twice() {
+    use stria::nle_face::KEYS;
+    let norm = |k: &str| -> (Vec<String>, String) {
+        if k.chars().count() == 1 {
+            return (Vec::new(), k.to_string());
+        }
+        let mut parts: Vec<String> = k.split('+').map(String::from).collect();
+        let key = parts.pop().unwrap_or_default();
+        parts.sort();
+        (parts, key)
+    };
+    let mut twice: Vec<String> = Vec::new();
+    for (i, (k, a)) in KEYS.iter().enumerate() {
+        if let Some((k0, a0)) = KEYS[..i].iter().find(|(x, _)| norm(x) == norm(k)) {
+            twice.push(format!("{k0} -> {a0} / {k} -> {a}"));
+        }
+    }
+    assert!(twice.is_empty(), "chords bound twice: {twice:?}");
+    println!("striakeysonce: {} KEYS rows, no chord twice", KEYS.len());
+}
+
+/// The host's `E` is one row. Seat ruling (SR10223): SR932 (earlier) keeps `E` for `export-skip`; SR9219's `clip-off`
+/// moved to Ctrl / Cmd+Shift+E. The kernel Player's `E` byte still names clip-off (owed NLE-CLIP-OFF-KEY-KERNEL-MOVE).
 #[test]
 fn striaclipoffkernel_e_is_clip_off_on_the_host_keys() {
     use stria::nle_face::KEYS;
-    assert_eq!(KEYS.iter().filter(|k| k.0 == "E").map(|k| k.1).collect::<Vec<_>>(), vec!["clip-off"]);
-    println!("striaclipoffkernel: E -> clip-off");
+    assert_eq!(KEYS.iter().filter(|k| k.0 == "E").map(|k| k.1).collect::<Vec<_>>(), vec!["export-skip"]);
+    assert_eq!(KEYS.iter().filter(|k| k.1 == "clip-off").map(|k| k.0).collect::<Vec<_>>(), vec!["Ctrl+Shift+E", "Meta+Shift+E"]);
+    println!("striaclipoffkernel: E -> export-skip, Ctrl / Cmd+Shift+E -> clip-off");
 }
 // ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the Ctrl+Alt arrow chords fire the swap words; the help names them (named tail block) ----
 
@@ -21430,7 +21467,7 @@ fn striareversekeys_chord_reverses_the_run_and_help_names_it() {
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+r".into())));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.undo_depth(), &face.state.timeline.tracks[0].clips), (2, &clips0));
-    assert!(!face.on(&bandy::SMessage::BrowserText("r".into())), "the text r is not the chord");
+    assert_eq!(stria::nle_face::KEYS.iter().find(|k| k.0 == "r").map(|k| k.1), Some("roll-tool"), "the text r is SR954's roll tool, not the chord"); // SR10223: firing it would arm the roll tool; the binding is what the test means
     assert_eq!(face.state.timeline.tracks[0].clips, clips0);
     face.state.select(0, 0).unwrap();
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+r".into())));
@@ -21890,7 +21927,7 @@ fn striacliphealmore_face_key_and_through() {
     assert_eq!(face.state.set, vec![(0, 1), (0, 2)]);
     assert_eq!(face.message_text().as_deref(), Some("through edits: 2 clips"));
     assert_eq!((face.state.timeline == cut, face.state.undo_depth(), face.dirty()), (true, depth, true), "split dirtied it; through added nothing");
-    assert!(!face.on(&bandy::SMessage::BrowserText("h".into())), "a bare h is not a key");
+    assert_eq!(stria::nle_face::KEYS.iter().find(|k| k.0 == "h").map(|k| k.1), Some("history"), "the text h is SR942's history, not heal"); // SR10223: h was bound before SR9281 (the old assert called it no key)
     assert!(face.on(&bandy::SMessage::BrowserKey("Alt+h".into())));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline == tl0, face.state.undo_depth()), (true, depth + 1));
@@ -22034,7 +22071,7 @@ fn striaplayaroundmore_alt_a_fires_the_word() {
     assert!(f.on(&bandy::SMessage::BrowserKey("Alt+a".into())));
     assert_eq!(f.last_error, None);
     assert_eq!((f.playing, f.around()), (true, Some((35, 20))));
-    assert!(!f.on(&bandy::SMessage::BrowserText("a".into())));
+    assert_eq!(KEYS.iter().find(|k| k.0 == "a").map(|k| k.1), Some("reverse"), "the text a is SR9095's reverse, not play-around"); // SR10223: a was bound before SR9294
     assert!(KEYS.contains(&("Alt+a", "play-around")));
     let rows = help_rows();
     let row = rows.iter().find(|(keys, _)| keys.split(" / ").any(|k| k == "Alt+a")).expect("the Alt+a help row");
@@ -23799,7 +23836,7 @@ fn striaplaymarkskeys_chords_reach_the_words() {
     }
     let mut f = striaplaymarks_face((Some(5), Some(15)), 30);
     let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
-    assert!(!f.on(&bandy::SMessage::BrowserText("p".into())), "a bare p is no key");
+    assert_eq!(stria::nle_face::KEYS.iter().find(|k| k.0 == "p").map(|k| k.1), Some("pip key"), "the text p is SR9073's pip key, not play-marks"); // SR10223: p was bound before SR9366 (the old assert called it no key)
     assert!(!f.playing);
     assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+p".into())));
     assert_eq!(f.last_error, None);
@@ -25326,7 +25363,7 @@ fn striausedstepkeys_chords_fire_the_step_words() {
     assert_eq!(face.last_error.take().as_deref(), Some("used-prev: no earlier clip of A"));
     assert_eq!(face.state.selection, Some((0, 0)));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
-    assert!(!face.on(&bandy::SMessage::BrowserText("4".into())), "4 is not a text key");
+    assert_eq!(stria::nle_face::KEYS.iter().find(|k| k.0 == "4").map(|k| k.1), Some("contrast+"), "the text 4 is SR957's contrast step, not used-prev"); // SR10223: 4 was bound before SR9406 (the old assert called it no key)
     assert!(face.verb("help") && face.help_shown());
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+5".into())));
     assert_eq!((face.help_shown(), face.state.selection), (false, Some((0, 0))), "a chord while the help shows only dismisses it");
@@ -25384,7 +25421,7 @@ fn striaredosavedkey_chord_walks_forward_to_the_save() {
     assert!(face.dirty());
     assert!(!key(&mut face, "Alt+backslash"));
     assert!(!key(&mut face, "Ctrl+backslash"));
-    assert!(!face.on(&bandy::SMessage::BrowserText("\\".into())));
+    assert_eq!(stria::nle_face::KEYS.iter().find(|k| k.0 == "\\").map(|k| k.1), Some("zoom-fit"), "the text \\ is SR907's zoom-fit, not redo-saved"); // SR10223: \\ was bound before SR9413
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.redo_depth()), (&tl0, 0, 2));
     assert!(key(&mut face, "Ctrl+Alt+backslash"));
     assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("redo-saved: 2 back, 0 forward"), None));

@@ -467,7 +467,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+i", "info"),
     ("n", "snap"), // STRIASNAPMORE (SR952): n flips the drag snap default through the snap word (text key)
     ("1", "bright-"), ("2", "bright+"), ("3", "contrast-"), ("4", "contrast+"), ("5", "sat-"), ("6", "sat+"), // STRIAGRADEMORE (SR957): the digits step the selected clip's grade (SR899's VERBS words, text keys)
-    ("8", "opacity-"), ("9", "opacity+"), ("E", "clip-off"), ("Ctrl+Alt+f", "select-fwd"), ("Ctrl+Alt+b", "select-back"), ("Ctrl+Alt+t", "select-track"), ("Ctrl+Alt+n", "select-invert"), ("Ctrl+Alt+u", "select-under"), ("Ctrl+Alt+s", "select-same"), // STRIACLIPOFFMORE (SR9219): E (Shift+e, text) switches the selection off / on through the VERBS word; STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words; STRIATRACKLABEL (SR9248): Ctrl+Alt chords (GTK's spelling, BrowserKey) fire the six select words through the VERBS road
+    ("8", "opacity-"), ("9", "opacity+"), ("Ctrl+Shift+E", "clip-off"), ("Meta+Shift+E", "clip-off"), ("Ctrl+Alt+f", "select-fwd"), ("Ctrl+Alt+b", "select-back"), ("Ctrl+Alt+t", "select-track"), ("Ctrl+Alt+n", "select-invert"), ("Ctrl+Alt+u", "select-under"), ("Ctrl+Alt+s", "select-same"), // seat ruling (SR10223): SR932 (earlier) keeps `E` for export-skip; SR9219's clip-off moves to Ctrl / Cmd+Shift+E (the kernel Player's `E` byte still names clip-off: owed NLE-CLIP-OFF-KEY-KERNEL-MOVE). STRIACLIPOFFMORE (SR9219): the chord switches the selection off / on through the VERBS word; STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words; STRIATRACKLABEL (SR9248): Ctrl+Alt chords (GTK's spelling, BrowserKey) fire the six select words through the VERBS road
     ("Alt+Left", "pan-"), ("Alt+0", "pan"), ("Alt+Right", "pan+"), // STRIAPANMORE (SR959): Alt with Left / 0 / Right step / centre the selected clips' pan (SR897's face words; GTK names, AppKit owed)
     ("Ctrl+Shift+M", "meters-reset"), ("Meta+Shift+M", "meters-reset"), ("!", "meters-reset"), // STRIAKMETERRESET (SR9101): `!` (text) is the word too, the kernel Player's byte. STRIAMETERSMORE (SR962): Ctrl / Cmd + Shift + M is the meters-reset word (GTK keeps the shifted keyval's Shift+)
     ("r", "roll-tool"), // STRIAROLLMORE (SR954): r (text) turns the roll tool on / off (file tail)
@@ -500,16 +500,16 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+comma", "point prev"), ("Alt+period", "point next"), // STRIAPANSEEKPT (SR9131): Alt with , / . seek the playhead to the selected clip's previous / next point (timeline_core editor.rs tail; GTK names, AppKit owed)
     ("@", "seqrate"), // STRIAKSEQRATEFACE (SR9151): `@` (text) steps the selected clip's sequence rate, the kernel Player's `@` too
     ("K", "point prev"), ("L", "point next"), // STRIAKPOINTNAV (SR9165): K / L (Shift+k / Shift+l, text) the same point words, the kernel Player's K / L bytes too (one character, one word)
-    ("A", "target"), // STRIAKTARGET (SR9182): Shift+a (text) steps the insert target track, the kernel Player's `A` byte the same word
+    ("Alt+Shift+A", "target"), // seat ruling (SR10223): SR9034 (earlier) keeps `A` for ripple-all; SR9182's target step moves to Alt+Shift+A (Ctrl with a / A is quartzite's select-all). STRIAKTARGET (SR9182): steps the insert target track (the kernel Player's `A` byte still names target: owed NLE-TARGET-KEY-KERNEL)
     ("$", "pan-"), ("%", "pan+"), ("^", "pan-key"), ("&", "pan-unkey"), // STRIAKPANKEYS (LEDGER SR9189): one character, one word on both faces (the kernel Player's EDIT_KEYS carries the same four)
-    ("Ctrl+Shift+L", "track-lock"), ("Meta+Shift+L", "track-lock"), // STRIATRACKLOCKALL (SR9226): Ctrl / Cmd+Shift+L toggles the selected clip's track lock (the VERBS word)
+    ("Ctrl+Alt+l", "track-lock"), // seat ruling (SR10223): SR9039 (earlier) keeps Ctrl / Cmd+Shift+L for unlink-all; SR9226's lock moves to Ctrl+Alt+l (Ctrl+Alt+Shift+L is SR9442's marker-selection; `F` stays the text key on both faces). STRIATRACKLOCKALL (SR9226): the chord toggles the selected clip's track lock (the VERBS word)
     ("Ctrl+Shift+K", "split-all"), ("Meta+Shift+K", "split-all"), // STRIARAZORKEYS (SR9223): Ctrl / Cmd+Shift+K cuts every track at the playhead (THE `split-all` VERBS word)
     ("N", "label"), // STRIACLIPLABELMORE (SR9227): N (Shift+n, text) steps the selection's colour label through the VERBS word
     ("Alt+q", "top"), ("Alt+w", "tail"), ("Alt+Shift+Q", "top-ripple"), ("Alt+Shift+W", "tail-ripple"), ("Alt+y", "extend-in"), ("Alt+Shift+Y", "extend-out"), // STRIATOPTAILKEYS (SR9232): Alt chords (named keys) fire the trim-to-playhead words and the extend words through Face::verb (file tail)
     ("Ctrl+d", "dup"), ("Meta+d", "dup"), ("Ctrl+Shift+D", "dup-ripple"), ("Meta+Shift+D", "dup-ripple"), // STRIACLIPDUPMORE (SR9230): the dup words as chords (VERBS words: Face::key's one road to Face::verb)
     ("F3", "find-next"), ("Shift+F3", "find-prev"), ("Ctrl+f", "find-next"), ("Meta+f", "find-next"), ("Ctrl+Shift+F", "find-prev"), ("Meta+Shift+F", "find-prev"), // STRIAFINDKEYS (SR9242): F3 / Ctrl+F / Cmd+F step to the next clip of the last find-clip, with Shift the previous (THE `find-next` / `find-prev` VERBS words)
     ("F", "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): F (text) toggles the selected clip's track lock, the kernel Player's EDIT_KEYS byte
-    ("#", "split-all"), ("Ctrl+Shift+M", "split-marks"), ("Meta+Shift+M", "split-marks"), ("`", "split-marks"), // STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Ctrl / Cmd+Shift+M cuts at the export marks
+    ("#", "split-all"), ("Alt+Shift+M", "split-marks"), ("`", "split-marks"), // seat ruling (SR10223): SR962 (earlier) keeps Ctrl / Cmd+Shift+M for meters-reset; SR9244's chord moves to Alt+Shift+M (Ctrl+Alt+Shift+M is SR9397's mark-markers). STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Alt+Shift+M cuts at the export marks
     ("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next"), // STRIACLIPSWAPKEYS (SR9246): GTK's Ctrl+Alt arrow chords fire the swap words through the VERBS road (AppKit drops Option on arrows: owed NLE-CLIP-SWAP-KEYS-MAC)
     ("Ctrl+Alt+i", "stats"), // STRIASTATSMORE (SR9252): Ctrl+Alt+i (GTK's BrowserKey spelling) words the document's facts on the note through the `stats` verb
     ("J", "dup"), // STRIACLIPDUPKERNEL (SR9250): J (text) fires dup, the kernel Player's EDIT_KEYS byte
@@ -15625,7 +15625,7 @@ mod striamatchkeys_tests {
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         assert!(f.verb("unload"));
         assert!(!f.on(&SMessage::BrowserText("f".into())));
-        assert!(!f.on(&SMessage::BrowserText("F".into())));
+        assert_eq!(KEYS.iter().find(|k| k.0 == "F").map(|k| k.1), Some("track-lock"), "the text F is SR9241's track lock, not match-back"); // SR10223: F was bound after SR9235 (the old assert called it no key)
         assert_eq!(f.state.source, None, "a bare text key does not match");
     }
 
