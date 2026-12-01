@@ -37,16 +37,19 @@ pub struct Canvas {
     pub px: Vec<u32>,
     pub w: i32,
     pub h: i32,
+    /// AETHERELFPANELSCROLL (SR9729): the clip (x0, y0, x1, y1 exclusive) `fill` / `blend` / `image_blit` honour; the
+    /// canvas outside `paint`, narrowed to a clipping box's padding box while its content paints ([`clip_to`]).
+    pub clip: (i32, i32, i32, i32),
 }
 
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Canvas {
-        Canvas { px: alloc::vec![0; (w * h) as usize], w, h }
+        Canvas { px: alloc::vec![0; (w * h) as usize], w, h, clip: (0, 0, w, h) }
     }
 
     pub fn fill(&mut self, x0: i32, y0: i32, w: i32, h: i32, c: u32) {
-        let (xs, ys) = (x0.max(0), y0.max(0));
-        let (xe, ye) = ((x0 + w).min(self.w), (y0 + h).min(self.h));
+        let (xs, ys) = (x0.max(self.clip.0), y0.max(self.clip.1));
+        let (xe, ye) = ((x0 + w).min(self.clip.2), (y0 + h).min(self.clip.3));
         for y in ys..ye {
             let row = (y * self.w) as usize;
             for x in xs..xe {
@@ -56,7 +59,7 @@ impl Canvas {
     }
 
     fn blend(&mut self, x: i32, y: i32, ink: u32, a: u8) {
-        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+        if x >= self.clip.0 && y >= self.clip.1 && x < self.clip.2 && y < self.clip.3 {
             let i = (y * self.w + x) as usize;
             self.px[i] = font_core::ui::blend(self.px[i], ink, a);
         }
@@ -175,7 +178,8 @@ pub fn paint(cv: &mut Canvas, tree: &Tree, scroll: f32, bg: u32, fonts: &Fonts, 
     let cx = Cx { tree, inks, fonts, marks };
     let root = tree.root_node;
     let (x, y) = tree.taffy.layout(root).map(|l| (l.location.x, l.location.y)).unwrap_or((0.0, 0.0));
-    paint_box(cv, &cx, root, x, y - scroll);
+    cv.clip = (0, 0, cv.w, cv.h); // AETHERELFPANELSCROLL (SR9729)
+    paint_kid(cv, &cx, root, x, y - scroll);
 }
 
 fn text(cv: &mut Canvas, cx: &Cx, ink: &Ink, x: f32, baseline: f32, s: &str, w: f32) {
@@ -378,8 +382,10 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
             }
         }
     }
-    // Content origin.
-    let (ox, oy) = (x + l.border.left + l.padding.left, y + l.border.top + l.padding.top);
+    // Content origin. AETHERELFPANELSCROLL (SR9729): a scroll container's content moves by its offset (hit.rs `walk`'s
+    // shift) and a clipping box's content clips to its padding box.
+    let (shx, shy) = clip_to(cv, tree, id, x, y);
+    let (ox, oy) = (x + shx + l.border.left + l.padding.left, y + shy + l.border.top + l.padding.top);
     if let Some(il) = tree.inline.get(&id) {
         let marks = cx.marks.get(&id);
         for (fi, f) in il.frags.iter().enumerate() {
@@ -420,7 +426,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
                     }
                 }
                 layout_core::inline::Frag::Atomic { node, x: fx, y: fy } => {
-                    paint_box(cv, cx, *node, ox + fx, oy + fy);
+                    paint_kid(cv, cx, *node, ox + fx, oy + fy);
                 }
             }
         }
@@ -439,7 +445,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
     if !hidden && y + h >= 0.0 { caption(cv, cx, id, &ink, x, y); } // AETHER-ELFCAPTION (SR434)
     for k in tree.taffy.children(id).unwrap_or_default() {
         let Ok(kl) = tree.taffy.layout(k) else { continue };
-        paint_box(cv, cx, k, x + kl.location.x, y + kl.location.y);
+        paint_kid(cv, cx, k, x + shx + kl.location.x, y + shy + kl.location.y);
     }
 }
 
@@ -590,9 +596,9 @@ fn image_blit(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) -> bool {
             return;
         }
         let (iw, ih) = (img.width as i64, img.height as i64);
-        for dy in y0.max(0)..y1.min(cv.h) {
+        for dy in y0.max(cv.clip.1)..y1.min(cv.clip.3) { // AETHERELFPANELSCROLL (SR9729): the clip, not only the canvas
             let sy = (((dy - y0) as i64 * ih) / dh).min(ih - 1);
-            for dx in x0.max(0)..x1.min(cv.w) {
+            for dx in x0.max(cv.clip.0)..x1.min(cv.clip.2) {
                 let sx = (((dx - x0) as i64 * iw) / dw).min(iw - 1);
                 let o = ((sy * iw + sx) * 4) as usize;
                 let (r, g, b, a) = (img.rgba[o], img.rgba[o + 1], img.rgba[o + 2], img.rgba[o + 3]);
@@ -707,4 +713,27 @@ fn image_alt_lines(cv: &mut Canvas, cx: &Cx, id: NodeId, ink: &Ink, alt: &str, b
             }
         });
     }
+}
+
+// ---- AETHERELFPANELSCROLL (LEDGER SR9729): a scroll container's content shifted by its offset and clipped to its padding box (named tail block) ----
+
+/// AETHERELFPANELSCROLL (SR9729): paint child box `id` at (`x`, `y`) and give the caller back its clip, so a child's
+/// narrowing ([`clip_to`]) never reaches its siblings, its parent, or the overlay painted after the page.
+fn paint_kid(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
+    let saved = cv.clip;
+    paint_box(cv, cx, id, x, y);
+    cv.clip = saved;
+}
+
+/// AETHERELFPANELSCROLL (SR9729): at box `id`'s content origin (its border box's top-left at `x`, `y`): when the box clips
+/// (`PaintStyle::clip`, overflow != visible, the flag the host painter clips children by) the canvas clip narrows to its
+/// padding box (`layout_core::scroll::client_rect`, unshifted); returns the shared `layout_core::scroll::content_shift`
+/// (minus the offset `scroll::set_offset` stored, zero for a box that is not a scroll container).
+fn clip_to(cv: &mut Canvas, tree: &Tree, id: NodeId, x: f32, y: f32) -> (f32, f32) {
+    if tree.paint_map.get(&id).and_then(|p| p.clip).unwrap_or(false) {
+        let (px, py, pw, ph) = layout_core::scroll::client_rect(tree, id);
+        let (x0, y0, x1, y1) = (fl(x + px), fl(y + py), fl(x + px + pw), fl(y + py + ph));
+        cv.clip = (cv.clip.0.max(x0), cv.clip.1.max(y0), cv.clip.2.min(x1), cv.clip.3.min(y1));
+    }
+    layout_core::scroll::content_shift(tree, id)
 }
