@@ -5550,10 +5550,10 @@ impl Clip {
 
 // ---- STRIAPOINTNAVALL (LEDGER SR9150): source ticks to the ticks a clip shows, for every point kind (named tail block) ----
 // [`Clip::shown_ticks`] is THE source-to-timeline map every point kind's ticks go through (`at + (s - src_in)`, kept only
-// where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`] today.
+// where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`]; opacity points through `Clip::key_at` instead ([`Clip::opacity_point_ticks`], SR9949).
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
 // gain env (NLE-POINT-NAV-GAINENV) BUILT by SR9956 as `.chain(c.gain_env_point_ticks().filter(move |_| all))` (on `shown_ticks`);
-// opacity (NLE-POINT-NAV-OPACITY) `.chain(c.shown_ticks(c.opacity_keys.iter().map(|p| p.0)).filter(move |_| all))`;
+// opacity (NLE-POINT-NAV-OPACITY) BUILT by SR9949 as `.chain(c.opacity_point_ticks().filter(move |_| all))` (on `key_at`, not `shown_ticks`);
 // placement (NLE-POINT-NAV-XKEYS) `.chain(c.point_ticks().filter(move |_| all))`. "No point that way" is `EditError::NoPoint`.
 impl Clip {
     /// STRIAPOINTNAVALL: the timeline ticks this clip shows of the SOURCE ticks `src`, in their order.
@@ -8088,5 +8088,16 @@ impl Clip {
     /// STRIAPOINTNAVGAINENV: the timeline ticks of the gain-envelope points this clip shows, ascending.
     pub fn gain_env_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
         self.shown_ticks(self.gain_env.points().iter().map(|p| p.0))
+    }
+}
+// ---- STRIAPOINTNAVOPACITY (LEDGER SR9949): the ticks a clip shows its opacity points at (named tail block) ----
+// `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's opacity points. Their
+// timeline ticks go through [`Clip::key_at`], SR9175's one road every opacity-point reader takes (so the speed fold's body
+// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. At this cut `key_at` is
+// the 1x shift, so the ticks equal `shown_ticks` over the same points.
+impl Clip {
+    /// STRIAPOINTNAVOPACITY: the timeline ticks of the opacity points this clip shows, ascending.
+    pub fn opacity_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
+        self.opacity_keys.iter().map(move |(k, _)| self.key_at(k)).filter(move |&t| self.covers(t))
     }
 }
