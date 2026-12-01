@@ -908,3 +908,38 @@ fn striaexportframeusage_usage_names_frame() {
     assert!(src.lines().any(|l| l.starts_with("///") && l.contains(FRAME_LINE.trim_start())), "frame_verb's doc spells the usage line");
     println!("striaexportframeusage: nine usage lines, the last {FRAME_LINE:?}");
 }
+
+// ---- STRIAFRAMECLIVERB (LEDGER SR10188): `frame` in main.rs's CLI word list; `nle frame --help` is the help road (named tail block) ----
+/// `frame` is in main.rs's CLI `VERBS`: `nle frmae cut.edl 7` names it before any file is read (hand-worked: `frmae` ->
+/// `frame` is one neighbour swap, every other word is three or more away; the hint and nine usage lines, exit 2), and
+/// each completion script carries the word. Written, not run.
+#[test]
+fn striaframecliverb_frame_is_a_cli_word() {
+    assert!(const_words("VERBS").contains(&"frame"), "frame in VERBS: {:?}", const_words("VERBS"));
+    let (code, out, err) = nle(&["frmae", "cut.edl", "7"]);
+    assert_eq!((code, out.as_str()), (2, ""), "{err}");
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 10, "the hint and nine usage lines: {err}");
+    assert_eq!(lines[0], "nle: frmae: unknown verb; did you mean frame?");
+    assert_eq!(lines[1], USAGE_FIRST);
+    for shell in ["bash", "zsh"] {
+        let (code, text, err) = nle(&["completions", shell]);
+        assert_eq!((code, err.as_str()), (0, ""), "completions {shell}");
+        assert!(has_word(&text, "frame"), "{shell}: frame in {text}");
+    }
+    let (code, fish, err) = nle(&["completions", "fish"]);
+    assert_eq!((code, err.as_str()), (0, ""), "completions fish");
+    assert!(fish.lines().any(|l| l == "complete -c nle -n __fish_use_subcommand -a frame"), "{fish}");
+    println!("striaframecliverb: frmae names frame; the three scripts carry it");
+}
+
+/// `nle frame --help` is SR801's help road: the usage on stdout, exit 0, nothing on stderr; its last line is
+/// [`FRAME_LINE`]. Written, not run.
+#[test]
+fn striaframecliverb_frame_help_is_the_usage() {
+    let (code, out, err) = nle(&["frame", "--help"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(out, usage_text(), "stdout carries the usage `nle` prints on stderr");
+    assert_eq!(out.lines().last(), Some(FRAME_LINE), "{out}");
+    println!("striaframecliverb: nle frame --help -> the usage on stdout, exit 0");
+}
