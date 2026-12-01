@@ -59,7 +59,7 @@ pub fn shape(sel: &FontSel, text: &str, dir: Direction, ligatures: bool) -> Rc<S
     }) {
         return s;
     }
-    let faces = run_faces(sel, text);
+    super::webfont::lazy_used(sel, text); let faces = run_faces(sel, text); // AETHERFONTFACELAZYLOAD (SR1253): the cache miss records the used family / style / code points (no allocation when no declared family is listed)
     let fonts: Vec<&font_core::Font> = faces.iter().map(|f| &f.font).collect();
     let opts = ShapeOptions { kerning: true, ligatures };
     let mut out = Shaped::default();
