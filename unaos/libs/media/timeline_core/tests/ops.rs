@@ -9322,3 +9322,50 @@ fn striaalignlinked_primary_group_stays() {
     assert_eq!(st.verb("align-start"), Some(Ok(())));
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "the pair alone: nothing to align, no step");
 }
+
+// ---- STRIAALIGNLINKEDCROSS (LEDGER SR9863): two riders on one track pass each other (named tail block) ----
+
+/// V1 (0) [0, 10) linked (group 1) to A1 (2) [0, 10); V2 (1) [20, 50) linked (group 2) to A1's second clip at `at2`.
+fn striaalignlinkedcross_tl(at2: i64) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[1].clips = vec![Clip::new(a, 20, 50, 20)];
+    tl.tracks[2].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 30, at2)];
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (2, 0)], 1).unwrap().set_group(&[(1, 0), (2, 1)], 2).unwrap()
+}
+
+/// align-end-here at 30: V1 rides +20, V2 -20, so A1's riders [0, 10) +20 and [20, 30) -20 must pass each other (before:
+/// refused `Overlap` by the one-at-a-time walk); now both land, the A1 clips swapped, ONE undo step.
+#[test]
+fn striaalignlinkedcross_riders_pass() {
+    let tl = striaalignlinkedcross_tl(20);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(0, 0), (1, 0), (2, 0), (2, 1)]));
+    st.seek(30);
+    assert_eq!(st.verb("align-end-here"), Some(Ok(())));
+    let t = &st.timeline;
+    assert_eq!((t.tracks[0].clips[0].at, t.tracks[1].clips[0].at), (20, 0), "the leaders end at the playhead");
+    let a1: Vec<(i64, u32, i64)> = t.tracks[2].clips.iter().map(|c| (c.at, c.group, c.src_in)).collect();
+    assert_eq!(a1, vec![(0, 2, 20), (20, 1, 0)], "the riders passed each other");
+    assert_eq!(st.undo_depth(), 1);
+}
+
+/// A true end-state collision still refuses: A1's group-2 rider at [40, 50) lands -20 on [20, 30), where the group-1 rider
+/// lands +20: `Overlap`, whole; the park leaves nothing behind (the timeline is the caller's, no step).
+#[test]
+fn striaalignlinkedcross_true_collision_refused() {
+    let tl = striaalignlinkedcross_tl(40);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    st.seek(30);
+    assert_eq!(st.verb("align-end-here"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}

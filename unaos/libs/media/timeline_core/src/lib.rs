@@ -8155,12 +8155,13 @@ impl Timeline {
         }
         moves.sort_by_key(|&(t, at, d)| if d < 0 { (0u8, at, t) } else { (1u8, -at, t) });
         let mut still: Vec<(usize, i64)> = Vec::new();
+        let park = tl.align_park(&moves)?; // STRIAALIGNLINKEDCROSS (SR9863): the moving riders parked past the value first (lib.rs tail)
         for (t, at, d) in moves {
             if d == 0 {
                 still.push((t, at));
                 continue;
             }
-            let i = tl.clip_at(t, at).ok_or(EditError::NoClip)?;
+            let i = tl.clip_at(t, at + park).ok_or(EditError::NoClip)?; // STRIAALIGNLINKEDCROSS (SR9863): found at its park (lib.rs tail)
             tl = tl.align_each(alloc::vec![(t, i)], |_| at + d)?.0;
             landed.push((t, at + d));
         }
@@ -8170,5 +8171,40 @@ impl Timeline {
             }
         }
         Ok((tl, landed))
+    }
+}
+// ---- STRIAALIGNLINKEDCROSS (LEDGER SR9863): moving riders parked past the value, then landed (named tail block) ----
+// NLE-ALIGN-LINKED-CROSS. `align_ride` laid its riders one at a time, so each landing was validated against the OTHER
+// riders' old places: two riders on one track that must pass each other (A1 [0, 10) +20 and [20, 30) -20) were refused
+// `Overlap` although the end state is legal. No op moves several clips to their OWN targets under one validate
+// (`move_many` / `move_riding` take one delta; `place` carves), so every moving rider (delta != 0) first leaves for a PARK
+// in ONE `move_riding` transaction by one delta `P`, then the parent's walk lands each at `at + delta` (`align_each`).
+// THE BOUND: `P` is the largest of the value's `end()` and every mover's landing end `at + delta + len`, so each parked
+// clip starts at `at + P >= P` (`at >= 0`), past every clip of the value and every landing; the parked clips are one
+// track's disjoint clips shifted by one delta, so they stay disjoint. Every value on the way is the fixed clips, a subset
+// of the landings and parked clips that touch nothing, so a landing is refused (`Overlap`, `Negative`) exactly when the
+// END state is. Overflow: every sum is `checked_add`, and a parked end `end() + P <= 2 * max end` fits i64 for any value
+// whose clips end below `i64::MAX / 2` ticks; past that the park is skipped (`P = 0`) and the parent's walk runs as before.
+// A join on a rider's cut is refused `Transition` by the park's `retarget_transitions`, as the walk's `move_clip` refused
+// it, so whenever the walk succeeded the value is the same; a word with two faults may now name the other one. `self` is
+// replaced only on success: a refusal leaves the caller's timeline (the editor commits nothing). No mover: `P = 0`, no edit.
+impl Timeline {
+    /// STRIAALIGNLINKEDCROSS: park every mover of `moves` (`(track, at, delta)`, delta != 0, found by `clip_at(track, at)`)
+    /// by one delta past the value and every landing; returns that delta (0: nothing parked).
+    fn align_park(&mut self, moves: &[(usize, i64, i64)]) -> Result<i64, EditError> {
+        let mut picks: Vec<(usize, usize)> = Vec::new();
+        let mut bound = Some(self.end());
+        for &(t, at, d) in moves.iter().filter(|m| m.2 != 0) {
+            let i = self.clip_at(t, at).ok_or(EditError::NoClip)?;
+            let len = self.tracks[t].clips[i].len();
+            bound = bound.zip(at.checked_add(d).and_then(|x| x.checked_add(len))).map(|(b, x)| b.max(x));
+            picks.push((t, i));
+        }
+        let Some(p) = bound.filter(|_| !picks.is_empty()) else { return Ok(0) };
+        if picks.iter().any(|&(t, i)| self.tracks[t].clips[i].end().checked_add(p).is_none()) {
+            return Ok(0);
+        }
+        *self = self.move_riding(&picks, p)?;
+        Ok(p)
     }
 }
