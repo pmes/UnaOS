@@ -1223,3 +1223,11 @@ pub(crate) fn read_part(url: &str) -> anyhow::Result<Vec<u8>> {
     }
     Ok(std::fs::read(&path)?)
 }
+
+// ---- AETHERSHEETURLBASE (LEDGER SR1252): PAGESAVECSSURLS's rewrite as the engine's sheet-base pass (named tail block) ----
+
+/// AETHERSHEETURLBASE (SR1252): `css`'s relative URL references made absolute against `base` ([`rewrite_css_urls`] with no saved
+/// files: absolute, `data:` and `#…` refs stay). None: nothing changed.
+pub(crate) fn css_urls_absolute(css: &str, base: &str) -> Option<String> {
+    rewrite_css_urls(css, base, &std::collections::HashMap::new(), "", &mut CssTally::default())
+}
