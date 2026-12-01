@@ -2886,12 +2886,12 @@ fn link_exclude(st: &EditorState, kind: DragKind, track: usize, idx: usize, excl
 // ---- STRIAPERFDRAGSHOWN (LEDGER SR936): the drag preview kept until the drag or the state it reads changes (named tail block) ----
 
 /// STRIAPERFDRAGSHOWN (SR936): [`Drag::shown`] kept across paints. The key is the drag and the five fields of the state
-/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom`); while they are equal the kept preview is handed out
+/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom` with `squeeze`, as [`EditorState::scale`]); while they are equal the kept preview is handed out
 /// (a refcount bump), else `Drag::shown` replays ONCE and the result (a refusal's `None` too) is kept. `replays` counts
 /// the replays (the tests' witness, not a wall time). STRIADRAGSHOWNSCRUB (SR9985): a scrub keys on whether it moved, not its step or the playhead ([`shown_key`]).
 #[derive(Debug, Default)]
 pub struct DragShown {
-    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, u32)>,
+    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, (u32, u32))>, // STRIADRAGSHOWNSQUEEZE (SR10011): the scale, zoom and squeeze (file tail)
     shown: Option<alloc::sync::Arc<EditorState>>,
     pub replays: u64,
 }
@@ -2904,13 +2904,13 @@ impl DragShown {
             return None;
         };
         if let Some((kd, tl, sel, set, ph, zoom)) = &self.key {
-            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.zoom && *set == st.set && *tl == st.timeline { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail)
+            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.scale() && *set == st.set && *tl == st.timeline { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): a squeeze step at equal zoom misses (file tail)
                 return self.kept(d, st); // STRIADRAGSHOWNSCRUB (SR9985): a scrub hit takes the playhead (file tail)
             }
         }
         self.replays += 1;
         self.shown = d.shown(st).map(alloc::sync::Arc::new);
-        self.key = Some((shown_key(d), st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.zoom)); // STRIADRAGSHOWNSCRUB (SR9985): the normalised drag (file tail)
+        self.key = Some((shown_key(d), st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.scale())); // STRIADRAGSHOWNSCRUB (SR9985): the normalised drag (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): the scale kept (file tail)
         self.shown.clone()
     }
     /// Forget the kept preview (the next [`DragShown::get`] replays); `replays` is kept.
@@ -11018,5 +11018,48 @@ mod striadragshownscrub_tests {
         assert_eq!(d.delta, 0, "back at the press");
         assert!(c.get(Some(&d), &st).is_none(), "nothing moved: no preview");
         assert_eq!(c.replays, 2, "the moved state changed: one replay");
+    }
+}
+// ---- STRIADRAGSHOWNSQUEEZE (LEDGER SR10011): a squeeze step at equal zoom replays the drag preview (named tail block) ----
+// `Drag::shown` copies `squeeze` beside `zoom`, but SR936's slot keyed `zoom` alone: at ZOOM_MIN a `zoom-` step keeps the
+// zoom and doubles the squeeze (editor.rs `squeeze_by`), so the slot hit and kept the old squeeze. The slot now keys
+// [`EditorState::scale`] (zoom and squeeze, the pair the face and the kernel already compare). No new fn: the edits are in
+// `DragShown::get` in place; this block holds the test.
+
+#[cfg(test)]
+mod striadragshownsqueeze_tests {
+    use super::*;
+    use crate::Clip;
+    use crate::editor::ZOOM_MIN;
+
+    /// STRIADRAGSHOWNSQUEEZE (SR10011) M3: at ZOOM_MIN (NLEFXA 0..200 at 0 and 200..300 at 200, a 400-tick source, the view
+    /// band `Role::Tracks` 320x56) a moved Move drag replays once; a `zoom-` step keeps the zoom and doubles the squeeze,
+    /// and the next `get` replays once more and hands out a fresh `Drag::shown` (the new squeeze in it); a further `get`
+    /// is a hit. Written, not run.
+    #[test]
+    fn striadragshownsqueeze_squeeze_is_a_key_field() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 400);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 200, 0), Clip::new(a, 200, 300, 200)];
+        let mut st = EditorState::new(tl);
+        st.zoom = ZOOM_MIN;
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(250) as f64 + z / 2.0;
+        let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+        assert_eq!(d.kind, DragKind::Move);
+        d.update(&st, x + 3.0 * z, y);
+        let mut c = DragShown::default();
+        assert!(c.get(Some(&d), &st).is_some(), "the move previews");
+        assert_eq!(c.replays, 1);
+        st.zoom_by(-1);
+        assert_eq!(st.scale(), (ZOOM_MIN, 2), "the zoom held, the squeeze doubled");
+        let kept = c.get(Some(&d), &st).expect("the move previews");
+        assert_eq!(c.replays, 2, "a squeeze step at equal zoom replays");
+        assert_eq!(*kept, d.shown(&st).expect("the move previews"), "the kept state is a fresh shown");
+        assert_eq!(kept.squeeze, 2, "the kept state carries the new squeeze");
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 2, "an unchanged scale is a hit");
     }
 }

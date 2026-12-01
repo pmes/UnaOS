@@ -28850,3 +28850,38 @@ fn striadragshownscrub_face_scrub_one_replay() {
     assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
     println!("striadragshownscrub: 3 scrub steps = 1 replay, kept == fresh");
 }
+// ---- STRIADRAGSHOWNSQUEEZE (LEDGER SR10011): a squeeze step at equal zoom replays the drag preview (named tail block) ----
+
+/// synth_fixture at ZOOM_MIN: an Alt-press on the ruler at tick 5 scrubs, a step to tick 9 and a paint replay the live
+/// drag once; `zoom_at(-1, ..)` keeps the zoom and doubles the squeeze, and the next paint replays once more (SR936's slot
+/// keys `EditorState::scale`, timeline_core view.rs `DragShown::get`); a repaint is a hit, and its bytes equal a paint
+/// after `drag_shown_reset`. `zoom_at` is called directly: the wheel road during a drag was not measured. Written, not run.
+#[test]
+fn striadragshownsqueeze_face_squeeze_replays() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, ZOOM_MIN, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = ZOOM_MIN;
+    let l = face.layout();
+    let y = l.ruler_y as f64 + 2.0;
+    let x_at = |t: i64| l.x_of(t) as f64 + l.zoom as f64 / 2.0;
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x_at(5), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Scrub), "the ruler press scrubs");
+    face.on(&bandy::SMessage::BrowserMouseMove(x_at(9), y, 0));
+    assert!(face.dragging().is_some_and(|d| d.moved()), "the scrub moved");
+    face.paint();
+    assert_eq!(face.drag_replays(), 1, "the moved scrub's one replay");
+    assert!(face.zoom_at(-1, x_at(9)), "a zoom- step at ZOOM_MIN moves the scale");
+    assert_eq!(face.state.scale(), (ZOOM_MIN, 2), "the zoom held, the squeeze doubled");
+    face.paint();
+    assert_eq!(face.drag_replays(), 2, "a squeeze step at equal zoom replays");
+    let last = face.paint();
+    assert_eq!(face.drag_replays(), 2, "an unchanged scale is a hit");
+    face.drag_shown_reset();
+    assert!(face.paint() == last, "the kept preview paints a fresh replay's bytes");
+    assert_eq!(face.drag_replays(), 3, "the reset's one replay");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x_at(9), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
+    println!("striadragshownsqueeze: a squeeze step at equal zoom = 1 replay, kept == fresh");
+}
