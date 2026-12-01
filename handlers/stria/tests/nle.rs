@@ -32385,7 +32385,7 @@ fn striaexportagainsnapshot_replays_the_marks_as_exported() {
     assert_eq!(f.wait_exports(), 1);
     let again = f.last_error.take().expect("the snapshot replay's line");
     assert!(again.contains(" ticks 5..20, "), "{again}");
-    assert_eq!(f.state.undo_depth(), depth);
+    assert_eq!(f.state.undo_depth(), depth + 1, "the out-mark clear is the one step; neither replay takes one");
     let _ = std::fs::remove_dir_all(&a);
     println!("striaexportagainsnapshot: \"{snap}\" then live \"{fresh}\"");
 }
