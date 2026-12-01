@@ -149,6 +149,7 @@ fn parser_inserted(vm: &mut Vm, current: Option<usize>) {
     super::shadow::attach_declarative_where(Document::ROOT.0, &fresh);
     let end = with_doc(|d| d.nodes.len());
     PARSED_UPTO.with(|w| w.set(end));
+    for i in from..end { super::html::img_update_data(i); } // AETHERIMGLOADEVENT (SR1217): parser-inserted imgs queue their load / error (run in the_end's spin, before window load)
     // DOM "insert" steps for the top of each inserted subtree (still in the tree after the pass).
     with_doc(|d| {
         for i in from..end {

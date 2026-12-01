@@ -1905,6 +1905,7 @@ fn attribute_changed(vm: &mut Vm, el: usize, local: &str, ns: Namespace, old: Op
     if ns == Namespace::None && matches!(local, "width" | "height") && with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.is_html("canvas"))) {
         super::canvas::dimension_attribute_changed(vm, el);
     }
+    if ns == Namespace::None && local == "src" && new.is_some() { super::html::img_update_data(el); } // AETHERIMGLOADEVENT (SR1217): HTML §4.8.4.3 relevant mutation: an img's src set (even to its old value) queues its load / error
     // HTML §4.11.1 details attribute change steps (AETHERDEBT SR93): `open` added or removed — by
     // script or by the summary's activation — queues the toggle task with the old state.
     if ns == Namespace::None && local == "open" && old.is_some() != new.is_some() && with_doc(|d| d.element(NodeId(el)).is_some_and(|e| e.is_html("details"))) {
@@ -2316,6 +2317,7 @@ pub fn parse_fragment(context: usize, markup: &str) -> usize {
             page(|p| p.started.insert(i));
         }
         set_template_contents_doc(i, doc);
+        super::html::img_update_data(i); // AETHERIMGLOADEVENT (SR1217): a fragment-parsed img (innerHTML) loads as a parsed one does
     }
     frag
 }

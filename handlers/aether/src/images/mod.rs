@@ -485,7 +485,7 @@ pub fn lazy_should_load(box_y: f32, box_h: f32, scroll_y: f32, viewport_h: f32) 
 
 /// Lazy images asked for (absolute urls) and the ones decoded off-thread, waiting for the engine.
 static LAZY_ASKED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
-static LAZY_DONE: std::sync::Mutex<Vec<(String, image::RgbaImage)>> = std::sync::Mutex::new(Vec::new());
+static LAZY_DONE: std::sync::Mutex<Vec<(String, Option<image::RgbaImage>)>> = std::sync::Mutex::new(Vec::new()); // AETHERIMGLOADEVENT (SR1217): None = refused, failed or undecodable
 
 /// True when `abs` is decoded in the current page's store.
 pub fn has(abs: &str) -> bool {
@@ -496,7 +496,7 @@ pub fn has(abs: &str) -> bool {
 /// lands in the page store at the engine's next [`take_lazy_loaded`]. A refused, failed or
 /// undecodable image is ledgered.
 pub fn request_lazy(abs: &str) {
-    let Some(url) = crate::security::subresource_url(abs, "image") else { return };
+    let Some(url) = crate::security::subresource_url(abs, "image") else { LAZY_DONE.lock().unwrap().push((abs.to_string(), None)); return }; // AETHERIMGLOADEVENT (SR1217): a refused image settles as an error, no network
     {
         let mut asked = LAZY_ASKED.lock().unwrap();
         if !asked.get_or_insert_with(Default::default).insert(abs.to_string()) {
@@ -521,10 +521,10 @@ pub fn request_lazy(abs: &str) {
             })();
             match fetched {
                 Ok(bytes) => match decode_raster(&bytes).or_else(|| decode_svg(&bytes)) {
-                    Some(img) => LAZY_DONE.lock().unwrap().push((key, img)),
-                    None => crate::ledger::record_dom(&format!("img-lazy-decode-failed:{}", &key[..key.len().min(48)])),
+                    Some(img) => LAZY_DONE.lock().unwrap().push((key, Some(img))),
+                    None => { crate::ledger::record_dom(&format!("img-lazy-decode-failed:{}", &key[..key.len().min(48)])); LAZY_DONE.lock().unwrap().push((key, None)) }
                 },
-                Err(e) => crate::ledger::record_dom(&format!("img-lazy-fetch-failed:{}: {e}", &key[..key.len().min(48)])),
+                Err(e) => { crate::ledger::record_dom(&format!("img-lazy-fetch-failed:{}: {e}", &key[..key.len().min(48)])); LAZY_DONE.lock().unwrap().push((key, None)) }
             }
         })
         .ok();
@@ -533,15 +533,16 @@ pub fn request_lazy(abs: &str) {
 /// Install the lazy images decoded since the last call into this page's store; returns how many
 /// (the engine relayouts when any arrived).
 pub fn take_lazy_loaded() -> usize {
-    let done: Vec<(String, image::RgbaImage)> = std::mem::take(&mut *LAZY_DONE.lock().unwrap());
+    let done: Vec<(String, Option<image::RgbaImage>)> = std::mem::take(&mut *LAZY_DONE.lock().unwrap());
     let n = done.len();
-    if n > 0 {
+    if n > 0 { let mut settled = Vec::new(); // AETHERIMGLOADEVENT (SR1217): each settled url, for its imgs' load / error
         STORE.with(|s| {
             let mut s = s.borrow_mut();
             for (k, img) in done {
-                s.images.insert(k, Rc::new(img));
+                let ok = img.is_some(); if let Some(img) = img { s.images.insert(k.clone(), Rc::new(img)); } settled.push((k, ok));
             }
         });
+        for (k, ok) in settled { crate::js::html::img_fetch_settled(&k, ok); }
     }
     n
 }

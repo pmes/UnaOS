@@ -18030,6 +18030,343 @@ hello!</pre>
         }
     }
 
+    // ---- AETHERPAINTRADIUSSCRIPTREPAINT (LEDGER SR1193): a script write to a corner radius repaints the corner (named tail block) ----
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): white page, `#b` absolute at (20, 20) 100x100 rgb(255, 0, 0) with
+    /// `style` and `class`, an untouched blue sibling `#s` at (200, 20); `.r` rounds 20px.
+    fn paint_radius_html(style: &str, class: &str) -> String {
+        format!(
+            r#"<!doctype html><html><head><style>.r{{border-radius:20px}}</style></head><body style="margin:0;background:#fff">
+            <div id="b" class="{class}" style="position:absolute;left:20px;top:20px;width:100px;height:100px;background-color:rgb(255, 0, 0);{style}"></div>
+            <div id="s" style="position:absolute;left:200px;top:20px;width:60px;height:60px;background-color:rgb(0, 0, 255)"></div>
+            </body></html>"#
+        )
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the page loaded at 400x300 and painted, ticked and painted once more (the
+    /// first tick after a load damages the viewport; a settled engine damages by the paint diff).
+    fn paint_radius_engine(style: &str, class: &str) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &paint_radius_html(style, class), true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): a fresh load's whole surface. Built BEFORE the live engine: the restyle
+    /// cache is per thread (owed AETHER-ENGINE-THREAD-STATE-ISOLATION, pinned by the known-defect test below).
+    fn paint_radius_fresh(style: &str, class: &str) -> Vec<u8> {
+        let mut f = paint_radius_engine(style, class);
+        f.damage_rects.push((0, 0, 400, 300));
+        f.render_frame();
+        f.surface().to_vec()
+    }
+
+    fn paint_radius_px(s: &[u8], x: usize, y: usize) -> [u8; 4] {
+        let i = (y * 400 + x) * 4;
+        [s[i], s[i + 1], s[i + 2], s[i + 3]]
+    }
+
+    fn paint_radius_differ(a: &[u8], b: &[u8]) -> usize {
+        a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(x, y)| x != y).count()
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): runs `writes` (js) on one live engine, each followed by tick +
+    /// render_frame, and compares with the fresh loads `want` (built first): the four corners and the centre, then the
+    /// whole surface (the untouched sibling included). Returns each frame's damage.
+    fn paint_radius_run(s0: &str, c0: &str, writes: &[&str], want: &[Vec<u8>]) -> Vec<Vec<(u32, u32, u32, u32)>> {
+        let mut e = paint_radius_engine(s0, c0);
+        let mut dmg = Vec::new();
+        for (n, (js, w)) in writes.iter().zip(want).enumerate() {
+            e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; 'ok'")).unwrap();
+            e.tick();
+            dmg.push(e.render_frame());
+            for (x, y) in [(21, 21), (118, 21), (118, 118), (21, 118), (70, 70)] {
+                assert_eq!(paint_radius_px(e.surface(), x, y), paint_radius_px(w, x, y), "write {n} `{js}`: pixel ({x}, {y}) equals the fresh load's");
+            }
+            assert_eq!(paint_radius_differ(e.surface(), w), 0, "write {n} `{js}`: the whole surface equals the fresh load");
+        }
+        dmg
+    }
+
+    fn paint_radius_js(prop: &str, v: &str) -> String {
+        format!("document.getElementById('b').style.{prop}='{v}'")
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): `style.borderRadius` 0 -> 20 -> 0 -> 20: each frame equals the fresh load
+    /// at the corners, the centre and the whole surface (the sibling `#s` untouched). Measured clean at 60226bfe6 (pin).
+    #[test]
+    fn paint_radius_script_repaint_style_writes() {
+        let want = [paint_radius_fresh("border-radius:20px", ""), paint_radius_fresh("border-radius:0px", ""), paint_radius_fresh("border-radius:20px", "")];
+        let w: Vec<String> = ["20px", "0px", "20px"].iter().map(|v| paint_radius_js("borderRadius", v)).collect();
+        paint_radius_run("", "", &w.iter().map(String::as_str).collect::<Vec<_>>(), &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the longhand `style.borderTopLeftRadius = '20px'` rounds the one corner.
+    #[test]
+    fn paint_radius_script_repaint_top_left_longhand() {
+        let want = [paint_radius_fresh("border-top-left-radius:20px", "")];
+        let w = paint_radius_js("borderTopLeftRadius", "20px");
+        paint_radius_run("", "", &[w.as_str()], &want);
+        assert_eq!(paint_radius_px(&want[0], 21, 21), [255, 255, 255, 255], "the fresh top-left corner is the page");
+        assert_eq!(paint_radius_px(&want[0], 118, 21), [0, 0, 255, 255], "the top-right corner stays square red (BGRA)");
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): a class toggle (`.r` on, off, on) repaints the corners each time.
+    #[test]
+    fn paint_radius_script_repaint_class_toggle() {
+        let want = [paint_radius_fresh("", "r"), paint_radius_fresh("", ""), paint_radius_fresh("", "r")];
+        let js = |c: &str| format!("document.getElementById('b').className='{c}'");
+        let (a, b) = (js("r"), js(""));
+        paint_radius_run("", "", &[a.as_str(), b.as_str(), a.as_str()], &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): shrinking a radius 20 -> 0 restores the square corner: (21, 21) is red
+    /// again (the damage rect is cleared to the canvas before the box paints, so no old pixel survives either way).
+    #[test]
+    fn paint_radius_script_repaint_shrink_restores_square() {
+        let want = [paint_radius_fresh("border-radius:0px", "")];
+        assert_eq!(paint_radius_px(&want[0], 21, 21), [0, 0, 255, 255], "the square corner is red (BGRA)");
+        let w = paint_radius_js("borderRadius", "0px");
+        paint_radius_run("border-radius:20px", "", &[w.as_str()], &want);
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the frame after a radius write damages the box's old and new ink
+    /// (`relayout_damage`: its `box_inputs` compare the whole PaintStyle, radius included), not the viewport: the clean
+    /// corners above are the paint diff's, not a hammer.
+    #[test]
+    fn paint_radius_script_repaint_damage_is_box_ink() {
+        let want = [paint_radius_fresh("border-radius:20px", "")];
+        let w = paint_radius_js("borderRadius", "20px");
+        let dmg = paint_radius_run("", "", &[w.as_str()], &want);
+        assert_eq!(dmg[0], vec![(18, 18, 104, 104), (18, 18, 104, 104)], "the box ink, old and new");
+    }
+
+    /// AETHERPAINTRADIUSSCRIPTREPAINT (SR1193): the other paint-only writes measured with radius repaint as the fresh
+    /// load does: background-color, border-color, box-shadow (on, then none), opacity.
+    #[test]
+    fn paint_radius_script_repaint_paint_only_props() {
+        let cases: [(&str, &str, &str, &str); 5] = [
+            ("", "backgroundColor", "rgb(0, 128, 0)", "background-color:rgb(0, 128, 0)"),
+            ("border:4px solid rgb(0, 0, 0)", "borderColor", "rgb(0, 200, 0)", "border-color:rgb(0, 200, 0)"),
+            ("", "boxShadow", "4px 4px 0 rgb(0, 0, 0)", "box-shadow:4px 4px 0 rgb(0, 0, 0)"),
+            ("box-shadow:4px 4px 0 rgb(0, 0, 0)", "boxShadow", "none", "box-shadow:none"),
+            ("", "opacity", "0.5", "opacity:0.5"),
+        ];
+        for (s0, prop, v, css) in cases {
+            let want = [paint_radius_fresh(&format!("{s0};{css}"), "")];
+            let w = paint_radius_js(prop, v);
+            paint_radius_run(s0, "", &[w.as_str()], &want);
+        }
+    }
+
+    /// KNOWN DEFECT (AETHERPAINTRADIUSSCRIPTREPAINT SR1193, owed AETHER-ENGINE-THREAD-STATE-ISOLATION): the scoped
+    /// restyle's cache is per THREAD, not per engine (css/mod.rs `CHANGES` / `STYLE_CACHE`, keyed by NodeId): a second
+    /// engine loading the same HTML between two script writes of a live engine hands the live engine its cascade, and
+    /// the live engine's next write is lost: 20 -> 0 still paints the 20px corner, even under a viewport repaint. This
+    /// PINNED the wrong behaviour until SR1198 + SR1204 landed; flipped at the SR1193 fold: it now asserts the fix (the name is kept for the ledger's reference).
+    #[test]
+    fn engine_thread_state_shared_between_engines_known_defect() {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &paint_radius_html("", ""), true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{}; 'ok'", paint_radius_js("borderRadius", "20px"))).unwrap();
+        e.tick();
+        e.render_frame();
+        assert_eq!(paint_radius_px(e.surface(), 21, 21), [255, 255, 255, 255], "the first write rounds the corner");
+        // The second engine on this thread, the same HTML with the corner rounded.
+        let mut f = crate::AetherEngine::new();
+        f.handle_event(crate::api::events::Event::Resize(400, 300));
+        f.load_html("https://example.com/", &paint_radius_html("border-radius:20px", ""), true);
+        f.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{}; 'ok'", paint_radius_js("borderRadius", "0px"))).unwrap();
+        e.tick();
+        e.render_frame();
+        e.damage_rects.push((0, 0, 400, 300));
+        e.render_frame();
+        assert_eq!(
+            paint_radius_px(e.surface(), 21, 21),
+            [0, 0, 255, 255],
+            "the live engine's 0px write lands in its own DOM and squares the corner (flipped at the fold: SR1198 keyed the cascade stores per document, SR1204 gave each engine its own script page)"
+        );
+    }
+
+    // ---- AETHERFONTFACESETREADY (LEDGER SR1218): `document.fonts`, a minimal FontFaceSet whose `ready` settles at the task after the first cascade (named tail block) ----
+
+    /// AETHERFONTFACESETREADY (SR1218): a page with NO @font-face: `document.fonts` is an object (armed: it was undefined), it is
+    /// "loading" while the load's scripts run (no cascade yet), and `ready` resolves with the set, "loaded", on the live frames.
+    #[test]
+    fn fontfaceset_ready_typeof_status_ready() {
+        let mut e = live_loop_engine("<script>L(typeof document.fonts); L(document.fonts.status); document.fonts.ready.then(function (s) { L('ready:' + (s === document.fonts) + ':' + document.fonts.status); });</script>", "", "");
+        let want = "object,loading,ready:true:loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): `check` is layout's matcher: `16px serif` true, and a family nothing declares true too
+    /// (the stack always ends in the standard serif face: a system family, nothing to load, Chromium's answer); an unparsable
+    /// font throws SyntaxError; `load` resolves to an array (no author faces: empty); `size` 0.
+    #[test]
+    fn fontfaceset_ready_check_load() {
+        let mut e = live_loop_engine("", "", "var f = document.fonts; window.r = [f.check('16px serif'), f.check('16px NoSuchFamilyXyz')]; try { f.check('bogus'); r.push('nothrow'); } catch (x) { r.push(x.name); } f.ready.then(function () { L('size:' + f.size); return f.load('16px serif'); }).then(function (a) { L('load:' + Array.isArray(a) + ':' + a.length + ':' + r.join('/')); })");
+        let want = "size:0,load:true:0:true/true/SyntaxError";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): a data: @font-face: text measured DURING the load uses the fallback (nothing is registered
+    /// before the first cascade), text measured in `ready.then` uses the face (armed: `ready` waited for the registering cascade);
+    /// the set iterates the one registered face; `check` and `load` find it through the stack.
+    #[test]
+    fn fontfaceset_ready_data_font() {
+        use base64::Engine as _;
+        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&otf);
+        let head = format!(
+            "<style>@font-face {{ font-family: KatFace; src: url(data:font/otf;base64,{b64}) format('opentype'); }}</style><script>window.m = function () {{ var c = document.createElement('canvas').getContext('2d'); c.font = '40px KatFace, monospace'; return c.measureText('abcdefgh').width; }}; window.w0 = m(); document.fonts.ready.then(function (s) {{ var a = Array.from(s).map(function (f) {{ return f.family + '/' + f.style + '/' + f.weight + '/' + f.status; }}).join(); L('ready:' + (m() !== w0) + ':' + s.size + ':' + a + ':' + s.check('40px KatFace')); return s.load('40px KatFace'); }}).then(function (l) {{ L('load:' + l.length + ':' + (l[0] && l[0].family)); }});</script>"
+        );
+        let mut e = live_loop_engine(&head, "", "");
+        let want = "ready:true:1:KatFace/normal/400/loaded:true,load:1:KatFace";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): the settle driver reaches `ready` too (the resolver is a queued task, which settle runs).
+    #[test]
+    fn fontfaceset_ready_under_settle() {
+        let mut e = live_loop_engine("<script>document.fonts.ready.then(function () { L('ready:' + document.fonts.status); });</script>", "", "");
+        {
+            let js = e.js_engine.as_mut().unwrap();
+            crate::event_loop::settle(js, 200);
+        }
+        assert_eq!(live_loop_log(&e), "ready:loaded");
+    }
+
+    // ---- AETHERIMGLOADEVENT (LEDGER SR1217): the img element's load / error events, driven by the live loop (and once by settle) (named tail block) ----
+
+    /// AETHERIMGLOADEVENT (SR1217): a 1x1 GIF as a data: URL.
+    const IMG_LOAD_GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+    /// AETHERIMGLOADEVENT (SR1217): `new Image()` (never inserted) with load / error handlers and `src = SRC`, logging `set`
+    /// right after the setter; the load handler logs `complete` and the natural size it reads.
+    const IMG_LOAD_NEW: &str = "var i = new Image(); i.onload = function () { L('load:' + i.complete + ':' + i.naturalWidth + 'x' + i.naturalHeight); }; i.onerror = function () { L('error'); }; i.src = SRC; L('set')";
+
+    /// A 3x2 PNG as a data: URL.
+    fn img_load_png_3x2() -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): `new Image().onload` with a data: GIF fires once, after the setter returned, with
+    /// `complete` true and the natural size 1x1, though the image is never in the document (armed: the log stayed `set`);
+    /// re-setting the same `src` is a relevant mutation (HTML §4.8.4.3): a second `load`.
+    #[test]
+    fn img_load_event_new_image_data_gif_fires_once() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", &format!("'{IMG_LOAD_GIF}'")));
+        assert_eq!(live_loop_log(&e), "set", "queued as a task, never sync inside the setter");
+        assert_eq!(live_loop_frames(&mut e, "set,load:true:1x1", 50), "set,load:true:1x1", "armed: the log stayed `set`");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "set,load:true:1x1", "one load per source set");
+        e.js_engine.as_mut().unwrap().eval_string("i.src = i.src; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "set,load:true:1x1,load:true:1x1", 50), "set,load:true:1x1,load:true:1x1", "the same src set again loads again");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): a parser-inserted `<img>`'s `load` reaches a listener added after the img was parsed
+    /// (before its task ran), does not bubble, and runs before the window's `load`.
+    #[test]
+    fn img_load_event_parser_img_listener_before_window_load() {
+        let e = live_loop_engine(
+            "<script>addEventListener('load', function () { L('wl'); });</script>",
+            &format!("<img id=\"p\" src=\"{IMG_LOAD_GIF}\"><script>document.getElementById('p').addEventListener('load', function (x) {{ L('pl:' + x.bubbles + ':' + this.naturalWidth); }});</script>"),
+            "",
+        );
+        assert_eq!(live_loop_log(&e), "pl:false:1,wl", "the img's load, then the window's");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): an undecodable data: URL fires `error`, never `load`.
+    #[test]
+    fn img_load_event_broken_data_url_fires_error() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", "'data:image/gif;base64,AAAA'"));
+        assert_eq!(live_loop_frames(&mut e, "set,error", 50), "set,error");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "set,error", "error, never load");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): `src` reassigned (from the load handler) is a new load with its own natural size.
+    #[test]
+    fn img_load_event_src_reassigned_fires_again() {
+        let png = img_load_png_3x2();
+        let mut e = live_loop_engine("", "", &format!("var i = new Image(); i.onload = function () {{ L('l' + i.naturalWidth + 'x' + i.naturalHeight); if (i.naturalWidth == 1) {{ i.src = '{png}'; }} }}; i.src = '{IMG_LOAD_GIF}'"));
+        assert_eq!(live_loop_frames(&mut e, "l1x1,l3x2", 50), "l1x1,l3x2");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): an img made by innerHTML loads; the listener added after the task was queued still fires.
+    #[test]
+    fn img_load_event_inner_html_img_loads() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"d\"></div>",
+            &format!("var d = document.getElementById('d'); d.innerHTML = '<img src=\"{IMG_LOAD_GIF}\">'; d.firstChild.addEventListener('load', function () {{ L('ih'); }})"),
+        );
+        assert_eq!(live_loop_frames(&mut e, "ih", 50), "ih");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): the settle driver delivers the same load.
+    #[test]
+    fn img_load_event_settle_driver() {
+        let mut e = live_loop_engine("", "", &IMG_LOAD_NEW.replace("SRC", &format!("'{IMG_LOAD_GIF}'")));
+        crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        assert_eq!(live_loop_log(&e), "set,load:true:1x1");
+    }
+
+    /// AETHERIMGLOADEVENT (SR1217): http images through the one off-thread road, from a 127.0.0.1 server (the GIF; 404 for
+    /// /missing.gif): a `loading=lazy` img 3000px down fires nothing for 30 frames and loads once scrolled near; a script
+    /// image never inserted loads; a 404 fires `error`.
+    #[test]
+    fn img_load_event_http_lazy_and_script_fetch() {
+        use base64::Engine as _;
+        use std::io::{BufRead, Write};
+        let gif = base64::engine::general_purpose::STANDARD.decode(&IMG_LOAD_GIF["data:image/gif;base64,".len()..]).unwrap();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut first = String::new();
+                let _ = rd.read_line(&mut first);
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                if first.contains("/missing") {
+                    let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", gif.len()).as_bytes());
+                    let _ = c.write_all(&gif);
+                }
+            }
+        });
+        let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"><div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"/z.gif\"><script>document.getElementById('z').addEventListener('load', function () { L('lz'); }); document.getElementById('z').addEventListener('error', function () { L('lze'); });</script></body></html>";
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new()); // as the shell's load_page installs the page's store and base
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+        e.render_frame();
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(live_loop_log(&e), "", "a lazy image far below the viewport is not loaded");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "lz", 500), "lz", "the lazy image loads once scrolled near");
+        e.js_engine.as_mut().unwrap().eval_string("var n = new Image(); n.onload = function () { L('n'); }; n.onerror = function () { L('ne'); }; n.src = '/n.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "lz,n", 500), "lz,n", "an image outside the document is fetched and loads");
+        e.js_engine.as_mut().unwrap().eval_string("var m = new Image(); m.onload = function () { L('ml'); }; m.onerror = function () { L('m'); }; m.src = '/missing.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "lz,n,m", 500), "lz,n,m", "a 404 fires error");
+    }
+
     // ---- AETHERANIMATIONEVENTSSAMEFRAME (LEDGER SR1219): a frame's animation events go out in that frame, before its rAF callbacks; `finished` settles before `finish` (named tail block) ----
 
     /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): SR1216's live frames (`tick` + `render_frame`, 4 ms apart), answering each
