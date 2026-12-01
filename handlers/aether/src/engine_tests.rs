@@ -23104,30 +23104,27 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "as:1,slotchange:1,slotchange:2", 20), "as:1,slotchange:1,slotchange:2");
     }
 
-    /// (21) KNOWN DEFECT: shadow styles: `:host` sizes the host box (120px); a shadow `p` rule colours the shadow
-    /// paragraph and not a light-DOM one. Chromium: `(120, "rgb(0, 0, 0)|rgb(255, 0, 0)")`. Today: `(400, "rgb(0, 0, 0)|")`:
-    /// the light p is untouched (encapsulation holds) but the shadow tree is neither styled nor laid out. Cause: the
-    /// cascade and layout walk the light tree only (handlers/aether/src/dom/shadow.rs:4); `flat_children` (shadow.rs:511)
-    /// has no caller outside shadow.rs. Owed AETHER-SHADOW-RENDER.
+    /// (21) shadow styles: `:host` sizes the host box (120px); a shadow `p` rule colours the shadow paragraph and not a
+    /// light-DOM one. Chromium: `(120, "rgb(0, 0, 0)|rgb(255, 0, 0)")`. AETHERSHADOWRENDER (SR1262) flipped SR1256's known
+    /// defect: the box tree walks the flat tree and a shadow tree's `<style>` is scoped to it.
     #[test]
-    fn audit_js_shadow_style_encapsulation_host_known_defect() {
+    fn audit_js_shadow_style_encapsulation_host() {
         let mut e = audit_js_page("", "<div id=\"hs2\"></div><p id=\"lp\">light</p>", "var r2 = document.getElementById('hs2').attachShadow({ mode: 'open' }); r2.innerHTML = '<style>:host { display: block; width: 120px; } p { color: rgb(255, 0, 0); }</style><p id=\"sp\">shadow</p>'");
         live_loop_frames(&mut e, "never", 3);
         let w = e.box_of(&dom_by_id(&e, "hs2")).map(|b| b.2).unwrap_or(-1.0);
         let colours = audit_js_probe(&mut e, "getComputedStyle(document.getElementById('lp')).color + '|' + getComputedStyle(r2.querySelector('#sp')).color");
-        assert_eq!((w, colours.as_str()), (400.0, "rgb(0, 0, 0)|"));
+        assert_eq!((w, colours.as_str()), (120.0, "rgb(0, 0, 0)|rgb(255, 0, 0)"));
     }
 
-    /// (21) KNOWN DEFECT: a pointer click on a button inside an open shadow root is retargeted to the host at document;
-    /// composedPath()[0] is the button. Chromium: `rt:hs3:BUTTON`. Today: `rt::BODY`: the shadow button has no box (same
-    /// cause as `audit_js_shadow_style_encapsulation_host_known_defect`, dom/shadow.rs:4/:511), so the click hits body.
-    /// Retargeting itself is pinned by `audit_js_shadow_event_retargeting_script_click`. Owed AETHER-SHADOW-RENDER.
+    /// (21) a pointer click on a button inside an open shadow root is retargeted to the host at document;
+    /// composedPath()[0] is the button. Chromium: `rt:hs3:BUTTON`. AETHERSHADOWRENDER (SR1262) flipped SR1256's known
+    /// defect: the shadow button has a box, the hit is the button and the click takes the script-click path.
     #[test]
-    fn audit_js_shadow_event_retargeting_known_defect() {
+    fn audit_js_shadow_event_retargeting() {
         let mut e = audit_js_page("", "<div id=\"hs3\" style=\"display:inline-block\"></div>", "var r3 = document.getElementById('hs3').attachShadow({ mode: 'open' }); r3.innerHTML = '<button style=\"width:80px;height:30px\">b</button>'; document.addEventListener('click', function (e) { L('rt:' + e.target.id + ':' + e.composedPath()[0].tagName); })");
         live_loop_frames(&mut e, "never", 3);
         click_id(&mut e, "hs3");
-        assert_eq!(live_loop_frames(&mut e, "rt::BODY", 10), "rt::BODY");
+        assert_eq!(live_loop_frames(&mut e, "rt:hs3:BUTTON", 10), "rt:hs3:BUTTON");
     }
 
     /// (21) a script `click()` on a button inside an open shadow root is retargeted to the host at document;
@@ -30388,6 +30385,149 @@ hello!</pre>
         assert_eq!(live_loop_log(&e), "a:30,b:50,c:300", "read back in the same task, clamped");
         assert_eq!(live_loop_frames(&mut e, "a:30,b:50,c:300,ev:300", 30), "a:30,b:50,c:300,ev:300");
         assert_eq!(live_loop_frames(&mut e, "never", 5), "a:30,b:50,c:300,ev:300", "one scroll event");
+    }
+
+    // ---- AETHERSHADOWRENDER (LEDGER SR1262): shadow trees rendered, styled and hit through the flat tree (named tail block) ----
+
+    /// AETHERSHADOWRENDER (SR1262): SR1256's 400x300 live page with `setup` run, three frames laid out.
+    fn shadow_render_page(head: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        let mut e = audit_js_page(head, body, setup);
+        live_loop_frames(&mut e, "never", 3);
+        e
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): the element `#id` of the shadow tree of the light host `#host`.
+    fn shadow_render_in(e: &crate::AetherEngine, host: &str, id: &str) -> crate::dom::NodeRef {
+        let root = dom_by_id(e, host).shadow_root().expect("shadow root");
+        root.descendants().find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id))).unwrap_or_else(|| panic!("{host}/#{id}"))
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a shadow root's content has a box and paints, open and closed alike.
+    #[test]
+    fn shadow_render_host_content_paints() {
+        for mode in ["open", "closed"] {
+            let setup = format!("window.r = document.getElementById('sh').attachShadow({{ mode: '{mode}' }}); r.innerHTML = '<div id=\"g\" style=\"width:50px;height:40px;background:rgb(0,128,0)\"></div>'");
+            let e = shadow_render_page("", "<div id=\"sh\"></div>", &setup);
+            let g = e.document.as_ref().unwrap().descendants().find(|n| n.shadow_root().is_some()).and_then(|h| h.shadow_root()).and_then(|r| r.descendants().find(|n| n.is_element())).expect("shadow div");
+            assert_eq!(e.box_of(&g), Some((0.0, 0.0, 50.0, 40.0)), "{mode}");
+            assert_eq!(imgalt_px(&e, 10, 10), (0, 128, 0), "{mode}");
+        }
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a host's light child that no slot takes has no box and paints nothing.
+    #[test]
+    fn shadow_render_unslotted_light_child_has_no_box() {
+        let e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:30px;background:rgb(255,0,0)\">x</p></div>", "var r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<div style=\"height:20px\"></div>'");
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None);
+        assert_eq!(imgalt_px(&e, 5, 25), (255, 255, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a bare `attachShadow` on a laid-out host re-renders (js/shadow.rs touches): its light child
+    /// leaves the box tree.
+    #[test]
+    fn shadow_render_bare_attach_relayouts() {
+        let mut e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:30px;background:rgb(255,0,0)\">x</p></div>", "");
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 0, 0), "painted before the attach");
+        js_page_eval(&mut e, "document.getElementById('sh').attachShadow({ mode: 'open' }); ''");
+        live_loop_frames(&mut e, "never", 3);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): slotted light children lay out at their slots in SHADOW-tree order (named before default
+    /// here though the light order is the reverse), and a slot nothing is assigned to shows its fallback.
+    #[test]
+    fn shadow_render_slots_place_light_children() {
+        let body = "<div id=\"sh\"><span id=\"d\" style=\"display:block;height:10px;background:rgb(255,0,0)\"></span><span id=\"a\" slot=\"a\" style=\"display:block;height:10px;background:rgb(0,0,255)\"></span></div>";
+        let setup = "var r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<div style=\"height:10px\"></div><slot name=\"a\"></slot><div style=\"height:10px\"></div><slot></slot><slot name=\"z\"><i id=\"fb\" style=\"display:block;height:10px;background:rgb(0,128,0)\"></i></slot>'";
+        let e = shadow_render_page("", body, setup);
+        let y = |n: &crate::dom::NodeRef| e.box_of(n).map(|b| b.1);
+        assert_eq!((y(&dom_by_id(&e, "a")), y(&dom_by_id(&e, "d")), y(&shadow_render_in(&e, "sh", "fb"))), (Some(10.0), Some(30.0), Some(40.0)));
+        assert_eq!((imgalt_px(&e, 5, 15), imgalt_px(&e, 5, 35), imgalt_px(&e, 5, 45)), ((0, 0, 255), (255, 0, 0), (0, 128, 0)));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a manual `slot.assign()` re-renders (js/shadow.rs touches): the light child gets its box.
+    #[test]
+    fn shadow_render_manual_assign_relayouts() {
+        let mut e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:20px;background:rgb(0,0,255)\">x</p></div>", "window.r = document.getElementById('sh').attachShadow({ mode: 'open', slotAssignment: 'manual' }); r.innerHTML = '<slot></slot>'");
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None, "manual: nothing assigned yet");
+        js_page_eval(&mut e, "r.querySelector('slot').assign(document.getElementById('lc')); ''");
+        live_loop_frames(&mut e, "never", 3);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")).map(|b| b.3), Some(20.0));
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): scoping: a document `p` rule and a document `::before` do not reach inside; `:host(.k)`
+    /// matches only a host with the class and beats `:host`; an outer `.o` rule beats the inner `:host(.k)` on the host at
+    /// equal importance though its specificity is lower (the cascade's context).
+    #[test]
+    fn shadow_render_style_scoped_and_host() {
+        let head = "<style>p { color: rgb(0, 0, 255); } .x::before { content: 'LEAK'; } .o { width: 50px; }</style>";
+        let body = "<div id=\"h1\" class=\"k\"></div><div id=\"h2\"></div><div id=\"h3\" class=\"k o\"></div>";
+        let setup = "['h1', 'h2', 'h3'].forEach(function (id) { var r = document.getElementById(id).attachShadow({ mode: 'open' }); r.innerHTML = '<style>:host { display: block; width: 200px; } :host(.k) { width: 100px; } .x { display: block; }</style><p id=\"sp\">s</p><span class=\"x\" id=\"sx\"></span>'; window['r_' + id] = r; })";
+        let mut e = shadow_render_page(head, body, setup);
+        let w = |e: &crate::AetherEngine, id: &str| e.box_of(&dom_by_id(e, id)).map(|b| b.2);
+        assert_eq!((w(&e, "h1"), w(&e, "h2"), w(&e, "h3")), (Some(100.0), Some(200.0), Some(50.0)));
+        assert_eq!(e.box_of(&shadow_render_in(&e, "h1", "sx")).map(|b| b.3), Some(0.0), "no document ::before inside (an empty block)");
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r_h1.querySelector('#sp')).color"), "rgb(0, 0, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): `::slotted(span)` styles a slotted light span (getComputedStyle reports it), not a shadow span.
+    #[test]
+    fn shadow_render_slotted_rule() {
+        let setup = "window.r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<style>::slotted(span) { color: rgb(255, 0, 0); } span { color: rgb(0, 128, 0); }</style><slot></slot><span id=\"ss\">s</span>'";
+        let mut e = shadow_render_page("", "<div id=\"sh\"><span id=\"ls\">l</span></div>", setup);
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(document.getElementById('ls')).color + '|' + getComputedStyle(r.querySelector('#ss')).color"), "rgb(255, 0, 0)|rgb(0, 128, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a custom property set on the host's ancestor reaches a shadow rule's var() (pixel), and an
+    /// inherited colour flows through the host into the shadow tree.
+    #[test]
+    fn shadow_render_custom_property_and_inheritance() {
+        let setup = "window.r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<style>p { margin: 0; height: 10px; background: var(--c); }</style><p></p><b id=\"sb\">y</b>'";
+        let mut e = shadow_render_page("", "<div style=\"--c: rgb(255, 0, 0); color: rgb(0, 0, 255)\"><div id=\"sh\"></div></div>", setup);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 0, 0));
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r.querySelector('#sb')).color"), "rgb(0, 0, 255)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a pointer click on a SLOTTED light button targets that button (it is in the light tree).
+    #[test]
+    fn shadow_render_click_slotted_light_button() {
+        let setup = "document.getElementById('sh').attachShadow({ mode: 'open' }).innerHTML = '<div style=\"height:20px\"></div><slot></slot>'; document.addEventListener('click', function (e) { L('t:' + e.target.id); })";
+        let mut e = shadow_render_page("", "<div id=\"sh\"><button id=\"lb\" style=\"width:80px;height:30px\">b</button></div>", setup);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lb")).map(|b| b.1), Some(20.0));
+        click_id(&mut e, "lb");
+        assert_eq!(live_loop_frames(&mut e, "t:lb", 10), "t:lb");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a host inside a shadow tree: each tree paints and keeps its own styles.
+    #[test]
+    fn shadow_render_nested_roots() {
+        let setup = "window.r = document.getElementById('o').attachShadow({ mode: 'open' }); r.innerHTML = '<style>p { color: rgb(255, 0, 0); }</style><p id=\"op\">o</p><div id=\"in\"></div>'; window.ir = r.querySelector('#in').attachShadow({ mode: 'open' }); ir.innerHTML = '<style>p { color: rgb(0, 128, 0); }</style><p id=\"ip\" style=\"height:12px\">i</p>'";
+        let mut e = shadow_render_page("", "<div id=\"o\"></div>", setup);
+        let inner = shadow_render_in(&e, "o", "in").shadow_root().and_then(|r| r.descendants().find(|n| n.is_element() && n.local_name().as_deref() == Some("p"))).expect("inner p");
+        assert_eq!(e.box_of(&inner).map(|b| b.3), Some(12.0));
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r.querySelector('#op')).color + '|' + getComputedStyle(ir.querySelector('#ip')).color"), "rgb(255, 0, 0)|rgb(0, 128, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a page with no shadow root makes ZERO flat-tree walks across load, a script relayout and
+    /// frames, and paints the same pixels before and after a shadow page ran on the same thread.
+    #[test]
+    fn shadow_render_no_shadow_page_untouched() {
+        let body = "<div style=\"width:60px;height:20px;background:rgb(0,0,255)\"></div><p id=\"t\">text</p>";
+        let w0 = crate::layout::flat_walks();
+        let mut a = shadow_render_page("", body, "document.getElementById('t').textContent = 'changed'");
+        live_loop_frames(&mut a, "never", 3);
+        assert_eq!(crate::layout::flat_walks(), w0, "no flat walk on a page without shadow roots");
+        let before = a.surface().to_vec();
+        let s = shadow_render_page("", "<div id=\"sh\"></div>", "document.getElementById('sh').attachShadow({ mode: 'open' }).innerHTML = '<p>s</p>'");
+        assert!(crate::layout::flat_walks() > w0, "the shadow page walks the flat tree");
+        let w1 = crate::layout::flat_walks();
+        let mut b = shadow_render_page("", body, "document.getElementById('t').textContent = 'changed'");
+        live_loop_frames(&mut b, "never", 3);
+        assert_eq!(crate::layout::flat_walks(), w1);
+        assert!(b.surface() == before.as_slice(), "identical pixels");
+        drop(s);
     }
 }
 

@@ -516,3 +516,17 @@ fn rewrite_host(s: &str) -> Option<String> {
     }
     changed.then_some(out)
 }
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): the cascade's door to the `:host` rewrite (named tail block) ----
+
+impl Selectors {
+    /// AETHERSHADOWRENDER (SR1262): a shadow tree's sheet text with `:host` / `:host(<compound>)` rewritten exactly as
+    /// [`Selectors::compile`] rewrites a selector (this module is private to `dom`; the cascade reaches it through the
+    /// re-exported type). None when the text names no `:host`.
+    pub(crate) fn host_rewritten(sheet: &str) -> Option<String> {
+        rewrite_host(sheet)
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): [`HOST_MARK`], the attribute only the in-scope host reports.
+    pub(crate) const HOST_MARK: &'static str = HOST_MARK;
+}
