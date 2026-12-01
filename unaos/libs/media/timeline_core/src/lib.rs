@@ -6973,7 +6973,7 @@ impl Timeline {
 // `ripple` `ripple_trim_out`, so what follows on its track moves) on ONE running value. Neither op reorders clips, so the
 // picks stay valid across the fold. A neighbour in the way (`Overlap`), a source with no more (`OutOfSource`), fades
 // longer than the new length (`Fade`) or a transition the trim breaks (`Transition` / `Handle`) refuses the whole set by
-// the op's own named error; a length under 1 is `EditError::Duration`. 1x only on this cut (NLE-CLIP-DURATION-RATE).
+// the op's own named error; a length under 1 is `EditError::Duration`. A rated or reversed clip: STRIACLIPDURATIONRATE (SR9850).
 impl Timeline {
     /// STRIACLIPDURATION: every clip in `picks` (`(track, index)`) `len` ticks long by its out edge, as ONE edit.
     pub fn set_duration(&self, picks: &[(usize, usize)], len: i64, ripple: bool) -> Result<Timeline, EditError> {
@@ -6986,6 +6986,7 @@ impl Timeline {
         let mut tl = self.clone();
         for (track, idx) in sorted {
             let c = *tl.tracks.get(track).ok_or(EditError::NoTrack)?.clips.get(idx).ok_or(EditError::NoClip)?;
+            if c.rate_q16 != 0x1_0000 || c.reverse { tl = rated_duration(&tl, track, idx, c, len, ripple)?; continue; } // STRIACLIPDURATIONRATE (SR9850): a rated or reversed clip by its timeline out edge (file tail)
             let out = c.src_in + len;
             tl = if ripple { tl.ripple_trim_out(track, idx, out)? } else { tl.trim_out(track, idx, out)? };
         }
@@ -8077,5 +8078,38 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIACLIPDURATIONRATE (LEDGER SR9850): a rated or reversed clip set by its timeline out edge (named tail block) ----
+// SR9286's `set_duration` took the asked length as SOURCE ticks (`src_in + len`): a fast clip came out short, a slow one
+// long, and on a reversed clip (SR9067) `trim_out` moves the START (`trimmed_at` anchors on the source edge the start
+// shows), so the clip grew the wrong side even at 1x. A rated or reversed pick now takes `rated_span`: the source span
+// whose timeline length (THE `Clip::len` road, `rated_len`) is the asked one, the largest such, `scale_q16(len)`. A slow
+// clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::Rate` as `cut_clean`
+// refuses an off-grid cut (its Display text reads false here: NLE-RATE-OFFGRID-TEXT). The span is laid on the source edge
+// the timeline END shows: forward `src_out` through `trim_out` / `ripple_trim_out`, reversed `src_in` through `trim_in` /
+// `ripple_trim_in` (both keep `at` on a reversed clip). The 1x forward path is SR9286's, unchanged.
+// Fold note (NLE-RATED-SPAN-ONE): SR9845's `fill_src_delta` (editor.rs, exec-rmbp-striafillgaprate) words the same span
+// (`scale_q16(want)`, `rated_len(n) != want` refused `Rate`); at the fold its two lines become
+// `let n = crate::rated_span(&c, want)?;`, one conversion for fill and duration.
+
+/// STRIACLIPDURATIONRATE: the source span whose timeline length at `c`'s rate is exactly `want`; `Rate` when none.
+pub(crate) fn rated_span(c: &Clip, want: i64) -> Result<i64, EditError> {
+    let n = scale_q16(want, eff_rate(c.rate_q16));
+    if rated_len(n, c.rate_q16) != want {
+        return Err(EditError::Rate);
+    }
+    Ok(n)
+}
+
+/// STRIACLIPDURATIONRATE: clip `idx` of `track` (its value `c`, rated or reversed) `len` timeline ticks long by its
+/// timeline out edge (`ripple`: the rest of its track follows), through the trim op of the source edge that edge shows.
+fn rated_duration(tl: &Timeline, track: usize, idx: usize, c: Clip, len: i64, ripple: bool) -> Result<Timeline, EditError> {
+    let n = rated_span(&c, len)?;
+    match (c.reverse, ripple) {
+        (false, false) => tl.trim_out(track, idx, c.src_in + n),
+        (false, true) => tl.ripple_trim_out(track, idx, c.src_in + n),
+        (true, false) => tl.trim_in(track, idx, c.src_out - n),
+        (true, true) => tl.ripple_trim_in(track, idx, c.src_out - n),
     }
 }
