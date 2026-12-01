@@ -14972,8 +14972,8 @@ fn strianormalizelufsmore_progress_line_and_the_peak_scan() {
     println!("strianormalizelufsmore: {shown} progress lines");
 }
 
-/// Rule: `clip_alone` builds every track as `add_track` does (mute, solo and track gain at their defaults when they
-/// fold), with only the one clip on its own track.
+/// Rule: `clip_alone` builds every track as `add_track` does (mute, solo, track gain and lock at their defaults), with
+/// only the one clip on its own track.
 #[test]
 fn strianormalizelufsmore_clip_alone_tracks_are_fresh() {
     let (tl, _) = stria::nle_face::synth_fixture();
@@ -35236,4 +35236,35 @@ fn striatcntsc24new_from_media_ntsc() {
     let (plain, _) = Sources::from_media("P", &file, 25).unwrap().unwrap();
     assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "an exact 24 fps reel keeps 1/25");
     println!("striatcntsc24new: 23.976 reel at fps 25 -> 1001/24000, clip 0..24, * UNA NTSC, reads back; 24 fps reel -> 1/25");
+}
+// ---- STRIANORMALIZEMUTEFIELD (LEDGER SR10135): the literal muted track reaches the normalize measure unmuted (named tail block) ----
+
+/// Rule (NLE-NORMALIZE-LUFS-MUTE-FIELD-TEST): a clip on a track with `Track.muted` set is measured alone as if unmuted
+/// (`clip_alone` rebuilds tracks through `add_track`): the alone timeline's track is unmuted, the reading equals the
+/// unmuted one on both normalize passes, and `normalize lufs -20` sets the same gain, the track left muted. Hand-worked
+/// (range 0..20: `Clip::new(a, 13, 33, 0)` at tick 0; active tracks [0]); written, not run.
+#[test]
+fn strianormalizemutefield_muted_track_is_measured() {
+    let (mut face, _) = strianormalize_face();
+    let srcs = stria::nle_face::synth_fixture().1;
+    let mut tl = face.state.timeline.clone();
+    tl.tracks[1].muted = true;
+    assert_eq!(tl.active_tracks().collect::<Vec<_>>(), vec![0], "the muted audio track is out of the mix");
+    let (alone, range) = stria::nle::clip_alone(&tl, 1, 0).unwrap();
+    assert_eq!(range, 0..20);
+    assert!(!alone.tracks[1].muted, "the alone track is fresh");
+    let plain = stria::nle::loudness_clip(&face.state.timeline, 1, 0, &srcs, None).unwrap();
+    assert!(plain.is_some(), "the unmuted clip reads");
+    assert_eq!(stria::nle::loudness_clip(&tl, 1, 0, &srcs, None).unwrap(), plain, "the muted clip reads the same");
+    let gated = stria::nle_face::normalize_lufs_read(&face.state.timeline, 1, 0, &srcs, None, -6500).unwrap();
+    assert_eq!(stria::nle_face::normalize_lufs_read(&tl, 1, 0, &srcs, None, -6500).unwrap(), gated, "the gate's second pass too");
+    let mut muted = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), srcs, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    muted.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize lufs -20"));
+    assert!(muted.verb("normalize lufs -20"));
+    assert_eq!(muted.last_error, None, "a success is not an error");
+    assert!(muted.note.as_deref().is_some_and(|n| n.starts_with("normalize: lufs ")), "{:?}", muted.note);
+    assert_eq!(muted.state.selected().unwrap().gain_cdb, face.state.selected().unwrap().gain_cdb, "the same gain");
+    assert!(muted.state.timeline.tracks[1].muted, "the track stays muted");
+    println!("strianormalizemutefield: muted A1 -> gain {} cdB", muted.state.selected().unwrap().gain_cdb);
 }
