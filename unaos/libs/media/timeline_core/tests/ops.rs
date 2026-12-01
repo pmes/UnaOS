@@ -9369,3 +9369,83 @@ fn striaalignlinkedcross_true_collision_refused() {
     assert_eq!(st.verb("align-end-here"), Some(Err(EditError::Overlap)));
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAALIGNLEADCROSS (LEDGER SR9872): a leader into a rider's old spot, the op retried with the riders parked (named tail block) ----
+
+/// V1 (0) at `v1` linked (group 1) to A1 (2) [20, 30); V2 (1) [20, 30) and A1's [50, 60) unlinked.
+fn striaalignleadcross_tl(v1: i64) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, v1)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 20)];
+    tl.tracks[2].clips = vec![Clip::new(a, 0, 10, 20), Clip::new(a, 0, 10, 50)];
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (2, 0)], 1).unwrap()
+}
+
+/// align-start to V2: the A1 pick lands at 20 where V1's rider sat (before: refused `Overlap` by the op), the rider
+/// rides V1's +20 to 40; ONE undo step, the primary kept.
+#[test]
+fn striaalignleadcross_leader_into_rider_spot() {
+    let tl = striaalignleadcross_tl(0);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(2, 1).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(0, 0), (1, 0), (2, 0), (2, 1)]));
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    let t = &st.timeline;
+    assert_eq!(t.tracks[0].clips[0].at, 20, "V1 starts at the primary's start");
+    let a1: Vec<(i64, u32)> = t.tracks[2].clips.iter().map(|c| (c.at, c.group)).collect();
+    assert_eq!(a1, vec![(20, 0), (40, 1)], "the leader took the rider's old spot, the rider rode +20");
+    assert_eq!((st.undo_depth(), st.selection), (1, Some((1, 0))));
+}
+
+/// V1 already at 20, so its rider does not move: the A1 pick still lands on it, a true end-state collision: `Overlap`,
+/// whole; the retry's park leaves nothing behind (no step).
+#[test]
+fn striaalignleadcross_still_rider_refused() {
+    let tl = striaalignleadcross_tl(20);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(2, 1).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!(st.verb("align-start"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// `butt` with a rider BETWEEN its two A1 picks: the between-picks rule still refuses `Overlap` (no retry), no step.
+#[test]
+fn striaalignleadcross_butt_between_kept() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 20)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 20), Clip::new(a, 0, 10, 40)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 0), (1, 1)], 1).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.select_add(1, 2).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (1, 1), (1, 2)]);
+    assert_eq!(st.verb("butt"), Some(Err(EditError::Overlap)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// The no-retry road: a word whose op succeeds gives the op's value with the rider moved by its leader's delta and the
+/// op's landings followed by the rider's, as before this block (SR9832's pair under align-end to V2).
+#[test]
+fn striaalignleadcross_no_retry_same() {
+    let tl = striaalignlinked_pair();
+    let (op_tl, op_l) = tl.align_to((1, 0), &[(0, 0), (1, 0)], true).unwrap();
+    assert_eq!(op_l, vec![(0, 50)]);
+    let mut want = op_tl.clone();
+    want.tracks[2].clips[0].at = 50;
+    let got = tl.align_ride(&[(0, 0), (1, 0), (2, 0)], Some((1, 0)), true, |t, p| t.align_to((1, 0), p, true)).unwrap();
+    assert_eq!(got, (want, vec![(0, 50), (2, 50)]));
+}

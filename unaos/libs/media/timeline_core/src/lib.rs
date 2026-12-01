@@ -8103,7 +8103,7 @@ impl Timeline {
 impl Timeline {
     /// STRIAALIGNLINKED: `op` (an align op) run on the leaders of `picks`, then each rider moved by its leader's delta;
     /// returns the value and the op's landings followed by the riders'.
-    pub fn align_ride(&self, picks: &[(usize, usize)], primary: Option<(usize, usize)>, stay: bool, op: impl FnOnce(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+    pub fn align_ride(&self, picks: &[(usize, usize)], primary: Option<(usize, usize)>, stay: bool, op: impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
         let mut picks = picks.to_vec();
         picks.sort_unstable();
         picks.dedup();
@@ -8136,7 +8136,7 @@ impl Timeline {
         if !riders.is_empty() && leaders.iter().all(|&p| on_stay(p)) {
             return Ok((self.clone(), Vec::new()));
         }
-        let (mut tl, mut landed) = op(self, &leaders)?;
+        let (mut tl, mut landed, pre) = self.align_lead(&leaders, &riders, primary, &op)?; // STRIAALIGNLEADCROSS (SR9872): on the op's Overlap, retried once with every rider parked (lib.rs tail)
         let mut delta: Vec<((usize, usize), i64)> = Vec::new();
         for t in 0..self.tracks.len() {
             let mut ats: Vec<i64> = landed.iter().filter(|l| l.0 == t).map(|l| l.1).collect();
@@ -8154,6 +8154,7 @@ impl Timeline {
             moves.push((r.0, c.at, d));
         }
         moves.sort_by_key(|&(t, at, d)| if d < 0 { (0u8, at, t) } else { (1u8, -at, t) });
+        tl.align_unpark(&mut moves, pre)?; // STRIAALIGNLEADCROSS (SR9872): a retried word's riders back from the retry's park (lib.rs tail)
         let mut still: Vec<(usize, i64)> = Vec::new();
         let park = tl.align_park(&moves)?; // STRIAALIGNLINKEDCROSS (SR9863): the moving riders parked past the value first (lib.rs tail)
         for (t, at, d) in moves {
@@ -8206,5 +8207,74 @@ impl Timeline {
         }
         *self = self.move_riding(&picks, p)?;
         Ok(p)
+    }
+}
+
+// ---- STRIAALIGNLEADCROSS (LEDGER SR9872): a leader into a rider's old spot, the op retried with the riders parked (named tail block) ----
+// NLE-ALIGN-LINKED-LEADCROSS. `align_ride` runs the leaders' op FIRST with every rider in its old place, so a LEADER that
+// must land where a rider of another group still sits on its track was refused `Overlap` although the end state is legal
+// (align-start to V2 [20, 30) with V1 [0, 10) linked to A1 [20, 30) and an A1 pick at [50, 60)). The op still runs first,
+// as before; ONLY on its `Overlap` is it retried once on a value in which every rider (moving or not) is parked past the
+// value in ONE `move_riding` by `align_lead_park` (twice the value's end, the ONE park distance and its overflow check:
+// a parked end is at most three times the end), the leaders found there by position (`clip_at` on each one's original
+// `at`: leaders never park). The ops read the riders only through indices: a leader behind a rider on its track (found by
+// position), a rider BETWEEN two leaders on its track (`butt`'s between-picks rule) and a rider AHEAD of the primary on
+// its track (`butt`'s captured `sel` orders its landings; `align_to`'s primary track holds no rider under `stay`); for the
+// last two the retry is not tried and the op's `Overlap` stands (owed NLE-ALIGN-LINKED-LEADCROSS-AHEAD). Every retry
+// failure returns that first `Overlap`, so a word that succeeded or was refused before this block is byte-identical
+// (no retry, distance 0). After a retry the parent's zip runs on the original value as before; `align_unpark` then sends
+// every rider that does not move back by the distance in ONE `move_riding` (a leader on its spot: a true end-state
+// collision, `Overlap`) and rewrites every mover's `(track, at, delta)` to `(track, at + pre, delta - pre)`, so the
+// parent's `align_park` finds it at its park and the parent's walk lands it at its original `at + delta`.
+impl Timeline {
+    /// STRIAALIGNLEADCROSS: the retry's park distance, twice the value's end; `None` when nothing parks or a parked end
+    /// (at most three times the end) would not fit i64.
+    fn align_lead_park(&self) -> Option<i64> {
+        let e = self.end();
+        e.checked_mul(3).and(e.checked_mul(2)).filter(|&p| p > 0)
+    }
+    /// STRIAALIGNLEADCROSS: `op` on the leaders; on its `Overlap` retried once with every rider parked by
+    /// [`Timeline::align_lead_park`]; returns the op's value and landings and the park distance (0: no retry).
+    fn align_lead(&self, leaders: &[(usize, usize)], riders: &[((usize, usize), Option<(usize, usize)>)], primary: Option<(usize, usize)>, op: &impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>, i64), EditError> {
+        match op(self, leaders) {
+            Ok((tl, landed)) => return Ok((tl, landed, 0)),
+            Err(EditError::Overlap) => {}
+            Err(e) => return Err(e),
+        }
+        let parked: Vec<(usize, usize)> = riders.iter().map(|r| r.0).collect();
+        let between = |&(t, i): &(usize, usize)| leaders.iter().any(|l| l.0 == t && l.1 < i) && leaders.iter().any(|l| l.0 == t && l.1 > i);
+        let ahead = |&(t, i): &(usize, usize)| primary.is_some_and(|p| p.0 == t && p.1 > i);
+        if parked.is_empty() || parked.iter().any(|r| between(r) || ahead(r)) {
+            return Err(EditError::Overlap);
+        }
+        let Some(p) = self.align_lead_park() else { return Err(EditError::Overlap) };
+        let Ok(tl) = self.move_riding(&parked, p) else { return Err(EditError::Overlap) };
+        let mut found: Vec<(usize, usize)> = Vec::with_capacity(leaders.len());
+        for &(t, i) in leaders {
+            let at = self.tracks.get(t).and_then(|tr| tr.clips.get(i)).ok_or(EditError::Overlap)?.at;
+            found.push((t, tl.clip_at(t, at).ok_or(EditError::Overlap)?));
+        }
+        let (tl, landed) = op(&tl, &found).map_err(|_| EditError::Overlap)?;
+        Ok((tl, landed, p))
+    }
+    /// STRIAALIGNLEADCROSS: after a retry parked by `pre`, every rider of `moves` that does not move goes back by `pre`
+    /// in one `move_riding`, every mover's tuple is rewritten to its park; `pre` 0: nothing.
+    fn align_unpark(&mut self, moves: &mut [(usize, i64, i64)], pre: i64) -> Result<(), EditError> {
+        if pre == 0 {
+            return Ok(());
+        }
+        let mut back: Vec<(usize, usize)> = Vec::new();
+        for m in moves.iter_mut() {
+            if m.2 == 0 {
+                back.push((m.0, self.clip_at(m.0, m.1 + pre).ok_or(EditError::NoClip)?));
+            } else {
+                m.1 += pre;
+                m.2 -= pre;
+            }
+        }
+        if !back.is_empty() {
+            *self = self.move_riding(&back, -pre)?;
+        }
+        Ok(())
     }
 }
