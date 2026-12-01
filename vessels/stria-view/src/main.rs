@@ -626,6 +626,7 @@ fn transport() -> TetraNode {
         button("transition-prev", "Trans <"), button("transition-next", "Trans >"), // STRIASELECTTRANSITIONS (SR9291): step the transition selection in (tick, track) order, the playhead at its cut
         button("match-attrs", "Match Attrs"), // STRIAMATCHATTRS (SR9295): the primary clip's gain / fades / opacity onto the other selected clips (THE `match-attrs` verb)
         button("duration-", "Dur -"), button("duration+", "Dur +"), // STRIADURATIONFACE (SR9302): every selected clip one frame shorter / longer (THE `duration-` / `duration+` verbs)
+        button("duration-ripple", "Dur - Ripple"), button("duration+ripple", "Dur + Ripple"), // STRIACLIPDURSTEPRIPPLEBUTTONS (SR9897): the same steps with ripple, what follows on each clip's track moves with it (THE VERBS words `duration-ripple` / `duration+ripple`, read as `duration- ripple` / `duration+ ripple`)
         button("align-start", "Align Start"), button("align-end", "Align End"), // STRIAALIGNCLIPS (SR9306): the selection aligned to the primary clip's start / end
         button("play-marks", "Play Marks"), // STRIAPLAYMARKS (SR9313): the marked range once, stopping at the out mark (THE `play-marks` verb)
         button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), button("gap-close-all", "Close Gaps"), button("gap-close-tracks", "Close All Gaps"), button("gap-close-sync", "Close Sync Gaps"), button("gaps", "Gaps ?"), // STRIAGAPSNOTE (SR9416): the gaps note, read-only (THE `gaps` verb); STRIAGAPCLOSETRACKS (SR9351): every gap on every track (THE `gap-close-tracks` verb); STRIAGAPCLOSEALL (SR9329): every gap of the track (THE `gap-close-all` verb); STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
@@ -8592,5 +8593,39 @@ mod striaclipdurstepripple_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.state.timeline.tracks[0].clips[2].at, 25);
         println!("striaclipdurstepripple: duration+:ripple then duration-:ripple -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIACLIPDURSTEPRIPPLEBUTTONS (LEDGER SR9897): the Dur - Ripple / Dur + Ripple buttons (named tail block) ----
+#[cfg(test)]
+mod striaclipdurstepripplebuttons_tests {
+    use super::*;
+
+    /// The two ripple step buttons sit right after the plain step buttons, each firing its own VERBS word (the row still
+    /// one button per VERBS word plus the help field, `help` still last); `--do at:12:0,duration+ripple` grows the clicked
+    /// B[0,10)@10 one tick and A[23,33)@25 follows to 26, no error; `duration-ripple` puts A back at 25.
+    #[test]
+    fn striaclipdurstepripplebuttons_row_buttons() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        assert_eq!(row.len(), nle_face::VERBS.len() + 1);
+        let ids: Vec<&str> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.as_str()) } else { None }).collect();
+        assert!(ids.windows(4).any(|w| w == ["duration-", "duration+", "duration-ripple", "duration+ripple"]), "beside the step buttons");
+        assert_eq!(ids.last(), Some(&"help"));
+        for (want, want_label) in [("duration-ripple", "Dur - Ripple"), ("duration+ripple", "Dur + Ripple")] {
+            assert!(nle_face::VERBS.contains(&want), "{want} is a VERBS word");
+            let b = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == want)).expect("the button");
+            let TetraNode::Button { label, action: SMessage::Input { target, text }, .. } = b else { panic!("not an Input button") };
+            assert_eq!((label.as_str(), target.as_str(), text.as_str()), (want_label, SURFACE, want));
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,duration+ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+        let errors = drive(&mut face, "duration-ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 25);
+        println!("striaclipdurstepripplebuttons: duration+ripple then duration-ripple -> {:?}", face.message_text());
     }
 }
