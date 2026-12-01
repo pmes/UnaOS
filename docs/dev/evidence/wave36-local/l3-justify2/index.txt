@@ -1,4 +1,4 @@
-l3-justify2 — SR9682b AETHERJUSTIFYDECO (answers l3-justifymeasure/measure.md, MEASURE: FAIL on 2d60b2de2)
+l3-justify2 — SR10083 AETHERJUSTIFYDECO (answers l3-justifymeasure/measure.md, MEASURE: FAIL on 2d60b2de2)
 branch exec-l3-justify2, base 2d60b2de2, code commit 581396c82; local seat; 2026-11-30 / 2026-12-01
 
 Every run: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6 ./arroyo test <wall>
@@ -28,3 +28,16 @@ cut by the wall (the kernel links no layout_core; the mutation was ring-3 and la
 Notes: in r3 `runs` fires because the unjustified line is one fragment (want=1), not from an ink change; r4 drives
 `runs` through the ink (5 of 6). In r8 the layout clause reads no line-1 fragments when lines != 2 (want=0).
 mbench and awk number lines differently when a capture holds bare CR bytes (r5: awk NR 5952, mbench @5958 for the same line).
+
+Third pass (code 9cf8b8f56, answers l3-justify2measure/measure.md MEASURE: FAIL on 581396c82); design j3-design.md
+Every run: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6 ./arroyo test 900; one QEMU at a time, uptime read before each (j3-run-*.txt).
+j3-run-<tag>.txt: banner, arroyo rc and verdict lines, sidecar, gate lines +-5, completion line, hand replay rc and justify rows, artifact count.
+j3-mutation-<tag>.diff: the mutation (paint.rs), reverted with git apply -R, git diff empty before the next run.
+run   mutation                                   paint line
+g1    none (fix, before the code commit)         PASS; complete (line 5992); arroyo rc=1; replay rc=1
+m1    branch's original mark line (x1 = x + span) reason=plain-mark; complete (line 9615); arroyo rc=1; replay rc=1
+m2    find fill x1 + 10 px                       reason=find-over,plain-mark; complete (line 6006); arroyo rc=1; replay rc=1
+m3    underline + 20 px                          reason=ul-over; complete (line 5935); arroyo rc=1; replay rc=1
+m4    glyphs drawn 3 px right                    reason=ragged-ink,plain-mark; complete (line 6102); arroyo rc=1; replay rc=1
+g2    none (code commit 9cf8b8f56)               PASS; complete (line 5856); arroyo rc=1; replay rc=1
+r6b-panic.txt: the r6b serial excerpt (not counted, not diagnosed).

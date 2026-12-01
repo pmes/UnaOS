@@ -1,0 +1,11 @@
+--- a/unaos/crates/user-aether/src/paint.rs
++++ b/unaos/crates/user-aether/src/paint.rs
+@@ -401,7 +401,7 @@
+                     let mut white: Option<(f32, &str)> = None;
+                     for m in marks.into_iter().flatten().filter(|m| m.frag == fi && m.e > m.s && m.e <= s.len()) {
+                         let caret = |b: usize| if b == 0 { 0.0 } else { cx.fonts.0.borrow_mut().measure(&s[..b], tink.sel, tink.size) };
+-                        let x1 = if m.e == s.len() { ox + fx + caret(m.e) + (span - *width) } else { ox + fx + caret(m.e) };
++                        let x1 = if m.e == s.len() { ox + fx + span } else { ox + fx + caret(m.e) };
+                         let (x0, x1) = (ox + fx + caret(m.s), x1);
+                         let (top, lh) = layout_core::hit::line_of(il, *baseline).map(|(_, t, h)| (t, h)).unwrap_or((baseline - tink.size, tink.size * 1.25));
+                         let th = crate::theme::cur();

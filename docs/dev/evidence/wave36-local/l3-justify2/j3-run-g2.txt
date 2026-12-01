@@ -1,0 +1,49 @@
+== run g2 ==
+-- banner (test-g2.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- arroyo verdict lines (awk index "x86_64 test") --
+⚡ Headless x86_64 test (900s). Serial -> /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+-- sidecar j3-serial-g2.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.7
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=9cf8b8f5
+label=test
+completion=complete
+complete_line=5856
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=958053
+log_sha256=8988c40d84be444f9ec666322b73e64fa2d11c690fe456962cdbc7d1900a2816
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+5605: [schedx86] load c0=0% c1=2% c2=68% c3=99% c4=100% c5=1% sw=[376,1839,2330,33941,14091125,340868] q=[0,0,0,0,0,0] steal=4/551916 asgen=4072/1482
+5606: [spread] pack=0 spare=2 rqp=[0/0/0,1/0/0,1/0/0,1/0/0,1/0/0,0/0/0] steal=4/551916 m1=2 mh=2 remig=0 cool=7 byp=0 dcy=0 packseen=25351 cr3sw=42 decl=t:16836 e:495007 f:25082 p:29050 d:32 i:2741
+5607: :: STACK: render high=23808 of 32768 ::
+5608: :: SMPLOAD: t=104 cpus=6 busy=[0,3,68,99,100,1] runq=[0,0,0,0,0,0] stealable=[0,0,0,0,0,0] migr=0 streak=0 skewed=0 -> PASS ::
+5609: [mirror] tste: 131 line(s) dropped, 0 truncated since boot (sink contended or full)
+5610: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+5611: :: AETHER: justify-paint -> PASS runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..49 plain_ink=50 ::
+5612: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+5613: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+5614: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+5615: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+5616: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 5856 --
+5856: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+replay rc=1 (python3 unaos/scripts/mbench.py --replay <serial> --spec unaos/scripts/specs/x86-aether.spec; the whole spec, not only these rows)
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       1 hit(s), first @ line 5610
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+       1 hit(s), first @ line 5611
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+       0 hits
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1

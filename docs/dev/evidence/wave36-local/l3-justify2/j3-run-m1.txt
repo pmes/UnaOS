@@ -1,0 +1,53 @@
+== run m1 ==
+-- banner (test-m1.log line 1) --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit --
+rc=1
+-- arroyo verdict lines (awk index "x86_64 test") --
+⚡ Headless x86_64 test (900s). Serial -> /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/serial.log
+-- sidecar j3-serial-m1.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/scripts/specs/x86-test.spec
+sha=18cb3bb8-d5e5299
+label=test
+completion=complete
+complete_line=9615
+artifact=/home/pmes/src/github.com/pmes/exec/l3-justify2/unaos/target/x86_64_esp
+log_bytes=1302146
+log_sha256=b18d8f8f45682715005489c97f6210dde8868cdd88ec4232ebe8e111955db0f9
+-- serial window: awk 'index($0,":: AETHER: justify")' with 5 lines either side --
+9362: [kfont] resident path=/system/fonts/DejaVuSans.ttf kib=741 -> served-from-memory
+9363: [kfont] resident path=/system/fonts/DejaVuSans-Bold.ttf kib=692 -> served-from-memory
+9364: [xhci] loan masked claim -> Busy who=block why=holder-preemptible waited_us=84 (PREEMPTOFFXHCILOAN Z62, first refusal, once)
+9365: :: AETHER: theme mode=light accent=crispy bus=0 ::
+9366: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1760 faces=3 ::
+9367: :: AETHER: justify -> PASS lines=2 right=200.05 box=200.00 gaps=5 gap=2.88 spread=1.03 last_gaps=0 last_max=0.00 each=3.30,2.29,3.32,2.29,3.23 ::
+9368: [mirror] tste: 131 line(s) dropped, 0 truncated since boot (sink contended or full)
+9369: :: AETHER: justify-paint -> FAIL reason=plain-mark runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..59 plain_ink=50 ::
+9370: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+9371: [prefsbus] subscribe row=0 gen=34 prefix="system.appearance." n=1 status=0 (PREFCHANGED B558)
+9372: [prefsbus] subscribe row=0 gen=34 prefix="aether.tabs." n=2 status=0 (PREFCHANGED B558)
+9373: [prefsbus] subscribe row=0 gen=34 prefix="system.display." n=3 status=0 (PREFCHANGED B558)
+9374: [prefsbus] subscribe row=0 gen=34 prefix="system.accessibility." n=4 status=0 (PREFCHANGED B558)
+-- completion line 9615 --
+9615: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+-- mbench replay, justify rows --
+replay rc=1 (python3 unaos/scripts/mbench.py --replay <serial> --spec unaos/scripts/specs/x86-aether.spec; the whole spec, not only these rows)
+  ❌ FORBID hit @ line 9369: :: AETHER: justify-paint -> FAIL reason=plain-mark runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..59 plain_ink=50 ::
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-justify2/j3-serial-m1.log ════════════
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+       1 hit(s), first @ line 9367
+  ❌ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+       0 hits — MISSING (pinned at x86-aether.spec:53)
+  ✅ FORBID     :: AETHER: justify -> FAIL
+       0 hits
+  ❌ FORBID     :: AETHER: justify-paint -> FAIL
+       1 hit(s), first @ line 9369: :: AETHER: justify-paint -> FAIL reason=plain-mark runs=6/6 ink_r=200 box_r=200 ul_holes=0 ul=0..199 find_holes=0 find=28..92 plain=0..59 plain_ink=50 ::
+  ─────
+-- artifact: LC_ALL=C grep -a -o -F ':: AETHER: justify-paint -> PASS' AETHER-X86.ELF | wc -l --
+1
