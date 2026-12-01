@@ -6077,6 +6077,7 @@ impl EditorState {
             "}" => trim("out", 1),
             "mark-in" if self.selected().is_some() => trim("in", self.playhead - self.selected().map_or(0, |c| c.at)),
             "mark-out" if self.selected().is_some() => trim("out", self.playhead - self.selected().map_or(0, |c| c.end())),
+            _ if v.split_ascii_whitespace().next() == Some("snapshot-restore") => Some(self.snapshot_restore_word(v)), // STRIASNAPSHOTHISTORY (SR10143): a put-back names the version it puts back, read at arm time before the put-back runs (file tail)
             _ => Some(self.sibling_word(v).unwrap_or_else(|| alloc::string::String::from(v))), // STRIAUNDOHISTNAMESSIBLINGS (SR9899): the roll / gain / fade / pan step words name what they commit (file tail)
         }
     }
@@ -9137,7 +9138,7 @@ impl EditorState {
     }
     /// STRIASNAPSHOTPICK: put back the newest kept version (one commit); an empty store is `EditError::Snapshot`.
     pub fn snapshot_restore_newest(&mut self) -> Result<(), EditError> {
-        let name = self.snapshots.last().map(|(n, _)| n.clone()).ok_or(EditError::Snapshot)?;
+        let name = self.snapshot_newest().map(String::from).ok_or(EditError::Snapshot)?; // STRIASNAPSHOTHISTORY (SR10143): the one newest rule (file tail)
         self.snapshot_restore(&name)
     }
 }
@@ -15846,5 +15847,33 @@ mod striamarkerrenumberrename_tests {
         let got: Vec<(i64, &str, u8, i64)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str(), m.colour, m.len)).collect();
         assert_eq!(got, alloc::vec![(2, "M1", 0, 0), (8, "M2", 1, 3), (14, "M3", 3, 4)]);
         assert_eq!(s.undo_depth(), 1);
+    }
+}
+// ---- STRIASNAPSHOTHISTORY (LEDGER SR10143): a put-back's undo entry names the version it puts back (named tail block) ----
+// NLE-SNAPSHOT-HISTORY. SR9106's [`EditorState::entry_word`] named a bare `snapshot-restore` (the Restore button, the
+// Ctrl/Meta+Shift+R chord) by the bare word, so the history line and `undo <n>` never said which kept version came back.
+// Its guarded arm now names `snapshot-restore <name>`: the typed name trimmed, or for the bare word the newest kept version
+// ([`EditorState::snapshot_newest`], the ONE newest rule the put-back `snapshot_restore_newest` reads too). The name is
+// read at arm time (`arm_word`, before `verb_unnamed` dispatches the word in both `EditorState::verb` and `Face::verb`), and
+// nothing on the road from there to the commit (`snapshot_verb` -> `snapshot_restore_newest` / `snapshot_restore` ->
+// `commit`) writes the store, so the name is the version put back. An empty store refuses the bare word and commits nothing.
+impl EditorState {
+    /// STRIASNAPSHOTHISTORY: the newest kept version's name (the store keeps the newest last); `None` when nothing is kept.
+    pub fn snapshot_newest(&self) -> Option<&str> {
+        self.snapshots.last().map(|(n, _)| n.as_str())
+    }
+    /// STRIASNAPSHOTHISTORY: the undo word of a `snapshot-restore` word: `snapshot-restore <name>`, the name the put-back
+    /// reads (typed, trimmed; bare: the newest); the bare word on an empty store (it refuses; nothing is committed or named).
+    fn snapshot_restore_word(&self, v: &str) -> String {
+        let rest = v.trim_start()["snapshot-restore".len()..].trim();
+        let name = if rest.is_empty() {
+            self.snapshot_newest().unwrap_or("")
+        } else {
+            rest
+        };
+        if name.is_empty() {
+            return String::from("snapshot-restore");
+        }
+        format!("snapshot-restore {name}")
     }
 }

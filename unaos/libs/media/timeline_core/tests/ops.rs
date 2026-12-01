@@ -13078,3 +13078,37 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+// ---- STRIASNAPSHOTHISTORY (LEDGER SR10143): a put-back's undo entry names the version it puts back (named tail block) ----
+
+/// Hand-worked on `base()`: `snapshot` (snap-1), split at 5 (undo 1), `snapshot` (snap-2), `delete` (undo 2), then the
+/// bare `snapshot-restore` puts back snap-2 as undo 3 named `snapshot-restore snap-2` (was the bare word); `undo 1` names
+/// it; a typed name with extra spaces is named trimmed (undo 4); an empty store refuses the bare word and names nothing.
+#[test]
+fn striasnapshothistory_put_back_names_the_version() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut empty = EditorState::new(tl.clone());
+    assert_eq!(empty.snapshot_newest(), None);
+    assert_eq!(empty.verb("snapshot-restore"), Some(Err(EditError::Snapshot)), "an empty store");
+    assert_eq!(empty.undo_depth(), 0);
+    assert!(empty.history(1).is_empty(), "nothing committed, nothing named");
+    let mut st = EditorState::new(tl);
+    assert_eq!(st.verb("snapshot"), Some(Ok(())));
+    assert_eq!(st.snapshot_newest(), Some("snap-1"));
+    st.select(0, 0).unwrap();
+    st.seek(5);
+    assert_eq!(st.verb("split"), Some(Ok(())));
+    assert_eq!(st.verb("snapshot"), Some(Ok(())));
+    assert_eq!(st.snapshot_newest(), Some("snap-2"));
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2);
+    assert_eq!(st.verb("snapshot-restore"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 3, "one commit");
+    assert_eq!(st.history(1), vec![(3, Some("snapshot-restore snap-2"))], "the bare put-back names the newest");
+    assert_eq!(st.undo_jump_word("undo 1").as_deref(), Some("undo 1: back to before \"snapshot-restore snap-2\""));
+    assert!(st.redo());
+    assert_eq!(st.history(1), vec![(3, Some("snapshot-restore snap-2"))], "redo keeps the name");
+    assert_eq!(st.verb("snapshot-restore   snap-1"), Some(Ok(())));
+    assert_eq!(st.history(1), vec![(4, Some("snapshot-restore snap-1"))], "a typed name, trimmed");
+    println!("striasnapshothistory: bare snapshot-restore -> 'snapshot-restore snap-2'; spaced name trimmed; empty store names nothing");
+}
