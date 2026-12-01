@@ -6802,7 +6802,7 @@ impl Timeline {
     /// STRIAEXTRACTMARKS: [`Timeline::lift_range`], then every clip at or after `b` on every track moves earlier by `b - a`
     /// (the gap closed on all tracks at once, so they stay in sync), its transitions and audio crossfades with it.
     pub fn extract_range(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
-        let lifted = self.lift_range(a, b)?;
+        let lifted = self.lift_range(a, b)?.ride_markers(a, b)?; // STRIAEXTRACTMARKERS (SR9824): the markers ride the extracted range through SR9812's one map (file tail)
         let later: Vec<(usize, usize)> = lifted
             .tracks
             .iter()
@@ -8124,8 +8124,26 @@ impl Timeline {
     /// count of markers whose tick or length changes, or `Err((first, second, tick))` the first two markers (as they stand
     /// now) that would share `tick`, which refuses the close.
     pub fn common_gaps_markers(&self) -> Result<usize, (Marker, Marker, i64)> {
+        self.spans_markers(&self.common_gaps()) // STRIAEXTRACTMARKERS (SR9824): the walk lifted into `spans_markers` (file tail)
+    }
+}
+// ---- STRIAEXTRACTMARKERS (LEDGER SR9824): extract-marks rides the markers over the extracted range (named tail block) ----
+// NLE-EXTRACT-MARKERS. `extract_range(a, b)` closes `a..b` on every track; its first line now rides the markers through
+// SR9812's `ride_markers(a, b)` on the lifted value (so the early return with no clip after `b` carries them too, and the
+// editor's ONE `marks_edit` commit restores clips, export marks and markers together on one undo). A marker at or after
+// `b` moves earlier by `b - a`, one inside lands on `a`, a range wholly inside becomes a point; two on one tick refuse
+// the whole extract as `EditError::Marker`. The export marks stay as the editor sets them, `(Some(a), None)`.
+// `lift_range` (no close) leaves the markers where they are: they still point at the same picture. The parent's
+// replay walk lives here as `spans_markers` over any span list (`common_gaps_markers` is its one-line delegate), so the
+// face reads extract's count and clash by `spans_markers(&[(a, b)])`. Open question (not built, no row asks it): a
+// one-track close such as `track-cut-marks` moves one track only; should timeline-wide markers ride, refuse or stay?
+impl Timeline {
+    /// STRIAEXTRACTMARKERS: what closing `spans` (ascending, disjoint) does to the markers, read before the close: `Ok(k)`
+    /// the count whose tick or length changes, or `Err((first, second, tick))` the first two markers (as they stand now)
+    /// that would share `tick`.
+    pub fn spans_markers(&self, spans: &[(i64, i64)]) -> Result<usize, (Marker, Marker, i64)> {
         let mut ms = self.markers.clone();
-        for &(a, b) in self.common_gaps().iter().rev() {
+        for &(a, b) in spans.iter().rev() {
             ms = ride_marks(&ms, a, b);
             if let Some(i) = ms.windows(2).position(|w| w[0].at == w[1].at) {
                 return Err((self.markers[i].clone(), self.markers[i + 1].clone(), ms[i].at));

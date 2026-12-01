@@ -28863,3 +28863,54 @@ fn striagapsyncmarkers_face_clash() {
     assert_eq!(face.last_error.take().as_deref(), Some("gap-close-sync: markers A and 00:00:01:00 would share 00:00:00:20"));
     println!("striagapsyncmarkers: A@20 B@25 -> refused, an unnamed marker by its timecode");
 }
+
+// ---- STRIAEXTRACTMARKERS (LEDGER SR9824): extract-marks' note counts the markers it moves (named tail block) ----
+
+/// The synth fixture (25 fps) with export marks 5..15 and `marks` set.
+fn striaextractmarkers_face(marks: &[(i64, &str)]) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.markers = marks.iter().map(|&(at, name)| timeline_core::Marker { at, name: name.into(), colour: 0, len: 0 }).collect();
+    let tl0 = tl0.set_marks((Some(5), Some(15))).unwrap();
+    Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// M1@10 (inside) lands on 5, M2@30 (after) rides to 20: `extract-marks: 00:00:00:10 closed, 2 markers moved`; one
+/// `undo` puts clips, marks and markers back together; one marker after: `, 1 marker moved`.
+#[test]
+fn striaextractmarkers_face_note() {
+    let mut face = striaextractmarkers_face(&[(10, "M1"), (30, "M2")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("extract-marks"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("extract-marks: 00:00:00:10 closed, 2 markers moved"));
+    assert_eq!(face.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), vec![5, 20]);
+    assert_eq!(face.state.timeline.marks, (Some(5), None));
+    assert!(face.verb("undo"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&before, 0));
+    let mut face = striaextractmarkers_face(&[(30, "M1")]);
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.note.as_deref(), Some("extract-marks: 00:00:00:10 closed, 1 marker moved"));
+    println!("striaextractmarkers: face note 2 markers moved / 1 marker moved; undo restores");
+}
+
+/// A@5 (the in mark) and B@10 (inside) would share 5: refused by name, nothing commits, no note.
+#[test]
+fn striaextractmarkers_face_clash() {
+    let mut face = striaextractmarkers_face(&[(5, "A"), (10, "B")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("extract-marks: markers A and B would share 00:00:00:05"));
+    assert_eq!((face.note.as_deref(), &face.state.timeline, face.state.undo_depth()), (None, &before, 0));
+    println!("striaextractmarkers: A@5 B@10 -> refused as sharing 00:00:00:05");
+}
+
+/// No marker moved (none, or one before the range): no note, as before this arc.
+#[test]
+fn striaextractmarkers_face_no_marker() {
+    for marks in [&[][..], &[(2, "M1")][..]] {
+        let mut face = striaextractmarkers_face(marks);
+        assert!(face.verb("extract-marks"));
+        assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (None, None, 1));
+    }
+}
