@@ -272,3 +272,28 @@ fn display_none_subtree(tree: &LayoutTree, styles: &HashMap<NodeId, Rc<Specified
     }
     out
 }
+
+// ---- AETHERANIMPERDOCUMENT (LEDGER SR1237): the timeline stores follow the engine running script (named tail block) ----
+
+/// AETHERANIMPERDOCUMENT (SR1237): one engine's animation stores while another engine is resident, parked in its
+/// `js::Realm` and exchanged by `js::realm_swap` at every engine switch (the thread-locals and their call sites stay).
+/// EPOCH stays per thread: the one read-only frame clock every timeline compares against.
+#[derive(Default)]
+pub(crate) struct RealmStores {
+    timeline: Timeline<NodeId>,
+    prev: HashMap<NodeId, Rc<SpecifiedStyle>>,
+    keyframes: HashMap<String, KeyframeSet>,
+    applied: HashSet<(NodeId, String)>,
+    pending: Vec<TimedEvent<NodeId>>,
+    poked: bool,
+}
+
+/// AETHERANIMPERDOCUMENT (SR1237): exchanges the animation thread-locals with `s`.
+pub(crate) fn realm_swap(s: &mut RealmStores) {
+    crate::js::swap_ref(&TIMELINE, &mut s.timeline);
+    crate::js::swap_ref(&PREV, &mut s.prev);
+    crate::js::swap_ref(&KEYFRAMES, &mut s.keyframes);
+    crate::js::swap_ref(&APPLIED, &mut s.applied);
+    crate::js::swap_ref(&PENDING, &mut s.pending);
+    crate::js::swap_cell(&POKED, &mut s.poked);
+}
