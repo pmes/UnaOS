@@ -225,3 +225,38 @@ pub fn hold_next(n: u64, first: u64, last: u64, hold: bool, tries: usize, mut pr
     let m = hold_pick(n, first, last, hold, |m| !bad(m) && present(m));
     if tries > 0 && bad(m) { None } else { Some(m) }
 }
+
+// ---- STRIASEQFACEDIALOGSCAN (LEDGER SR10014): the folder's numbered runs (named tail block) ----
+// SR9961's row owed offering the folder's numbered runs (NLE-SEQ-FACE-DIALOG-SCAN). [`dir_shape`] reads only the stemless
+// Player shape, so the stem-ful rule is built ON it and on [`number`], never a second shape rule. Pure and `alloc`-only (no
+// std): this module is linked into the kernel build of timeline_core, though the kernel never calls `dir_runs`.
+
+/// STRIASEQFACEDIALOGSCAN (SR10014): a directory entry's run key `(stem, suffix)`: the suffix is the last `.`-suffix,
+/// spelt as is, that [`format`] takes; before it a non-empty digit run; the stem is what precedes the digits (may be
+/// empty). `None`: no such name (no suffix, a suffix no format takes, no digits before it).
+fn run_key(name: &str) -> Option<(&str, &str)> {
+    let dot = name.rfind('.')?;
+    let (head, ext) = name.split_at(dot);
+    if ext.len() < 2 || format(ext).is_none() {
+        return None;
+    }
+    let d = head.bytes().rev().take_while(u8::is_ascii_digit).count();
+    (d > 0).then(|| (&head[..head.len() - d], ext))
+}
+
+/// STRIASEQFACEDIALOGSCAN (SR10014): the numbered runs among a directory's entry `names`, as `(stem, width, suffix, files)`
+/// in byte order of the stem, then the suffix as spelt (the largest run is NOT first). Per run key ([`run_key`]) the width
+/// and suffix are [`dir_shape`]'s over the names holding that stem and ending in that suffix, the stem stripped; `files`
+/// counts the names [`number`] takes under `(stem, width, suffix)`. Empty: no run.
+pub fn dir_runs(names: &[&str]) -> alloc::vec::Vec<(String, usize, String, u64)> {
+    let mut keys: alloc::vec::Vec<(&str, &str)> = names.iter().filter_map(|n| run_key(n)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter()
+        .filter_map(|(stem, ext)| {
+            let (width, suffix) = dir_shape(names.iter().filter_map(|n| n.strip_prefix(stem)).filter(|r| r.ends_with(ext)))?;
+            let files = names.iter().filter(|n| number(stem, width, &suffix, n).is_some()).count() as u64;
+            Some((String::from(stem), width, suffix, files))
+        })
+        .collect()
+}

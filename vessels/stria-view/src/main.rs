@@ -701,6 +701,7 @@ fn transport() -> TetraNode {
         button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
         button("title-ink-edit", "Ink Field"), // STRIATITLEINKFIELD (SR9976): the entry line opens holding `title-style ink=<the selected title's RRGGBB>`; Return restyles it in one undo step
         button("title-size-edit", "Size Field"), // STRIATITLESIZEFIELD (SR9940): the entry line opens holding `title-style size=<n> align=<a>` (the selected title's); Return restyles it in one undo step
+        button("seq-edit", "Seq File"), // STRIASEQFACEDIALOG (SR9961): the entry line opens holding `seq <first free SEQn> <the document's folder>/`; Return fires the unchanged `seq`
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -8641,5 +8642,29 @@ mod striatitleinkfieldnote_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.note.as_deref(), Some("title style: 20 centre FFFFFF"));
         assert_eq!(note_json(&f), ",\"note\":\"title style: 20 centre FFFFFF\"");
+    }
+}
+
+// ---- STRIASEQFACEDIALOG (LEDGER SR9961): the Seq File button and `--do seq-edit` (named tail block) ----
+#[cfg(test)]
+mod striaseqfacedialog_tests {
+    use super::*;
+
+    /// The row carries `seq-edit` / `Seq File` before the help button; `--do seq-edit` over the synth fixture (no
+    /// document) opens the entry line holding `seq SEQ1 ` with nothing committed by the press.
+    #[test]
+    fn striaseqfacedialog_button_opens_entry() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (at, help) = (pos("seq-edit").expect("a seq-edit button"), pos("help").expect("a help button"));
+        assert!(at < help);
+        assert!(matches!(&row[at], TetraNode::Button { id, label, .. } if id == "seq-edit" && label == "Seq File"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let depth = f.state.undo_depth();
+        let errors = drive(&mut f, "seq-edit");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.entry(), Some("seq SEQ1 "));
+        assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
     }
 }
