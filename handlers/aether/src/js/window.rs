@@ -1018,8 +1018,8 @@ fn history_nav(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn history_scroll_restoration(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_history(vm, ctx)?;
-    Ok(s("auto"))
+    let o = this_history(vm, ctx)?; // AETHERCORSPLATFORMFIXES (SR1283): the per-document value the setter keeps in slot 2
+    Ok(s(if matches!(slot(vm, o, 2), Value::Bool(true)) { "manual" } else { "auto" }))
 }
 
 // =================================================================================================
@@ -1569,7 +1569,7 @@ pub fn install(vm: &mut Vm) {
     register_iface("History", hist);
     attr(vm, hist.proto, "length", history_length, None);
     attr(vm, hist.proto, "state", history_state, None);
-    attr(vm, hist.proto, "scrollRestoration", history_scroll_restoration, None);
+    attr(vm, hist.proto, "scrollRestoration", history_scroll_restoration, Some(history_scroll_restoration_set)); // AETHERCORSPLATFORMFIXES (SR1283): settable enum
     idl::op_with(vm, hist.proto, "pushState", 2, history_push, s("pushState"));
     idl::op_with(vm, hist.proto, "replaceState", 2, history_push, s("replaceState"));
     for name in ["back", "forward", "go"] {
@@ -1591,7 +1591,7 @@ pub fn install(vm: &mut Vm) {
     attr(vm, nav.proto, "maxTouchPoints", global_zero, None);
     attr(vm, nav.proto, "doNotTrack", global_null, None);
     op(vm, nav.proto, "javaEnabled", 0, global_false);
-    op(vm, nav.proto, "sendBeacon", 1, nav_send_beacon);
+    op(vm, nav.proto, "sendBeacon", 1, nav_send_beacon); install_platform_denials(vm); // AETHERCORSPLATFORMFIXES (SR1283): permissions / Notification / geolocation, present and honestly denied
     let scr = interface(vm, "Screen", None, None);
     register_iface("Screen", scr);
     for name in ["width", "height", "availWidth", "availHeight", "colorDepth", "pixelDepth"] {
@@ -2136,3 +2136,113 @@ fn fire_mql_change(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     super::events::dispatch(vm, e, TargetKey::Other(id));
     Ok(Value::Undefined)
 }
+
+// ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): permissions / Notification / geolocation denials and the scrollRestoration setter (named tail block) ----
+
+/// AETHERCORSPLATFORMFIXES (SR1283): `history.scrollRestoration` set (HTML §7.7.2, a WebIDL enum: `auto` | `manual`, any
+/// other value ignored), kept per document on its History object (slot 2, read by `history_scroll_restoration`). The engine
+/// restores no scroll on traversal yet (AETHER-SCROLL-RESTORATION), so `manual` changes nothing else today.
+fn history_scroll_restoration_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let o = this_history(vm, ctx)?;
+    let v = arg(vm, ctx, 0);
+    let v = vm.to_string(&v)?.to_rust();
+    if v == "auto" || v == "manual" {
+        set_slot(vm, o, 2, Value::Bool(v == "manual"));
+    }
+    Ok(Value::Undefined)
+}
+
+/// AETHERCORSPLATFORMFIXES (SR1283): installs [`PLATFORM_DENIALS`] (from the Navigator install, after EventTarget).
+fn install_platform_denials(vm: &mut Vm) {
+    if let Err(e) = vm.run_script_str(PLATFORM_DENIALS) {
+        let m = vm.error_string(&e);
+        crate::ledger::record_js(&format!("platform-denials-prelude-failed:{}", super::clip(&m, 64)));
+    }
+}
+
+/// AETHERCORSPLATFORMFIXES (SR1283): presence with honest denial, so feature detection and startup code do not throw.
+/// Permissions §5 `navigator.permissions.query({name})` resolves a PermissionStatus (an EventTarget: `name`, `state`,
+/// `onchange`): `denied` for the powers nothing grants (no prompt exists), `granted` for the clipboard (js/clipboard.rs
+/// writes and reads under transient activation), never `prompt`; an unknown or missing name rejects TypeError.
+/// Notifications §2 `Notification`: `permission` `denied`, `maxActions` 0, `requestPermission()` resolves `denied` (and
+/// calls the legacy callback); a constructed one shows nothing and fires `error` in a later task. Geolocation §6
+/// `navigator.geolocation`: `getCurrentPosition` / `watchPosition` call the error callback in a later task with a
+/// GeolocationPositionError `{code: 1 PERMISSION_DENIED}`; `clearWatch` does nothing. One ledger line per API on first use.
+const PLATFORM_DENIALS: &str = r#"
+(function () {
+    var G = globalThis, once = {}, TOKEN = {}, ST = new WeakMap(), watch = 0;
+    var gap = function (w) { if (!once[w]) { once[w] = 1; __ledger(w); } };
+    var hide = function (o, n, v) { Object.defineProperty(o, n, { value: v, writable: true, configurable: true, enumerable: false }); };
+    var later = function (f) { setTimeout(f, 0); };
+    var DENIED = ['geolocation', 'notifications', 'push', 'midi', 'camera', 'microphone', 'background-sync', 'persistent-storage', 'screen-wake-lock', 'storage-access'];
+    var GRANTED = ['clipboard-write', 'clipboard-read'];
+    class PermissionStatus extends EventTarget {
+        constructor(t, name, state) {
+            if (t !== TOKEN) { throw new TypeError('Illegal constructor'); }
+            super();
+            ST.set(this, [name, state]);
+            this.onchange = null;
+        }
+        get name() { return ST.get(this)[0]; }
+        get state() { return ST.get(this)[1]; }
+    }
+    class Permissions {
+        constructor() { throw new TypeError('Illegal constructor'); }
+        query(d) {
+            return new Promise(function (res, rej) {
+                var n = d && typeof d === 'object' && d.name !== undefined ? String(d.name) : undefined;
+                var st = GRANTED.indexOf(n) >= 0 ? 'granted' : DENIED.indexOf(n) >= 0 ? 'denied' : null;
+                if (st === null) { rej(new TypeError("Failed to execute 'query' on 'Permissions': The provided value '" + n + "' is not a valid enum value of type PermissionName.")); return; }
+                gap('permissions-denied-by-engine');
+                res(new PermissionStatus(TOKEN, n, st));
+            });
+        }
+    }
+    class Notification extends EventTarget {
+        constructor(title, options) {
+            if (arguments.length < 1) { throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present."); }
+            super();
+            var o = options || {}, self = this;
+            gap('notification-denied-by-engine');
+            hide(this, 'title', String(title));
+            hide(this, 'body', o.body === undefined ? '' : String(o.body));
+            hide(this, 'tag', o.tag === undefined ? '' : String(o.tag));
+            hide(this, 'data', o.data === undefined ? null : o.data);
+            this.onclick = this.onshow = this.onerror = this.onclose = null;
+            later(function () { var e = new Event('error'); self.dispatchEvent(e); if (typeof self.onerror === 'function') { self.onerror.call(self, e); } });
+        }
+        close() {}
+        static get permission() { gap('notification-denied-by-engine'); return 'denied'; }
+        static get maxActions() { return 0; }
+        static requestPermission(cb) {
+            gap('notification-denied-by-engine');
+            var p = Promise.resolve('denied');
+            if (typeof cb === 'function') { p.then(cb); }
+            return p;
+        }
+    }
+    class GeolocationPositionError {
+        constructor() { throw new TypeError('Illegal constructor'); }
+        get code() { return ST.get(this); }
+        get message() { return 'User denied Geolocation'; }
+    }
+    [GeolocationPositionError, GeolocationPositionError.prototype].forEach(function (o) {
+        Object.defineProperties(o, { PERMISSION_DENIED: { value: 1, enumerable: true }, POSITION_UNAVAILABLE: { value: 2, enumerable: true }, TIMEOUT: { value: 3, enumerable: true } });
+    });
+    var deny = function (ok, err, op) {
+        if (typeof ok !== 'function') { throw new TypeError("Failed to execute '" + op + "' on 'Geolocation': parameter 1 is not of type 'Function'."); }
+        gap('geolocation-denied-by-engine');
+        if (typeof err === 'function') { later(function () { var e = Object.create(GeolocationPositionError.prototype); ST.set(e, 1); err(e); }); }
+    };
+    class Geolocation {
+        constructor() { throw new TypeError('Illegal constructor'); }
+        getCurrentPosition(ok, err) { deny(ok, err, 'getCurrentPosition'); }
+        watchPosition(ok, err) { deny(ok, err, 'watchPosition'); return ++watch; }
+        clearWatch() {}
+    }
+    var perms = Object.create(Permissions.prototype), geo = Object.create(Geolocation.prototype);
+    Object.defineProperty(Navigator.prototype, 'permissions', { get: function () { return perms; }, configurable: true, enumerable: true });
+    Object.defineProperty(Navigator.prototype, 'geolocation', { get: function () { return geo; }, configurable: true, enumerable: true });
+    [PermissionStatus, Permissions, Notification, Geolocation, GeolocationPositionError].forEach(function (C) { hide(G, C.name, C); });
+})();
+"#;
