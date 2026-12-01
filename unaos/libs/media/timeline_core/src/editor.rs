@@ -7575,7 +7575,11 @@ impl EditorState {
         let last = items.iter().map(|e| e.2.end()).max().ok_or(EditError::NoClip)?;
         let delta = here.map_or(last - first, |h| h - first); let re = dup_rebase(&items, on); // STRIACOPYHERETRACK (SR9340): the track rebase (file tail); STRIAPASTEHERE (SR9318): copy-here's delta lands the earliest start on the playhead
         let items: Vec<(usize, crate::Kind, Clip)> = items.iter().map(|&(t, k, c)| (dup_lane(t, re), k, Clip { at: c.at + delta, ..c })).collect();
-        let tl = self.dup_joins(self.timeline.paste_as(&items, mode)?, &picks, delta, re)?; // STRIACLIPDUPMORE (SR9230): the joins between copied neighbours ride along (file tail)
+        let base = self.dup_unblack(&picks, &items)?;
+        let base = self.dup_unfade(base, &picks, &items, mode)?; // STRIACLIPDUPFROMBLACKBUTT (SR9959): a copy's tail on a picked clip's from-black head takes the fade where the copy's head stays open (file tail)
+        let tl = self.dup_joins(base.paste_as(&items, mode)?, &picks, delta, re)?; // STRIACLIPDUPTOBLACKBUTT (SR9967): the walk starts from `base`, a picked clip's to-black edge taken off where its copy lands on it and the copy's tail stays open (file tail); STRIACLIPDUPMORE (SR9230): the joins between copied neighbours ride along (file tail)
+        let tl = self.dup_faded(&base, tl, &picks, delta, re)?; // STRIACLIPDUPFROMBLACKINSIDE (SR10034): a from-black taken off before the walk must be laid again on the copy's head, else refused (file tail)
+        let tl = self.dup_kept(&base, tl, &picks, delta, re)?; // STRIACLIPDUPTOBLACKINSERT (SR10025): a to-black taken off before the walk must be laid again on the copy's tail, else refused (file tail)
         self.commit(tl)?;
         self.set.clear();
         let mut lead = None;
@@ -8681,13 +8685,13 @@ impl EditorState {
             let Some(c) = tr.clips.get(i) else { continue };
             let (head, tail) = (c.at + delta, c.end() + delta);
             if let Some(x) = tr.transitions.iter().find(|x| x.from_black && x.at == c.at) {
-                let butted = tl.tracks.get(dup_lane(t, re)).is_some_and(|ct| ct.clips.iter().any(|d| d.end() == head));
+                let butted = dup_head_butted(&tl, dup_lane(t, re), head, &[]); // STRIACLIPDUPFROMBLACKBUTT (SR9959): the one open-head test, shared with `dup_unfade` (file tail)
                 if !butted {
                     tl = tl.put_transition(dup_lane(t, re), Transition { at: head, ..*x })?;
                 }
             }
             if let Some(x) = tr.transitions.iter().find(|x| x.to_black && x.at == c.end()) {
-                let butted = tl.tracks.get(dup_lane(t, re)).is_some_and(|ct| ct.clips.iter().any(|d| d.at == tail));
+                let butted = dup_tail_butted(&tl, dup_lane(t, re), tail, &[]); // STRIACLIPDUPTOBLACKBUTT (SR9967): the one open-tail test, shared with `dup_unblack` (file tail)
                 if !butted {
                     tl = tl.put_transition(dup_lane(t, re), Transition { at: tail, ..*x })?;
                 }
@@ -13720,5 +13724,729 @@ mod striamatchrate_tests {
                 assert_eq!(clip_src_tick(c, clip_tick_at(c, k)), k, "{c:?} {t}");
             }
         }
+    }
+}
+// ---- STRIACLIPDUPTOBLACKBUTT (LEDGER SR9967): a copy that butts its run's to-black edge takes the edge (named tail block) ----
+// A dup (or `dup-ripple`, `copy-here`) of a run whose last clip fades to black at the set's end laid its first copy ON
+// that black edge, and `place`'s retarget (`black_cut`) found no open end for the fade, so the whole word was refused
+// `EditError::Transition`. `dup_unblack` gives `dup_to` the value its ONE paste walk starts from: a picked clip's
+// to-black edge is taken off through the model's `remove_transition` when a copy lands exactly on it (same track,
+// `at == end`) AND that clip's copy has an open tail (`dup_tail_butted`, the one test SR9250's `dup_edges` also reads),
+// so `dup_edges` (unchanged) lays it again on the new run's end: a fade never vanishes. A butted copy tail leaves the
+// edge where it is and the paste refuses `Transition` as before. The test reads the value before the paste, so an
+// insert that would move a clip off the copy's tail still counts it as butted (a refusal, never a lost fade); a clip an insert or carve moves ONTO it is caught after the walk by `dup_kept` (SR10025, file tail). A copy
+// starting INSIDE the black (NLE-CLIP-DUP-TOBLACK-INSIDE) is owed; the from-black mirror is STRIACLIPDUPFROMBLACKBUTT's (SR9959, file tail).
+
+/// Whether a clip of `tl`'s track `lane`, or one of the copies `items` landing on `lane`, starts at `tick`.
+fn dup_tail_butted(tl: &Timeline, lane: usize, tick: i64, items: &[(usize, crate::Kind, Clip)]) -> bool {
+    let laid = tl.tracks.get(lane).is_some_and(|ct| ct.clips.iter().any(|d| d.at == tick));
+    laid || items.iter().any(|&(l, _, d)| l == lane && d.at == tick)
+}
+
+impl EditorState {
+    /// `self.timeline` with each to-black edge of `picks` taken off where a copy of `items` (zipped with `picks`, on their
+    /// landing lanes) lands on it and the pick's own copy keeps an open tail.
+    fn dup_unblack(&self, picks: &[(usize, usize)], items: &[(usize, crate::Kind, Clip)]) -> Result<Timeline, EditError> {
+        let mut tl = self.timeline.clone();
+        for (&(t, i), &(lane, _, d)) in picks.iter().zip(items.iter()) {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let Some(c) = tr.clips.get(i) else { continue };
+            let e = c.end();
+            let black = tr.transitions.iter().any(|x| x.to_black && x.at == e);
+            let landed = items.iter().any(|&(l, _, o)| l == t && o.at == e);
+            if black && landed && !dup_tail_butted(&self.timeline, lane, d.end(), items) {
+                tl = tl.remove_transition(t, e)?;
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipduptoblackbutt_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// One video track holding `v1` (sources A and B, 50 ticks each), a to-black of 2 ticks on the clip ending at `black`.
+    fn state(v1: Vec<Clip>, black: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let _a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = v1;
+        let tl = tl.add_transition_to_black(0, black, TransitionKind::Dissolve, 2).unwrap();
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striaclipduptoblackbutt_run_to_black_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)], 20);
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 0, 10, 20), Clip::new(b, 0, 10, 30)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 40, ..x }], "the fade moves to the new run's end, every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    #[test]
+    fn striaclipduptoblackbutt_ripple_to_black_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 20, 30, 30)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup-ripple"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[4], Clip::new(a, 20, 30, 50), "the later clip rippled by the set's length");
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 40, ..x }]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    /// W starts at 20, the copy's tail: the fade has no open end, so it stays on the original and the word is refused.
+    #[test]
+    fn striaclipduptoblackbutt_copy_tail_butted_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 5, 20)], 10);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("dup"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on the original");
+    }
+
+    /// The fade belongs to a clip NOT in the set: copy-here landing on it stays refused, nothing taken off.
+    #[test]
+    fn striaclipduptoblackbutt_unpicked_black_untouched() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 5, 30)], 10);
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+}
+// ---- STRIACLIPDUPFROMBLACKBUTT (LEDGER SR9959): a copy whose tail butts a picked clip's from-black head carries the fade to the copy's head (named tail block) ----
+// The mirror of STRIACLIPDUPTOBLACKBUTT: `copy-here` of a set whose later clip fades in from black laid an earlier clip's
+// copy with its tail ON that from-black head before the later clip's own copy was laid (the walk goes ascending), so
+// `place`'s retarget (`moved_cut`) found no open head for the fade and the whole word was refused `EditError::Transition`.
+// `dup_unfade` takes such a fade off the value the ONE paste walk starts from, through the model's `remove_transition`,
+// when a copy lands with its tail exactly on the head (same track, `end == at`) AND the pick's own copy keeps an open head
+// (`dup_head_butted`, the one test SR9250's `dup_edges` also reads), so `dup_edges` lays it again on the copy's head: a
+// fade never vanishes silently. A butted copy head (a clip ending at it, or spanning it, which an overwrite carve or an
+// insert split would cut there) leaves the fade on the original and the walk refuses `Transition` as before. Insert and
+// InsertAll skip the drop and behave as today: the insert shifts the head clip off the copy's tail, so no refusal arises,
+// and a drop read at pre-walk ticks could meet a shifted clip on the copy's head and lose the fade. A copy ending INSIDE
+// a picked clip's from-black (covering its head) is STRIACLIPDUPFROMBLACKINSIDE's (SR10034, file tail).
+
+/// Whether a clip of `tl`'s track `lane` ends at or spans `tick`, or one of the copies `items` landing on `lane` ends at it.
+fn dup_head_butted(tl: &Timeline, lane: usize, tick: i64, items: &[(usize, crate::Kind, Clip)]) -> bool {
+    let laid = tl.tracks.get(lane).is_some_and(|ct| ct.clips.iter().any(|d| d.at < tick && tick <= d.end()));
+    laid || items.iter().any(|&(l, _, d)| l == lane && d.end() == tick)
+}
+
+impl EditorState {
+    /// `tl` with each from-black head of `picks` taken off where a copy of `items` (zipped with `picks`, on their landing
+    /// lanes) lands with its tail on it or, covering it, inside its fade or past it (SR10042, SR10052), and the pick's own copy keeps an open head; `tl` unchanged for an insert `mode`.
+    fn dup_unfade(&self, mut tl: Timeline, picks: &[(usize, usize)], items: &[(usize, crate::Kind, Clip)], mode: Option<crate::Mode>) -> Result<Timeline, EditError> {
+        if matches!(mode, Some(crate::Mode::Insert | crate::Mode::InsertAll)) {
+            return Ok(tl);
+        }
+        for (&(t, i), &(lane, _, d)) in picks.iter().zip(items.iter()) {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let Some(c) = tr.clips.get(i) else { continue };
+            let h = c.at;
+            let fade = tr.transitions.iter().any(|x| x.from_black && x.at == h);
+            let landed = dup_tail_on_fade(tr, t, h, items); // STRIACLIPDUPFROMBLACKINSIDE (SR10034): a copy ending at the head, or covering it and ending inside the fade (file tail)
+            if fade && landed && !dup_head_butted(&self.timeline, lane, d.at, items) {
+                tl = tl.remove_transition(t, h)?;
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipdupfromblackbutt_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// One video track holding `v1` (sources A and B, 50 ticks each), a from-black of 2 ticks on the clip starting at `fade`.
+    fn state(v1: Vec<Clip>, fade: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let _a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = v1;
+        let tl = tl.add_transition_from_black(0, fade, TransitionKind::Dissolve, 2).unwrap();
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striaclipdupfromblackbutt_copy_here_fade_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 10), Clip::new(b, 0, 5, 20), Clip::new(b, 0, 5, 30)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 30, ..x }], "the fade moves to the copy's head, every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    /// Z ends at 30, the copy's head: the fade has no open head, so it stays on the original and the word is refused.
+    #[test]
+    fn striaclipdupfromblackbutt_copy_head_butted_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20), Clip::new(a, 20, 23, 27)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on the original");
+    }
+
+    /// Z spans 30: the copy's carve would leave Z's head ending there, so the copy's head counts as butted.
+    #[test]
+    fn striaclipdupfromblackbutt_copy_head_inside_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20), Clip::new(a, 20, 24, 28)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+
+    /// `copy-here insert` shifts X off W's copy's tail: no drop, the retarget carries the fade to X's copy as before.
+    #[test]
+    fn striaclipdupfromblackbutt_insert_untouched() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here insert"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 10), Clip::new(b, 0, 5, 30), Clip::new(b, 0, 5, 35)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 30, ..x }]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    /// The fade belongs to a clip NOT in the set: copy-here butting it stays refused, nothing taken off.
+    #[test]
+    fn striaclipdupfromblackbutt_unpicked_fade_untouched() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+}
+// ---- STRIACLIPDUPFROMBLACKINSIDE (LEDGER SR10034): a copy covering a picked clip's from-black head and ending inside the fade carries it to the copy's head (named tail block) ----
+// `copy-here` of a set whose later clip X fades in from black laid an earlier clip's copy over X's head, ending INSIDE
+// the fade (`at <= h < end < h + dur`): the overwrite carve cut X's head off before X's own copy was laid, so `place`'s
+// retarget (`moved_cut`) found no head with X's source edge and the whole word was refused `EditError::Transition`.
+// SR9959's `dup_unfade` now reads `dup_tail_on_fade`: a copy ending AT the head (SR9959, unchanged) or covering it and
+// ending inside the fade. The fade comes off X before the ONE walk only where X's copy keeps an open head, and SR9250's
+// `dup_edges` lays it WHOLE on the copy's head: the head the person overwrote loses its fade from black and the copy
+// gains it, nothing cut or shortened. A copy ending at `h + dur` or later inside X is STRIACLIPDUPFROMBLACKPAST's (SR10042, file tail); one
+// starting inside the fade (NLE-CLIP-DUP-FROMBLACK-SPLIT, refused `Handle`: X's head piece is too short) stays refused.
+// `dup_faded` is the guard after the walk: every from-black `dup_unfade` took off must be a from-black on its copy's head
+// in the pasted value, else the word is refused `Transition`, the state unchanged (the ONE commit has not run). FOLD:
+// `dup_faded` and SR10025's `dup_kept` (the to-black side) are two halves of one rule (a fade taken off before the walk
+// is laid again after it, or the word refuses), for the fold to join. Worked by hand, no case found where it fires: the
+// drop runs only in Overwrite (a None paste refuses `Overlap` on any overlap), Overwrite never moves a clip, a carve
+// remnant ends only at a copy's start, and `dup_head_butted` already counts a clip spanning the copy's head and a copy
+// ending there; it is kept as the rule that a fade never vanishes.
+
+/// Whether a copy of `items` on track `t` ends at the from-black head `h` of `tr`, or covers `h` and ends inside its fade or past it (SR10042, SR10052).
+fn dup_tail_on_fade(tr: &crate::Track, t: usize, h: i64, items: &[(usize, crate::Kind, Clip)]) -> bool {
+    let dur = tr.transitions.iter().find(|x| x.from_black && x.at == h).map_or(0, |x| x.dur);
+    items.iter().any(|&(l, _, o)| l == t && (o.end() == h || (o.at <= h && h < o.end() && o.end() < h + dur) || dup_past_fade(tr, h, o))) // STRIACLIPDUPFROMBLACKPAST (SR10042): or ending at or past the fade's end (SR10052: past the clip's end too) (file tail)
+}
+
+impl EditorState {
+    /// `tl` (the pasted value) when every from-black of `picks` that `base` took off is laid again on its copy's head;
+    /// `EditError::Transition` otherwise.
+    fn dup_faded(&self, base: &Timeline, tl: Timeline, picks: &[(usize, usize)], delta: i64, re: (usize, usize)) -> Result<Timeline, EditError> {
+        for &(t, i) in picks {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let Some(c) = tr.clips.get(i) else { continue };
+            let h = c.at;
+            let fade = tr.transitions.iter().any(|x| x.from_black && x.at == h);
+            let kept = base.tracks.get(t).is_some_and(|b| b.transitions.iter().any(|x| x.at == h));
+            let laid = tl.tracks.get(dup_lane(t, re)).is_some_and(|d| d.transitions.iter().any(|x| x.from_black && x.at == h + delta));
+            if fade && !kept && !laid {
+                return Err(EditError::Transition);
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipdupfromblackinside_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId, TransitionKind};
+
+    /// One video track holding `v1` (sources A and B, 50 ticks each), a from-black of 2 ticks on the clip starting at `fade`.
+    fn state(v1: Vec<Clip>, fade: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let _a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = v1;
+        let tl = tl.add_transition_from_black(0, fade, TransitionKind::Dissolve, 2).unwrap();
+        EditorState::new(tl)
+    }
+
+    /// W's copy lands at 11..21, over X's head and ending inside its fade (20..22): the fade moves whole to X's copy at 31.
+    #[test]
+    fn striaclipdupfromblackinside_copy_here_fade_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 11;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 11), Clip::new(b, 1, 5, 21), Clip::new(b, 0, 5, 31)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 31, ..x }], "the fade moves whole to the copy's head, every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    /// W's copy ends at 22 = the fade's end edge: since STRIACLIPDUPFROMBLACKPAST (SR10042) the fade moves whole to X's copy at 32.
+    #[test]
+    fn striaclipdupfromblackinside_fade_end_edge_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 12;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].clips.clone(), st.timeline.tracks[0].transitions.clone()), (alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 12), Clip::new(b, 2, 5, 22), Clip::new(b, 0, 5, 32)], alloc::vec![Transition { at: 32, ..tl0.tracks[0].transitions[0] }]));
+    }
+
+    /// Z ends at 31, X's copy's head: the fade has no open head, so it stays on the original and the word is refused.
+    #[test]
+    fn striaclipdupfromblackinside_copy_head_butted_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20), Clip::new(a, 20, 23, 28)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 11;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on the original");
+    }
+
+    /// W's copy starts inside the fade too (21..22 in 20..24): X's head piece keeps the fade and is too short
+    /// (NLE-CLIP-DUP-FROMBLACK-SPLIT): refused `Handle`, nothing taken off.
+    #[test]
+    fn striaclipdupfromblackinside_starts_inside_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 1, 0), Clip::new(b, 0, 5, 20)], 20);
+        st.timeline = st.timeline.add_transition_from_black(0, 20, TransitionKind::Dissolve, 4).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 21;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Handle)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+
+    /// The fade belongs to a clip NOT in the set: a copy over its head stays refused, nothing taken off.
+    #[test]
+    fn striaclipdupfromblackinside_unpicked_fade_untouched() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        st.playhead = 11;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+
+    /// The guard alone: a from-black taken off the walk's start value and not laid on the copy's head refuses `Transition`;
+    /// laid there, the pasted value passes through.
+    #[test]
+    fn striaclipdupfromblackinside_guard_refuses_lost_fade() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        let picks = [(0, 0), (0, 1)];
+        let items = [(0, Kind::Video, Clip::new(a, 0, 10, 11)), (0, Kind::Video, Clip::new(b, 0, 5, 31))];
+        let base = st.timeline.remove_transition(0, 20).unwrap();
+        let lost = base.paste_as(&items, Some(Mode::Overwrite)).unwrap();
+        assert_eq!(st.dup_faded(&base, lost.clone(), &picks, 11, (0, 0)), Err(EditError::Transition));
+        let laid = lost.put_transition(0, Transition { at: 31, ..x }).unwrap();
+        assert_eq!(st.dup_faded(&base, laid.clone(), &picks, 11, (0, 0)), Ok(laid));
+    }
+}
+// ---- STRIACLIPDUPFROMBLACKPAST (LEDGER SR10042): a copy covering a picked clip's from-black head and ending at or past the fade's end inside the clip carries it to the copy's head (named tail block) ----
+// `copy-here` of a set whose later clip X fades in from black laid an earlier clip's copy over X's head, ending at or past
+// the fade's end but still inside X (`at <= h`, `h + dur <= end < X.end()`): the overwrite carve cut X down to its remnant
+// before X's own copy was laid, so `place`'s retarget (`moved_cut`) found no head with X's source edge and the whole word
+// was refused `EditError::Transition`. SR10034's `dup_tail_on_fade` (the one test `dup_unfade` reads) now also asks
+// `dup_past_fade`: the fade comes off X before the ONE walk where X's copy keeps an open head, and SR9250's `dup_edges`
+// lays it WHOLE on the copy's head. The overwritten remnant of X starts on a plain cut from the earlier copy; the fade from
+// black plays whole on X's copy. `dup_faded` stays the one rule after the walk. A copy covering X whole (ending at or past
+// X's end) is STRIACLIPDUPFROMBLACKOVER's (SR10052, file tail).
+
+/// Whether copy `o` covers the from-black head `h` of `tr` and ends at or past the fade's end (inside the clip, SR10042, or past its end, SR10052).
+fn dup_past_fade(tr: &crate::Track, h: i64, o: Clip) -> bool {
+    let Some(x) = tr.transitions.iter().find(|x| x.from_black && x.at == h) else { return false };
+    o.at <= h && h + x.dur <= o.end() // STRIACLIPDUPFROMBLACKOVER (SR10052): past the clip's end too, the clip overwritten whole (file tail)
+}
+
+#[cfg(test)]
+mod striaclipdupfromblackpast_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// One video track holding `v1` (sources A and B, 50 ticks each), a from-black of 2 ticks on the clip starting at `fade`.
+    fn state(v1: Vec<Clip>, fade: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let _a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = v1;
+        let tl = tl.add_transition_from_black(0, fade, TransitionKind::Dissolve, 2).unwrap();
+        EditorState::new(tl)
+    }
+
+    /// W's copy lands at 13..23, over X's head and past its fade (20..22): X's remnant B3..5 starts at 23 on a plain cut,
+    /// the fade moves whole to X's copy at 33.
+    #[test]
+    fn striaclipdupfromblackpast_copy_here_fade_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 13;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 13), Clip::new(b, 3, 5, 23), Clip::new(b, 0, 5, 33)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 33, ..x }], "the fade moves whole to the copy's head, every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    /// W's copy ends at 24, X's last tick: X's remnant is B4..5 at 24, the fade moves whole to X's copy at 34.
+    #[test]
+    fn striaclipdupfromblackpast_last_tick_fade_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 14;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 14), Clip::new(b, 4, 5, 24), Clip::new(b, 0, 5, 34)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 34, ..x }]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    /// W's copy covers X whole (15..25): since STRIACLIPDUPFROMBLACKOVER (SR10052) the fade moves whole to X's copy at 35.
+    #[test]
+    fn striaclipdupfromblackpast_whole_cover_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 15;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].clips.clone(), st.timeline.tracks[0].transitions.clone()), (alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 15), Clip::new(b, 0, 5, 35)], alloc::vec![Transition { at: 35, ..tl0.tracks[0].transitions[0] }]));
+    }
+
+    /// Z ends at 33, X's copy's head: the fade has no open head, so it stays on the original and the word is refused.
+    #[test]
+    fn striaclipdupfromblackpast_copy_head_butted_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20), Clip::new(a, 20, 23, 30)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 13;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on the original");
+    }
+
+    /// The fade belongs to a clip NOT in the set: a copy over its head and past its fade stays refused, nothing taken off.
+    #[test]
+    fn striaclipdupfromblackpast_unpicked_fade_untouched() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        st.playhead = 13;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+
+    /// The predicate alone: covering 20 and ending at 22 or 24 (inside X, 20..25) is past the fade, and since SR10052 so is
+    /// ending at 25 (X's end); ending at 21 (inside the fade, SR10034's) or starting after the head is not.
+    #[test]
+    fn striaclipdupfromblackpast_predicate() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tr = &st.timeline.tracks[0];
+        assert!(dup_past_fade(tr, 20, Clip::new(a, 0, 10, 12)));
+        assert!(dup_past_fade(tr, 20, Clip::new(a, 0, 10, 14)));
+        assert!(!dup_past_fade(tr, 20, Clip::new(a, 0, 10, 11)));
+        assert!(dup_past_fade(tr, 20, Clip::new(a, 0, 10, 15)));
+        assert!(!dup_past_fade(tr, 20, Clip::new(a, 0, 3, 21)));
+    }
+}
+// ---- STRIACLIPDUPFROMBLACKOVER (LEDGER SR10052): a copy covering a picked clip whole carries its from-black to the clip's copy (named tail block) ----
+// `copy-here` of a set whose later clip X fades in from black laid an earlier clip's copy over X WHOLE (`at <= h`, ending at
+// or past X's end): the overwrite carve dropped X before X's own copy was laid, so `place`'s retarget (`moved_cut`) found
+// no head with X's source edge and the whole word was refused `EditError::Transition`. SR10042's `dup_past_fade` loses its
+// one bound (`end < X.end()`): the fade comes off X before the ONE walk where X's copy keeps an open head, and SR9250's
+// `dup_edges` lays it WHOLE on the copy's head. X is overwritten whole and the fade from black plays whole on X's copy.
+// `dup_tail_on_fade`, `dup_unfade`, `dup_head_butted`, `dup_edges` and `dup_faded` (still the one rule after the walk) are
+// unchanged. Worked by hand: a butted copy head keeps the fade and refuses as before; a to-black on X's tail is not taken
+// off (no copy head lands on it), so `black_cut` refuses `Transition`, state unchanged (NLE-CLIP-DUP-TOBLACK-OVER owed); a
+// copy-here at X's own head (delta 0) and a later clip's copy covering X after X's copy is laid (delta below 0) took the
+// retarget road and now take the off-then-`dup_edges` road, to the same result, pinned below.
+
+#[cfg(test)]
+mod striaclipdupfromblackover_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// One video track holding `v1` (sources A and B, 50 ticks each), a from-black of 2 ticks on the clip starting at `fade`.
+    fn state(v1: Vec<Clip>, fade: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let _a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = v1;
+        let tl = tl.add_transition_from_black(0, fade, TransitionKind::Dissolve, 2).unwrap();
+        EditorState::new(tl)
+    }
+
+    /// W's copy lands at 15..25, exactly over X (20..25): X is gone from the lane, the fade moves whole to X's copy at 35.
+    #[test]
+    fn striaclipdupfromblackover_whole_cover_fade_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        let x = tl0.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 15;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 15), Clip::new(b, 0, 5, 35)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 35, ..x }], "the fade moves whole to the copy's head, every field carried");
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.verb("undo"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "one undo");
+    }
+
+    /// W's copy at 16..26 runs past X's end into Y (A20..25 at 25, not picked): Y keeps A21..25 at 26, the fade moves to 36.
+    #[test]
+    fn striaclipdupfromblackover_past_end_fade_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20), Clip::new(a, 20, 25, 25)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 16;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 16), Clip::new(a, 21, 25, 26), Clip::new(b, 0, 5, 36)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 36, ..x }]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    /// Z ends at 35, X's copy's head: the fade has no open head, so it stays on the original and the word is refused.
+    #[test]
+    fn striaclipdupfromblackover_copy_head_butted_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20), Clip::new(a, 20, 23, 32)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 15;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on the original");
+    }
+
+    /// X also fades to black at 25: no copy head lands on its tail, so the to-black stays and the carve refuses `Transition`
+    /// (NLE-CLIP-DUP-TOBLACK-OVER): state unchanged, neither fade lost.
+    #[test]
+    fn striaclipdupfromblackover_to_black_tail_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        st.timeline = st.timeline.add_transition_to_black(0, 25, TransitionKind::Dissolve, 2).unwrap();
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 15;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+
+    /// The fade belongs to a clip NOT in the set: a copy over it whole stays refused, nothing taken off.
+    #[test]
+    fn striaclipdupfromblackover_unpicked_fade_untouched() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        st.playhead = 15;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0));
+    }
+
+    /// Delta 0: X alone, playhead 20, X's copy lands exactly on X. The fade comes off and `dup_edges` lays it back at 20:
+    /// the same timeline as before (today's retarget moved it to the copy at 20), one undo step.
+    #[test]
+    fn striaclipdupfromblackover_delta_zero_same() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tl0 = st.timeline.clone();
+        st.select(0, 1).unwrap();
+        st.playhead = 20;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0, "X's copy on X, the fade whole at 20");
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    /// Delta below 0: X B0..5 at 20 and Y A0..10 at 30 picked, playhead 10: X's copy at 10..15 is laid first, Y's copy at
+    /// 20..30 covers X whole. The fade comes off and `dup_edges` lays it at 10 (today's retarget moved it there too).
+    #[test]
+    fn striaclipdupfromblackover_delta_below_zero_same() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 5, 20), Clip::new(a, 0, 10, 30)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Ok(())));
+        assert_eq!(
+            st.timeline.tracks[0].clips,
+            alloc::vec![Clip::new(b, 0, 5, 10), Clip::new(a, 0, 10, 20), Clip::new(a, 0, 10, 30)]
+        );
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 10, ..x }]);
+        assert_eq!(st.undo_depth(), 1);
+    }
+
+    /// The predicate alone: covering 20 and ending at 25 (X's end) or 30 (past it) counts; ending at 21 (inside the fade)
+    /// or starting at 21 (after the head) does not.
+    #[test]
+    fn striaclipdupfromblackover_predicate() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 20)], 20);
+        let tr = &st.timeline.tracks[0];
+        assert!(dup_past_fade(tr, 20, Clip::new(a, 0, 10, 15)));
+        assert!(dup_past_fade(tr, 20, Clip::new(a, 0, 10, 20)));
+        assert!(!dup_past_fade(tr, 20, Clip::new(a, 0, 10, 11)));
+        assert!(!dup_past_fade(tr, 20, Clip::new(a, 0, 3, 21)));
+    }
+}
+// ---- STRIACLIPDUPTOBLACKINSERT (LEDGER SR10025): a to-black taken off before the walk and not laid again refuses the word (named tail block) ----
+// SR9967's `dup_unblack` decides on the ticks BEFORE the paste walk, so a clip that an insert shifts (or an overwrite carve
+// cuts) ONTO the copy's tail is not seen there; SR9250's `dup_edges` then finds that tail butted and lays the fade nowhere,
+// and the word answered Ok with the to-black gone. `dup_kept` reads the value after the walk: every to-black on a picked
+// clip's end that `base` no longer carries must be on that clip's copy's tail (`end + delta`, its landing lane), else the
+// whole word is refused `EditError::Transition`, the state unchanged (`dup_to`'s ONE commit has not run). Carrying the fade
+// to an open end of the shifted layout (NLE-CLIP-DUP-TOBLACK-INSERT-CARRY) is owed.
+impl EditorState {
+    /// `tl` (the pasted value) when every to-black of `picks` that `base` took off is laid again on its copy's tail;
+    /// `EditError::Transition` otherwise.
+    fn dup_kept(&self, base: &Timeline, tl: Timeline, picks: &[(usize, usize)], delta: i64, re: (usize, usize)) -> Result<Timeline, EditError> {
+        for &(t, i) in picks {
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let Some(c) = tr.clips.get(i) else { continue };
+            let e = c.end();
+            let black = tr.transitions.iter().any(|x| x.to_black && x.at == e);
+            let kept = base.tracks.get(t).is_some_and(|b| b.transitions.iter().any(|x| x.at == e));
+            let laid = tl.tracks.get(dup_lane(t, re)).is_some_and(|d| d.transitions.iter().any(|x| x.to_black && x.at == e + delta));
+            if black && !kept && !laid {
+                return Err(EditError::Transition);
+            }
+        }
+        Ok(tl)
+    }
+}
+
+#[cfg(test)]
+mod striaclipduptoblackinsert_tests {
+    use super::*;
+    use crate::{Kind, SourceId, TransitionKind};
+
+    /// One video track holding `v1` (sources A and B, 50 ticks each), a to-black of 2 ticks on the clip ending at `black`.
+    fn state(v1: Vec<Clip>, black: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let _a = tl.add_source("A", 50);
+        let _b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = v1;
+        let tl = tl.add_transition_to_black(0, black, TransitionKind::Dissolve, 2).unwrap();
+        EditorState::new(tl)
+    }
+
+    /// X 0..10, Y 15..20 (to-black at 20), Z 25..30: `dup-ripple` lays X' at 20 (Z to 35), Y' at 35 (Z to 40), so Z
+    /// butts Y''s tail at 40 and the fade has nowhere to go: refused, nothing changed.
+    #[test]
+    fn striaclipduptoblackinsert_insert_shift_onto_tail_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 15), Clip::new(a, 20, 25, 25)], 20);
+        let tl0 = st.timeline.clone();
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup-ripple"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on Y");
+    }
+
+    /// Y 0..10 (to-black at 10), W 15..25: `copy-here` at 10 carves 10..20, W's remnant starts at 20, the copy's tail.
+    #[test]
+    fn striaclipduptoblackinsert_carve_onto_tail_refused() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(b, 0, 10, 0), Clip::new(a, 0, 10, 15)], 10);
+        let tl0 = st.timeline.clone();
+        st.select(0, 0).unwrap();
+        st.playhead = 10;
+        assert_eq!(st.verb("copy-here"), Some(Err(EditError::Transition)));
+        assert_eq!((st.timeline == tl0, st.undo_depth()), (true, 0), "state unchanged, the fade still on Y");
+    }
+
+    /// As the shift case but Z at 30: it lands at 45, the copy's tail at 40 stays open and the fade moves there.
+    #[test]
+    fn striaclipduptoblackinsert_insert_open_tail_moves() {
+        let (a, b) = (SourceId(0), SourceId(1));
+        let mut st = state(alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 5, 15), Clip::new(a, 20, 25, 30)], 20);
+        let x = st.timeline.tracks[0].transitions[0];
+        st.select_many(&[(0, 0), (0, 1)], false);
+        assert_eq!(st.verb("dup-ripple"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[4], Clip::new(a, 20, 25, 45), "Z rippled by both copies");
+        assert_eq!(st.timeline.tracks[0].transitions, alloc::vec![Transition { at: 40, ..x }], "the fade on Y''s copy's tail, every field carried");
+        assert_eq!(st.undo_depth(), 1);
     }
 }

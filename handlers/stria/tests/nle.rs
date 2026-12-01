@@ -28962,3 +28962,87 @@ fn striaspeedlinked_face_speed_linked() {
     }
     println!("striaspeedlinked: speed 2 and the button re-rate V1 and A1 together, no ripple");
 }
+
+// ---- STRIACLIPDUPFROMBLACKPASTHOST (LEDGER SR10050): copy-here through the face over a picked clip's from-black head (named tail block) ----
+// SR10034 (STRIACLIPDUPFROMBLACKINSIDE) and SR10042 (STRIACLIPDUPFROMBLACKPAST) were editor tests only. These drive the bare
+// `copy-here` through `Face::verb`, whose fall-through reaches timeline_core's ONE dispatch (`dup_to`), on the editor tests'
+// layout: V1 W = A0..10 at 0, X = B0..5 at 20 with a from-black of 2 at 20, both selected. No face fn names the word, so a
+// landing leaves no note and no error; the fade moves whole to X's copy's head in ONE undo step. Numbers hand-worked.
+
+/// The face on the editor tests' layout with W and X selected and the playhead at `playhead`; the timeline before the word.
+fn striaclipdupfromblackpasthost_face(playhead: i64) -> (Face, Timeline) {
+    use timeline_core::TransitionKind;
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 10, 0), Clip::new(SourceId(1), 0, 5, 20)];
+    tl.tracks[1].clips.clear(); // the seat's ruling: A1 cleared so the face's layout equals the editor tests' one-track layout
+    let tl = tl.add_transition_from_black(0, 20, TransitionKind::Dissolve, 2).unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    face.state.seek(playhead);
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+/// Playhead 13 (SR10042's layout): W's copy at 13..23 covers X's head and ends past its fade (20..22), inside X; X's
+/// remnant B3..5 starts at 23 on a plain cut and the fade moves whole to X's copy at 33.
+#[test]
+fn striaclipdupfromblackpasthost_past_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(13);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 13), Clip::new(b, 3, 5, 23), Clip::new(b, 0, 5, 33)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 33, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 13 -> remnant B3..5 at 23, fade at 33, one undo");
+}
+
+/// Playhead 11 (SR10034's layout): W's copy at 11..21 ends inside X's fade; X's head piece B1..5 starts at 21 and the
+/// fade moves whole to X's copy at 31.
+#[test]
+fn striaclipdupfromblackpasthost_inside_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(11);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 11), Clip::new(b, 1, 5, 21), Clip::new(b, 0, 5, 31)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 31, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 11 -> head piece B1..5 at 21, fade at 31, one undo");
+}
+// ---- STRIACLIPDUPFROMBLACKHOSTREFUSAL (LEDGER SR10057): the face's refusal text for copy-here over a picked clip's from-black head (named tail block) ----
+// SR10050 drove the two landings through the face; these drive two refused cases on the same helper's layout. A refused
+// `copy-here` writes timeline_core's `refusal_note` (`<word>: <EditError>`) plus `refusal_usage` (empty: the bare word has
+// no argument) to `last_error` and sets no note; the ONE commit never runs, so the timeline and undo depth stay. The texts
+// are written from lib.rs's Display arms as they read today. The whole cover (playhead 15) is NOT here: SR10052 lands it,
+// and its face witness is NLE-CLIP-DUP-FROMBLACK-OVER-HOST. Numbers hand-worked.
+
+/// Playhead 13 with Z = A20..23 at 30 (SR10042's butted layout): Z ends at 33, X's copy's head, so `dup_unfade` keeps the
+/// fade on X; W's copy at 13..23 carves X to B3..5 and `moved_cut` finds no head with X's source edge: refused `Transition`.
+#[test]
+fn striaclipdupfromblackhostrefusal_butted_copy_head() {
+    let (mut face, _) = striaclipdupfromblackpasthost_face(13);
+    face.state.timeline.tracks[0].clips.push(Clip::new(SourceId(0), 20, 23, 30));
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is not on a cut of a video track"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged, the fade still on the original");
+    println!("striaclipdupfromblackhostrefusal: butted copy head at 33 -> copy-here: transition is not on a cut of a video track");
+}
+
+/// Playhead 21: W's copy at 21..31 starts inside X's fade (20..22); the carve leaves X's head piece B0..1 at 20 under the
+/// 2-tick fade from black, which `validate_transitions` refuses `Handle`.
+#[test]
+fn striaclipdupfromblackhostrefusal_starts_inside_fade() {
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(21);
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is longer than a clip's handle"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged");
+    println!("striaclipdupfromblackhostrefusal: start inside the fade at 21 -> copy-here: transition is longer than a clip's handle");
+}
