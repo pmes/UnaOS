@@ -11623,7 +11623,7 @@ mod striapacetail_tests {
 // while open it takes `BrowserText` (appended), `BackSpace`, `Return` / `KP_Enter` (closes, fires the trimmed line through
 // `Face::verb`; a word the face does not take is `last_error`) and `Escape` (closes); every other key is taken and ignored.
 // It shows on the message row (`message_text`) as `<text>_`, labels on only, so every labels-off golden is byte-identical.
-// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
+// Owed: NLE-TC-ENTRY-FADE / -MARKER (-NUDGE BUILT by SR9902: `nudge <tc>` in `tc_amount_verb`), NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
 
 /// STRIAGOTOMORE (SR9097): the tick `goto <a>` names: a signed `a` is relative to the playhead `ph`, else absolute.
 fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
@@ -11635,13 +11635,14 @@ fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
 }
 
 impl Face {
-    /// `slip` / `slide <tc>` and `rtrim in|out <tc>`: the signed timecode as ticks, then the integer word through
+    /// `slip` / `slide <tc>`, `rtrim in|out <tc>` and `nudge <tc>` (SR9902): the signed timecode as ticks, then the integer word through
     /// [`Face::verb`]; a refusal is `last_error`. `None` for any other word, or an amount that is an integer or no timecode.
     fn tc_amount_verb(&mut self, v: &str) -> Option<bool> {
         let w: Vec<&str> = v.split_whitespace().collect();
         let (word, x) = match w.as_slice() {
             [h @ ("slip" | "slide"), x] => (String::from(*h), *x),
             ["rtrim", e, x] if timeline_core::editor::EDGE_WORDS.contains(e) => (format!("rtrim {e}"), *x), // STRIAENTRYWORDS (SR9169): the editor's one edge list (file tail)
+            ["nudge", x] => (String::from("nudge"), *x), // STRIATCENTRYNUDGE (SR9902): `nudge <tc>` re-enters as `nudge <d>` (`nudge_verb`, one commit)
             _ => return None,
         };
         if x.parse::<i64>().is_ok() || !x.contains([':', ';']) {
@@ -15520,7 +15521,7 @@ mod striamatchkeys_tests {
 
 // ---- STRIAENTRYUSAGEKERNEL (LEDGER SR9238): the core words' usage rows are timeline_core's one lookup (named tail block) ----
 // `ENTRY_USAGE` holds ONLY the face's own words (goto, export, tc, in, out); a word of timeline_core's dispatch (size, kind,
-// ease, mark, rtrim, slip, slide) has its row in ONE place, `timeline_core::editor::usage_of`, which `entry_usage` falls back
+// ease, mark, rtrim, slip, slide, nudge (STRIATCENTRYNUDGE SR9902)) has its row in ONE place, `timeline_core::editor::usage_of`, which `entry_usage` falls back
 // to, so the hint, `usage_tail` and `usage_refusal` read it through the one host lookup. The strings are SR9210's consts,
 // unchanged. Owed: NLE-ENTRY-USAGE-KERNEL-LINE (no argument word reaches the kernel Player's keys at this cut).
 

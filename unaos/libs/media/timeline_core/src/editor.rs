@@ -8454,6 +8454,7 @@ pub fn usage_of(word: &str) -> Option<&'static str> {
         "rtrim" => Some(RTRIM_USAGE),
         "slip" => Some(SLIP_USAGE),
         "slide" => Some(SLIDE_USAGE),
+        "nudge" => Some(NUDGE_USAGE), // STRIATCENTRYNUDGE (SR9902): `nudge`'s row (file tail)
         _ => None,
     }
 }
@@ -13483,5 +13484,30 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIATCENTRYNUDGE (LEDGER SR9902): `nudge`'s usage row (named tail block) ----
+// `nudge <d>` ([`nudge_words`]) takes signed nonzero ticks; the host face also reads a signed timecode there (`stria::nle_face`
+// `tc_amount_verb`). [`usage_of`] answers `nudge` with this row, so the host face's `nudge 0`, `nudge x` or a zero timecode
+// read `nudge: usage: <row>` and a bad timecode's refusal ends `; usage: <row>`, as the sibling amount words do. The dispatch
+// itself is unchanged: [`EditorState::verb`] still answers `None` for those shapes.
+
+/// STRIATCENTRYNUDGE (SR9902): `nudge`'s usage (the step words `nudge-` / `nudge+` / `nudge-10` / `nudge+10` take none).
+pub const NUDGE_USAGE: &str = "nudge <delta>";
+
+#[cfg(test)]
+mod striatcentrynudge_tests {
+    use super::*;
+
+    /// `usage_of("nudge")` is the const, which starts with its word; the step words have no row; the dispatch is unchanged.
+    #[test]
+    fn striatcentrynudge_usage_of_nudge() {
+        assert_eq!(usage_of("nudge"), Some(NUDGE_USAGE));
+        assert!(NUDGE_USAGE.starts_with("nudge "));
+        for w in ["nudge-", "nudge+", "nudge-10", "nudge+10"] {
+            assert_eq!(usage_of(w), None, "{w}");
+        }
+        assert_eq!(nudge_words("nudge 0"), None);
+        assert_eq!(nudge_words("nudge x"), None);
     }
 }
