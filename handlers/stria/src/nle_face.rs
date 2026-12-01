@@ -3304,7 +3304,7 @@ impl Face {
 impl Face {
     /// STRIASELECTIONREELS: the `selection-reels` word's note; `None` for any other word.
     fn selection_reels_word(&mut self, v: &str) -> Option<bool> {
-        if let Some(r) = self.selection_reels_keep_word(v, "keep").or_else(|| self.selection_reels_keep_word(v, "drop")).or_else(|| self.selection_reels_add_word(v, "add")).or_else(|| self.selection_reels_add_word(v, "only")) { return Some(r); } let (v, find) = selection_reels_find(v); let Some(arg) = selection_reels_arg(v).map(|a| a.and_then(|f| find.clone().map(|_| f))) else { // STRIASELECTIONREELSFIND (SR9696): `find <text>` cut off the raw word first, the argument's refusal before find's (file tail); STRIASELECTIONREELSKEEP (SR9746): `keep <text>` answered before both (file tail); STRIASELECTIONREELSDROP (SR9756): then `drop <text>` (file tail); STRIASELECTIONREELSADD (SR9759): then `add <text>` (file tail); STRIASELECTIONREELSONLY (SR9767): then `only <text>` (file tail)
+        if let Some(r) = self.selection_reels_keep_word(v, "keep").or_else(|| self.selection_reels_keep_word(v, "drop")).or_else(|| self.selection_reels_add_word(v, "add")).or_else(|| self.selection_reels_add_word(v, "only")).or_else(|| self.selection_reels_add_word(v, "not")) { return Some(r); } let (v, find) = selection_reels_find(v); let Some(arg) = selection_reels_arg(v).map(|a| a.and_then(|f| find.clone().map(|_| f))) else { // STRIASELECTIONREELSFIND (SR9696): `find <text>` cut off the raw word first, the argument's refusal before find's (file tail); STRIASELECTIONREELSKEEP (SR9746): `keep <text>` answered before both (file tail); STRIASELECTIONREELSDROP (SR9756): then `drop <text>` (file tail); STRIASELECTIONREELSADD (SR9759): then `add <text>` (file tail); STRIASELECTIONREELSONLY (SR9767): then `only <text>` (file tail); STRIASELECTIONREELSNOT (SR9777): then `not <text>` (file tail)
             return None;
         };
         let ((by_track, order), head) = match arg { Ok(f) => (f, selection_reels_head(f) + &selection_reels_find_head(&find)), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail); STRIASELECTIONREELSTIME (SR9659): the pair and its head (file tail); STRIASELECTIONREELSCOUNT (SR9684): the pair's second part is the order (file tail)
@@ -3354,7 +3354,7 @@ impl Face {
 // NLE-SELECTION-REELS-TRACKS. `selection-reels tracks` groups the parent's note by TRACK instead of by reel: the same one
 // bucket pass keyed by the track index, entries `<V1> <n> clip(s) <total>` in track order through the chain's
 // `selection_label` / `selection_tc`, the same cap of six and `, and <k> more` tail, the prefix `selection-reels tracks:`.
-// Any other argument refuses `selection-reels: '<arg>' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> / only <text> alone` on the message row, the note left as it was; the
+// Any other argument refuses `selection-reels: '<arg>' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> / only <text> / not <text> alone` on the message row, the note left as it was; the
 // bare word is byte-identical. A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-TRACKS-KEY (no
 // button or key for the argument form).
 
@@ -3373,7 +3373,7 @@ fn selection_reels_arg(v: &str) -> Option<Result<(bool, SelectionReelsOrder), St
         ["tracks", "by-time"] | ["by-time", "tracks"] => Ok((true, SelectionReelsOrder::ByTime)), // STRIASELECTIONREELSTIME (SR9659): either order
         ["by-count"] => Ok((false, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684)
         ["tracks", "by-count"] | ["by-count", "tracks"] => Ok((true, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684): either order; beside by-time it falls to the refusal
-        _ => Err(format!("selection-reels: '{}' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> / only <text> alone", rest.join(" "))), // STRIASELECTIONREELSFIND (SR9696): the refusal names find; STRIASELECTIONREELSKEEP (SR9746): and keep; STRIASELECTIONREELSDROP (SR9756): and drop; STRIASELECTIONREELSADD (SR9759): and add; STRIASELECTIONREELSONLY (SR9767): and only
+        _ => Err(format!("selection-reels: '{}' is not tracks, by-time, by-count or find <text>, or keep <text> / drop <text> / add <text> / only <text> / not <text> alone", rest.join(" "))), // STRIASELECTIONREELSFIND (SR9696): the refusal names find; STRIASELECTIONREELSKEEP (SR9746): and keep; STRIASELECTIONREELSDROP (SR9756): and drop; STRIASELECTIONREELSADD (SR9759): and add; STRIASELECTIONREELSONLY (SR9767): and only; STRIASELECTIONREELSNOT (SR9777): and not
     })
 }
 
@@ -3591,13 +3591,13 @@ impl Face {
         let mut picks: Vec<(usize, usize)> = Vec::new();
         for (t, tr) in tl.tracks.iter().enumerate() {
             for (i, c) in tr.clips.iter().enumerate() {
-                if selection_reels_holds(tl.source(c.src).map_or("?", |s| s.reel.as_str()), text) {
+                if selection_reels_holds(tl.source(c.src).map_or("?", |s| s.reel.as_str()), text) == (way != "not") { // STRIASELECTIONREELSNOT (SR9777): not picks the clips whose reel does NOT hold the text (file tail)
                     picks.push((t, i));
                 }
             }
         }
         if picks.is_empty() {
-            self.last_error = Some(format!("selection-reels {way} {text}: no clip of a reel holding '{text}'")); // STRIASELECTIONREELSONLY (SR9767): the way formatted in (file tail)
+            self.last_error = Some(format!("selection-reels {way} {text}: {}", if way != "not" { format!("no clip of a reel holding '{text}'") } else if self.state.timeline.tracks.iter().all(|t| t.clips.is_empty()) { String::from("no clip on the timeline") } else { format!("every clip is of a reel holding '{text}'") })); // STRIASELECTIONREELSONLY (SR9767): the way formatted in (file tail); STRIASELECTIONREELSNOT (SR9777): not's two misses (file tail)
             return Some(true);
         }
         self.last_error = None;
@@ -3609,7 +3609,7 @@ impl Face {
         let (n0, was, primary) = (self.state.set.len(), self.state.set.clone(), self.state.selection); // STRIASELECTIONREELSONLY (SR9767): the set and primary before, for only's note (file tail)
         self.state.select_many(&picks, way == "add"); // STRIASELECTIONREELSONLY (SR9767): only replaces the set (file tail)
         let k = self.state.set.len();
-        if way == "only" { return Some(self.selection_reels_only_note(text, &was, primary)); } // STRIASELECTIONREELSONLY (SR9767): only's note, before add's count (file tail)
+        if way != "add" { return Some(self.selection_reels_only_note(way, text, &was, primary)); } // STRIASELECTIONREELSONLY (SR9767): only's note, before add's count (file tail); STRIASELECTIONREELSNOT (SR9777): and not's, the way passed (file tail)
         let a = k - n0;
         self.note = Some(format!("selection-reels add {text}: {a} clip{} added, {k} selected", if a == 1 { "" } else { "s" }));
         Some(true)
@@ -3639,15 +3639,35 @@ impl Face {
 impl Face {
     /// STRIASELECTIONREELSONLY: only's note after `select_many(picks, false)`: `was` and `primary` are the set and the
     /// primary before the call; an unchanged set puts the primary back and notes `already the selection`.
-    fn selection_reels_only_note(&mut self, text: &str, was: &[(usize, usize)], primary: Option<(usize, usize)>) -> bool {
+    fn selection_reels_only_note(&mut self, way: &str, text: &str, was: &[(usize, usize)], primary: Option<(usize, usize)>) -> bool { // STRIASELECTIONREELSNOT (SR9777): the way, only or not (file tail)
         let k = self.state.set.len();
         let s = if k == 1 { "" } else { "s" };
         if self.state.set.as_slice() == was {
             self.state.selection = primary;
-            self.note = Some(format!("selection-reels only {text}: already the selection, {k} clip{s}"));
+            self.note = Some(format!("selection-reels {way} {text}: already the selection, {k} clip{s}")); // STRIASELECTIONREELSNOT (SR9777): the way formatted in (file tail)
         } else {
-            self.note = Some(format!("selection-reels only {text}: {k} clip{s} selected"));
+            self.note = Some(format!("selection-reels {way} {text}: {k} clip{s} selected")); // STRIASELECTIONREELSNOT (SR9777): the way formatted in (file tail)
         }
         true
     }
 }
+
+// ---- STRIASELECTIONREELSNOT (LEDGER SR9777): the selection-reels not word, only's complement (named tail block) ----
+// NLE-SELECTION-REELS-NOT. `selection-reels not <text>` REPLACES the selection with every clip on the WHOLE timeline
+// (track then clip order) whose reel name does NOT hold the text, case-insensitively: everything except one camera. It is
+// add's one fn (`Face::selection_reels_add_word`) with `way` = `not`, tried after only on the word fn's line 1: the same
+// cut (`selection_reels_cut`, `not` only as the second token), walk and reel reader, the pick condition flipped on its
+// one line (`selection_reels_holds(..) == (way != "not")`), and only's road: `EditorState::select_many(picks, false)`
+// then only's one note fn `Face::selection_reels_only_note`, which takes the way. Every add and only text is
+// byte-identical. A clip off the bin reads the chain's `?` reel, so it counts as NOT holding the text and is selected,
+// unless the text itself is held by `?` (`not ?` leaves those clips out). Link mates come along through `select_add`, so
+// a clip of the named reel can come back as a mate of a kept clip; k is read from the set after the call, mates included.
+// Notes: `selection-reels not <text>: <k> clip(s) selected`, or, when the set is unchanged (the primary put back),
+// `selection-reels not <text>: already the selection, <k> clip(s)`. Refusals on the message row before any change, note
+// and selection as they were: `selection-reels: not needs a text`, `selection-reels not <text>: every clip is of a reel
+// holding '<text>'` (nothing left to select), `selection-reels not <text>: no clip on the timeline` (a timeline with no
+// clip at all). Works with nothing selected. A view act: no commit, no undo step, not dirty. FOLD NOTES: fold2's
+// `select-invert` (STRIASELECTMORE SR9231, timeline_core editor.rs) selects every clip NOT selected, and its `select-same`
+// the primary's reel by exact name; `source-select <name>` (STRIASOURCESELECT SR9510, not on this cut) the clips of the
+// FIRST source whose reel equals the name; none selects by a reel NOT holding a text. Owed NLE-SELECTION-REELS-NOT-KEY
+// (no key or chord: the form needs a text), NLE-SELECTION-REELS-NOT-KERNEL (the Player has no selection-reels word).
