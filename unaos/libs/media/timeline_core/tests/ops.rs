@@ -9209,3 +9209,47 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIASPLITALLLINK (LEDGER SR9879): split-all / split-sel / split-marks cut a linked pair through the linked split (named tail block) ----
+
+/// `split-all` at 4 on V1 + A1 whose first clips are linked (group 1) is `split_linked(0, 4)`: the heads keep group 1, the
+/// tails share ONE fresh group 2 (two linked pairs, not one group of four), the tails are the selection, one undo step.
+/// `split_many` skips A1 once V1's linked split has cut it; a named track with nothing spanning still refuses as before.
+#[test]
+fn striasplitalllink_split_all_pairs_halves() {
+    use timeline_core::editor::EditorState;
+    let ln = striacliplink_linked();
+    let want = ln.split_linked(0, 4).unwrap();
+    assert_eq!(ln.split_many(&[0, 1], 4), Ok(want.clone()));
+    assert_eq!(ln.split_many(&[0, 9], 4), Err(EditError::NoTrack));
+    let tl = striacliplink_base();
+    assert_eq!(tl.split_many(&[0, 1], 4).unwrap(), tl.split(0, 4).unwrap().split(1, 4).unwrap(), "unlinked: split per track");
+    let mut st = EditorState::new(ln);
+    st.seek(4);
+    assert_eq!(st.verb("split-all"), Some(Ok(())));
+    assert_eq!(st.timeline, want);
+    for k in 0..2 {
+        let c = &st.timeline.tracks[k].clips;
+        assert_eq!((c[0].group, c[1].group), (1, 2), "track {k}: the head keeps the id, the tail a fresh one");
+    }
+    assert_eq!(st.timeline.mates(0, 1), vec![(0, 1), (1, 1)]);
+    assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 1)), vec![(0, 1), (1, 1)], 1));
+    println!("striasplitalllink: split-all at 4 on a linked pair -> heads group 1, tails group 2");
+}
+
+/// `split-marks` with the in mark at 4 and `split-sel` with the linked V1 clip selected (its mate comes with it) give the
+/// same linked cut as `split_linked(0, 4)`.
+#[test]
+fn striasplitalllink_split_marks_and_sel_pair() {
+    use timeline_core::editor::EditorState;
+    let mut m = striacliplink_linked();
+    m.marks = (Some(4), None);
+    assert_eq!(m.split_marks(), m.split_linked(0, 4));
+    let ln = striacliplink_linked();
+    let mut st = EditorState::new(ln.clone());
+    st.select(0, 0).unwrap();
+    st.seek(4);
+    assert_eq!(st.verb("split-sel"), Some(Ok(())));
+    assert_eq!(st.timeline, ln.split_linked(0, 4).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    println!("striasplitalllink: split-marks at 4 and split-sel on the pair -> the linked cut");
+}

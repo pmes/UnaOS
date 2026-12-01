@@ -28816,3 +28816,24 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIASPLITALLLINK (LEDGER SR9879): split-all on the face cuts a linked pair into two linked pairs (named tail block) ----
+
+/// On the synth fixture with its V1 / A1 pairs linked (`link_av`, as every opened document is), `split-all` at 12 cuts
+/// B on both tracks: the note counts 2 clips, the two tails share one group, fresh and not the heads' group.
+#[test]
+fn striasplitalllink_face_split_all_linked() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.link_av()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")));
+    let (v, a) = (&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips);
+    assert_eq!((v.len(), a.len()), (4, 4));
+    assert_eq!(v[2].group, a[2].group, "the tails share one group");
+    assert_ne!(v[2].group, 0);
+    assert_ne!(v[2].group, v[1].group, "a fresh group, not the heads'");
+    assert_eq!(v[1].group, a[1].group, "the heads keep theirs");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striasplitalllink: split-all at 12 on the linked fixture -> heads group {}, tails group {}", v[1].group, v[2].group);
+}

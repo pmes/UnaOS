@@ -7223,7 +7223,7 @@ mod striasourcekept_tests {
 }
 // ---- STRIARAZORALL (LEDGER SR9205): `split-all` / `split-sel` cut several tracks at the playhead in one commit (named tail block) ----
 // `split-all` cuts every track whose clip the playhead falls strictly inside; `split-sel` cuts only the tracks of the
-// selected clips the playhead falls strictly inside. Both run `Timeline::split_many` (THE one `Timeline::split` per
+// selected clips the playhead falls strictly inside. Both run `Timeline::split_many` (THE one `Timeline::split_linked` per
 // track on a running value: any refusal, e.g. a cut inside a transition's span, refuses the whole word with nothing
 // changed) through the ONE `commit` (one undo step); the right-hand halves become the selection. Nothing under the
 // playhead is `EditError::NoClip`. Owed: NLE-RAZOR-ALL-KERNEL-KEY (the kernel Player's EDIT_KEYS line, a granted byte),
