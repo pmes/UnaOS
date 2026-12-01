@@ -186,7 +186,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "gaps" | "gap-list" | "gap-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAGAPINFOTRACK (SR9619): `gap-info:A1`; STRIAGAPLISTALL (SR9536): `gap-list:all`; STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
-        ["gap-info", e @ ("longest" | "shortest"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("gap-info {e} {arg}") }, // STRIAGAPINFOEXTREMETRACK (SR9667): `gap-info:longest:V2`, `gap-info:shortest:all`
+        ["gap-info", e @ ("longest" | "shortest" | "total"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("gap-info {e} {arg}") }, // STRIAGAPINFOTOTAL (SR9685): `gap-info:total:all`; STRIAGAPINFOEXTREMETRACK (SR9667): `gap-info:longest:V2`, `gap-info:shortest:all`
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -1328,5 +1328,29 @@ mod striagapinfoextremetrack_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-info shortest all: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, 1 of 2 gaps"));
         assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (7, 0, true));
         println!("striagapinfoextremetrack: {:?}", face.message_text());
+    }
+}
+
+// ---- STRIAGAPINFOTOTAL (LEDGER SR9685): the gap-info:total and gap-info:total:all tokens (named tail block) ----
+#[cfg(test)]
+mod striagapinfototal_tests {
+    use super::*;
+
+    /// `gap-info:total` rides the arg arm to `gap-info total` and `gap-info:total:all` the three-part arm: on the synth
+    /// fixture (V1 and A1 each empty 20..25, each track ending at 35) the message words V1's one gap against its end,
+    /// then both tracks' gaps summed; the playhead, the undo depth and the timeline unchanged.
+    #[test]
+    fn striagapinfototal_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(7);
+        let errors = drive(&mut face, "gap-info:total");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-info total: V1 1 gap, 00:00:00:05 of 00:00:01:10"));
+        let errors = drive(&mut face, "gap-info:total:all");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("gap-info total all: 2 gaps on 2 tracks, 00:00:00:10"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (7, 0, true));
+        println!("striagapinfototal: {:?}", face.message_text());
     }
 }

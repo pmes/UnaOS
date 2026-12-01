@@ -4971,3 +4971,67 @@ fn striagapinfoextremetrack_refused() {
     println!("striagapinfoextremetrack: refused, no gap, one gap");
 }
 
+
+// ---- STRIAGAPINFOTOTAL (LEDGER SR9685): gap-info total [<label>|all] (named tail block) ----
+
+/// With V1's gaps 10..15 and 25..32 (V1 ending at 42) and A1's gap 10..25 (A1 ending at 35) (synth fixture, fps 25)
+/// `gap-info total` words the gap words' track's gap count and summed length against its end, `gap-info total <label>`
+/// the named track's, `gap-info total all` every track's summed; a padded label is trimmed; nothing moves.
+#[test]
+fn striagapinfototal_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips[1].at = 15;
+    tl0.tracks[0].clips[2].at = 32;
+    tl0.tracks[1].clips.remove(1);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(28);
+    assert!(face.verb("gap-info total"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total: V1 2 gaps, 00:00:00:12 of 00:00:01:17")));
+    assert!(face.verb("gap-info total A1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total: A1 1 gap, 00:00:00:15 of 00:00:01:10")));
+    assert!(face.verb("gap-info total  A1 "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total: A1 1 gap, 00:00:00:15 of 00:00:01:10")));
+    assert!(face.verb("gap-info total all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total all: 3 gaps on 2 tracks, 00:00:01:02")));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty(), face.state.selection), (28, 0, false, None));
+    assert_eq!(face.state.timeline, tl0);
+    println!("striagapinfototal: {:?}", face.note);
+}
+
+/// A label naming no track refuses with the label reader's own text; a track with no gap notes `no gap on V1`; `all`
+/// with no gap anywhere notes `no gap`, with one gap reads `1 gap on 1 track`, and with no tracks refuses; the bare form
+/// with no tracks refuses as the gap words do; `gap-info longest` keeps its wording.
+#[test]
+fn striagapinfototal_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info total V9"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-info total: no such track V9"));
+    assert!(face.verb("gap-info longest"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info longest: V1 gap 00:00:00:20 .. 00:00:01:00, 00:00:00:05, 1 of 1 gap")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[1].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info total all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total all: 1 gap on 1 track, 00:00:00:05")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info total"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total: no gap on V1")));
+    tl0.tracks[1].clips.truncate(2);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info total all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("gap-info total all: no gap")));
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks.clear();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("gap-info total all"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-info total all: {}", timeline_core::EditError::NoTrack)));
+    assert!(face.verb("gap-info total"));
+    assert_eq!(face.last_error.take(), Some(format!("gap-info total: {}", timeline_core::EditError::NoTrack)));
+    println!("striagapinfototal: refused, no gap, one gap");
+}

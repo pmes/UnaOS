@@ -3536,7 +3536,7 @@ fn gap_info_reel(tl: &Timeline, track: usize, t: i64) -> Option<String> {
 impl Face {
     /// STRIAGAPINFO: `gap-info`: the gap under the playhead and the reels either side, or what the playhead is on;
     /// read-only. No track refuses as the gap words do.
-    fn gap_info_word(&mut self, v: &str, arg: Option<&str>) -> bool { if arg == Some("all") { return self.gap_info_all_word(); } if let Some((e @ ("longest" | "shortest"), rest)) = arg.map(|a| a.split_once(' ').map_or((a, ""), |(e, r)| (e, r.trim()))) { return self.gap_info_extreme_word(e, rest); } // STRIAGAPINFOEXTREMETRACK (SR9667): the words after longest|shortest, a label or `all` (file tail); STRIAGAPINFOEXTREME (SR9655): `gap-info longest|shortest`, read before the label lookup (file tail); STRIAGAPINFOALL (SR9637): `gap-info all`, read before the label lookup (file tail); STRIAGAPINFOTRACK (SR9619): the optional track label (file tail)
+    fn gap_info_word(&mut self, v: &str, arg: Option<&str>) -> bool { if arg == Some("all") { return self.gap_info_all_word(); } if let Some((e @ ("longest" | "shortest" | "total"), rest)) = arg.map(|a| a.split_once(' ').map_or((a, ""), |(e, r)| (e, r.trim()))) { return if e == "total" { self.gap_info_total_word(rest) } else { self.gap_info_extreme_word(e, rest) }; } // STRIAGAPINFOTOTAL (SR9685): `gap-info total [<label>|all]` (file tail); STRIAGAPINFOEXTREMETRACK (SR9667): the words after longest|shortest, a label or `all` (file tail); STRIAGAPINFOEXTREME (SR9655): `gap-info longest|shortest`, read before the label lookup (file tail); STRIAGAPINFOALL (SR9637): `gap-info all`, read before the label lookup (file tail); STRIAGAPINFOTRACK (SR9619): the optional track label (file tail)
         match self.gap_info_track(arg) { // STRIAGAPINFOTRACK (SR9619): the named track, else the gap words' track (file tail)
             Ok(t) => {
                 let tl = &self.state.timeline;
@@ -3703,6 +3703,64 @@ impl Face {
         };
         self.last_error = None;
         self.note = Some(note);
+        true
+    }
+}
+
+// ---- STRIAGAPINFOTOTAL (LEDGER SR9685): gap-info total [<label>|all] (named tail block) ----
+// `gap-info total` (taken by the parent's `gap_info_word` on its first line beside `longest` / `shortest`, the words after
+// it handed on as theirs are) words how much of the gap words' track is gap: `gap-info total: V1 2 gaps, 00:00:00:12 of
+// 00:00:01:17` (the count and summed length off the ONE gap list `Timeline::track_gaps`, lengths through `gaps_len`, the
+// whole the track's end: its last clip's end). `gap-info total <label>` reads its track through the chain's ONE label
+// reader `gap_info_track` (a bad label: `gap-info total: no such track V9`). `gap-info total all` sums every track:
+// `gap-info total all: 3 gaps on 2 tracks, 00:00:01:02` (tracks holding a gap; no whole, a sum across tracks can pass
+// the timeline's end). No gap: `gap-info total: no gap on V1` / `gap-info total all: no gap`; no tracks: refused
+// `gap-info total all: no such track`. A view word: no commit, no undo step, not dirty, the playhead and selection
+// untouched. Owed: NLE-TRACK-END (a core `Timeline::track_end` this fn and `Timeline::common_gaps` both call).
+
+impl Face {
+    /// STRIAGAPINFOTOTAL: `gap-info total [<label>|all]` (`rest`): the gap count and summed length of the read track
+    /// against its end, or of every track; read-only.
+    fn gap_info_total_word(&mut self, rest: &str) -> bool {
+        let tl = &self.state.timeline;
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        if rest == "all" {
+            if tl.tracks.is_empty() {
+                self.last_error = Some(format!("gap-info total all: {}", EditError::NoTrack));
+                return true;
+            }
+            let (mut n, mut k, mut len) = (0usize, 0usize, 0i64);
+            for t in 0..tl.tracks.len() {
+                let gaps = tl.track_gaps(t);
+                if !gaps.is_empty() {
+                    k += 1;
+                }
+                n += gaps.len();
+                len += gaps.iter().map(|(a, b)| b - a).sum::<i64>();
+            }
+            let note = if n == 0 { String::from("gap-info total all: no gap") } else { format!("gap-info total all: {n} gap{} on {k} track{}, {}", s(n), s(k), gaps_len(tl, len)) };
+            self.last_error = None;
+            self.note = Some(note);
+            return true;
+        }
+        match self.gap_info_track(Some(rest)) {
+            Ok(t) => {
+                let tl = &self.state.timeline;
+                let gaps = tl.track_gaps(t);
+                let label = gaps_note_label(tl, t);
+                let note = if gaps.is_empty() {
+                    format!("gap-info total: no gap on {label}")
+                } else {
+                    let n = gaps.len();
+                    let sum = gaps.iter().map(|(a, b)| b - a).sum::<i64>();
+                    let end = tl.tracks[t].clips.iter().map(|c| c.end()).max().unwrap_or(0);
+                    format!("gap-info total: {label} {n} gap{}, {} of {}", s(n), gaps_len(tl, sum), gaps_len(tl, end))
+                };
+                self.last_error = None;
+                self.note = Some(note);
+            }
+            Err(e) => self.last_error = Some(format!("gap-info total: {e}")),
+        }
         true
     }
 }
