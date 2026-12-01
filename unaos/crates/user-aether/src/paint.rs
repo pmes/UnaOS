@@ -184,6 +184,8 @@ pub fn paint(cv: &mut Canvas, tree: &Tree, scroll: f32, bg: u32, fonts: &Fonts, 
 }
 
 fn text(cv: &mut Canvas, cx: &Cx, ink: &Ink, x: f32, baseline: f32, s: &str, w: f32) {
+    // AETHER-SPACING-PAINT (owed, read in the code, not run): `draw` places glyphs with no letter- or word-spacing while
+    // a fragment's layout width `w` includes it, so the underline on an unjustified spaced line runs past the glyph ink.
     let base = font_core::fmath::round(baseline);
     cx.fonts.0.borrow_mut().draw(x, base, s, ink.sel, ink.size, ink.color, &mut |gx, gy, a| cv.blend(gx, gy, ink.color, a));
     if ink.underline {
@@ -408,6 +410,8 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
                     }
                     let tink = cx.inks.get(node).copied().unwrap_or(ink);
                     let span = justify_span(il, fi, *node, *fx, *baseline, *width);
+                    // AETHER-JUSTIFY-SPACING (owed): a mark's end edge below is `caret` + `span - width`; `caret` measures no
+                    // letter- or word-spacing and `width` does, so on a justified spaced line it stops short of the next piece.
                     let mut white: Option<(f32, &str)> = None;
                     for m in marks.into_iter().flatten().filter(|m| m.frag == fi && m.e > m.s && m.e <= s.len()) {
                         let caret = |b: usize| if b == 0 { 0.0 } else { cx.fonts.0.borrow_mut().measure(&s[..b], tink.sel, tink.size) };
@@ -841,14 +845,21 @@ pub fn radius_probe(cv: &mut Canvas, tree: &Tree, fonts: &Fonts, inks: &NodeMap<
 /// occupies up to the next fragment on its line. layout_core's `justify_line` splits one node's line chunk into word
 /// (or, inter-character, cluster) pieces and moves every piece after a gap by the gap's share, so the stretch lands
 /// between this fragment's natural end and the next piece of the SAME node on the SAME line: Chromium adds it to the
-/// space's (or the character's) advance, so the run's underline and its selection / find rect cover it. Any other
+/// space's (or the character's) advance, and its underline and selection / find rect paint over it. Here the
+/// underline is drawn to `span`, so it reaches the next piece; a mark ending at the fragment's end is drawn to the
+/// painter's caret plus `span - width`, and the caret measures no letter- or word-spacing while `width` includes it,
+/// so under letter- or word-spacing that mark stops short of the next piece by the spacing it leaves out
+/// (AETHER-JUSTIFY-SPACING owed, read in the code, not run). Any other
 /// neighbour (another node: its Open's margin-left sits in that gap too, inline.rs; a new line; a box or an atomic)
 /// leaves the natural width (AETHER-JUSTIFY-DECO-XNODE owed: the cross-node stretch needs layout_core to carry it).
 /// A vertical-rl / vertical-lr IFC also leaves the natural width: its `text-orientation: upright` cells are separate
 /// same-node fragments whose centring offset sits in the same gap on an unjustified line, so a vertical line paints as
-/// before. A mark ending at the fragment's end adds only `span - width` (0.0 when nothing is stretched) to the painter's
-/// own caret, so an unjustified line under letter- or word-spacing keeps its highlight on the glyphs.
+/// before; a JUSTIFIED vertical line therefore keeps its holes at every stretched gap (AETHER-JUSTIFY-VERTICAL owed,
+/// read in the code, not run). A mark ending at the fragment's end adds only `span - width` (0.0 when nothing is
+/// stretched) to the painter's own caret, so an unjustified line under letter- or word-spacing keeps its highlight on
+/// the glyphs.
 fn justify_span(il: &layout_core::inline::InlineLayout, fi: usize, node: NodeId, x: f32, baseline: f32, width: f32) -> f32 {
+    // AETHER-JUSTIFY-VERTICAL (owed): a justified vertical-rl / vertical-lr line keeps its holes; this returns its natural width.
     if matches!(il.vertical, layout_core::writing::VERTICAL_RL | layout_core::writing::VERTICAL_LR) { return width; }
     match il.frags.get(fi + 1) {
         Some(layout_core::inline::Frag::Text { node: n, x: nx, baseline: nb, .. }) if *n == node && (*nb - baseline).abs() < 0.01 && *nx > x + width => *nx - x,

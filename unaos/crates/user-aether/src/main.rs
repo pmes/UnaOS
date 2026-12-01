@@ -1452,6 +1452,10 @@ fn reasons(l: &mut Line, why: &[&[u8]]) {
 ///   `find_bg` column (band top row) within [ink - 3, ink + 1] of its rightmost glyph column. FAIL `plain-mark`.
 /// Wire: `:: AETHER: justify-paint -> PASS|FAIL [reason=<r>,..] runs=<got>/<want> ink_r=<col> box_r=<col>
 /// ul_holes=<n> ul=<col>..<col> find_holes=<n> find=<col>..<col> plain=<col>..<col> plain_ink=<col> ::`.
+/// `uink` (the glyphs' ink end behind `ul-over`) and `cink` (the ink end of "cc" behind `find-over`) are not printed.
+/// Not covered (owed, read in the code, not run): AETHER-JUSTIFY-SPACING (a justified line with letter- or
+/// word-spacing: the mark stops short of the next piece), AETHER-SPACING-PAINT (an unjustified spaced line: the
+/// underline runs past the ink), AETHER-JUSTIFY-VERTICAL (a justified vertical line keeps its holes).
 fn justify_paint(tree: &style::Tree, fonts: &txt::Fonts, w: i32, h: i32, want: usize, bx: f32) {
     let ifc_of = |want: &str| tree.inline.iter().find(|(id, _)| tree.node_map.get(id).and_then(|n| layout_core::DomNode::attr(n, "id")).as_deref() == Some(want)).map(|(id, _)| *id);
     let (Some(jid), Some(uid), Some(fid), Some(mid)) = (ifc_of(JUSTIFY_P), ifc_of("u"), ifc_of("f"), ifc_of("m")) else {

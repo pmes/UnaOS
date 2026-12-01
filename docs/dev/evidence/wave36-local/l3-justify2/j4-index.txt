@@ -1,0 +1,8 @@
+l3-justify2 fourth pass: SR10083 AETHERJUSTIFYDECO (answers MEASURE justify third pass, FAIL on 9cf8b8f56 + 7f4ad32c5)
+branch exec-l3-justify2; merge of seat-l1-stria a18630c99 at d26699055; local seat; 2026-12-01
+
+Correction to index.txt (third pass), which is left as committed:
+index.txt says each j3 mutation was reverted with git apply -R and "git diff empty before the next run".
+That holds for m2, m3, m4 and g2 only.
+g1 and m1 ran with the fix 9cf8b8f56 still uncommitted, so git diff held the fix before g1, before m1 and after m1's revert.
+The third pass's tree snapshots, taken by git diff during each run, held 161 lines (g1) and 163 lines (m1: the fix plus the mutation).
