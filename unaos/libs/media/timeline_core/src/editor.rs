@@ -2525,7 +2525,7 @@ mod striaplayheadsnapskip_tests {
 /// STRIAPLAYHEADSNAPENDS (SR9688): THE `playhead-snap` parser: (kind, way, look, count, end), each at most once, in any
 /// order (`edge` / `marker` / `marks` / `selection`, `earlier` / `later`, `where` / `count` / `list`, a count from 1,
 /// `first` (false) / `last` (true)); a count needs a way and is refused beside `count` / `list`; an end is refused beside a
-/// way, a count or a look; a repeat or an unknown word `Err(<the whole argument>)`; `None` for any other word.
+/// way, a number, count or list; a repeat or an unknown word `Err(<the whole argument>)`; `None` for any other word.
 pub fn playhead_snap_ends_parts(v: &str) -> Option<Result<(Option<Snap>, Option<core::cmp::Ordering>, Option<Look>, Option<usize>, Option<bool>), &str>> {
     let (w, arg) = v.trim().split_once(char::is_whitespace).map_or((v.trim(), ""), |(w, a)| (w, a.trim()));
     if w != "playhead-snap" {
@@ -2552,7 +2552,7 @@ pub fn playhead_snap_ends_parts(v: &str) -> Option<Result<(Option<Snap>, Option<
     if n.is_some() && (way.is_none() || matches!(info, Some(Look::Count | Look::List))) {
         return Some(Err(arg)); // STRIAPLAYHEADSNAPSKIP (SR9658): a count needs a way and is refused beside count / list
     }
-    if end.is_some() && (way.is_some() || n.is_some() || info.is_some()) {
+    if end.is_some() && (way.is_some() || n.is_some() || matches!(info, Some(Look::Count | Look::List))) { // STRIAPLAYHEADSNAPENDSWHERE (SR9702): an end rides `where` (file tail)
         return Some(Err(arg));
     }
     Some(Ok((kind, way, info, n, end)))
@@ -2606,7 +2606,7 @@ mod striaplayheadsnapends_tests {
         assert_eq!(playhead_snap_ends_parts("playhead-snap later 2"), Some(Ok((None, Some(Greater), None, Some(2), None))), "the parent's forms unchanged");
         assert_eq!(playhead_snap_ends_parts("playhead-snap first later"), Some(Err("first later")));
         assert_eq!(playhead_snap_ends_parts("playhead-snap last 2"), Some(Err("last 2")));
-        assert_eq!(playhead_snap_ends_parts("playhead-snap where first"), Some(Err("where first")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap where first"), Some(Ok((None, None, Some(Look::Where), None, Some(false))))); // STRIAPLAYHEADSNAPENDSWHERE (SR9702): an end rides `where` (file tail)
         assert_eq!(playhead_snap_ends_parts("playhead-snap first count"), Some(Err("first count")));
         assert_eq!(playhead_snap_ends_parts("playhead-snap first last"), Some(Err("first last")));
         assert_eq!(playhead_snap_ends_parts("playhead-snap last last"), Some(Err("last last")));
@@ -2644,5 +2644,51 @@ mod striaplayheadsnapends_tests {
         let g = EditorState::new(gap);
         assert_eq!(g.playhead_snap_end(e, false), Ok(5), "the first edge after a leading gap, not tick 0");
         assert_eq!(g.playhead_snap_end(m, false), Err(alloc::string::String::from("no marker to snap to")));
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPENDSWHERE (LEDGER SR9702): playhead-snap where first / last names the end target (named tail block) ----
+// `playhead-snap where first` / `playhead-snap last marker where` (any order) is the parent's five-part parser
+// `playhead_snap_ends_parts` with the look `where` beside the end: its end rule refuses an end beside a way, a number,
+// `count` or `list` only. The verb already skips its seek under any look, so nothing moves, no commit, no undo step; the
+// face words the target through `playhead_snap_ends_go` (the parent's `playhead_snap_end`). No new fn here.
+
+#[cfg(test)]
+mod striaplayheadsnapendswhere_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// STRIAPLAYHEADSNAPENDSWHERE M3: edges 0 / 10 / 35, marker `M2` at 22: `where` beside an end in any order (the end
+    /// part kept, the four-part delegate dropping it), `count` / `list` / a way / a number beside an end still refused,
+    /// the verb leaving the playhead, the timeline and the undo depth alone, and the tick the face reads.
+    #[test]
+    fn striaplayheadsnapendswhere_names_an_end() {
+        let m = Some(Snap::Marker);
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let tl = tl.mark(22, "M2").unwrap();
+        assert_eq!(playhead_snap_ends_parts("playhead-snap last marker where"), Some(Ok((m, None, Some(Look::Where), None, Some(true)))));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap where first"), Some(Ok((None, None, Some(Look::Where), None, Some(false)))));
+        assert_eq!(playhead_snap_parts("playhead-snap where last"), Some(Ok((None, None, Some(Look::Where), None))), "the delegate drops the end");
+        assert_eq!(playhead_snap_ends_parts("playhead-snap last list"), Some(Err("last list")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap first count"), Some(Err("first count")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap where first later"), Some(Err("where first later")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap where last 2"), Some(Err("where last 2")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap where first where"), Some(Err("where first where")));
+        let mut s = EditorState::new(tl.clone());
+        s.seek(17);
+        assert_eq!(s.verb("playhead-snap where first"), Some(Ok(())));
+        assert_eq!(s.playhead, 17, "where does not move the playhead");
+        assert_eq!(s.verb("playhead-snap marker where last"), Some(Ok(())));
+        assert_eq!(s.playhead, 17);
+        assert_eq!(s.playhead_snap_ends_go(None, None, None, Some(false)), Ok(0));
+        assert_eq!(s.playhead_snap_ends_go(m, None, None, Some(true)), Ok(22));
+        assert_eq!(s.verb("playhead-snap last marker"), Some(Ok(())));
+        assert_eq!(s.playhead, 22, "without where the same word moves");
+        assert_eq!(s.playhead_snap_ends_go(m, None, None, Some(true)), Err(alloc::string::String::from("already on a marker")));
+        assert_eq!(s.timeline, tl);
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
     }
 }

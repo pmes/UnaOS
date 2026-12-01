@@ -4410,7 +4410,7 @@ fn striaplayheadsnapkind_face_snaps_by_kind() {
     assert!(f.verb("playhead-snap marker"));
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: already on a marker"));
     assert!(f.verb("playhead-snap sideways"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
@@ -4450,7 +4450,7 @@ fn striaplayheadsnapmarks_face_snaps_to_marks() {
     assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:05, 00:00:00:01 later"));
     assert_eq!(f.state.playhead, 30);
     assert!(f.verb("playhead-snap sideways"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
     f.state.timeline = f.state.timeline.set_marks((None, Some(40))).unwrap();
@@ -4492,7 +4492,7 @@ fn striaplayheadsnapsel_face_snaps_to_selection() {
     assert_eq!(f.note.take().as_deref(), Some("playhead-snap: 00:00:01:00, 00:00:00:02 later"));
     assert_eq!(f.state.playhead, 25);
     assert!(f.verb("playhead-snap sideways"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'sideways' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.state.playhead, 25, "a bad argument moves nothing");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
     f.state.selection = None;
@@ -4528,7 +4528,7 @@ fn striaplayheadsnapway_face_snaps_one_way() {
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 30);
     assert!(f.verb("playhead-snap edge marker"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'edge marker' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'edge marker' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.state.playhead, 30, "a bad argument moves nothing");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
     println!("striaplayheadsnapway: 27 -> 30 (3 later), edge earlier -> 25 (5 earlier), marker later at 30 refused, two kinds refused");
@@ -4557,7 +4557,7 @@ fn striaplayheadsnapinfo_face_says_where() {
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap where: no marker before the playhead"));
     assert_eq!(f.note.take(), None);
     assert!(f.verb("playhead-snap where where"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'where where' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'where where' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.state.playhead, 23, "nothing moved");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
     println!("striaplayheadsnapinfo: at 23 where -> 25 (clip edge, marker M2) 2 later, edge earlier -> 20, marker earlier refused, where where refused");
@@ -4587,7 +4587,7 @@ fn striaplayheadsnapcount_face_counts() {
     assert!(f.verb("playhead-snap count earlier"));
     assert_eq!(f.note.take().as_deref(), Some("playhead-snap count: 3 earlier, on clip edge, marker M2"));
     assert!(f.verb("playhead-snap count where"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'count where' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'count where' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 25, "nothing moved");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
@@ -4618,7 +4618,7 @@ fn striaplayheadsnaplist_face_lists() {
     assert!(f.verb("playhead-snap edge earlier list"));
     assert_eq!(f.note.take().as_deref(), Some("playhead-snap list edge: earlier 00:00:00:20 clip edge, 00:00:00:10 clip edge, 00:00:00:00 clip edge; on clip edge, marker M2"));
     assert!(f.verb("playhead-snap list where"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'list where' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'list where' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 25, "nothing moved");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
@@ -4661,9 +4661,9 @@ fn striaplayheadsnapskip_face_skips() {
     assert!(f.verb("playhead-snap later 2"));
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no clip edge, marker or mark after the playhead"));
     assert!(f.verb("playhead-snap count 2 later"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'count 2 later' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'count 2 later' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert!(f.verb("playhead-snap 2"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: '2' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: '2' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 35, "nothing moved");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
@@ -4704,9 +4704,50 @@ fn striaplayheadsnapends_face_ends() {
     assert!(f.verb("playhead-snap marks last"));
     assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: no in or out mark is set"));
     assert!(f.verb("playhead-snap first later"));
-    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'first later' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'first later' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
     assert_eq!(f.note.take(), None);
     assert_eq!(f.state.playhead, 35, "nothing moved");
     assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
     println!("striaplayheadsnapends: at 23 first -> 0; last marker -> 25, again already on; last -> 35; first selection and marks last refused; first later a bad argument");
+}
+
+// ---- STRIAPLAYHEADSNAPENDSWHERE (LEDGER SR9702): playhead-snap where first / last on the face (named tail block) ----
+
+/// STRIAPLAYHEADSNAPENDSWHERE M3: on the synth fixture (edges 0 / 10 / 20 / 25 / 35, marker `M2` at 25) `where` beside an
+/// end names the first / last target of the kind in the where form's own wording (the tick, what it is, how far and which
+/// way) without moving; on it is the where prefix with the kind's `already on` text; no selected clip keeps the target fn's
+/// text; an end beside a way is a bad argument naming `and where`; none of it is an undo step or an edit.
+#[test]
+fn striaplayheadsnapendswhere_face_names_an_end() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.timeline = f.state.timeline.mark(25, "M2").unwrap();
+    f.state.selection = None;
+    f.state.set.clear();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(23);
+    assert!(f.verb("playhead-snap where first"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap where: 00:00:00:00 (clip edge), 00:00:00:23 earlier"));
+    assert_eq!(f.state.playhead, 23, "where does not move the playhead");
+    assert!(f.verb("playhead-snap where last marker"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap where: 00:00:01:00 (clip edge, marker M2), 00:00:00:02 later"));
+    assert!(f.verb("playhead-snap last where"));
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap where: 00:00:01:10 (clip edge), 00:00:00:12 later"));
+    assert_eq!(f.state.playhead, 23);
+    assert!(f.verb("playhead-snap where first selection"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap where: no clip is selected"));
+    assert_eq!(f.note.take(), None);
+    f.state.seek(25);
+    assert!(f.verb("playhead-snap where marker last"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap where: already on a marker"));
+    assert_eq!(f.note.take(), None);
+    assert!(f.verb("playhead-snap first where later"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'first where later' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
+    assert!(f.verb("playhead-snap last list"));
+    assert_eq!(f.last_error.take().as_deref(), Some("playhead-snap: 'last list' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind and where"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.state.playhead, 25, "nothing moved");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view word: no undo step, no edit");
+    println!("striaplayheadsnapendswhere: at 23 where first names 0, where last marker 25, last where 35, playhead kept; where first selection refused; at 25 where marker last already on; first where later and last list refused");
 }

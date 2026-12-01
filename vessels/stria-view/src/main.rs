@@ -1175,3 +1175,30 @@ mod striaplayheadsnapends_tests {
         println!("striaplayheadsnapends witness: 29 -> first 0 -> last marker 30; again refused already on a marker");
     }
 }
+
+// ---- STRIAPLAYHEADSNAPENDSWHERE (LEDGER SR9702): `--do playhead-snap:where:first|last[:<kind>]` names an end (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapendswhere_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPENDSWHERE M3: `playhead-snap:where:first` and `playhead-snap:where:last:marker` ride the rest arm to
+    /// THE word with the look and the end: from 29 the first target (0) and the last marker (30) are named in the note and
+    /// the playhead stays at 29.
+    #[test]
+    fn striaplayheadsnapendswhere_token_names() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:where:first");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap where: 00:00:00:00 (clip edge), 00:00:01:04 earlier"));
+        assert_eq!(face.state.playhead, 29, "where does not move the playhead");
+        let errors = drive(&mut face, "playhead-snap:where:last:marker");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap where: 00:00:01:05 (marker M), 00:00:00:01 later"));
+        assert_eq!(face.state.playhead, 29);
+        println!("striaplayheadsnapendswhere witness: at 29 where first names 0, where last marker names 30; playhead kept");
+    }
+}
