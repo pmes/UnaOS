@@ -10572,17 +10572,19 @@ impl EditorState {
 // `track-dup` copies the PRIMARY selected clip's track to a new track right after it (`Timeline::dup_track`) as ONE
 // commit (one undo step; a refusal commits nothing). The picks (`selection`, `set`, `transition`) hold track indices
 // that `settle` does not shift: every pick past the copied track moves up one, so the selection stays on the ORIGINAL
-// clip. Refused by name: no selection, or an extra word, `EditError::TrackDup`; a tenth track of a kind the same.
+// clip. Refused by name: no selection, or an extra word, `EditError::TrackDup`; a tenth track of a kind the same; a locked track past it `EditError::Locked` (STRIATRACKDUPSTATE SR9896: guarded before the picks move, as `commit` would refuse it with them moved).
 impl EditorState {
     /// STRIATRACKDUP: the selected clip's track copied right after it, one commit; the picks keep their clips.
     pub fn dup_track(&mut self) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::TrackDup)?;
         let tl = self.timeline.dup_track(track)?;
+        self.timeline.lock_guard(&tl)?;
         let up = |p: (usize, usize)| if p.0 > track { (p.0 + 1, p.1) } else { p };
         self.selection = self.selection.map(up);
         self.set = self.set.iter().map(|&p| up(p)).collect();
         self.transition = self.transition.map(up);
-        self.commit(tl);
+        self.commit(tl)?;
+        self.tag_map(TrackMap::Insert(track + 1));
         Ok(())
     }
     /// STRIATRACKDUP: the `track-dup` word of [`EditorState::verb`]; `None` for any other word.

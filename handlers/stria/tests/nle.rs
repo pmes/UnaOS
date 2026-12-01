@@ -28816,3 +28816,44 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIATRACKDUPSTATE (LEDGER SR9896): track-dup leaves the copy unlinked, refuses past a locked track (named tail block) ----
+
+/// On the synth fixture with V1's first clip linked to A1's: selecting it takes V1 and A1; `track-dup` copies V1 to a new
+/// V2 whose clips join no group, so the set stays the original pair (A1 now at row 2); undo and redo keep it there.
+#[test]
+fn striatrackdupstate_copy_unlinked_selection_kept() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl0 = tl0.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert_eq!(face.state.set, vec![(0, 0), (1, 0)]);
+    assert!(face.verb("track-dup"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline.tracks[1].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![0, 0, 0], "the copy is unlinked");
+    assert_eq!(face.state.timeline.mates(0, 0), vec![(0, 0), (2, 0)]);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (2, 0)]), "the set stays on the originals");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "undo maps A1 back to row 1");
+    assert!(face.verb("redo"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (2, 0)]), "redo maps it to row 2");
+    println!("striatrackdupstate: V1 copied unlinked; the set follows undo / redo");
+}
+
+/// A1 locked, V1's clip selected: `track-dup` would move A1 to row 2, so the lock guard refuses it by name; the timeline,
+/// the undo depth and the selection stay as they were (the word used to report success with nothing committed).
+#[test]
+fn striatrackdupstate_refused_past_locked_track() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[1].locked = true;
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("track-dup"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-dup: the track is locked"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, d0));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection unmoved");
+    println!("striatrackdupstate: track-dup past locked A1 -> the track is locked");
+}
