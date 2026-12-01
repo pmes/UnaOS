@@ -18195,6 +18195,54 @@ hello!</pre>
             "the live engine's 0px write lands in its own DOM and squares the corner (flipped at the fold: SR1198 keyed the cascade stores per document, SR1204 gave each engine its own script page)"
         );
     }
+
+    // ---- AETHERFONTFACESETREADY (LEDGER SR1218): `document.fonts`, a minimal FontFaceSet whose `ready` settles at the task after the first cascade (named tail block) ----
+
+    /// AETHERFONTFACESETREADY (SR1218): a page with NO @font-face: `document.fonts` is an object (armed: it was undefined), it is
+    /// "loading" while the load's scripts run (no cascade yet), and `ready` resolves with the set, "loaded", on the live frames.
+    #[test]
+    fn fontfaceset_ready_typeof_status_ready() {
+        let mut e = live_loop_engine("<script>L(typeof document.fonts); L(document.fonts.status); document.fonts.ready.then(function (s) { L('ready:' + (s === document.fonts) + ':' + document.fonts.status); });</script>", "", "");
+        let want = "object,loading,ready:true:loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): `check` is layout's matcher: `16px serif` true, and a family nothing declares true too
+    /// (the stack always ends in the standard serif face: a system family, nothing to load, Chromium's answer); an unparsable
+    /// font throws SyntaxError; `load` resolves to an array (no author faces: empty); `size` 0.
+    #[test]
+    fn fontfaceset_ready_check_load() {
+        let mut e = live_loop_engine("", "", "var f = document.fonts; window.r = [f.check('16px serif'), f.check('16px NoSuchFamilyXyz')]; try { f.check('bogus'); r.push('nothrow'); } catch (x) { r.push(x.name); } f.ready.then(function () { L('size:' + f.size); return f.load('16px serif'); }).then(function (a) { L('load:' + Array.isArray(a) + ':' + a.length + ':' + r.join('/')); })");
+        let want = "size:0,load:true:0:true/true/SyntaxError";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): a data: @font-face: text measured DURING the load uses the fallback (nothing is registered
+    /// before the first cascade), text measured in `ready.then` uses the face (armed: `ready` waited for the registering cascade);
+    /// the set iterates the one registered face; `check` and `load` find it through the stack.
+    #[test]
+    fn fontfaceset_ready_data_font() {
+        use base64::Engine as _;
+        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&otf);
+        let head = format!(
+            "<style>@font-face {{ font-family: KatFace; src: url(data:font/otf;base64,{b64}) format('opentype'); }}</style><script>window.m = function () {{ var c = document.createElement('canvas').getContext('2d'); c.font = '40px KatFace, monospace'; return c.measureText('abcdefgh').width; }}; window.w0 = m(); document.fonts.ready.then(function (s) {{ var a = Array.from(s).map(function (f) {{ return f.family + '/' + f.style + '/' + f.weight + '/' + f.status; }}).join(); L('ready:' + (m() !== w0) + ':' + s.size + ':' + a + ':' + s.check('40px KatFace')); return s.load('40px KatFace'); }}).then(function (l) {{ L('load:' + l.length + ':' + (l[0] && l[0].family)); }});</script>"
+        );
+        let mut e = live_loop_engine(&head, "", "");
+        let want = "ready:true:1:KatFace/normal/400/loaded:true,load:1:KatFace";
+        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+    }
+
+    /// AETHERFONTFACESETREADY (SR1218): the settle driver reaches `ready` too (the resolver is a queued task, which settle runs).
+    #[test]
+    fn fontfaceset_ready_under_settle() {
+        let mut e = live_loop_engine("<script>document.fonts.ready.then(function () { L('ready:' + document.fonts.status); });</script>", "", "");
+        {
+            let js = e.js_engine.as_mut().unwrap();
+            crate::event_loop::settle(js, 200);
+        }
+        assert_eq!(live_loop_log(&e), "ready:loaded");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
