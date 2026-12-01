@@ -14510,3 +14510,78 @@ fn striaselectmorelock_same_skips_a_muted_track() {
     assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1), (0, 2)], Some((0, 0))));
     println!("striaselectmorelock: select-same skips a muted track -> {}", EditError::Select);
 }
+
+// ---- STRIAPASTEINSERTRETARGET (LEDGER SR10183): paste-insert keeps the originals' joins on the originals (named tail block) ----
+
+/// Hand-worked: SR10147's dissolved pair (V1 A 13..23 @0, B 0..10 @10, Dissolve 2 ease In @10); copy both, seek 5,
+/// `paste-insert`: A splits at 5, the walk leaves A1@0, A'@5, B'@15, A2@25, B@30; the original's dissolve sits on the
+/// original cut at 30 (not the pasted cut at 15) and the pasted pair's own dissolve at 15; ONE undo step back.
+#[test]
+fn striapasteinsertretarget_original_keeps_its_dissolve() {
+    let mut st = striacopypastetrans_dissolved();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(5);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 5, 15, 25, 30]);
+    assert_eq!(striacopypastetrans_cuts(&st), vec![15, 30]);
+    for x in &st.timeline.tracks[0].transitions {
+        assert_eq!((x.kind, x.dur, x.ease, x.from_black, x.to_black), (timeline_core::TransitionKind::Dissolve, 2, timeline_core::Ease::In, false, false));
+    }
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    println!("striapasteinsertretarget: paste-insert at 5 keeps the original dissolve at 30, the pasted one at 15");
+}
+
+/// Hand-worked: an equal-power crossfade of 3 on A1's cut at 10; copy A1's pair, seek 5, `paste-insert`: the original
+/// crossfade on the original cut at 30, the pasted pair's at 15.
+#[test]
+fn striapasteinsertretarget_original_keeps_its_audio_xfade() {
+    let mut st = striacopypastetrans_pair();
+    st.timeline = st.timeline.add_audio_xfade(1, 10, 3, timeline_core::Curve::EqualPower).unwrap();
+    st.select(1, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(5);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    let got: Vec<(usize, i64, i64, timeline_core::Curve)> = st.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur, x.curve)).collect();
+    assert_eq!(got, vec![(1, 15, 3, timeline_core::Curve::EqualPower), (1, 30, 3, timeline_core::Curve::EqualPower)]);
+    println!("striapasteinsertretarget: paste-insert at 5 keeps the original crossfade at 30");
+}
+
+/// Hand-worked: V1 A 13..23 @0, B 0..10 @20, a to-black of 2 on B's end at 30; copy B, seek 12, `paste-insert`: B'@12..22,
+/// B pushed to 30..40; the to-black stays on B's end at 40 (the walk's nearest match was B' at 22) and B' has none.
+#[test]
+fn striapasteinsertretarget_to_black_stays_on_the_original() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 20)];
+    let tl = tl.add_transition_to_black(0, 30, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(12);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 12, 30]);
+    assert_eq!(st.timeline.tracks[0].transitions.iter().map(|x| (x.at, x.to_black)).collect::<Vec<_>>(), vec![(40, true)]);
+    println!("striapasteinsertretarget: paste-insert at 12 keeps the to-black on the original's end at 40");
+}
+
+/// Hand-worked: copy A alone from the dissolved pair, seek 10 (the dissolved cut), `paste-insert`: A' would sit in the cut
+/// (A@0, A'@10, B@20), so the original cut is gone; NLE3E refuses by name, `Transition`, and nothing changes (before
+/// SR10183 the dissolve landed on A'|B at 20 because A' has A's tail).
+#[test]
+fn striapasteinsertretarget_insert_into_the_cut_refuses() {
+    let mut st = striacopypastetrans_dissolved();
+    st.select(0, 0).unwrap();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(10);
+    assert_eq!(st.verb("paste-insert"), Some(Err(EditError::Transition)));
+    assert_eq!(st.timeline, tl0);
+    assert_eq!((st.undo_depth(), st.playhead), (0, 10));
+    println!("striapasteinsertretarget: paste-insert into the dissolved cut refuses Transition, nothing changed");
+}

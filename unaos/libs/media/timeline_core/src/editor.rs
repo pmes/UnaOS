@@ -1333,6 +1333,7 @@ impl EditorState {
         let base = self.selection.map_or(t0, |p| p.0);
         let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().zip(&now).map(|(&(_, k, c), &t)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect(); // STRIACLIPBOARDSTALEPASTE (SR9846): each item's track read from `now` (file tail)
         let tl = self.timeline.paste_as(&items, mode)?;
+        let tl = if mode == Some(crate::Mode::Insert) { self.paste_retarget(tl, &items)? } else { tl }; // STRIAPASTEINSERTRETARGET (SR10183): the originals' transitions and crossfades back on the originals' cuts, never on a pasted one (file tail)
         let tl = self.paste_joins(tl, &items)?; // STRIACOPYPASTETRANS (SR10147): the recorded joins laid on the pasted cuts before the one commit (file tail)
         self.commit_landed(tl, &items.iter().map(|&(t, _, c)| (t, c.at)).collect::<Vec<_>>(), Some((items[0].0, items[0].2.at)), false)?; // STRIARESELECTMORE (SR9839): the one rebuild over the pasted items (file tail)
         let end = items.iter().map(|e| e.2.end()).max().unwrap_or(self.playhead);
@@ -16211,5 +16212,40 @@ impl EditorState {
     /// STRIASELECTMORELOCK: a locked or muted track gives no pick to any select word.
     fn select_skips(tr: &crate::Track) -> bool {
         tr.locked || tr.muted
+    }
+}
+
+// ---- STRIAPASTEINSERTRETARGET (LEDGER SR10183): paste-insert keeps the originals' joins on the originals (named tail block) ----
+// NLE-PASTE-INSERT-RETARGET. A pasted copy carries its original's source edges, and NLE3E's matcher (`moved_cut`, `black_cut`)
+// knows a cut by those edges and takes the nearest match. `paste` and `paste-over` move no original, so an original cut sits at
+// its old tick and wins. `paste-insert` pushes the originals on: copy V1's A@0 / B@10 with a dissolve at 10, paste-insert at 5,
+// and the walk leaves the pasted cut at 15 and the original at 30, both with A's tail; 15 is nearer, so the original's dissolve
+// landed on the pasted cut and the cut at 30 was bare (a to-black the same through `black_cut`). After the walk, the
+// paste-insert road runs NLE3E's `retarget_transitions` once more, from the pre-paste timeline, over the pasted value without
+// the pasted clips, so an original transition or explicit audio crossfade lands only on a cut of clips that were there before;
+// SR10147's `paste_joins` then lays the pasted pair's own joins. The rule is the matcher's, unchanged; `moved_cut`,
+// `black_cut`, `Timeline::paste_as` and `place` are untouched (dup / dup-ripple do not take this road). A paste-insert INTO a
+// transitioned cut whose outgoing is copied (copy A alone, paste-insert at 10) landed the transition on the copy's cut and now
+// refuses `EditError::Transition`, NLE3E's written rule (a clip inserted into the cut). Each pasted clip still starts at its
+// item's `at` after the Insert walk (ascending items, `place` moves only clips at or after the new one, copied clips never
+// overlap), so `at` names it. Cost, as read: one Timeline clone and one retarget per paste-insert.
+impl EditorState {
+    /// STRIAPASTEINSERTRETARGET: `tl` (the Insert walk's value over `items`) with every transition and explicit audio
+    /// crossfade of the pre-paste timeline retargeted onto the clips that were there before (see the block comment).
+    fn paste_retarget(&self, tl: Timeline, items: &[(usize, crate::Kind, Clip)]) -> Result<Timeline, EditError> {
+        let mut bare = tl.clone();
+        for &(t, _, c) in items {
+            if let Some(tr) = bare.tracks.get_mut(t) {
+                tr.clips.retain(|x| x.at != c.at);
+            }
+        }
+        bare.retarget_transitions(&self.timeline)?;
+        let mut tl = tl;
+        for (tr, b) in tl.tracks.iter_mut().zip(&bare.tracks) {
+            tr.transitions = b.transitions.clone();
+        }
+        tl.audio_xfades = bare.audio_xfades;
+        tl.validate()?;
+        Ok(tl)
     }
 }
