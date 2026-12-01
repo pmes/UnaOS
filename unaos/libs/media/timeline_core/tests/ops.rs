@@ -3778,19 +3778,19 @@ mod striaxformkeysnav {
         assert_eq!(st.verb("pip next"), Some(Err(EditError::NoClip)));
         st.select(0, 1).unwrap();
         st.seek(10);
-        assert_eq!(st.verb("pip prev"), Some(Err(EditError::XKey)), "no point before");
+        assert_eq!(st.verb("pip prev"), Some(Err(EditError::NoPoint)), "no point before"); // SR10152: was XKey
         assert_eq!(st.playhead, 10);
         assert_eq!(st.verb("pip next"), Some(Ok(())));
         assert_eq!(st.playhead, 12);
         assert_eq!(st.verb("pip next"), Some(Ok(())));
         assert_eq!(st.playhead, 17);
-        assert_eq!(st.verb("pip next"), Some(Err(EditError::XKey)), "the point past the span is not a stop");
+        assert_eq!(st.verb("pip next"), Some(Err(EditError::NoPoint)), "the point past the span is not a stop"); // SR10152: was XKey
         assert_eq!(st.playhead, 17);
         assert_eq!(st.verb("pip prev"), Some(Ok(())));
         assert_eq!(st.playhead, 12);
         assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "view-only: no commit");
         st.select(0, 0).unwrap();
-        assert_eq!(st.verb("pip prev"), Some(Err(EditError::XKey)), "an unkeyed clip has no stops");
+        assert_eq!(st.verb("pip prev"), Some(Err(EditError::NoPoint)), "an unkeyed clip has no stops"); // SR10152: was XKey
     }
 
     #[test]
@@ -13510,4 +13510,35 @@ fn striasourceusedrate_rated_and_reversed_ranges() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
+}
+
+// ---- STRIAPIPNAVONE (LEDGER SR10152): pip prev / next refuse NoPoint through THE shared key_nav (named tail block) ----
+/// SR10094's clip (V1 at 10 from source 5 to 40, ticks 10..45) with placement points at source 2 / 8 / 20 / 48: `key_at`
+/// puts them at 7 / 13 / 25 / 53 (hand-worked, 1x), only 13 and 25 shown. Past the last / before the first, `pip next` /
+/// `pip prev` refuse `NoPoint` exactly as `point next` / `point prev` do; `pip key` off the clip keeps `XKey`. Written, not run.
+#[test]
+fn striapipnavone_pip_refuses_no_point_like_point() {
+    use timeline_core::{XKeys, Xform};
+    let (mut tl, a, _) = base();
+    let keys = [(2, Xform::PIP), (8, Xform::NONE), (20, Xform::PIP), (48, Xform::NONE)].iter().fold(XKeys::NONE, |k, &(t, xf)| k.with(t, xf).unwrap());
+    tl.tracks[0].clips = vec![Clip { xkeys: keys, ..Clip::new(a, 5, 40, 10) }];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("pip next"), Some(Err(EditError::NoClip)), "no clip selected");
+    st.select(0, 0).unwrap();
+    st.seek(25);
+    assert_eq!(st.verb("pip next"), Some(Err(EditError::NoPoint)), "53 is past the clip");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "the same ticks, the same refusal");
+    assert_eq!(st.playhead, 25);
+    assert_eq!(st.verb("pip prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("pip prev"), Some(Err(EditError::NoPoint)), "7 is before the clip");
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "the same ticks, the same refusal");
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("pip next"), Some(Ok(())));
+    assert_eq!(st.playhead, 25);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+    st.seek(50);
+    assert_eq!(st.verb("pip key"), Some(Err(EditError::XKey)), "a write word off the clip keeps XKey");
+    println!("striapipnavone: pip prev / next refuse NoPoint at 13 / 25 like point prev / next (hand-worked)");
 }

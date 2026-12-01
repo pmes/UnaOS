@@ -3595,7 +3595,7 @@ mod striaxformkeysnav_tests {
         assert_eq!((face.state.playhead, face.state.undo_depth()), (11, depth));
         assert!(drive(&mut face, "pip:next").is_empty());
         assert_eq!(face.state.playhead, 18);
-        assert_eq!(drive(&mut face, "pip:next"), vec![format!("pip next: {}", timeline_core::EditError::XKey)]);
+        assert_eq!(drive(&mut face, "pip:next"), vec![format!("pip next: {}", timeline_core::EditError::NoPoint)]); // SR10152: was XKey
         assert_eq!(face.state.playhead, 18);
     }
 }
