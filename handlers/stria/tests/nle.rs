@@ -29125,3 +29125,58 @@ fn striarecentopen_refusals() {
     face.last_error.take();
     println!("striarecentopen: 11 refusals named, the face kept");
 }
+
+// ---- STRIATITLEEDITBUTTON (LEDGER SR9881): the Retitle button retypes the selected title through the entry line (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). `retitle-edit` opens `retitle Hello `; typing `X` and Return retypes T1
+/// to "Hello X" in one undo step and one undo restores "Hello"; reopened and fired unchanged, no step; a two-line title opens
+/// as `retitle Top\nBottom ` and refires unchanged with no step.
+#[test]
+fn striatitleeditbutton_retitle_through_the_entry() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    let text = |f: &Face| f.state.timeline.source_by_reel("T1").and_then(|s| s.title.clone());
+    let d = face.state.undo_depth();
+    assert!(face.verb("retitle-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), face.state.undo_depth()), (Some("retitle Hello "), d), "the press commits nothing");
+    assert!(face.on(&SMessage::BrowserText("X".into())));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), text(&face).as_deref(), face.state.undo_depth()), (None, Some("Hello X"), d + 1));
+    assert!(face.verb("retitle-edit"));
+    assert_eq!(face.entry(), Some("retitle Hello X "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((text(&face).as_deref(), face.state.undo_depth()), (Some("Hello X"), d + 1), "an unchanged line, no step");
+    assert!(face.state.undo());
+    assert_eq!(text(&face).as_deref(), Some("Hello"), "one undo restores the old text");
+    assert!(face.verb("retitle Top\\nBottom"));
+    assert_eq!(text(&face).as_deref(), Some("Top\nBottom"));
+    let d2 = face.state.undo_depth();
+    assert!(face.verb("retitle-edit"));
+    assert_eq!(face.entry(), Some("retitle Top\\nBottom "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((text(&face).as_deref(), face.state.undo_depth()), (Some("Top\nBottom"), d2), "the round trip, no step");
+    println!("striatitleeditbutton: retitle-edit -> X -> Return = Hello X, one undo step; two lines round-trip");
+}
+
+/// Nothing selected, and a media clip selected (V1 clip 0): `retitle-edit` is the one refusal on the message row; the
+/// entry stays closed and nothing commits.
+#[test]
+fn striatitleeditbutton_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, RETITLE_EDIT_REFUSAL, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("retitle-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(RETITLE_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("retitle-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(RETITLE_EDIT_REFUSAL));
+    assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
+    println!("striatitleeditbutton: no selection / a media clip -> {RETITLE_EDIT_REFUSAL}");
+}
