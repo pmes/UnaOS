@@ -130,11 +130,11 @@ pub(crate) fn sync(tree: &mut LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedS
     if any_rules {
         TIMELINE.with(|t| {
             let mut t = t.borrow_mut();
-            let hidden = display_none_subtree(tree, styles); // AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): the animated elements under a display: none ancestor
+            let hidden = display_none_subtree(tree, styles); let mut boxes = None; // AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): the animated elements under a display: none ancestor
             for (id, st) in styles {
                 if let Some(old) = prev.get(id) {
                     let specs = st.transition.resolve();
-                    if !specs.is_empty() || !t.keys().is_empty() {
+                    if (!specs.is_empty() || !t.keys().is_empty()) && transition_rendered(tree, st, old, &prev, &mut t, id, specs.is_empty(), now, &mut boxes) { // AETHERTRANSITIONDISPLAYNONERUN (SR1245): none on an element not rendered now or last pass
                         let mut props: Vec<&str> = old.animatable.iter().map(|(p, _)| p.as_str()).collect();
                         for (p, _) in &st.animatable {
                             if !props.contains(&p.as_str()) {
@@ -296,4 +296,26 @@ pub(crate) fn realm_swap(s: &mut RealmStores) {
     crate::js::swap_ref(&APPLIED, &mut s.applied);
     crate::js::swap_ref(&PENDING, &mut s.pending);
     crate::js::swap_cell(&POKED, &mut s.poked);
+}
+
+// ---- AETHERTRANSITIONDISPLAYNONERUN (LEDGER SR1245): no transition on an element not being rendered, or on the pass that shows it (named tail block) ----
+
+/// AETHERTRANSITIONDISPLAYNONERUN (SR1245): css-transitions-1 §3: may `id`'s style change start transitions this pass?
+/// Hidden now (its own or an ancestor's display: none, SR1230's [`super::in_display_none`]): its running transitions are
+/// cancelled (one `transitioncancel` each, never an end) and none starts. Hidden last pass (read from the before-change
+/// styles in `prev` along its box ancestors): no before-change style existed, so none starts. O(1) when it has no
+/// transition specs and nothing runs; `boxes` (element -> box) is built once per pass, on the first element that needs it.
+#[allow(clippy::too_many_arguments)]
+fn transition_rendered(tree: &LayoutTree, st: &SpecifiedStyle, old: &SpecifiedStyle, prev: &HashMap<NodeId, Rc<SpecifiedStyle>>, t: &mut Timeline<NodeId>, id: &NodeId, no_specs: bool, now: f64, boxes: &mut Option<HashMap<NodeId, taffy::NodeId>>) -> bool {
+    let running: Vec<u64> = t.animation_ids(Some(id)).into_iter().filter(|a| t.info(*a, now).is_some_and(|i| i.kind == layout_core::anim::AnimKind::Transition)).collect();
+    if no_specs && running.is_empty() {
+        return true;
+    }
+    let b = boxes.get_or_insert_with(|| tree.node_map.iter().filter(|(_, n)| n.is_element()).map(|(tid, n)| (n.id(), *tid)).collect()).get(id).copied();
+    if st.display == Some(taffy::Display::None) || b.is_some_and(|b| super::in_display_none(tree, b)) {
+        running.into_iter().for_each(|a| { t.cancel(a, now); });
+        return false;
+    }
+    let was = |n: taffy::NodeId| tree.node_map.get(&n).and_then(|n| prev.get(&n.id())).is_some_and(|s| s.display == Some(taffy::Display::None));
+    old.display != Some(taffy::Display::None) && !std::iter::successors(b, |n| tree.taffy.parent(*n)).any(was)
 }

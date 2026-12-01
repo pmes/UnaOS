@@ -115,3 +115,29 @@ Continue the NLE track from its queue (`docs/dev/OS/*-queue.md`); the cloud seat
 
 Cloud seat state at this entry: trunk has SR1220-SR1222, SR1006, SR1020, SR1226, SR1227 folded; SR1223 (window load
 waits for images), SR1224, SR1225 (FontFace constructor) are in the fold queue; SR1228-SR1233 are building.
+
+## 2026-12-01 04:30Z — cloud seat update (trunk d50240e67); the standing orders above still stand
+
+The container restarted at 02:27Z (processes lost, disk intact); nothing committed was lost.
+
+Folded since 01:45Z: SR1223-SR1243 except those listed as queued below.
+Queued at the fold now: SR1245, SR1244, SR1246. Building: SR1247, SR1248, SR1249.
+
+KERNEL-RELEVANT changes in the shared `layout_core` crate since your last compile (L2 of the standing orders:
+`./arroyo check` + QEMU gates on each; bisect by fold commit, one commit per SR):
+- SR1224 `anim.rs`: `TimedEvent` gains `pub at: f64` (+ private `sched`).
+- SR1227 `css.rs` `fold_into`: provisional 100% max-width for percentage-math max-width.
+- SR1234 `tree.rs`: `source` non-rendered, `picture` inline; block-level img / canvas / iframe / video with auto width
+  take their own width (the 100% placeholder counts as auto); one given side derives the other from the ratio.
+- SR1239 `paint.rs` / `css.rs` / `tree.rs`: NEW pub field `PaintStyle::has_height`; img attribute hints overridden by
+  author `height:auto` / `width:auto`; column-flex img cross stretch. Moved pin in `tests/center_layout.rs`
+  (`#ia`: x 0 w 800 -> x 350 w 100).
+- SR1245 (queued) `anim.rs`: NEW variant `AnimEvent::TransitionRun` (grep found no kernel-side match on AnimEvent).
+- SR1248 (building) `tree.rs`: canvas / video / iframe stretch in flex containers.
+Any page the kernel painter lays out with images, canvases or iframes will MOVE with SR1234 / SR1239: expect pixel
+pins in kernel gates to shift for block-level replaced elements; that is the corrected layout, re-pin with evidence.
+
+Host-only (no kernel surface), for your L3 twin list when the kernel painter grows a script engine: stylesheet road
+(SR1238 script links, SR1240 script style elements, SR1241 live parser links, SR1243 style.sheet / insertRule,
+SR1244 @import), image road (SR1220 / 1222 / 1228 / 1229 / 1242 / 1246), fonts (SR1225 / 1235 / 1249), per-engine
+state (SR1231 / 1232 / 1233 / 1237), window load (SR1223 / 1236), animations (SR1221 / 1224 / 1230 / 1245).

@@ -21028,6 +21028,115 @@ hello!</pre>
         live_loop_frames(&mut e, "-", 3);
         assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "browser: rgb(0, 0, 255)");
     }
+
+    // ---- AETHERTRANSITIONDISPLAYNONERUN (LEDGER SR1245): no transition on a hidden or just-shown element, and `transitionrun` (named tail block) ----
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): a live-loop page logging `run|start|end|cancel:<property>` for the four transition
+    /// events; `t` / `c` are `#t` / `#c`.
+    fn transition_display_none_engine(css: &str, body: &str) -> crate::AetherEngine {
+        let head = format!(
+            "<style>{css}</style><script>['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel'].forEach(function (t) {{ addEventListener(t, function (x) {{ L(t.slice(10) + ':' + x.propertyName); }}); }});</script>"
+        );
+        live_loop_engine(&head, body, "var t = document.getElementById('t'), c = document.getElementById('c')")
+    }
+
+    /// The SR1245 tests' rules: `#t` fades 0 -> 1 when `.on`.
+    const TRANSITION_DISPLAY_NONE_CSS: &str = "#t { height: 10px; opacity: 0; transition: opacity 200ms linear } #t.on { opacity: 1 }";
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): armed: shown and given its end value in one task, `#t` transitioned from the hidden
+    /// state's opacity (`start:opacity`, one running transition); now it is at its end value at once: no event, no animation.
+    #[test]
+    fn transition_display_none_show_no_transition() {
+        let mut e = transition_display_none_engine(TRANSITION_DISPLAY_NONE_CSS, "<div id=\"t\" style=\"display:none\"></div>");
+        animation_display_none_subtree_eval(&mut e, "t.style.display = ''; t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "-", 1), "");
+        animation_display_none_subtree_eval(&mut e, "L('n' + t.getAnimations().length)");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "n0");
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): armed: hidden mid-transition, `#t` still fired `transitionend`; now one
+    /// `transitioncancel` and no end.
+    #[test]
+    fn transition_display_none_hide_cancels() {
+        let mut e = transition_display_none_engine(TRANSITION_DISPLAY_NONE_CSS, "<div id=\"t\"></div>");
+        animation_display_none_subtree_eval(&mut e, "t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "run:opacity,start:opacity", 30), "run:opacity,start:opacity");
+        animation_display_none_subtree_eval(&mut e, "t.style.display = 'none'");
+        assert_eq!(live_loop_frames(&mut e, "-", 100), "run:opacity,start:opacity,cancel:opacity");
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): the two-step pattern (show, force a style read, then set the class) transitions.
+    #[test]
+    fn transition_display_none_two_step_transitions() {
+        let mut e = transition_display_none_engine(TRANSITION_DISPLAY_NONE_CSS, "<div id=\"t\" style=\"display:none\"></div>");
+        animation_display_none_subtree_eval(&mut e, "t.style.display = ''; void t.offsetWidth; t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "run:opacity,start:opacity", 30), "run:opacity,start:opacity");
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): an ancestor's display: none counts: showing `#c` while `#t` takes its end value
+    /// starts nothing.
+    #[test]
+    fn transition_display_none_ancestor_show() {
+        let mut e = transition_display_none_engine(TRANSITION_DISPLAY_NONE_CSS, "<div id=\"c\" style=\"display:none\"><div id=\"t\"></div></div>");
+        animation_display_none_subtree_eval(&mut e, "c.style.display = ''; t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "-", 1), "");
+        animation_display_none_subtree_eval(&mut e, "L('n' + t.getAnimations().length)");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "n0");
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): hiding `#c` mid-transition cancels `#t`'s transition once, no end.
+    #[test]
+    fn transition_display_none_ancestor_hide_cancels() {
+        let mut e = transition_display_none_engine(TRANSITION_DISPLAY_NONE_CSS, "<div id=\"c\"><div id=\"t\"></div></div>");
+        animation_display_none_subtree_eval(&mut e, "t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "run:opacity,start:opacity", 30), "run:opacity,start:opacity");
+        animation_display_none_subtree_eval(&mut e, "c.style.display = 'none'");
+        assert_eq!(live_loop_frames(&mut e, "-", 100), "run:opacity,start:opacity,cancel:opacity");
+    }
+
+    /// The SR1245 transitionrun tests' rules: a 10 s fade (no end inside a test) with `delay`.
+    fn transitionrun_css(delay: &str) -> String {
+        format!("#t {{ height: 10px; opacity: 0; transition: opacity 10s linear {delay} }} #t.on {{ opacity: 1 }}")
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): armed: no `transitionrun` (`start:opacity` alone); with no delay `transitionrun`
+    /// precedes `transitionstart`.
+    #[test]
+    fn transitionrun_precedes_start() {
+        let mut e = transition_display_none_engine(&transitionrun_css("0s"), "<div id=\"t\"></div>");
+        animation_display_none_subtree_eval(&mut e, "t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "run:opacity,start:opacity", 30), "run:opacity,start:opacity");
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): SR1224's `frame_order` sorts stably by time then class: run and start share
+    /// their scheduled time with no delay and keep their emission order on every one of 20 fresh loads.
+    #[test]
+    fn transitionrun_zero_delay_order_stable_across_loads() {
+        for i in 0..20 {
+            let mut e = transition_display_none_engine(&transitionrun_css("0s"), "<div id=\"t\"></div>");
+            animation_display_none_subtree_eval(&mut e, "t.classList.add('on')");
+            assert_eq!(live_loop_frames(&mut e, "run:opacity,start:opacity", 30), "run:opacity,start:opacity", "load {i}");
+        }
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): with a 100 ms delay `transitionrun` fires at once, `transitionstart` after the delay.
+    #[test]
+    fn transitionrun_delay_run_at_once() {
+        let mut e = transition_display_none_engine(&transitionrun_css("100ms"), "<div id=\"t\"></div>");
+        animation_display_none_subtree_eval(&mut e, "t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "run:opacity", 2), "run:opacity");
+        assert_eq!(live_loop_frames(&mut e, "run:opacity,start:opacity", 300), "run:opacity,start:opacity");
+    }
+
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): cancelled inside its delay: run, cancel, never a start.
+    #[test]
+    fn transitionrun_cancel_before_start() {
+        let mut e = transition_display_none_engine(&transitionrun_css("1s"), "<div id=\"t\"></div>");
+        animation_display_none_subtree_eval(&mut e, "t.classList.add('on')");
+        assert_eq!(live_loop_frames(&mut e, "run:opacity", 2), "run:opacity");
+        animation_display_none_subtree_eval(&mut e, "t.classList.remove('on')");
+        assert_eq!(live_loop_frames(&mut e, "-", 40), "run:opacity,cancel:opacity");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
