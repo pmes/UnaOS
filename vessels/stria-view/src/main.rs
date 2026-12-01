@@ -8902,7 +8902,7 @@ mod striawitnesstimelinekeysease_tests {
 // default, in `Timeline::sources` order, `"reel"` first, then model order: `"size"` (`SizePolicy::name`, the EDL's
 // `* UNA SIZE` word), `"title"`, `"marks"` (the shape `xfades_marks_json` gives the timeline's marks: each side only when
 // set). Every word goes through the one escape `json_str`. No source off its default: no key, the line as before. Owed:
-// NLE-WITNESS-TIMELINE-SOURCES-MORE (title_style, seq_rate, seq_holes, seq_path, seq_size), NLE-WITNESS-JSON-ESCAPE-VOCAB.
+// NLE-WITNESS-TIMELINE-SOURCES-MORE (title_style, seq_rate, seq_holes, seq_path, seq_size: BUILT by SR10031, source_more_json, file tail), NLE-WITNESS-JSON-ESCAPE-VOCAB.
 
 /// The fields of source `s` that are off the model's default, as `,"key":value` pairs in model order ("" for none).
 fn source_fields_json(s: &timeline_core::Source) -> String {
@@ -8913,6 +8913,7 @@ fn source_fields_json(s: &timeline_core::Source) -> String {
     if let Some(t) = s.title.as_deref() {
         o.push_str(&format!(",\"title\":\"{}\"", json_str(t)));
     }
+    o.push_str(&source_more_json(s)); // STRIAWITNESSTIMELINESOURCESMORE (SR10031): the five other fields, struct order (file tail)
     if s.marks != (None, None) {
         let sides: Vec<String> = [("in", s.marks.0), ("out", s.marks.1)].into_iter().filter_map(|(k, v)| v.map(|v| format!("\"{k}\":{v}"))).collect();
         o.push_str(&format!(",\"marks\":{{{}}}", sides.join(",")));
@@ -8999,5 +9000,103 @@ mod striawitnesstimelinesources_tests {
         assert!(errors.is_empty(), "{errors:?}");
         let j = clips_json(true, &f);
         assert!(!j.contains("\"sources\""), "{j}");
+    }
+}
+// ---- STRIAWITNESSTIMELINESOURCESMORE (LEDGER SR10031): the other Source fields on the witness timeline (named tail block) ----
+// SR10023's `"sources"` objects printed a source's size policy, title and own marks, nothing of the five fields the
+// sibling arcs added after them (SR9029 title_style, SR9053 seq_rate, SR9137 seq_holes, SR9144 seq_path, SR9196
+// seq_size). Each now prints inside the same object, in struct order between `"title"` and `"marks"`, ONLY off the
+// default the model states (`TitleStyle::default()`, `None`, `false`): `"title_style"` as the model's own
+// `TitleStyle::words` (the EDL's `* UNA TITLESTYLE` words), `"seq_rate"` / `"seq_size"` as the reduced `[n,d]` / `[w,h]`
+// pair (the `"range":[a,b]` shape), `"seq_holes":true`, `"seq_path"` through the one escape `json_str` (the line already
+// prints file paths in its `"recent"` and bin `"facts"` fields). The fields are the LIVE model's, as the parent prints:
+// `Sources::seq_rated` fills seq_path and seq_size (and seq_rate, when the `seq` word's pattern gave none) only on the copy
+// a save writes, so a sequence added in this session prints them only once the document is reopened. Owed:
+// NLE-WITNESS-TIMELINE-SOURCES-SEQ-OPEN, NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
+
+/// The five later fields of source `s` that are off the model's default, as `,"key":value` pairs in struct order ("" for none).
+fn source_more_json(s: &timeline_core::Source) -> String {
+    let mut o = String::new();
+    if s.title_style != timeline_core::TitleStyle::default() {
+        o.push_str(&format!(",\"title_style\":\"{}\"", json_str(&s.title_style.words())));
+    }
+    if let Some((n, d)) = s.seq_rate {
+        o.push_str(&format!(",\"seq_rate\":[{n},{d}]"));
+    }
+    if s.seq_holes {
+        o.push_str(",\"seq_holes\":true");
+    }
+    if let Some(p) = s.seq_path.as_deref() {
+        o.push_str(&format!(",\"seq_path\":\"{}\"", json_str(p)));
+    }
+    if let Some((w, h)) = s.seq_size {
+        o.push_str(&format!(",\"seq_size\":[{w},{h}]"));
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnesstimelinesourcesmore_tests {
+    use super::*;
+    use timeline_core::{SizePolicy, TitleAlign, TitleStyle};
+
+    /// The look the tests set: `15 left FFCC00`.
+    const STYLE: TitleStyle = TitleStyle { size: 15, align: TitleAlign::Left, ink: [255, 204, 0] };
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: the fixture's sources carry the defaults, so the fn gives "" and no
+    /// `"sources"` array is printed.
+    #[test]
+    fn striawitnesstimelinesourcesmore_default() {
+        let (tl, _src) = nle_face::synth_fixture();
+        for s in &tl.sources {
+            assert_eq!(source_more_json(s), "");
+        }
+        assert_eq!(timeline_sources_json(&tl), "");
+    }
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: all five set on reel A print in struct order, the path through the one escape;
+    /// reel B, at its defaults, prints nothing.
+    #[test]
+    fn striawitnesstimelinesourcesmore_each() {
+        let (mut tl, _src) = nle_face::synth_fixture();
+        let i = tl.sources.iter().position(|s| s.reel == "A").expect("reel A");
+        tl.sources[i].title_style = STYLE;
+        tl.sources[i].seq_rate = Some((24000, 1001));
+        tl.sources[i].seq_holes = true;
+        tl.sources[i].seq_path = Some(String::from("d/f \"q\"_%04d.png"));
+        tl.sources[i].seq_size = Some((64, 48));
+        assert_eq!(
+            timeline_sources_json(&tl),
+            r#","sources":[{"reel":"A","title_style":"15 left FFCC00","seq_rate":[24000,1001],"seq_holes":true,"seq_path":"d/f \"q\"_%04d.png","seq_size":[64,48]}]"#
+        );
+    }
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: the new fields sit between the parent's `"size"` and `"marks"`.
+    #[test]
+    fn striawitnesstimelinesourcesmore_order() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let a = tl.source_by_reel("A").expect("reel A").id;
+        let tl = tl.set_size_policy(a, SizePolicy::Fill).expect("a policy");
+        let mut tl = tl.set_source_marks(a, (Some(3), Some(9))).expect("both marks");
+        let i = tl.sources.iter().position(|s| s.reel == "A").expect("reel A");
+        tl.sources[i].seq_rate = Some((25, 1));
+        assert_eq!(timeline_sources_json(&tl), r#","sources":[{"reel":"A","size":"fill","seq_rate":[25,1],"marks":{"in":3,"out":9}}]"#);
+    }
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: a styled title reel prints its style words after its title; an undo takes the
+    /// style key away and leaves the title.
+    #[test]
+    fn striawitnesstimelinesourcesmore_title_style() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "ruler:12,title:Hi");
+        assert!(errors.is_empty(), "{errors:?}");
+        f.state.title_style(STYLE).expect("the new title clip is selected");
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#","sources":[{"reel":"T1","title":"Hi","title_style":"15 left FFCC00"}]"#), "{j}");
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#","sources":[{"reel":"T1","title":"Hi"}]"#), "{j}");
     }
 }
