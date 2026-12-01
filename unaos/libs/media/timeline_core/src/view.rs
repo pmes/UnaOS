@@ -8936,7 +8936,7 @@ impl Drag {
         let from = match self.kind {
             DragKind::OpacityKey => return self.opacity_key_note(st, fmt),
             DragKind::TransitionIn | DragKind::TransitionOut => return self.transition_note(st, fmt), DragKind::Marquee | DragKind::Scrub => return None, // STRIADRAGNOTETC (SR9190): a transition edge says its length change (file tail)
-            DragKind::XfadeIn | DragKind::XfadeOut | DragKind::Source | DragKind::GainEnv | DragKind::Pan | DragKind::PanPoint => return None, // fold: the kinds siblings added (their faces say their own notes)
+            DragKind::XfadeIn | DragKind::XfadeOut | DragKind::Source | DragKind::GainEnv | DragKind::Pan => return None, DragKind::PanPoint => return self.pan_point_note(st, fmt), // fold: the kinds siblings added (their faces say their own notes); STRIAPANAUTOPTNOTE (SR9955): a pan point drag names the landed point (file tail)
             DragKind::TrimIn | DragKind::TrimOut | DragKind::Move | DragKind::Slip | DragKind::Slide => {
                 if !self.moved() {
                     return None;
@@ -10944,5 +10944,26 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIAPANAUTOPTNOTE (LEDGER SR9955): a pan point drag's note reads the landed point (named tail block) ----
+// SR9112's point drag said no `finish_note`, and the host face then wrote SR9084's pan at the PLAYHEAD. The finished
+// [`DragKind::PanPoint`] now names the point it lands, read BEFORE the commit from the same [`Drag::pan_point_target`]
+// `finish_pan_point` commits: `pan: R 50 keys 2 at <tick>` (SR897's `pan_line` of the landed pan, the clip's point count,
+// the landed point's timeline tick through the face's formatter). ` at` follows ` keys`, so the value between `pan: ` and
+// ` keys` types back as SR9177's `pan_note` keeps it. No live line shows while a point is dragged (the host's
+// `drag_note_text` has no point arm); the kernel Player refuses a point drag at the press (`edit_press`); the tick reads as
+// plain ticks like every other finish note ([`note_ticks`] until the face's tc unit folds).
+
+impl Drag {
+    /// STRIAPANAUTOPTNOTE (SR9955): the note a pan point drag says after an Ok finish, read BEFORE the commit:
+    /// `<pan_line> keys <n> at <timeline tick>` of the point it lands; `None` for any other drag or a lost point.
+    pub fn pan_point_note(&self, st: &EditorState, fmt: &dyn Fn(i64) -> alloc::string::String) -> Option<alloc::string::String> {
+        if self.kind != DragKind::PanPoint {
+            return None;
+        }
+        let (_, s1, p1) = self.pan_point_target(st)?;
+        let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
+        Some(alloc::format!("{} keys {} at {}", crate::editor::pan_line(p1), c.pan_keys.n, fmt(c.at + (s1 - c.src_in))))
     }
 }

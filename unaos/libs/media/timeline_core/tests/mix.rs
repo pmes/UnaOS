@@ -1104,3 +1104,36 @@ fn striakpankeys_top_audio_is_the_heard_clip() {
     assert_eq!(top(&tl, Kind::Video, 30), Some((v, 0)));
     println!("striakpankeys: top audio at 7 = (1, 0), at 30 = None");
 }
+
+// ---- STRIAPANAUTOPTNOTE (LEDGER SR9955): a pan point drag's note reads the landed point (named tail block) ----
+
+/// The hard-right point (8, 127) dragged two ticks left and 7 px up lands (6, 63): the note, read BEFORE the commit, names
+/// it `pan: R 50 keys 2 at 11` (timeline tick 5 + 6), not the pan at the playhead (tick 0); the value before ` keys` is
+/// SR9177's `pan_note` read at the landed tick; a y-only move on the hard-left point (-127 -> -63) names tick 5; another kind says nothing.
+#[test]
+fn striapanautoptnote_note_reads_the_landed_point() {
+    use timeline_core::view::{Drag, DragKind, Layout, note_ticks, pan_curve_y};
+    let mut st = EditorState::new(keyed());
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(13) as f64, pan_curve_y(&l, 1, 127) as f64);
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::PanPoint);
+    d.update(&st, l.x_of(11) as f64, y - 7.0);
+    let note = d.finish_note(&st, &note_ticks);
+    assert_eq!(note.as_deref(), Some("pan: R 50 keys 2 at 11"));
+    assert_ne!(note.as_deref().map(|n| n.split(" at ").next().unwrap_or("").to_string()), Some(st.pan_note()), "not the playhead's reading");
+    assert_eq!(d.pan_point_note(&st, &note_ticks), note);
+    assert_eq!(d.finish(&mut st), Ok(()));
+    st.seek(11);
+    assert_eq!(note.as_deref().and_then(|n| n.split(" at ").next()), Some(st.pan_note().as_str()), "SR9177's reader at the landed tick");
+    let (x, y) = (l.x_of(5) as f64, pan_curve_y(&l, 1, -127) as f64);
+    let mut e = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    e.update(&st, x, y + 7.0);
+    assert!(e.moved() && e.delta == 0);
+    assert_eq!(e.finish_note(&st, &note_ticks).as_deref(), Some("pan: L 50 keys 2 at 5"), "a y-only move: -127 -> -63");
+    let mut m = e;
+    m.kind = DragKind::Move;
+    assert_eq!(m.pan_point_note(&st, &note_ticks), None, "another kind");
+    println!("striapanautoptnote: (8, 127) -> {}", note.unwrap_or_default());
+}
