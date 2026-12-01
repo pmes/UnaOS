@@ -8580,7 +8580,7 @@ mod striaselectkind_tests {
 // the rate has no const, so its default is read from the one constructor `Clip::new`); a default clip's object is as before.
 // Keys reuse the witness's spellings (`color` as `color_json`, `label` as `label_json`, `reverse` as `reverse_json`); the
 // name goes through the one escape `json_str`. Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (the key sets print their points, not
-// XKeys `ease`, GainEnv `curve` or the OpacityKeys `leave`), NLE-WITNESS-TIMELINE-TRACKFLAGS (Track muted / solo / gain /
+// XKeys `ease`, GainEnv `curve` or the OpacityKeys `leave`: BUILT by SR10004, three fns, file tail), NLE-WITNESS-TIMELINE-TRACKFLAGS (Track muted / solo / gain /
 // locked: BUILT by SR9998, track_flags_json, file tail), NLE-WITNESS-TIMELINE-SOURCES (Source title / size policy / marks), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
 
 /// The sibling arcs' fields of clip `c` that are off their default, as `,"key":value` pairs in model order ("" for none).
@@ -8610,9 +8610,10 @@ fn clip_siblings_json(c: &timeline_core::Clip) -> String {
     if !c.xkeys.is_empty() {
         let p: Vec<String> = c.xkeys.iter().map(|(t, x)| format!("[{t},{},{},{}]", x.x, x.y, x.s)).collect();
         o.push_str(&format!(",\"xkeys\":[{}]", p.join(",")));
+        o.push_str(&xkeys_ease_json(&c.xkeys)); // STRIAWITNESSTIMELINEKEYSEASE (SR10004): the ease off linear (file tail)
     }
     if !c.opacity_keys.is_empty() {
-        let p: Vec<String> = c.opacity_keys.iter().map(|(t, pct)| format!("[{t},{pct}]")).collect();
+        let p: Vec<String> = c.opacity_keys.iter().map(|(t, pct)| format!("[{t},{pct}{}]", opacity_leave_json(&c.opacity_keys, t))).collect(); // STRIAWITNESSTIMELINEKEYSEASE (SR10004): a third element, the leave, off linear (file tail)
         o.push_str(&format!(",\"opacity_keys\":[{}]", p.join(",")));
     }
     if !c.pan_keys.points().is_empty() {
@@ -8622,6 +8623,7 @@ fn clip_siblings_json(c: &timeline_core::Clip) -> String {
     if !c.gain_env.is_empty() {
         let p: Vec<String> = c.gain_env.points().iter().map(|&(t, cdb)| format!("[{t},{cdb}]")).collect();
         o.push_str(&format!(",\"gain_env\":[{}]", p.join(",")));
+        o.push_str(&gain_curve_json(&c.gain_env)); // STRIAWITNESSTIMELINEKEYSEASE (SR10004): the curve off linear (file tail)
     }
     if c.reverse {
         o.push_str(",\"reverse\":true");
@@ -8699,7 +8701,7 @@ mod striawitnesstimelinesiblings_tests {
 // SR9292's track object printed kind and clips, SR9304 its joins, and nothing of the Track fields the sibling arcs
 // added (SR837 muted / solo, SR864 gain_cdb, SR9200 locked). Each now prints inside the track object, after the joins, in
 // model order, ONLY off the default `Timeline::add_track` sets (false, false, 0, false); a default track's object is as
-// before. `"gain"` is the clip object's spelling and unit (centi-dB). Owed: NLE-WITNESS-TIMELINE-KEYS-EASE,
+// before. `"gain"` is the clip object's spelling and unit (centi-dB). Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (BUILT by SR10004, file tail),
 // NLE-WITNESS-TIMELINE-SOURCES, NLE-WITNESS-JSON-ESCAPE-VOCAB (carried from SR9995).
 
 /// The flags of track `t` that are off their default, as `,"key":value` pairs in model order ("" for none).
@@ -8779,5 +8781,115 @@ mod striawitnesstimelinetrackflags_tests {
         let errors = drive(&mut f, "undo");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(clips_json(true, &f), fixture_line());
+    }
+}
+// ---- STRIAWITNESSTIMELINEKEYSEASE (LEDGER SR10004): the key sets' ease, curve and leave on the witness timeline (named tail block) ----
+// SR9995's `clip_siblings_json` printed each key set's points and nothing of how they are joined. Each now prints ONLY off
+// its default as the model states it: the XKeys ease (`XKeys::NONE.ease()`) as `"xkeys_ease"` after the xkeys array, in
+// `Ease::name`'s word (the transitions' `"ease"` spelling); an opacity point's leave (`OpacityKeys::NONE.leave_of`, the
+// leave of a point-less tick) as the point's optional THIRD element, `timeline_core::leave_name`'s word (the shape of the EDL's
+// `* UNA ALPHAKEYS <tick>:<pct>[:<leave>]` token), so a reader of the point array takes a point of two or three elements;
+// the GainEnv curve (`GainEnv::EMPTY.curve()`) as `"gain_env_curve"` after the gain_env array, in the xfades object's
+// word (`"equal"`). Every word goes through the one escape `json_str`. A default set's text is as before.
+
+/// The XKeys ease of a keyed clip, as `,"xkeys_ease":"<word>"` ("" at the model's default).
+fn xkeys_ease_json(k: &timeline_core::XKeys) -> String {
+    if k.ease() == timeline_core::XKeys::NONE.ease() {
+        return String::new();
+    }
+    format!(",\"xkeys_ease\":\"{}\"", json_str(k.ease().name()))
+}
+
+/// The leave of the opacity point at source tick `t`, as `,"<word>"` ("" at the model's default).
+fn opacity_leave_json(k: &timeline_core::OpacityKeys, t: i64) -> String {
+    let leave = k.leave_of(t);
+    if leave == timeline_core::OpacityKeys::NONE.leave_of(t) {
+        return String::new();
+    }
+    format!(",\"{}\"", json_str(timeline_core::leave_name(leave)))
+}
+
+/// The GainEnv curve, as `,"gain_env_curve":"equal"` ("" at the model's default).
+fn gain_curve_json(e: &timeline_core::GainEnv) -> String {
+    if e.curve() == timeline_core::GainEnv::EMPTY.curve() {
+        return String::new();
+    }
+    let word = if e.curve() == timeline_core::Curve::EqualPower { "equal" } else { "linear" };
+    format!(",\"gain_env_curve\":\"{}\"", json_str(word))
+}
+
+#[cfg(test)]
+mod striawitnesstimelinekeysease_tests {
+    use super::*;
+    use timeline_core::{Clip, Curve, Ease, GainEnv, OpacityKeys, XKeys, Xform};
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: the fixture's clips and SR9995's keyed clip carry the defaults, so each fn gives ""
+    /// and SR9995's sibling text is as it was.
+    #[test]
+    fn striawitnesstimelinekeysease_default() {
+        let (tl, _src) = nle_face::synth_fixture();
+        for c in tl.tracks.iter().flat_map(|t| t.clips.iter()) {
+            assert_eq!(xkeys_ease_json(&c.xkeys), "");
+            assert_eq!(gain_curve_json(&c.gain_env), "");
+            assert_eq!(clip_siblings_json(c), "");
+        }
+        let base = tl.tracks[0].clips[0];
+        let c = Clip {
+            xkeys: XKeys::NONE.with(3, Xform { x: 0, y: 0, s: 500 }).expect("a placement point"),
+            opacity_keys: OpacityKeys::NONE.with(2, 50).expect("an opacity point"),
+            gain_env: GainEnv::EMPTY.with(5, -300).expect("a gain point"),
+            ..base
+        };
+        assert_eq!(opacity_leave_json(&c.opacity_keys, 2), "");
+        assert_eq!(clip_siblings_json(&c), r#","xkeys":[[3,0,0,500]],"opacity_keys":[[2,50]],"gain_env":[[5,-300]]"#);
+    }
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: an eased placement set, a held opacity point beside a linear one, and an
+    /// equal-power envelope print in model order; the linear point keeps two elements.
+    #[test]
+    fn striawitnesstimelinekeysease_each() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let base = tl.tracks[0].clips[0];
+        let xk = XKeys::NONE.with(3, Xform { x: 0, y: 0, s: 500 }).expect("a placement point");
+        let ok = OpacityKeys::NONE.with(2, 50).expect("an opacity point");
+        let ok = ok.with(6, 90).expect("a second opacity point");
+        let c = Clip {
+            xkeys: xk.eased(Ease::InOut).expect("an eased set"),
+            opacity_keys: ok.with_leave(2, None).expect("a held point"),
+            gain_env: GainEnv::EMPTY.with(5, -300).expect("a gain point").curved(Curve::EqualPower),
+            ..base
+        };
+        let want = r#","xkeys":[[3,0,0,500]],"xkeys_ease":"inout","opacity_keys":[[2,50,"hold"],[6,90]],"gain_env":[[5,-300]],"gain_env_curve":"equal""#;
+        assert_eq!(clip_siblings_json(&c), want);
+    }
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: each eased leave prints its own word as the third element; a linear point and a
+    /// tick with no point print nothing.
+    #[test]
+    fn striawitnesstimelinekeysease_leaves() {
+        let ok = OpacityKeys::NONE.with(2, 50).expect("an opacity point");
+        let ok = ok.with(6, 90).expect("a second opacity point");
+        for e in [Ease::In, Ease::Out, Ease::InOut] {
+            let k = ok.with_leave(2, Some(e)).expect("an eased point");
+            assert_eq!(opacity_leave_json(&k, 2), format!(",\"{}\"", e.name()));
+            assert_eq!(opacity_leave_json(&k, 6), "");
+            assert_eq!(opacity_leave_json(&k, 4), "");
+        }
+    }
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: `--do at:12:1,env:-6,env-curve` gives the selected clip's object
+    /// `"gain_env_curve":"equal"`; an undo takes it away.
+    #[test]
+    fn striawitnesstimelinekeysease_do_env_curve() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "at:12:1,env:-6,env-curve");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#""gain_env_curve":"equal""#), "{j}");
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(!j.contains("gain_env_curve"), "{j}");
     }
 }
