@@ -53,7 +53,7 @@ pub fn handle_key(engine: &mut AetherEngine, key: &str) -> bool {
     let t = tag(&node);
     match k {
         Key::Return if matches!(t.as_str(), "a" | "area") && has_attr(&node, "href") => follow_link(engine, &node),
-        Key::Return | Key::Space if t == "summary" => click(engine, &node),
+        Key::Return | Key::Space if t == "summary" => k == Key::Space || click(engine, &node), // AETHERINPUTKEYPATH (SR1296): Space is armed for its keyup (lib.rs `key_down_seq`)
         Key::Up | Key::Left | Key::Down | Key::Right if radio_group(&node).is_some() => {
             radio_arrow(engine, &node, matches!(k, Key::Down | Key::Right))
         }

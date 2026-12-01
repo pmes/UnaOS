@@ -54,7 +54,7 @@ pub const PROPERTIES: &[&str] = &[
     "margin-inline", "margin-left", "margin-right", "margin-top", "mask", "mask-image", "max-block-size",
     "max-height", "max-inline-size", "max-width", "min-block-size", "min-height", "min-inline-size", "min-width",
     "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "orphans", "outline", "outline-color",
-    "outline-offset", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y",
+    "outline-offset", "outline-style", "outline-width", "overflow", "overflow-wrap", "overflow-x", "overflow-y", "overscroll-behavior", "overscroll-behavior-x", "overscroll-behavior-y", // AETHERINPUTKEYPATH (SR1296)
     "padding", "padding-block", "padding-bottom", "padding-inline", "padding-left", "padding-right",
     "padding-top", "page-break-after", "page-break-before", "page-break-inside", "perspective",
     "perspective-origin", "place-content", "place-items", "place-self", "pointer-events", "position", "quotes",
@@ -458,6 +458,7 @@ fn expand(prop: &str, v: &[CV]) -> Result<Vec<(String, String)>, ()> {
         }
         "gap" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| normalize_length_token("row-gap", c)),
         "overflow" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| ident_of(c).map(|i| i.to_ascii_lowercase()).filter(|x| matches!(x.as_str(), "visible" | "hidden" | "clip" | "scroll" | "auto" | "overlay"))),
+        "overscroll-behavior" => plain_expand(prop, plain_n(prop).ok_or(())?, tv, |c| ident_of(c).map(|i| i.to_ascii_lowercase()).filter(|x| matches!(x.as_str(), "auto" | "contain" | "none"))), // AETHERINPUTKEYPATH (SR1296): css-overscroll-1 §3, one or two keywords
         "place-content" | "place-items" | "place-self" | "align-content" | "justify-content" | "align-items" | "justify-items" | "align-self" | "justify-self" => alignment_expand(prop, tv),
         "flex" => {
             let parts = split_values(v);
@@ -1095,6 +1096,7 @@ fn initial_value(p: &str) -> &'static str {
         "float" | "clear" | "transform" | "box-shadow" | "text-shadow" | "max-width" | "max-height" | "filter"
         | "animation-name" | "text-transform" | "background-image" | "list-style-image" => "none",
         "overflow-x" | "overflow-y" => "visible",
+        "overscroll-behavior-x" | "overscroll-behavior-y" => "auto", // AETHERINPUTKEYPATH (SR1296)
         "box-sizing" => "content-box",
         "vertical-align" => "baseline",
         "background-repeat" => "repeat",
@@ -1902,6 +1904,7 @@ const SHORTHANDS: &[(&str, &[&str])] = &[
     ("inset", &["top", "right", "bottom", "left"]),
     ("gap", &["row-gap", "column-gap"]),
     ("overflow", &["overflow-x", "overflow-y"]),
+    ("overscroll-behavior", &["overscroll-behavior-x", "overscroll-behavior-y"]), // AETHERINPUTKEYPATH (SR1296)
     ("font-synthesis", &["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position"]),
     ("flex", &["flex-grow", "flex-shrink", "flex-basis"]),
     ("outline", &["outline-color", "outline-style", "outline-width"]),
@@ -2029,7 +2032,7 @@ top>inset";
         "margin-block", "margin-inline", "padding-block", "padding-inline",
     ];
 
-    const PROBES: [&str; 8] = ["1px", "solid", "red", "1px solid red", "hidden", "1", "weight style small-caps", "center" /* SR1102: an alignment word for the place-* rows under alignment_expand */];
+    const PROBES: [&str; 9] = ["1px", "solid", "red", "1px solid red", "hidden", "1", "weight style small-caps", "center" /* SR1102: an alignment word for the place-* rows under alignment_expand */, "contain" /* SR1296: an overscroll-behavior keyword */];
 
     fn universe() -> Vec<String> {
         let mut names: Vec<String> = PROPERTIES.iter().map(|s| s.to_string()).collect();
@@ -2057,11 +2060,11 @@ top>inset";
                 old_of.insert(p, shs.split(' ').collect());
             }
         }
-        assert_eq!(keys + PLACE_SHORTHANDS.len(), SHORTHANDS.len(), "every old shorthand is a table row, plus SR1087's three place-* rows (SR1113: text-decoration joins the capture: 20 + 3 = 23)");
+        assert_eq!(keys + PLACE_SHORTHANDS.len() + 1 /* AETHERINPUTKEYPATH (SR1296): + overscroll-behavior */, SHORTHANDS.len(), "every old shorthand is a table row, plus SR1087's three place-* rows (SR1113: text-decoration joins the capture: 20 + 3 = 23)");
         let names = universe();
-        assert_eq!(names.len(), 250) /* SR800 fold: + font-variant-caps; SR1109: + text-wrap, text-wrap-mode, white-space-collapse; SR1113: + text-underline-position; + text-justify (SR1179); SR1185: + text-align-all; SR1080: + font-synthesis-position */;
+        assert_eq!(names.len(), 253) /* SR1296: + overscroll-behavior, -x, -y; SR800 fold: + font-variant-caps; SR1109: + text-wrap, text-wrap-mode, white-space-collapse; SR1113: + text-underline-position; + text-justify (SR1179); SR1185: + text-align-all; SR1080: + font-synthesis-position */;
         for p in &names {
-            let want = if let Some(sh) = PLACE_SHORTHANDS.iter().find(|sh| longhands(sh).unwrap().contains(p)) { vec![*sh] /* SR1087: a place-* longhand maps to its place row */ } else if FIXED.contains(&p.as_str()) { Vec::new() } else { old_of.get(p.as_str()).cloned().unwrap_or_default() };
+            let want = if let Some(sh) = PLACE_SHORTHANDS.iter().find(|sh| longhands(sh).unwrap().contains(p)) { vec![*sh] /* SR1087: a place-* longhand maps to its place row */ } else if p.starts_with("overscroll-behavior-") { vec!["overscroll-behavior"] /* SR1296: its new row */ } else if FIXED.contains(&p.as_str()) { Vec::new() } else { old_of.get(p.as_str()).cloned().unwrap_or_default() };
             assert_eq!(shorthands_of(p), want, "shorthands_of({p})");
         }
         for p in FIXED {
@@ -2471,6 +2474,7 @@ mod font_synthesis_position_tests {
 /// [`SHORTHANDS`] row with exactly n longhands; every other row has a grammar arm in [`serialize_shorthand`]. The
 /// `shorthand_table_serialize_*` tests pin both, so a new 2- or 4-longhand row cannot silently read "".
 const PLAIN_N: &[(&str, u8)] = &[
+    ("overscroll-behavior", 2), // AETHERINPUTKEYPATH (SR1296)
     ("margin", 4),
     ("padding", 4),
     ("inset", 4),
@@ -2605,6 +2609,7 @@ mod shorthand_table_expand_tests {
             "border-color" => ["red", "lime", "blue", "yellow"],
             "gap" => ["5px", "10px", "", ""],
             "overflow" => ["hidden", "auto", "", ""],
+            "overscroll-behavior" => ["contain", "none", "", ""], // AETHERINPUTKEYPATH (SR1296)
             "place-content" | "place-items" | "place-self" => ["center", "start", "", ""],
             _ => ["1px", "2px", "3px", "4px"],
         }
@@ -2830,8 +2835,8 @@ mod cssom_place_tests {
 
     #[test]
     fn cssom_place_table_pins() {
-        assert_eq!(SHORTHANDS.len(), 23);
-        assert_eq!(PLAIN_N.len(), 12);
+        assert_eq!(SHORTHANDS.len(), 24); // AETHERINPUTKEYPATH (SR1296): + overscroll-behavior
+        assert_eq!(PLAIN_N.len(), 13);
         for (sh, a, j) in [
             ("place-content", "align-content", "justify-content"),
             ("place-items", "align-items", "justify-items"),

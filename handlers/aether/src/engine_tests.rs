@@ -26633,6 +26633,7 @@ hello!</pre>
         let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
         click_id(&mut e, "c");
         key(&mut e, "Space");
+        e.handle_event(crate::api::events::Event::Text(" ".to_string())); // AETHERINPUTKEYPATH (SR1296): the GTK shell's Text after Space; the checkbox toggles at the keyup that follows it
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "false");
     }
 
@@ -26852,6 +26853,7 @@ hello!</pre>
         let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form>"#, "");
         key(&mut e, "Tab");
         key(&mut e, "Space");
+        e.handle_event(crate::api::events::Event::Text(" ".to_string())); // AETHERINPUTKEYPATH (SR1296): the GTK shell's Text after Space; the button activates at the keyup that follows it
         assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
     }
 
@@ -27684,7 +27686,7 @@ hello!</pre>
         let css = "<style>#c:checked + label { background: rgb(0, 200, 0) } .wrap:has(#c:checked) #m { background: rgb(0, 200, 0) }</style>";
         let mut e = audit_js_page(css, r#"<div class="wrap"><input type="checkbox" id="c"><label id="l" style="display:inline-block;width:60px;height:20px">x</label><div id="m" style="height:20px"></div></div>"#, "");
         key(&mut e, "Tab");
-        key(&mut e, "space");
+        input_key_path_press(&mut e, "space"); // the shell's KeyDown + Text pair: Space activates at keyup (SR1296), which follows the Text
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "true");
         assert!(scs_green(&mut e, "l") > 500 && scs_green(&mut e, "m") > 500, "sibling and :has() ancestor paint");
     }
@@ -34758,13 +34760,11 @@ hello!</pre>
         assert_eq!(audit_layout_probe(r#"#s { overflow: clip }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overflow"#), "clip");
     }
 
-    /// KNOWN DEFECT: `overscroll-behavior: contain` is accepted and computes to `contain`. Chromium 158: `contain`. Today:
-    /// `undefined`. Cause: `overscroll-behavior` and its longhands are not in the CSSOM's property list
-    /// (handlers/aether/src/js/cssom.rs:56-67), so `overscrollBehaviorY` is no property of the declaration. Owed
-    /// AETHER-CSSOM-OVERSCROLL-BEHAVIOR.
+    /// `overscroll-behavior: contain` is accepted and computes to `contain`. Chromium 158: `contain`. AETHERINPUTKEYPATH
+    /// (SR1296): built (was a known defect: the property and its longhands joined js/cssom.rs's property and shorthand tables).
     #[test]
-    fn audit_layout_overscroll_behavior_accepted_known_defect() {
-        assert_eq!(audit_layout_probe(r#"#s { overscroll-behavior: contain }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overscrollBehaviorY"#), "undefined", "today (Chromium 158: contain)");
+    fn audit_layout_overscroll_behavior_accepted() {
+        assert_eq!(audit_layout_probe(r#"#s { overscroll-behavior: contain }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overscrollBehaviorY"#), "contain");
     }
 
     /// `scroll-margin-top: 20px` on a target at y 500: `scrollIntoView()` scrolls the window to 480. Chromium 158: `480`.
@@ -38806,9 +38806,9 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/100"##);
     }
 
-    /// (62) KNOWN DEFECT: `overscroll-behavior: contain` stops the chain. Chromium 158: `200/0`. Today: `200/100`. Cause: `overscroll-behavior` is never read (no reference under unaos/libs/web/layout_core/src or handlers/aether/src): the Scroll arm hands what the scroller chain cannot take to the viewport unconditionally (handlers/aether/src/lib.rs:836-850, `layout_core::scroll::scrollers_at`). Owed AETHER-CSS-OVERSCROLL-BEHAVIOR.
+    /// (62) `overscroll-behavior: contain` stops the chain. Chromium 158: `200/0`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_wheel_overscroll_contain_known_defect() {
+    fn audit_input_wheel_overscroll_contain() {
         let mut e = audit_input_page(r##""##, r##"<div id="in" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior:contain"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 200"##);
         e.tick();
         e.render_frame();
@@ -38818,7 +38818,7 @@ hello!</pre>
         e.render_frame();
         e.tick();
         e.render_frame();
-        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/100"##);
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
     }
 
     /// (63) an element scroll event does not bubble to a document bubble listener. Chromium 158: `in`.
@@ -38984,9 +38984,9 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"0"##);
     }
 
-    /// (75) KNOWN DEFECT: ArrowDown scrolls the focused scroller, not the document. Chromium 158: `40/0`. Today: `0/40`. Cause: `key_scroll` (handlers/aether/src/lib.rs:1458) always scrolls the viewport; a focused scroll container never takes the arrow / page keys. Owed AETHER-INPUT-KEY-SCROLL-FOCUSED-SCROLLER.
+    /// (75) ArrowDown scrolls the focused scroller, not the document. Chromium 158: `40/0`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_scroll_focused_scroller_known_defect() {
+    fn audit_input_key_scroll_focused_scroller() {
         let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus()"##);
         e.tick();
         e.render_frame();
@@ -38995,7 +38995,7 @@ hello!</pre>
         e.render_frame();
         e.tick();
         e.render_frame();
-        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"0/40"##);
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"40/0"##);
     }
 
     /// (76) Space in a focused text input does not scroll the page. Chromium 158: `0`.
@@ -39012,24 +39012,24 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"0"##);
     }
 
-    /// (77) KNOWN DEFECT: press a: keydown / keypress / keyup with key, code, keyCode, which, charCode. Chromium 158: `keydown@doc:a/KeyA/65/65/0,keypress@doc:a/KeyA/97/97/97,keyup@doc:a/KeyA/65/65/0`. Today: `keydown@doc:a/KeyA/65/65/0,keyup@doc:a/KeyA/65/65/0`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    /// (77) press a: keydown / keypress / keyup with key, code, keyCode, which, charCode. Chromium 158: `keydown@doc:a/KeyA/65/65/0,keypress@doc:a/KeyA/97/97/97,keyup@doc:a/KeyA/65/65/0`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_order_printable_known_defect() {
+    fn audit_input_key_order_printable() {
         let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"a"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:a/KeyA/65/65/0,keyup@doc:a/KeyA/65/65/0"##, 3), r##"keydown@doc:a/KeyA/65/65/0,keyup@doc:a/KeyA/65/65/0"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:a/KeyA/65/65/0,keypress@doc:a/KeyA/97/97/97,keyup@doc:a/KeyA/65/65/0"##, 3), r##"keydown@doc:a/KeyA/65/65/0,keypress@doc:a/KeyA/97/97/97,keyup@doc:a/KeyA/65/65/0"##);
     }
 
-    /// (78) KNOWN DEFECT: press 7: the legacy numbers. Chromium 158: `keydown@doc:7/Digit7/55/55/0,keypress@doc:7/Digit7/55/55/55,keyup@doc:7/Digit7/55/55/0`. Today: `keydown@doc:7/Digit7/55/55/0,keyup@doc:7/Digit7/55/55/0`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    /// (78) press 7: the legacy numbers. Chromium 158: `keydown@doc:7/Digit7/55/55/0,keypress@doc:7/Digit7/55/55/55,keyup@doc:7/Digit7/55/55/0`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_digit_codes_known_defect() {
+    fn audit_input_key_digit_codes() {
         let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"7"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:7/Digit7/55/55/0,keyup@doc:7/Digit7/55/55/0"##, 3), r##"keydown@doc:7/Digit7/55/55/0,keyup@doc:7/Digit7/55/55/0"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:7/Digit7/55/55/0,keypress@doc:7/Digit7/55/55/55,keyup@doc:7/Digit7/55/55/0"##, 3), r##"keydown@doc:7/Digit7/55/55/0,keypress@doc:7/Digit7/55/55/55,keyup@doc:7/Digit7/55/55/0"##);
     }
 
     /// (79) ArrowLeft has no keypress. Chromium 158: `keydown@doc:ArrowLeft/ArrowLeft/37/37/0,keyup@doc:ArrowLeft/ArrowLeft/37/37/0`.
@@ -39052,24 +39052,24 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Escape/Escape/27/27/0,keyup@doc:Escape/Escape/27/27/0"##, 3), r##"keydown@doc:Escape/Escape/27/27/0,keyup@doc:Escape/Escape/27/27/0"##);
     }
 
-    /// (81) KNOWN DEFECT: Enter does fire keypress (charCode 13). Chromium 158: `keydown@doc:Enter/Enter/13/13/0,keypress@doc:Enter/Enter/13/13/13,keyup@doc:Enter/Enter/13/13/0`. Today: `keydown@doc:Enter/Enter/13/13/0,keyup@doc:Enter/Enter/13/13/0`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    /// (81) Enter does fire keypress (charCode 13). Chromium 158: `keydown@doc:Enter/Enter/13/13/0,keypress@doc:Enter/Enter/13/13/13,keyup@doc:Enter/Enter/13/13/0`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_enter_keypress_known_defect() {
+    fn audit_input_key_enter_keypress() {
         let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"Enter"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Enter/Enter/13/13/0,keyup@doc:Enter/Enter/13/13/0"##, 3), r##"keydown@doc:Enter/Enter/13/13/0,keyup@doc:Enter/Enter/13/13/0"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Enter/Enter/13/13/0,keypress@doc:Enter/Enter/13/13/13,keyup@doc:Enter/Enter/13/13/0"##, 3), r##"keydown@doc:Enter/Enter/13/13/0,keypress@doc:Enter/Enter/13/13/13,keyup@doc:Enter/Enter/13/13/0"##);
     }
 
-    /// (82) KNOWN DEFECT: Shift alone: keydown (shiftKey true) and keyup (shiftKey false), no keypress, location 1. Chromium 158: `keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/false`. Today: `keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/true`. Cause: `key_init` marks a modifier key's own modifier held for both its keydown and its keyup (handlers/aether/src/api/uievents.rs:203-208); on the keyup Chromium reports it released. Owed AETHER-INPUT-MODIFIER-KEYUP-STATE.
+    /// (82) Shift alone: keydown (shiftKey true) and keyup (shiftKey false), no keypress, location 1. Chromium 158: `keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/false`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_modifier_alone_known_defect() {
+    fn audit_input_key_modifier_alone() {
         let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.location, e.shiftKey].join('/'); })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"Shift"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/true"##, 3), r##"keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/true"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/false"##, 3), r##"keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/false"##);
     }
 
     /// (83) the right Shift: location 2. Chromium 158: `keydown@doc:ShiftRight/2`.
@@ -39092,14 +39092,14 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:End/Numpad1/3/35"##, 3), r##"keydown@doc:End/Numpad1/3/35"##);
     }
 
-    /// (85) KNOWN DEFECT: Shift+a (the shell sends GTK's shifted keysym, `Shift+A`): key is "A" on keydown, keypress and keyup (the Shift key's own events filtered: their release timing is not expressible through `Event`). Chromium 158: `keydown@doc:A/KeyA/65/true,keypress@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true`. Today: `keydown@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    /// (85) Shift+a (the shell sends GTK's shifted keysym, `Shift+A`): key is "A" on keydown, keypress and keyup (the Shift key's own events filtered: their release timing is not expressible through `Event`). Chromium 158: `keydown@doc:A/KeyA/65/true,keypress@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_shift_letter_case_known_defect() {
+    fn audit_input_key_shift_letter_case() {
         let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.code, e.keyCode, e.shiftKey].join('/'); }); MOD()"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"Shift+A"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true"##, 3), r##"keydown@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:A/KeyA/65/true,keypress@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true"##, 3), r##"keydown@doc:A/KeyA/65/true,keypress@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true"##);
     }
 
     /// (86) Ctrl+s: key "s", ctrlKey and getModifierState("Control") true, no keypress (the Control key's own events filtered). Chromium 158: `keydown@doc:s/true/true/false,keyup@doc:s/true/true/false`.
@@ -39112,37 +39112,37 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:s/true/true/false,keyup@doc:s/true/true/false"##, 3), r##"keydown@doc:s/true/true/false,keyup@doc:s/true/true/false"##);
     }
 
-    /// (87) KNOWN DEFECT: typing a in a text field: keydown, keypress, beforeinput, input, keyup (order only; SR1279 owns the InputEvent members). Chromium 158: `keydown@i1,keypress@i1,beforeinput@i1,input@i1,keyup@i1`. Today (at the SR1291 fold, onto SR1279's beforeinput): `keydown@i1,keyup@i1,beforeinput@i1,input@i1`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; the KeyDown arm fires keyup synchronously (handlers/aether/src/lib.rs:918) before the shell's Text arrives (handlers/aether/src/lib.rs:904), so the text's input lands after keyup (also a contract gap: `Event` has no KeyUp). Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-KEYUP-AFTER-TEXT.
+    /// (87) typing a in a text field: keydown, keypress, beforeinput, input, keyup (order only; SR1279 owns the InputEvent members). Chromium 158: `keydown@i1,keypress@i1,beforeinput@i1,input@i1,keyup@i1`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_input_order_text_field_known_defect() {
+    fn audit_input_key_input_order_text_field() {
         let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['i1'], ['keydown','keypress','beforeinput','input','keyup'])"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"a"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1,keyup@i1,beforeinput@i1,input@i1"##, 3), r##"keydown@i1,keyup@i1,beforeinput@i1,input@i1"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1,keypress@i1,beforeinput@i1,input@i1,keyup@i1"##, 3), r##"keydown@i1,keypress@i1,beforeinput@i1,input@i1,keyup@i1"##);
     }
 
-    /// (88) KNOWN DEFECT: preventDefault on keydown suppresses keypress and the typing; keyup still fires. Chromium 158: `keyup@i1,v=`. Today: `keyup@i1,input@i1,v=a`. Cause: the Text arm inserts the committed text unconditionally (`insert_text`, handlers/aether/src/lib.rs:904-908): a canceled keydown (or keypress, which is never fired) does not suppress it. Owed AETHER-INPUT-CANCELED-KEY-TEXT.
+    /// (88) preventDefault on keydown suppresses keypress and the typing; keyup still fires. Chromium 158: `keyup@i1,v=`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_keydown_prevent_suppresses_known_defect() {
+    fn audit_input_key_keydown_prevent_suppresses() {
         let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keydown', function (e) { e.preventDefault(); }); W(['i1'], ['keypress','input','keyup'])"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"a"##);
         js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keyup@i1,input@i1,v=a"##, 3), r##"keyup@i1,input@i1,v=a"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keyup@i1,v="##, 3), r##"keyup@i1,v="##);
     }
 
-    /// (89) KNOWN DEFECT: preventDefault on keypress suppresses the typing. Chromium 158: `v=`. Today: `v=a`. Cause: the Text arm inserts the committed text unconditionally (`insert_text`, handlers/aether/src/lib.rs:904-908): a canceled keydown (or keypress, which is never fired) does not suppress it; no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-CANCELED-KEY-TEXT, AETHER-INPUT-KEYPRESS.
+    /// (89) preventDefault on keypress suppresses the typing. Chromium 158: `v=`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_key_keypress_prevent_suppresses_typing_known_defect() {
+    fn audit_input_key_keypress_prevent_suppresses_typing() {
         let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keypress', function (e) { e.preventDefault(); })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"a"##);
         e.tick();
         e.render_frame();
-        assert_eq!(audit_js_probe(&mut e, r##"'v=' + $('i1').value"##), r##"v=a"##);
+        assert_eq!(audit_js_probe(&mut e, r##"'v=' + $('i1').value"##), r##"v="##);
     }
 
     /// (90) preventDefault on a Tab keydown keeps focus. Chromium 158: `i1`.
@@ -39198,24 +39198,24 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:true,keydown@doc:false"##, 3), r##"keydown@doc:true,keydown@doc:false"##);
     }
 
-    /// (95) KNOWN DEFECT: Enter on a button: click (detail 0) after keypress, before keyup. Chromium 158: `keydown@bt:Enter,keypress@bt:Enter,click@bt:0,keyup@bt:Enter`. Today: `keydown@bt:Enter,click@bt:0,keyup@bt:Enter`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. (the click detail 0 is AETHERINPUTCLICKPATH SR1295's.) Owed AETHER-INPUT-KEYPRESS.
+    /// (95) Enter on a button: click (detail 0) after keypress, before keyup. Chromium 158: `keydown@bt:Enter,keypress@bt:Enter,click@bt:0,keyup@bt:Enter`. Built by SR1295 (detail 0) with SR1296 (keypress); pin flipped at the SR1296 fold.
     #[test]
-    fn audit_input_key_enter_button_click_at_keydown_known_defect() {
+    fn audit_input_key_enter_button_click_at_keydown() {
         let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['bt'], ['keydown','keypress','click','keyup'], function (e) { return e.type === 'click' ? e.detail : e.key; })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"Enter"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt:Enter,click@bt:0,keyup@bt:Enter"##, 3), r##"keydown@bt:Enter,click@bt:0,keyup@bt:Enter"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt:Enter,keypress@bt:Enter,click@bt:0,keyup@bt:Enter"##, 3), r##"keydown@bt:Enter,keypress@bt:Enter,click@bt:0,keyup@bt:Enter"##);
     }
 
-    /// (96) KNOWN DEFECT: Space on a button: click (detail 0) after keyup. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:0`. Today: `keydown@bt: ,click@bt:0,keyup@bt: `. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; the Space default (the button's activation) runs inside the KeyDown arm before its keyup (handlers/aether/src/lib.rs:914-918); Chromium activates a button on the Space keyup. (the click detail 0 is AETHERINPUTCLICKPATH SR1295's.) Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-SPACE-ACTIVATE-KEYUP.
+    /// (96) Space on a button: click (detail 0) after keyup. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:0`. Built by SR1295 (detail 0) with SR1296 (keypress, activation at keyup); pin flipped at the SR1296 fold.
     #[test]
-    fn audit_input_key_space_button_click_at_keyup_known_defect() {
+    fn audit_input_key_space_button_click_at_keyup() {
         let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['bt'], ['keydown','keypress','click','keyup'], function (e) { return e.type === 'click' ? e.detail : e.key; })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"space"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,click@bt:0,keyup@bt: "##, 3), r##"keydown@bt: ,click@bt:0,keyup@bt: "##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:0"##, 3), r##"keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:0"##);
     }
 
     /// (97) Enter on a focused link fires a trusted click (detail 0). Chromium 158: `click@ln:0/true`. AETHERINPUTCLICKPATH (SR1295) built it.
@@ -39336,9 +39336,9 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"b2,b1"##, 3), r##"b2,b1"##);
     }
 
-    /// (105) KNOWN DEFECT: Tab past the last focusable: focus leaves the document (activeElement BODY), the next Tab returns to the first. Chromium 158: `BODY,b1`. Today: `b1,b2`. Cause: sequential navigation wraps from the last focusable straight to the first (handlers/aether/src/a11y/focus.rs:145-147 `next`); Chromium hands focus to the browser UI first (activeElement BODY), and the next Tab re-enters at the first. Owed AETHER-INPUT-TAB-EXIT-DOCUMENT.
+    /// (105) Tab past the last focusable: focus leaves the document (activeElement BODY), the next Tab returns to the first. Chromium 158: `BODY,b1`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_tab_wraps_past_end_known_defect() {
+    fn audit_input_tab_wraps_past_end() {
         let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button><button id="b2">2</button>"##, r##"$('b2').focus()"##);
         e.tick();
         e.render_frame();
@@ -39346,7 +39346,7 @@ hello!</pre>
         js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
         audit_input_press(&mut e, r##"Tab"##);
         js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
-        assert_eq!(live_loop_frames(&mut e, r##"b1,b2"##, 3), r##"b1,b2"##);
+        assert_eq!(live_loop_frames(&mut e, r##"BODY,b1"##, 3), r##"BODY,b1"##);
     }
 
     /// (106) Tab from #i1 to #i2: blur, focusout, focus, focusin with relatedTarget the other input. Chromium 158: `blur@win:i1/i2,focusout@win:i1/i2,focus@win:i2/i1,focusin@win:i2/i1`.
@@ -39550,15 +39550,15 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:MouseEvent,click@c:PointerEvent"##, 3), r##"mousedown@c:MouseEvent,click@c:PointerEvent"##);
     }
 
-    /// (125) KNOWN DEFECT: headless desktop: no touch. Chromium 158: `false/0/function`. Today: `true/0/function`. Cause: the event-handler name list installed on Window includes touchstart / touchend / touchmove / touchcancel (handlers/aether/src/js/events.rs:597), so `'ontouchstart' in window` is true and touch-detection scripts take their touch path. Owed AETHER-INPUT-TOUCH-HANDLERS.
+    /// (125) headless desktop: no touch. Chromium 158: `false/0/function`. AETHERINPUTKEYPATH (SR1296): built (was a known defect).
     #[test]
-    fn audit_input_touch_absent_desktop_known_defect() {
+    fn audit_input_touch_absent_desktop() {
         let mut e = audit_input_page(r##""##, r##""##, r##""##);
         e.tick();
         e.render_frame();
         e.tick();
         e.render_frame();
-        assert_eq!(audit_js_probe(&mut e, r##"['ontouchstart' in window, navigator.maxTouchPoints, typeof TouchEvent].join('/')"##), r##"true/0/function"##);
+        assert_eq!(audit_js_probe(&mut e, r##"['ontouchstart' in window, navigator.maxTouchPoints, typeof TouchEvent].join('/')"##), r##"false/0/function"##);
     }
 
     /// (126) pointer / hover media features for a mouse. Chromium 158: `true/false/true/false`.
@@ -41258,6 +41258,888 @@ hello!</pre>
             e.render_frame();
         }
         assert_eq!(audit_js_probe(&mut e, "$('z').matches(':hover')"), "true");
+    }
+
+    // ---- AETHERINPUTKEYPATH (LEDGER SR1296): one key sequence, Space at keyup, the focused scroller, overscroll-behavior, Tab leaving the document, no touch (named tail block) ----
+    // Every `Chromium 158` value below was MEASURED in the container's headless Chromium 158.0.8127.36 by REAL Playwright key, wheel and
+    // insertText input on the same page string (SR1291's oracle harness: 400x300, deviceScaleFactor 1, `setContent`, every non-loopback
+    // host refused, the request log asserted empty of them). The engine side sends what the GTK shell sends for the key.
+
+    /// AETHERINPUTKEYPATH (SR1296): the GTK shell's pair for key string `k` (libs/quartzite/src/platforms/gtk/image_view.rs): `KeyDown(k)`,
+    /// then `Text` of the character for an unmodified printable key (space included, `Shift+A` types `A`; Ctrl / Alt / Meta chords none).
+    fn input_key_path_press(e: &mut crate::AetherEngine, k: &str) {
+        e.handle_event(crate::api::events::Event::KeyDown(k.to_string()));
+        let base = k.strip_prefix("Shift+").unwrap_or(k);
+        let text = if base == "space" { Some(" ".to_string()) } else { (base.chars().count() == 1).then(|| base.to_string()) };
+        if let Some(t) = text {
+            e.handle_event(crate::api::events::Event::Text(t));
+        }
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Typing a in a text input: the five events in order with key / code / charCode and the InputEvent members. Chromium 158: `keydown@i1:a/KeyA/0,keypress@i1:a/KeyA/97,beforeinput@i1:insertText/a,input@i1:insertText/a,keyup@i1:a/KeyA/0,v=a`.
+    #[test]
+    fn input_key_path_typing_full_order() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['i1'], ['keydown','keypress','beforeinput','input','keyup'], function (e) { return e.type === 'beforeinput' || e.type === 'input' ? e.inputType + '/' + e.data : [e.key, e.code, e.charCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"a"##);
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1:a/KeyA/0,keypress@i1:a/KeyA/97,beforeinput@i1:insertText/a,input@i1:insertText/a,keyup@i1:a/KeyA/0,v=a"##, 3), r##"keydown@i1:a/KeyA/0,keypress@i1:a/KeyA/97,beforeinput@i1:insertText/a,input@i1:insertText/a,keyup@i1:a/KeyA/0,v=a"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A canceled keydown: no keypress, no beforeinput, no input, the value unchanged, keyup still fires. Chromium 158: `keydown@i1,keyup@i1,v=`.
+    #[test]
+    fn input_key_path_canceled_keydown() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keydown', function (e) { e.preventDefault(); }); W(['i1'], ['keydown','keypress','beforeinput','input','keyup'])"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"a"##);
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1,keyup@i1,v="##, 3), r##"keydown@i1,keyup@i1,v="##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A canceled keypress: no beforeinput, no input, the value unchanged, keyup fires. Chromium 158: `keydown@i1,keypress@i1,keyup@i1,v=`.
+    #[test]
+    fn input_key_path_canceled_keypress() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keypress', function (e) { e.preventDefault(); }); W(['i1'], ['keydown','keypress','beforeinput','input','keyup'])"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"a"##);
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1,keypress@i1,keyup@i1,v="##, 3), r##"keydown@i1,keypress@i1,keyup@i1,v="##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): The digits-only idiom (keydown preventDefault on a one-character non-digit key): 1 x 2 Shift+B 3 leaves the digits. Chromium 158: `123`.
+    #[test]
+    fn input_key_path_digits_only_filter() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keydown', function (e) { if (e.key.length === 1 && !/[0-9]/.test(e.key)) e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"1"##);
+        input_key_path_press(&mut e, r##"x"##);
+        input_key_path_press(&mut e, r##"2"##);
+        input_key_path_press(&mut e, r##"Shift+B"##);
+        input_key_path_press(&mut e, r##"3"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('i1').value"##), r##"123"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Enter in a form input: keypress 13, the implicit submission, then keyup. Chromium 158: `keydown@i1:Enter/Enter/13/13/0,keypress@i1:Enter/Enter/13/13/13,submit,keyup@i1:Enter/Enter/13/13/0`.
+    #[test]
+    fn input_key_path_enter_keypress_then_submit() {
+        let mut e = audit_input_page(r##""##, r##"<form id="f" action="javascript:void 0"><input id="i1"></form>"##, r##"$('i1').focus(); W(['i1'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); }); $('f').addEventListener('submit', function (e) { e.preventDefault(); L('submit'); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Return"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1:Enter/Enter/13/13/0,keypress@i1:Enter/Enter/13/13/13,submit,keyup@i1:Enter/Enter/13/13/0"##, 3), r##"keydown@i1:Enter/Enter/13/13/0,keypress@i1:Enter/Enter/13/13/13,submit,keyup@i1:Enter/Enter/13/13/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A canceled Enter keypress blocks the implicit submission. Chromium 158: `keyup@i1`.
+    #[test]
+    fn input_key_path_enter_keypress_canceled_no_submit() {
+        let mut e = audit_input_page(r##""##, r##"<form id="f" action="javascript:void 0"><input id="i1"></form>"##, r##"$('i1').focus(); $('i1').addEventListener('keypress', function (e) { e.preventDefault(); }); $('f').addEventListener('submit', function (e) { e.preventDefault(); L('submit'); }); W(['i1'], ['keyup'])"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Return"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keyup@i1"##, 3), r##"keyup@i1"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A canceled Enter keypress in a textarea inserts no line break. Chromium 158: `keyup@t,v=""`.
+    #[test]
+    fn input_key_path_textarea_enter_keypress_canceled() {
+        let mut e = audit_input_page(r##""##, r##"<textarea id="t"></textarea>"##, r##"$('t').focus(); $('t').addEventListener('keypress', function (e) { e.preventDefault(); }); W(['t'], ['beforeinput','input','keyup'])"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Return"##);
+        js_page_eval(&mut e, r##"try { L('v=' + JSON.stringify($('t').value)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keyup@t,v="""##, 3), r##"keyup@t,v="""##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): ArrowLeft, Escape and Tab fire no keypress. Chromium 158: `keydown@doc:ArrowLeft,keyup@doc:ArrowLeft,keydown@doc:Escape,keyup@doc:Escape,keydown@doc:Tab,keyup@doc:Tab`.
+    #[test]
+    fn input_key_path_no_keypress_named_keys() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1"><input id="i2">"##, r##"$('i1').focus(); W(['doc'], ['keydown','keypress','keyup'], function (e) { return e.key; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Left"##);
+        input_key_path_press(&mut e, r##"Escape"##);
+        input_key_path_press(&mut e, r##"Tab"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:ArrowLeft,keyup@doc:ArrowLeft,keydown@doc:Escape,keyup@doc:Escape,keydown@doc:Tab,keyup@doc:Tab"##, 3), r##"keydown@doc:ArrowLeft,keyup@doc:ArrowLeft,keydown@doc:Escape,keyup@doc:Escape,keydown@doc:Tab,keyup@doc:Tab"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Ctrl+a fires no keypress (the Control key's own events filtered). Chromium 158: `keydown@doc:a/true/0,keyup@doc:a/true/0`.
+    #[test]
+    fn input_key_path_ctrl_chord_no_keypress() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" value="xy">"##, r##"$('i1').focus(); W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.ctrlKey, e.charCode].join('/'); }); MOD()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Ctrl+a"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:a/true/0,keyup@doc:a/true/0"##, 3), r##"keydown@doc:a/true/0,keyup@doc:a/true/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Alt+a fires no keypress and types nothing. Chromium 158: `keydown@doc:a/true/0,keyup@doc:a/true/0,v=`.
+    #[test]
+    fn input_key_path_alt_chord_no_keypress_no_text() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.altKey, e.charCode].join('/'); }); MOD()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Alt+a"##);
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:a/true/0,keyup@doc:a/true/0,v="##, 3), r##"keydown@doc:a/true/0,keyup@doc:a/true/0,v="##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Shift+A: keypress A with charCode 65, and A is typed. Chromium 158: `keydown@doc:A/KeyA/65/65/0/true,keypress@doc:A/KeyA/65/65/65/true,keyup@doc:A/KeyA/65/65/0/true,v=A`.
+    #[test]
+    fn input_key_path_shift_letter_keypress_65() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode, e.shiftKey].join('/'); }); MOD()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Shift+A"##);
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:A/KeyA/65/65/0/true,keypress@doc:A/KeyA/65/65/65/true,keyup@doc:A/KeyA/65/65/0/true,v=A"##, 3), r##"keydown@doc:A/KeyA/65/65/0/true,keypress@doc:A/KeyA/65/65/65/true,keyup@doc:A/KeyA/65/65/0/true,v=A"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space in a text input: keypress charCode 32, input, a space typed. Chromium 158: `keydown@doc: /0,keypress@doc: /32,input@doc:i,keyup@doc: /0,v=[ ]`.
+    #[test]
+    fn input_key_path_space_in_input_keypress_32() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['doc'], ['keydown','keypress','input','keyup'], function (e) { return e.type === 'input' ? 'i' : [e.key, e.charCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        js_page_eval(&mut e, r##"try { L('v=[' + $('i1').value + ']') } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc: /0,keypress@doc: /32,input@doc:i,keyup@doc: /0,v=[ ]"##, 3), r##"keydown@doc: /0,keypress@doc: /32,input@doc:i,keyup@doc: /0,v=[ ]"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A Text with no key before it (an IME commit; the macOS shell's printable keys): beforeinput and input, no key events, the text typed. Chromium 158: `beforeinput@i1,input@i1,v=x`.
+    #[test]
+    fn input_key_path_text_without_keydown_inserts() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['i1'], ['keydown','keypress','beforeinput','input','keyup'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Text(r##"x"##.to_string()));
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"beforeinput@i1,input@i1,v=x"##, 3), r##"beforeinput@i1,input@i1,v=x"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A canceled keydown whose Text never came (keyup at the tick), then an IME commit: the commit is typed (the cancel does not outlive its key). Chromium 158: `keyup@i1,input@i1,v=b`.
+    #[test]
+    fn input_key_path_canceled_key_without_text_then_ime_text() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keydown', function (e) { e.preventDefault(); }); W(['i1'], ['keyup','input'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::KeyDown(r##"a"##.to_string()));
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::Text(r##"b"##.to_string()));
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keyup@i1,input@i1,v=b"##, 3), r##"keyup@i1,input@i1,v=b"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A KeyDown the predicate expects a Text for, with none sent: keydown and keypress now, the keyup at the next tick, nothing typed. Engine contract (no browser counterpart: a shell that promised a Text and sent none): `keydown@i1,keypress@i1,mid,keyup@i1,v=`.
+    #[test]
+    fn input_key_path_key_without_text_keyup_at_tick() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['i1'], ['keydown','keypress','input','keyup'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::KeyDown(r##"x"##.to_string()));
+        js_page_eval(&mut e, r##"try { L('mid') } catch (x) { L('throw:' + x) }; ''"##);
+        e.tick();
+        e.render_frame();
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1,keypress@i1,mid,keyup@i1,v="##, 3), r##"keydown@i1,keypress@i1,mid,keyup@i1,v="##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a button: keydown, keypress, keyup, then the click. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:c`.
+    #[test]
+    fn input_key_path_space_button() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['bt'], ['keydown','keypress','keyup','click'], function (e) { return e.type === 'click' ? 'c' : e.key; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:c"##, 3), r##"keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:c"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a button with keydown canceled: no click. Chromium 158: `keydown@bt: ,keyup@bt: `.
+    #[test]
+    fn input_key_path_space_button_cancel_keydown() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); $('bt').addEventListener('keydown', function (e) { e.preventDefault(); }); W(['bt'], ['keydown','keypress','keyup','click'], function (e) { return e.type === 'click' ? 'c' : e.key; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,keyup@bt: "##, 3), r##"keydown@bt: ,keyup@bt: "##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a button with keypress canceled: still the click at keyup. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:c`.
+    #[test]
+    fn input_key_path_space_button_cancel_keypress() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); $('bt').addEventListener('keypress', function (e) { e.preventDefault(); }); W(['bt'], ['keydown','keypress','keyup','click'], function (e) { return e.type === 'click' ? 'c' : e.key; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:c"##, 3), r##"keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:c"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a button with keyup canceled: no click. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: `.
+    #[test]
+    fn input_key_path_space_button_cancel_keyup() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); $('bt').addEventListener('keyup', function (e) { e.preventDefault(); }); W(['bt'], ['keydown','keypress','keyup','click'], function (e) { return e.type === 'click' ? 'c' : e.key; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,keypress@bt: ,keyup@bt: "##, 3), r##"keydown@bt: ,keypress@bt: ,keyup@bt: "##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a checkbox toggles it after the keyup (click, input, change). Chromium 158: `keydown@cb:false,keyup@cb:false,click@cb:,input@cb:,change@cb:,c=true`.
+    #[test]
+    fn input_key_path_space_checkbox() {
+        let mut e = audit_input_page(r##""##, r##"<input type="checkbox" id="cb">"##, r##"$('cb').focus(); W(['cb'], ['keydown','keyup','click','input','change'], function (e) { return e.type === 'keydown' || e.type === 'keyup' ? $('cb').checked : ''; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        js_page_eval(&mut e, r##"try { L('c=' + $('cb').checked) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@cb:false,keyup@cb:false,click@cb:,input@cb:,change@cb:,c=true"##, 3), r##"keydown@cb:false,keyup@cb:false,click@cb:,input@cb:,change@cb:,c=true"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a checkbox with keydown canceled: unchanged. Chromium 158: `keydown@cb:false,keyup@cb:false,c=false`.
+    #[test]
+    fn input_key_path_space_checkbox_cancel_keydown() {
+        let mut e = audit_input_page(r##""##, r##"<input type="checkbox" id="cb">"##, r##"$('cb').focus(); $('cb').addEventListener('keydown', function (e) { e.preventDefault(); }); W(['cb'], ['keydown','keyup','click','input','change'], function (e) { return e.type === 'keydown' || e.type === 'keyup' ? $('cb').checked : ''; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        js_page_eval(&mut e, r##"try { L('c=' + $('cb').checked) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@cb:false,keyup@cb:false,c=false"##, 3), r##"keydown@cb:false,keyup@cb:false,c=false"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a checkbox with keyup canceled: unchanged. Chromium 158: `keydown@cb:false,keyup@cb:false,c=false`.
+    #[test]
+    fn input_key_path_space_checkbox_cancel_keyup() {
+        let mut e = audit_input_page(r##""##, r##"<input type="checkbox" id="cb">"##, r##"$('cb').focus(); $('cb').addEventListener('keyup', function (e) { e.preventDefault(); }); W(['cb'], ['keydown','keyup','click','input','change'], function (e) { return e.type === 'keydown' || e.type === 'keyup' ? $('cb').checked : ''; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        js_page_eval(&mut e, r##"try { L('c=' + $('cb').checked) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@cb:false,keyup@cb:false,c=false"##, 3), r##"keydown@cb:false,keyup@cb:false,c=false"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A bare Space KeyDown with no Text after it (the macOS / automation shape) on a checkbox: the keyup and the toggle come at the tick flush; the log is Chromium's Space-on-checkbox log. Engine contract (no browser counterpart: a shell that promised a Text and sent none): `keydown@cb:false,keyup@cb:false,click@cb:,input@cb:,change@cb:,c=true`.
+    #[test]
+    fn input_key_path_space_checkbox_bare_keydown_tick() {
+        let mut e = audit_input_page(r##""##, r##"<input type="checkbox" id="cb">"##, r##"$('cb').focus(); W(['cb'], ['keydown','keyup','click','input','change'], function (e) { return e.type === 'keydown' || e.type === 'keyup' ? $('cb').checked : ''; })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::KeyDown(r##"space"##.to_string()));
+        e.tick();
+        e.render_frame();
+        js_page_eval(&mut e, r##"try { L('c=' + $('cb').checked) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@cb:false,keyup@cb:false,click@cb:,input@cb:,change@cb:,c=true"##, 3), r##"keydown@cb:false,keyup@cb:false,click@cb:,input@cb:,change@cb:,c=true"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a radio checks it at the keyup. Chromium 158: `keydown@r1:false,keyup@r1:false,click@r1:true`.
+    #[test]
+    fn input_key_path_space_radio_at_keyup() {
+        let mut e = audit_input_page(r##""##, r##"<input type="radio" name="r" id="r1">"##, r##"$('r1').focus(); W(['r1'], ['keydown','keyup','click'], function (e) { return $('r1').checked; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@r1:false,keyup@r1:false,click@r1:true"##, 3), r##"keydown@r1:false,keyup@r1:false,click@r1:true"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a summary opens its details at the keyup. Chromium 158: `keydown@sm:false,keyup@sm:false,click@sm:false`.
+    #[test]
+    fn input_key_path_space_summary_at_keyup() {
+        let mut e = audit_input_page(r##""##, r##"<details id="d"><summary id="sm">s</summary>x</details>"##, r##"$('sm').focus(); W(['sm'], ['keydown','keyup','click'], function (e) { return $('d').open; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@sm:false,keyup@sm:false,click@sm:false"##, 3), r##"keydown@sm:false,keyup@sm:false,click@sm:false"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Enter on a summary opens it after the keypress, before the keyup. Chromium 158: `keydown@sm:false,keypress@sm:false,click@sm:false,keyup@sm:true`.
+    #[test]
+    fn input_key_path_enter_summary_at_keydown() {
+        let mut e = audit_input_page(r##""##, r##"<details id="d"><summary id="sm">s</summary>x</details>"##, r##"$('sm').focus(); W(['sm'], ['keydown','keypress','keyup','click'], function (e) { return $('d').open; })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Return"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@sm:false,keypress@sm:false,click@sm:false,keyup@sm:true"##, 3), r##"keydown@sm:false,keypress@sm:false,click@sm:false,keyup@sm:true"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Enter on a button with keypress canceled: no click. Chromium 158: `keydown@bt,keyup@bt`.
+    #[test]
+    fn input_key_path_enter_button_keypress_canceled_no_click() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); $('bt').addEventListener('keypress', function (e) { e.preventDefault(); }); W(['bt'], ['keydown','keyup','click'])"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Return"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt,keyup@bt"##, 3), r##"keydown@bt,keyup@bt"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Shift alone: its keydown reports shiftKey true, its keyup false (getModifierState too). Chromium 158: `keydown@doc:Shift/true/true,keyup@doc:Shift/false/false`.
+    #[test]
+    fn input_key_path_shift_alone_keyup_released() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.shiftKey, e.getModifierState('Shift')].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Shift"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Shift/true/true,keyup@doc:Shift/false/false"##, 3), r##"keydown@doc:Shift/true/true,keyup@doc:Shift/false/false"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Control alone: its keydown reports ctrlKey true, its keyup false (getModifierState too). Chromium 158: `keydown@doc:Control/true/true,keyup@doc:Control/false/false`.
+    #[test]
+    fn input_key_path_control_alone_keyup_released() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.ctrlKey, e.getModifierState('Control')].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Control"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Control/true/true,keyup@doc:Control/false/false"##, 3), r##"keydown@doc:Control/true/true,keyup@doc:Control/false/false"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Alt alone: its keydown reports altKey true, its keyup false (getModifierState too). Chromium 158: `keydown@doc:Alt/true/true,keyup@doc:Alt/false/false`.
+    #[test]
+    fn input_key_path_alt_alone_keyup_released() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.altKey, e.getModifierState('Alt')].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Alt"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Alt/true/true,keyup@doc:Alt/false/false"##, 3), r##"keydown@doc:Alt/true/true,keyup@doc:Alt/false/false"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Meta alone: its keydown reports metaKey true, its keyup false (getModifierState too). Chromium 158: `keydown@doc:Meta/true/true,keyup@doc:Meta/false/false`.
+    #[test]
+    fn input_key_path_meta_alone_keyup_released() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.metaKey, e.getModifierState('Meta')].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Meta"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Meta/true/true,keyup@doc:Meta/false/false"##, 3), r##"keydown@doc:Meta/true/true,keyup@doc:Meta/false/false"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): ArrowDown in a focused scroller scrolls it a line. Chromium 158: `40/0`.
+    #[test]
+    fn input_key_path_scroller_arrowdown() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"40/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): PageDown scrolls the focused scroller 87.5 % of its height. Chromium 158: `87/0`.
+    #[test]
+    fn input_key_path_scroller_pagedown() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Page_Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"87/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space scrolls the focused scroller a page. Chromium 158: `87/0`.
+    #[test]
+    fn input_key_path_scroller_space() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"space"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"87/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): End scrolls the focused scroller to its end. Chromium 158: `200/0`.
+    #[test]
+    fn input_key_path_scroller_end() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"End"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Home scrolls the focused scroller to its top. Chromium 158: `0/0`.
+    #[test]
+    fn input_key_path_scroller_home() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 150"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Home"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"0/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): ArrowUp from 150 in the focused scroller. Chromium 158: `110/0`.
+    #[test]
+    fn input_key_path_scroller_arrowup() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 150"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Up"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"110/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): PageUp from 150 in the focused scroller. Chromium 158: `63/0`.
+    #[test]
+    fn input_key_path_scroller_pageup() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 150"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Page_Up"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"63/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Shift+Space from 150 in the focused scroller. Chromium 158: `63/0`.
+    #[test]
+    fn input_key_path_scroller_shift_space() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 150"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Shift+space"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"63/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): ArrowDown in a focused scroller at its end scrolls the document. Chromium 158: `200/40`.
+    #[test]
+    fn input_key_path_scroller_arrow_at_end_chains() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/40"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): PageDown at 190 of 200 takes the scroller to its end and does not chain the rest. Chromium 158: `200/0`.
+    #[test]
+    fn input_key_path_scroller_page_near_end_latches() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 190"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Page_Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): End in a focused scroller at its end takes the document to its end. Chromium 158: `200/1700`.
+    #[test]
+    fn input_key_path_scroller_end_at_end_chains() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"End"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/1700"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `overscroll-behavior: contain` stops the key chain at the scroller's end. Chromium 158: `200/0`.
+    #[test]
+    fn input_key_path_scroller_contain_stops_keys() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior:contain"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `overscroll-behavior: none` stops the key chain at the scroller's end. Chromium 158: `200/0`.
+    #[test]
+    fn input_key_path_scroller_none_stops_keys() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior:none"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `overscroll-behavior-x: contain` does not stop a vertical key chain. Chromium 158: `200/40`.
+    #[test]
+    fn input_key_path_scroller_contain_x_does_not_stop_y() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior-x:contain"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/40"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A button focused inside a scroller: ArrowDown scrolls the scroller. Chromium 158: `40/0`.
+    #[test]
+    fn input_key_path_scroller_child_focused() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><button id="b">b</button><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('b').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"40/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Nothing focused: ArrowDown scrolls the document. Chromium 158: `0/40`.
+    #[test]
+    fn input_key_path_scroller_unfocused_document() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"0/40"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A focused scroller that cannot scroll vertically: ArrowDown scrolls the document. Chromium 158: `0/40`.
+    #[test]
+    fn input_key_path_scroller_x_only_passes_y() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow-x:auto;overflow-y:hidden"><div style="height:300px;width:600px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"0/40"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): A focused scroller at its end inside a scroller: ArrowDown scrolls the outer one. Chromium 158: `200/40/0`.
+    #[test]
+    fn input_key_path_scroller_nested_chains_to_outer() {
+        let mut e = audit_input_page(r##""##, r##"<div id="out" style="position:absolute;left:0;top:0;width:250px;height:150px;overflow:auto"><div id="in" tabindex="0" style="width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:400px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + $('out').scrollTop + '/' + Math.round(scrollY)"##), r##"200/40/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Both at their ends, the outer `contain`: ArrowDown scrolls nothing. Chromium 158: `200/350/0`.
+    #[test]
+    fn input_key_path_scroller_nested_outer_contain_stops() {
+        let mut e = audit_input_page(r##""##, r##"<div id="out" style="position:absolute;left:0;top:0;width:250px;height:150px;overflow:auto;overscroll-behavior:contain"><div id="in" tabindex="0" style="width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:400px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus(); $('in').scrollTop = 200; $('out').scrollTop = 1000"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Down"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + $('out').scrollTop + '/' + Math.round(scrollY)"##), r##"200/350/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `overscroll-behavior: none` stops the wheel chain. Chromium 158: `200/0`.
+    #[test]
+    fn input_key_path_wheel_none_stops() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior:none"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `contain` from 150: the scroller takes 50 and the rest does not reach the document. Chromium 158: `200/0`.
+    #[test]
+    fn input_key_path_wheel_contain_mid_keeps_rest() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior:contain"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 150"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `overscroll-behavior-x: contain` does not stop a vertical wheel. Chromium 158: `200/100`.
+    #[test]
+    fn input_key_path_wheel_contain_x_does_not_stop_y() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior-x:contain"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/100"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `overscroll-behavior-y: contain` stops a vertical wheel. Chromium 158: `200/0`.
+    #[test]
+    fn input_key_path_wheel_contain_y_stops() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior-y:contain"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): The inner scroller at its end chains to the outer `contain` one, which keeps the rest. Chromium 158: `200/100/0`.
+    #[test]
+    fn input_key_path_wheel_nested_outer_contain() {
+        let mut e = audit_input_page(r##""##, r##"<div id="out" style="position:absolute;left:0;top:0;width:250px;height:150px;overflow:auto;overscroll-behavior:contain"><div id="in" style="width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:400px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + $('out').scrollTop + '/' + Math.round(scrollY)"##), r##"200/100/0"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): GetComputedStyle overscroll-behavior: no declaration: auto. Chromium 158: `auto|auto|auto|auto`.
+    #[test]
+    fn input_key_path_overscroll_computed_initial() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style=""></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var s = getComputedStyle($('d')); return [s.overscrollBehavior, s.overscrollBehaviorX, s.overscrollBehaviorY, s.getPropertyValue('overscroll-behavior')].join('|'); })()"##), r##"auto|auto|auto|auto"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): GetComputedStyle overscroll-behavior: one keyword sets both axes. Chromium 158: `contain|contain|contain|contain`.
+    #[test]
+    fn input_key_path_overscroll_computed_contain() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style="overscroll-behavior:contain"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var s = getComputedStyle($('d')); return [s.overscrollBehavior, s.overscrollBehaviorX, s.overscrollBehaviorY, s.getPropertyValue('overscroll-behavior')].join('|'); })()"##), r##"contain|contain|contain|contain"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): GetComputedStyle overscroll-behavior: two keywords: x then y. Chromium 158: `auto contain|auto|contain|auto contain`.
+    #[test]
+    fn input_key_path_overscroll_computed_two_values() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style="overscroll-behavior:auto contain"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var s = getComputedStyle($('d')); return [s.overscrollBehavior, s.overscrollBehaviorX, s.overscrollBehaviorY, s.getPropertyValue('overscroll-behavior')].join('|'); })()"##), r##"auto contain|auto|contain|auto contain"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): GetComputedStyle overscroll-behavior: two equal keywords serialize as one. Chromium 158: `none|none|none|none`.
+    #[test]
+    fn input_key_path_overscroll_computed_two_same() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style="overscroll-behavior:none none"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var s = getComputedStyle($('d')); return [s.overscrollBehavior, s.overscrollBehaviorX, s.overscrollBehaviorY, s.getPropertyValue('overscroll-behavior')].join('|'); })()"##), r##"none|none|none|none"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): GetComputedStyle overscroll-behavior: the x longhand alone. Chromium 158: `none auto|none|auto|none auto`.
+    #[test]
+    fn input_key_path_overscroll_computed_x_longhand() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style="overscroll-behavior-x:none"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var s = getComputedStyle($('d')); return [s.overscrollBehavior, s.overscrollBehaviorX, s.overscrollBehaviorY, s.getPropertyValue('overscroll-behavior')].join('|'); })()"##), r##"none auto|none|auto|none auto"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): GetComputedStyle overscroll-behavior: an invalid keyword drops the declaration. Chromium 158: `auto|auto|auto|auto`.
+    #[test]
+    fn input_key_path_overscroll_computed_invalid() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style="overscroll-behavior:scroll"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var s = getComputedStyle($('d')); return [s.overscrollBehavior, s.overscrollBehaviorX, s.overscrollBehaviorY, s.getPropertyValue('overscroll-behavior')].join('|'); })()"##), r##"auto|auto|auto|auto"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): The inline style reads the shorthand and its longhands. Chromium 158: `contain none|contain|none`.
+    #[test]
+    fn input_key_path_overscroll_inline_style_reads() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style="overscroll-behavior:contain none"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"[$('d').style.overscrollBehavior, $('d').style.overscrollBehaviorX, $('d').style.overscrollBehaviorY].join('|')"##), r##"contain none|contain|none"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Overscroll-behavior is not inherited. Chromium 158: `auto`.
+    #[test]
+    fn input_key_path_overscroll_not_inherited() {
+        let mut e = audit_input_page(r##""##, r##"<div style="overscroll-behavior:contain"><div id="d"></div></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"getComputedStyle($('d')).overscrollBehavior"##), r##"auto"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Tab past the last stop: BODY, then the first, then the next. Chromium 158: `BODY,b1,b2`.
+    #[test]
+    fn input_key_path_tab_past_end_body_then_first() {
+        let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button><button id="b2">2</button>"##, r##"$('b2').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        input_key_path_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        input_key_path_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"BODY,b1,b2"##, 3), r##"BODY,b1,b2"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Shift+Tab before the first stop: BODY, then the last, then the previous. Chromium 158: `BODY,b2,b1`.
+    #[test]
+    fn input_key_path_shift_tab_past_start_body_then_last() {
+        let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button><button id="b2">2</button>"##, r##"$('b1').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Shift+Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        input_key_path_press(&mut e, r##"Shift+Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        input_key_path_press(&mut e, r##"Shift+Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"BODY,b2,b1"##, 3), r##"BODY,b2,b1"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): One stop: Tab leaves to BODY and comes back. Chromium 158: `BODY,b1`.
+    #[test]
+    fn input_key_path_tab_single_stop() {
+        let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button>"##, r##"$('b1').focus()"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        input_key_path_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"BODY,b1"##, 3), r##"BODY,b1"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): The Tab that leaves the document: keydown at the stop, keyup at BODY. Chromium 158: `keydown@doc:b2,keyup@doc:BODY`.
+    #[test]
+    fn input_key_path_tab_exit_keyup_targets_body() {
+        let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button><button id="b2">2</button>"##, r##"$('b2').focus(); W(['doc'], ['keydown','keyup'], function (e) { return R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        input_key_path_press(&mut e, r##"Tab"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:b2,keyup@doc:BODY"##, 3), r##"keydown@doc:b2,keyup@doc:BODY"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): No touch handler names on Window, Document or elements; maxTouchPoints 0; TouchEvent still constructible. Chromium 158: `false/false/false/false/false/false/0/function`.
+    #[test]
+    fn input_key_path_touch_handlers_absent() {
+        let mut e = audit_input_page(r##""##, r##""##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"['ontouchstart' in window, 'ontouchstart' in document, 'ontouchstart' in document.documentElement, 'ontouchend' in window, 'ontouchmove' in window, 'ontouchcancel' in window, navigator.maxTouchPoints, typeof TouchEvent].join('/')"##), r##"false/false/false/false/false/false/0/function"##);
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): An element's ontouchstart is undefined while its content attribute stays. Chromium 158: `undefined/L(1)`.
+    #[test]
+    fn input_key_path_touch_element_handler_undefined() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" ontouchstart="L(1)"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"[typeof $('d').ontouchstart, $('d').getAttribute('ontouchstart')].join('/')"##), r##"undefined/L(1)"##);
     }
 }
 
