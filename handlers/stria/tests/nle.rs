@@ -35177,3 +35177,35 @@ fn striasourceusedrate_face_note_keeps_source_range() {
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striasourceusedrate: used on 2x -> 13..23, on reversed -> 23..33");
 }
+
+// ---- STRIABINLOSTRANGEMOVE (LEDGER SR10110): a range move on a lost sequence row asks no repaint (named tail block) ----
+// SR9025's `Face::bin_move` asks SR10019's `Face::bin_lost_row`: a move along a lost document sequence row returns false
+// (its bar never paints, SR10030), and the release still refuses. Written, not run; hand-worked: x 20 -> 316 and
+// 316 -> 168 both change the grab's x on a lost row, so both return false.
+
+/// Press bin row 0 at x 20, move to x 316 and back to x 168 (no repaint either time), release at x 316: the release
+/// repaints and refuses by `SEQ: lost: <why>`.
+fn striabinlostrangemove_moves(face: &mut Face, why: &str) {
+    let y = timeline_core::view::bin_point(0).1;
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y, mods: 0, surface: 2 });
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2)), "no repaint on a lost row's move");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(168.0, y, 2)), "still none");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 316.0, y, mods: 0, surface: 2 }));
+    assert_eq!(face.last_error.take(), Some(format!("SEQ: lost: {why}")), "the release's refusal unchanged");
+}
+
+#[test]
+fn striabinlostrangemove_used_lost_row_move_asks_no_repaint() {
+    let (mut face, opened, why) = striabinlostrange_face("moveused", false);
+    striabinlostrangemove_moves(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangemove: a range move on a used lost SEQ row asks no repaint; SEQ: lost: {why}");
+}
+
+#[test]
+fn striabinlostrangemove_unused_lost_row_move_asks_no_repaint() {
+    let (mut face, opened, why) = striabinlostrange_face("moveunused", true);
+    striabinlostrangemove_moves(&mut face, &why);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+    println!("striabinlostrangemove: a range move on an unused lost SEQ row asks no repaint; SEQ: lost: {why}");
+}
