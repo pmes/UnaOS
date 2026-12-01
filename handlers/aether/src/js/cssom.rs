@@ -946,6 +946,7 @@ pub(super) struct Flushed {
     /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): every element inside a scroll container, with its scroll-container ancestor
     /// elements (outermost first) — their CURRENT offsets are subtracted at read time ([`client_rect`]), like `pinned`.
     scrolled: HashMap<NodeId, Vec<NodeId>>,
+    tids: HashMap<NodeId, taffy::NodeId>, any_tf: bool, // AETHERHITRECTTRANSFORM (SR1266): each element's taffy node, and whether any box carries a transform (built once per flush)
 }
 
 thread_local! {
@@ -971,7 +972,7 @@ fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
             crate::css::apply_stylesheets(&mut tree, &sheets);
             let report = crate::css::computed_report(&tree);
             let (boxes, pinned, held, scrolled) = element_boxes(&tree);
-            Flushed { version, tree, report, boxes, pinned, held, scrolled }
+            Flushed { version, tids: element_tids(&tree), any_tf: any_transform(&tree), tree, report, boxes, pinned, held, scrolled }
         }
     };
     let mut flushed = flushed; flushed_live_scroll(&mut flushed); let r = f(&flushed); // AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the hold reads the live panel offsets
@@ -1057,7 +1058,7 @@ fn element_boxes(tree: &crate::layout::LayoutTree) -> (HashMap<NodeId, Vec<(f32,
 /// The one conversion: [`client_rects`] and [`hit_test`] both read it.
 fn client_rect(f: &Flushed, id: NodeId, r: (f32, f32, f32, f32), scroll: (f64, f64)) -> (f64, f64, f64, f64) {
     let (px, py) = f.pinned.get(&id).copied().unwrap_or((false, false));
-    let (x, y, w, h) = r;
+    let (x, y, w, h) = rect_transformed(f, id, r); // AETHERHITRECTTRANSFORM (SR1266): the transformed box's bounding box
     let (x, y) = scroller_shifted(f, id, sticky_held_at(f, id, x, y, scroll));
     (x as f64 - if px { 0.0 } else { scroll.0 }, y as f64 - if py { 0.0 } else { scroll.1 }, w as f64, h as f64)
 }
@@ -1133,7 +1134,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
             return "none".into();
         }
     }
-    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } }
+    if report_covered(prop) { if let Some(s) = shorthand_computed(el, prop) { return s; } } if prop == "caption-side" { return caption_side_computed(el); } if prop == "font-synthesis" { return font_synthesis_computed(el); } if prop == "font-variant-caps" { return font_variant_caps_computed(el); } if prop == "text-decoration" { if let Some(v) = text_decoration_computed(el) { return v; } } if prop == "transform" { if let Some(v) = transform_computed(el) { return v; } } // AETHERHITRECTTRANSFORM (SR1266): the computed matrix
     if matches!(prop, "width" | "height") {
         if let Some(v) = with_layout(|f| size_used(f, el, prop == "width")) { // AETHERCSSOMWIDTHHEIGHTUSED (SR1194): Blink's used size for a box (block-level or atomic inline), else the computed value below
             return format!("{}px", trim_num(v as f64));
@@ -1565,7 +1566,7 @@ fn hit_test(x: f64, y: f64) -> Vec<usize> {
     });
     let mut hits: Vec<((i32, i64), usize, usize)> = raw
         .into_iter()
-        .filter(|(_, id)| computed_value(*id, "pointer-events") != "none" && computed_value(*id, "visibility") != "hidden")
+        .filter(|(_, id)| !hit_excluded(*id)) // AETHERHITRECTTRANSFORM (SR1266): the ONE hit predicate real pointer input shares
         .map(|(i, id)| (paint_layer(id, &top), i, id))
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
@@ -4078,4 +4079,103 @@ pub(crate) fn shadow_style_sheets(d: &html_core::Document, root: NodeId) -> Vec<
             None => text,
         })
         .collect()
+}
+
+// ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): transformed rects, the computed matrix and the ONE hit predicate (named tail block) ----
+
+/// AETHERHITRECTTRANSFORM (SR1266): every element's taffy node in the flush tree (built once per flush).
+fn element_tids(tree: &crate::layout::LayoutTree) -> HashMap<NodeId, taffy::NodeId> {
+    tree.node_map.iter().filter(|(_, n)| n.is_element()).map(|(t, n)| (n.id(), *t)).collect()
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): whether any box of the flush tree carries a transform (or an individual transform
+/// property); with none, and no animation running, every rect takes the identity fast path ([`rect_transformed`]).
+fn any_transform(tree: &crate::layout::LayoutTree) -> bool {
+    tree.paint_map.values().any(|p| p.transform.is_some() || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some())
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): THE hit predicate of real pointer input (`hit_test_at`'s `hit_ok`) and of
+/// `elementFromPoint`: true when `el` is no hit target — computed `pointer-events: none` (it inherits: an `auto` child of
+/// a `none` parent is a target) or `visibility: hidden` / `collapse` from the cascade (the nearest declared value of `el`
+/// and its ancestors: a `visible` child of a hidden parent is a target). Never `paint.hidden`, which `opacity: 0` also sets:
+/// an `opacity: 0` box IS a target. Asked only for a box the point is inside; cost: two walks of `el`'s ancestors up to
+/// the nearest declaration (cached cascade lookups).
+pub(crate) fn hit_excluded(el: usize) -> bool {
+    if page(|p| p.doc.is_none()) || !dom::is_connected(el) {
+        return false;
+    }
+    if computed_value(el, "pointer-events") == "none" {
+        return true;
+    }
+    let mut cur = Some(el);
+    while let Some(e) = cur {
+        match cascaded_declared(e, "visibility").as_deref() {
+            Some("hidden" | "collapse") => return true,
+            Some("visible" | "initial" | "unset" | "revert" | "revert-layer") => return false,
+            _ => cur = with_doc(|d| d.parent_element(NodeId(e)).map(|p| p.0)),
+        }
+    }
+    false
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): element `el`'s (taffy node `t`) transform in border-box-local px through the painter's
+/// ONE builder (`PaintStyle::transform_matrix`): its `transform` list is the value a running animation or transition
+/// applies now (`anim::commit_values`), else the cascaded value (the flush tree may hold a value sampled mid-flight),
+/// parsed by the cascade's own `parse_transform_list`. `list_only` (getComputedStyle): the list's matrix alone, without
+/// translate / rotate / scale and transform-origin. Some(identity) for a non-empty identity list; None = none.
+fn live_matrix(f: &Flushed, el: usize, t: taffy::NodeId, list_only: bool) -> Option<[f32; 6]> {
+    let (p, l) = (f.tree.paint_map.get(&t)?, f.tree.taffy.layout(t).ok()?);
+    let ids = crate::css::anim::with_timeline(|tl| tl.animation_ids(Some(&NodeId(el))));
+    let live = ids.into_iter().filter_map(|id| crate::css::anim::commit_values(id, NodeId(el)).into_iter().find(|(k, _)| k == "transform")).last().map(|(_, v)| v);
+    let list = live.or_else(|| cascaded_value(el, "transform")).and_then(|v| layout_core::css::parse_transform_list(&v, &crate::css::parse_cx()));
+    if list.is_none() && !list_only {
+        return p.transform_matrix(l.size.width, l.size.height);
+    }
+    let mut p = p.clone();
+    if let Some(list) = list {
+        p.transform = Some(list);
+    }
+    if list_only {
+        (p.tf_translate, p.tf_rotate, p.tf_scale, p.transform_origin) = (None, None, None, Some([[0.0, 0.0], [0.0, 0.0]]));
+    }
+    let any = p.transform.as_ref().is_some_and(|v| !v.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some();
+    p.transform_matrix(l.size.width, l.size.height).or(any.then_some(layout_core::paint::IDENTITY))
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): document rect `r` of element `id` mapped through its own and every ancestor's transform
+/// (T(o)·M·T(-o) about each box's document origin, composed up the taffy parent chain) as the axis-aligned bounding box
+/// of its four corners (CSSOM View §6 getBoundingClientRect). Identity fast path: no box transformed and no animation
+/// running, or the composition is the identity — `r` unchanged.
+fn rect_transformed(f: &Flushed, id: NodeId, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    use layout_core::paint::{mat_apply, mat_mul, IDENTITY};
+    if !f.any_tf && !crate::css::anim::with_timeline(|t| t.active()) {
+        return r;
+    }
+    let (mut m, mut t) = (IDENTITY, f.tids.get(&id).copied());
+    while let Some(n) = t {
+        if let Some(e) = f.tree.node_map.get(&n).filter(|n| n.is_element()).map(|n| n.id()) {
+            if let (Some(xf), Some(b)) = (live_matrix(f, e.0, n, false), f.boxes.get(&e).and_then(|v| v.first())) {
+                m = mat_mul(mat_mul(mat_mul([1.0, 0.0, 0.0, 1.0, b.0, b.1], xf), [1.0, 0.0, 0.0, 1.0, -b.0, -b.1]), m);
+            }
+        }
+        t = f.tree.taffy.parent(n);
+    }
+    if m == IDENTITY {
+        return r;
+    }
+    let pts = [(r.0, r.1), (r.0 + r.2, r.1), (r.0, r.1 + r.3), (r.0 + r.2, r.1 + r.3)].map(|(x, y)| mat_apply(m, x, y));
+    let (x0, y0) = pts.iter().fold((f32::INFINITY, f32::INFINITY), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+    let (x1, y1) = pts.iter().fold((f32::NEG_INFINITY, f32::NEG_INFINITY), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): getComputedStyle's `transform` (css-transforms-1 §7.1 resolved value): `matrix(a, b, c,
+/// d, e, f)` of the list now (a running transition's current value too), each at 6 decimals, or `none`; None (the
+/// cascaded road) for an element without a box. `element.style.transform` keeps the cascaded text.
+fn transform_computed(el: usize) -> Option<String> {
+    with_layout(|f| {
+        let t = *f.tids.get(&NodeId(el))?;
+        let num = |v: &f32| format!("{}", (*v as f64 * 1e6).round() / 1e6 + 0.0);
+        Some(live_matrix(f, el, t, true).map_or_else(|| "none".to_string(), |m| format!("matrix({})", m.iter().map(num).collect::<Vec<_>>().join(", "))))
+    })
 }
