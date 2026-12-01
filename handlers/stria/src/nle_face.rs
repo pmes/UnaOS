@@ -14791,17 +14791,17 @@ impl Face {
     fn seq_marks_fact(&self, src: timeline_core::SourceId) -> String {
         let Some((_, marks)) = self.seq_hole_cache.as_ref() else { return String::new() };
         let tl = &self.state.timeline;
-        let (mut missing, mut skipped, mut forward) = (0usize, 0usize, 0usize);
+        let (mut missing, mut skipped, mut forward, mut unserved) = (0usize, 0usize, 0usize, 0usize); // STRIASEQHOLESUPFAIL (SR9858): the unserved count too (file tail)
         for &(row, t, k) in marks {
             if !tl.tracks.get(row).is_some_and(|tr| tr.clips.iter().any(|c| c.src == src && c.at <= t && t < c.end())) {
                 continue;
             }
-            if k.skipped { skipped += 1 } else { missing += 1 }
+            if k.skipped { skipped += 1 } else { missing += 1 } unserved += usize::from(k.unserved); // STRIASEQHOLESUPFAIL (SR9858): a tick no file serves (file tail)
             if k.forward {
                 forward += 1;
             }
         }
-        let parts: Vec<String> = [(missing, "missing"), (skipped, "skipped"), (forward, "forward")].iter().filter(|p| p.0 > 0).map(|(n, w)| format!("{n} {w}")).collect();
+        let parts: Vec<String> = [(missing, "missing"), (skipped, "skipped"), (forward, "forward"), (unserved, "unserved")].iter().filter(|p| p.0 > 0).map(|(n, w)| format!("{n} {w}")).collect(); // STRIASEQHOLESUPFAIL (SR9858): the unserved kind (file tail)
         if parts.is_empty() {
             return String::new();
         }

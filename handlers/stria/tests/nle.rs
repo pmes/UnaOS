@@ -18146,7 +18146,7 @@ fn striaseqskipface_retry_clears_skipped() {
     std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
     striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
     assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 8"));
-    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, timeline_core::view::TickMark { skipped: true, forward: false })], "the skipped file's tick is marked");
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, timeline_core::view::TickMark { skipped: true, forward: false, unserved: false })], "the skipped file's tick is marked");
     let mut face = striaseqskipface_face(&tl, src);
     assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold skipped 8"));
     assert!(face.verb("seq-retry"));
@@ -19122,7 +19122,7 @@ fn striaseqholesall_ticks_tell_kinds() {
     use timeline_core::view::TickMark;
     let (pat, tl, _s, src) = striaseqholesmore_open("seqholesall-head", true);
     std::fs::remove_file(striaseqholesmore_file(&pat, 7)).unwrap();
-    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, TickMark { skipped: false, forward: true })], "a head hole is served forward");
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, TickMark { skipped: false, forward: true, unserved: false })], "a head hole is served forward");
     let (pat, tl, _s, src) = striaseqholesmore_open("seqholesall-mid", true);
     std::fs::remove_file(striaseqholesmore_file(&pat, 8)).unwrap();
     assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark::default())], "a missing file served from below");
@@ -19130,7 +19130,7 @@ fn striaseqholesall_ticks_tell_kinds() {
     std::fs::write(striaseqholesmore_file(&pat, 8), b"not an image at all").unwrap();
     assert_eq!(src.seq_hole_ticks(&tl, 0..3), Vec::<(usize, i64, TickMark)>::new(), "not yet skipped: no mark");
     striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
-    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark { skipped: true, forward: false })], "a skipped file");
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark { skipped: true, forward: false, unserved: false })], "a skipped file");
     println!("striaseqholesall: head hole -> forward, missing 8 -> missing, unreadable 8 -> skipped");
 }
 
@@ -28815,4 +28815,56 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+// ---- STRIASEQHOLESUPFAIL (LEDGER SR9858): a hold no file serves — the mark, the refusal, no false skip (named tail block) ----
+// When THE hold walk finds no usable file anywhere in the reel, each such tick's mark carries `TickMark::unserved`, the
+// render refuses by name with the reel's range, and a missing file is never recorded as skipped. Any hold with a usable
+// file is unchanged. Written, not run here (code-only).
+
+#[test]
+fn striaseqholesupfail_render_refuses_by_name() {
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesupfail-refuse", true);
+    for n in 7..=9 {
+        std::fs::remove_file(striaseqholesmore_file(&pat, n)).unwrap();
+    }
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("image sequence reel=0 frame 7 missing") && e.contains("frame_0007.png"), "{e}");
+    assert!(e.contains("hold: no usable file in 7..=9"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold"), "a missing file is never recorded as skipped");
+    println!("striaseqholesupfail: 7, 8 and 9 removed under hold -> refused naming 7..=9, no skipped token");
+}
+
+#[test]
+fn striaseqholesupfail_ticks_mark_unserved() {
+    use timeline_core::view::TickMark;
+    let u = TickMark { skipped: false, forward: false, unserved: true };
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholesupfail-gone", true);
+    for n in 7..=9 {
+        std::fs::remove_file(striaseqholesmore_file(&pat, n)).unwrap();
+    }
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, u), (0, 1, u), (0, 2, u)], "no file serves any tick");
+    let (pat, tl, s, src) = striaseqholesmore_open("seqholesupfail-bad", true);
+    std::fs::write(striaseqholesmore_file(&pat, 7), b"not an image at all").unwrap();
+    for n in 8..=9 {
+        std::fs::remove_file(striaseqholesmore_file(&pat, n)).unwrap();
+    }
+    let e = render(&tl, 0..3, &src, &mut StriaTitleFrames::default()).unwrap_err().to_string();
+    assert!(e.contains("decode:") && e.contains("frame_0007.png") && e.contains("hold: no usable file in 7..=9"), "{e}");
+    assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7"), "the unreadable file alone is skipped");
+    let sk = TickMark { skipped: true, forward: false, unserved: true };
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, sk), (0, 1, u), (0, 2, u)], "skipped 7, missing 8 and 9: all unserved");
+    println!("striaseqholesupfail: nothing usable -> every tick unserved; unreadable 7 keeps its skipped bar");
+}
+
+#[test]
+fn striaseqholesupfail_reachable_stays() {
+    use timeline_core::view::TickMark;
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholesupfail-mid", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 8)).unwrap();
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 1, TickMark::default())], "a missing file served from below: not unserved");
+    striaseqholesmore_shows(&tl, &src, [7, 7, 9]);
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholesupfail-head", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 7)).unwrap();
+    assert_eq!(src.seq_hole_ticks(&tl, 0..3), vec![(0, 0, TickMark { skipped: false, forward: true, unserved: false })], "a head hole served forward");
+    println!("striaseqholesupfail: a hold with a usable file marks as before");
 }

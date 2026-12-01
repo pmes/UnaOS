@@ -2545,7 +2545,7 @@ fn seq_frame_hold(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: 
         match seq_frame(tl, sources, run, src, src_t) {
             Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if tries < SEQ_HOLD_TRIES => {
                 let n = seq_file(tl, sources, q, src, src_t)?;
-                if !q.skip(src, n, &e) {
+                if let Err(e) = q.hold_step(src, n, e) { // STRIASEQHOLESUPFAIL (SR9858): a missing pick is not recorded; no file left names the range (file tail)
                     return Err(e);
                 }
                 tries += 1;
@@ -2631,7 +2631,7 @@ impl Sources {
             for c in &tr.clips {
                 let Some(q) = self.seq(c.src).filter(|_| tl.source(c.src).is_some_and(|s| s.seq_holes)) else { continue };
                 let r = self.seq_rate_in(tl, c.src);
-                let mut last: Option<(u64, Option<timeline_core::view::TickMark>)> = None; let mut serve: Option<u64> = None; // STRIASEQHOLESALL (SR9194): the kind per file and the file the last hold pick showed (file tail)
+                let mut last: Option<(u64, Option<timeline_core::view::TickMark>)> = None; let mut serve: Option<Option<u64>> = None; // STRIASEQHOLESUPFAIL (SR9858): `Some(None)` once the walk found no usable file; STRIASEQHOLESALL (SR9194): the kind per file and the file the last hold pick showed (file tail)
                 for t in c.at.max(ticks.start)..c.end().min(ticks.end) {
                     let Some(n) = q.own_file(c.src_in + (t - c.at), r) else { continue };
                     let hole = match last {
@@ -2842,13 +2842,13 @@ impl Seq {
     /// STRIASEQHOLESALL: own file `n`'s mark under hold (`None`: usable, and `serve` becomes `n`). `serve` is the file the clip's
     /// last pick showed, at a lower own file: above `n`, the tick is served forward; below, a usable file lies under `n`; none
     /// yet, [`Seq::present`] walks once and `serve` keeps its answer.
-    fn tick_mark(&self, n: u64, serve: &mut Option<u64>) -> Option<timeline_core::view::TickMark> {
+    fn tick_mark(&self, n: u64, serve: &mut Option<Option<u64>>) -> Option<timeline_core::view::TickMark> { // STRIASEQHOLESUPFAIL (SR9858): the memo tells a failed walk (file tail)
         let Some(skipped) = self.hole(n) else {
-            *serve = Some(n);
+            *serve = Some(Some(n)); // STRIASEQHOLESUPFAIL (SR9858): a usable own file serves itself (file tail)
             return None;
         };
-        let m = *serve.get_or_insert_with(|| self.present(n, true));
-        Some(timeline_core::view::TickMark { skipped, forward: m > n })
+        let m = *serve.get_or_insert_with(|| self.served(n)); // STRIASEQHOLESUPFAIL (SR9858): THE walk's answer, `None` when no file serves (file tail)
+        Some(timeline_core::view::TickMark { skipped, forward: m.is_some_and(|m| m > n), unserved: m.is_none() }) // STRIASEQHOLESUPFAIL (SR9858): an unserved tick named (file tail)
     }
 }
 
@@ -2946,5 +2946,44 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
+    }
+}
+// ---- STRIASEQHOLESUPFAIL (LEDGER SR9858): a hold no file serves (named tail block) ----
+// NLE-SEQ-HOLES-UPFAIL. When THE hold walk ([`Seq::present`]) finds no usable file down AND up it hands the hole's own number
+// back; [`Seq::served`] reads that answer as `None` (no second walk), so the strip's mark carries
+// `timeline_core::view::TickMark::unserved` and the clip's memo keeps the failure (no later hole reads as served from below).
+// The render's retry ([`seq_frame_hold`]) goes through [`Seq::hold_step`]: a MISSING pick is never recorded as skipped (the
+// reel line no longer says ` skipped <n>` for a file that is not there), and when no file is left the refusal keeps its
+// variant and own-file text and names the range: `...; hold: no usable file in <first>..=<last>`. Every case with a usable
+// file is unchanged.
+// Fold note (kernel): the Player's `seq_hold_pick` (vplay.rs) gives up with `None` through timeline_core `seq::hold_next`;
+// once the model's hold field reaches it (NLE-SEQ-KERNEL-HOLDFIELD) its refusal should name the range the same way.
+// Fold note (one walk): [`Seq::present`] is the host's own walk beside timeline_core's pure `seq::hold_pick`; folding the host
+// onto the one rule keeps `served` as it is (it reads only the walk's answer).
+
+impl Seq {
+    /// STRIASEQHOLESUPFAIL (LEDGER SR9858): the file THE hold walk serves hole `n` from, `None` when no usable file lies anywhere
+    /// in the reel (the walk hands `n` itself back). Called for a hole only (a usable `n` serves itself).
+    fn served(&self, n: u64) -> Option<u64> {
+        Some(self.present(n, true)).filter(|&m| m != n)
+    }
+    /// STRIASEQHOLESUPFAIL: one retry step of [`seq_frame_hold`] after failure `e` on picked file `n` (reel `src`): a missing pick
+    /// (the walk found nothing usable) is not recorded and refuses through [`Seq::upfail`]; a pick already recorded (no
+    /// progress) refuses the same way; a newly recorded pick is `Ok` (pick again).
+    fn hold_step(&self, src: SourceId, n: u64, e: RenderError) -> Result<(), RenderError> {
+        if std::fs::metadata(self.path(n)).is_err() || !self.skip(src, n, &e) {
+            return Err(self.upfail(e));
+        }
+        Ok(())
+    }
+    /// STRIASEQHOLESUPFAIL: refusal `e` naming the reel's range: a read or decode failure gains
+    /// `; hold: no usable file in <first>..=<last>` (same variant); any other error is handed back unchanged.
+    fn upfail(&self, e: RenderError) -> RenderError {
+        let tail = format!("; hold: no usable file in {}..={}", self.first, self.last);
+        match e {
+            RenderError::Demux(s) => RenderError::Demux(s + &tail),
+            RenderError::Decode(s) => RenderError::Decode(s + &tail),
+            e => e,
+        }
     }
 }
