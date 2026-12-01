@@ -16356,20 +16356,28 @@ fn striaentrymore_tab_completes_verbs() {
     println!("striaentrymore: Tab completes `got` to `goto`, cycles {} `s` words", want.len());
 }
 
-/// With the entry closed Up / Down / Tab are not taken and the labelled paint is byte-identical.
+/// With the entry closed Tab is not taken and the labelled paint is byte-identical; Up / Down (and AppKit's U+F700) are
+/// SR923's clip-edge jump keys, so they jump and never recall an entry line. SR10224: the test said Up / Down were no
+/// KEYS rows, but SR923 (older than SR9118, whose row read its own base) binds them to `cut-` / `cut+`.
 #[test]
 fn striaentrymore_closed_entry_takes_nothing() {
-    for k in ["Up", "Down", "Tab"] {
-        assert!(!KEYS.iter().any(|(n, _)| *n == k), "{k} is no KEYS row");
+    assert!(!KEYS.iter().any(|(n, _)| *n == "Tab"), "Tab is no KEYS row");
+    for (k, w) in [("Up", "cut-"), ("Down", "cut+"), ("\u{f700}", "cut-")] {
+        assert!(KEYS.iter().any(|(n, a)| *n == k && *a == w), "{k} is SR923's {w}");
     }
     let mut f = nle5dkeyshelp_face(640, 480, true);
     let before = f.paint();
-    for k in ["Up", "Down", "Tab", "KP_Up"] {
+    for k in ["Tab", "KP_Up"] {
         assert!(!striagotomore_key(&mut f, k), "{k}");
     }
-    assert!(!striagotomore_text(&mut f, "\u{f700}"));
     assert_eq!((f.entry(), f.entry_caret()), (None, 0));
     assert_eq!(f.paint(), before, "nothing painted while closed");
+    assert!(striagotomore_key(&mut f, "Down"));
+    assert_eq!((f.entry(), f.state.playhead), (None, 10), "Down jumps to the next clip edge; no entry opens");
+    assert!(striagotomore_text(&mut f, "\u{f700}"));
+    assert_eq!((f.entry(), f.state.playhead), (None, 0), "AppKit's Up jumps back; nothing is typed");
+    assert!(striagotomore_key(&mut f, "Up"));
+    assert_eq!((f.entry(), f.entry_caret(), f.state.playhead), (None, 0, 0), "Up at the first edge stays; no entry recall");
 }
 // ---- STRIAEXPORTNAMES (LEDGER SR9124): the marker entry's name on the result line, the queue's order words (named tail block) ----
 
