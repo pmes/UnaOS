@@ -28816,3 +28816,30 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIASELECTHEREKINDALONE (LEDGER SR9828): the face's `select-here video|audio alone` words and notes (named tail block) ----
+#[test]
+fn striaselectherekindalone_face_word() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[1].group = 1;
+    tl.tracks[1].clips[1].group = 1;
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.seek(12);
+    assert!(face.verb("select-here video"));
+    assert_eq!(face.note.as_deref(), Some("select-here video: 2 clips selected"), "the bare kind form brings the mate");
+    assert!(face.verb("select-here video alone"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here video alone: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "V1 only");
+    assert!(face.verb("select-here audio alone"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here audio alone: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "A1 only");
+    face.state.seek(22);
+    assert!(face.verb("select-here video alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here video alone: no video clip under the playhead"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
+    assert!(face.verb("select-here up alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio (select-here video alone | select-here audio alone)"));
+    assert!(face.verb("select-here alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here alone: name a kind (select-here video alone | select-here audio alone)"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
+    println!("striaselectherekindalone: set {:?}", face.state.set);
+}

@@ -9209,3 +9209,34 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIASELECTHEREKINDALONE (LEDGER SR9828): `select-here video|audio alone`, no link mate of the other kind (named tail block) ----
+
+/// V1's clip at 0 linked to an A1 clip at 0: `select-here video` still brings the A1 mate (SR9496 unchanged), the
+/// `alone` forms keep only the named kind; no clip of the kind refuses `NoClip` with the selection kept; a bad kind word
+/// and the bare `select-here alone` refuse `NotKind`; no edit, no undo step.
+#[test]
+fn striaselectherekindalone_drops_other_kind_mates() {
+    let (mut tl, a, _b) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[0].clips[0].group = 1;
+    tl.tracks[1].clips[0].group = 1;
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    let doc = st.timeline.clone();
+    st.seek(2);
+    assert_eq!(st.verb("select-here video"), Some(Ok(())));
+    assert_eq!(st.set.clone(), vec![(0, 0), (1, 0)], "the bare kind form still brings the A1 mate");
+    assert_eq!(st.verb("select-here video alone"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "video alone: no audio mate");
+    assert_eq!(st.verb("select-here audio alone"), Some(Ok(())));
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "audio alone: no video mate");
+    st.seek(15);
+    assert_eq!(st.verb("select-here audio alone"), Some(Err(EditError::NoClip)), "no audio clip at 15");
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(1, 0)]), "the selection kept");
+    assert_eq!(st.verb("select-here up alone"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.verb("select-here alone"), Some(Err(EditError::NotKind)));
+    assert_eq!(st.verb("select-video"), Some(Ok(())), "SR9505 through the same retain");
+    assert_eq!(st.set.clone(), vec![(0, 0), (0, 1)]);
+    assert_eq!((&st.timeline, st.undo_depth()), (&doc, 0), "a selection word: no edit, no step");
+}
