@@ -2290,28 +2290,43 @@ fn strialinkslide_drag_slide_carries_the_mates() {
 /// mate's still edges are no snap target. The same drags on the unlinked base snap back to A1's edge (delta 0).
 #[test]
 fn strialinkslide_linked_drag_does_not_snap_to_its_mates() {
-    let drag = |tl: Timeline, slip: bool, edge: i64, off: f64| {
-        let mut st = EditorState::new(tl);
+    // STRIAREPAIRTIMELINE (seat ruling): the fixture shifted K ticks right so no moving edge sits on SR836's fixed tick-0
+    // target (a45b7c364); every tick below is the original one + K, every assertion as written.
+    const K: i64 = 20;
+    let shifted = |mut tl: Timeline, k: i64| {
+        for tr in &mut tl.tracks {
+            for c in &mut tr.clips {
+                c.at += k;
+            }
+        }
+        tl.validate().unwrap();
+        tl
+    };
+    let drag = |tl: Timeline, slip: bool, edge: i64, off: f64, k: i64| {
+        let mut st = EditorState::new(shifted(tl, k));
         st.select(0, 0).unwrap();
-        st.seek(20);
+        st.seek(20 + k);
         let l = Layout::of(400, 240, &st);
         let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
-        let x = l.x_of(edge) as f64 + off;
+        let x = l.x_of(edge + k) as f64 + off;
         let mut d = Drag::begin_with(&mut st, l, x, y, false, false, slip).unwrap();
         d.update(&st, x + 5.0, y);
         (d.kind, d.delta, d.guide, d, st)
     };
-    let (k, delta, guide, d, mut st) = drag(striacliplink_linked(), true, 10, -1.0);
+    let (k, delta, guide, d, mut st) = drag(striacliplink_linked(), true, 10, -1.0, K);
     assert_eq!((k, delta, guide), (DragKind::Slide, 1, None), "the linked slide keeps its tick");
     assert_eq!(d.finish(&mut st), Ok(()));
-    let tl = striacliplink_linked();
+    let tl = shifted(striacliplink_linked(), K);
     assert_eq!(st.timeline, tl.slide(0, 0, 1).unwrap().slide(1, 0, 1).unwrap());
-    let (k, delta, guide, ..) = drag(striacliplink_base(), true, 10, -1.0);
-    assert_eq!((k, delta, guide), (DragKind::Slide, 0, Some(0)), "unlinked: A1's in edge is a target (the first moving edge wins the tie)");
-    let (k, delta, guide, ..) = drag(striacliplink_linked(), false, 0, 3.0);
+    let (k, delta, guide, ..) = drag(striacliplink_base(), true, 10, -1.0, K);
+    assert_eq!((k, delta, guide), (DragKind::Slide, 0, Some(K)), "unlinked: A1's in edge is a target (the first moving edge wins the tie)");
+    let (k, delta, guide, ..) = drag(striacliplink_linked(), false, 0, 3.0, K);
     assert_eq!((k, delta, guide), (DragKind::TrimIn, 1, None), "the linked trim keeps its tick");
-    let (k, delta, guide, ..) = drag(striacliplink_base(), false, 0, 3.0);
-    assert_eq!((k, delta, guide), (DragKind::TrimIn, 0, Some(0)), "unlinked: A1's in edge is a target");
+    let (k, delta, guide, ..) = drag(striacliplink_base(), false, 0, 3.0, K);
+    assert_eq!((k, delta, guide), (DragKind::TrimIn, 0, Some(K)), "unlinked: A1's in edge is a target");
+    // SR836 holds for linked drags: unshifted, the linked clip's in edge sits on tick 0 and the drag snaps there.
+    let (k, delta, guide, ..) = drag(striacliplink_linked(), true, 10, -1.0, 0);
+    assert_eq!((k, delta, guide), (DragKind::Slide, 0, Some(0)), "a linked drag still snaps to tick 0");
 }
 
 // ---- STRIALINKAUTOFUZZ (LEDGER SR928): link_av's near pass and the `link-av` word (named tail block) ----
