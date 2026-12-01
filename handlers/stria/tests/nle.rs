@@ -7850,12 +7850,12 @@ fn striainsertmarks_face_refusals_by_name() {
     face.state.select(0, 1).unwrap();
     for v in ["insert-marked", "overwrite-marked"] {
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.last_error.take(), Some(format!("{v}: {}", EditError::NoMarks)));
+        assert_eq!(face.last_error.take(), Some(format!("{v}: {}", EditError::NoMarks(timeline_core::Unmarked::Both))));
     }
     assert!(face.verb("insert-marked now"));
     assert_eq!(face.last_error.take(), Some(format!("insert-marked now: {}", EditError::InsertForm)));
     assert_eq!(face.state.timeline, tl);
-    println!("striainsertmarks: no marks -> insert-marked: {}", EditError::NoMarks);
+    println!("striainsertmarks: no marks -> insert-marked: {}", EditError::NoMarks(timeline_core::Unmarked::Both));
 }
 
 // ---- STRIAZOOMFITKEYS (LEDGER SR907): `\` / `|` fit keys, their help rows, the refit on a resize (named tail block) ----
@@ -8882,10 +8882,10 @@ fn striainsertmarkskeys_shift_w_fills_the_marks_and_names_it() {
     assert!(face.verb("mark clear"));
     let before = face.state.timeline.clone();
     assert!(nle5drangekeys_press(&mut face, "D"));
-    assert_eq!(face.last_error.take(), Some(format!("overwrite-marked: {}", EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("overwrite-marked: {}", EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!(face.state.timeline, before);
     assert!(!face.message_text().is_some_and(|m| m.starts_with("overwrite-marked")), "{:?}", face.message_text());
-    println!("striainsertmarkskeys: in 5 out 9, W -> insert-marked: B 00:00:00:04 at 00:00:00:05; D unmarked -> {}", EditError::NoMarks);
+    println!("striainsertmarkskeys: in 5 out 9, W -> insert-marked: B 00:00:00:04 at 00:00:00:05; D unmarked -> {}", EditError::NoMarks(timeline_core::Unmarked::Both));
 }
 
 /// B selected, playhead 15: `w` inserts and `d` overwrites B 0..10 there, each naming `<word>: B 00:00:00:10 at
@@ -20148,21 +20148,22 @@ fn striabinsort_bare_sort_cycles_bare_filter_clears() {
 }
 // ---- STRIATRACKLOCKALL (LEDGER SR9226): the lock chord, its help row, the note naming the locked tracks (named tail block) ----
 
-/// Ctrl+Alt+l is the KEYS row of the bare `track-lock` with a help phrase (seat ruling SR10223: SR9039, earlier, keeps
-/// Ctrl / Cmd+Shift+L for unlink-all); the chord on a selected A1 clip locks A1
+/// Ctrl / Cmd+k are the KEYS rows of the bare `track-lock` with a help phrase (SR10230: Ctrl+Alt+l locks the screen on KDE
+/// and Xfce; seat ruling SR10223: SR9039, earlier, keeps Ctrl / Cmd+Shift+L for unlink-all); the chord on a selected A1 clip locks A1
 /// and the note reads `track-lock: A1 locked` (no error); `all` names V1 A1, `none` reads `no track locked` and a second
 /// `none` adds no undo step; `others` with nothing selected is refused on the error line.
 #[test]
 fn striatracklockall_key_help_and_note() {
     use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, help_phrase, synth_fixture};
-    assert!(KEYS.contains(&("Ctrl+Alt+l", "track-lock")));
+    assert!(KEYS.contains(&("Ctrl+k", "track-lock")) && KEYS.contains(&("Meta+k", "track-lock")));
+    assert!(!KEYS.iter().any(|k| k.0 == "Ctrl+Alt+l"), "SR10230: the desktop's screen lock chord is bound to nothing");
     assert!(!KEYS.contains(&("Ctrl+Shift+L", "track-lock")) && !KEYS.contains(&("Meta+Shift+L", "track-lock")));
     assert!(HELP.iter().any(|(a, _)| *a == "track-lock"));
     assert_eq!(help_phrase("track-lock"), "lock / unlock the selected clip's track");
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+l".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+k".into())));
     assert_eq!(face.last_error.take(), None);
     assert!(face.state.timeline.tracks[1].locked && !face.state.timeline.tracks[0].locked);
     assert_eq!(face.note.as_deref(), Some("track-lock: A1 locked"));
@@ -20179,7 +20180,7 @@ fn striatracklockall_key_help_and_note() {
     assert!(face.verb("track-lock others"));
     assert_eq!(face.last_error.take().as_deref(), Some("track-lock: no such track"));
     assert_eq!(face.note, None);
-    println!("striatracklockall: Ctrl+Alt+l locks, the note names the locked tracks");
+    println!("striatracklockall: Ctrl+k locks, the note names the locked tracks");
 }
 // ---- STRIAFINDNEXT (LEDGER SR9225): `find-next` / `find-prev` on the face, the position note and Escape (named tail block) ----
 
@@ -20236,7 +20237,7 @@ fn striarazorkeys_chord_and_help() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("split-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
     println!("striarazorkeys: Ctrl/Meta+Shift+K -> split-all at 12, help row {:?}; VERBS[{}] = split-marks", row, VERBS.len() - 2);
 }
@@ -20269,26 +20270,28 @@ fn striaclipoffmore_play_and_export_stop_at_the_programme() {
     println!("striaclipoffmore: stop at 20, marks 5..30 -> 5..20, all off refused: {e}");
 }
 
-/// Ctrl+Shift+E switches the selected clip off as one undo step and back on; the text `E` is not clip-off (seat ruling
-/// SR10223: SR932, earlier, keeps `E` for export-skip); the help row for the chord reads the `clip-off` phrase.
+/// Ctrl+e switches the selected clip off as one undo step and back on; the text `E` is not clip-off (seat ruling
+/// SR10223: SR932, earlier, keeps `E` for export-skip; SR10230: Ctrl+Shift+E is the IBus / GTK emoji chord on some Linux
+/// setups, so clip-off is Ctrl / Cmd+e); the help row for the chord reads the `clip-off` phrase.
 #[test]
 fn striaclipoffmore_key_e_and_help() {
     use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
-    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Shift+E".into())), "a named key is not text");
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+E".into())));
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+e".into())), "a named key is not text");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+e".into())));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.tracks[0].clips[1].off, face.state.undo_depth()), (true, 1));
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+E".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+e".into())));
     assert_eq!(face.state.timeline, tl0, "back on");
-    assert!(KEYS.contains(&("Ctrl+Shift+E", "clip-off")) && KEYS.contains(&("Meta+Shift+E", "clip-off")));
+    assert!(KEYS.contains(&("Ctrl+e", "clip-off")) && KEYS.contains(&("Meta+e", "clip-off")));
+    assert!(!KEYS.iter().any(|k| k.0 == "Ctrl+Shift+E"), "SR10230: the emoji chord is bound to nothing");
     assert!(!KEYS.contains(&("E", "clip-off")));
     let rows = help_rows();
-    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("clip-off") && keys.split(" / ").any(|x| x == "Ctrl+Shift+E")));
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("clip-off") && keys.split(" / ").any(|x| x == "Ctrl+e")));
     assert_ne!(help_phrase("clip-off"), "clip-off", "a phrase, not the word");
-    println!("striaclipoffmore: Ctrl+Shift+E off then on; help {:?}", help_phrase("clip-off"));
+    println!("striaclipoffmore: Ctrl+e off then on; help {:?}", help_phrase("clip-off"));
 }
 
 /// The preview of a timeline with B@10 off is the preview of the same timeline with B lifted (the one playing view).
@@ -20764,7 +20767,7 @@ fn striatracklockkernel_text_key_one_wording() {
     let rows = help_rows();
     let row = rows.iter().find(|r| r.1 == help_phrase("track-lock")).expect("the lock's help row");
     assert!(row.0.split(" / ").any(|k| k == "F"), "{:?}", row.0);
-    assert!(row.0.split(" / ").any(|k| k == "Ctrl+Alt+l"), "{:?}", row.0);
+    assert!(row.0.split(" / ").any(|k| k == "Ctrl+k"), "{:?}", row.0);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
@@ -20810,7 +20813,7 @@ fn striarazorkernel_keys_and_help() {
     let (tl, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.on(&bandy::SMessage::BrowserText("`".into())));
-    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("split-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
     let rows = help_rows();
     let all = rows.iter().find(|r| r.1 == help_phrase("split-all")).expect("the split-all help row");
@@ -20970,13 +20973,14 @@ fn striakeysonce_no_chord_bound_twice() {
 }
 
 /// The host's `E` is one row. Seat ruling (SR10223): SR932 (earlier) keeps `E` for `export-skip`; SR9219's `clip-off`
-/// moved to Ctrl / Cmd+Shift+E. The kernel Player's `E` byte still names clip-off (owed NLE-CLIP-OFF-KEY-KERNEL-MOVE).
+/// moved to Ctrl / Cmd+Shift+E, then (SR10230) to Ctrl / Cmd+e. The kernel Player's `E` byte still names clip-off (owed
+/// NLE-CLIP-OFF-KEY-KERNEL-MOVE).
 #[test]
 fn striaclipoffkernel_e_is_clip_off_on_the_host_keys() {
     use stria::nle_face::KEYS;
     assert_eq!(KEYS.iter().filter(|k| k.0 == "E").map(|k| k.1).collect::<Vec<_>>(), vec!["export-skip"]);
-    assert_eq!(KEYS.iter().filter(|k| k.1 == "clip-off").map(|k| k.0).collect::<Vec<_>>(), vec!["Ctrl+Shift+E", "Meta+Shift+E"]);
-    println!("striaclipoffkernel: E -> export-skip, Ctrl / Cmd+Shift+E -> clip-off");
+    assert_eq!(KEYS.iter().filter(|k| k.1 == "clip-off").map(|k| k.0).collect::<Vec<_>>(), vec!["Ctrl+e", "Meta+e"]);
+    println!("striaclipoffkernel: E -> export-skip, Ctrl / Cmd+e -> clip-off");
 }
 // ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the Ctrl+Alt arrow chords fire the swap words; the help names them (named tail block) ----
 
@@ -21272,7 +21276,7 @@ fn striaselectmarks_face_word_note() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("select-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("select-marks: {}", EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("select-marks: {}", EditError::NoMarks(timeline_core::Unmarked::Both))));
     face.state.set_marks((Some(5), Some(20))).unwrap();
     let (marked, d0) = (face.state.timeline.clone(), face.state.undo_depth());
     assert!(face.verb("select-marks"));
@@ -21315,7 +21319,7 @@ fn striaextractmarks_face_words() {
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     assert!(face.verb("extract-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("extract-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("extract-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!(face.state.timeline, tl0);
     let marked = tl0.set_marks((Some(5), Some(15))).unwrap();
     let (_, src) = synth_fixture();
@@ -24799,7 +24803,7 @@ fn striatrackclearmarks_face_word() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("track-clear-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("track-clear-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("track-clear-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     assert_eq!(face.state.timeline, tl0);
     face.state.set_marks((Some(10), Some(35))).unwrap();
     assert!(face.verb("track-clear-marks"));
@@ -25694,7 +25698,7 @@ fn striatrackcutmarks_face_word() {
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
     assert!(face.verb("track-cut-marks"));
-    assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::NoMarks)));
+    assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::NoMarks(timeline_core::Unmarked::Both))));
     face.state.set_marks((Some(5), Some(20))).unwrap();
     assert!(face.verb("track-cut-marks"));
     assert_eq!(face.last_error.take(), Some(format!("track-cut-marks: {}", timeline_core::EditError::Straddle)));
@@ -35995,4 +35999,101 @@ fn striaduptoblackhostwit_past_end_moves() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo");
     println!("striaduptoblackhostwit: copy-here at 18 -> Y keeps A21..25 at 28, to-black at 43, one undo");
+}
+
+// ---- REDREVIEW (LEDGER SR10230): a mark refusal names the missing mark (named tail block) ----
+
+/// With only the in mark set a mark word says the out mark is missing, with only the out mark the in mark, with neither
+/// both (`EditError::NoMarks` carries which: `timeline_core::Unmarked`).
+#[test]
+fn redreview_mark_refusal_names_the_missing_mark() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.select(0, 1).unwrap();
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clear-marks: no in or out mark is set"));
+    f.state.set_marks((Some(10), None)).unwrap();
+    assert!(f.verb("marker-clear-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-clear-marks: no out mark is set"));
+    assert!(f.verb("track-cut-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("track-cut-marks: no out mark is set"));
+    f.state.set_marks((None, Some(20))).unwrap();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("insert-marked"));
+    assert_eq!(f.last_error.take().as_deref(), Some("insert-marked: no in mark is set"));
+    assert!(f.verb("marker-trim-marks"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no in mark is set"));
+    assert_eq!(f.state.undo_depth(), depth, "a refusal is no undo step");
+    println!("redreview: in only -> no out mark is set; out only -> no in mark is set");
+}
+
+/// No KEYS row is a chord a common desktop takes for itself (compared as a modifier set, as STRIAKEYSONCE compares):
+/// Ctrl+Alt+L (KDE / Xfce / older GNOME screen lock), Ctrl+Alt+Delete / Ctrl+Alt+D, Ctrl+Alt+F1..F12 (the Linux virtual
+/// consoles), Alt+Tab / Alt+F2 / Alt+F4, Ctrl+Shift+E and Ctrl+Shift+U (IBus / GTK emoji and code-point input), and on
+/// macOS Cmd (Meta) with q / w / h / m / Tab / space. Owed for the owner (older rows, kept): Ctrl+Alt+t (a terminal on
+/// GNOME / KDE / Xfce), Ctrl+Alt+Left / Right and Ctrl+Alt+Shift+Left / Right (workspace switch and move on Xfce, MATE,
+/// Cinnamon and older GNOME), Ctrl+Alt+Shift+R (older GNOME's screencast), and every Meta row, which GTK sends for the
+/// Super key (Meta+l is Super+L, the screen lock on GNOME and KDE).
+#[test]
+fn redreview_keys_avoid_desktop_chords() {
+    use stria::nle_face::KEYS;
+    let norm = |k: &str| -> (Vec<String>, String) {
+        let mut parts: Vec<String> = k.split('+').map(String::from).collect();
+        let key = parts.pop().unwrap_or_default().to_lowercase();
+        parts.sort();
+        (parts, key)
+    };
+    let mut taken: Vec<String> = ["Ctrl+Alt+l", "Ctrl+Alt+Delete", "Ctrl+Alt+d", "Alt+Tab", "Alt+F2", "Alt+F4", "Ctrl+Shift+E", "Ctrl+Shift+U"].iter().map(|s| s.to_string()).collect();
+    taken.extend((1..=12).map(|n| format!("Ctrl+Alt+F{n}")));
+    taken.extend(["q", "w", "h", "m", "Tab", "space"].iter().map(|k| format!("Meta+{k}")));
+    let hits: Vec<&str> = KEYS.iter().filter(|(k, _)| k.chars().count() > 1 && taken.iter().any(|t| norm(t) == norm(k))).map(|(k, _)| *k).collect();
+    assert!(hits.is_empty(), "desktop-reserved chords bound: {hits:?}");
+    println!("redreview: no KEYS row takes one of {} desktop chords", taken.len());
+}
+
+/// An autosave write that fails (a directory where its `.tmp` goes) stands on the message row; a successful save makes it
+/// moot: the error goes and the user reads the save line.
+#[test]
+fn redreview_save_clears_a_moot_autosave_error() {
+    let (mut face, doc, _) = striaautosave_face("redreviewmoot");
+    std::fs::create_dir(striaautosave_tmp(&doc)).unwrap();
+    for t in 1..=AUTOSAVE_EDITS as i64 {
+        striaautosave_split(&mut face, t);
+    }
+    assert!(face.autosave_tick(), "the failed write repaints");
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("autosave: ")), "{:?}", face.last_error);
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error, None, "the save made the autosave error moot");
+    assert!(face.message_text().is_some_and(|m| m.starts_with("save: cut.edl")), "{:?}", face.message_text());
+    assert!(!face.dirty());
+    println!("redreview: autosave error, save -> {:?}", face.message_text());
+}
+
+/// A save that failed (the document's path is a directory) and then succeeds clears its own failure; a message that
+/// replaced an autosave error is not the save's, so a successful save leaves it and both lines are kept.
+#[test]
+fn redreview_save_keeps_an_unrelated_error() {
+    let (mut face, doc, _) = striaautosave_face("redreviewkeep");
+    striaautosave_split(&mut face, 15);
+    std::fs::remove_file(&doc).unwrap();
+    std::fs::create_dir(&doc).unwrap();
+    assert!(face.verb("save"));
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("save: ")), "{:?}", face.last_error);
+    std::fs::remove_dir(&doc).unwrap();
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error, None, "the save's own failure is moot");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("save: cut.edl")), "{:?}", face.note);
+    std::fs::create_dir(striaautosave_tmp(&doc)).unwrap();
+    for t in 1..=AUTOSAVE_EDITS as i64 {
+        striaautosave_split(&mut face, t);
+    }
+    assert!(face.autosave_tick());
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("autosave: ")));
+    face.last_error = Some("an earlier message".into());
+    face.note = None;
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.as_deref(), Some("an earlier message"), "an unrelated message is never wiped");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("save: cut.edl")), "the save line is kept too: {:?}", face.note);
+    println!("redreview: unrelated error kept beside {:?}", face.note);
 }

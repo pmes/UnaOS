@@ -3228,6 +3228,23 @@ pub fn mix_format(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources)
     format_walk(tl, &steps, sources, &mut RenderReport::default())
 }
 
+/// SR10230: `tl` with every clip on a video track whose reel has no video stream switched off (`Clip.off`: the playing
+/// view drops it, as a gap), and the first such reel; `None` when no clip is picture-less (a title or an image sequence
+/// draws its own frames). [`schedule`] refuses such a clip (`NoKeyframe`: no stream to seek) before any sound renders, so
+/// the face renders this copy instead: the audio tracks play and it says the reel has no picture.
+pub fn picture_off(tl: &Timeline, sources: &Sources) -> Option<(Timeline, SourceId)> {
+    let blind = |src: SourceId| !titled(tl, src) && sources.seq(src).is_none() && sources.get(src).is_ok_and(|m| m.video.is_none());
+    let mut out = tl.clone();
+    let mut first = None;
+    for tr in out.tracks.iter_mut().filter(|tr| tr.kind == Kind::Video) {
+        for c in tr.clips.iter_mut().filter(|c| !c.off && blind(c.src)) {
+            c.off = true;
+            first = first.or(Some(c.src));
+        }
+    }
+    first.map(|src| (out, src))
+}
+
 // ---- STRIATRACKDUPMETERS (LEDGER SR10121): the meters follow a track-list edit (named tail block) ----
 // `MixMeters.tracks` is keyed by track index and reset only at a seek / restart (`feed`), so after a track-list edit while
 // playing a meter stayed on its old index (painted in another track's row) and its track restarted from silence. The face

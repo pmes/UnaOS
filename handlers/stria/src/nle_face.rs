@@ -467,7 +467,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+i", "info"),
     ("n", "snap"), // STRIASNAPMORE (SR952): n flips the drag snap default through the snap word (text key)
     ("1", "bright-"), ("2", "bright+"), ("3", "contrast-"), ("4", "contrast+"), ("5", "sat-"), ("6", "sat+"), // STRIAGRADEMORE (SR957): the digits step the selected clip's grade (SR899's VERBS words, text keys)
-    ("8", "opacity-"), ("9", "opacity+"), ("Ctrl+Shift+E", "clip-off"), ("Meta+Shift+E", "clip-off"), ("Ctrl+Alt+f", "select-fwd"), ("Ctrl+Alt+b", "select-back"), ("Ctrl+Alt+t", "select-track"), ("Ctrl+Alt+n", "select-invert"), ("Ctrl+Alt+u", "select-under"), ("Ctrl+Alt+s", "select-same"), // seat ruling (SR10223): SR932 (earlier) keeps `E` for export-skip; SR9219's clip-off moves to Ctrl / Cmd+Shift+E (the kernel Player's `E` byte still names clip-off: owed NLE-CLIP-OFF-KEY-KERNEL-MOVE). STRIACLIPOFFMORE (SR9219): the chord switches the selection off / on through the VERBS word; STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words; STRIATRACKLABEL (SR9248): Ctrl+Alt chords (GTK's spelling, BrowserKey) fire the six select words through the VERBS road
+    ("8", "opacity-"), ("9", "opacity+"), ("Ctrl+e", "clip-off"), ("Meta+e", "clip-off"), ("Ctrl+Alt+f", "select-fwd"), ("Ctrl+Alt+b", "select-back"), ("Ctrl+Alt+t", "select-track"), ("Ctrl+Alt+n", "select-invert"), ("Ctrl+Alt+u", "select-under"), ("Ctrl+Alt+s", "select-same"), // SR10230: clip-off is Ctrl / Cmd+e (`e` for enable; SR10223's Ctrl+Shift+E is the IBus / GTK emoji chord on some Linux setups); seat ruling (SR10223): SR932 (earlier) keeps `E` for export-skip; SR9219's clip-off moved off `E` (the kernel Player's `E` byte still names clip-off: owed NLE-CLIP-OFF-KEY-KERNEL-MOVE). STRIACLIPOFFMORE (SR9219): the chord switches the selection off / on through the VERBS word; STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words; STRIATRACKLABEL (SR9248): Ctrl+Alt chords (GTK's spelling, BrowserKey) fire the six select words through the VERBS road
     ("Alt+Left", "pan-"), ("Alt+0", "pan"), ("Alt+Right", "pan+"), // STRIAPANMORE (SR959): Alt with Left / 0 / Right step / centre the selected clips' pan (SR897's face words; GTK names, AppKit owed)
     ("Ctrl+Shift+M", "meters-reset"), ("Meta+Shift+M", "meters-reset"), ("!", "meters-reset"), // STRIAKMETERRESET (SR9101): `!` (text) is the word too, the kernel Player's byte. STRIAMETERSMORE (SR962): Ctrl / Cmd + Shift + M is the meters-reset word (GTK keeps the shifted keyval's Shift+)
     ("r", "roll-tool"), // STRIAROLLMORE (SR954): r (text) turns the roll tool on / off (file tail)
@@ -502,7 +502,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("K", "point prev"), ("L", "point next"), // STRIAKPOINTNAV (SR9165): K / L (Shift+k / Shift+l, text) the same point words, the kernel Player's K / L bytes too (one character, one word)
     ("Alt+Shift+A", "target"), // seat ruling (SR10223): SR9034 (earlier) keeps `A` for ripple-all; SR9182's target step moves to Alt+Shift+A (Ctrl with a / A is quartzite's select-all). STRIAKTARGET (SR9182): steps the insert target track (the kernel Player's `A` byte still names target: owed NLE-TARGET-KEY-KERNEL)
     ("$", "pan-"), ("%", "pan+"), ("^", "pan-key"), ("&", "pan-unkey"), // STRIAKPANKEYS (LEDGER SR9189): one character, one word on both faces (the kernel Player's EDIT_KEYS carries the same four)
-    ("Ctrl+Alt+l", "track-lock"), // seat ruling (SR10223): SR9039 (earlier) keeps Ctrl / Cmd+Shift+L for unlink-all; SR9226's lock moves to Ctrl+Alt+l (Ctrl+Alt+Shift+L is SR9442's marker-selection; `F` stays the text key on both faces). STRIATRACKLOCKALL (SR9226): the chord toggles the selected clip's track lock (the VERBS word)
+    ("Ctrl+k", "track-lock"), ("Meta+k", "track-lock"), // SR10230: the lock is Ctrl / Cmd+k (loc-k): SR10223's Ctrl+Alt+l is the screen lock on KDE, Xfce and older GNOME, and every other free L chord is taken (Ctrl+l link, Ctrl+Shift+L unlink-all, Alt+l / Alt+Shift+L crop, Ctrl+Alt+Shift+L marker-selection); `F` stays the text key on both faces. Seat ruling (SR10223): SR9039 (earlier) keeps Ctrl / Cmd+Shift+L for unlink-all. STRIATRACKLOCKALL (SR9226): the chord toggles the selected clip's track lock (the VERBS word)
     ("Ctrl+Shift+K", "split-all"), ("Meta+Shift+K", "split-all"), // STRIARAZORKEYS (SR9223): Ctrl / Cmd+Shift+K cuts every track at the playhead (THE `split-all` VERBS word)
     ("N", "label"), // STRIACLIPLABELMORE (SR9227): N (Shift+n, text) steps the selection's colour label through the VERBS word
     ("Alt+q", "top"), ("Alt+w", "tail"), ("Alt+Shift+Q", "top-ripple"), ("Alt+Shift+W", "tail-ripple"), ("Alt+y", "extend-in"), ("Alt+Shift+Y", "extend-out"), // STRIATOPTAILKEYS (SR9232): Alt chords (named keys) fire the trim-to-playhead words and the extend words through Face::verb (file tail)
@@ -1891,7 +1891,7 @@ impl Face {
             return None;
         }
         if let Err(e) = self.save_noted() { // STRIASAVENOTE (SR9508): a successful save leaves its note (file tail)
-            self.last_error = Some(format!("save: {e}"));
+            self.save_failed(format!("save: {e}"));
         }
         Some(true)
     }
@@ -1921,6 +1921,7 @@ struct PlayAudio {
     shown: Option<i64>,
     pending: Option<(i64, Option<Still>)>,
     source_mem: PlayMemory, // STRIASOURCEMEMORY (SR9129): the source playhead's play memory, swapped in with the reel (file tail)
+    no_picture: Option<timeline_core::SourceId>, // SR10230: the picture-less reel this run already said (`Face::note_no_picture`)
     renders: u64,
     pushed: u64,
     run_base: u64,
@@ -2055,6 +2056,7 @@ impl Face {
             return true;
         }
         if self.play.next != Some(ph) {
+            self.play.no_picture = None; // SR10230: a new run says a picture-less reel again
             self.meters.reset(); if let Some(w) = self.play.stretch.as_mut() { w.reset(); } // STRIAJKLTRANSPORT (SR873): the stretch restarts with the ring
             if let Some(o) = self.play.out.as_mut() {
                 o.flush();
@@ -2067,7 +2069,19 @@ impl Face {
             sink.blind = true;
             r = render(programme(&mut self.play.view, &mut self.play.views, &self.state), ph..end, &self.sources, &mut sink);
         }
+        let mut no_picture = None;
+        if let Err(RenderError::Schedule(timeline_core::schedule::ScheduleError::NoKeyframe(_))) = r { // SR10230: a video clip whose reel has no video stream: the tick plays with it off (no picture), said once a run
+            if let Some((tl, src)) = crate::nle::picture_off(programme(&mut self.play.view, &mut self.play.views, &self.state), &self.sources) {
+                r = render(&tl, ph..end, &self.sources, &mut sink);
+                if matches!(r, Err(RenderError::NoSize)) {
+                    sink.blind = true;
+                    r = render(&tl, ph..end, &self.sources, &mut sink);
+                }
+                no_picture = r.is_ok().then_some(src);
+            }
+        }
         let (still, pushed) = (sink.still, sink.pushed);
+        self.note_no_picture(no_picture);
         self.play.renders += 1; self.pcache.played(&self.state.timeline, ph, end); // STRIAPERFMORE (SR974): a one-tick render may seed the preview key (file tail)
         self.play.pushed += pushed;
         match r {
@@ -2079,6 +2093,25 @@ impl Face {
         }
         (self.play.shown, self.play.next) = (Some(ph), Some(end)); self.play.rev_next = None; self.pace(end); self.pace_queued(); // STRIAPACETAIL (SR9087): stills left queued held at the preview size (file tail); STRIAPLAYSYNCPACE (SR9055): the still shown when the AudioClock reaches it (file tail); STRIAJKLMORE (SR945): a forward tick ends a reverse run (the next reverse tick flushes)
         true
+    }
+}
+
+impl Face {
+    /// SR10230: after a played tick: `src` is the reel of a video clip it played with no picture because the reel has no
+    /// video stream (`nle::picture_off`), said once a run on the message row, `play: <reel> has no picture`; a gap is not
+    /// this (the preview's field is the gap, nothing said). A tick with no such clip forgets the reel, so a later clip of it
+    /// is said again.
+    fn note_no_picture(&mut self, src: Option<timeline_core::SourceId>) {
+        let Some(src) = src else {
+            self.play.no_picture = None;
+            return;
+        };
+        if self.play.no_picture == Some(src) {
+            return;
+        }
+        self.play.no_picture = Some(src);
+        let reel = self.state.timeline.source(src).map_or_else(|| String::from("the source"), |s| s.reel.clone());
+        self.last_error = Some(format!("play: {reel} has no picture"));
     }
 }
 
@@ -5161,6 +5194,7 @@ struct Autosave {
     written: Option<Timeline>,
     depth: usize,
     ticks: u32,
+    failed: Option<String>, // SR10230: the message the save or autosave path last put on `last_error`; a successful save clears that message only (`save_noted`)
 }
 
 impl Face {
@@ -5201,7 +5235,7 @@ impl Face {
         match self.write_autosave(&doc) { // STRIAAUTOSAVEKEEPREAD (SR933): a keep note repaints
             Ok(()) => self.note != noted,
             Err(e) => {
-                self.last_error = Some(format!("autosave: {e}"));
+                self.save_failed(format!("autosave: {e}"));
                 true
             }
         }
@@ -5236,7 +5270,7 @@ impl Face {
         if let Some(doc) = self.doc_path.clone() {
             if self.keep_foreign_autosave(&doc).is_ok() { let _ = std::fs::remove_file(autosave_path(&doc)); }
         }
-        self.autosave = Autosave { written: None, depth: self.state.commits(), ticks: 0 };
+        self.autosave = Autosave { written: None, depth: self.state.commits(), ticks: 0, failed: self.autosave.failed.take() };
     }
     /// STRIAAUTOSAVE (SR883): at open, an autosave strictly newer than the document is offered on the message row. Nothing
     /// is read or applied here.
@@ -5273,7 +5307,7 @@ impl Face {
         if !self.state.restore_result(tl.clone()).map_err(|e| recover_refusal(&self.state.timeline, &tl, e))? { // STRIARESTORELOCK (SR9836): the lock refusal named, the autosave kept (file tail)
             return Err("the autosave matches the timeline".into());
         }
-        self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0 };
+        self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0, failed: self.autosave.failed.take() };
         self.view_state_recovered(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the recovered through-marks flag and source monitor applied to the face (file tail)
         self.seq_follow(&before, "recover"); // STRIASEQAUTOSAVEOPEN (SR10177): a recovered sequence reel opened through the one follow, `Sources::seq_reopen`; its refusal replaces a monitor refusal, a snapshot refusal yields to it (file tail)
         self.install_snapshots(&text, &path); // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the autosave's kept versions merged into the store, no commit (file tail)
@@ -7110,6 +7144,7 @@ impl Face {
             return true;
         }
         if self.play.rev_next != Some(ph) {
+            self.play.no_picture = None; // SR10230: a new run says a picture-less reel again
             self.meters.reset();
             if let Some(w) = self.play.stretch.as_mut() {
                 w.reset();
@@ -7124,7 +7159,19 @@ impl Face {
             sink.blind = true;
             r = render(&self.state.timeline, lo..ph, &self.sources, &mut sink);
         }
+        let mut no_picture = None;
+        if let Err(RenderError::Schedule(timeline_core::schedule::ScheduleError::NoKeyframe(_))) = r { // SR10230: a picture-less reel's clip: the tick plays with it off, said once a run (the forward tick's rule)
+            if let Some((tl, src)) = crate::nle::picture_off(&self.state.timeline, &self.sources) {
+                r = render(&tl, lo..ph, &self.sources, &mut sink);
+                if matches!(r, Err(RenderError::NoSize)) {
+                    sink.blind = true;
+                    r = render(&tl, lo..ph, &self.sources, &mut sink);
+                }
+                no_picture = r.is_ok().then_some(src);
+            }
+        }
         let (still, back) = (sink.still, sink.rev.unwrap_or_default());
+        self.note_no_picture(no_picture);
         self.play.renders += 1;
         if let Some(o) = self.play.out.as_mut() {
             let took = o.push(&shuttle_pcm(self.play.stretch.as_mut(), reversed_frames(&back)));
@@ -18549,7 +18596,7 @@ impl Face {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
                 self.note = Some((if n == 1 { String::from("marker-clear-marks: 1 marker removed") } else { format!("marker-clear-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
-            Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-clear-marks: no in or out mark is set")),
+            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-clear-marks: {e}")), // SR10230: the refusal names the missing mark
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-clear-marks: no marker between the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
             Err(e) => self.last_error = Some(format!("marker-clear-marks: {e}")),
         }
@@ -19189,7 +19236,7 @@ impl Face {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
                 self.note = Some((if n == 1 { String::from("marker-keep-marks: 1 marker removed") } else { format!("marker-keep-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
-            Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-keep-marks: no in or out mark is set")),
+            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-keep-marks: {e}")), // SR10230: the refusal names the missing mark
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-keep-marks: no marker outside the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
             Err(e) => self.last_error = Some(format!("marker-keep-marks: {e}")),
         }
@@ -20020,7 +20067,8 @@ mod striaviewtransition_tests {
 impl Face {
     /// STRIASAVENOTE: [`Face::save`], and on success the save note (see the block comment); the result unchanged.
     /// SR10224: a declined autosave kept during the save (`note_keep`) is joined to the save line, so both are said once;
-    /// a message standing on `last_error` is left for the user to read, never wiped by the success.
+    /// a message standing on `last_error` is left for the user to read, never wiped by the success. SR10230: except the
+    /// save's or autosave's own failure (`save_failed`), which the written document makes moot: the user reads the save line.
     fn save_noted(&mut self) -> Result<usize, String> {
         let changed = self.dirty();
         let before = self.note.take();
@@ -20030,12 +20078,22 @@ impl Face {
             self.set_note(keep.or(before));
             return r;
         }
+        let failed = self.autosave.failed.take();
+        if failed.is_some() && self.last_error == failed {
+            self.last_error = None;
+        }
         let line = if changed { format!("save: {}{}", self.doc_info_name(), self.doc_info_holds()) } else { format!("save: {}, nothing changed", self.doc_info_name()) };
         self.set_note(Some(match keep {
             Some(k) => format!("{line}; {k}"),
             None => line,
         }));
         r
+    }
+    /// SR10230: a save or autosave failure on the message row, remembered as the save path's own so a later successful save
+    /// clears it (and only it: a message that replaced it stands).
+    fn save_failed(&mut self, line: String) {
+        self.autosave.failed = Some(line.clone());
+        self.last_error = Some(line);
     }
     /// STRIASAVENOTE: the document's name, the path's last component (lossy), `untitled` without a path; the one name
     /// rule `doc-info` and the save note share (lifted from STRIADOCINFO's `doc_info_word`).
@@ -20210,7 +20268,7 @@ impl Face {
                 let n = before.saturating_sub(left);
                 self.note = Some((if n == 1 { String::from("marker-trim-marks: 1 marker trimmed") } else { format!("marker-trim-marks: {n} markers trimmed") }) + &trim_left(left));
             }
-            Err(EditError::NoMarks) => self.last_error = Some(String::from("marker-trim-marks: no in or out mark is set")),
+            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-trim-marks: {e}")), // SR10230: the refusal names the missing mark
             Err(EditError::Marker) if before == 0 => self.last_error = Some(String::from("marker-trim-marks: no marker straddles a mark")),
             Err(EditError::Marker) => self.last_error = Some(String::from("marker-trim-marks: no marker trimmed") + &trim_left(before)),
             Err(e) => self.last_error = Some(format!("marker-trim-marks: {e}")),
@@ -24499,3 +24557,125 @@ mod striathumbstripwant_tests {
 // writes only when none stands). Busy Sources owe the follow (SR9936). A same-session recover reopens a reel already open
 // at that pattern, once per recover. The lock guard (SR9836) is untouched; a refused recover follows nothing.
 // Owed: NLE-SEQ-SNAPSHOT-RESTORE-OPEN (`snapshot-restore` of a version holding a sequence reel the Sources lack opens nothing).
+
+// ---- REDREVIEW (LEDGER SR10230): a played tick over a video gap, and a picture-less reel said once (named tail block) ----
+// SR10226's blind pass (`PlaySink.blind`) plays a gap tick's sound with no still. These tests hold it to one push, one
+// meter feed, no still and no error, forward and reverse; a video clip whose source has no video stream is not a gap
+// (schedule refuses it: no stream to seek): the tick plays with it off (`nle::picture_off`) and `Face::note_no_picture`
+// says `play: <reel> has no picture` once a run.
+
+#[cfg(test)]
+mod redreview_gap_tests {
+    use super::playaudio_tests::{face, pushes};
+    use super::*;
+    use crate::nle::SYNTH_RATE;
+
+    const PER: usize = (SYNTH_RATE / 25) as usize;
+
+    /// The synth fixture with V1's B@10 lifted: a video gap 10..20 over A1's B.
+    fn gap_face() -> (Face, std::sync::Arc<std::sync::Mutex<Vec<super::playaudio_tests::Ev>>>) {
+        let (mut f, log) = face();
+        f.state.timeline.tracks[0].clips.remove(1);
+        (f, log)
+    }
+
+    /// The meters a full fixture (V1 intact: the audio is the same) holds after ONE feed of `range`.
+    fn meters_once(range: std::ops::Range<i64>) -> Vec<crate::nle::MeterLevel> {
+        let (tl, src) = synth_fixture();
+        let mut m = MixMeters::default();
+        m.feed(&tl, range, &src).unwrap();
+        m.levels()
+    }
+
+    /// Forward over the gap at 12: one push of one tick, the same samples a full fixture pushes there, the meters fed once,
+    /// no still, no error.
+    #[test]
+    fn redreview_gap_tick_forward_once() {
+        let (mut full, flog) = face();
+        full.state.seek(12);
+        full.verb("play");
+        assert!(full.tick());
+        let ahead = pushes(&flog);
+        let (mut f, log) = gap_face();
+        f.state.seek(12);
+        f.verb("play");
+        assert!(f.tick());
+        assert_eq!(f.last_error, None);
+        let p = pushes(&log);
+        assert_eq!(p.len(), 1, "one push for one tick");
+        assert_eq!(p[0].len(), 2 * PER);
+        assert_eq!(p, ahead, "the gap tick's sound is the full fixture's");
+        assert_eq!(f.played().pushed, PER as u64);
+        assert_eq!(f.meters().levels(), meters_once(12..13), "the meters fed once");
+        assert_eq!(f.play.pending.as_ref().map(|p| (p.0, p.1.is_none())), Some((12, true)), "no still: the preview's gap");
+        println!("redreview: gap tick forward -> 1 push of {} frames, meters once, no still", PER);
+    }
+
+    /// Reverse over the gap from 13: one push of one tick (the full fixture's 12..13 frames reversed), the meters fed once,
+    /// no still, no error.
+    #[test]
+    fn redreview_gap_tick_reverse_once() {
+        let (mut full, flog) = face();
+        full.state.seek(12);
+        full.verb("play");
+        assert!(full.tick());
+        let ahead = pushes(&flog).concat();
+        let (mut f, log) = gap_face();
+        f.state.seek(13);
+        assert!(f.on(&SMessage::BrowserText("j".into())));
+        assert_eq!((f.playing, f.rate, f.played().live), (true, -1, true));
+        assert!(f.tick());
+        assert_eq!(f.last_error, None);
+        let p = pushes(&log);
+        assert_eq!(p.len(), 1, "one push for one tick");
+        assert_eq!(p[0], reversed_frames(&ahead), "the full fixture's sound, frames reversed");
+        assert_eq!(f.meters().levels(), meters_once(12..13), "the meters fed once");
+        assert_eq!(f.play.pending.as_ref().map(|p| (p.0, p.1.is_none())), Some((12, true)), "no still: the preview's gap");
+        assert_eq!(f.state.playhead, 12);
+        println!("redreview: gap tick reverse -> 1 push, meters once, no still");
+    }
+
+    /// V1's B@10 replaced by C, a reel with sound and no video stream: the first tick on it says `play: C has no picture`,
+    /// the next tick of the run says nothing, its sound plays each tick; a new run says it again.
+    #[test]
+    fn redreview_pictureless_reel_said_once() {
+        let (mut tl, _) = synth_fixture();
+        let c = tl.add_source("C", 50);
+        tl.tracks[0].clips[1] = Clip::new(c, 0, 10, 10);
+        let mut src = Sources::new(&tl);
+        let (a, b) = (tl.tracks[0].clips[0].src, tl.tracks[1].clips[1].src);
+        src.add(a, crate::nle::synth_source(0, 50, 25)).unwrap();
+        src.add(b, crate::nle::synth_source(1000, 50, 25)).unwrap();
+        let frames = 50 * PER as u64;
+        let mut wav = crate::nle_export::wav_header(SYNTH_RATE, 1, frames).to_vec();
+        wav.extend((0..frames).flat_map(|i| ((i % 1000) as i16 * 8).to_le_bytes()));
+        src.add(c, wav).unwrap();
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_audio(Box::new(super::playaudio_tests::RecordingOut(log.clone())), SYNTH_RATE);
+        f.state.seek(12);
+        f.verb("play");
+        assert!(f.tick());
+        assert_eq!(f.last_error.take().as_deref(), Some("play: C has no picture"));
+        assert!(f.tick());
+        assert_eq!(f.last_error.take(), None, "said once, not every tick");
+        let (mut full, flog) = face();
+        full.state.seek(12);
+        full.verb("play");
+        assert!(full.tick() && full.tick());
+        assert_eq!(pushes(&log), pushes(&flog), "A1's sound plays each tick, once");
+        assert_eq!(f.play.pending.as_ref().map(|p| (p.0, p.1.is_none())), Some((13, true)), "no picture");
+        f.verb("play");
+        f.state.seek(15);
+        f.verb("play");
+        assert!(f.tick());
+        assert_eq!(f.last_error.take().as_deref(), Some("play: C has no picture"), "a new run says it again");
+        f.verb("play");
+        f.state.seek(18);
+        assert!(f.on(&SMessage::BrowserText("j".into())));
+        assert!(f.tick());
+        assert_eq!((f.state.playhead, f.last_error.take().as_deref()), (17, Some("play: C has no picture")), "reverse too");
+        assert!(f.tick());
+        assert_eq!(f.last_error.take(), None, "once a run in reverse");
+        println!("redreview: picture-less reel -> said once a run");
+    }
+}
