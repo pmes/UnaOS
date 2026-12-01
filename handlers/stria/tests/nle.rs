@@ -16704,7 +16704,7 @@ fn striaproxyworkerscan_idle_clock_reloads_once_a_second() {
     }
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert!(face.watch_idle(), "a second later the next scan reloads A again");
-    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", newer.len()).as_str()));
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes, 40 ticks (the document reads 50)", newer.len()).as_str())); // STRIAPROXYWATCHLENGTH (SR9958): the 40-frame file's length clause
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert!(!face.watch_idle(), "a quiet scan changes nothing and asks no repaint");
     assert!(!face.dirty(), "an idle reload leaves the document clean");
@@ -17004,7 +17004,7 @@ fn striaproxyidlewake_wake_scans_on_every_arm_tick() {
     if skipped {
         assert!(face.watch_wake(), "the arm's wake scans at once and reloads A");
     }
-    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes", newer.len()).as_str()));
+    assert_eq!(face.note.as_deref(), Some(format!("watch: A: reloaded {} bytes, 40 ticks (the document reads 50)", newer.len()).as_str())); // STRIAPROXYWATCHLENGTH (SR9958): the 40-frame file's length clause
     assert!(!face.watch_wake(), "a quiet wake changes nothing and asks no repaint");
     assert!(!face.dirty(), "an idle reload leaves the document clean");
     let _ = std::fs::remove_dir_all(&dir);
@@ -28969,4 +28969,74 @@ fn striafithostreel_second_reel_stretches_by_its_policy() {
     assert_eq!((t, w, h), (1, 16, 8));
     assert_eq!(striafithostreel_px(px, 0, 4), [0, 200, 0, 255], "stretched to the project's edge");
     println!("striafithostreel: 8x8 reel, size stretch -> fills the 16x8 project");
+}
+// ---- STRIAPROXYWATCHLENGTH (LEDGER SR9958): the watch says a reloaded file's length; `reel-length` adopts it (named tail block) ----
+
+/// A rewritten to a 60-tick file: the watch's note part names the file's length against the document's 50 and commits
+/// nothing (clean, no undo step, the document's length kept).
+#[test]
+fn striaproxywatchlength_watch_says_the_length_and_commits_nothing() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("watchlength-say");
+    let new = synth_source(5000, 60, 25);
+    std::fs::write(&pa, &new).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.note, Some(format!("watch: A: reloaded {} bytes, 60 ticks (the document reads 50)", new.len())));
+    assert_eq!(face.state.timeline.source_by_reel("A").map(|s| s.duration), Some(50));
+    assert_eq!((face.dirty(), face.state.undo_depth()), (false, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxywatchlength say: {:?}", face.note);
+}
+
+/// After the 60-tick reload, `reel-length A` sets the document's length to 60 in ONE commit; undo restores 50. A reel
+/// already at its file's length says so and commits nothing; the usage and an unknown reel are refused by name.
+#[test]
+fn striaproxywatchlength_word_adopts_in_one_commit_and_undoes() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("watchlength-adopt");
+    assert!(face.verb("reel-length B"));
+    assert_eq!(face.note.take().as_deref(), Some("reel-length: B: 50 ticks, already the file's length"));
+    assert_eq!(face.state.undo_depth(), 0);
+    std::fs::write(&pa, synth_source(5000, 60, 25)).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert!(face.verb("reel-length A"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("reel-length: A: 60 ticks (was 50)")));
+    assert_eq!(face.state.timeline.source_by_reel("A").map(|s| s.duration), Some(60));
+    assert_eq!((face.dirty(), face.state.undo_depth()), (true, 1));
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline.source_by_reel("A").map(|s| s.duration), Some(50));
+    assert!(face.verb("reel-length"));
+    assert_eq!(face.last_error.take().as_deref(), Some("reel-length: usage: reel-length <reel>"));
+    assert!(face.verb("reel-length Z"));
+    assert_eq!(face.last_error.take().as_deref(), Some("reel-length: Z: no such reel"));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxywatchlength adopt: A 50 -> 60 in one commit, undone");
+}
+
+/// A rewritten to a 30-tick file leaves the clip A[23,33) past its end: the watch says so, and `reel-length A` is refused
+/// naming both lengths; the document keeps 50, clean, no undo step.
+#[test]
+fn striaproxywatchlength_word_refused_past_a_clip() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("watchlength-past");
+    let new = synth_source(5000, 30, 25);
+    std::fs::write(&pa, &new).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.note, Some(format!("watch: A: reloaded {} bytes, 30 ticks (the document reads 50)", new.len())));
+    assert!(face.verb("reel-length A"));
+    assert_eq!(face.last_error.take().as_deref(), Some("reel-length: A: the file lasts 30 ticks, the document 50; a clip runs past the file's end"));
+    assert_eq!(face.state.timeline.source_by_reel("A").map(|s| s.duration), Some(50));
+    assert_eq!((face.dirty(), face.state.undo_depth()), (false, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxywatchlength past: refused by name");
+}
+
+/// A rewritten with another 50-tick file: the file's length did not move, so the note carries no length clause.
+#[test]
+fn striaproxywatchlength_same_length_rewrite_says_nothing() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("watchlength-same");
+    let new = synth_source(5000, 50, 25);
+    std::fs::write(&pa, &new).unwrap();
+    face.on(&striaproxythree_input("zoom+"));
+    assert_eq!(face.note, Some(format!("watch: A: reloaded {} bytes", new.len())));
+    assert_eq!((face.dirty(), face.state.undo_depth()), (false, 0));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaproxywatchlength same: no clause");
 }
