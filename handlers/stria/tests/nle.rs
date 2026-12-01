@@ -20341,7 +20341,7 @@ fn striatoptailkeys_keys_fire_the_words_and_help_names_them() {
             if let Some((t, i)) = pick {
                 f.state.select(t, i).unwrap();
             }
-            f.state.seek(ph);
+            f.state.playhead = ph; // SR9837 round seven (d1): was `f.state.seek(ph)`, which clamps to the synth fixture end (35); the extend-out chord stands at 40, past A[23,33)@25, so the playhead is laid directly
             f
         };
         let mut by_key = face_at();
@@ -21326,7 +21326,7 @@ fn striaextendkeys_keys_fire_the_ripple_words_and_help_names_them() {
             let (tl0, src) = synth_fixture();
             let mut f = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
             f.state.select(t, i).unwrap();
-            f.state.seek(ph);
+            f.state.playhead = ph; // SR9837 round seven (d1): was `f.state.seek(ph)`, which clamps to the synth fixture end (35); the extend-out chord stands at 40, past A[23,33)@25, so the playhead is laid directly
             f
         };
         let mut by_key = face_at();

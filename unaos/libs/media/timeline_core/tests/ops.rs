@@ -5257,7 +5257,7 @@ fn striatoptailkeys_extend_words_are_the_trim_ops() {
     for (w, ph, want) in [("extend-in", 22, tl0.trim_in(0, 2, 20).unwrap()), ("extend-out", 40, tl0.trim_out(0, 2, 38).unwrap())] {
         let mut st = striatoptail_state(false);
         st.select(0, 2).unwrap();
-        st.seek(ph);
+        st.playhead = ph; // SR9837 round seven (d1): was `st.seek(ph)`, which clamps to the timeline end (35, `EditorState::seek` since 4af3f1dca); the out-edge cases stand past A[23,33)@25, the last clip, so the playhead is laid directly
         assert_eq!(st.verb(w), Some(Ok(())), "{w}");
         assert_eq!(st.timeline, want, "{w}");
         assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, ph, Some((0, 2))), "{w}");
@@ -5294,7 +5294,7 @@ fn striatoptailkeys_extend_refusals_change_nothing() {
         if let Some((t, i)) = pick {
             st.select(t, i).unwrap();
         }
-        st.seek(ph);
+        st.playhead = ph; // SR9837 round seven (d1): was `st.seek(ph)`, which clamps to the timeline end (35, `EditorState::seek` since 4af3f1dca); the out-edge cases stand past A[23,33)@25, the last clip, so the playhead is laid directly
         assert_eq!(st.verb(w), Some(Err(e)), "{w} at {ph}");
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
     }
@@ -5507,7 +5507,7 @@ fn striaextendripple_refusals_change_nothing() {
         if let Some((t, i)) = pick {
             st.select(t, i).unwrap();
         }
-        st.seek(ph);
+        st.playhead = ph; // SR9837 round seven (d1): was `st.seek(ph)`, which clamps to the timeline end (35, `EditorState::seek` since 4af3f1dca); the out-edge cases stand past A[23,33)@25, the last clip, so the playhead is laid directly
         assert_eq!(st.verb(w), Some(Err(e)), "{w} at {ph}");
         assert_eq!((&st.timeline, st.undo_depth()), (&tl0, 0), "{w} at {ph}");
     }
