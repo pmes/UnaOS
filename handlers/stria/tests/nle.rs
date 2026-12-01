@@ -29121,3 +29121,68 @@ fn striawavpartial_refusals_by_name() {
     let good = striawavpartial_wav(2400, &striaimportwavwide_payload(16, false, 2400));
     assert!(gneiss_pal::dsp::demux::Demuxer::open_partial(good).is_err());
 }
+// ---- STRIAWATCHRELINKSIZETEST (LEDGER SR9957): a relink to another picture size or track layout is refused by name (named tail block) ----
+
+/// A 50-frame, 25 fps reel at `w`x`h` through the SAME demux_core build fns `synth_reel` calls (test-pattern video as track
+/// 1, `synth_sample(0, ..)` mono PCM as track 2), with either track left out on request. Test-local.
+fn striawatchrelinksizetest_reel(w: u16, h: u16, video: bool, audio: bool) -> Vec<u8> {
+    let mut tracks = Vec::new();
+    if video {
+        tracks.push(build::test_pattern_track(1, w, h, 25, 50, 10));
+    }
+    if audio {
+        let pcm: Vec<i16> = (0..50u64 * SYNTH_RATE as u64 / 25).map(|i| synth_sample(0, i)).collect();
+        tracks.push(build::pcm16_track(2, SYNTH_RATE, 1, &pcm, (SYNTH_RATE / 25 / 2) as usize));
+    }
+    build::mp4(&tracks, &build::Mp4Options::default())
+}
+
+/// `Sources::relink_check` over the fixture's reel A (64x48, video+audio, 50 ticks): the helper at A's own size and layout
+/// is accepted (the control: the helper differs only where asked); 128x96 is refused as `Size`; a video-only and an
+/// audio-only file are refused as `Layout`, each by its text. Written, not run.
+#[test]
+fn striawatchrelinksizetest_check_refuses_size_and_layout() {
+    use stria::nle::RelinkError;
+    let (tl, src) = synth_fixture();
+    let a = tl.sources[0].id;
+    let ok = src.relink_check(a, striawatchrelinksizetest_reel(64, 48, true, true));
+    assert!(ok.is_ok(), "control: the reel's own size and layout: {ok:?}");
+    let e = src.relink_check(a, striawatchrelinksizetest_reel(128, 96, true, true)).unwrap_err();
+    assert!(matches!(e, RelinkError::Size { now: (128, 96), reel: (64, 48) }), "{e:?}");
+    assert_eq!(e.to_string(), "size 128x96, the reel is 64x48");
+    let e = src.relink_check(a, striawatchrelinksizetest_reel(64, 48, true, false)).unwrap_err();
+    assert!(matches!(e, RelinkError::Layout { now: (true, false), reel: (true, true) }), "{e:?}");
+    assert_eq!(e.to_string(), "tracks video, the reel is video+audio");
+    let e = src.relink_check(a, striawatchrelinksizetest_reel(64, 48, false, true)).unwrap_err();
+    assert!(matches!(e, RelinkError::Layout { now: (false, true), reel: (true, true) }), "{e:?}");
+    assert_eq!(e.to_string(), "tracks audio, the reel is video+audio");
+    println!("striawatchrelinksizetest check: own size ok; 128x96 / video / audio refused by name");
+}
+
+/// `relink A <file>` to a 128x96 reel and to a video-only reel: each refused on the message row by name, reloading
+/// nothing (no generation, nothing lost), no undo step, the document untouched and clean; then an acting input says
+/// nothing (A still watched at its own file: nothing was repointed). Refusal path only. Written, not run.
+#[test]
+fn striawatchrelinksizetest_face_refuses_by_name() {
+    let (dir, _, _, mut face, tl) = striaproxyoff_face("relink-size");
+    face.last_error = None;
+    let undo = face.state.undo_depth();
+    for (name, bytes, want) in [
+        ("A-128x96.mp4", striawatchrelinksizetest_reel(128, 96, true, true), "relink: A: size 128x96, the reel is 64x48"),
+        ("A-video.mp4", striawatchrelinksizetest_reel(64, 48, true, false), "relink: A: tracks video, the reel is video+audio"),
+    ] {
+        let p = dir.join(name);
+        std::fs::write(&p, &bytes).unwrap();
+        assert!(face.verb(&format!("relink A {}", p.display())));
+        assert_eq!(face.last_error.take().as_deref(), Some(want));
+        assert_eq!((face.sources_gen(), face.watch_lost()), (0, Vec::<String>::new()), "a refusal reloads nothing");
+        assert_eq!(face.state.undo_depth(), undo, "a refusal pushes no undo step");
+        assert_eq!(face.state.timeline, tl, "the document untouched");
+        assert!(!face.dirty());
+    }
+    face.on(&striaproxythree_input("zoom-"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.sources_gen(), 0, "A still watched at its own file: nothing repointed, nothing reloaded");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striawatchrelinksizetest face: size and layout refused by name, nothing reloaded");
+}
