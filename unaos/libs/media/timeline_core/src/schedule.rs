@@ -554,7 +554,7 @@ fn opacity_mix(
         return Ok(Some(VideoMix { kind: TransitionKind::Dissolve, src: None, src_t: 0, seek: None, t: w }));
     };
     let lc = tl.tracks[li].clips[lci];
-    if lc.placed() { return Err(ScheduleError::Xform(c.src)); } if lc.opacity_at(t) != crate::OPAQUE || tl.tracks[li].transitions.iter().any(|x| x.at == lc.at && t < lc.at + x.dur) {
+    if lc.placed() { return Err(ScheduleError::Xform(c.src)); } if tl.tracks[li].transitions.iter().any(|x| x.at == lc.at && t < lc.at + x.dur) { // SR9837: SR9066 STRIASTACK dropped the lower-opacity refusal (stack_under carries a non-opaque lower); the fold had re-laid it with SR9048's opacity_at
         return Err(ScheduleError::Opacity(c.src));
     }
     let src_t = lc.src_in + (t - lc.at);
