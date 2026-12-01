@@ -9000,7 +9000,7 @@ mod striakdragnotes_tests {
 // widget's edge zone, its middle a click, else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
 // rule selects the clip under a body press; [`Drag::cursor`] names the grab as the css-ui-4 keyword bandy's
 // `BrowserCursorChanged` carries. Owed: NLE-BAND-CURSOR-MODS (a hover has no modifier bits: no slip / slide shown before the
-// press), NLE-BAND-CURSOR-ROLL (no roll drag); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
+// press), NLE-BAND-CURSOR-ROLL BUILT by SR9980 (the roll tool's cursor, file tail); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
 
 impl Drag {
     /// STRIABANDCURSORS (SR9167): the drag a modifier-less press at `(x, y)` would begin, `st` untouched: the transition
@@ -9018,6 +9018,7 @@ impl Drag {
     /// STRIABANDCURSORS (SR9167): the pointer cursor keyword for this drag's grab.
     pub fn cursor(&self) -> &'static str {
         match self.kind {
+            DragKind::TrimOut if self.roll => "col-resize", // STRIABANDCURSORROLL (SR9980): a roll drag names the cut (file tail)
             DragKind::TrimIn | DragKind::TrimOut | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::Slide => "ew-resize",
             DragKind::Move => "grab",
             DragKind::Slip => "all-scroll",
@@ -11302,5 +11303,49 @@ mod striacrophovercursor_tests {
         st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
         let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
         assert_eq!((d.sides, d.cursor()), (15, "move"));
+    }
+}
+// ---- STRIABANDCURSORROLL (LEDGER SR9980): the roll tool's band cursor (named tail block) ----
+// NLE-BAND-CURSOR-ROLL: the face's press hands the begun drag to [`Drag::rolled`] while its roll tool is on (SR954), so
+// the hover runs the same rule: [`Drag::press_at`]'s drag through [`Drag::rolled`], named by [`Drag::cursor`] (a rolled
+// trim `col-resize`, the keyword the ruler's scrub uses in another zone); no drag falls through to [`Drag::cursor_at`].
+
+impl Drag {
+    /// STRIABANDCURSORROLL (SR9980): the pointer cursor keyword at `(x, y)` with the roll tool `roll` on or off; `st`
+    /// untouched. Off, it is [`Drag::cursor_at`].
+    pub fn cursor_rolled_at(st: &EditorState, l: Layout, x: f64, y: f64, roll: bool) -> &'static str {
+        match Drag::press_at(st, l, x, y) {
+            Some(d) => d.rolled(st, roll).cursor(),
+            None => Drag::cursor_at(st, l, x, y),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striabandcursorroll_tests {
+    use super::*;
+    use super::striabandcursors_tests::fixture;
+
+    /// Tool off: every probed point reads as [`Drag::cursor_at`]. Tool on: a trim handle with a butted neighbour names a
+    /// roll (`col-resize`), a handle with none stays `ew-resize`, every other zone is unchanged; the state is untouched.
+    #[test]
+    fn striabandcursorroll_rolled_handle_names_the_roll() {
+        let (st, l) = fixture();
+        let before = st.clone();
+        for (x, y) in [(1.0, 90.0), (78.0, 90.0), (140.0, 90.0), (200.0, 90.0), (10.0, 70.0), (110.0, 113.0), (96.0, 113.0), (10.0, 10.0)] {
+            assert_eq!(Drag::cursor_rolled_at(&st, l, x, y, false), Drag::cursor_at(&st, l, x, y), "tool off at ({x}, {y})");
+        }
+        let on = |s: &EditorState, x: f64, y: f64| Drag::cursor_rolled_at(s, l, x, y, true);
+        assert_eq!(on(&st, 78.0, 90.0), "col-resize", "clip 0's out handle, clip 1 butted: a roll");
+        assert_eq!(on(&st, 1.0, 90.0), "ew-resize", "clip 0's in handle, nothing before it: the plain trim");
+        assert_eq!(on(&st, 140.0, 90.0), "grab", "another clip's body");
+        assert_eq!(on(&st, 10.0, 70.0), "col-resize", "the ruler's scrub");
+        assert_eq!(on(&st, 110.0, 113.0), "ew-resize", "a transition edge is never rolled");
+        assert_eq!(on(&st, 96.0, 113.0), "pointer", "the widget's middle");
+        assert_eq!(st, before, "the hover touched nothing");
+        let mut s1 = EditorState::new(st.timeline.clone());
+        s1.select(0, 1).unwrap();
+        assert_eq!(on(&s1, 81.0, 90.0), "col-resize", "clip 1's in handle rolls the cut before it");
+        assert_eq!(Drag::press_at(&s1, l, 81.0, 90.0).map(|d| d.rolled(&s1, true)).map(|d| (d.kind, d.idx, d.roll)), Some((DragKind::TrimOut, 0, true)));
     }
 }
