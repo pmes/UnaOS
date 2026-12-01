@@ -5105,7 +5105,7 @@ fn striarevertinfoclips_tracks_named() {
 // ---- STRIAREVERTINFOCLIPSWHICH (LEDGER SR9739): revert info counts the differing clips per track (named tail block) ----
 
 /// Each named track says how many of its clips differ, any field counting: V1 clip 2 trimmed, A1 clip 0 regained (a
-/// gain-only change) and clip 2 trimmed: `V1 (1 of 3, first at 00:00:01:00: trimmed), A1 (2 of 3, first at 00:00:00:00: gain)`; every A1 clip regained: `A1 (3 of 3, first at 00:00:00:00: gain)` (SR9748, SR9752).
+/// gain-only change) and clip 2 trimmed: `V1 (1 of 3, first at 00:00:01:00: trimmed), A1 (2 of 3, first at 00:00:00:00: gain; in all: trimmed, gain)`; every A1 clip regained: `A1 (3 of 3, first at 00:00:00:00: gain)` (SR9748, SR9752, SR9763).
 #[test]
 fn striarevertinfoclipswhich_counted() {
     let two = striarevertinfoother_note("revertinfoclipswhichtwo", |_| {}, |tl| {
@@ -5115,7 +5115,7 @@ fn striarevertinfoclipswhich_counted() {
         }
         tl.tracks[1].clips[0] = tl.tracks[1].clips[0].gained(-600);
     });
-    assert!(two.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00: trimmed), A1 (2 of 3, first at 00:00:00:00: gain)"), "{two}"); // STRIAREVERTINFOCLIPSAT (SR9748): the first differing clip's open position
+    assert!(two.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00: trimmed), A1 (2 of 3, first at 00:00:00:00: gain; in all: trimmed, gain)"), "{two}"); // STRIAREVERTINFOCLIPSAT (SR9748): the first differing clip's open position; STRIAREVERTINFOCLIPSFIELDALL (SR9763): the union
     let all = striarevertinfoother_note("revertinfoclipswhichall", |_| {}, |tl| {
         for c in tl.tracks[1].clips.iter_mut() {
             *c = c.gained(-600);
@@ -5155,4 +5155,22 @@ fn striarevertinfoclipsfield_groups_in_order() {
     });
     assert!(groups.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:00:10: source, moved, fades, opacity)"), "{groups}");
     println!("striarevertinfoclipsfield: {groups}");
+}
+
+// ---- STRIAREVERTINFOCLIPSFIELDALL (LEDGER SR9763): revert info says the union of what differs over every differing clip (named tail block) ----
+
+/// The union over every differing clip, in Clip's field order (not first-seen order): V1 clip 0 regained (gain), clip 1
+/// the SR9752 test's clip (reel A at 14, fade in 2, opacity 50: source, moved, fades, opacity), clip 2 trimmed, so it
+/// reads `first at 00:00:00:00: gain; in all: source, trimmed, moved, gain, fades, opacity`.
+#[test]
+fn striarevertinfoclipsfieldall_union_in_order() {
+    let union = striarevertinfoother_note("revertinfoclipsfieldallunion", |_| {}, |tl| {
+        // At 14 clip 1 still sorts after clip 0 (at 0) and before clip 2 (at 25) on the EDL parse, and ends at 24.
+        let a = tl.tracks[0].clips[0].src;
+        tl.tracks[0].clips[0] = tl.tracks[0].clips[0].gained(-600);
+        tl.tracks[0].clips[1] = Clip { opacity: 50, ..Clip::new(a, 0, 10, 14).faded(2, 0) };
+        tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
+    });
+    assert!(union.ends_with(", no unsaved edits would be dropped; clips changed on V1 (3 of 3, first at 00:00:00:00: gain; in all: source, trimmed, moved, gain, fades, opacity)"), "{union}");
+    println!("striarevertinfoclipsfieldall: {union}");
 }
