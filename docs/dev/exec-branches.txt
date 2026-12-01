@@ -2032,3 +2032,4 @@ exec-rmbp-aetherselectcontrolstates|ef61cb093|cut199h
 exec-rmbp-aetherlinebreakfacts|712cdfc6c|cut200h
 exec-rmbp-aethertextindentfirstline|712cdfc6c|cut200h
 exec-rmbp-aethercorsplatformfixes|712cdfc6c|cut201h
+exec-rmbp-aetherrangerectscaretpoint|8a382db0a|cut202h
