@@ -394,6 +394,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Meta+Shift+greater", "slide+10"),
     ("8", "opacity-"), ("9", "opacity+"), // STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words
     ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
+    ("Alt+Shift+plus", "track-height all +"), // STRIATRACKHEIGHTALLKEYS (SR9732): Alt+Shift with = / - (GTK's names) step every track one rung through `Face::verb` (file tail)
+    ("Alt+Shift+underscore", "track-height all -"),
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -503,7 +505,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("track-height ") { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIATRACKHEIGHTALLKEYS (SR9732): the track-height chords' argument words, the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2612,6 +2614,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide+10", "slide the clip 10 frames later"),
     ("opacity-", "selection 10 % more transparent"), ("opacity+", "selection 10 % more opaque"), // STRIAOPACITYMORE (SR958)
     ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
+    ("track-height all +", "every track one rung taller"), // STRIATRACKHEIGHTALLKEYS (SR9732)
+    ("track-height all -", "every track one rung shorter"),
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -5123,5 +5127,72 @@ mod striatrackheightall_tests {
         assert_eq!(g.note.take().as_deref(), Some("track-height: 18 timeline tracks at 64, 1 track past the table"));
         assert_eq!((g.track_heights().len(), g.last_error.take()), (18, None));
         println!("striatrackheightall: two refusals named, 18 set, 1 past the table");
+    }
+}
+
+// ---- STRIATRACKHEIGHTALLKEYS (LEDGER SR9732): the every-track row height chords (named tail block) ----
+// NLE-TRACK-HEIGHT-ALL-KEY. `Alt+Shift+plus` / `Alt+Shift+underscore` (KEYS, GTK's names for Alt+Shift with = / -) send
+// SR9720's `track-height all +` / `track-height all -`: words with an argument, not VERBS, so `Face::key`'s dispatch line
+// admits `track-height ` words to `Face::verb` (the same term SR9724's sel chords add). Every note and refusal is the
+// parent's `track_height_step_kind`'s. View only: no undo step, not dirty. The help names them (HELP). GTK only: AppKit
+// sends no BrowserKey for Option chords (owed NLE-TRACK-HEIGHT-ALL-KEY-MAC). The chords' delivery through GTK is read from
+// quartzite's image_view.rs, not run.
+
+#[cfg(test)]
+mod striatrackheightallkeys_tests {
+    use super::*;
+
+    /// The chords step every track one rung from its own height, count the tracks at the end, refuse when every track is
+    /// at the end; as text they are not taken; view only; each chord is in its word's help row with the word's phrase.
+    #[test]
+    fn striatrackheightallkeys_chords_step_every_track() {
+        let (mut tl, src) = synth_fixture();
+        tl.add_track(Kind::Video);
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
+        assert!(f.verb("track-height V1 24"));
+        assert!(key(&mut f, "Alt+Shift+plus"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 3 timeline tracks up a rung"));
+        assert_eq!(f.track_heights(), vec![(0, 40), (1, 64), (2, 64)]);
+        assert!(key(&mut f, "Alt+Shift+plus"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 1 timeline track up a rung, 2 already at the end"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (1, 64), (2, 64)]);
+        assert!(key(&mut f, "Alt+Shift+plus"));
+        assert_eq!(f.last_error.take().as_deref(), Some("track-height: every timeline track is already at 64"));
+        assert!(key(&mut f, "Alt+Shift+underscore"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 3 timeline tracks down a rung"));
+        assert_eq!(f.track_heights(), vec![(0, 40), (1, 40), (2, 40)]);
+        assert!(key(&mut f, "Alt+Shift+underscore"));
+        assert_eq!(f.track_heights(), vec![(0, 24), (1, 24), (2, 24)]);
+        assert!(key(&mut f, "Alt+Shift+underscore"));
+        assert_eq!(f.last_error.take().as_deref(), Some("track-height: every timeline track is already at 24"));
+        assert!(!f.on(&SMessage::BrowserText("Alt+Shift+plus".into())), "a named chord is read from BrowserKey only");
+        assert_eq!(f.track_heights(), vec![(0, 24), (1, 24), (2, 24)]);
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        let rows = help_rows();
+        for (k, w) in [("Alt+Shift+plus", "track-height all +"), ("Alt+Shift+underscore", "track-height all -")] {
+            assert!(KEYS.contains(&(k, w)), "{k}");
+            let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+            assert_eq!(row.1, help_phrase(w));
+            assert_ne!(row.1, w, "{w}: a phrase, not the word");
+        }
+        println!("striatrackheightallkeys: chords + + + - - - over 3 tracks, two refusals at the ends, help rows named");
+    }
+
+    /// While the help shows, the chord only dismisses it (no track moves); the next press steps.
+    #[test]
+    fn striatrackheightallkeys_help_dismisses() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("help"));
+        assert!(f.help_shown());
+        assert!(f.on(&SMessage::BrowserKey("Alt+Shift+plus".into())));
+        assert!(!f.help_shown());
+        assert_eq!(f.track_heights(), Vec::new());
+        assert!(f.on(&SMessage::BrowserKey("Alt+Shift+plus".into())));
+        assert_eq!(f.note.take().as_deref(), Some("track-height: 2 timeline tracks up a rung"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (1, 64)]);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striatrackheightallkeys: help dismissed first, then 2 tracks up");
     }
 }
