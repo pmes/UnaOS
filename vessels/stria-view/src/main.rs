@@ -205,6 +205,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "clip-pick" | "transition-pick" | "select-here" | "marker-every" | "key-for" | "words" | "key-of" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "doc-info" | "gaps" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both" | "snapshot" | "snapshot-restore" | "snapshot-drop" | "split-every" | "split-count" | "swap-next" | "swap-prev" | "move-here" | "duration" | "play-around" | "replace" | "select-short" | "select-gaps-short" | "used" | "copy-here" | "track-clear" | "track-clear-after" | "track-clear-before" | "clips-to" | "attrs-paste" | "marker-move" | "track-clear-marks" | "play-around" | "track-cut-marks" | "fill-gap" | "fill-gap-before" | "select-same-attrs" | "source-select" | "marker-pick"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words; STRIASNAPSHOTFACE (SR9258): `snapshot:a`, `snapshot-restore:a`, `snapshot-drop:a`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIASPLITCOUNT (SR9277): `split-count:3`; STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIACLIPDURATION (SR9286): `duration:15`; STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAREPLACELINKED (SR9298): `replace:all`; STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIASOURCEUSED (SR9316): `used:all`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAMARKERMOVE (SR9385): `marker-move:20`; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIAPLAYAROUNDLEN (SR9395): `play-around:5`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIAMARKERPICK (SR9511): `marker-pick:2`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
+        ["gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("gain {db}") }, // STRIACLIPGAINSET (SR9815): `gain:-6` / `gain:-3.5` the selection's gain (a dB holds no `:`, so the part passes verbatim)
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
         [w] if w.starts_with("crop-") => SMessage::Input { target: SURFACE.into(), text: w.to_string() }, // STRIACROPFACE (SR900): `crop-l+` ... `crop-b-`, one side of the selection's crop by a step
         ["pip", x, y] => SMessage::Input { target: SURFACE.into(), text: format!("pip {x} {y}") }, ["pip", "off"] => SMessage::Input { target: SURFACE.into(), text: "pip off".into() }, ["scale", n] => SMessage::Input { target: SURFACE.into(), text: format!("scale {n}") }, ["pip", c @ ("tl" | "tr" | "bl" | "br" | "left" | "right" | "up" | "down" | "key" | "unkey" | "prev" | "next" | "ease")] => SMessage::Input { target: SURFACE.into(), text: format!("pip {c}") }, // STRIAXFORMPRESETS (SR938): `pip:tl` ... the corner presets; STRIAPOSITIONSCALE (SR879): `pip:725:725` / `pip:off` / `scale:250`, the selected clip's placement (bare `pip` is a VERBS word); STRIATCSET (SR908): `tc:frames` sets the readout; STRIAUNDOHISTORYDRAG (SR912): `history:<n>`; STRIAGAPSALLTRACKS (SR929): `close-gaps:all`; STRIAUNDOJUMP (SR934): `undo:<n>` / `redo:<n>`; STRIAXFORMMORE (SR975): `pip:left` ... the nudge words; STRIAXFORMKEYSEASE (SR9070): `pip:ease` cycles, `pip:ease:inout` sets (the x y arm)
@@ -8569,5 +8570,40 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIACLIPGAINSET (LEDGER SR9815): the `gain:<dB>` witness token (named tail block) ----
+#[cfg(test)]
+mod striaclipgainset_tests {
+    use super::*;
+
+    /// `--do at:12:1,gain:-6` selects A1's clip B and sets its gain through SR838's `gain <dB>` word: the message row reads
+    /// `gain -6.0 dB`, one undo step; `gain:-3.5` passes the fraction and the minus through the `:` split verbatim.
+    #[test]
+    fn striaclipgainset_do_gain_db() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut f, "gain:-6").as_deref(), Some([SMessage::Input { text, .. }]) if text == "gain -6"));
+        assert_eq!(drive(&mut f, "at:12:1,gain:-6"), vec!["gain -6.0 dB".to_string()]);
+        assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-600), 1));
+        assert_eq!(drive(&mut f, "gain:-3.5"), vec!["gain -3.5 dB".to_string()]);
+        assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-350), 2));
+        println!("striaclipgainset witness: gain:-6 -> -6.0 dB, gain:-3.5 -> -3.5 dB, 2 undo steps");
+    }
+
+    /// `gain:30` is past `GAIN_MAX_CDB` (+24 dB): the message row is the refusal `gain: gain out of range`, the clip's gain
+    /// and the undo depth stay; `gain:loud` is the same refusal (not a number).
+    #[test]
+    fn striaclipgainset_do_gain_out_of_range_refused() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut f, "at:12:1,gain:-6"), vec!["gain -6.0 dB".to_string()]);
+        let refusal = format!("gain: {}", timeline_core::EditError::Gain);
+        assert_eq!(refusal, "gain: gain out of range");
+        assert_eq!(drive(&mut f, "gain:30"), vec![refusal.clone()]);
+        assert_eq!(drive(&mut f, "gain:loud"), vec![refusal]);
+        assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-600), 1));
+        println!("striaclipgainset witness: gain:30 -> {}", timeline_core::EditError::Gain);
     }
 }
