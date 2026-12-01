@@ -3789,7 +3789,8 @@ mod striaplayloop_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 2..], &["loop".to_string(), "help".to_string()]);
+        { let w: Vec<String> = ["loop", "help"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR10226: SR9837 (b)'s relative order, later arcs' buttons sit between them on the fold
+        assert_eq!(ids.last().map(String::as_str), Some("help"));
         println!("striaplayloop witness: loop -> ,\"loop\":true; buttons {:?}", &ids[n - 2..]);
     }
 }
@@ -5402,7 +5403,8 @@ mod striaplayaround_tests {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { id, .. } => Some(id.clone()), TetraNode::TextField { id, .. } if id == nle_face::HELP_FIELD => None, _ => panic!("not a button") }).collect();
         let n = ids.len();
-        assert_eq!(&ids[n - 4..n - 2], &["play-around".to_string(), "play-marks".to_string()]); // STRIAPLAYMARKSLOOP (SR9328): Loop Marks sits after these // STRIAPLAYMARKS (SR9313): Play Marks sits between Around and help
+        { let w: Vec<String> = ["play-around", "play-marks", "loop-marks", "help"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR10226: SR9837 (b)'s relative order, later arcs' buttons sit between them on the fold; STRIAPLAYMARKSLOOP (SR9328): Loop Marks sits after these; STRIAPLAYMARKS (SR9313): Play Marks sits between Around and help
+        assert_eq!(ids.last().map(String::as_str), Some("help"));
         println!("striaplayaround: buttons {:?}; back at {}", &ids[n - 2..], face.state.playhead);
     }
 }
