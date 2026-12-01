@@ -1471,7 +1471,7 @@ mod striatrackspanmarks_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "track-marks");
-        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel|video|audio|all>")]);
+        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel|video|audio|all|here>")]);
         assert_eq!((face.marks(), face.state.undo_depth()), ((None, None), 0));
         println!("striatrackspanmarks: button {hit:?}");
     }
@@ -1532,5 +1532,27 @@ mod striatrackmarksall_tests {
         assert_eq!(face.message_text().as_deref(), Some("track-marks all: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10"));
         assert_eq!((face.marks(), face.state.undo_depth()), ((Some(0), Some(35)), 1));
         println!("striatrackmarksall: {:?}", face.message_text());
+    }
+}
+
+// ---- STRIATRACKMARKSHERE (LEDGER SR9787): the track-marks:here token on the parent's arm (named tail block) ----
+#[cfg(test)]
+mod striatrackmarkshere_tests {
+    use super::*;
+
+    /// `track-marks:here` rides the parent's arm to `track-marks here`: on the synth fixture with V1's first clip selected
+    /// and the playhead at 12, the marks become 10..20 (V1's clip under the playhead) in one undo step, the message wording
+    /// `here`.
+    #[test]
+    fn striatrackmarkshere_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(12);
+        assert!(face.state.select(0, 0).is_ok());
+        let errors = drive(&mut face, "track-marks:here");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("track-marks here: marks 00:00:00:10 .. 00:00:00:20, 00:00:00:10"));
+        assert_eq!((face.marks(), face.state.undo_depth()), ((Some(10), Some(20)), 1));
+        println!("striatrackmarkshere: {:?}", face.message_text());
     }
 }
