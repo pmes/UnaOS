@@ -3229,7 +3229,7 @@ impl Face {
         };
         let clips = &tl.tracks[t].clips;
         let label = clip_info_track(tl, t);
-        let n = clips.len();
+        let n = clips.len(); let whole: i64 = clips.iter().map(|c| c.len()).sum(); // STRIACLIPLISTLONGTOTALALL (SR9712): the whole slice's length
         let note = if n == 0 {
             format!("clip-list: no clip on {label}")
         } else {
@@ -3247,7 +3247,7 @@ impl Face {
             let before = if start > 0 { ".. " } else { "" };
             let after = if end < n { " .." } else { "" };
             let count = if n > CLIP_LIST_CAP { format!("; {n} clip{}", if n == 1 { "" } else { "s" }) } else { String::new() }; // STRIACLIPLISTALL (SR9582): the one cap (file tail)
-            format!("clip-list{}: {label}: {before}{}{after}{count}{}", if long { " long" } else { "" }, items.join(", "), clip_list_total(tl, sum, long, start > 0 || end < n)) // STRIACLIPLISTLONG (SR9672): the head names the long form; STRIACLIPLISTLONGTOTAL (SR9703): the worded length, `shown` when the window leaves clips out (file tail)
+            format!("clip-list{}: {label}: {before}{}{after}{count}{}", if long { " long" } else { "" }, items.join(", "), clip_list_total(tl, sum, long, start > 0 || end < n, whole)) // STRIACLIPLISTLONG (SR9672): the head names the long form; STRIACLIPLISTLONGTOTAL (SR9703): the worded length, `shown` when the window leaves clips out (file tail); STRIACLIPLISTLONGTOTALALL (SR9712): of the whole slice
         };
         self.last_error = None;
         self.note = Some(note);
@@ -3418,7 +3418,7 @@ impl Face {
             self.last_error = Some("clip-list: no such track".into());
             return true;
         }
-        let total: usize = tl.tracks.iter().enumerate().filter(|&(t, _)| clip_list_on(track, t)).map(|(t, tr)| (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel) && clip_list_covers(tl, t, i, here) && clip_list_within(tr.clips[i], marks)).count()).sum(); // STRIACLIPLISTREEL (SR9595): only the kept clips (file tail); STRIACLIPLISTTRACK (SR9622): only the kept track (file tail); STRIACLIPLISTHERE (SR9638): only the clip under the tick (file tail); STRIACLIPLISTMARKS (SR9654): only the clips wholly inside the marks (file tail)
+        let (total, whole): (usize, i64) = tl.tracks.iter().enumerate().filter(|&(t, _)| clip_list_on(track, t)).map(|(t, tr)| (0..tr.clips.len()).filter(|&i| clip_list_keeps(tl, tr.clips[i], reel) && clip_list_covers(tl, t, i, here) && clip_list_within(tr.clips[i], marks)).fold((0usize, 0i64), |(n, s), i| (n + 1, s + tr.clips[i].len()))).fold((0, 0), |(n, s), (m, l)| (n + m, s + l)); // STRIACLIPLISTREEL (SR9595): only the kept clips (file tail); STRIACLIPLISTTRACK (SR9622): only the kept track (file tail); STRIACLIPLISTHERE (SR9638): only the clip under the tick (file tail); STRIACLIPLISTMARKS (SR9654): only the clips wholly inside the marks (file tail); STRIACLIPLISTLONGTOTALALL (SR9712): the whole length rides the count
         let note = if total == 0 {
             format!("{head}: no clip") // STRIACLIPLISTREEL (SR9595): the head names the form
         } else {
@@ -3439,7 +3439,7 @@ impl Face {
                 parts.push(format!("{}: {}", clip_info_track(tl, t), items.join(", ")));
             }
             let after = if total > CLIP_LIST_CAP { " .." } else { "" };
-            format!("{head}: {total} clip{}: {}{after}{}", if total == 1 { "" } else { "s" }, parts.join("; "), clip_list_total(tl, sum, long, total > CLIP_LIST_CAP)) // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTLONGTOTAL (SR9703): the worded length, `shown` when the cap leaves clips out (file tail)
+            format!("{head}: {total} clip{}: {}{after}{}", if total == 1 { "" } else { "s" }, parts.join("; "), clip_list_total(tl, sum, long, total > CLIP_LIST_CAP, whole)) // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTLONGTOTAL (SR9703): the worded length, `shown` when the cap leaves clips out (file tail)
         };
         self.last_error = None;
         self.note = Some(note);
@@ -3596,7 +3596,15 @@ fn clip_list_len(tl: &Timeline, c: Clip, long: bool) -> String {
 // words no clip gains no tail; every form without `long` is byte-identical. A view word: no commit. Owed
 // NLE-CLIP-LIST-LONG-TOTAL-ALL (the length of every matched clip when some are left out).
 
-/// STRIACLIPLISTLONGTOTAL: the note's length tail, `, <length> in all` (or `shown` when `cut`) when `long`, else nothing.
-fn clip_list_total(tl: &Timeline, sum: i64, long: bool, cut: bool) -> String {
-    if long { format!(", {} {}", clip_info_time(tl, sum), if cut { "shown" } else { "in all" }) } else { String::new() }
+/// STRIACLIPLISTLONGTOTAL: the note's length tail, `, <length> in all` (or `shown of <whole>` when `cut`) when `long`, else nothing.
+fn clip_list_total(tl: &Timeline, sum: i64, long: bool, cut: bool, whole: i64) -> String { // STRIACLIPLISTLONGTOTALALL (SR9712): the whole matched length
+    if long { format!(", {} {}", clip_info_time(tl, sum), if cut { format!("shown of {}", clip_info_time(tl, whole)) } else { "in all".to_string() }) } else { String::new() } // STRIACLIPLISTLONGTOTALALL (SR9712): `shown of <whole>`
 }
+
+// ---- STRIACLIPLISTLONGTOTALALL (LEDGER SR9712): long's `shown` tail names the whole matched length (named tail block) ----
+// When the cap (THE all walk `Face::clip_list_all`) or the window (the bare word) leaves matched clips unworded, the
+// `long` tail reads `, <shown length> shown of <whole length>`, the whole being the summed length of EVERY matched clip:
+// in the all walk it rides the one `total` count line as a second accumulator, in the bare word it sums the track slice
+// already in hand at the `n` line; no second walk of the timeline. `in all` is byte-identical when nothing is left out;
+// the tail fn `clip_list_total` keeps its `cut` bool (a zero-length clip left out keeps whole equal to shown). A view
+// word: no commit.

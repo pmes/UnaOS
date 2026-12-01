@@ -4409,7 +4409,7 @@ fn striacliplistlong_forms() {
     let mut face = nlefaceexport_face(tl, src);
     let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
     assert!(face.verb("clip-list all long"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all long: 6 clips: V1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10, A 00:00:01:00 +00:00:00:10; A1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10 .., 00:00:02:00 shown")), "the all note with lengths, the head names long last");
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all long: 6 clips: V1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10, A 00:00:01:00 +00:00:00:10; A1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10 .., 00:00:02:00 shown of 00:00:02:10")), "the all note with lengths, the head names long last");
     assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word");
     assert!(face.verb("clip-list here long"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list here long: 2 clips: V1: [A 00:00:00:00 +00:00:00:10]; A1: [A 00:00:00:00 +00:00:00:10], 00:00:00:20 in all")));
@@ -4451,7 +4451,7 @@ fn striacliplistlongtotal_forms() {
     let mut face = nlefaceexport_face(tl, src);
     let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
     assert!(face.verb("clip-list all long"));
-    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-list all long: 6 clips: ") && n.ends_with(" .., 00:00:02:00 shown")), "five of six worded under the cap: shown, {:?}", face.note);
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-list all long: 6 clips: ") && n.ends_with(" .., 00:00:02:00 shown of 00:00:02:10")), "five of six worded under the cap: shown, {:?}", face.note);
     assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word");
     assert!(face.verb("clip-list track A1 long"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list track A1 long: 3 clips: A1: [A 00:00:00:00 +00:00:00:10], B 00:00:00:10 +00:00:00:10, A 00:00:01:00 +00:00:00:10, 00:00:01:05 in all")), "every matched clip worded: in all");
@@ -4469,4 +4469,31 @@ fn striacliplistlongtotal_forms() {
     assert!(face.verb("clip-list"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00")), "the bare word unchanged");
     println!("striacliplistlongtotal: {:?}", face.note);
+}
+
+// ---- STRIACLIPLISTLONGTOTALALL (LEDGER SR9712): long's `shown` tail names the whole matched length (named tail block) ----
+
+#[test]
+fn striacliplistlongtotalall_forms() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("clip-list all long"));
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-list all long: 6 clips: ") && n.ends_with(" .., 00:00:02:00 shown of 00:00:02:10")), "five of six worded: shown of the six clips' whole, {:?}", face.note);
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word");
+    assert!(face.verb("clip-list track V1 long"));
+    assert!(face.note.as_deref().is_some_and(|n| n.ends_with(", 00:00:01:05 in all")), "nothing left out: in all, {:?}", face.note);
+    assert!(face.verb("clip-list here long"));
+    assert!(face.note.as_deref().is_some_and(|n| n.ends_with(", 00:00:00:20 in all")), "nothing left out: in all, {:?}", face.note);
+    assert!(face.verb("clip-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all: 6 clips: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00; A1: [A 00:00:00:00], B 00:00:00:10 ..")), "the all note unchanged");
+    let c = face.state.timeline.tracks[0].clips[0];
+    face.state.timeline.tracks[0].clips = (0..6).map(|i| Clip { at: i * 10, ..c }).collect();
+    assert!(face.verb("clip-list long"));
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-list long: V1: ") && n.ends_with(" ..; 6 clips, 00:00:02:00 shown of 00:00:02:10")), "the bare window words five of six: shown of the track's whole, {:?}", face.note);
+    assert!(face.verb("clip-list all long"));
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-list all long: 9 clips: ") && n.ends_with(" .., 00:00:02:00 shown of 00:00:03:15")), "five of nine worded: shown of the nine clips' whole, {:?}", face.note);
+    assert!(face.verb("clip-list"));
+    assert!(face.note.as_deref().is_some_and(|n| n.ends_with(" ..; 6 clips")), "the bare word without long unchanged, {:?}", face.note);
+    println!("striacliplistlongtotalall: {:?}", face.note);
 }
