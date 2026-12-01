@@ -234,7 +234,7 @@ fn ensure_unafsx86() {
 /// honest SKIP (`reason=no-unafs-volume`) from the mounted tree, so it needs no knob.
 fn ensure_attr() {
     static DONE: AtomicBool = AtomicBool::new(false);
-    if !DONE.swap(true, Ordering::AcqRel) { register("attr", crate::fs::attrsys::selftest); }
+    if !DONE.swap(true, Ordering::AcqRel) { register_root("attr", crate::fs::attrsys::selftest); } // ROOTHOLD (SR9860): reads the root volume, held to the root pass's verdict under tests-at-boot
     ensure_volumes(); // VOLUMES (B366): `tests volumes`, `tests testf`
 }
 
@@ -488,7 +488,7 @@ pub fn arg() -> Option<alloc::string::String> { ARG.lock().clone() }
 /// the fixtures SKIP or FAIL with their reason from the mounted tree.
 fn ensure_volumes() {
     static DONE: AtomicBool = AtomicBool::new(false);
-    if !DONE.swap(true, Ordering::AcqRel) { register("volumes", crate::fs::volumes::selftest); register("testf", crate::fs::volumes::testf_selftest); register("rootdisk", crate::fs::rootdisk::selftest); register("bootfat", crate::fs::bootfat::selftest); register("bootfatseam", crate::fs::bootfat::bootfatseam_selftest); register("unplug", unplug_selftest); }
+    if !DONE.swap(true, Ordering::AcqRel) { register_root("volumes", crate::fs::volumes::selftest); register_root("testf", crate::fs::volumes::testf_selftest); register_root("rootdisk", crate::fs::rootdisk::selftest); register_root("bootfat", crate::fs::bootfat::selftest); register_root("bootfatseam", crate::fs::bootfat::bootfatseam_selftest); register("unplug", unplug_selftest); } // ROOTHOLD (SR9860): the five that read the root volume are held to the root pass's verdict under tests-at-boot; unplug reads removable volumes only
 }
 
 // BOOTVERDICTS (rmbp-ledger B472, R80) — TAIL-APPENDED. A verdict word before the deferred line is a test
@@ -8712,4 +8712,57 @@ fn a11yshadow_names(win: crate::video::wm::WinId, owner: u64, box0: Option<(usiz
         if inside { "in" } else { "out" }, if wm::focus_asid() == owner { "held" } else { "moved" }
     );
     (names, box0 != box1)
+}
+
+// ROOTHOLD (LEDGER SR9860) — TAIL-APPENDED. Under `tests-at-boot` `register` runs a fixture at its registration, and
+// the first `ensure_shellux` call reached `ensure_attr` / `ensure_volumes` at ~5 s, before the x86 root pass bound the
+// root (heartbeat gate 3: `TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir` at serial 1452, `[vfs] root =`
+// at 1681, `root-pass BOUND` at 1785), so the fixtures that read the root volume judged a table with no `/`. A fixture
+// that reads the root registers through `register_root`: on x86 under `tests-at-boot`, while
+// `fs::bootdisk::root_pass_open` is closed (the gate hda, bthid and the Bluetooth campaign ask), it is HELD here and
+// prints `[tests] hold <name>`; `fs::bootdisk::root_pass_service` calls `root_release` at its verdict (bound, or settled
+// with none), which prints `[tests] release n=… verdict=…` and runs the held fixtures in order. Every other
+// configuration is `register` unchanged (aarch64 has no root pass; a default build defers to the verb).
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+static ROOT_HELD: crate::sync::Mutex<alloc::vec::Vec<(&'static str, fn())>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+
+/// ROOTHOLD (SR9860): register a fixture that READS THE ROOT VOLUME (or `/apps` under it); see the block above.
+pub fn register_root(name: &'static str, f: fn()) {
+    #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+    {
+        // First ask outside the lock (it prints the one `root-pass HOLD probe=tests-root` line); the decisive ask is under
+        // ROOT_HELD, the lock `root_release` takes after the verdict is stored, so a fixture is never lost between the two.
+        if !crate::fs::bootdisk::root_pass_open("tests-root") {
+            let mut h = ROOT_HELD.lock();
+            if !crate::fs::bootdisk::root_pass_open("tests-root") {
+                let fresh = !h.iter().any(|e| e.0 == name);
+                if fresh { h.push((name, f)); }
+                drop(h);
+                if fresh { serial_println!("[tests] hold {} at={}ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::", name, crate::arch::ms()); }
+                return;
+            }
+        }
+    }
+    register(name, f);
+}
+
+/// ROOTHOLD (SR9860): the root pass has its verdict (`verdict` = `bound` | `none`); run the held fixtures, once.
+#[cfg(feature = "tests-at-boot")]
+pub fn root_release(verdict: &str) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let held = core::mem::take(&mut *ROOT_HELD.lock());
+        if held.is_empty() {
+            return;
+        }
+        let mut names = alloc::string::String::new();
+        for (n, _) in held.iter() { if !names.is_empty() { names.push(','); } names.push_str(n); }
+        serial_println!("[tests] release n={} verdict={} at={}ms held={} :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::", held.len(), verdict, crate::arch::ms(), names);
+        for (_, f) in held {
+            AT_BOOT.fetch_add(1, Ordering::Relaxed);
+            f();
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = verdict;
 }
