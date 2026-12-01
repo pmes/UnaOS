@@ -6497,7 +6497,7 @@ impl Timeline {
     pub fn locked_line(&self) -> String {
         let names: Vec<String> = (0..self.tracks.len())
             .filter(|&t| self.tracks[t].locked)
-            .map(|t| alloc::format!("{}{}", if self.tracks[t].kind == Kind::Video { "V" } else { "A" }, self.track_number(t).unwrap_or(1)))
+            .map(|t| self.track_tag(t)) // STRIAEXTRACTMARKSLOCKS (SR9827): the tag format moved into `track_tag` (file tail)
             .collect();
         if names.is_empty() { String::from("track-lock: no track locked") } else { alloc::format!("track-lock: {} locked", names.join(" ")) }
     }
@@ -6783,7 +6783,7 @@ impl Timeline {
             return Err(EditError::Range);
         }
         let mut tl = self.drop_inner_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail)
-        for k in 0..tl.tracks.len() {
+        for k in (0..tl.tracks.len()).filter(|&k| !self.tracks[k].locked) { // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track is skipped (file tail)
             for t in [a, b] {
                 if tl.tracks[k].clips.iter().any(|c| c.at < t && t < c.end()) {
                     tl = tl.split(k, t)?;
@@ -6794,7 +6794,7 @@ impl Timeline {
             .tracks
             .iter()
             .enumerate()
-            .flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= a && c.end() <= b).map(move |(i, _)| (k, i)))
+            .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= a && c.end() <= b).map(move |(i, _)| (k, i))) // STRIAEXTRACTMARKSLOCKS (SR9827): nothing on a locked track is lifted (file tail)
             .collect();
         if picks.is_empty() {
             return Err(EditError::Range);
@@ -6897,9 +6897,9 @@ impl Timeline {
             .tracks
             .iter()
             .enumerate()
-            .flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at)))
+            .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at))) // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track keeps its joins (file tail)
             .collect();
-        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur)).map(|x| (x.track, x.at)).collect();
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur) && !self.tracks.get(x.track).is_some_and(|t| t.locked)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTMARKSLOCKS (SR9827): and its crossfades (file tail)
         let mut tl = self.clone();
         for (k, at) in video {
             tl = tl.remove_transition(k, at)?;
@@ -8658,5 +8658,20 @@ mod striainsertallmarkers_tests {
         let b_on_a1 = st.timeline.tracks[1].clips.iter().find(|c| c.src == SourceId(1) && c.src_in == 0 && c.src_out == 10).map(|c| c.at);
         assert_eq!(b_on_a1, Some(80), "A1's B@30 moved once by 50 (SR9826: the room made once)");
         assert_eq!(ats(&st.timeline), alloc::vec![2, 62, 80], "the markers ride once with it (NLE-INSERT-ALL-AV BUILT by SR9826)");
+    }
+}
+
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): a locked track skipped by the range lift, one track tag (named tail block) ----
+// NLE-EXTRACT-MARKS-LOCKS. `lift_range` leaves a locked track out of its inner-join drop, its splits and its picks, so a
+// lift over the marks removes the material of every unlocked track and the locked ones keep theirs (a lift moves nothing
+// outside the range, so sync holds). `extract_range` is unchanged: the editor refuses an extract that would change a
+// locked track before it runs (editor.rs tail), since a skipped track would fall out of sync by the range length.
+// [`Timeline::track_tag`] is the ONE `V1` / `A2` spelling (moved out of [`Timeline::locked_line`]).
+// Fold note: sibling SR9824 (exec-rmbp-striaextractmarkers) edits `extract_range`'s `let lifted` line in place; this
+// block leaves that line alone.
+impl Timeline {
+    /// STRIAEXTRACTMARKSLOCKS: track `t` by its kind and number, `V1` / `A2`.
+    pub fn track_tag(&self, t: usize) -> String {
+        alloc::format!("{}{}", if self.tracks.get(t).is_some_and(|x| x.kind == Kind::Video) { "V" } else { "A" }, self.track_number(t).unwrap_or(1))
     }
 }
