@@ -7240,11 +7240,12 @@ fn striakeyboardmap_refusals() {
     assert_eq!(KeymapError::HelpUnbound.to_string(), "keys: no key shows the help");
     assert_eq!(parse_keymap(""), Ok(Keymap::default()));
     assert_eq!(parse_keymap("# only a comment\n\n"), Ok(Keymap::default()));
-    let mut f = striakeyboardmap_face("p play\n? play");
+    assert!(!stria::nle_face::KEYS.iter().any(|(k, _)| *k == "q"), "q is unbound today"); // seat ruling: SR9073 binds `p` (pip key); this test's unbound key is now `q`
+    let mut f = striakeyboardmap_face("q play\n? play");
     assert_eq!(f.last_error.as_deref(), Some("keys: no key shows the help"));
     assert!(f.keymap().is_empty(), "a refused map is not applied in part");
     f.last_error = None;
-    assert!(!striakeyboardmap_text(&mut f, "p"), "p stays unbound");
+    assert!(!striakeyboardmap_text(&mut f, "q"), "q stays unbound");
     assert!(striakeyboardmap_text(&mut f, "?"));
     assert!(f.help_shown(), "? still shows the help");
 }
@@ -14881,7 +14882,7 @@ fn striagainenvdrag_face_drag_and_keys() {
     assert_eq!(face.state.selected().unwrap().gain_env.points(), &[(15, -600), (20, -600), (22, 0)]);
     assert_eq!((face.state.undo_depth(), face.note.as_deref()), (4, Some("env: -6.0 dB at 2, 3 points")));
     face.state.seek(4);
-    for (k, note) in [("Alt+e", "env: -6.0 dB at 4, 4 points"), ("Alt+Up", "env: -5.0 dB at 4, 4 points"), ("Alt+Down", "env: -6.0 dB at 4, 4 points"), ("Alt+Shift+E", "env: -6.0 dB at 4, 3 points")] {
+    for (k, note) in [("Alt+e", "env: -6.0 dB at 4, 4 points"), ("Alt+Shift+Up", "env: -5.0 dB at 4, 4 points"), ("Alt+Shift+Down", "env: -6.0 dB at 4, 4 points"), ("Alt+Shift+E", "env: -6.0 dB at 4, 3 points")] {
         assert!(face.on(&bandy::SMessage::BrowserKey(k.into())), "{k}");
         assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some(note)), "{k}");
     }
@@ -14894,15 +14895,15 @@ fn striagainenvdrag_face_drag_and_keys() {
         assert!(face.verb("undo"));
     }
     assert_eq!(face.state.timeline, tl);
-    println!("striagainenvdrag face: dot (18) +2 ticks -> 20, note; line click at 2 -> (15, -600); Alt+e / Alt+Up / Alt+Down / Alt+Shift+E one commit each");
+    println!("striagainenvdrag face: dot (18) +2 ticks -> 20, note; line click at 2 -> (15, -600); Alt+e / Alt+Shift+Up / Alt+Shift+Down / Alt+Shift+E one commit each");
 }
 
 /// The four chords: KEYS rows bound once, each a VERBS word with a HELP phrase named on its help row, none a single
 /// character (one character is one word on both faces) and none a sibling's chord.
 #[test]
 fn striagainenvdrag_keys_free() {
-    let chords = [("Alt+e", "env"), ("Alt+Shift+E", "env-del"), ("Alt+Down", "env-"), ("Alt+Up", "env+")];
-    let siblings = ["Alt+m", "Alt+s", "Alt+u", "Alt+i", "Alt+o", "Alt+Left", "Alt+Right"];
+    let chords = [("Alt+e", "env"), ("Alt+Shift+E", "env-del"), ("Alt+Shift+Down", "env-"), ("Alt+Shift+Up", "env+")]; // seat ruling: SR922 (earlier) keeps Alt+Up/Down; SR9082's env steps are Alt+Shift+Up/Down
+    let siblings = ["Alt+m", "Alt+s", "Alt+u", "Alt+i", "Alt+o", "Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down", "Alt+Shift+Left", "Alt+Shift+Right"]; // + SR922's track order and SR9080's moved source step
     let rows = help_rows();
     for (k, w) in chords {
         assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
