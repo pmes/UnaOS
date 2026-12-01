@@ -3175,6 +3175,7 @@ pub enum FrameError {
     Png(PngError),
     /// The file could not be written (the path named).
     Io(std::path::PathBuf, std::io::Error),
+    Format(std::path::PathBuf), // STRIAEXPORTFRAMEFORMAT (SR9948): the path's extension is not png (`frame_format`); nothing written
 }
 
 impl std::fmt::Display for FrameError {
@@ -3184,6 +3185,7 @@ impl std::fmt::Display for FrameError {
             FrameError::NoFrame(t) => write!(f, "no video frame at tick {t}"),
             FrameError::Png(e) => write!(f, "png: {e:?}"),
             FrameError::Io(p, e) => write!(f, "{}: {e}", p.display()),
+            FrameError::Format(p) => write!(f, "{}: {FRAME_FORMATS}", p.display()),
         }
     }
 }
@@ -3201,6 +3203,7 @@ pub fn frame_path(doc: Option<&std::path::Path>, tc: &str) -> std::path::PathBuf
 /// STRIAEXPORTFRAME (SR830): the frame tick `t` shows ([`preview`]) as one PNG ([`gneiss_pal::dsp::image::encode_rgba`]) at
 /// `path`; its size. Nothing is written when the render or the encoder refuses.
 pub fn save_frame(tl: &Timeline, sources: &Sources, t: i64, path: &std::path::Path) -> Result<(u32, u32), FrameError> {
+    frame_format(path)?;
     let still = preview(tl, sources, t).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?;
     let png = gneiss_pal::dsp::image::encode_rgba(still.width, still.height, &still.rgba).map_err(FrameError::Png)?;
     std::fs::write(path, &png).map_err(|e| FrameError::Io(path.to_path_buf(), e))?;
@@ -20266,5 +20269,24 @@ mod striaentryargtrack_tests {
             assert_eq!(tl.track_named(l), Some(t), "{l}");
         }
         assert!(arg_values(&tl, "copy-here", 0).is_empty());
+    }
+}
+
+// ---- STRIAEXPORTFRAMEFORMAT (LEDGER SR9948): a frame path whose extension is not png is refused (named tail block) ----
+// The frame road has ONE image writer, pixel_core's PNG `encode_rgba`; pixel_core reads jpeg and webp but has no encoder for
+// either. Before this block `frame x.jpg` (face word, Frame button road, `nle frame`) wrote PNG bytes under the `.jpg` name and
+// reported success; now `save_frame`'s first line refuses such a path through `frame_format`, writing nothing. A path with no
+// extension stays a PNG, byte-identical. Owed: NLE-EXPORT-FRAME-FORMAT (jpeg / webp once pixel_core has an encoder).
+
+/// STRIAEXPORTFRAMEFORMAT (SR9948): the ONE refusal text of a non-png frame path, after `<path>: `.
+pub const FRAME_FORMATS: &str = "only .png is written (jpeg / webp owed: pixel_core has no encoder for either)";
+
+/// STRIAEXPORTFRAMEFORMAT (SR9948): `Ok` for a path with no extension or the extension `png` in any case; any other extension
+/// is [`FrameError::Format`] naming the path.
+pub fn frame_format(path: &std::path::Path) -> Result<(), FrameError> {
+    match path.extension() {
+        None => Ok(()),
+        Some(e) if e.eq_ignore_ascii_case("png") => Ok(()),
+        Some(_) => Err(FrameError::Format(path.to_path_buf())),
     }
 }

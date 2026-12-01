@@ -29054,3 +29054,62 @@ fn striaentryargtrack_hint_lists_tracks() {
     assert!(striagotomore_key(&mut face, "Escape"));
     println!("striaentryargtrack: solo / track-gain hint -> 2: V1 A1");
 }
+
+// ---- STRIAEXPORTFRAMEFORMAT (LEDGER SR9948): a frame path whose extension is not png is refused (named tail block) ----
+
+/// `frame_format`: no extension and `png` in any case pass; `jpg`, `jpeg`, `webp` are refused naming the path and the one text.
+#[test]
+fn striaexportframeformat_frame_format_kats() {
+    use std::path::Path;
+    use stria::nle_face::{FRAME_FORMATS, frame_format};
+    for ok in ["a.png", "a.PNG", "a.Png", "dir/b.tar.png", "noext", ".png"] {
+        assert!(frame_format(Path::new(ok)).is_ok(), "{ok}");
+    }
+    for bad in ["a.jpg", "a.jpeg", "a.webp", "a.png.jpg"] {
+        let e = frame_format(Path::new(bad)).expect_err(bad);
+        assert_eq!(e.to_string(), format!("{bad}: {FRAME_FORMATS}"));
+    }
+    println!("striaexportframeformat: png / none pass; jpg jpeg webp refused: {FRAME_FORMATS}");
+}
+
+/// `save_frame` refuses a `.jpg` path before any render and writes no file; an extensionless path is still a PNG.
+#[test]
+fn striaexportframeformat_save_frame_refuses_and_writes_nothing() {
+    use stria::nle_face::{FRAME_FORMATS, save_frame};
+    let (tl, src) = synth_fixture();
+    let dir = fresh_dir("nle", "striaexportframeformat-save");
+    let jpg = dir.join("seven.jpg");
+    let e = save_frame(&tl, &src, 7, &jpg).expect_err("a jpg path");
+    assert_eq!(e.to_string(), format!("{}: {FRAME_FORMATS}", jpg.display()));
+    assert!(!jpg.exists(), "nothing written");
+    let bare = dir.join("seven");
+    assert_eq!(save_frame(&tl, &src, 7, &bare).unwrap(), (64, 48));
+    assert!(std::fs::read(&bare).unwrap().starts_with(b"\x89PNG"), "an extensionless path is a PNG");
+    println!("striaexportframeformat: seven.jpg refused, seven written as PNG");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The face's `frame x.webp`: the message `frame: <path>: <FRAME_FORMATS>`, no file, `frame_saved` cleared; `frame x.PNG` writes.
+#[test]
+fn striaexportframeformat_face_frame_word_refuses_by_name() {
+    use stria::nle_face::FRAME_FORMATS;
+    let dir = fresh_dir("nle", "striaexportframeformat-face");
+    let doc = dir.join("reel.edl");
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&doc));
+    face.state.seek(12);
+    assert!(face.verb("frame"));
+    assert!(face.frame_saved().is_some(), "the default path is a PNG and is written");
+    let webp = dir.join("still.webp");
+    assert!(face.verb(&format!("frame {}", webp.display())));
+    let want = format!("frame: {}: {FRAME_FORMATS}", webp.display());
+    assert_eq!(face.frame_message(), Some(want.as_str()));
+    assert!(!webp.exists(), "nothing written");
+    assert_eq!(face.frame_saved(), None, "a refused frame clears the saved path");
+    let upper = dir.join("still.PNG");
+    assert!(face.verb(&format!("frame {}", upper.display())));
+    assert!(upper.exists());
+    assert_eq!(face.last_error.take().as_deref(), Some("frame: still.PNG"));
+    println!("striaexportframeformat: face refused -> {want}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
