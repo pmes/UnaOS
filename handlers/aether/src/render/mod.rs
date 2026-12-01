@@ -2650,15 +2650,15 @@ fn frame_walk(
                 // painting the raw box would show a solid blob where the
                 // page means an icon glyph.
                 let mask = spec.mask_image.as_ref().map(|url| {
-                    css_image(url).map(|img| {
+                    css_image_res(url).map(|(img, res)| {
                         let g = resolve_bg_geometry(
                             spec.mask_size.as_deref(),
                             spec.mask_position.as_deref(),
                             spec.mask_repeat,
                             bw,
                             bh,
-                            img.width() as f32,
-                            img.height() as f32,
+                            img.width() as f32 / res,
+                            img.height() as f32 / res,
                         );
                         (img, g)
                     })
@@ -2750,15 +2750,15 @@ fn frame_walk(
                     // honouring background-size / -position / -repeat (the
                     // sprite-sheet idiom is exactly a positioned no-repeat
                     // layer of an intrinsically-sized sheet).
-                    if let Some(img) = layer.url().and_then(css_image) {
+                    if let Some((img, res)) = layer.url().and_then(css_image_res) {
                         let g = resolve_bg_geometry(
                             layer.size,
                             layer.position,
                             layer.repeat,
                             bw,
                             bh,
-                            img.width() as f32,
-                            img.height() as f32,
+                            img.width() as f32 / res,
+                            img.height() as f32 / res,
                         );
                         for y in y_start..end_y {
                             for x in x_start..end_x {
@@ -5586,3 +5586,24 @@ pub(crate) fn css_image_ask_off<R>(f: impl FnOnce() -> R) -> R {
     CSS_IMAGE_ASK_OFF.with(|o| o.set(was));
     r
 }
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): an image-set layer picks one option for the engine's device pixel ratio (named tail block) ----
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): `css_image` with its resolution: a plain url is (its image, 1); a canonical image-set
+/// string (layout_core `paint::image_set_options`) picks ONE option by srcset's rule (`images::select_candidate_density`, the
+/// engine's `device_pixel_ratio`) among those whose `type()` is absent or decodable (`images::can_decode_type`), and only
+/// that url goes to `css_image` (store, then the one lazy ask). The painter divides the natural size by the resolution
+/// (css-images-4 §2.4: a 200px `2x` tile is 100 CSS px).
+pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<image::RgbaImage>, f32)> {
+    let Some(opts) = layout_core::paint::image_set_options(url) else {
+        return css_image(url).map(|i| (i, 1.0));
+    };
+    let set: Vec<crate::images::Candidate> = opts
+        .into_iter()
+        .filter(|o| o.1.is_none_or(crate::images::can_decode_type))
+        .map(|(d, _, u)| crate::images::Candidate { url: u.to_string(), width: None, density: Some(d) })
+        .collect();
+    let (u, d) = crate::images::select_candidate_density(&set, 1.0, crate::js::window::device_pixel_ratio() as f32)?;
+    css_image(&u).map(|i| (i, d))
+}
+

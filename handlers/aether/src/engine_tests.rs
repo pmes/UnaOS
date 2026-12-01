@@ -22478,6 +22478,179 @@ hello!</pre>
         assert!(!ask("data:image/png;base64,AA==", false));
         assert!(!ask("file:///x.png", false));
     }
+
+    // ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): image-set() picks one option for the device pixel ratio; cursor url candidates (named tail block) ----
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a `w` x `h` PNG data: url whose pixel (x, y) is `f(x, y)`.
+    fn isc_png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y))).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    const ISC_R: [u8; 4] = [255, 0, 0, 255];
+    const ISC_G: [u8; 4] = [0, 128, 0, 255];
+    const ISC_B: [u8; 4] = [0, 0, 255, 255];
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): A = 8x8 red; B = 8x8, columns 0..4 green and 4..8 blue.
+    fn isc_ab() -> (String, String) {
+        (isc_png(8, 8, |_, _| ISC_R), isc_png(8, 8, |x, _| if x < 4 { ISC_G } else { ISC_B }))
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `head` + `body` on a 4*zoom x 3*zoom device at `zoom` % (CSS 400x300), loaded and painted.
+    fn isc_engine(zoom: u32, head: &str, body: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head>{head}</head><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        crate::js::window::set_device_pixel_ratio(zoom as f64 / 100.0); // the ratio is per thread: a fresh engine at 100 does not reset it
+        e.set_device_size(4 * zoom, 3 * zoom);
+        e.set_zoom_pct(zoom);
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): the painted colour letters at CSS (x, 1) for each x.
+    fn isc_row(e: &crate::AetherEngine, xs: &[usize]) -> String {
+        xs.iter()
+            .map(|&x| match imgalt_px(e, x, 1) {
+                (255, 0, 0) => 'R',
+                (0, 128, 0) => 'G',
+                (0, 0, 255) => 'B',
+                _ => '?',
+            })
+            .collect()
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `#t` 40x40 with `decl`, at zoom 100 and 200: the row at x 1 / 5 / 7.
+    fn isc_probe(decl: &str) -> String {
+        [100u32, 200]
+            .iter()
+            .map(|&z| {
+                let e = isc_engine(z, &format!("<style>#t {{ width: 40px; height: 40px; {decl} }}</style>"), "<div id=\"t\"></div>");
+                format!("{z}:{}", isc_row(&e, &[1, 5, 7]))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `image-set(url(A) 1x, url(B) 2x)`: devicePixelRatio 1 paints A; zoom 200 (ratio 2)
+    /// paints B with its 8px tile at 4 CSS px (x 5 is the second tile's green half; at 1x it would be blue) (armed: A at
+    /// both, the first url).
+    #[test]
+    fn css_image_set_dpr_picks_and_half_tile() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({a}) 1x, url({b}) 2x)")), "100:RRR,200:GGB");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `-webkit-image-set`, the quoted-string form (a data: url with its comma), options in
+    /// any order, `dppx` / `dpi` resolutions (armed: the string form and the dpi form painted nothing).
+    #[test]
+    fn css_image_set_webkit_string_and_units() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: -webkit-image-set('{b}' 2x, '{a}' 1x)")), "100:RRR,200:GGB");
+        assert_eq!(isc_probe(&format!("background-image: image-set(\"{a}\" 96dpi, url(\"{b}\") 2dppx)")), "100:RRR,200:GGB");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): an option whose `type()` the engine cannot decode is skipped (zoom 200 keeps A);
+    /// a decodable `type("image/png")` is kept (B at zoom 200).
+    #[test]
+    fn css_image_set_type_skip() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x type(\"image/x-unknown\"), url({a}) 1x)")), "100:RRR,200:RRR");
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x type(\"image/png\"), url({a}) 1x)")), "100:RRR,200:GGB");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a set of one gradient option paints the gradient.
+    #[test]
+    fn css_image_set_gradient_option() {
+        assert_eq!(isc_probe("background-image: image-set(linear-gradient(rgb(0, 128, 0), rgb(0, 128, 0)) 1x)"), "100:GGG,200:GGG");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a set naming no readable option is an invalid declaration: the earlier valid
+    /// declaration wins, in both cascade orders (image then image-set, image-set then image-set).
+    #[test]
+    fn css_image_set_unknown_only_keeps_earlier() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: url({a}); background-image: image-set(foo 1x, 2x)")), "100:RRR,200:RRR");
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x, url({a}) 1x); background-image: image-set(bar 2x)")), "100:RRR,200:GGB");
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x, url({a}) 1x); background-image: url({a})")), "100:RRR,200:RRR");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): an image-set layer beside a url layer: both paint (the set's 4px no-repeat B over A);
+    /// the `background` shorthand takes a string-form set.
+    #[test]
+    fn css_image_set_other_layers_kept() {
+        let (a, b) = isc_ab();
+        let e = isc_engine(100, &format!("<style>#t {{ width: 40px; height: 40px; background-image: image-set('{b}' 1x), url({a}); background-repeat: no-repeat; background-size: 2px 2px, auto }} #u {{ width: 40px; height: 40px; background: image-set('{a}' 1x) no-repeat }}</style>"), "<div id=\"t\"></div><div id=\"u\"></div>");
+        assert_eq!(isc_row(&e, &[0, 5]), "GR", "B's 2px tile (its green half at x 0) over A");
+        assert_eq!(imgalt_px(&e, 1, 41), (255, 0, 0), "the shorthand's string-form set");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `mask-image: image-set(..)` over a green fill: ratio 1 picks the opaque 1x mask (the
+    /// fill shows), ratio 2 the clear 2x mask (the fill is masked out).
+    #[test]
+    fn css_image_set_mask() {
+        let (on, off) = (isc_png(4, 4, |_, _| [0, 0, 0, 255]), isc_png(4, 4, |_, _| [0, 0, 0, 0]));
+        assert_eq!(isc_probe(&format!("background-color: rgb(0, 128, 0); mask-image: image-set(url({off}) 2x, url({on}) 1x)")), "100:GGG,200:???");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): getComputedStyle reads the author's text, never the canonical option list (the
+    /// MEASURE condition); a url cursor's candidates and hotspot round-trip with the keyword.
+    #[test]
+    fn css_image_set_cursor_url_computed_text() {
+        let e = &mut isc_engine(100, "<style>#t { width: 40px; height: 40px; background-image: image-set('a.png' 1x, 'b.png' 2x); cursor: url(grab.png) 8 8, grab }</style>", "<div id=\"t\"></div>");
+        let got = sis_eval_value(e, "var s = getComputedStyle(document.getElementById('t')); s.backgroundImage + '|' + s.cursor");
+        assert!(got.starts_with("image-set(") && !got.contains('\n') && got.contains("a.png") && got.contains(" 1x"), "author text: {got:?}");
+        let cur = got.split('|').nth(1).unwrap_or("");
+        assert!(cur.starts_with("url(") && cur.contains("grab.png") && cur.ends_with("8 8, grab"), "cursor: {cur:?}");
+    }
+
+    fn sis_eval_value(e: &mut crate::AetherEngine, js: &str) -> String {
+        format!("{}", e.js_engine.as_mut().unwrap().eval_string(js).unwrap())
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): the hovered element's first available candidate <= 128x128 with its hotspot (a
+    /// 200x200 first candidate falls back to the next); the keyword report stays; an over-size-only, an undecodable-only
+    /// and an invalid list (one hotspot number: the declaration dropped) give no image; a keyword-only child stops its
+    /// parent's url cursor (armed: no `cursor_image`, the urls dropped at parse).
+    #[test]
+    fn cursor_url_image_hotspot_and_fallbacks() {
+        let (big, small) = (isc_png(200, 200, |_, _| ISC_R), isc_png(16, 16, |_, _| ISC_G));
+        let css = format!("<style>div {{ height: 20px }} #a {{ cursor: url({big}) 1 1, url({small}) 3 4, pointer }} #b {{ cursor: url({big}), move }} #c {{ cursor: url(data:image/png;base64,AAAA), move }} #d {{ cursor: url({small}) 5, move }} #e {{ cursor: url({small}) 2 2, move }} #f {{ cursor: help }}</style>");
+        let mut e = isc_engine(100, &css, "<div id=\"a\"></div><div id=\"b\"></div><div id=\"c\"></div><div id=\"d\"></div><div id=\"e\"><div id=\"f\"></div></div>");
+        let mut got = Vec::new();
+        for (tag, y) in [("a", 5.0), ("b", 25.0), ("c", 45.0), ("d", 65.0), ("f", 85.0)] {
+            e.handle_event(crate::api::events::Event::MouseMove(5.0, y));
+            let img = e.cursor_image().map(|(i, h)| format!("{}x{}@{},{}", i.width(), i.height(), h.0, h.1)).unwrap_or("-".into());
+            got.push(format!("{tag}:{}:{img}", e.cursor()));
+        }
+        assert_eq!(got.join(" "), "a:pointer:16x16@3,4 b:move:- c:move:- d:default:- f:help:-");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): only the chosen option is fetched, late, through SR1257's road: a `<style>` set of two
+    /// loopback strings at ratio 1 asks `a.svg` once, never `b.svg`, and paints it (armed: the declaration dropped, nothing
+    /// fetched).
+    #[test]
+    fn css_image_set_late_fetch_loopback() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>#t { background-image: image-set('/ub/late/a.svg' 1x, '/ub/late/b.svg' 2x) }</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the chosen option paints");
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg")), (1, 0));
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a url cursor is fetched only when its element is hovered (once), then reported with its
+    /// hotspot (armed: never fetched).
+    #[test]
+    fn cursor_url_only_hovered_fetch_loopback() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>#t { cursor: url(/ub/late/a.svg) 2 2, pointer } #u { cursor: url(/ub/late/b.svg), move }</style>", &[]);
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg") + sis_hits(&hits, "/ub/late/b.svg"), 0, "nothing hovered: nothing asked");
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        assert!(stylesheet_import_wait(&mut e, 300, |e| e.cursor_image().is_some_and(|(_, h)| h == (2, 2))), "the hovered cursor arrives");
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg"), e.cursor().to_string()), (1, 0, "pointer".to_string()));
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

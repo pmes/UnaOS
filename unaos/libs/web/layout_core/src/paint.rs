@@ -58,7 +58,7 @@ pub struct PaintStyle<H: Host> {
     /// is hidden, but the box and its background image still paint.
     pub text_hidden: Option<bool>,
     /// mask-image url — an alpha stencil for this box's background paint.
-    pub mask_image: Option<String>,
+    pub mask_image: Option<String>, pub cursor_urls: Option<Vec<(String, f32, f32)>>, // AETHERCSSIMAGESETCURSOR (SR1259): the cursor url candidates + hotspots (Some(empty) = a keyword-only cursor)
     /// mask-size / mask-position / mask-repeat, same grammar as their
     /// background-* counterparts.
     pub mask_size: Option<String>,
@@ -315,7 +315,7 @@ impl<H: Host> Default for PaintStyle<H> {
             bg_position: None, bg_position_more: None,
             bg_repeat: None, bg_repeat_more: None,
             text_hidden: None,
-            mask_image: None,
+            mask_image: None, cursor_urls: None,
             mask_size: None,
             mask_position: None,
             mask_repeat: None,
@@ -1257,3 +1257,19 @@ pub const INHERIT_TEXT_ALIGN_LAST: u32 = 32768;
 /// value for a None field), so `inherit` / `unset` / `revert` clear an earlier value through css.rs `css_wide` and
 /// `set_inherit` / `set_revert` in SR1168's [`INHERIT_TEXT_ALIGN_LAST`] shape (the next free bit after its 32768).
 pub const INHERIT_TEXT_JUSTIFY: u32 = 65536;
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): the one reader of an image-set layer's canonical string (named tail block) ----
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): the options of a canonical `image-set(` layer string (css.rs `image_set_url` writes it):
+/// (resolution in dppx, the `type()` when given, the url); None for a plain url.
+pub fn image_set_options(url: &str) -> Option<Vec<(f32, Option<&str>, &str)>> {
+    let body = url.strip_prefix("image-set(")?.strip_suffix(')')?;
+    body.split('\n')
+        .map(|o| {
+            let mut it = o.splitn(3, ' ');
+            let d = it.next()?.parse::<f32>().ok()?;
+            let t = it.next()?;
+            Some((d, (t != "*").then_some(t), it.next()?))
+        })
+        .collect()
+}
