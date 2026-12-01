@@ -5504,7 +5504,8 @@ fn clips_json(on: bool, face: &Face) -> String {
         .map(|t| {
             let kind = if t.kind == timeline_core::Kind::Video { "V" } else { "A" };
             let clips: Vec<String> = t.clips.iter().map(&clip).collect();
-            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]{}}}", clips.join(","), transitions_json(t)) // STRIAWITNESSJOINS (SR9304): the track's joins (file tail)
+            let flags = track_flags_json(t); // STRIAWITNESSTIMELINETRACKFLAGS (SR9998): the track's flags off their default (file tail)
+            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]{}{flags}}}", clips.join(","), transitions_json(t)) // STRIAWITNESSJOINS (SR9304): the track's joins (file tail)
         })
         .collect();
     format!(",\"timeline\":[{}]{}", tracks.join(","), xfades_marks_json(face)) // STRIAWITNESSJOINS (SR9304): the crossfades and marks (file tail)
@@ -8580,7 +8581,7 @@ mod striaselectkind_tests {
 // Keys reuse the witness's spellings (`color` as `color_json`, `label` as `label_json`, `reverse` as `reverse_json`); the
 // name goes through the one escape `json_str`. Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (the key sets print their points, not
 // XKeys `ease`, GainEnv `curve` or the OpacityKeys `leave`), NLE-WITNESS-TIMELINE-TRACKFLAGS (Track muted / solo / gain /
-// locked), NLE-WITNESS-TIMELINE-SOURCES (Source title / size policy / marks), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
+// locked: BUILT by SR9998, track_flags_json, file tail), NLE-WITNESS-TIMELINE-SOURCES (Source title / size policy / marks), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
 
 /// The sibling arcs' fields of clip `c` that are off their default, as `,"key":value` pairs in model order ("" for none).
 fn clip_siblings_json(c: &timeline_core::Clip) -> String {
@@ -8692,5 +8693,91 @@ mod striawitnesstimelinesiblings_tests {
         let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let j = clips_json(true, &f);
         assert!(j.contains(r#"{"kind":"A","clips":[{"reel":"A","at":0,"in":13,"out":23,"gain":-600,"opacity":40},{"reel":"B""#), "{j}");
+    }
+}
+// ---- STRIAWITNESSTIMELINETRACKFLAGS (LEDGER SR9998): the track flags on the witness timeline (named tail block) ----
+// SR9292's track object printed kind and clips, SR9304 its joins, and nothing of the Track fields the sibling arcs
+// added (SR837 muted / solo, SR864 gain_cdb, SR9200 locked). Each now prints inside the track object, after the joins, in
+// model order, ONLY off the default `Timeline::add_track` sets (false, false, 0, false); a default track's object is as
+// before. `"gain"` is the clip object's spelling and unit (centi-dB). Owed: NLE-WITNESS-TIMELINE-KEYS-EASE,
+// NLE-WITNESS-TIMELINE-SOURCES, NLE-WITNESS-JSON-ESCAPE-VOCAB (carried from SR9995).
+
+/// The flags of track `t` that are off their default, as `,"key":value` pairs in model order ("" for none).
+fn track_flags_json(t: &timeline_core::Track) -> String {
+    let mut o = String::new();
+    if t.muted {
+        o.push_str(",\"muted\":true");
+    }
+    if t.solo {
+        o.push_str(",\"solo\":true");
+    }
+    if t.gain_cdb != 0 {
+        o.push_str(&format!(",\"gain\":{}", t.gain_cdb));
+    }
+    if t.locked {
+        o.push_str(",\"locked\":true");
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnesstimelinetrackflags_tests {
+    use super::*;
+
+    const TRACK: &str = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+
+    fn fixture_line() -> String {
+        let t = TRACK;
+        format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#)
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: default tracks have no flag, so the untouched fixture's timeline object is
+    /// SR9292's line as it was.
+    #[test]
+    fn striawitnesstimelinetrackflags_default() {
+        let (tl, src) = nle_face::synth_fixture();
+        for t in &tl.tracks {
+            assert_eq!(track_flags_json(t), "");
+        }
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(clips_json(true, &f), fixture_line());
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: all four flags off their default print in model order.
+    #[test]
+    fn striawitnesstimelinetrackflags_each() {
+        let (mut tl, _src) = nle_face::synth_fixture();
+        let a = &mut tl.tracks[1];
+        a.muted = true;
+        a.solo = true;
+        a.gain_cdb = -600;
+        a.locked = true;
+        assert_eq!(track_flags_json(&tl.tracks[1]), r#","muted":true,"solo":true,"gain":-600,"locked":true"#);
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: a locked V1 carries `"locked"` after its clips, before `}`; A1's object is unchanged.
+    #[test]
+    fn striawitnesstimelinetrackflags_in_object() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[0].locked = true;
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = TRACK;
+        let want = format!(r#","timeline":[{{"kind":"V","clips":{t},"locked":true}},{{"kind":"A","clips":{t}}}]"#);
+        assert_eq!(clips_json(true, &f), want);
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: `--do mute:A1` gives A1's object `"muted":true`; an undo restores the fixture line.
+    #[test]
+    fn striawitnesstimelinetrackflags_do_mute() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "mute:A1");
+        assert!(errors.is_empty(), "{errors:?}");
+        let t = TRACK;
+        let want = format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t},"muted":true}}]"#);
+        assert_eq!(clips_json(true, &f), want);
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(clips_json(true, &f), fixture_line());
     }
 }
