@@ -8079,3 +8079,96 @@ impl Timeline {
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
     }
 }
+// ---- STRIAALIGNLINKED (LEDGER SR9832): linked mates ride their leader's align delta (named tail block) ----
+// NLE-ALIGN-LINKED. The align words and `butt` (editor.rs `align`, `align_here`, `align_end_here`, `butt`) gave every
+// set member its OWN anchor, so a linked pair (`Clip::group`, `Timeline::mates`) of unequal lengths came apart. Every other
+// move on this line carries mates by ONE shared delta (`move_many`, the linked slide; the linked trim by one source delta),
+// so here each link group IN THE SET has one LEADER: the primary for its own group, else the group's first pick in
+// `(track, idx)` order. Leaders and every group-0 pick go to the op unchanged; each other set member of a group is a RIDER
+// moved by its leader's delta (landing minus original `at`) through THE per-pick walk `align_each`, one rider per call.
+// Only set members ride: a mate narrowed out of the set (`alone`, `select-video`) stays where it is, as for every set op.
+// `stay` (align-start / align-end): a group with a pick on the primary's track stays whole (delta 0), as that pick is
+// left out of the align. A leader with no landing (butt's pick alone on its track) gives its riders delta 0.
+// THE ZIP: a leader's landing is found by pairing each track's leaders in idx order with that track's landings in `at`
+// order. The orders agree for each op: `align_to`, `align_here` and `align_end_here` go through `align_each`, which
+// refuses two picks on one track, so a track holds at most one leader and one landing (`align_to` lands nothing on the
+// primary's track: those leaders get no delta, and their groups stay anyway); `butt` lands every pick of a busy track
+// and never reorders a track (an unselected clip between two picks is refused, each later pick meets the running end of
+// the one before), so its landings on a track sorted by `at` are its leaders in idx order (the primary's landing comes
+// first in its list, which the sort undoes). Riders move leftward ones in ascending `at`, then rightward ones in
+// descending `at`, each found by `clip_at` on its unmoved tick (unique: the value has no overlap), so no rider meets
+// another's old place unless two riders cross (owed NLE-ALIGN-LINKED-CROSS). A rider that does not move is landed only
+// when its track has other landings, so `align_land` keeps it in the set. Every pick riding with no leader to move is
+// the unchanged value (no step). Group 0 everywhere: every pick leads and the op sees the same picks.
+impl Timeline {
+    /// STRIAALIGNLINKED: `op` (an align op) run on the leaders of `picks`, then each rider moved by its leader's delta;
+    /// returns the value and the op's landings followed by the riders'.
+    pub fn align_ride(&self, picks: &[(usize, usize)], primary: Option<(usize, usize)>, stay: bool, op: impl FnOnce(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        let mut picks = picks.to_vec();
+        picks.sort_unstable();
+        picks.dedup();
+        let group = |p: (usize, usize)| self.tracks.get(p.0).and_then(|t| t.clips.get(p.1)).map_or(0, |c| c.group);
+        let on_stay = |p: (usize, usize)| stay && primary.is_some_and(|pr| pr.0 == p.0);
+        let held: Vec<u32> = picks.iter().copied().filter(|&p| on_stay(p)).map(|p| group(p)).filter(|&g| g != 0).collect();
+        let mut lead_of: Vec<(u32, (usize, usize))> = Vec::new();
+        if let Some(pr) = primary.filter(|&p| picks.contains(&p) && group(p) != 0) {
+            lead_of.push((group(pr), pr));
+        }
+        let mut leaders: Vec<(usize, usize)> = Vec::new();
+        let mut riders: Vec<((usize, usize), Option<(usize, usize)>)> = Vec::new();
+        for &p in &picks {
+            let g = group(p);
+            if g == 0 || on_stay(p) {
+                leaders.push(p);
+            } else if held.contains(&g) {
+                riders.push((p, None));
+            } else {
+                match lead_of.iter().find(|l| l.0 == g) {
+                    Some(&(_, l)) if l == p => leaders.push(p),
+                    Some(&(_, l)) => riders.push((p, Some(l))),
+                    None => {
+                        lead_of.push((g, p));
+                        leaders.push(p);
+                    }
+                }
+            }
+        }
+        if !riders.is_empty() && leaders.iter().all(|&p| on_stay(p)) {
+            return Ok((self.clone(), Vec::new()));
+        }
+        let (mut tl, mut landed) = op(self, &leaders)?;
+        let mut delta: Vec<((usize, usize), i64)> = Vec::new();
+        for t in 0..self.tracks.len() {
+            let mut ats: Vec<i64> = landed.iter().filter(|l| l.0 == t).map(|l| l.1).collect();
+            ats.sort_unstable();
+            for (&l, at) in leaders.iter().filter(|l| l.0 == t).zip(ats) {
+                if let Some(c) = self.tracks[t].clips.get(l.1) {
+                    delta.push((l, at - c.at));
+                }
+            }
+        }
+        let mut moves: Vec<(usize, i64, i64)> = Vec::new();
+        for &(r, l) in &riders {
+            let c = *self.tracks.get(r.0).ok_or(EditError::NoTrack)?.clips.get(r.1).ok_or(EditError::NoClip)?;
+            let d = l.and_then(|l| delta.iter().find(|x| x.0 == l)).map_or(0, |x| x.1);
+            moves.push((r.0, c.at, d));
+        }
+        moves.sort_by_key(|&(t, at, d)| if d < 0 { (0u8, at, t) } else { (1u8, -at, t) });
+        let mut still: Vec<(usize, i64)> = Vec::new();
+        for (t, at, d) in moves {
+            if d == 0 {
+                still.push((t, at));
+                continue;
+            }
+            let i = tl.clip_at(t, at).ok_or(EditError::NoClip)?;
+            tl = tl.align_each(alloc::vec![(t, i)], |_| at + d)?.0;
+            landed.push((t, at + d));
+        }
+        for (t, at) in still {
+            if landed.iter().any(|l| l.0 == t) {
+                landed.push((t, at));
+            }
+        }
+        Ok((tl, landed))
+    }
+}

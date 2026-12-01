@@ -28816,3 +28816,31 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAALIGNLINKED (LEDGER SR9832): an opened file's linked V1 / A1 pair rides one align delta on the face (named tail block) ----
+
+/// The road a person takes: an opened media file's V1 picture and A1 sound are one link group; with the sound cut ten
+/// ticks shorter, `align-here` then `align-end-here` move BOTH clips by the picture's delta (before: the sound's end went to
+/// the playhead on its own), one undo step per word, no message.
+#[test]
+fn striaalignlinked_face_pair_rides() {
+    let (mut tl, src) = Sources::from_media("AX", &synth_source(0, 50, 25), 25).unwrap().unwrap();
+    assert_eq!((tl.tracks[0].clips[0].group, tl.tracks[1].clips[0].group), (1, 1), "the picture and its sound share one group");
+    tl.tracks[1].clips[0].src_out -= 10;
+    tl.validate().unwrap();
+    let (lv, la) = (tl.tracks[0].clips[0].len(), tl.tracks[1].clips[0].len());
+    assert_eq!((tl.tracks[0].clips[0].at, tl.tracks[1].clips[0].at, la), (0, 0, lv - 10));
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert_eq!(face.state.set, vec![(0, 0), (1, 0)], "selecting the picture takes its sound");
+    face.state.seek(20);
+    assert!(face.verb("align-here"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[1].clips[0].at, face.state.undo_depth()), (20, 20, 1));
+    face.state.seek(lv + 10);
+    assert!(face.verb("align-end-here"));
+    assert_eq!(face.last_error.take(), None);
+    let ats = (face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[1].clips[0].at);
+    assert_eq!((ats, face.state.undo_depth()), ((10, 10), 2), "the picture ends at the playhead, the sound rides -10");
+    println!("striaalignlinked: linked pair at {ats:?} after align-end-here");
+}

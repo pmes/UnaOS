@@ -9209,3 +9209,116 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAALIGNLINKED (LEDGER SR9832): linked mates ride their leader's align delta (named tail block) ----
+
+/// V1 (0), V2 (1), A1 (2): V1 [20, 30) linked (group 1) to the longer A1 [20, 34); V2 [50, 60) unlinked.
+fn striaalignlinked_pair() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 20)];
+    tl.tracks[1].clips = vec![Clip::new(a, 50, 60, 50)];
+    tl.tracks[2].clips = vec![Clip::new(a, 0, 14, 20)];
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (2, 0)], 1).unwrap()
+}
+
+/// The pair moves by its leader's (V1's) delta under align-end, align-end-here and align-here, the A1 mate's offset kept
+/// (before: each member to its own anchor, A1 at 46 / 42), ONE undo step each; after `alone` the mate stays.
+#[test]
+fn striaalignlinked_mates_ride() {
+    let tl = striaalignlinked_pair();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((1, 0)), vec![(0, 0), (1, 0), (2, 0)]));
+    assert_eq!(st.verb("align-end"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (50, 50), "V1 ends at 60, A1 rides +30");
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.set, vec![(0, 0), (1, 0), (2, 0)]);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(56);
+    assert_eq!(st.playhead, 56);
+    assert_eq!(st.verb("align-end-here"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (46, 46), "V1 ends at 56, A1 rides +26");
+    assert_eq!(st.undo_depth(), 1);
+    st.seek(0);
+    assert_eq!(st.verb("align-here"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (0, 0));
+    assert_eq!(st.undo_depth(), 2);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("alone"), Some(Ok(())));
+    st.seek(5);
+    assert_eq!(st.verb("align-here"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].at, st.timeline.tracks[2].clips[0].at), (5, 20), "a mate out of the set stays");
+}
+
+/// Two linked V1 / A1 pairs: `butt` leads with BOTH V1 clips on one track (the primary's landing first in the op's list),
+/// so the zip pairs V1's leaders in idx order with V1's landings in `at` order: the second pair moves -20 and its A1 mate
+/// rides to 10 (before: butted to the shorter first A1 clip's end, 6). A rider that would land on its track's other clip
+/// refuses the whole word `Overlap`, nothing committed.
+#[test]
+fn striaalignlinked_butt_pairs() {
+    let pairs = |first_a: i64| {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 100);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 20, 30, 30)];
+        tl.tracks[1].clips = vec![Clip::new(a, 0, first_a, 0), Clip::new(a, 20, 26, 30)];
+        tl.validate().unwrap();
+        tl.set_group(&[(0, 0), (1, 0)], 1).unwrap().set_group(&[(0, 1), (1, 1)], 2).unwrap()
+    };
+    let tl = pairs(6);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1), (1, 0), (1, 1)]));
+    assert_eq!(st.verb("butt"), Some(Ok(())));
+    let ats = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| c.at).collect::<Vec<_>>();
+    assert_eq!((ats(&st.timeline, 0), ats(&st.timeline, 1)), (vec![0, 10], vec![0, 10]));
+    assert_eq!((st.undo_depth(), st.selection), (1, Some((0, 1))));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)], "the unmoved A1 mate stays in the set");
+    let tl = pairs(14);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("butt"), Some(Err(EditError::Overlap)), "A1's second clip at 10 would overlap [0, 14)");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+}
+
+/// align-start: the primary's out-of-sync mate and the mate of a pick on the primary's track stay (their groups are left
+/// out whole; before: both moved to 40 on A1 and the word was refused `Overlap`); the unlinked V2 pick aligns. A lone
+/// selected pair is the unchanged value: no step.
+#[test]
+fn striaalignlinked_primary_group_stays() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 20, 30, 0), Clip::new(a, 0, 10, 40)];
+    tl.tracks[1].clips = vec![Clip::new(a, 50, 60, 10)];
+    tl.tracks[2].clips = vec![Clip::new(a, 20, 30, 0), Clip::new(a, 0, 10, 42)];
+    tl.validate().unwrap();
+    let tl = tl.set_group(&[(0, 1), (2, 1)], 1).unwrap().set_group(&[(0, 0), (2, 0)], 2).unwrap();
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.select_add(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.selection, st.set.len()), (Some((0, 1)), 5));
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    let ats = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| c.at).collect::<Vec<_>>();
+    assert_eq!((ats(&st.timeline, 0), ats(&st.timeline, 1), ats(&st.timeline, 2)), (vec![0, 40], vec![40], vec![0, 42]));
+    assert_eq!(st.undo_depth(), 1);
+    let mut st = timeline_core::editor::EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.set, vec![(0, 1), (2, 1)]);
+    assert_eq!(st.verb("align-start"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "the pair alone: nothing to align, no step");
+}

@@ -9985,7 +9985,7 @@ impl EditorState {
         if self.set.len() < 2 {
             return Err(EditError::Align);
         }
-        let (tl, landed) = self.timeline.align_to(primary, &self.set, end)?;
+        let (tl, landed) = self.timeline.align_ride(&self.set, Some(primary), true, |tl, p| tl.align_to(primary, p, end))?; // STRIAALIGNLINKED (SR9832): linked mates ride their leader (lib.rs tail)
         self.align_land(tl, landed)
     }
     /// STRIAALIGNCLIPS: THE landing of an align (`align` and STRIAALIGNMORE's `align_here` call it): nothing when the
@@ -10547,7 +10547,7 @@ impl EditorState {
         if self.set.is_empty() {
             return Err(EditError::AlignNone);
         }
-        let (tl, landed) = self.timeline.align_here(&self.set, self.playhead)?;
+        let ph = self.playhead; let (tl, landed) = self.timeline.align_ride(&self.set, self.selection, false, |tl, p| tl.align_here(p, ph))?; // STRIAALIGNLINKED (SR9832): linked mates ride their leader (lib.rs tail)
         self.align_land(tl, landed)
     }
 }
@@ -10763,7 +10763,7 @@ impl EditorState {
         if self.set.is_empty() {
             return Err(EditError::AlignNone);
         }
-        let (tl, landed) = self.timeline.align_end_here(&self.set, self.playhead)?;
+        let ph = self.playhead; let (tl, landed) = self.timeline.align_ride(&self.set, self.selection, false, |tl, p| tl.align_end_here(p, ph))?; // STRIAALIGNLINKED (SR9832): linked mates ride their leader (lib.rs tail)
         self.align_land(tl, landed)
     }
 }
@@ -11555,7 +11555,7 @@ impl EditorState {
 impl EditorState {
     /// STRIACLIPSBUTT: each track's selected clips butted against the one before, one commit.
     pub fn butt(&mut self) -> Result<(), EditError> {
-        let (tl, landed) = self.timeline.butt(&self.set, self.selection)?;
+        let sel = self.selection; let (tl, landed) = self.timeline.align_ride(&self.set, sel, false, |tl, p| tl.butt(p, sel))?; // STRIAALIGNLINKED (SR9832): linked mates ride their leader (lib.rs tail)
         self.align_land(tl, landed)
     }
 }
