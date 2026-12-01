@@ -28816,3 +28816,23 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIATHUMBSBGCANCEL (LEDGER SR9935): a queued head the view no longer shows is not decoded (named tail block) ----
+/// STRIATHUMBSBGCANCEL (SR9935): a served face whose heads all stay on the view cancels none of them: the worker decodes
+/// SR997's three heads once and the settled face paints the synchronous face's frame.
+#[test]
+fn striathumbsbgcancel_visible_heads_never_cancel() {
+    let (tl2, src2) = synth_fixture();
+    let mut sync = Face::new(EditorState::new(tl2), src2, (320, 160), PixelOrder::Rgba, false);
+    let want = sync.paint();
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.decode_off_thread();
+    let _ = face.paint();
+    face.bg_settle();
+    assert_eq!(face.bg_cancelled(), 0, "every asked head is on the view: none skipped");
+    assert_eq!(face.thumb_decodes(), 3, "the worker decoded the three heads once");
+    let second = face.paint();
+    assert_eq!(face.bg_cancelled(), 0);
+    assert_eq!(second, want, "the settled face paints the synchronous face's frame");
+    println!("striathumbsbgcancel: cancelled=0 decodes={} second==sync", face.thumb_decodes());
+}
