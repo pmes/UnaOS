@@ -1890,7 +1890,7 @@ impl Face {
             return None;
         }
         if let Err(e) = self.save_noted() { // STRIASAVENOTE (SR9508): a successful save leaves its note (file tail)
-            self.last_error = Some(format!("save: {e}"));
+            self.save_failed(format!("save: {e}"));
         }
         Some(true)
     }
@@ -5160,6 +5160,7 @@ struct Autosave {
     written: Option<Timeline>,
     depth: usize,
     ticks: u32,
+    failed: Option<String>, // SR10230: the message the save or autosave path last put on `last_error`; a successful save clears that message only (`save_noted`)
 }
 
 impl Face {
@@ -5200,7 +5201,7 @@ impl Face {
         match self.write_autosave(&doc) { // STRIAAUTOSAVEKEEPREAD (SR933): a keep note repaints
             Ok(()) => self.note != noted,
             Err(e) => {
-                self.last_error = Some(format!("autosave: {e}"));
+                self.save_failed(format!("autosave: {e}"));
                 true
             }
         }
@@ -5235,7 +5236,7 @@ impl Face {
         if let Some(doc) = self.doc_path.clone() {
             if self.keep_foreign_autosave(&doc).is_ok() { let _ = std::fs::remove_file(autosave_path(&doc)); }
         }
-        self.autosave = Autosave { written: None, depth: self.state.commits(), ticks: 0 };
+        self.autosave = Autosave { written: None, depth: self.state.commits(), ticks: 0, failed: self.autosave.failed.take() };
     }
     /// STRIAAUTOSAVE (SR883): at open, an autosave strictly newer than the document is offered on the message row. Nothing
     /// is read or applied here.
@@ -5272,7 +5273,7 @@ impl Face {
         if !self.state.restore_result(tl.clone()).map_err(|e| recover_refusal(&self.state.timeline, &tl, e))? { // STRIARESTORELOCK (SR9836): the lock refusal named, the autosave kept (file tail)
             return Err("the autosave matches the timeline".into());
         }
-        self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0 };
+        self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0, failed: self.autosave.failed.take() };
         self.view_state_recovered(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the recovered through-marks flag and source monitor applied to the face (file tail)
         self.seq_follow(&before, "recover"); // STRIASEQAUTOSAVEOPEN (SR10177): a recovered sequence reel opened through the one follow, `Sources::seq_reopen`; its refusal replaces a monitor refusal, a snapshot refusal yields to it (file tail)
         self.install_snapshots(&text, &path); // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the autosave's kept versions merged into the store, no commit (file tail)
@@ -19980,7 +19981,8 @@ mod striaviewtransition_tests {
 impl Face {
     /// STRIASAVENOTE: [`Face::save`], and on success the save note (see the block comment); the result unchanged.
     /// SR10224: a declined autosave kept during the save (`note_keep`) is joined to the save line, so both are said once;
-    /// a message standing on `last_error` is left for the user to read, never wiped by the success.
+    /// a message standing on `last_error` is left for the user to read, never wiped by the success. SR10230: except the
+    /// save's or autosave's own failure (`save_failed`), which the written document makes moot: the user reads the save line.
     fn save_noted(&mut self) -> Result<usize, String> {
         let changed = self.dirty();
         let before = self.note.take();
@@ -19990,12 +19992,22 @@ impl Face {
             self.set_note(keep.or(before));
             return r;
         }
+        let failed = self.autosave.failed.take();
+        if failed.is_some() && self.last_error == failed {
+            self.last_error = None;
+        }
         let line = if changed { format!("save: {}{}", self.doc_info_name(), self.doc_info_holds()) } else { format!("save: {}, nothing changed", self.doc_info_name()) };
         self.set_note(Some(match keep {
             Some(k) => format!("{line}; {k}"),
             None => line,
         }));
         r
+    }
+    /// SR10230: a save or autosave failure on the message row, remembered as the save path's own so a later successful save
+    /// clears it (and only it: a message that replaced it stands).
+    fn save_failed(&mut self, line: String) {
+        self.autosave.failed = Some(line.clone());
+        self.last_error = Some(line);
     }
     /// STRIASAVENOTE: the document's name, the path's last component (lossy), `untitled` without a path; the one name
     /// rule `doc-info` and the save note share (lifted from STRIADOCINFO's `doc_info_word`).

@@ -36045,3 +36045,49 @@ fn redreview_keys_avoid_desktop_chords() {
     assert!(hits.is_empty(), "desktop-reserved chords bound: {hits:?}");
     println!("redreview: no KEYS row takes one of {} desktop chords", taken.len());
 }
+
+/// An autosave write that fails (a directory where its `.tmp` goes) stands on the message row; a successful save makes it
+/// moot: the error goes and the user reads the save line.
+#[test]
+fn redreview_save_clears_a_moot_autosave_error() {
+    let (mut face, doc, _) = striaautosave_face("redreviewmoot");
+    std::fs::create_dir(striaautosave_tmp(&doc)).unwrap();
+    for t in 1..=AUTOSAVE_EDITS as i64 {
+        striaautosave_split(&mut face, t);
+    }
+    assert!(face.autosave_tick(), "the failed write repaints");
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("autosave: ")), "{:?}", face.last_error);
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error, None, "the save made the autosave error moot");
+    assert!(face.message_text().is_some_and(|m| m.starts_with("save: cut.edl")), "{:?}", face.message_text());
+    assert!(!face.dirty());
+    println!("redreview: autosave error, save -> {:?}", face.message_text());
+}
+
+/// A save that failed (the document's path is a directory) and then succeeds clears its own failure; a message that
+/// replaced an autosave error is not the save's, so a successful save leaves it and both lines are kept.
+#[test]
+fn redreview_save_keeps_an_unrelated_error() {
+    let (mut face, doc, _) = striaautosave_face("redreviewkeep");
+    striaautosave_split(&mut face, 15);
+    std::fs::remove_file(&doc).unwrap();
+    std::fs::create_dir(&doc).unwrap();
+    assert!(face.verb("save"));
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("save: ")), "{:?}", face.last_error);
+    std::fs::remove_dir(&doc).unwrap();
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error, None, "the save's own failure is moot");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("save: cut.edl")), "{:?}", face.note);
+    std::fs::create_dir(striaautosave_tmp(&doc)).unwrap();
+    for t in 1..=AUTOSAVE_EDITS as i64 {
+        striaautosave_split(&mut face, t);
+    }
+    assert!(face.autosave_tick());
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("autosave: ")));
+    face.last_error = Some("an earlier message".into());
+    face.note = None;
+    assert!(face.verb("save"));
+    assert_eq!(face.last_error.as_deref(), Some("an earlier message"), "an unrelated message is never wiped");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("save: cut.edl")), "the save line is kept too: {:?}", face.note);
+    println!("redreview: unrelated error kept beside {:?}", face.note);
+}
