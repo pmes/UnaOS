@@ -127,8 +127,9 @@ fn load(c: &Cli) -> (Timeline, Sources) {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let tl = edl::parse(&text, c.fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let mut sources = Sources::new(&tl); if c.peak_cache { if let Some(d) = stria::nle::peak_user_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME")) { stria::nle::prune_peak_dir(&d, stria::nle::PEAK_DIR_BUDGET); } } // STRIAWAVECACHEPRUNE (SR9123): the per-user peak dir pruned once at start (nle.rs file tail)
+    let doc_srcs = stria::nle::media_doc_paths(&tl, std::path::Path::new(path)); // STRIAWATCHRELINKSAVE (SR9931): a relinked reel's `* UNA MEDIAPATH` file, after every `--src` (nle.rs file tail)
     for s in tl.sources.iter().filter(|s| s.title.is_none()) { // STRIATITLECLIP (SR828): a title source has no file
-        let Some((_, p)) = c.srcs.iter().find(|(r, _)| *r == s.reel) else { if sources.add_doc_sequence(&stria::nle::seq_doc_resolve(s, std::path::Path::new(path))).is_some() { continue; } die(format!("no --src for reel {}", s.reel)) }; // STRIASEQRELINK (SR9174): a relative pattern read against the EDL's folder; STRIASEQPATH (SR9144): no --src: the document's `* UNA SEQPATH` (a failure is the face's named refusal, the document still loads)
+        let Some((_, p)) = c.srcs.iter().chain(doc_srcs.iter()).find(|(r, _)| *r == s.reel) else { if sources.add_doc_sequence(&stria::nle::seq_doc_resolve(s, std::path::Path::new(path))).is_some() { continue; } die(format!("no --src for reel {}", s.reel)) }; // STRIASEQRELINK (SR9174): a relative pattern read against the EDL's folder; STRIASEQPATH (SR9144): no --src: the document's `* UNA SEQPATH` (a failure is the face's named refusal, the document still loads)
         if stria::nle::seq_pattern(p).is_some() { sources.add_sequence(s.id, p).unwrap_or_else(|e| die(format!("{p}: {e}"))); continue; } let bytes = std::fs::read(p).unwrap_or_else(|e| die(format!("{p}: {e}"))); // STRIAIMPORTIMAGESEQUENCE (SR888): a `%04d` path is a PNG sequence reel
         sources.add(s.id, bytes).unwrap_or_else(|e| die(format!("{p}: {e}"))); if c.peak_cache { sources.note_path(s.id, std::path::Path::new(p)); sources.note_peak_dir(stria::nle::peak_user_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"))); } // STRIAWAVEMULTI (SR9071): opt-in peak cache beside the media (nle.rs file tail)
     }
@@ -8569,5 +8570,42 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): `load` opens a relinked reel from the document's `* UNA MEDIAPATH` (named tail block) ----
+#[cfg(test)]
+mod striawatchrelinksave_tests {
+    use super::*;
+
+    /// An EDL whose reel A names its relinked file (relative, under the EDL's folder) loads with NO `--src` for A, and
+    /// the face watches A at that file; B's `--src` wins over B's MEDIAPATH (a missing file the loader never reads).
+    #[test]
+    fn striawatchrelinksave_load_reads_mediapath() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striawatchrelinksave-{}", std::process::id())); // beside the test binary, inside the target dir
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        std::fs::write(dir.join("moved/A2.mp4"), stria::nle::synth_source(0, 50, 25)).unwrap();
+        let pb = dir.join("B.mp4");
+        std::fs::write(&pb, stria::nle::synth_source(1000, 50, 25)).unwrap();
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(a, 0, 10, 0), timeline_core::Clip::new(b, 0, 10, 10)];
+        tl.sources[0].media_path = Some("moved/A2.mp4".into());
+        tl.sources[1].media_path = Some(format!("{}/gone/B.mp4", dir.display()));
+        let edl_path = dir.join("cut.edl");
+        let text = edl::write(&tl, "cut").unwrap();
+        assert!(text.contains("* UNA MEDIAPATH A \"moved/A2.mp4\"\n"), "{text}");
+        std::fs::write(&edl_path, text).unwrap();
+        let srcs = vec![("B".to_string(), pb.display().to_string())];
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: srcs.clone(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, served: false, clips: false, keymap: None, bin: false, peak_cache: false };
+        let (opened, sources) = load(&c);
+        assert_eq!(opened, tl, "the document loaded whole");
+        let f = Face::new(EditorState::new(opened), sources, (320, 160), PixelOrder::Rgba, false).with_doc(Some(edl_path.as_path())).with_reel_paths(srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect());
+        assert_eq!(f.watch_reels(), vec!["B".to_string(), "A".to_string()], "B by its --src, A by the document");
+        assert!(!f.dirty());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawatchrelinksave witness: A opened from {}/moved/A2.mp4 with no --src", dir.display());
     }
 }

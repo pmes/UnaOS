@@ -5410,6 +5410,7 @@ pub fn proxy_fresh(src: &std::path::Path) -> bool {
 impl Face {
     /// Each reel's source file (reel name, path), the files `proxy` renders from and writes beside.
     pub fn with_reel_paths(mut self, paths: Vec<(String, std::path::PathBuf)>) -> Face {
+        let paths = self.doc_reel_paths(paths); // STRIAWATCHRELINKSAVE (SR9931): the document's relinked reels watched too (file tail)
         self.reel_paths = paths; self.proxy_auto(); self.watch_arm(); // STRIAPROXYOFF (SR915): a fresh proxy beside a reel attaches at open (file tail)
         self
     }
@@ -14444,8 +14445,8 @@ mod striasourcescrubsnap_tests {
 //   the reel's open media (`Sources::relink_check`: picture size, track layout, duration within one tick), repoints
 //   `reel_paths`, forgets the reel's recorded stamp and runs the ONE reload, `watch_sources(None)` (the same reopen,
 //   generation, proxy detach + rebuild beside the new path, `cache_sweep`, note, and wait-and-retry while a job holds the
-//   sources). View-only: no undo step, the document clean (it holds no path). Refused by name as `relink: <reel>: <why>`.
-// No lock: face-thread fields. Owed: NLE-WATCH-RELINK-BUTTON, NLE-WATCH-RELINK-SAVE, NLE-WATCH-RELINK-SIZE-TEST.
+//   sources). No undo step; STRIAWATCHRELINKSAVE (SR9931): the new file rides the document, so it reads dirty. Refused by name as `relink: <reel>: <why>`.
+// No lock: face-thread fields. Owed: NLE-WATCH-RELINK-BUTTON, NLE-WATCH-RELINK-SIZE-TEST (NLE-WATCH-RELINK-SAVE BUILT by SR9931, file tail).
 
 impl Face {
     /// STRIAWATCHRELINK (LEDGER SR9181): this scan's vanished reels (`gone`): a vanished entry whose file is back leaves
@@ -14502,6 +14503,7 @@ impl Face {
         }
         self.watched.retain(|(r, _)| r != reel);
         self.watch_sources(None);
+        self.state.keep_media_path(src, std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).display().to_string()).map_err(|e| e.to_string())?; // STRIAWATCHRELINKSAVE (SR9931): the new file on the document, no undo step (file tail)
         Ok(())
     }
     /// STRIAWATCHRELINK (LEDGER SR9181): the lost reels (file gone, or it would not reopen), in the order they were lost.
@@ -20256,5 +20258,23 @@ mod striaviewstateautosave_tests {
         let f = split();
         let text = f.doc_text(std::path::Path::new("cut.edl")).unwrap();
         assert_eq!(text, timeline_core::edl::write(&f.state.timeline, "cut").unwrap());
+    }
+}
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked reel's file on the document (named tail block) ----
+// `relink` keeps the reel's new file on the document through timeline_core's `EditorState::keep_media_path` (no undo step;
+// the face reads dirty; `save` writes `* UNA MEDIAPATH` through nle.rs `seq_doc_rel`), and a face opened on that document
+// watches the reel at that file: `with_reel_paths` adds each nle.rs `media_doc_paths` reel its caller did not name (a
+// `--src` wins). No lock: face-thread fields.
+
+impl Face {
+    /// STRIAWATCHRELINKSAVE: `paths` with each document file (resolved against the document's folder) whose reel it lacks.
+    fn doc_reel_paths(&self, mut paths: Vec<(String, std::path::PathBuf)>) -> Vec<(String, std::path::PathBuf)> {
+        let Some(doc) = self.doc_path.as_deref() else { return paths };
+        for (reel, p) in crate::nle::media_doc_paths(&self.state.timeline, doc) {
+            if !paths.iter().any(|(r, _)| *r == reel) {
+                paths.push((reel, p.into()));
+            }
+        }
+        paths
     }
 }
