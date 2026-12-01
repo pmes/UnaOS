@@ -18902,6 +18902,7 @@ impl Face {
             (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::TransitionIn | DragKind::TransitionOut, _) => format!("transition: {} long", self.drag_note_len(st.selected_transition()?.dur, false)),
             (DragKind::TrackGain, _) => d.track_gain_note(&st.timeline)?, // STRIATRACKGAINDRAG (SR9987): timeline_core's line, live and finished
+            (DragKind::GainEnv, _) if d.at.1 != d.origin.1 && st.selected().is_some_and(|c| c.gain_env.is_empty()) => audio_line("gain", &st.selected()?, &[]), // STRIACLIPGAINDRAG (SR9982): a gain line drag reads `gain <dB>` (timeline_core view.rs tail)
             _ => return None,
         })
     }
