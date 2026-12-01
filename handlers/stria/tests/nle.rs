@@ -4890,14 +4890,14 @@ fn striarevertinfodiff_track_count() {
     println!("striarevertinfodiff: {more} / {fewer}");
 }
 
-/// Every count equal but a clip trimmed: `; clips changed on V1 (1 of 3, first at 00:00:01:00)` (SR9731, SR9739, SR9748). Only the marks differ: `; marks changed` (STRIAREVERTINFOOTHER SR9656).
+/// Every count equal but a clip trimmed: `; clips changed on V1 (1 of 3, first at 00:00:01:00: trimmed)` (SR9731, SR9739, SR9748, SR9752). Only the marks differ: `; marks changed` (STRIAREVERTINFOOTHER SR9656).
 #[test]
 fn striarevertinfodiff_changed_and_none() {
     let trimmed = striarevertinfodiff_note("revertinfodifftrim", |tl| {
         let a = tl.tracks[0].clips[2].src;
         tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
     });
-    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00)"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named; STRIAREVERTINFOCLIPSWHICH (SR9739): its count; STRIAREVERTINFOCLIPSAT (SR9748): where
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00: trimmed)"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named; STRIAREVERTINFOCLIPSWHICH (SR9739): its count; STRIAREVERTINFOCLIPSAT (SR9748): where; STRIAREVERTINFOCLIPSFIELD (SR9752): what
     let marks = striarevertinfodiff_note("revertinfodiffmarks", |tl| tl.marks = (Some(5), Some(30)));
     assert!(marks.ends_with(", no unsaved edits would be dropped; marks changed"), "{marks}"); // STRIAREVERTINFOOTHER (SR9656): a marks-only difference is named
     println!("striarevertinfodiff: {trimmed} / {marks}");
@@ -4967,7 +4967,7 @@ fn striarevertinfoother_after_clips() {
         tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
         striarevertinfoother_dissolve(tl);
     });
-    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00), V1 +1 transition"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named; STRIAREVERTINFOCLIPSWHICH (SR9739): its count; STRIAREVERTINFOCLIPSAT (SR9748): where
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00: trimmed), V1 +1 transition"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named; STRIAREVERTINFOCLIPSWHICH (SR9739): its count; STRIAREVERTINFOCLIPSAT (SR9748): where
     println!("striarevertinfoother: {deltas} / {trimmed}");
 }
 
@@ -5093,19 +5093,19 @@ fn striarevertinfoclips_tracks_named() {
             tl.tracks[t].clips[2] = Clip::new(a, 23, 30, 25);
         }
     });
-    assert!(both.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00), A1 (1 of 3, first at 00:00:01:00)"), "{both}"); // STRIAREVERTINFOCLIPSWHICH (SR9739): each count; STRIAREVERTINFOCLIPSAT (SR9748): where
+    assert!(both.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00: trimmed), A1 (1 of 3, first at 00:00:01:00: trimmed)"), "{both}"); // STRIAREVERTINFOCLIPSWHICH (SR9739): each count; STRIAREVERTINFOCLIPSAT (SR9748): where
     let audio = striarevertinfoother_note("revertinfoclipsaudio", |_| {}, |tl| {
         let a = tl.tracks[1].clips[2].src;
         tl.tracks[1].clips[2] = Clip::new(a, 23, 30, 25);
     });
-    assert!(audio.ends_with(", no unsaved edits would be dropped; clips changed on A1 (1 of 3, first at 00:00:01:00)"), "{audio}"); // STRIAREVERTINFOCLIPSWHICH (SR9739): its count; STRIAREVERTINFOCLIPSAT (SR9748): where
+    assert!(audio.ends_with(", no unsaved edits would be dropped; clips changed on A1 (1 of 3, first at 00:00:01:00: trimmed)"), "{audio}"); // STRIAREVERTINFOCLIPSWHICH (SR9739): its count; STRIAREVERTINFOCLIPSAT (SR9748): where
     println!("striarevertinfoclips: {both} / {audio}");
 }
 
 // ---- STRIAREVERTINFOCLIPSWHICH (LEDGER SR9739): revert info counts the differing clips per track (named tail block) ----
 
 /// Each named track says how many of its clips differ, any field counting: V1 clip 2 trimmed, A1 clip 0 regained (a
-/// gain-only change) and clip 2 trimmed: `V1 (1 of 3, first at 00:00:01:00), A1 (2 of 3, first at 00:00:00:00)`; every A1 clip regained: `A1 (3 of 3, first at 00:00:00:00)` (SR9748).
+/// gain-only change) and clip 2 trimmed: `V1 (1 of 3, first at 00:00:01:00: trimmed), A1 (2 of 3, first at 00:00:00:00: gain)`; every A1 clip regained: `A1 (3 of 3, first at 00:00:00:00: gain)` (SR9748, SR9752).
 #[test]
 fn striarevertinfoclipswhich_counted() {
     let two = striarevertinfoother_note("revertinfoclipswhichtwo", |_| {}, |tl| {
@@ -5115,20 +5115,20 @@ fn striarevertinfoclipswhich_counted() {
         }
         tl.tracks[1].clips[0] = tl.tracks[1].clips[0].gained(-600);
     });
-    assert!(two.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00), A1 (2 of 3, first at 00:00:00:00)"), "{two}"); // STRIAREVERTINFOCLIPSAT (SR9748): the first differing clip's open position
+    assert!(two.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:01:00: trimmed), A1 (2 of 3, first at 00:00:00:00: gain)"), "{two}"); // STRIAREVERTINFOCLIPSAT (SR9748): the first differing clip's open position
     let all = striarevertinfoother_note("revertinfoclipswhichall", |_| {}, |tl| {
         for c in tl.tracks[1].clips.iter_mut() {
             *c = c.gained(-600);
         }
     });
-    assert!(all.ends_with(", no unsaved edits would be dropped; clips changed on A1 (3 of 3, first at 00:00:00:00)"), "{all}"); // STRIAREVERTINFOCLIPSAT (SR9748): the first differing clip's open position
+    assert!(all.ends_with(", no unsaved edits would be dropped; clips changed on A1 (3 of 3, first at 00:00:00:00: gain)"), "{all}"); // STRIAREVERTINFOCLIPSAT (SR9748): the first differing clip's open position
     println!("striarevertinfoclipswhich: {two} / {all}");
 }
 
 // ---- STRIAREVERTINFOCLIPSAT (LEDGER SR9748): revert info says where the first differing clip sits (named tail block) ----
 
 /// A clip that only MOVED is worded at its OPEN position: V1 clip 1 sits at tick 10 open and at tick 14 on disk, so the
-/// note says `first at 00:00:00:10` (fps 25), not `00:00:00:14`.
+/// note says `first at 00:00:00:10: moved` (fps 25, SR9752), not `00:00:00:14`.
 #[test]
 fn striarevertinfoclipsat_moved_open_position() {
     let moved = striarevertinfoother_note("revertinfoclipsatmoved", |_| {}, |tl| {
@@ -5137,6 +5137,22 @@ fn striarevertinfoclipsat_moved_open_position() {
         let b = tl.tracks[0].clips[1].src;
         tl.tracks[0].clips[1] = Clip::new(b, 0, 10, 14);
     });
-    assert!(moved.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:00:10)"), "{moved}");
+    assert!(moved.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:00:10: moved)"), "{moved}");
     println!("striarevertinfoclipsat: {moved}");
+}
+
+// ---- STRIAREVERTINFOCLIPSFIELD (LEDGER SR9752): revert info says what differs in the first differing clip (named tail block) ----
+
+/// The first differing clip names every differing group in Clip's field order: V1 clip 1 (B[0,10) at 10 open) is on disk
+/// reel A's [0,10) at 14 with a 2-tick fade in and opacity 50, so it reads `source, moved, fades, opacity` (range and gain
+/// equal, so no `trimmed`, no `gain`).
+#[test]
+fn striarevertinfoclipsfield_groups_in_order() {
+    let groups = striarevertinfoother_note("revertinfoclipsfieldgroups", |_| {}, |tl| {
+        // At 14 the clip still sorts after clip 0 (at 0) and before clip 2 (at 25) on the EDL parse, and ends at 24.
+        let a = tl.tracks[0].clips[0].src;
+        tl.tracks[0].clips[1] = Clip { opacity: 50, ..Clip::new(a, 0, 10, 14).faded(2, 0) };
+    });
+    assert!(groups.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3, first at 00:00:00:10: source, moved, fades, opacity)"), "{groups}");
+    println!("striarevertinfoclipsfield: {groups}");
 }
