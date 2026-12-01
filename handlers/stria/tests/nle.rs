@@ -8548,7 +8548,8 @@ fn striatrackorderkeys_help_rows_name_the_chords() {
         assert_eq!(row.1, help_phrase(w));
         assert!(HELP.iter().any(|(a, _)| *a == w) && row.1 != w, "{w}: a phrase");
     }
-    assert_eq!(rows.last().map(|r| r.1), Some(help_phrase("help")), "help stays the last row");
+    // was: assert_eq!(rows.last().map(|r| r.1), Some(help_phrase("help")), "help stays the last row");
+    assert_eq!(rows[rows.len() - 6..].iter().map(|r| r.1).collect::<Vec<_>>(), ["help", "export-skip", "export-up", "export-down", "export-drop", "export-clear"].map(help_phrase), "help, then the export queue rows"); // SR9837 (b): SR932 / SR9042 / SR9142 / SR9166 lay the export queue rows after ? on the fold
 }
 
 /// Rule: V1 and V2 both carry a dissolve on the cut at 10 whose clips pair with A1's cut, with different durations; the
