@@ -1544,7 +1544,7 @@ fn striaundohistory_bounded() {
         assert_eq!(st.verb(if i % 2 == 0 { "nudge+" } else { "nudge-" }), Some(Ok(())));
     }
     assert_eq!(st.undo_depth(), UNDO_MAX);
-    let want: Vec<(usize, Option<&str>)> = (0..HISTORY_N).map(|k| (UNDO_MAX - k, Some(if k % 2 == 0 { "nudge-" } else { "nudge+" }))).collect();
+    let want: Vec<(usize, Option<&str>)> = (0..HISTORY_N).map(|k| (UNDO_MAX - k, Some(if k % 2 == 0 { "nudge -1" } else { "nudge +1" }))).collect();
     assert_eq!(st.history(HISTORY_N), want);
     let all: Vec<(usize, Option<String>)> = st.history(UNDO_MAX).into_iter().map(|(i, w)| (i, w.map(String::from))).collect();
     assert_eq!(all.len(), UNDO_MAX);
@@ -3845,13 +3845,13 @@ fn striahistoryripple_set_words_carry_count() {
     assert_eq!(st.set.len(), 2, "the set follows its clips");
     st.seek(15);
     assert_eq!(st.verb("split"), Some(Ok(())));
-    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge+ (2 clips)");
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge +1 (2 clips)");
     assert!(st.undo());
     assert!(st.undo());
-    assert_eq!(st.redo_history(HISTORY_N), vec![(1, Some("nudge+ (2 clips)")), (2, Some("split"))]);
+    assert_eq!(st.redo_history(HISTORY_N), vec![(1, Some("nudge +1 (2 clips)")), (2, Some("split"))]);
     assert!(st.redo());
     assert!(st.redo());
-    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge+ (2 clips)");
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge +1 (2 clips)");
 
     let mut st = EditorState::new(tl);
     st.select(0, 1).unwrap();
@@ -9247,4 +9247,58 @@ fn striaundohistnamessiblings_step_words_name_amounts() {
     assert_eq!(st.verb("gain+"), Some(Ok(())));
     assert_eq!(st.verb("fade-in"), Some(Ok(())));
     assert_eq!(st.history_line(HISTORY_N), "history: 3 fade-in 3 | 2 gain step +1.0 dB | 1 roll -1");
+}
+// ---- STRIAUNDOHISTFACESTEPS (LEDGER SR9911): the slip / slide / nudge, track gain, opacity, grade and crop step words name what they commit (named tail block) ----
+
+/// Each face step word names its amount through `entry_word`'s one fallback; a form that already carries its amount (or
+/// names a channel) is unchanged; a renamed nudge on a set keeps its count through the one count rule, and so (a
+/// behaviour change) do `nudge-10` and `nudge <d>`; the longest name fits `WORD_MAX`.
+#[test]
+fn striaundohistfacesteps_step_words_name_amounts() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (mut tl, a, _) = base();
+    tl.tracks[0].clips.push(Clip::new(a, 40, 50, 30));
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 1).unwrap();
+    let names = [
+        ("slip-", "slip -1"),
+        ("slip+", "slip +1"),
+        ("slip-10", "slip -10"),
+        ("slip+10", "slip +10"),
+        ("slide-", "slide -1"),
+        ("slide+", "slide +1"),
+        ("slide-10", "slide -10"),
+        ("slide+10", "slide +10"),
+        ("nudge-", "nudge -1"),
+        ("nudge+10", "nudge +10"),
+        ("track-gain-", "track-gain step -1.0 dB"),
+        ("track-gain+", "track-gain step +1.0 dB"),
+        ("track-gain", "track-gain 0.0"),
+        ("opacity-", "opacity step -10 %"),
+        ("opacity+", "opacity step +10 %"),
+        ("bright-", "bright step -50"),
+        ("contrast+", "contrast step +50"),
+        ("sat-", "sat step -50"),
+        ("crop-l+", "crop l step +10"),
+        ("crop-b-", "crop b step -10"),
+        ("crop", "crop 0 0 0 0"),
+        ("slip 5", "slip 5"),
+        ("slide -3", "slide -3"),
+        ("nudge 3", "nudge 3"),
+        ("opacity 40", "opacity 40"),
+        ("crop 1 2 3 4", "crop 1 2 3 4"),
+        ("crop-marks", "crop-marks"),
+        ("track-gain- A2", "track-gain- A2"),
+        ("track-gain A2 -3", "track-gain A2 -3"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("track-gain step -1.0 dB".len() <= WORD_MAX, "the longest name reads whole");
+    st.select_add(0, 2).unwrap();
+    assert_eq!(st.counted_word(&st.entry_word("nudge-10").unwrap()), "nudge -10 (2 clips)", "behaviour change: counted");
+    assert_eq!(st.counted_word("nudge 3"), "nudge 3 (2 clips)", "behaviour change: counted");
+    assert_eq!(st.verb("nudge+"), Some(Ok(())));
+    assert_eq!(st.history_line(HISTORY_N), "history: 1 nudge +1 (2 clips)");
 }

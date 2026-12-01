@@ -8866,7 +8866,7 @@ impl Face {
 
 // ---- STRIAUNDOTHREE (LEDGER SR9027): redo entries on the noted history line, picked by pointer (named tail block) ----
 // The history words' note (SR973) carries the redo entries after the undo line: `history: 1 split || redo: r1 delete | r2
-// slip+` (the top n redo entries, next first, from timeline_core's ONE name store through `EditorState::redo_history`);
+// slip +1` (the top n redo entries, next first, from timeline_core's ONE name store through `EditorState::redo_history`);
 // with an empty redo stack the note is the history line unchanged. `last_error` keeps SR876's line (serve's log, stria-
 // view's errors). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
 // named on the message line; a press elsewhere in the redo part is taken and moves nothing. Owed: NLE-UNDO-PICK-SPLIT.

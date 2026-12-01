@@ -7148,7 +7148,7 @@ fn striaundohistory_face_word() {
     assert!(face.verb("slip+"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
+    assert_eq!(face.last_error.take().as_deref(), Some("history: 3 slip +1 | 2 delete | 1 split"));
 
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -8389,9 +8389,9 @@ fn striaundohistorydrag_history_count() {
     let (tl1, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
     assert_eq!(depth, 3);
     for (v, want) in [
-        ("history 2", "history: 3 slip+ | 2 delete"),
-        ("history 1", "history: 3 slip+"),
-        ("history 99", "history: 3 slip+ | 2 delete | 1 split"),
+        ("history 2", "history: 3 slip +1 | 2 delete"),
+        ("history 1", "history: 3 slip +1"),
+        ("history 99", "history: 3 slip +1 | 2 delete | 1 split"),
         ("history 0", "history: \"0\" is not a count 1..=256"),
         ("history 257", "history: \"257\" is not a count 1..=256"),
         ("history x", "history: \"x\" is not a count 1..=256"),
@@ -9322,7 +9322,7 @@ fn striaundojump_steps_and_returns() {
     assert!(face.verb("history"));
     assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
     assert!(face.verb("redo 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("redo 2: forward to after \"slip+\""));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo 2: forward to after \"slip +1\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
     assert!(face.verb("undo 3"));
@@ -11150,7 +11150,7 @@ fn strialinkmore_face_alone_word() {
 // ---- STRIAUNDOMORE (LEDGER SR973): pick an undo step on the history line (named tail block) ----
 
 /// SR934's three named commits (split, delete, slip+) on the synth face, labels on or off: (the face, the post-split
-/// timeline). The history line then reads `history: 3 slip+ | 2 delete | 1 split`.
+/// timeline). The history line then reads `history: 3 slip +1 | 2 delete | 1 split`.
 fn striaundomore_face(labels: bool) -> (stria::nle_face::Face, Timeline) {
     use stria::nle_face::{EditorState, Face, PixelOrder};
     let (tl, src) = stria::nle_face::synth_fixture();
@@ -11171,7 +11171,7 @@ fn striaundomore_face(labels: bool) -> (stria::nle_face::Face, Timeline) {
 fn striaundomore_history(face: &mut stria::nle_face::Face) -> String {
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
     let line = face.last_error.take().expect("the history line");
-    assert_eq!(line, "history: 3 slip+ | 2 delete | 1 split");
+    assert_eq!(line, "history: 3 slip +1 | 2 delete | 1 split");
     line
 }
 
@@ -12446,16 +12446,16 @@ fn striaundothree_face() -> (stria::nle_face::Face, Timeline, String) {
     (face, top, note)
 }
 
-/// Rule: with redo entries the note lists them after the undo line, next first; a press on `r2 slip+` runs SR934's
-/// `redo 2`, forward to after "slip+", and the note is gone.
+/// Rule: with redo entries the note lists them after the undo line, next first; a press on `r2 slip +1` runs SR934's
+/// `redo 2`, forward to after "slip +1", and the note is gone.
 #[test]
 fn striaundothree_pick_redo() {
     let (mut face, top, note) = striaundothree_face();
-    assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip+");
-    let (x, y) = striaundomore_at(&face, &note, note.find("r2 slip+").unwrap());
+    assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip +1");
+    let (x, y) = striaundomore_at(&face, &note, note.find("r2 slip +1").unwrap());
     assert!(striaundomore_press(&mut face, x, y));
     let landed = face.last_error.take();
-    assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip+\""));
+    assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip +1\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
     assert!(face.message_text().is_none_or(|m| !m.starts_with("history:")), "the pick clears the note");
@@ -12480,7 +12480,7 @@ fn striaundothree_redo_part_miss_and_undo_pick() {
     let (mut fresh, _split) = striaundomore_face(true);
     assert!(fresh.verb("history"));
     let line = fresh.last_error.take();
-    assert_eq!(line.as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
+    assert_eq!(line.as_deref(), Some("history: 3 slip +1 | 2 delete | 1 split"));
     assert_eq!(fresh.message_text(), line, "no redo entries: the note is the history line");
 }
 
@@ -13406,7 +13406,7 @@ fn striahistorysplit_pick_undo_on_preview() {
 }
 
 /// Rule: split, after `undo 2` the noted line carries the redo entries; a preview press on the separator is taken and
-/// moves nothing; on `r2 slip+` it runs `redo 2`; with no note a preview press is not taken.
+/// moves nothing; on `r2 slip +1` it runs `redo 2`; with no note a preview press is not taken.
 #[test]
 fn striahistorysplit_pick_redo_and_miss_on_preview() {
     let (mut face, _split) = striahistorysplit_face();
@@ -13416,15 +13416,15 @@ fn striahistorysplit_pick_redo_and_miss_on_preview() {
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
     assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
     let note = face.message_text().expect("the note on the row");
-    assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip+");
+    assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip +1");
     let (x, y) = striahistorysplit_at(&face, &note, note.find("|| redo").unwrap() + 4);
     assert!(!striahistorysplit_press(&mut face, x, y, 0), "on the separator: taken, nothing to repaint");
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.message_text().as_deref(), Some(note.as_str()), "the note stands");
-    let (x, y) = striahistorysplit_at(&face, &note, note.find("r2 slip+").unwrap());
+    let (x, y) = striahistorysplit_at(&face, &note, note.find("r2 slip +1").unwrap());
     assert!(striahistorysplit_press(&mut face, x, y, 0));
     let landed = face.last_error.take();
-    assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip+\""));
+    assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip +1\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
     println!("striahistorysplit: pick at x {x:.1} -> {landed:?}");
@@ -28832,4 +28832,21 @@ fn striaundohistnamessiblings_face_history() {
     let line = face.last_error.take();
     assert_eq!(line.as_deref(), Some("history: 2 pan R 13 | 1 gain step -1.0 dB"));
     println!("striaundohistnamessiblings: {line:?}");
+}
+// ---- STRIAUNDOHISTFACESTEPS (LEDGER SR9911): the face's slip and opacity step words name what they commit (named tail block) ----
+
+/// On V1's first clip the face's `slip+` and `opacity-` arm their names through the one name store: the history line
+/// reads `slip +1` and `opacity step -10 %`, not the bare words.
+#[test]
+fn striaundohistfacesteps_face_history() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("slip+"));
+    assert!(face.verb("opacity-"));
+    assert_eq!(face.state.undo_depth(), 2, "two steps");
+    assert!(face.verb("history"));
+    let line = face.last_error.take();
+    assert_eq!(line.as_deref(), Some("history: 2 opacity step -10 % | 1 slip +1"));
+    println!("striaundohistfacesteps: {line:?}");
 }

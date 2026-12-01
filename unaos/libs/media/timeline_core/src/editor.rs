@@ -5295,7 +5295,7 @@ impl EditorState {
 // line reads what was done; a set of one keeps the bare word. Read at arm time: the set the op is about to run over.
 
 /// The words whose op runs over the whole selected set.
-pub const SET_WORDS: [&str; 5] = ["delete", "lift", "nudge-", "nudge+", "drag move"];
+pub const SET_WORDS: [&str; 6] = ["delete", "lift", "nudge-", "nudge+", "drag move", "nudge"]; // STRIAUNDOHISTFACESTEPS (SR9911): a named `nudge -1` / `nudge -10` / `nudge <d>` keeps its count
 
 impl EditorState {
     /// `v` as an undo entry's word: `"<v> (<n> clips)"` when `v` is one of [`SET_WORDS`] and the set holds `n > 1`
@@ -13495,7 +13495,7 @@ impl EditorState {
 // value: the reading rounds the value to a percent, and SR9158's percent maps back by its own rounding (16 reads R 13,
 // `pan R 13` sets 17). Forms that already carry their amount (`roll 5`, `gain -3`, `fade-in 12`, `pan 0.5`) are unchanged.
 impl EditorState {
-    /// The undo word of a roll / gain / fade / pan step word, with its amount; `None` for any other word.
+    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain / opacity / grade / crop step word, with its amount; `None` for any other word.
     fn sibling_word(&self, v: &str) -> Option<String> {
         if v.starts_with("roll") && !v.contains(' ') {
             let d = roll_words(&slipslide_word(v)?)?;
@@ -13511,6 +13511,15 @@ impl EditorState {
             "fade-out" => on.map(|c| format!("fade-out {}", c.end() - ph)),
             "fade-both" => Some(String::from("fade-both 0")),
             "pan" | "pan-" | "pan+" => self.pan_step(v).map(|p| pan_line(p).replacen("pan: ", "pan ", 1)),
+            _ if v.starts_with("slip") || v.starts_with("slide") => slipslide_word(v).and_then(|w| slipslide_words(&w)).map(|(s, d)| format!("{} {d:+}", if s { "slip" } else { "slide" })), // STRIAUNDOHISTFACESTEPS (SR9911): `slip +1` .. `slide -10`
+            _ if v.starts_with("nudge") => slipslide_word(v).and_then(|w| nudge_words(&w)).map(|d| format!("nudge {d:+}")), // STRIAUNDOHISTFACESTEPS (SR9911): `nudge -1` .. `nudge +10`
+            "track-gain-" => Some(format!("track-gain step {} dB", crate::view::db_text(-GAIN_STEP_CDB))), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "track-gain+" => Some(format!("track-gain step {} dB", crate::view::db_text(GAIN_STEP_CDB))), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "track-gain" => Some(format!("track-gain {}", crate::view::db_text(0))), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "opacity-" | "opacity+" => opacity_step(v).map(|d| format!("opacity step {d:+} %")), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "bright-" | "bright+" | "contrast-" | "contrast+" | "sat-" | "sat+" => Some(format!("{} step {}{GRADE_STEP}", &v[..v.len() - 1], &v[v.len() - 1..])), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "crop" => Some(String::from("crop 0 0 0 0")), // STRIAUNDOHISTFACESTEPS (SR9911): bare `crop` clears
+            _ if v.len() == 7 && v.starts_with("crop-") && b"ltrb".contains(&v.as_bytes()[5]) && b"+-".contains(&v.as_bytes()[6]) => Some(format!("crop {} step {}{CROP_STEP}", &v[5..6], &v[6..7])), // STRIAUNDOHISTFACESTEPS (SR9911)
             _ => None,
         }
     }
