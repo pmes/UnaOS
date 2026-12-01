@@ -924,18 +924,8 @@ pub fn get_computed_style(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 /// The page's stylesheets as the loader applies them: the document's `<style>` elements (now, in
 /// tree order) then the external sheets.
-fn current_sheets() -> Vec<String> {
-    let doc = dom::main_doc();
-    let styles: Vec<(usize, String)> = with_doc(|d| {
-        d.descendants(NodeId(doc))
-            .filter(|i| d.element(*i).is_some_and(|e| e.is_html("style")))
-            .map(|i| (i.0, d.text_content(i)))
-            .collect()
-    });
-    // AETHERDEBT SR93: a `<style>` CSP refuses (style-src-elem, nonce / hash) is not applied here
-    // either (the load-time collection in lib.rs applies the same gate).
-    let mut sheets: Vec<String> =
-        styles.into_iter().filter(|(el, text)| crate::security::style_element_allowed(*el, text)).map(|(_, t)| t).collect();
+pub(crate) fn current_sheets() -> Vec<String> {
+    let mut sheets: Vec<String> = style_element_sheets(&dom::node_ref(dom::main_doc())); // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the one collector (tail block)
     sheets.extend(page(|p| p.external_css.clone()));
     sheets
 }
@@ -3859,4 +3849,109 @@ fn minmax_computed(el: usize, v: &str) -> String {
     let (f, rf) = (fs(el), root.map_or(16.0, fs));
     let cx = layout_core::css::ParseCx { viewport: crate::css::parse_cx().viewport, font: (f, rf, f * 0.5, f * 0.5), container: (None, None) };
     layout_core::css::parse_px(v, &cx).map_or_else(|| v.to_string(), |px| format!("{}px", trim_num(px as f64)))
+}
+
+// ---- AETHERSTYLEELEMENTSCRIPTINSERTED (LEDGER SR1240): the one style-element collector and the style dirty flag (named tail block) ----
+
+thread_local! {
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the documents (`layout::doc_key`) whose style elements a script changed since
+    /// their sheets were last collected (engine-isolated like css/mod.rs `note_change`), and the re-collects relayout ran.
+    static STYLE_DIRTY: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static RECOLLECTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): THE collector of a document's style-element sheet texts in tree order, read by the
+/// load path, relayout's re-collect and the CSSOM road: every `style` element (any namespace, as the load path's type selector
+/// matched; HTML §4.2.6) whose `type` is empty or `text/css`, its text inside `@media <list> { }` when its `media` is not empty
+/// or `all` (as stylesheets.rs `sheetText` wraps a constructed sheet); AETHERDEBT SR93: a `<style>` CSP refuses
+/// (style-src-elem, nonce / hash) is left out, checked after the arena borrow ends.
+pub(crate) fn style_element_sheets(root: &crate::dom::NodeRef) -> Vec<String> {
+    let styles: Vec<(usize, String, Option<String>)> = root.with_doc(|d, r| {
+        d.descendants(r)
+            .filter_map(|i| d.element(i).filter(|e| e.local == "style").map(|e| (i, e)))
+            .filter(|(_, e)| e.attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
+            .map(|(i, e)| (i.0, d.text_content(i), e.attr("media").map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"))))
+            .collect()
+    });
+    styles
+        .into_iter()
+        .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
+        .map(|(_, text, media)| match media {
+            Some(m) => format!("@media {m} {{\n{text}\n}}"),
+            None => text,
+        })
+        .collect()
+}
+
+fn is_style_el(d: &html_core::Document, id: NodeId) -> bool {
+    d.element(id).is_some_and(|e| e.local == "style")
+}
+
+/// `id` or an element under it is a `style` element.
+fn holds_style_el(d: &html_core::Document, id: NodeId) -> bool {
+    is_style_el(d, id) || d.descendants(id).any(|i| is_style_el(d, i))
+}
+
+fn style_doc_key() -> Option<usize> {
+    page(|p| p.doc.clone()).as_ref().and_then(crate::layout::doc_key)
+}
+
+fn mark_style_dirty() {
+    let Some(k) = style_doc_key() else { return };
+    STYLE_DIRTY.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.contains(&k) {
+            s.push(k);
+        }
+    });
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): js/dom.rs `restyle_root`, on every recorded change: a text change whose parent is a
+/// `style`, an attribute change on a `style` (both O(1)), a child-list change of a `style`, or added nodes holding one (one
+/// pass over the added subtrees) mark the page's style sheets stale.
+pub(crate) fn style_change(change: &crate::css::Change) {
+    use crate::css::Change;
+    let hit = with_doc(|d| match change {
+        Change::Text { node } => d.parent(NodeId(*node)).is_some_and(|p| is_style_el(d, p)),
+        Change::Attribute { el, .. } => is_style_el(d, NodeId(*el)),
+        Change::Children { parent, added } => is_style_el(d, NodeId(*parent)) || added.iter().any(|&n| holds_style_el(d, NodeId(n))),
+    });
+    if hit {
+        mark_style_dirty();
+    }
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): js/dom.rs `detach_node` (every removal and move): a node leaving a `style`, or a
+/// subtree holding one, marks the page's style sheets stale (a removal's `Change` does not name the removed node).
+pub(crate) fn style_detaching(node: usize) {
+    if with_doc(|d| d.parent(NodeId(node)).is_some_and(|p| is_style_el(d, p)) || holds_style_el(d, NodeId(node))) {
+        mark_style_dirty();
+    }
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): relayout: true (and cleared) when this page's style elements changed since the last
+/// collection; counts a re-collect.
+pub(crate) fn take_style_dirty() -> bool {
+    let taken = take_style_dirty_quiet();
+    if taken {
+        RECOLLECTS.with(|c| c.set(c.get() + 1));
+    }
+    taken
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the load path: its collection already saw every parse-time change.
+pub(crate) fn take_style_dirty_quiet() -> bool {
+    let Some(k) = style_doc_key() else { return false };
+    STYLE_DIRTY.with(|s| {
+        let mut s = s.borrow_mut();
+        let had = s.contains(&k);
+        s.retain(|&x| x != k);
+        had
+    })
+}
+
+/// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the re-collects relayout ran on this thread (tests).
+#[cfg(test)]
+pub(crate) fn style_recollects() -> u64 {
+    RECOLLECTS.with(|c| c.get())
 }
