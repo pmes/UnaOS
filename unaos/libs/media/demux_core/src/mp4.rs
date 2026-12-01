@@ -1112,9 +1112,9 @@ fn chpl_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> { // STRIACHAPT
 
 // ---- STRIACHAPTERSQTPROBE (LEDGER SR10149): a QuickTime chapter track read back (named tail block) ----
 // NLE-CHAPTERS-QT-PROBE: a trak's `tref/chap` names the chapter track; that track's samples (read by the demuxer's own
-// `parse_moov` / `build_table`) are QuickTime text / tx3g samples: a u16 BE length, then the title bytes (UTF-8, lossy).
+// `parse_moov` / `build_table`) are QuickTime text / tx3g samples: a u16 BE length, then the title bytes (decoded by `chap_title`, STRIACHAPTERSQTMORE SR10184).
 // Each sample gives (start ns, title, Some(end ns)) from its pts and duration. `chpl` wins when the file has one, so every
-// file read before reads the same. Not read: chapter samples inside `moof`, UTF-16 titles, the `encd` atom.
+// file read before reads the same. STRIACHAPTERSQTMORE (SR10184): samples in `moof` read through `parse_moof`; UTF-16 (BOM, or `encd` UTF-16BE / LE) titles decoded.
 
 /// STRIACHAPTERSMKV (SR9096) / STRIACHAPTERSQTPROBE (SR10149): the file's chapters as (start ns, title, end ns): its
 /// `chpl`, else its QuickTime chapter track; empty when it has neither.
@@ -1127,14 +1127,15 @@ pub fn chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
 }
 
 /// STRIACHAPTERSQTPROBE (SR10149): the chapter track a `tref/chap` names, one triple per sample, in file order. A sample
-/// cut short or outside the file keeps the chapters read so far; a moov `parse_moov` refuses gives none.
+/// cut short or outside the file keeps the chapters read so far; a moov `parse_moov` refuses gives none. The movie's `moof`s are walked too (STRIACHAPTERSQTMORE SR10184).
 fn qt_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
     let mut out = Vec::new();
     let top = boxes_partial(data);
     let Some(moov) = child(&top, b"moov") else { return out };
     let Ok(kids) = children(data, moov) else { return out };
     let Some(id) = kids.iter().filter(|b| &b.kind == b"trak").find_map(|t| chap_ref(data, t)) else { return out };
-    let Ok(m) = parse_moov(data, moov) else { return out };
+    let Ok(mut m) = parse_moov(data, moov) else { return out };
+    qt_moofs(data, &top, &mut m); // STRIACHAPTERSQTMORE (SR10184): chapter samples a moof carries
     let Some(t) = m.traks.iter().find(|t| t.track.id == id) else { return out };
     for s in &t.samples {
         let from = s.offset as usize;
@@ -1144,7 +1145,7 @@ fn qt_chapters(data: &[u8]) -> Vec<(i64, String, Option<i64>)> {
         let Ok(title) = r.bytes(len as usize) else { break };
         let start = t.track.timebase.to_ns(s.pts);
         let end = t.track.timebase.to_ns(s.pts.saturating_add(s.duration.min(i64::MAX as u64) as i64));
-        out.push((start, String::from_utf8_lossy(title).into_owned(), Some(end)));
+        out.push((start, chap_title(bytes, title), Some(end)));
     }
     out
 }
@@ -1156,4 +1157,43 @@ fn chap_ref(data: &[u8], trak: &BoxHeader) -> Option<u32> {
     let refs = children(data, tref).ok()?;
     let chap = child(&refs, b"chap")?;
     body(data, chap).u32().ok()
+}
+
+// ---- STRIACHAPTERSQTMORE (LEDGER SR10184): chapter samples in moof, UTF-16 and encd titles (named tail block) ----
+// NLE-CHAPTERS-QT-PROBE-MORE: the chapter track's samples a `moof` carries reach `qt_chapters` through the demuxer's own
+// `parse_moof`; a title starting with a BOM (FE FF big-endian, FF FE little-endian) reads as UTF-16; with no BOM, an `encd`
+// atom after the title naming the CFString constants UTF-16BE (0x10000100) or UTF-16LE (0x14000100) reads as UTF-16 too.
+// Every other `encd` value (ffmpeg's 0x100 included) and no `encd` read as UTF-8, lossy, as before. A moof `parse_moof`
+// refuses ends the walk with nothing said: the samples read so far stay (owed NLE-CHAPTERS-QT-MOOF-REFUSED).
+
+/// STRIACHAPTERSQTMORE (SR10184): every top-level `moof` through [`parse_moof`], in file order, onto the moov's traks.
+fn qt_moofs(data: &[u8], top: &[BoxHeader], m: &mut Moov) {
+    for f in top.iter().filter(|b| &b.kind == b"moof") {
+        if parse_moof(data, f, &mut m.traks, &m.trex).is_err() {
+            break;
+        }
+    }
+}
+
+/// STRIACHAPTERSQTMORE (SR10184): one chapter sample's title: the BOM first, then the `encd` atom after the title.
+fn chap_title(sample: &[u8], title: &[u8]) -> String {
+    let atoms = boxes(sample, 2 + title.len(), sample.len()).unwrap_or_default();
+    let encd = child(&atoms, b"encd").and_then(|e| body(sample, e).u32().ok());
+    match (title, encd) {
+        ([0xFE, 0xFF, rest @ ..], _) => utf16(rest, true),
+        ([0xFF, 0xFE, rest @ ..], _) => utf16(rest, false),
+        (_, Some(0x1000_0100)) => utf16(title, true),
+        (_, Some(0x1400_0100)) => utf16(title, false),
+        _ => String::from_utf8_lossy(title).into_owned(),
+    }
+}
+
+/// STRIACHAPTERSQTMORE (SR10184): UTF-16 bytes as a string; a bad unit or an odd trailing byte becomes U+FFFD.
+fn utf16(b: &[u8], be: bool) -> String {
+    let units = b.chunks_exact(2).map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) });
+    let mut s: String = core::char::decode_utf16(units).map(|r| r.unwrap_or(core::char::REPLACEMENT_CHARACTER)).collect();
+    if b.len() % 2 == 1 {
+        s.push(core::char::REPLACEMENT_CHARACTER);
+    }
+    s
 }

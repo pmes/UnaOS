@@ -115,7 +115,7 @@ fn main() {
         return;
     }
     if args.first().map(String::as_str) == Some("stats") { stats_verb(&args[1..]); return; } if args.first().map(String::as_str) == Some("size") { size_verb(&args[1..]); return; } if args.first().map(String::as_str) == Some("marks") { marks_verb(&args[1..]); return; } // STRIACLIRANGETC (SR9186): `nle marks <edl>` prints the marks, range and markers as one JSON line (file tail); NLESIZEPOLICYUI (SR402): the reel's size policy into the EDL (file tail); STRIATIMELINEINFO (SR9228): the document's facts as one JSON line (file tail)
-    if args.first().map(String::as_str) == Some("completions") { let sh = value(&mut args[1..].iter(), "completions"); print!("{}", completions(&sh).unwrap_or_else(|| bad("completions", &sh, "one of bash|zsh|fish"))); return; } if args.first().map(String::as_str) == Some("frame") { frame_verb(&args[1..]); return; } // STRIAEXPORTFRAME (SR830): the frame at a tick as a PNG (file tail)
+    if args.first().map(String::as_str) == Some("completions") { let sh = value(&mut args[1..].iter(), "completions"); print!("{}", completions(&sh).unwrap_or_else(|| bad("completions", &sh, "one of bash|zsh|fish"))); return; } if args.first().map(String::as_str) == Some("frame") && !help_asked(&args) { frame_verb(&args[1..]); return; } // STRIAEXPORTFRAME (SR830): the frame at a tick as a PNG (file tail); STRIAFRAMECLIVERB (SR10188): `nle frame --help` is the help road
     if help_asked(&args) { usage_to(&mut std::io::stdout(), 0) } verb_hint(&args); let (Some(verb), Some(edl_path)) = (args.first(), args.get(1)) else { usage() }; // NLECLIREFUSALSBYNAME (SR801): `nle help` / `--help` / `<verb> --help` print the usage on stdout, exit 0 (file tail); NLECLIPASS2VALUE (SR821): `nle completions <shell>` prints the script on stdout, exit 0 (file tail)
     let (mut fps, mut out, mut srcs) = (25u32, None::<String>, Vec::new());
     let (mut video, mut audio) = ("png".to_string(), "wav".to_string());
@@ -398,10 +398,10 @@ fn num<T: std::str::FromStr>(it: &mut std::slice::Iter<'_, String>, flag: &str) 
 }
 
 /// NLECLIREFUSALSBYNAME (SR801, NLE-CLI-HELP): a person asked for the usage — `nle help`, `nle --help`, or
-/// `nle <schedule|render|export> --help`.
+/// `nle <schedule|render|export|frame> --help` (STRIAFRAMECLIVERB SR10188: `frame`).
 fn help_asked(args: &[String]) -> bool {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    matches!(a.as_slice(), ["help" | "--help", ..] | ["schedule" | "render" | "export", "--help", ..])
+    matches!(a.as_slice(), ["help" | "--help", ..] | ["schedule" | "render" | "export" | "frame", "--help", ..])
 }
 
 /// NLECLIREFUSALSBYNAME (SR801): THE usage text, to `w`, then exit `code` (`usage()`: stderr, 2; the help road: stdout, 0).
@@ -428,7 +428,7 @@ const FLAGS: [&str; 28] = [
 ];
 
 /// NLECLIDIDYOUMEAN (SR816): the words `main` reads as its first argument, in the usage's order (NLECLIPASS2VALUE SR821: `completions`).
-const VERBS: [&str; 10] = ["schedule", "render", "export", "size", "stats", "--make-src", "completions", "marks", "help", "--help"]; // STRIACLIRANGETC (SR9186): `marks`
+const VERBS: [&str; 11] = ["schedule", "render", "export", "size", "stats", "--make-src", "completions", "marks", "frame", "help", "--help"]; // STRIACLIRANGETC (SR9186): `marks`; STRIAFRAMECLIVERB (SR10188): `frame`
 
 /// NLECLIDIDYOUMEAN (SR816): the farthest a word may be from a candidate and still be named (git's autocorrect suggests
 /// within a bound too; ours is plain distance, ONE candidate).

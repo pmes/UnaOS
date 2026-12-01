@@ -2538,3 +2538,91 @@ mod striachaptersqtprobe_kats {
         assert!(crate::mp4::chapters(&qt_movie(2, Some(1_000_000), &[])).is_empty(), "the chunk lies past the file");
     }
 }
+
+// ---- STRIACHAPTERSQTMORE (LEDGER SR10184): chapter samples in moof, UTF-16 and encd titles (named tail block) ----
+
+#[cfg(test)]
+mod striachaptersqtmore_kats {
+    use super::*;
+    use alloc::string::String;
+    use alloc::vec;
+
+    /// A hand-built movie as SR10149's `qt_movie`: trak 1 (soun, no samples, `tref/chap` -> 2) and trak 2 (text, timescale
+    /// 1000) whose two samples `s1` / `s2` last 3000 and 5000. Progressive: trak 2's stbl holds them, in the mdat after ftyp.
+    /// `frag`: trak 2's stbl is empty and one moof (mfhd; traf: tfhd default-base-is-moof id 2, tfdt 0, trun data offset +
+    /// duration + size) carries them, in the mdat after it.
+    fn qt_text(s1: &[u8], s2: &[u8], frag: bool) -> Vec<u8> {
+        let ftyp = bx(b"ftyp", b"isom\0\0\x02\0isom");
+        let samples = cat(&[s1, s2]);
+        let mdat = bx(b"mdat", &samples);
+        let (n1, n2) = (s1.len() as u32, s2.len() as u32);
+        let mvhd = fbx(b"mvhd", 0, 0, &cat(&[&[0u8; 8], &1000u32.to_be_bytes(), &8000u32.to_be_bytes(), &[0u8; 80]]));
+        let tkhd = |id: u32| fbx(b"tkhd", 0, 0, &cat(&[&[0u8; 8], &id.to_be_bytes(), &[0u8; 72]]));
+        let mdhd = fbx(b"mdhd", 0, 0, &cat(&[&[0u8; 8], &1000u32.to_be_bytes(), &8000u32.to_be_bytes(), &[0u8; 4]]));
+        let hdlr = |h: &[u8; 4]| fbx(b"hdlr", 0, 0, &cat(&[&[0u8; 4], h, &[0u8; 13]]));
+        let empty = bx(b"stbl", &fbx(b"stsz", 0, 0, &[0u8; 8]));
+        let off = (ftyp.len() + 8) as u32;
+        let full = bx(
+            b"stbl",
+            &cat(&[
+                &fbx(b"stts", 0, 0, &cat(&[&2u32.to_be_bytes(), &1u32.to_be_bytes(), &3000u32.to_be_bytes(), &1u32.to_be_bytes(), &5000u32.to_be_bytes()])),
+                &fbx(b"stsz", 0, 0, &cat(&[&0u32.to_be_bytes(), &2u32.to_be_bytes(), &n1.to_be_bytes(), &n2.to_be_bytes()])),
+                &fbx(b"stsc", 0, 0, &cat(&[&1u32.to_be_bytes(), &1u32.to_be_bytes(), &2u32.to_be_bytes(), &1u32.to_be_bytes()])),
+                &fbx(b"stco", 0, 0, &cat(&[&1u32.to_be_bytes(), &off.to_be_bytes()])),
+            ]),
+        );
+        let stbl2 = if frag { &empty } else { &full };
+        let tref = bx(b"tref", &bx(b"chap", &2u32.to_be_bytes()));
+        let trak1 = bx(b"trak", &cat(&[&tkhd(1), &tref, &bx(b"mdia", &cat(&[&mdhd, &hdlr(b"soun"), &bx(b"minf", &empty)]))]));
+        let trak2 = bx(b"trak", &cat(&[&tkhd(2), &bx(b"mdia", &cat(&[&mdhd, &hdlr(b"text"), &bx(b"minf", stbl2)]))]));
+        let moov = bx(b"moov", &cat(&[&mvhd, &trak1, &trak2]));
+        if !frag {
+            return cat(&[&ftyp, &mdat, &moov]);
+        }
+        // Hand-worked: mfhd 16, tfhd 16, tfdt 16, trun 8 + 4 + 4 + 4 + 2 x 8 = 36, traf 8 + 68 = 76, moof 8 + 16 + 76 = 100;
+        // the samples begin 100 + 8 bytes past the moof's start.
+        let mfhd = fbx(b"mfhd", 0, 0, &1u32.to_be_bytes());
+        let tfhd = fbx(b"tfhd", 0, 0x02_0000, &2u32.to_be_bytes());
+        let tfdt = fbx(b"tfdt", 0, 0, &0u32.to_be_bytes());
+        let trun = fbx(b"trun", 0, 0x301, &cat(&[&2u32.to_be_bytes(), &108u32.to_be_bytes(), &3000u32.to_be_bytes(), &n1.to_be_bytes(), &5000u32.to_be_bytes(), &n2.to_be_bytes()]));
+        let moof = bx(b"moof", &cat(&[&mfhd, &bx(b"traf", &cat(&[&tfhd, &tfdt, &trun]))]));
+        assert_eq!(moof.len(), 100, "hand-worked moof length");
+        cat(&[&ftyp, &moov, &moof, &mdat])
+    }
+
+    /// (0, a, 3 s) and (3 s, b, 8 s): the two samples' starts and ends at timescale 1000 (hand-worked).
+    fn two(a: &str, b: &str) -> Vec<(i64, String, Option<i64>)> {
+        vec![(0i64, String::from(a), Some(3_000_000_000i64)), (3_000_000_000, String::from(b), Some(8_000_000_000))]
+    }
+
+    /// STRIACHAPTERSQTMORE (written, not run): a big-endian BOM title and a little-endian BOM title read as UTF-16
+    /// (they read as replacement marks and NULs before).
+    #[test]
+    fn striachaptersqtmore_utf16_bom_titles() {
+        let intro = [0, 12, 0xFE, 0xFF, 0, b'I', 0, b'n', 0, b't', 0, b'r', 0, b'o'];
+        let main = [0, 10, 0xFF, 0xFE, b'M', 0, b'a', 0, b'i', 0, b'n', 0];
+        let file = qt_text(&intro, &main, false);
+        assert_eq!(crate::mp4::chapters(&file), two("Intro", "Main"));
+        assert_eq!(crate::facts::chapters_of(&file), two("Intro", "Main"));
+    }
+
+    /// STRIACHAPTERSQTMORE (written, not run): an `encd` naming CFString UTF-16BE (0x10000100) reads a BOM-less title as
+    /// UTF-16; ffmpeg's `encd` 0x100 keeps the UTF-8 reading; a BOM with an odd byte after it reads U+FFFD.
+    #[test]
+    fn striachaptersqtmore_encd_titles() {
+        let ete = cat(&[&[0, 6, 0, 0xC9, 0, b't', 0, 0xE9], &bx(b"encd", &0x1000_0100u32.to_be_bytes())]);
+        let main = cat(&[&[0, 4], b"Main", &bx(b"encd", &0x0000_0100u32.to_be_bytes())]);
+        assert_eq!(crate::mp4::chapters(&qt_text(&ete, &main, false)), two("\u{C9}t\u{E9}", "Main"));
+        let odd = [0, 3, 0xFE, 0xFF, 0x41];
+        assert_eq!(crate::mp4::chapters(&qt_text(&odd, &main, false)), two("\u{FFFD}", "Main"));
+    }
+
+    /// STRIACHAPTERSQTMORE (written, not run): the chapter samples a moof carries are read through `parse_moof` (none
+    /// before: the moov's table is empty).
+    #[test]
+    fn striachaptersqtmore_moof_samples() {
+        let intro = cat(&[&[0, 5], b"Intro"]);
+        let main = cat(&[&[0, 4], b"Main"]);
+        assert_eq!(crate::mp4::chapters(&qt_text(&intro, &main, true)), two("Intro", "Main"));
+    }
+}
