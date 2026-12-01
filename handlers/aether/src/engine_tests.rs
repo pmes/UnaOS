@@ -30059,6 +30059,1731 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "oe:5:true:number", 200), "oe:5:true:number");
     }
 
+    // ---- AETHERAUDITCANVASSVG (LEDGER SR1286): Canvas 2D and SVG patterns probed against Chromium's answers (named tail block) ----
+    // Every `Chromium 158` value was MEASURED in the container's headless Chromium 158.0.8127.36 (Playwright, no network:
+    // `--host-resolver-rules` mapping every host but 127.0.0.1 to NOTFOUND, every non-local request aborted and asserted
+    // absent) on the byte-identical page each helper builds: `audit_css_engine`'s 400x200 page, `live_loop_engine`'s 400x300.
+
+    /// AETHERAUDITCANVASSVG (SR1286): the scratch canvas every `audit_gfx_cv` probe starts with: a detached 100x100
+    /// canvas `C`, its context `X`, and `P(x, y)` answering that pixel's RGBA as `r,g,b,a`.
+    const AUDIT_GFX_CV: &str = "var C = document.createElement('canvas'); C.width = 100; C.height = 100; var X = C.getContext('2d'); function P(x, y) { return Array.from(X.getImageData(x, y, 1, 1).data).join(); } ";
+
+    /// AETHERAUDITCANVASSVG (SR1286): `code` (a function body) run on an `audit_css_engine` page holding `body`, through
+    /// `audit_js_probe` (a throw answers `throw:<error>`).
+    fn audit_gfx_js(body: &str, code: &str) -> String {
+        let mut e = audit_css_engine("", body);
+        audit_js_probe(&mut e, &format!("(function () {{ {code} }})()"))
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): `audit_gfx_js` on an empty page with the `AUDIT_GFX_CV` scratch canvas in scope.
+    fn audit_gfx_cv(code: &str) -> String {
+        audit_gfx_js("", &format!("{AUDIT_GFX_CV}{code}"))
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): the surface's (r, g, b) at each point after `pre` (a script, may be empty) and a frame.
+    fn audit_gfx_px(css: &str, body: &str, pre: &str, pts: &[(usize, usize)]) -> Vec<(u8, u8, u8)> {
+        let mut e = audit_css_engine(css, body);
+        if !pre.is_empty() {
+            js_page_eval(&mut e, &format!("{pre}; ''"));
+        }
+        e.render_frame();
+        pts.iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect()
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): every sampled pixel within `tol` per channel of Chromium's.
+    fn audit_gfx_near(got: &[(u8, u8, u8)], want: &[(u8, u8, u8)], tol: u8) -> bool {
+        got.len() == want.len()
+            && got.iter().zip(want).all(|(g, w)| g.0.abs_diff(w.0) <= tol && g.1.abs_diff(w.1) <= tol && g.2.abs_diff(w.2) <= tol)
+    }
+
+    /// AETHERAUDITCANVASSVG (SR1286): `got` and `want` split on `, / | :` token by token: numbers within `tol`, the rest equal.
+    fn audit_gfx_nums(got: &str, want: &str, tol: f64) -> bool {
+        let split = |s: &str| s.split([',', '/', '|', ':']).map(str::to_string).collect::<Vec<_>>();
+        let (g, w) = (split(got), split(want));
+        g.len() == w.len()
+            && g.iter().zip(&w).all(|(a, b)| match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+                (Ok(x), Ok(y)) => (x - y).abs() <= tol,
+                _ => a == b,
+            })
+    }
+
+    /// (1) getContext('2d') answers a CanvasRenderingContext2D, the same object twice, whose `canvas` is the element. Chromium 158: `true:true:true`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_identity() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c"></canvas>"##, r##"var c = document.getElementById('c'); var a = c.getContext('2d'); return (a instanceof CanvasRenderingContext2D) + ':' + (a === c.getContext('2d')) + ':' + (a.canvas === c);"##), r##"true:true:true"##);
+    }
+
+    /// (1) getContextAttributes() alpha: default true, `{alpha: false}` false. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_context_attributes() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var a = document.createElement('canvas').getContext('2d').getContextAttributes().alpha; var b = document.createElement('canvas').getContext('2d', { alpha: false }).getContextAttributes().alpha; return a + ':' + b;"##), r##"true:false"##);
+    }
+
+    /// (27) getContext with an unknown id answers null. Chromium 158: `null`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_unknown_null() {
+        assert_eq!(audit_gfx_js(r##""##, r##"return String(document.createElement('canvas').getContext('bogus'));"##), r##"null"##);
+    }
+
+    /// (27) getContext('webgl') answers a context or null without throwing. Chromium 158: `object`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_webgl_no_throw() {
+        let got = audit_gfx_js(r##""##, r##"var g = document.createElement('canvas').getContext('webgl'); return g === null ? 'null' : typeof g;"##);
+        assert!(["object", "null"].contains(&got.as_str()), "{got}");
+    }
+
+    /// (27) a canvas holding a webgl context answers null for '2d' (when webgl exists). Chromium 158: `null`.
+    #[test]
+    fn audit_gfx_canvas_getcontext_2d_after_webgl_null() {
+        let got = audit_gfx_js(r##""##, r##"var c = document.createElement('canvas'); var g = c.getContext('webgl'); if (!g) return 'nowebgl'; return String(c.getContext('2d'));"##);
+        assert!(["null", "nowebgl"].contains(&got.as_str()), "{got}");
+    }
+
+    /// (2) a bare canvas is 300x150 as bitmap and as box. Chromium 158: `300x150:300x150`.
+    #[test]
+    fn audit_gfx_canvas_default_size() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c"></canvas>"##, r##"var c = document.getElementById('c'); var r = c.getBoundingClientRect(); return c.width + 'x' + c.height + ':' + r.width + 'x' + r.height;"##), r##"300x150:300x150"##);
+    }
+
+    /// (3) width/height attributes set the bitmap, CSS sets the box. Chromium 158: `10x20:100x50`.
+    #[test]
+    fn audit_gfx_canvas_attrs_vs_css_size() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="10" height="20" style="width:100px;height:50px"></canvas>"##, r##"var c = document.getElementById('c'); var r = c.getBoundingClientRect(); return c.width + 'x' + c.height + ':' + r.width + 'x' + r.height;"##), r##"10x20:100x50"##);
+    }
+
+    /// (3) a 10x10 bitmap in a 100x100 box: a fillRect(0,0,5,5) covers the box's top-left quarter. Chromium 158: [[255,0,0],[255,255,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_canvas_bitmap_scaled_on_screen() {
+        let got = audit_gfx_px(r##""##, r##"<canvas id="c" width="10" height="10" style="width:100px;height:100px;display:block"></canvas><script>var x = document.getElementById('c').getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 5, 5);</script>"##, r##""##, &[(25, 25), (75, 75), (75, 25)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (3) assigning width (even the same value) clears the bitmap. Chromium 158: `0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_width_set_clears() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 10, 10); C.width = C.width; return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (3) assigning width resets the context state (fillStyle back to #000000). Chromium 158: `#000000:50`.
+    #[test]
+    fn audit_gfx_canvas_width_set_resets_state() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; C.width = 50; return X.fillStyle + ':' + C.width;"##);
+        assert!(audit_gfx_nums(&got, r##"#000000:50"##, 3.0), "{got}");
+    }
+
+    /// (4) fillRect fills its rect. Chromium 158: `0,128,255,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_fillrect_pixel() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'rgb(0, 128, 255)'; X.fillRect(10, 10, 20, 20); return P(20, 20) + '/' + P(40, 40);"##);
+        assert!(audit_gfx_nums(&got, r##"0,128,255,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (4) strokeRect(10.5,10.5,20,20) lineWidth 1 inks the edge, not the middle. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_strokerect_pixel() {
+        let got = audit_gfx_cv(r##"X.strokeStyle = 'red'; X.strokeRect(10.5, 10.5, 20, 20); return P(10, 20) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (4) clearRect clears to transparent black. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_clearrect_pixel() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 50, 50); X.clearRect(10, 10, 10, 10); return P(15, 15) + '/' + P(30, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (5) fillStyle and strokeStyle default to #000000. Chromium 158: `#000000:#000000`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_default() {
+        let got = audit_gfx_cv(r##"return X.fillStyle + ':' + X.strokeStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#000000:#000000"##, 3.0), "{got}");
+    }
+
+    /// (5) a named colour reads back as hex. Chromium 158: `#ff0000`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_named() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#ff0000"##, 3.0), "{got}");
+    }
+
+    /// (5) #abc reads back as #aabbcc. Chromium 158: `#aabbcc`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_hex_short() {
+        let got = audit_gfx_cv(r##"X.fillStyle = '#ABC'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#aabbcc"##, 3.0), "{got}");
+    }
+
+    /// (5) an alpha colour reads back as rgba(). Chromium 158: `rgba(0, 0, 255, 0.5)`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_rgba() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'rgba(0,0,255,0.5)'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(0, 0, 255, 0.5)"##, 3.0), "{got}");
+    }
+
+    /// (5) hsl() reads back as hex. Chromium 158: `#00ff00`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_hsl() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'hsl(120, 100%, 50%)'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#00ff00"##, 3.0), "{got}");
+    }
+
+    /// (5) `transparent` reads back as rgba(0, 0, 0, 0). Chromium 158: `rgba(0, 0, 0, 0)`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_transparent() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'transparent'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(0, 0, 0, 0)"##, 3.0), "{got}");
+    }
+
+    /// (5) an invalid colour leaves the previous value. Chromium 158: `#ff0000`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillStyle = 'notacolour'; return X.fillStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#ff0000"##, 3.0), "{got}");
+    }
+
+    /// (5) a gradient assigned reads back as the same CanvasGradient. Chromium 158: `true:true`.
+    #[test]
+    fn audit_gfx_canvas_fillstyle_gradient_object() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 10, 0); X.fillStyle = g; return (X.fillStyle === g) + ':' + (g instanceof CanvasGradient);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true"##, 3.0), "{got}");
+    }
+
+    /// (5) strokeStyle rgb with spaces and percentages reads back as hex. Chromium 158: `#ff0000`.
+    #[test]
+    fn audit_gfx_canvas_strokestyle_rgb_spaces() {
+        let got = audit_gfx_cv(r##"X.strokeStyle = 'rgb(100%, 0%, 0%)'; return X.strokeStyle;"##);
+        assert!(audit_gfx_nums(&got, r##"#ff0000"##, 3.0), "{got}");
+    }
+
+    /// (6) globalAlpha 0.5 red over transparent reads back 255,0,0,128. Chromium 158: `255,0,0,128`.
+    #[test]
+    fn audit_gfx_canvas_global_alpha_blend() {
+        let got = audit_gfx_cv(r##"X.globalAlpha = 0.5; X.fillStyle = 'red'; X.fillRect(0, 0, 10, 10); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,128"##, 3.0), "{got}");
+    }
+
+    /// (6) globalAlpha 2 and -1 are ignored. Chromium 158: `0.25`.
+    #[test]
+    fn audit_gfx_canvas_global_alpha_out_of_range() {
+        let got = audit_gfx_cv(r##"X.globalAlpha = 0.25; X.globalAlpha = 2; X.globalAlpha = -1; return X.globalAlpha;"##);
+        assert!(audit_gfx_nums(&got, r##"0.25"##, 3.0), "{got}");
+    }
+
+    /// (6) globalAlpha 0.5 blue over opaque red blends to 128,0,127,255. Chromium 158: `127,0,128,255`.
+    #[test]
+    fn audit_gfx_canvas_global_alpha_over_opaque() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 10, 10); X.globalAlpha = 0.5; X.fillStyle = 'blue'; X.fillRect(0, 0, 10, 10); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"127,0,128,255"##, 3.0), "{got}");
+    }
+
+    /// (7) line defaults: lineWidth 1, butt, miter, miterLimit 10. Chromium 158: `1,butt,miter,10`.
+    #[test]
+    fn audit_gfx_canvas_line_defaults() {
+        let got = audit_gfx_cv(r##"return [X.lineWidth, X.lineCap, X.lineJoin, X.miterLimit].join();"##);
+        assert!(audit_gfx_nums(&got, r##"1,butt,miter,10"##, 3.0), "{got}");
+    }
+
+    /// (7) lineWidth 0 / -1 and an unknown lineCap are ignored. Chromium 158: `4:round`.
+    #[test]
+    fn audit_gfx_canvas_line_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.lineWidth = 0; X.lineWidth = -1; X.lineCap = 'round'; X.lineCap = 'pointy'; return X.lineWidth + ':' + X.lineCap;"##);
+        assert!(audit_gfx_nums(&got, r##"4:round"##, 3.0), "{got}");
+    }
+
+    /// (7) a 10-wide horizontal line inks 5 px either side. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_thick_stroke() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 10; X.strokeStyle = 'red'; X.beginPath(); X.moveTo(10, 50); X.lineTo(90, 50); X.stroke(); return P(50, 46) + '/' + P(50, 58);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (7) lineCap square extends half the width past the end; butt does not. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_cap_square() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 10; X.lineCap = 'square'; X.beginPath(); X.moveTo(20, 20); X.lineTo(50, 20); X.stroke(); X.lineCap = 'butt'; X.beginPath(); X.moveTo(20, 60); X.lineTo(50, 60); X.stroke(); return P(53, 20) + '/' + P(53, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (7) lineCap round inks a half disc past the end. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_cap_round() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 20; X.lineCap = 'round'; X.beginPath(); X.moveTo(20, 50); X.lineTo(50, 50); X.stroke(); return P(56, 50) + '/' + P(58, 41);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (7) a right-angle miter join fills the outer corner; bevel leaves it empty. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_join_bevel_vs_miter() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 20; X.beginPath(); X.moveTo(10, 30); X.lineTo(40, 30); X.lineTo(40, 60); X.stroke(); X.lineJoin = 'bevel'; X.beginPath(); X.moveTo(55, 30); X.lineTo(85, 30); X.lineTo(85, 60); X.stroke(); return P(48, 22) + '/' + P(93, 22);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (8) setLineDash([5, 10]) reads back 5,10; an odd list is doubled. Chromium 158: `5,10/3,3`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_readback() {
+        let got = audit_gfx_cv(r##"X.setLineDash([5, 10]); var a = X.getLineDash().join(); X.setLineDash([3]); return a + '/' + X.getLineDash().join();"##);
+        assert!(audit_gfx_nums(&got, r##"5,10/3,3"##, 3.0), "{got}");
+    }
+
+    /// (8) a list with a negative is ignored. Chromium 158: `4,2`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_negative_ignored() {
+        let got = audit_gfx_cv(r##"X.setLineDash([4, 2]); X.setLineDash([1, -1]); return X.getLineDash().join();"##);
+        assert!(audit_gfx_nums(&got, r##"4,2"##, 3.0), "{got}");
+    }
+
+    /// (8) a [10, 10] dashed line inks the dash and leaves the gap. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_gap_empty() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.setLineDash([10, 10]); X.beginPath(); X.moveTo(0, 50); X.lineTo(100, 50); X.stroke(); return P(5, 50) + '/' + P(15, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (8) lineDashOffset 10 shifts the pattern by one dash. Chromium 158: `10:0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_offset() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.setLineDash([10, 10]); X.lineDashOffset = 10; X.beginPath(); X.moveTo(0, 50); X.lineTo(100, 50); X.stroke(); return X.lineDashOffset + ':' + P(5, 50) + '/' + P(15, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"10:0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) rect() then fill(). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_rect_fill() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(20, 20, 30, 30); X.fill(); return P(35, 35) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) arc(50,50,30,0,2π) fills the disc, not its bbox corner. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_arc_full_circle() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI * 2); X.fill(); return P(50, 50) + '/' + P(24, 24);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) arc(50,50,30,0,π) clockwise fills the lower half; anticlockwise the upper. Chromium 158: `0,0,0,255/0,0,0,0|0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_arc_anticlockwise() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI); X.fill(); var a = P(50, 70) + '/' + P(50, 30); X.clearRect(0, 0, 100, 100); X.beginPath(); X.arc(50, 50, 30, 0, Math.PI, true); X.fill(); return a + '|' + P(50, 70) + '/' + P(50, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0|0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) arcTo rounds a corner: the square's corner pixel stays empty. Chromium 158: `0,0,0,255/0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_arcto() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.moveTo(10, 90); X.lineTo(10, 10); X.arcTo(90, 10, 90, 90, 40); X.lineTo(90, 90); X.closePath(); X.fill(); return P(12, 12) + '/' + P(50, 50) + '/' + P(88, 12);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) ellipse(50,50,40,20) fills (50,65) but not (50,75). Chromium 158: `0,0,0,255/0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_ellipse() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.ellipse(50, 50, 40, 20, 0, 0, Math.PI * 2); X.fill(); return P(50, 65) + '/' + P(50, 75) + '/' + P(85, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) ellipse rotated π/2 is tall: (50,85) in, (85,50) out. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_ellipse_rotated() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.ellipse(50, 50, 40, 20, Math.PI / 2, 0, Math.PI * 2); X.fill(); return P(50, 85) + '/' + P(85, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) a quadratic curve's filled region. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_quadratic() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.moveTo(10, 90); X.quadraticCurveTo(50, 0, 90, 90); X.fill(); return P(50, 70) + '/' + P(50, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) a cubic curve's filled region. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_bezier() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.moveTo(10, 90); X.bezierCurveTo(10, 0, 90, 0, 90, 90); X.fill(); return P(50, 40) + '/' + P(50, 10);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) roundRect radius 20: the corner pixel empty, the edge midpoint filled. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_roundrect() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.roundRect(10, 10, 80, 80, 20); X.fill(); return P(12, 12) + '/' + P(50, 12);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) closePath strokes the closing edge. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path_closepath_stroke() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.beginPath(); X.moveTo(20, 20); X.lineTo(80, 20); X.lineTo(80, 80); X.closePath(); X.stroke(); return P(50, 50) + '/' + P(30, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (9) a lineTo with no current point acts as moveTo (nothing stroked before it). Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_lineto_implicit_moveto() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 4; X.beginPath(); X.lineTo(10, 50); X.lineTo(90, 50); X.stroke(); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) beginPath discards the earlier subpaths. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path_beginpath_discards() {
+        let got = audit_gfx_cv(r##"X.rect(0, 0, 20, 20); X.beginPath(); X.rect(50, 50, 20, 20); X.fill(); return P(10, 10) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (10) two same-direction nested squares: nonzero fills the hole. Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_fill_nonzero() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); X.fill(); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (10) the same path filled evenodd leaves the hole. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_fill_evenodd() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); X.fill('evenodd'); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (10) an opposite-direction inner square is a hole under nonzero. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_fill_nonzero_reversed() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.moveTo(30, 30); X.lineTo(30, 70); X.lineTo(70, 70); X.lineTo(70, 30); X.closePath(); X.fill(); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (11) clip to a rect: a full fill inks only inside. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_clip_rect() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(20, 20, 20, 20); X.clip(); X.fillRect(0, 0, 100, 100); return P(30, 30) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (11) restore drops a clip set after save. Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_clip_save_restore() {
+        let got = audit_gfx_cv(r##"X.save(); X.beginPath(); X.rect(20, 20, 20, 20); X.clip(); X.restore(); X.fillRect(0, 0, 100, 100); return P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (11) clip to a circle: the bbox corner stays empty. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_clip_circle() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI * 2); X.clip(); X.fillRect(0, 0, 100, 100); return P(50, 50) + '/' + P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (11) two clips intersect. Chromium 158: `0,0,0,255/0,0,0,0/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_clip_intersects() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(0, 0, 50, 100); X.clip(); X.beginPath(); X.rect(0, 0, 100, 50); X.clip(); X.fillRect(0, 0, 100, 100); return P(25, 25) + '/' + P(75, 25) + '/' + P(25, 75);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath inside / outside a rect. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 20, 20); return X.isPointInPath(15, 15) + ':' + X.isPointInPath(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath with 'evenodd' sees the hole. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path_evenodd() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); return X.isPointInPath(50, 50) + ':' + X.isPointInPath(50, 50, 'evenodd');"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath tests in device space: a path built under translate(50,0). Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path_transform() {
+        let got = audit_gfx_cv(r##"X.translate(50, 0); X.beginPath(); X.rect(0, 0, 10, 10); return X.isPointInPath(55, 5) + ':' + X.isPointInPath(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInStroke on and off a 10-wide line. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_stroke() {
+        let got = audit_gfx_cv(r##"X.lineWidth = 10; X.beginPath(); X.moveTo(10, 50); X.lineTo(90, 50); return X.isPointInStroke(50, 53) + ':' + X.isPointInStroke(50, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (12) isPointInPath respects an arc's geometry, not its bbox. Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_is_point_in_path_circle() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.arc(50, 50, 30, 0, Math.PI * 2); return X.isPointInPath(50, 50) + ':' + X.isPointInPath(24, 24);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (13) Path2D from SVG path data, filled. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_svg_string() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M10 10 h40 v40 h-40 Z'); X.fill(p); return P(30, 30) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) Path2D SVG data with an arc command. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_svg_arc_command() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M20 50 A30 30 0 0 1 80 50 Z'); X.fill(p); return P(50, 40) + '/' + P(50, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) addPath with a translate matrix. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_add_path_matrix() {
+        let got = audit_gfx_cv(r##"var a = new Path2D(); a.rect(0, 0, 10, 10); var b = new Path2D(); b.addPath(a, new DOMMatrix([1, 0, 0, 1, 50, 50])); X.fill(b); return P(55, 55) + '/' + P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) new Path2D(path) copies the path. Chromium 158: `0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path2d_copy_ctor() {
+        let got = audit_gfx_cv(r##"var a = new Path2D(); a.rect(20, 20, 10, 10); var b = new Path2D(a); X.fill(b); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (13) fill(path, 'evenodd') leaves the hole. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path2d_fill_rule() {
+        let got = audit_gfx_cv(r##"var p = new Path2D(); p.rect(10, 10, 80, 80); p.rect(30, 30, 40, 40); X.fill(p, 'evenodd'); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (13) isPointInPath(path, x, y). Chromium 158: `true:false`.
+    #[test]
+    fn audit_gfx_canvas_path2d_is_point_in_path() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M0 0 h20 v20 h-20 Z'); return X.isPointInPath(p, 10, 10) + ':' + X.isPointInPath(p, 30, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"true:false"##, 3.0), "{got}");
+    }
+
+    /// (13) stroke(path). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_path2d_stroke() {
+        let got = audit_gfx_cv(r##"var p = new Path2D('M10 50 L90 50'); X.lineWidth = 6; X.stroke(p); return P(50, 50) + '/' + P(50, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) translate moves a fillRect. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_translate() {
+        let got = audit_gfx_cv(r##"X.translate(50, 50); X.fillRect(0, 0, 10, 10); return P(55, 55) + '/' + P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) rotate(π/2) maps (x, y) to (-y, x). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_rotate() {
+        let got = audit_gfx_cv(r##"X.translate(50, 50); X.rotate(Math.PI / 2); X.fillRect(0, 0, 30, 10); return P(45, 70) + '/' + P(70, 55);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) scale(2, 3) grows a fillRect. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_scale() {
+        let got = audit_gfx_cv(r##"X.scale(2, 3); X.fillRect(10, 10, 10, 10); return P(35, 50) + '/' + P(15, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) transform() multiplies onto the current matrix. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_transform_multiplies() {
+        let got = audit_gfx_cv(r##"X.translate(10, 0); X.transform(1, 0, 0, 1, 20, 0); X.fillRect(0, 0, 5, 5); return P(32, 2) + '/' + P(12, 2);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) setTransform replaces the matrix. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_set_transform() {
+        let got = audit_gfx_cv(r##"X.translate(40, 40); X.setTransform(1, 0, 0, 1, 10, 10); X.fillRect(0, 0, 5, 5); return P(12, 12) + '/' + P(42, 42);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) resetTransform answers the identity. Chromium 158: `1,0,0,1,0,0`.
+    #[test]
+    fn audit_gfx_canvas_transform_reset_transform() {
+        let got = audit_gfx_cv(r##"X.scale(3, 3); X.resetTransform(); var m = X.getTransform(); return [m.a, m.b, m.c, m.d, m.e, m.f].join();"##);
+        assert!(audit_gfx_nums(&got, r##"1,0,0,1,0,0"##, 3.0), "{got}");
+    }
+
+    /// (14) getTransform() is a DOMMatrix with the CTM. Chromium 158: `true:2,2,7,8`.
+    #[test]
+    fn audit_gfx_canvas_transform_get_transform() {
+        let got = audit_gfx_cv(r##"X.translate(7, 8); X.scale(2, 2); var m = X.getTransform(); return (m instanceof DOMMatrix) + ':' + [m.a, m.d, m.e, m.f].join();"##);
+        assert!(audit_gfx_nums(&got, r##"true:2,2,7,8"##, 3.0), "{got}");
+    }
+
+    /// (14) save/restore restores the matrix and fillStyle. Chromium 158: `255,0,0,255:0`.
+    #[test]
+    fn audit_gfx_canvas_transform_save_restore_stack() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.save(); X.translate(20, 0); X.fillStyle = 'blue'; X.restore(); X.fillRect(0, 0, 5, 5); return P(2, 2) + ':' + X.getTransform().e;"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255:0"##, 3.0), "{got}");
+    }
+
+    /// (14) setTransform(DOMMatrix-init dict). Chromium 158: `30,40`.
+    #[test]
+    fn audit_gfx_canvas_transform_set_transform_matrix() {
+        let got = audit_gfx_cv(r##"X.setTransform({ a: 1, b: 0, c: 0, d: 1, e: 30, f: 40 }); var m = X.getTransform(); return m.e + ',' + m.f;"##);
+        assert!(audit_gfx_nums(&got, r##"30,40"##, 3.0), "{got}");
+    }
+
+    /// (15) fillText inks inside its run. Chromium 158: `true`.
+    #[test]
+    fn audit_gfx_canvas_text_fill_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.fillText('MMM', 10, 50); var d = X.getImageData(10, 20, 60, 35).data; var n = 0; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n > 100;"##);
+        assert!(audit_gfx_nums(&got, r##"true"##, 3.0), "{got}");
+    }
+
+    /// (15) strokeText inks. Chromium 158: `true`.
+    #[test]
+    fn audit_gfx_canvas_text_stroke_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.strokeText('MMM', 10, 50); var d = X.getImageData(10, 20, 60, 35).data; var n = 0; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n > 20;"##);
+        assert!(audit_gfx_nums(&got, r##"true"##, 3.0), "{got}");
+    }
+
+    /// (15) the default font is `10px sans-serif`. Chromium 158: `10px sans-serif`.
+    #[test]
+    fn audit_gfx_canvas_text_font_default() {
+        let got = audit_gfx_cv(r##"return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"10px sans-serif"##, 3.0), "{got}");
+    }
+
+    /// (15) `bold 20px serif` reads back as written. Chromium 158: `bold 20px serif`.
+    #[test]
+    fn audit_gfx_canvas_text_font_readback() {
+        let got = audit_gfx_cv(r##"X.font = 'bold 20px serif'; return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"bold 20px serif"##, 3.0), "{got}");
+    }
+
+    /// (15) a font with a line-height reads back without it, size in px. Chromium 158: `italic 16px monospace`.
+    #[test]
+    fn audit_gfx_canvas_text_font_readback_em_line_height() {
+        let got = audit_gfx_cv(r##"X.font = 'italic 12pt/2 monospace'; return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"italic 16px monospace"##, 3.0), "{got}");
+    }
+
+    /// (15) an invalid font leaves the previous value. Chromium 158: `20px serif`.
+    #[test]
+    fn audit_gfx_canvas_text_font_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.font = '20px serif'; X.font = 'nonsense'; return X.font;"##);
+        assert!(audit_gfx_nums(&got, r##"20px serif"##, 3.0), "{got}");
+    }
+
+    /// (15) textAlign start, textBaseline alphabetic, direction inherit. Chromium 158: `start:alphabetic:inherit`.
+    #[test]
+    fn audit_gfx_canvas_text_align_baseline_defaults() {
+        let got = audit_gfx_cv(r##"return X.textAlign + ':' + X.textBaseline + ':' + X.direction;"##);
+        assert!(audit_gfx_nums(&got, r##"start:alphabetic:inherit"##, 3.0), "{got}");
+    }
+
+    /// (15) an unknown textAlign is ignored. Chromium 158: `center`.
+    #[test]
+    fn audit_gfx_canvas_text_align_invalid_ignored() {
+        let got = audit_gfx_cv(r##"X.textAlign = 'center'; X.textAlign = 'middle'; return X.textAlign;"##);
+        assert!(audit_gfx_nums(&got, r##"center"##, 3.0), "{got}");
+    }
+
+    /// (15) textAlign center: the ink straddles x. Chromium 158: `true:true`.
+    #[test]
+    fn audit_gfx_canvas_text_align_center_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.textAlign = 'center'; X.fillText('MMM', 50, 60); var l = X.getImageData(0, 30, 50, 35).data, r = X.getImageData(50, 30, 50, 35).data; var a = 0, b = 0; for (var i = 3; i < l.length; i += 4) { if (l[i] > 128) a++; if (r[i] > 128) b++; } return (a > 50) + ':' + (b > 50);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) textAlign right: no ink right of x. Chromium 158: `0`.
+    #[test]
+    fn audit_gfx_canvas_text_align_right_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.textAlign = 'right'; X.fillText('MMM', 50, 60); var r = X.getImageData(52, 20, 48, 50).data; var b = 0; for (var i = 3; i < r.length; i += 4) if (r[i] > 128) b++; return b;"##);
+        assert!(audit_gfx_nums(&got, r##"0"##, 3.0), "{got}");
+    }
+
+    /// (15) textBaseline top: the ink is below y. Chromium 158: `0:true`.
+    #[test]
+    fn audit_gfx_canvas_text_baseline_top_ink() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.textBaseline = 'top'; X.fillText('MMM', 10, 50); var u = X.getImageData(0, 20, 100, 28).data, d = X.getImageData(0, 52, 100, 30).data; var a = 0, b = 0; for (var i = 3; i < u.length; i += 4) if (u[i] > 128) a++; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) b++; return a + ':' + (b > 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0:true"##, 3.0), "{got}");
+    }
+
+    /// (15) measureText: '' is 0, 'WW' wider than 'ii', width grows with font size. Chromium 158: `0:true:true`.
+    #[test]
+    fn audit_gfx_canvas_measure_text_relations() {
+        let got = audit_gfx_cv(r##"X.font = '20px sans-serif'; var e = X.measureText('').width, ii = X.measureText('ii').width, ww = X.measureText('WW').width; X.font = '40px sans-serif'; var w2 = X.measureText('WW').width; return e + ':' + (ww > ii) + ':' + (Math.abs(w2 - 2 * ww) < 2);"##);
+        assert!(audit_gfx_nums(&got, r##"0:true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) measureText's actualBoundingBox fields: ascent > 0, descent of 'x' about 0, left+right about the width. Chromium 158: `true:true:true`.
+    #[test]
+    fn audit_gfx_canvas_measure_text_bbox_fields() {
+        let got = audit_gfx_cv(r##"X.font = '40px sans-serif'; var m = X.measureText('x'); return (m.actualBoundingBoxAscent > 10) + ':' + (Math.abs(m.actualBoundingBoxDescent) < 3) + ':' + (Math.abs(m.actualBoundingBoxLeft + m.actualBoundingBoxRight - m.width) < 6);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) fontBoundingBoxAscent + Descent exceeds the em's 0.9 and stays under 1.5 em. Chromium 158: `true:true`.
+    #[test]
+    fn audit_gfx_canvas_measure_text_font_box() {
+        let got = audit_gfx_cv(r##"X.font = '40px sans-serif'; var m = X.measureText('x'); var h = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent; return (h > 36) + ':' + (h < 60);"##);
+        assert!(audit_gfx_nums(&got, r##"true:true"##, 3.0), "{got}");
+    }
+
+    /// (15) fillText's maxWidth narrows the ink to it. Chromium 158: `0`.
+    #[test]
+    fn audit_gfx_canvas_text_max_width() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.fillText('MMMMMMMM', 0, 50, 40); var d = X.getImageData(45, 20, 55, 40).data; var n = 0; for (var i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n;"##);
+        assert!(audit_gfx_nums(&got, r##"0"##, 3.0), "{got}");
+    }
+
+    /// (16) drawImage of a loaded data: PNG `<img>` (4x4: left red, right blue). Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_img() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 4; c.height = 4; var x = c.getContext('2d'); x.drawImage(im, 0, 0); L(Array.from(x.getImageData(0, 0, 1, 1).data).join() + '/' + Array.from(x.getImageData(3, 3, 1, 1).data).join()); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"255,0,0,255/0,0,255,255"##, 400), r##"255,0,0,255/0,0,255,255"##);
+    }
+
+    /// (16) drawImage 9-argument form (smoothing off): the source's blue half into the whole destination. Chromium 158: `0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_9arg() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 8; c.height = 8; var x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 2, 0, 2, 4, 0, 0, 8, 8); L(Array.from(x.getImageData(1, 1, 1, 1).data).join()); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"0,0,255,255"##, 400), r##"0,0,255,255"##);
+    }
+
+    /// (16) drawImage 5-argument scale-up with imageSmoothingEnabled false is nearest-neighbour. Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_smoothing_off() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 40; c.height = 40; var x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, 40, 40); L(Array.from(x.getImageData(19, 20, 1, 1).data).join() + '/' + Array.from(x.getImageData(20, 20, 1, 1).data).join()); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"255,0,0,255/0,0,255,255"##, 400), r##"255,0,0,255/0,0,255,255"##);
+    }
+
+    /// (16) an img from a data: URL decodes asynchronously; drawImage in onload draws (img.complete then true). Chromium 158: `complete:true:4`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_complete_sync() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { L('complete:' + im.complete + ':' + im.naturalWidth); }; im.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD/EU28T9AAAAAElFTkSuQmCC'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"complete:true:4"##, 400), r##"complete:true:4"##);
+    }
+
+    /// (16) drawImage of another canvas. Chromium 158: `0,255,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_canvas() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; var y = s.getContext('2d'); y.fillStyle = 'lime'; y.fillRect(0, 0, 10, 10); X.drawImage(s, 30, 30); return P(35, 35) + '/' + P(45, 45);"##);
+        assert!(audit_gfx_nums(&got, r##"0,255,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (16) drawImage of a canvas, 5-argument form scales it. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_canvas_scaled() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; s.getContext('2d').fillRect(0, 0, 10, 10); X.drawImage(s, 0, 0, 50, 50); return P(45, 45) + '/' + P(55, 55);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (16) imageSmoothingEnabled defaults true, quality low. Chromium 158: `true:low`.
+    #[test]
+    fn audit_gfx_canvas_image_smoothing_default() {
+        let got = audit_gfx_cv(r##"return X.imageSmoothingEnabled + ':' + X.imageSmoothingQuality;"##);
+        assert!(audit_gfx_nums(&got, r##"true:low"##, 3.0), "{got}");
+    }
+
+    /// (16) drawImage of a non-image throws TypeError. Chromium 158: `TypeError`.
+    #[test]
+    fn audit_gfx_canvas_draw_image_bad_arg_throws() {
+        let got = audit_gfx_cv(r##"try { X.drawImage({}, 0, 0); return 'no'; } catch (e) { return e.name; }"##);
+        assert!(audit_gfx_nums(&got, r##"TypeError"##, 3.0), "{got}");
+    }
+
+    /// (17) createImageData(2, 3): 24 zero bytes. Chromium 158: `2x3:24:true:true`.
+    #[test]
+    fn audit_gfx_canvas_create_image_data() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(2, 3); var z = true; for (var i = 0; i < d.data.length; i++) if (d.data[i]) z = false; return d.width + 'x' + d.height + ':' + d.data.length + ':' + z + ':' + (d.data instanceof Uint8ClampedArray);"##);
+        assert!(audit_gfx_nums(&got, r##"2x3:24:true:true"##, 3.0), "{got}");
+    }
+
+    /// (17) getImageData beyond the bitmap reads transparent. Chromium 158: `0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_get_image_data_outside() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 100, 100); return Array.from(X.getImageData(95, 95, 10, 10).data.slice(-4)).join();"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (17) putImageData then getImageData round-trips opaque values. Chromium 158: `10,200,30,255`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_roundtrip_opaque() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(1, 1); d.data.set([10, 200, 30, 255]); X.putImageData(d, 5, 5); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"10,200,30,255"##, 3.0), "{got}");
+    }
+
+    /// (17) a half-transparent pixel round-trips through the premultiplied store. Chromium 158: `199,100,50,128`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_premultiplied_roundtrip() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(1, 1); d.data.set([200, 100, 50, 128]); X.putImageData(d, 5, 5); return P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"199,100,50,128"##, 3.0), "{got}");
+    }
+
+    /// (17) putImageData with a dirty rect writes only that part. Chromium 158: `0,0,0,0/255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_dirty_rect() {
+        let got = audit_gfx_cv(r##"var d = X.createImageData(10, 10); for (var i = 0; i < d.data.length; i += 4) { d.data[i] = 255; d.data[i + 3] = 255; } X.putImageData(d, 0, 0, 5, 5, 5, 5); return P(2, 2) + '/' + P(7, 7);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/255,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (17) putImageData ignores the transform and globalAlpha. Chromium 158: `0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_put_image_data_ignores_transform() {
+        let got = audit_gfx_cv(r##"X.translate(50, 50); X.globalAlpha = 0.2; var d = X.createImageData(1, 1); d.data.set([0, 0, 255, 255]); X.putImageData(d, 1, 1); return P(1, 1);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (17) new ImageData(0, 1) throws IndexSizeError; a data length not 4*w*h throws. Chromium 158: `IndexSizeError:InvalidStateError`.
+    #[test]
+    fn audit_gfx_canvas_image_data_ctor_errors() {
+        let got = audit_gfx_cv(r##"var a, b; try { new ImageData(0, 1); a = 'no'; } catch (e) { a = e.name; } try { new ImageData(new Uint8ClampedArray(7), 1); b = 'no'; } catch (e) { b = e.name; } return a + ':' + b;"##);
+        assert!(audit_gfx_nums(&got, r##"IndexSizeError:InvalidStateError"##, 3.0), "{got}");
+    }
+
+    /// (17) getImageData with a zero width throws IndexSizeError. Chromium 158: `IndexSizeError`.
+    #[test]
+    fn audit_gfx_canvas_get_image_data_zero_throws() {
+        let got = audit_gfx_cv(r##"try { X.getImageData(0, 0, 0, 1); return 'no'; } catch (e) { return e.name; }"##);
+        assert!(audit_gfx_nums(&got, r##"IndexSizeError"##, 3.0), "{got}");
+    }
+
+    /// (18) globalCompositeOperation defaults to source-over; an unknown value is ignored. Chromium 158: `source-over:multiply`.
+    #[test]
+    fn audit_gfx_canvas_composite_default() {
+        let got = audit_gfx_cv(r##"var a = X.globalCompositeOperation; X.globalCompositeOperation = 'multiply'; X.globalCompositeOperation = 'bogus'; return a + ':' + X.globalCompositeOperation;"##);
+        assert!(audit_gfx_nums(&got, r##"source-over:multiply"##, 3.0), "{got}");
+    }
+
+    /// (18) destination-out erases where drawn. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_destination_out() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 100, 100); X.globalCompositeOperation = 'destination-out'; X.fillRect(0, 0, 50, 50); return P(25, 25) + '/' + P(75, 75);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (18) lighter adds: red + blue = magenta. Chromium 158: `255,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_lighter() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'lighter'; X.fillStyle = 'blue'; X.fillRect(0, 0, 50, 50); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (18) multiply: yellow x cyan = green. Chromium 158: `0,255,0,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_multiply() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'yellow'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'multiply'; X.fillStyle = 'cyan'; X.fillRect(0, 0, 50, 50); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"0,255,0,255"##, 3.0), "{got}");
+    }
+
+    /// (18) source-in keeps the source only where the destination was, clears the rest. Chromium 158: `255,0,0,255/0,0,0,0/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_composite_source_in() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'source-in'; X.fillStyle = 'red'; X.fillRect(25, 25, 50, 50); return P(30, 30) + '/' + P(10, 10) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (18) copy replaces everything, clearing outside the shape. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_composite_copy() {
+        let got = audit_gfx_cv(r##"X.fillRect(0, 0, 100, 100); X.globalCompositeOperation = 'copy'; X.fillStyle = 'red'; X.fillRect(0, 0, 10, 10); return P(5, 5) + '/' + P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (19) shadow defaults. Chromium 158: `rgba(0, 0, 0, 0)|0|0|0`.
+    #[test]
+    fn audit_gfx_canvas_shadow_defaults() {
+        let got = audit_gfx_cv(r##"return [X.shadowColor, X.shadowBlur, X.shadowOffsetX, X.shadowOffsetY].join('|');"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(0, 0, 0, 0)|0|0|0"##, 3.0), "{got}");
+    }
+
+    /// (19) a hard shadow offset by (20, 20) paints in the shadow colour. Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_shadow_offset_pixel() {
+        let got = audit_gfx_cv(r##"X.shadowColor = 'blue'; X.shadowOffsetX = 20; X.shadowOffsetY = 20; X.fillStyle = 'red'; X.fillRect(10, 10, 20, 20); return P(20, 20) + '/' + P(45, 45);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (19) shadowBlur 10 spreads the shadow past the hard edge. Chromium 158: `true:10`.
+    #[test]
+    fn audit_gfx_canvas_shadow_blur_spreads() {
+        let got = audit_gfx_cv(r##"X.shadowColor = 'black'; X.shadowBlur = 10; X.fillStyle = 'red'; X.fillRect(30, 30, 40, 40); return (X.getImageData(25, 50, 1, 1).data[3] > 0) + ':' + X.shadowBlur;"##);
+        assert!(audit_gfx_nums(&got, r##"true:10"##, 3.0), "{got}");
+    }
+
+    /// (19) shadowColor readback. Chromium 158: `rgba(255, 0, 0, 0.5)|#00ff00`.
+    #[test]
+    fn audit_gfx_canvas_shadow_color_readback() {
+        let got = audit_gfx_cv(r##"X.shadowColor = 'rgba(255,0,0,0.5)'; var a = X.shadowColor; X.shadowColor = 'lime'; return a + '|' + X.shadowColor;"##);
+        assert!(audit_gfx_nums(&got, r##"rgba(255, 0, 0, 0.5)|#00ff00"##, 3.0), "{got}");
+    }
+
+    /// (20) a red-to-blue linear gradient: red at the left, blue at the right. Chromium 158: `251,0,4,255/4,0,251,255`.
+    #[test]
+    fn audit_gfx_canvas_linear_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 10); return P(1, 5) + '/' + P(98, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"251,0,4,255/4,0,251,255"##, 8.0), "{got}");
+    }
+
+    /// (20) the gradient's midpoint is the even mix. Chromium 158: `126,0,129,255`.
+    #[test]
+    fn audit_gfx_canvas_linear_gradient_mid() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 10); return P(50, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"126,0,129,255"##, 6.0), "{got}");
+    }
+
+    /// (20) a radial gradient: the centre stop and the outer stop beyond r1. Chromium 158: `250,0,4,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_radial_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createRadialGradient(50, 50, 0, 50, 50, 40); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 100); return P(50, 50) + '/' + P(5, 5);"##);
+        assert!(audit_gfx_nums(&got, r##"250,0,4,255/0,0,255,255"##, 8.0), "{got}");
+    }
+
+    /// (20) a conic gradient from angle 0: red just past east, blue just before. Chromium 158: `252,0,2,255/1,0,253,255`.
+    #[test]
+    fn audit_gfx_canvas_conic_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createConicGradient(0, 50, 50); g.addColorStop(0, 'red'); g.addColorStop(1, 'blue'); X.fillStyle = g; X.fillRect(0, 0, 100, 100); return P(90, 52) + '/' + P(90, 48);"##);
+        assert!(audit_gfx_nums(&got, r##"252,0,2,255/1,0,253,255"##, 16.0), "{got}");
+    }
+
+    /// (20) addColorStop with an invalid colour throws SyntaxError; an offset of 2 throws IndexSizeError. Chromium 158: `SyntaxError:IndexSizeError`.
+    #[test]
+    fn audit_gfx_canvas_gradient_stop_errors() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 1, 0), a, b; try { g.addColorStop(0, 'nope'); a = 'no'; } catch (e) { a = e.name; } try { g.addColorStop(2, 'red'); b = 'no'; } catch (e) { b = e.name; } return a + ':' + b;"##);
+        assert!(audit_gfx_nums(&got, r##"SyntaxError:IndexSizeError"##, 3.0), "{got}");
+    }
+
+    /// (20) a gradient with no stops paints transparent black. Chromium 158: `0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_gradient_no_stops_transparent() {
+        let got = audit_gfx_cv(r##"X.fillStyle = X.createLinearGradient(0, 0, 100, 0); X.fillRect(0, 0, 100, 100); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) createPattern of a 2x2 canvas (red top-left) repeats. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_pattern_repeat() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 2; s.height = 2; var y = s.getContext('2d'); y.fillStyle = 'red'; y.fillRect(0, 0, 1, 1); X.fillStyle = X.createPattern(s, 'repeat'); X.fillRect(0, 0, 100, 100); return P(10, 10) + '/' + P(11, 10);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) a no-repeat pattern paints its tile once. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_pattern_no_repeat() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; s.getContext('2d').fillRect(0, 0, 10, 10); X.fillStyle = X.createPattern(s, 'no-repeat'); X.fillRect(0, 0, 100, 100); return P(5, 5) + '/' + P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) repeat-x tiles across, not down. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_pattern_repeat_x() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); s.width = 10; s.height = 10; s.getContext('2d').fillRect(0, 0, 10, 10); X.fillStyle = X.createPattern(s, 'repeat-x'); X.fillRect(0, 0, 100, 100); return P(55, 5) + '/' + P(5, 55);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (21) an invalid repetition throws SyntaxError; '' means repeat. Chromium 158: `SyntaxError:true`.
+    #[test]
+    fn audit_gfx_canvas_pattern_invalid_repetition() {
+        let got = audit_gfx_cv(r##"var s = document.createElement('canvas'); var a; try { X.createPattern(s, 'diagonal'); a = 'no'; } catch (e) { a = e.name; } return a + ':' + (X.createPattern(s, '') instanceof CanvasPattern);"##);
+        assert!(audit_gfx_nums(&got, r##"SyntaxError:true"##, 3.0), "{got}");
+    }
+
+    /// (22) filter defaults to none and reads back an assigned value. Chromium 158: `none|blur(2px)`.
+    #[test]
+    fn audit_gfx_canvas_filter_property() {
+        let got = audit_gfx_cv(r##"var a = X.filter; X.filter = 'blur(2px)'; return a + '|' + X.filter;"##);
+        assert!(audit_gfx_nums(&got, r##"none|blur(2px)"##, 3.0), "{got}");
+    }
+
+    /// (23) toDataURL() is a PNG data URL. Chromium 158: `data:image/png;base64,`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_png() {
+        let got = audit_gfx_cv(r##"return C.toDataURL().slice(0, 22);"##);
+        assert!(audit_gfx_nums(&got, r##"data:image/png;base64,"##, 3.0), "{got}");
+    }
+
+    /// (23) KNOWN DEFECT: toDataURL('image/jpeg', 0.5) is a JPEG data URL. Chromium 158: `data:image/jpeg;base64,`. Today: `data:image/png;base64,i`. Cause: `canvas_to_data_url` (handlers/aether/src/js/canvas.rs:1562-1572) falls back to PNG for every type but image/png (pixel_core has a PNG encoder only). Owed AETHER-CANVAS-JPEG-ENCODE.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_jpeg_known_defect() {
+        assert_eq!(audit_gfx_cv(r##"return C.toDataURL('image/jpeg', 0.5).slice(0, 23);"##), r##"data:image/png;base64,i"##, "today (Chromium: data:image/jpeg;base64,)");
+    }
+
+    /// (23) an unsupported type falls back to PNG. Chromium 158: `data:image/png;base64,`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_unknown_type() {
+        let got = audit_gfx_cv(r##"return C.toDataURL('image/bogus').slice(0, 22);"##);
+        assert!(audit_gfx_nums(&got, r##"data:image/png;base64,"##, 3.0), "{got}");
+    }
+
+    /// (23) the PNG decodes: its base64 starts with the PNG signature. Chromium 158: `iVBORw0K`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_roundtrip_header() {
+        let got = audit_gfx_cv(r##"return C.toDataURL().slice(22, 30);"##);
+        assert!(audit_gfx_nums(&got, r##"iVBORw0K"##, 3.0), "{got}");
+    }
+
+    /// (23) a zero-size canvas's toDataURL is `data:,`. Chromium 158: `data:,`.
+    #[test]
+    fn audit_gfx_canvas_to_data_url_zero_size() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var c = document.createElement('canvas'); c.width = 0; return c.toDataURL();"##), r##"data:,"##);
+    }
+
+    /// (23) toBlob calls back with an image/png Blob. Chromium 158: `blob:true:image/png:true`.
+    #[test]
+    fn audit_gfx_canvas_to_blob_callback() {
+        let mut e = audit_js_page("", r##""##, r##"var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { L('blob:' + (b instanceof Blob) + ':' + b.type + ':' + (b.size > 0)); })"##);
+        assert_eq!(live_loop_frames(&mut e, r##"blob:true:image/png:true"##, 400), r##"blob:true:image/png:true"##);
+    }
+
+    /// (24) OffscreenCanvas: a 2d context that draws and reads back. Chromium 158: `true:255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_offscreen_draws() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var o = new OffscreenCanvas(10, 10); var x = o.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10); return (x instanceof OffscreenCanvasRenderingContext2D) + ':' + Array.from(x.getImageData(5, 5, 1, 1).data).join();"##), r##"true:255,0,0,255"##);
+    }
+
+    /// (24) KNOWN DEFECT: transferControlToOffscreen is a function and answers an OffscreenCanvas of the element's size. Chromium 158: `true:20x30`. Today: `absent`. Cause: HTMLCanvasElement gets getContext / toDataURL / width / height only (handlers/aether/src/js/canvas.rs:2067-2072); no transferControlToOffscreen. Owed AETHER-CANVAS-TRANSFER-CONTROL.
+    #[test]
+    fn audit_gfx_canvas_transfer_control_to_offscreen_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" width="20" height="30"></canvas>"##, r##"var c = document.getElementById('c'); if (typeof c.transferControlToOffscreen !== 'function') return 'absent'; var o = c.transferControlToOffscreen(); return (o instanceof OffscreenCanvas) + ':' + o.width + 'x' + o.height;"##), r##"absent"##, "today (Chromium: true:20x30)");
+    }
+
+    /// (25) the devicePixelRatio idiom: width = css*dpr, scale(dpr, dpr), the drawing lands in CSS units. Chromium 158: `1:100:0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_dpr_idiom() {
+        assert_eq!(audit_gfx_js(r##"<canvas id="c" style="width:100px;height:50px"></canvas>"##, r##"var c = document.getElementById('c'); var d = window.devicePixelRatio || 1; c.width = 100 * d; c.height = 50 * d; var x = c.getContext('2d'); x.scale(d, d); x.fillRect(50, 0, 50, 50); return d + ':' + c.width + ':' + Array.from(x.getImageData(75 * d, 25 * d, 1, 1).data).join();"##), r##"1:100:0,0,0,255"##);
+    }
+
+    /// (26) a requestAnimationFrame drawing loop runs frame after frame. Chromium 158: `f3:number:255`.
+    #[test]
+    fn audit_gfx_canvas_raf_loop_frames() {
+        let mut e = audit_js_page("", r##"<canvas id="c" width="10" height="10"></canvas>"##, r##"var n = 0; var x = document.getElementById('c').getContext('2d'); function f(t) { n++; x.fillRect(0, 0, n, 1); if (n < 3) requestAnimationFrame(f); else L('f' + n + ':' + (typeof t) + ':' + x.getImageData(2, 0, 1, 1).data[3]); } requestAnimationFrame(f)"##);
+        assert_eq!(live_loop_frames(&mut e, r##"f3:number:255"##, 400), r##"f3:number:255"##);
+    }
+
+    /// (26) a canvas drawn by an inline script paints on screen. Chromium 158: [[0,0,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_canvas_drawn_paints_on_screen() {
+        let got = audit_gfx_px(r##""##, r##"<canvas id="c" width="100" height="100" style="display:block"></canvas><script>var x = document.getElementById('c').getContext('2d'); x.fillStyle = 'rgb(0, 0, 255)'; x.beginPath(); x.arc(50, 50, 30, 0, Math.PI * 2); x.fill();</script>"##, r##""##, &[(50, 50), (25, 25)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (27) reset() clears the bitmap and the state. Chromium 158: `0,0,0,0:#000000:0`.
+    #[test]
+    fn audit_gfx_canvas_reset() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.translate(5, 5); X.fillRect(0, 0, 10, 10); X.reset(); return P(7, 7) + ':' + X.fillStyle + ':' + X.getTransform().e;"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0:#000000:0"##, 3.0), "{got}");
+    }
+
+    /// (28) KNOWN DEFECT: an inline svg with no size is 300x150. Chromium 158: `300x150`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_default_size_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 300x150)");
+    }
+
+    /// (29) KNOWN DEFECT: width/height attributes size the box. Chromium 158: `120x40`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_attr_size_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 120x40)");
+    }
+
+    /// (29) CSS width/height beat the attributes. Chromium 158: `60x30`.
+    #[test]
+    fn audit_gfx_svg_css_size_wins() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40" style="width:60px;height:30px"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"60x30"##);
+    }
+
+    /// (32) KNOWN DEFECT: CSS width with a viewBox: the height follows the viewBox ratio. Chromium 158: `200x100`. Today: `200x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_css_width_viewbox_ratio_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 20 10" style="width:200px"></svg>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"200x0"##, "today (Chromium: 200x100)");
+    }
+
+    /// (28) KNOWN DEFECT: an inline svg's computed display is inline. Chromium 158: `inline`. Today: `block`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_inline_display_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"return getComputedStyle(document.getElementById('s')).display;"##), r##"block"##, "today (Chromium: inline)");
+    }
+
+    /// (33) KNOWN DEFECT: a rect paints its fill. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_rect_paints_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><rect x="20" y="20" width="60" height="60" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (30) KNOWN DEFECT: viewBox 0 0 20 10 in 200x100: a rect at x=10 fills the right half. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_viewbox_scaling_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100" viewBox="0 0 20 10"><rect x="10" width="10" height="10" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(150, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (33) KNOWN DEFECT: circle fills the disc, not its bbox corner. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_circle_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><circle cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (15, 15)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (34) KNOWN DEFECT: path M L H V Z. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_path_abs_lines_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><path d="M10 10 L90 10 V90 H10 Z" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (35) KNOWN DEFECT: a CSS rule beats the fill presentation attribute. Chromium 158: [[0,0,255]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_fill_attr_vs_css_rule_known_defect() {
+        let got = audit_gfx_px(r##"#r { fill: rgb(0, 0, 255) }"##, r##"<svg width="200" height="100"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (35) KNOWN DEFECT: fill=currentColor takes the CSS color. Chromium 158: [[0,128,0]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_current_color_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<div style="color: rgb(0, 128, 0)"><svg width="200" height="100"><rect width="100" height="100" fill="currentColor"/></svg></div>"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (36) KNOWN DEFECT: transform translate. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_transform_translate_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><rect width="20" height="20" fill="rgb(255, 0, 0)" transform="translate(100 50)"/></svg>"##, r##""##, &[(110, 60), (10, 10)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (37) KNOWN DEFECT: <use href> clones a <defs> shape. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_use_href_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><rect id="d" width="40" height="40" fill="rgb(255, 0, 0)"/></defs><use href="#d" x="100" y="20"/></svg>"##, r##""##, &[(120, 40), (20, 20)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (38) KNOWN DEFECT: a <symbol> with a viewBox scaled by <use> width/height. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_symbol_viewbox_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><symbol id="i" viewBox="0 0 10 10"><rect width="10" height="10" fill="rgb(255, 0, 0)"/></symbol><use href="#i" x="100" width="80" height="80"/></svg>"##, r##""##, &[(170, 70), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (39) KNOWN DEFECT: linearGradient (objectBoundingBox default): red at the left, blue at the right. Chromium 158: [[252,0,4],[3,0,251]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_linear_gradient_bbox_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect x="100" width="100" height="100" fill="url(#g)"/></svg>"##, r##""##, &[(101, 50), (198, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (41) KNOWN DEFECT: clip-path=url(#c) clips to a circle. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_clip_path_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><clipPath id="c"><circle cx="50" cy="50" r="30"/></clipPath></defs><rect width="100" height="100" fill="rgb(255, 0, 0)" clip-path="url(#c)"/></svg>"##, r##""##, &[(50, 50), (10, 10)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (42) KNOWN DEFECT: a mask's black half hides, its white half shows. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_mask_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><mask id="m"><rect width="50" height="100" fill="white"/><rect x="50" width="50" height="100" fill="black"/></mask></defs><rect width="100" height="100" fill="rgb(255, 0, 0)" mask="url(#m)"/></svg>"##, r##""##, &[(25, 50), (75, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (43) KNOWN DEFECT: marker-end draws its marker at the line's end. Chromium 158: [[0,0,255],[255,0,0]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_marker_end_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><defs><marker id="m" markerWidth="20" markerHeight="20" refX="10" refY="10" markerUnits="userSpaceOnUse"><rect width="20" height="20" fill="rgb(0, 0, 255)"/></marker></defs><line x1="20" y1="50" x2="150" y2="50" stroke="rgb(255, 0, 0)" stroke-width="2" marker-end="url(#m)"/></svg>"##, r##""##, &[(155, 45), (100, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (44) KNOWN DEFECT: <text> paints glyph ink inside the svg. Chromium 158: 917. Today: no red ink. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_text_ink_known_defect() {
+        let mut e = audit_css_engine(r##""##, r##"<svg width="200" height="100" id="s"><text x="10" y="60" font-size="40" fill="rgb(255, 0, 0)">MMM</text></svg>"##);
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: no red ink");
+    }
+
+    /// (46) KNOWN DEFECT: <foreignObject> lays out HTML inside. Chromium 158: [[0,128,0],[255,255,255]]. Today: [[255,255,255],[0,128,0]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_foreign_object_html_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg width="200" height="100"><foreignObject x="100" y="0" width="100" height="100"><div style="width:100px;height:100px;background:rgb(0, 128, 0)"></div></foreignObject></svg>"##, r##""##, &[(150, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (0, 128, 0)], 8), "today {got:?}");
+    }
+
+    /// (48) KNOWN DEFECT: an icon with fill=currentColor in a red-coloured link. Chromium 158: [[255,0,0]]. Today: [[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_icon_current_color_css_known_defect() {
+        let got = audit_gfx_px(r##"a { color: rgb(255, 0, 0) }"##, r##"<a href="#x"><svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><rect width="24" height="24"/></svg></a>"##, r##""##, &[(20, 20)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (48) KNOWN DEFECT: width=1em height=1em follows the font-size. Chromium 158: `32x32`. Today: `400x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_icon_1em_scales_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<span style="font-size:32px"><svg id="s" width="1em" height="1em" viewBox="0 0 24 24"></svg></span>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"400x0"##, "today (Chromium: 32x32)");
+    }
+
+    /// (48) KNOWN DEFECT: an icon in a button widens the button by the icon's width. Chromium 158: `20`. Today: `379`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_icon_in_button_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<button id="a" style="padding:0;border:0;font:16px sans-serif">Go</button><br><button id="b" style="padding:0;border:0;font:16px sans-serif"><svg width="20" height="20"></svg>Go</button>"##, r##"var a = document.getElementById('a').getBoundingClientRect().width, b = document.getElementById('b').getBoundingClientRect().width; return Math.round(b - a);"##), r##"379"##, "today (Chromium: 20)");
+    }
+
+    /// (48) KNOWN DEFECT: an svg flex item keeps its width beside a growing sibling. Chromium 158: `24x24`. Today: `0x0`. Cause: `is_inline` (unaos/libs/web/layout_core/src/tree.rs:164) has no `svg`, so it computes display block and spans the 400px line, and `media_intrinsic` (handlers/aether/src/layout/mod.rs:384-398) has no `svg` arm, so no width / height attribute, viewBox ratio or 300x150 default sizes it (its height is 0). Owed AETHER-SVG-INLINE-SIZE.
+    #[test]
+    fn audit_gfx_svg_icon_flex_item_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<div style="display:flex;width:300px"><svg id="s" width="24" height="24"></svg><div style="flex:1"></div></div>"##, r##"var r = document.getElementById('s').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"0x0"##, "today (Chromium: 24x24)");
+    }
+
+    /// (49) <img src=data:image/svg+xml> paints. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svg_img_data_url_paints() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='50'%3E%3Crect width='100' height='50' fill='red'/%3E%3C/svg%3E">"##, r##""##, &[(50, 25), (150, 25)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (49) an svg image's size from its width/height. Chromium 158: `120x30`.
+    #[test]
+    fn audit_gfx_svg_img_size_from_attrs() {
+        assert_eq!(audit_gfx_js(r##"<img id="i" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='30'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"120x30"##);
+    }
+
+    /// (49) KNOWN DEFECT: a viewBox-only svg image is 300x150 (the default object size by its ratio). Chromium 158: `400x200`. Today: `40x20`. Cause: `decode_svg` rasterises at `tree.size()` (handlers/aether/src/images/mod.rs:163-168), which usvg takes from the viewBox when width / height are absent, so the image gets a 40x20 natural size; Chromium gives it none (ratio only) and sizes it to the containing width. Owed AETHER-SVG-IMAGE-NATURAL-SIZE.
+    #[test]
+    fn audit_gfx_svg_img_size_viewbox_only_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<img id="i" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"40x20"##, "today (Chromium: 400x200)");
+    }
+
+    /// (49) a viewBox-only svg image with CSS width: height by ratio. Chromium 158: `100x50`.
+    #[test]
+    fn audit_gfx_svg_img_size_viewbox_css_width() {
+        assert_eq!(audit_gfx_js(r##"<img id="i" style="width:100px" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'%3E%3C/svg%3E">"##, r##"var r = document.getElementById('i').getBoundingClientRect(); return r.width + 'x' + r.height;"##), r##"100x50"##);
+    }
+
+    /// (50) KNOWN DEFECT: CSS background-image: an svg data URL. Chromium 158: [[0,0,255],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: `extract_css_url` (unaos/libs/web/layout_core/src/css.rs:2361-2364) ends the URL at the first `)` even inside quotes, so the SVG is cut at `rgb(0,0,255`. Owed AETHER-CSS-URL-QUOTED-PAREN.
+    #[test]
+    fn audit_gfx_svg_css_background_image_known_defect() {
+        let got = audit_gfx_px(r##"#b { width: 100px; height: 100px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='rgb(0,0,255)'/%3E%3C/svg%3E") }"##, r##"<div id="b"></div>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (51) KNOWN DEFECT: the D3 road: createElementNS + setAttribute builds a visible circle. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,255,255],[255,255,255]]. Cause: handlers/aether/src/render/mod.rs paints replaced content only for `img` (:2846) and `canvas` (:2849); no branch paints an inline `<svg>` subtree (no `tag == "svg"` anywhere in render/), so nothing inside it reaches the surface. Owed AETHER-SVG-INLINE-PAINT.
+    #[test]
+    fn audit_gfx_svg_dom_create_element_ns_paints_known_defect() {
+        let got = audit_gfx_px(r##""##, r##"<svg id="s" width="200" height="100"></svg><script>var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('cx', 50); c.setAttribute('cy', 50); c.setAttribute('r', 30); c.setAttribute('fill', 'rgb(255, 0, 0)'); document.getElementById('s').appendChild(c);</script>"##, r##""##, &[(50, 50), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 255, 255)], 8), "today {got:?}");
+    }
+
+    /// (51) KNOWN DEFECT: a <rect> is an SVGRectElement, SVGGraphicsElement and SVGElement. Chromium 158: `true:true:true`. Today: `false:false:true`. Cause: handlers/aether/src/js/dom.rs:259-262 answers SVGSVGElement for `svg` and SVGElement for every other SVG tag; no SVGRectElement / SVGCircleElement / SVGPathElement / SVGGElement / SVGTextElement interface exists, and a shape is not an SVGGraphicsElement. Owed AETHER-SVG-ELEMENT-IFACES.
+    #[test]
+    fn audit_gfx_svg_dom_rect_interface_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return (typeof SVGRectElement !== 'undefined' && r instanceof SVGRectElement) + ':' + (r instanceof SVGGraphicsElement) + ':' + (r instanceof SVGElement);"##), r##"false:false:true"##, "today (Chromium: true:true:true)");
+    }
+
+    /// (51) KNOWN DEFECT: circle / path / g / text answer their own interface names. Chromium 158: `[object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement]`. Today: `[object SVGElement],[object SVGElement],[object SVGElement],[object SVGElement]`. Cause: handlers/aether/src/js/dom.rs:259-262 answers SVGSVGElement for `svg` and SVGElement for every other SVG tag; no SVGRectElement / SVGCircleElement / SVGPathElement / SVGGElement / SVGTextElement interface exists, and a shape is not an SVGGraphicsElement. Owed AETHER-SVG-ELEMENT-IFACES.
+    #[test]
+    fn audit_gfx_svg_dom_circle_path_interfaces_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><circle id="c"/><path id="p"/><g id="g"></g><text id="t"></text></svg>"##, r##"return ['c', 'p', 'g', 't'].map(function (i) { return Object.prototype.toString.call(document.getElementById(i)); }).join();"##), r##"[object SVGElement],[object SVGElement],[object SVGElement],[object SVGElement]"##, "today (Chromium: [object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement])");
+    }
+
+    /// (51) createElementNS gives the SVG namespace and lower-case tagName. Chromium 158: `http://www.w3.org/2000/svg:circle`.
+    #[test]
+    fn audit_gfx_svg_dom_namespace() {
+        assert_eq!(audit_gfx_js(r##""##, r##"var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); return c.namespaceURI + ':' + c.tagName;"##), r##"http://www.w3.org/2000/svg:circle"##);
+    }
+
+    /// (51) KNOWN DEFECT: getBBox() of a rect. Chromium 158: `10,20,30,40`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_bbox_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getBBox !== 'function') return 'absent'; var b = r.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"absent"##, "today (Chromium: 10,20,30,40)");
+    }
+
+    /// (51) KNOWN DEFECT: getBBox() of a <g> unions its children. Chromium 158: `10,10,60,50`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_bbox_group_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><g id="g"><rect x="10" y="10" width="10" height="10"/><circle cx="60" cy="50" r="10"/></g></svg>"##, r##"var g = document.getElementById('g'); if (typeof g.getBBox !== 'function') return 'absent'; var b = g.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"absent"##, "today (Chromium: 10,10,60,50)");
+    }
+
+    /// (51) KNOWN DEFECT: getBoundingClientRect of a shape is its painted box in the page. Chromium 158: `10,30,30,40`. Today: `0,10,400,0`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_shape_client_rect_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var b = document.getElementById('r').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join();"##), r##"0,10,400,0"##, "today (Chromium: 10,30,30,40)");
+    }
+
+    /// (51) KNOWN DEFECT: getTotalLength of a 3-4-5 path. Chromium 158: `50`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_total_length_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L30 40"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getTotalLength !== 'function') return 'absent'; return p.getTotalLength();"##), r##"absent"##, "today (Chromium: 50)");
+    }
+
+    /// (51) KNOWN DEFECT: getPointAtLength halfway. Chromium 158: `25,0`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_point_at_length_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L100 0"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getPointAtLength !== 'function') return 'absent'; var q = p.getPointAtLength(25); return q.x + ',' + q.y;"##), r##"absent"##, "today (Chromium: 25,0)");
+    }
+
+    /// (51) KNOWN DEFECT: getCTM of a translated shape. Chromium 158: `5,6`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_ctm_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getCTM !== 'function') return 'absent'; var m = r.getCTM(); return m.e + ',' + m.f;"##), r##"absent"##, "today (Chromium: 5,6)");
+    }
+
+    /// (51) KNOWN DEFECT: getScreenCTM includes the svg's place in the page. Chromium 158: `5,16`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_get_screen_ctm_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getScreenCTM !== 'function') return 'absent'; var m = r.getScreenCTM(); return m.e + ',' + m.f;"##), r##"absent"##, "today (Chromium: 5,16)");
+    }
+
+    /// (51) KNOWN DEFECT: svg.viewBox.baseVal reads the viewBox. Chromium 158: `1,2,30,40`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_viewbox_baseval_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="1 2 30 40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.viewBox) return 'absent'; var v = s.viewBox.baseVal; return [v.x, v.y, v.width, v.height].join();"##), r##"absent"##, "today (Chromium: 1,2,30,40)");
+    }
+
+    /// (51) KNOWN DEFECT: el.transform.baseVal is a list with one item. Chromium 158: `1`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_transform_baseval_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (!r.transform) return 'absent'; return r.transform.baseVal.numberOfItems;"##), r##"absent"##, "today (Chromium: 1)");
+    }
+
+    /// (51) KNOWN DEFECT: an SVG element's className is an SVGAnimatedString. Chromium 158: `object:a b`. Today: `string:undefined`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_classname_baseval_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" class="a b"/></svg>"##, r##"var c = document.getElementById('r').className; return typeof c + ':' + (c && c.baseVal);"##), r##"string:undefined"##, "today (Chromium: object:a b)");
+    }
+
+    /// (51) classList works on SVG elements. Chromium 158: `a b`.
+    #[test]
+    fn audit_gfx_svg_dom_classlist() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" class="a"/></svg>"##, r##"var r = document.getElementById('r'); r.classList.add('b'); return r.getAttribute('class');"##), r##"a b"##);
+    }
+
+    /// (51) KNOWN DEFECT: svg.width.baseVal.value reads the width. Chromium 158: `120`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    #[test]
+    fn audit_gfx_svg_dom_svg_width_animated_length_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.width || typeof s.width !== 'object') return 'absent'; return s.width.baseVal.value;"##), r##"absent"##, "today (Chromium: 120)");
+    }
+
+    /// (51) KNOWN DEFECT: svg.createSVGPoint (the D3 / Leaflet pointer idiom). Chromium 158: `3,0`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    #[test]
+    fn audit_gfx_svg_dom_create_svg_point_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); if (typeof s.createSVGPoint !== 'function') return 'absent'; var p = s.createSVGPoint(); p.x = 3; return p.x + ',' + p.y;"##), r##"absent"##, "today (Chromium: 3,0)");
+    }
+
+    /// (51) innerHTML on an svg parses SVG children. Chromium 158: `http://www.w3.org/2000/svg:circle`.
+    #[test]
+    fn audit_gfx_svg_dom_inner_html() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); s.innerHTML = '<circle r="5"/>'; return s.firstChild.namespaceURI + ':' + s.firstChild.tagName;"##), r##"http://www.w3.org/2000/svg:circle"##);
+    }
+
+    /// (52) KNOWN DEFECT: elementFromPoint inside a circle answers the circle. Chromium 158: `c`. Today: the empty string. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    #[test]
+    fn audit_gfx_svg_hit_shape_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><circle id="c" cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##"var e = document.elementFromPoint(50, 50); return e && e.id;"##), r##""##, "today (Chromium: c)");
+    }
+
+    /// (52) KNOWN DEFECT: a click dispatched at a shape's point targets the shape. Chromium 158: `r`. Today: the empty string. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    #[test]
+    fn audit_gfx_svg_click_target_shape_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##"var t = ''; document.addEventListener('click', function (e) { t = e.target.id; }); var el = document.elementFromPoint(50, 50); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 50 })); return t;"##), r##""##, "today (Chromium: r)");
+    }
+
+    /// (52) KNOWN DEFECT: SMIL: <animate> is an SVGAnimateElement with beginElement. Chromium 158: `true:function`. Today: `false:undefined`. Cause: no SVGAnimateElement interface and no SMIL timeline exist (every non-svg SVG tag is a plain SVGElement, handlers/aether/src/js/dom.rs:259-262). Owed AETHER-SVG-SMIL.
+    #[test]
+    fn audit_gfx_svg_smil_animate_interface_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect width="10" height="10"><animate id="a" attributeName="x" from="0" to="10" dur="1s"/></rect></svg>"##, r##"var a = document.getElementById('a'); return (typeof SVGAnimateElement !== 'undefined' && a instanceof SVGAnimateElement) + ':' + (typeof a.beginElement);"##), r##"false:undefined"##, "today (Chromium: true:function)");
+    }
+
+    /// (52) a CSS animation of an SVG shape's opacity (paused at -0.5s of 1s) computes the midpoint. Chromium 158: `0.5`.
+    #[test]
+    fn audit_gfx_svg_css_animation_opacity() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: f 1s linear -0.5s paused"/></svg><style>@keyframes f { from { opacity: 0 } to { opacity: 1 } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).opacity;"##), r##"0.5"##);
+    }
+
+    /// (52) a CSS animation of an SVG shape's transform (paused midway) computes a matrix. Chromium 158: `matrix(1, 0, 0, 1, 50, 0)`. Pinned as a defect by SR1286 at a cut before SR1266; SR1266 (the computed transform is the live matrix) made it match, so the seat flipped it at the fold and AETHER-SVG-COMPUTED-TRANSFORM is retired.
+    #[test]
+    fn audit_gfx_svg_css_animation_transform() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: g 1s linear -0.5s paused"/></svg><style>@keyframes g { from { transform: translateX(0px) } to { transform: translateX(100px) } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).transform;"##), r##"matrix(1, 0, 0, 1, 50, 0)"##);
+    }
+
+    /// (53) an svg image's viewBox scales its content. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_viewbox_scaling() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%20viewBox%3D%220%200%2020%2010%22%3E%3Crect%20x%3D%2210%22%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(150, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) an svg image's square viewBox in 200x100 is centred (meet). Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_par_meet() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(100, 50), (25, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) circle and path in an svg image. Chromium 158: [[255,0,0],[255,255,255],[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_circle_path() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2240%22%20fill%3D%22red%22%2F%3E%3Cpath%20d%3D%22M110%2010%20h80%20v80%20h-80%20z%22%20fill%3D%22blue%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50), (12, 12), (150, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// (53) fill-rule evenodd in an svg image. Chromium 158: [[255,255,255],[255,0,0]].
+    #[test]
+    fn audit_gfx_svgimg_fill_rule_evenodd() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cpath%20d%3D%22M10%2010%20H90%20V90%20H10%20Z%20M30%2030%20H70%20V70%20H30%20Z%22%20fill%3D%22red%22%20fill-rule%3D%22evenodd%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50), (20, 20)]);
+        assert!(audit_gfx_near(&got, &[(255, 255, 255), (255, 0, 0)], 8), "{got:?}");
+    }
+
+    /// (53) a <style> rule inside the svg image beats the fill attribute. Chromium 158: [[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_style_element() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cstyle%3Erect%20%7B%20fill%3A%20blue%20%7D%3C%2Fstyle%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// (53) a rotate(a cx cy) transform in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_transform_rotate() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20x%3D%2250%22%20y%3D%2240%22%20width%3D%2240%22%20height%3D%2220%22%20fill%3D%22red%22%20transform%3D%22rotate(90%2050%2050)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 80), (80, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) <use> of a <symbol> with a viewBox in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_use_symbol() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Csymbol%20id%3D%22i%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsymbol%3E%3Cuse%20href%3D%22%23i%22%20x%3D%22100%22%20width%3D%2280%22%20height%3D%2280%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(170, 70), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) a linearGradient in an svg image. Chromium 158: [[251,0,3],[4,0,252]].
+    #[test]
+    fn audit_gfx_svgimg_linear_gradient() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22red%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22blue%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22200%22%20height%3D%22100%22%20fill%3D%22url(%23g)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(2, 50), (197, 50)]);
+        assert!(audit_gfx_near(&got, &[(251, 0, 3), (4, 0, 252)], 14), "{got:?}");
+    }
+
+    /// (53) clipPath and mask in an svg image. Chromium 158: [[255,0,0],[255,255,255],[0,0,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_clip_mask() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3CclipPath%20id%3D%22c%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2230%22%2F%3E%3C%2FclipPath%3E%3Cmask%20id%3D%22m%22%3E%3Crect%20x%3D%22100%22%20width%3D%2250%22%20height%3D%22100%22%20fill%3D%22white%22%2F%3E%3C%2Fmask%3E%3C%2Fdefs%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22red%22%20clip-path%3D%22url(%23c)%22%2F%3E%3Crect%20x%3D%22100%22%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22blue%22%20mask%3D%22url(%23m)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50), (10, 10), (125, 50), (175, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (0, 0, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) group opacity in an svg image. Chromium 158: [[127,127,255]].
+    #[test]
+    fn audit_gfx_svgimg_opacity() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cg%20opacity%3D%220.5%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22blue%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(127, 127, 255)], 6), "{got:?}");
+    }
+
+    /// (53) a <pattern> in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_pattern() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3Cpattern%20id%3D%22p%22%20width%3D%2220%22%20height%3D%2220%22%20patternUnits%3D%22userSpaceOnUse%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fpattern%3E%3C%2Fdefs%3E%3Crect%20width%3D%22200%22%20height%3D%22100%22%20fill%3D%22url(%23p)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(45, 45), (55, 55)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) currentColor in an svg image is black (the image does not inherit the page's color). Chromium 158: [[0,0,0]].
+    #[test]
+    fn audit_gfx_svgimg_current_color_default_black() {
+        let got = audit_gfx_px(r##"body { color: rgb(255, 0, 0) }"##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22currentColor%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 0)], 8), "{got:?}");
+    }
+
+    /// (53) an svg image's CSS width/height scale it. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_css_size_scales() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Crect%20width%3D%225%22%20height%3D%225%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block;width:100px;height:100px">"##, r##""##, &[(25, 25), (75, 75)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) KNOWN DEFECT: <text> inside an svg image paints glyph ink. Chromium 158: 829. Today: no red ink. Cause: `decode_svg` parses with `resvg::usvg::Options::default()` (handlers/aether/src/images/mod.rs:163), whose font database is empty, so `<text>` in an SVG image draws no glyphs. Owed AETHER-SVG-IMAGE-TEXT.
+    #[test]
+    fn audit_gfx_svgimg_text_ink_known_defect() {
+        let mut e = audit_css_engine(r##""##, r##"<img id="s" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Ctext%20x%3D%2210%22%20y%3D%2260%22%20font-size%3D%2240%22%20fill%3D%22red%22%3EMMM%3C%2Ftext%3E%3C%2Fsvg%3E" style="display:block">"##);
+        e.render_frame();
+        assert_eq!(audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80), 0, "today: no red ink");
+    }
+
+    /// (53) <picture><source type=image/svg+xml> selects the svg. Chromium 158: [[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_picture_source_type() {
+        let got = audit_gfx_px(r##""##, r##"<picture><source type="image/svg+xml" srcset="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22blue%22%2F%3E%3C%2Fsvg%3E"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block"></picture>"##, r##""##, &[(50, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255)], 8), "{got:?}");
+    }
+
+    /// (54) background-size: contain on an svg background. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgbg_size_contain() {
+        let got = audit_gfx_px(r##"#b { width: 200px; height: 100px; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E") no-repeat center / contain }"##, r##"<div id="b"></div>"##, r##""##, &[(100, 50), (20, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (54) an svg background tiles. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgbg_repeat() {
+        let got = audit_gfx_px(r##"#b { width: 200px; height: 100px; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2220%22%20height%3D%2220%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E") }"##, r##"<div id="b"></div>"##, r##""##, &[(25, 25), (35, 35)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (54) drawImage of an svg image into a canvas. Chromium 158: `255,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_svgimg_draw_image_canvas() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { var c = document.createElement('canvas'); c.width = 20; c.height = 20; var x = c.getContext('2d'); x.drawImage(im, 0, 0); L(Array.from(x.getImageData(5, 5, 1, 1).data).join() + '/' + Array.from(x.getImageData(15, 15, 1, 1).data).join()); }; im.src = 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2220%22%20height%3D%2220%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"255,0,0,255/0,0,0,0"##, 400), r##"255,0,0,255/0,0,0,0"##);
+    }
+
+    /// (54) an svg image's naturalWidth / naturalHeight from its attributes. Chromium 158: `120x30`.
+    #[test]
+    fn audit_gfx_svgimg_natural_size() {
+        let mut e = audit_js_page("", r##""##, r##"var im = new Image(); im.onload = function () { L(im.naturalWidth + 'x' + im.naturalHeight); }; im.src = 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22120%22%20height%3D%2230%22%3E%3C%2Fsvg%3E'"##);
+        assert_eq!(live_loop_frames(&mut e, r##"120x30"##, 400), r##"120x30"##);
+    }
+
+    /// (7) a stroke takes a gradient strokeStyle. Chromium 158: `255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_stroke_with_gradient() {
+        let got = audit_gfx_cv(r##"var g = X.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, 'red'); g.addColorStop(1, 'red'); X.strokeStyle = g; X.lineWidth = 10; X.beginPath(); X.moveTo(0, 50); X.lineTo(100, 50); X.stroke(); return P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (9) arc with a negative radius throws IndexSizeError. Chromium 158: `IndexSizeError`.
+    #[test]
+    fn audit_gfx_canvas_arc_negative_radius_throws() {
+        let got = audit_gfx_cv(r##"try { X.arc(0, 0, -1, 0, 1); return 'no'; } catch (e) { return e.name; }"##);
+        assert!(audit_gfx_nums(&got, r##"IndexSizeError"##, 3.0), "{got}");
+    }
+
+    /// (9) roundRect with per-corner radii [0, 30]: the top-left corner square, the top-right round. Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_roundrect_radii_array() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.roundRect(10, 10, 80, 80, [0, 30]); X.fill(); return P(11, 11) + '/' + P(88, 12);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (13) Path2D.roundRect. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_path2d_roundrect() {
+        let got = audit_gfx_cv(r##"var p = new Path2D(); p.roundRect(10, 10, 80, 80, 20); X.fill(p); return P(12, 12) + '/' + P(50, 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (11) clip('evenodd') leaves the hole unclipped-out. Chromium 158: `0,0,0,0/0,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_clip_evenodd() {
+        let got = audit_gfx_cv(r##"X.beginPath(); X.rect(10, 10, 80, 80); X.rect(30, 30, 40, 40); X.clip('evenodd'); X.fillRect(0, 0, 100, 100); return P(50, 50) + '/' + P(20, 20);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,0/0,0,0,255"##, 3.0), "{got}");
+    }
+
+    /// (8) getLineDash answers a copy. Chromium 158: `2,3`.
+    #[test]
+    fn audit_gfx_canvas_line_dash_copy() {
+        let got = audit_gfx_cv(r##"X.setLineDash([2, 3]); var d = X.getLineDash(); d.push(9); return X.getLineDash().join();"##);
+        assert!(audit_gfx_nums(&got, r##"2,3"##, 3.0), "{got}");
+    }
+
+    /// (14) setTransform(new DOMMatrix().translate(...)). Chromium 158: `0,0,0,255/0,0,0,0`.
+    #[test]
+    fn audit_gfx_canvas_set_transform_dommatrix() {
+        let got = audit_gfx_cv(r##"X.setTransform(new DOMMatrix().translate(20, 30)); X.fillRect(0, 0, 5, 5); return P(22, 32) + '/' + P(2, 2);"##);
+        assert!(audit_gfx_nums(&got, r##"0,0,0,255/0,0,0,0"##, 3.0), "{got}");
+    }
+
+    /// (15) textBaseline middle / hanging read back. Chromium 158: `middle:hanging`.
+    #[test]
+    fn audit_gfx_canvas_text_baseline_readback() {
+        let got = audit_gfx_cv(r##"X.textBaseline = 'middle'; var a = X.textBaseline; X.textBaseline = 'hanging'; return a + ':' + X.textBaseline;"##);
+        assert!(audit_gfx_nums(&got, r##"middle:hanging"##, 3.0), "{got}");
+    }
+
+    /// (15) letterSpacing defaults to 0px and reads back 2px. Chromium 158: `0px:2px`.
+    #[test]
+    fn audit_gfx_canvas_text_letter_spacing() {
+        let got = audit_gfx_cv(r##"var a = X.letterSpacing; X.letterSpacing = '2px'; return a + ':' + X.letterSpacing;"##);
+        assert!(audit_gfx_nums(&got, r##"0px:2px"##, 3.0), "{got}");
+    }
+
+    /// (15) fontKerning defaults to auto. Chromium 158: `auto`.
+    #[test]
+    fn audit_gfx_canvas_text_font_kerning_default() {
+        let got = audit_gfx_cv(r##"return X.fontKerning;"##);
+        assert!(audit_gfx_nums(&got, r##"auto"##, 3.0), "{got}");
+    }
+
+    /// (15) direction rtl: textAlign start puts the ink left of x. Chromium 158: `0:true`.
+    #[test]
+    fn audit_gfx_canvas_text_direction_rtl_start() {
+        let got = audit_gfx_cv(r##"X.font = '30px sans-serif'; X.direction = 'rtl'; X.fillText('MMM', 90, 60); var r = X.getImageData(92, 20, 8, 50).data, l = X.getImageData(0, 20, 88, 50).data; var a = 0, b = 0; for (var i = 3; i < r.length; i += 4) if (r[i] > 128) a++; for (var i = 3; i < l.length; i += 4) if (l[i] > 128) b++; return a + ':' + (b > 50);"##);
+        assert!(audit_gfx_nums(&got, r##"0:true"##, 3.0), "{got}");
+    }
+
+    /// (18) destination-over draws behind. Chromium 158: `255,0,0,255/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_destination_over() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'destination-over'; X.fillStyle = 'blue'; X.fillRect(0, 0, 100, 100); return P(25, 25) + '/' + P(75, 75);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (18) xor clears the overlap. Chromium 158: `255,0,0,255/0,0,0,0/0,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_xor() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'xor'; X.fillStyle = 'blue'; X.fillRect(25, 25, 50, 50); return P(10, 10) + '/' + P(30, 30) + '/' + P(60, 60);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,0,255/0,0,0,0/0,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (18) screen: red screen blue = magenta. Chromium 158: `255,0,255,255`.
+    #[test]
+    fn audit_gfx_canvas_composite_screen() {
+        let got = audit_gfx_cv(r##"X.fillStyle = 'red'; X.fillRect(0, 0, 50, 50); X.globalCompositeOperation = 'screen'; X.fillStyle = 'blue'; X.fillRect(0, 0, 50, 50); return P(25, 25);"##);
+        assert!(audit_gfx_nums(&got, r##"255,0,255,255"##, 3.0), "{got}");
+    }
+
+    /// (17) ImageData.colorSpace is srgb. Chromium 158: `srgb`.
+    #[test]
+    fn audit_gfx_canvas_image_data_color_space() {
+        let got = audit_gfx_cv(r##"return X.createImageData(1, 1).colorSpace;"##);
+        assert!(audit_gfx_nums(&got, r##"srgb"##, 3.0), "{got}");
+    }
+
+    /// (1) isContextLost() is false. Chromium 158: `false`.
+    #[test]
+    fn audit_gfx_canvas_is_context_lost() {
+        let got = audit_gfx_cv(r##"return X.isContextLost();"##);
+        assert!(audit_gfx_nums(&got, r##"false"##, 3.0), "{got}");
+    }
+
+    /// (1) getContextAttributes().willReadFrequently follows the option. Chromium 158: `true`.
+    #[test]
+    fn audit_gfx_canvas_will_read_frequently_attr() {
+        assert_eq!(audit_gfx_js(r##""##, r##"return document.createElement('canvas').getContext('2d', { willReadFrequently: true }).getContextAttributes().willReadFrequently;"##), r##"true"##);
+    }
+
+    /// (16) createImageBitmap(canvas) resolves an ImageBitmap that drawImage draws. Chromium 158: `bmp:6x4:255,0,0,255`.
+    #[test]
+    fn audit_gfx_canvas_create_image_bitmap() {
+        let mut e = audit_js_page("", r##""##, r##"var s = document.createElement('canvas'); s.width = 6; s.height = 4; var y = s.getContext('2d'); y.fillStyle = 'red'; y.fillRect(0, 0, 6, 4); createImageBitmap(s).then(function (b) { var c = document.createElement('canvas'); var x = c.getContext('2d'); x.drawImage(b, 0, 0); L('bmp:' + b.width + 'x' + b.height + ':' + Array.from(x.getImageData(3, 2, 1, 1).data).join()); }, function (e) { L('rej:' + e); })"##);
+        assert_eq!(live_loop_frames(&mut e, r##"bmp:6x4:255,0,0,255"##, 400), r##"bmp:6x4:255,0,0,255"##);
+    }
+
+    /// (23) OffscreenCanvas.convertToBlob resolves an image/png Blob. Chromium 158: `cb:image/png:true`.
+    #[test]
+    fn audit_gfx_canvas_offscreen_convert_to_blob() {
+        let mut e = audit_js_page("", r##""##, r##"var o = new OffscreenCanvas(4, 4); o.getContext('2d').fillRect(0, 0, 4, 4); o.convertToBlob().then(function (b) { L('cb:' + b.type + ':' + (b.size > 0)); }, function (e) { L('rej:' + e); })"##);
+        assert_eq!(live_loop_frames(&mut e, r##"cb:image/png:true"##, 400), r##"cb:image/png:true"##);
+    }
+
+    /// (23) KNOWN DEFECT: toBlob(cb, 'image/jpeg') calls back with an image/jpeg Blob. Chromium 158: `blob:image/jpeg`. Today: `blob:image/png`. Cause: the PRELUDE's `toBlob` (handlers/aether/src/js/canvas.rs:2300-2306) ignores its type argument: `blobOf` always makes an image/png Blob of the PNG bytes. Owed AETHER-CANVAS-JPEG-ENCODE.
+    #[test]
+    fn audit_gfx_canvas_to_blob_jpeg_type_known_defect() {
+        let mut e = audit_js_page("", r##""##, r##"var c = document.createElement('canvas'); c.width = 4; c.height = 4; c.toBlob(function (b) { L('blob:' + b.type); }, 'image/jpeg', 0.8)"##);
+        assert_eq!(live_loop_frames(&mut e, r##"blob:image/png"##, 400), r##"blob:image/png"##, "today (Chromium: blob:image/jpeg)");
+    }
+
+    /// (53) stroke-dasharray in an svg image. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_stroke_dasharray() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cline%20x1%3D%220%22%20y1%3D%2250%22%20x2%3D%22200%22%20y2%3D%2250%22%20stroke%3D%22red%22%20stroke-width%3D%2210%22%20stroke-dasharray%3D%2220%2020%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(10, 50), (30, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) a marker in an svg image. Chromium 158: [[0,0,255],[255,0,0]].
+    #[test]
+    fn audit_gfx_svgimg_marker() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cdefs%3E%3Cmarker%20id%3D%22m%22%20markerWidth%3D%2220%22%20markerHeight%3D%2220%22%20refX%3D%2210%22%20refY%3D%2210%22%20markerUnits%3D%22userSpaceOnUse%22%3E%3Crect%20width%3D%2220%22%20height%3D%2220%22%20fill%3D%22blue%22%2F%3E%3C%2Fmarker%3E%3C%2Fdefs%3E%3Cline%20x1%3D%2220%22%20y1%3D%2250%22%20x2%3D%22150%22%20y2%3D%2250%22%20stroke%3D%22red%22%20stroke-width%3D%222%22%20marker-end%3D%22url(%23m)%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(155, 45), (100, 50)]);
+        assert!(audit_gfx_near(&got, &[(0, 0, 255), (255, 0, 0)], 8), "{got:?}");
+    }
+
+    /// (53) a nested <svg> with its own viewBox in an svg image. Chromium 158: [[255,0,0],[255,255,255],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_nested_svg() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Csvg%20x%3D%22100%22%20width%3D%22100%22%20height%3D%22100%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%225%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(120, 50), (180, 50), (50, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) an <image href=data:PNG> inside an svg image. Chromium 158: [[255,0,0],[0,0,255]].
+    #[test]
+    fn audit_gfx_svgimg_embedded_png() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Cimage%20href%3D%22data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFUlEQVR4nGP4z8Dwn4EBTPxnII4DAJ6jD%2FEU28T9AAAAAElFTkSuQmCC%22%20width%3D%2280%22%20height%3D%2280%22%20style%3D%22image-rendering%3Apixelated%22%2F%3E%3C%2Fsvg%3E" style="display:block">"##, r##""##, &[(20, 40), (60, 40)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (0, 0, 255)], 10), "{got:?}");
+    }
+
+    /// (53) an svg image with object-fit: contain in a wide box keeps its ratio, centred. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_object_fit_contain() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block;width:200px;height:100px;object-fit:contain">"##, r##""##, &[(100, 50), (20, 50)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (53) an svg image with preserveAspectRatio none stretches into a CSS box. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgimg_css_size_par_none() {
+        let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%20viewBox%3D%220%200%2010%2010%22%20preserveAspectRatio%3D%22none%22%3E%3Crect%20width%3D%225%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block;width:200px;height:50px">"##, r##""##, &[(50, 25), (150, 25)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (54) background-size 50px 50px on an svg background. Chromium 158: [[255,0,0],[255,255,255]].
+    #[test]
+    fn audit_gfx_svgbg_size_explicit() {
+        let got = audit_gfx_px(r##"#b { width: 200px; height: 100px; background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2220%22%20height%3D%2220%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E") no-repeat 0 0 / 50px 50px }"##, r##"<div id="b"></div>"##, r##""##, &[(20, 20), (40, 40)]);
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
+    }
+
+    /// (51) the HTML parser keeps viewBox's camel case. Chromium 158: `0 0 10 10:false:viewBox`.
+    #[test]
+    fn audit_gfx_svg_dom_get_attribute_viewbox_case() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 10 10"></svg>"##, r##"var s = document.getElementById('s'); return s.getAttribute('viewBox') + ':' + s.hasAttribute('viewbox') + ':' + s.attributes[1].name;"##), r##"0 0 10 10:false:viewBox"##);
+    }
+
+    /// (51) outerHTML serializes the SVG names in their SVG case. Chromium 158: `<svg id="s" viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg>`.
+    #[test]
+    fn audit_gfx_svg_dom_outer_html_case() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 1 1"><lineargradient id="g"></lineargradient></svg>"##, r##"return document.getElementById('s').outerHTML;"##), r##"<svg id="s" viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg>"##);
+    }
+
+    /// (51) KNOWN DEFECT: ownerSVGElement of a shape is its svg. Chromium 158: `s`. Today: `absent`. Cause: SVGElement gets only `dataset` and the global handlers (handlers/aether/src/js/html.rs:2033-2036): no `ownerSVGElement` / `viewportElement`. Owed AETHER-SVG-ELEMENT-IFACES.
+    #[test]
+    fn audit_gfx_svg_dom_owner_svg_element_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return r.ownerSVGElement === undefined ? 'absent' : (r.ownerSVGElement && r.ownerSVGElement.id);"##), r##"absent"##, "today (Chromium: s)");
+    }
+
+    /// (51) querySelectorAll finds SVG shapes by tag and attribute. Chromium 158: `2:1:1`.
+    #[test]
+    fn audit_gfx_svg_dom_query_selector() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><circle r="1"/><circle r="2" class="k"/><rect/></svg>"##, r##"return document.querySelectorAll('svg circle').length + ':' + document.querySelectorAll('circle.k').length + ':' + document.getElementsByTagName('rect').length;"##), r##"2:1:1"##);
+    }
+
+    /// (51) setAttributeNS(xlink, 'xlink:href') on a <use>. Chromium 158: `#a:#a`.
+    #[test]
+    fn audit_gfx_svg_dom_set_attribute_ns_xlink() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><use id="u"/></svg>"##, r##"var u = document.getElementById('u'); u.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#a'); return u.getAttributeNS('http://www.w3.org/1999/xlink', 'href') + ':' + u.getAttribute('xlink:href');"##), r##"#a:#a"##);
+    }
+
+    /// (51) el.style.fill reads back what script set. Chromium 158: `red:fill: red;`.
+    #[test]
+    fn audit_gfx_svg_dom_style_fill_readback() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); r.style.fill = 'red'; return r.style.fill + ':' + r.style.cssText;"##), r##"red:fill: red;"##);
+    }
+
+    /// (51) KNOWN DEFECT: getComputedStyle(rect).fill resolves the presentation attribute. Chromium 158: `rgb(255, 0, 0)`. Today: the empty string. Cause: presentation attributes are not in the cascade `computed_value` reads (`author_declarations` via `cascaded_value`, handlers/aether/src/js/cssom.rs:1144), and `initial_value` (:1090) has no `fill`, so it answers the empty string. Owed AETHER-CSSOM-SVG-COMPUTED.
+    #[test]
+    fn audit_gfx_svg_dom_computed_fill_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" fill="#ff0000"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).fill;"##), r##""##, "today (Chromium: rgb(255, 0, 0))");
+    }
+
+    /// (51) KNOWN DEFECT: getComputedStyle(rect).strokeWidth from a CSS rule. Chromium 158: `3px`. Today: `3`. Cause: `stroke-width` is not a report property, so `computed_value` (handlers/aether/src/js/cssom.rs:1119-1151) answers the cascaded declaration as written (`cascaded_value`, :1144), not the computed length. Owed AETHER-CSSOM-SVG-COMPUTED.
+    #[test]
+    fn audit_gfx_svg_dom_computed_stroke_width_known_defect() {
+        assert_eq!(audit_gfx_js(r##"<style>#r { stroke-width: 3 }</style><svg width="200" height="100"><rect id="r"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).strokeWidth;"##), r##"3"##, "today (Chromium: 3px)");
+    }
+
+    /// (51) dataset works on an SVG element. Chromium 158: `v`.
+    #[test]
+    fn audit_gfx_svg_dom_dataset() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" data-k="v"/></svg>"##, r##"return document.getElementById('r').dataset.k;"##), r##"v"##);
+    }
+
+    /// (51) an SVG element is an EventTarget: a dispatched custom event reaches its listener. Chromium 158: `1`.
+    #[test]
+    fn audit_gfx_svg_dom_event_listener() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'), n = 0; r.addEventListener('ping', function () { n++; }); r.dispatchEvent(new Event('ping')); return n;"##), r##"1"##);
+    }
+
     // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit / object-position; gradient layer size / position / repeat (named tail block) ----
 
     /// SR1265: a 200x100 svg, the left half red, the right half blue.
@@ -30943,6 +32668,1577 @@ hello!</pre>
         assert_eq!(js_page_eval(&mut e, "hits"), "", "the old place does not hit it");
         hit_rect_transform_click(&mut e, 125.0, 15.0);
         assert_eq!(js_page_eval(&mut e, "hits"), "b", "the painted place hits it");
+    }
+
+    // ---- AETHERAUDITLAYOUTSHAPES (LEDGER SR1289): box-placement patterns probed against Chromium 158 (named tail block) ----
+    // Every `Chromium 158` value below was MEASURED (not recalled) in the container's headless Chromium 158.0.8127.36 on the
+    // same page string (400x200, deviceScaleFactor 1, `setContent`), with every non-loopback host refused and the request log
+    // asserted empty of them; pixels sampled from a screenshot. One fact per test; each test builds its own engine.
+
+    /// AETHERAUDITLAYOUTSHAPES (SR1289): SR1264's `layout_grid_rects` of the space-separated `ids` as "x,y,w,h x,y,w,h", the
+    /// oracle's print (`getBoundingClientRect` rounded; `+ 0.0` folds a rounded -0 to 0).
+    fn audit_layout_rects(css: &str, body: &str, ids: &str) -> String {
+        let ids: Vec<&str> = ids.split(' ').collect();
+        layout_grid_rects(css, body, &ids).iter().map(|r| format!("{},{},{},{}", r.0 + 0.0, r.1 + 0.0, r.2 + 0.0, r.3 + 0.0)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// AETHERAUDITLAYOUTSHAPES (SR1289): `expr` (SR1256's `audit_js_probe`) on an `audit_css_engine` page.
+    fn audit_layout_probe(css: &str, body: &str, expr: &str) -> String {
+        let mut e = audit_css_engine(css, body);
+        audit_js_probe(&mut e, expr)
+    }
+
+    /// AETHERAUDITLAYOUTSHAPES (SR1289): `setup` run on an `audit_css_engine` page, then the shell's frames (`tick` +
+    /// `render_frame`, 2 ms apart) until `expr` reads the same on three frames after at least ten, bounded by 300 frames and
+    /// 10 s of wall clock (an image decode may finish off the frame count); answers `expr` as it stands.
+    fn audit_layout_framed(css: &str, body: &str, setup: &str, expr: &str) -> String {
+        let mut e = audit_css_engine(css, body);
+        js_page_eval(&mut e, &format!("try {{ {setup} }} catch (x) {{}}; ''"));
+        let t0 = std::time::Instant::now();
+        let (mut last, mut same) = (String::new(), 0);
+        for i in 0..300 {
+            e.tick();
+            e.render_frame();
+            let v = audit_js_probe(&mut e, expr);
+            same = if v == last { same + 1 } else { 0 };
+            last = v;
+            if (i >= 10 && same >= 3) || t0.elapsed() > std::time::Duration::from_secs(10) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        last
+    }
+
+    // -- BLOCK FLOW --
+
+    /// Adjacent sibling margins 30 and 20 collapse to 30. Chromium 158: `0,0,400,10 0,40,400,10`.
+    #[test]
+    fn audit_layout_collapse_siblings() {
+        assert_eq!(audit_layout_rects(r#"#a { margin-bottom: 30px; height: 10px } #b { margin-top: 20px; height: 10px }"#, r#"<div id="a"></div><div id="b"></div>"#, "a b"), "0,0,400,10 0,40,400,10");
+    }
+
+    /// A 30px bottom margin and a -10px top margin collapse to 20. Chromium 158: `0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_pos_neg() {
+        assert_eq!(audit_layout_rects(r#"#a { margin-bottom: 30px; height: 10px } #b { margin-top: -10px; height: 10px }"#, r#"<div id="a"></div><div id="b"></div>"#, "b"), "0,30,400,10");
+    }
+
+    /// Two negative margins (-10, -20) collapse to the most negative, -20. Chromium 158: `0,-10,400,10`.
+    #[test]
+    fn audit_layout_collapse_neg_neg() {
+        assert_eq!(audit_layout_rects(r#"#a { margin-bottom: -10px; height: 10px } #b { margin-top: -20px; height: 10px }"#, r#"<div id="a"></div><div id="b"></div>"#, "b"), "0,-10,400,10");
+    }
+
+    /// A first child's 30px top margin collapses through its parent's 10px one: both at y 30. Chromium 158: `0,30,400,10
+    /// 0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_parent_first_child() {
+        assert_eq!(audit_layout_rects(r#"#p { margin-top: 10px } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,30,400,10 0,30,400,10");
+    }
+
+    /// A last child's 30px bottom margin collapses with its parent's 10px one: the parent is 10 tall, the next block at 40.
+    /// Chromium 158: `0,0,400,10 0,40,400,10`.
+    #[test]
+    fn audit_layout_collapse_parent_last_child() {
+        assert_eq!(audit_layout_rects(r#"#p { margin-bottom: 10px } #c { margin-bottom: 30px; height: 10px } #n { height: 10px }"#, r#"<div id="p"><div id="c"></div></div><div id="n"></div>"#, "p n"), "0,0,400,10 0,40,400,10");
+    }
+
+    /// An empty block's own 20px top and bottom margins collapse through it: the next block at 30. Chromium 158: `0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_empty_block() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 10px } #e { margin: 20px 0 } #b { height: 10px }"#, r#"<div id="a"></div><div id="e"></div><div id="b"></div>"#, "b"), "0,30,400,10");
+    }
+
+    /// A parent's 1px top padding keeps its child's 30px margin inside. Chromium 158: `0,0,400,41 0,31,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_padding() {
+        assert_eq!(audit_layout_rects(r#"#p { padding-top: 1px } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,41 0,31,400,10");
+    }
+
+    /// A parent's 1px top border keeps its child's 30px margin inside. Chromium 158: `0,0,400,41 0,31,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_border() {
+        assert_eq!(audit_layout_rects(r#"#p { border-top: 1px solid rgb(0, 0, 0) } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,41 0,31,400,10");
+    }
+
+    /// An `overflow: hidden` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_overflow() {
+        assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,30,400,10");
+    }
+
+    /// KNOWN DEFECT: A `display: flow-root` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
+    /// Today: `0,30,400,10 0,30,400,10`. Cause: `display: flow-root` maps to the plain block box
+    /// (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and establishes no block formatting context. Owed
+    /// AETHER-LAYOUT-FLOW-ROOT-BFC.
+    #[test]
+    fn audit_layout_collapse_prevented_flow_root_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,30,400,10 0,30,400,10", "today (Chromium 158: 0,0,400,40 0,30,400,10)");
+    }
+
+    /// A column flex container keeps its item's 20px top margin inside. Chromium 158: `0,0,400,30 0,20,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_flex_container() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column } #c { margin-top: 20px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,30 0,20,400,10");
+    }
+
+    /// Two column flex items' 20px margins add (40), never collapse. Chromium 158: `0,50,400,10`.
+    #[test]
+    fn audit_layout_collapse_flex_items_siblings() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column } #a { margin-bottom: 20px; height: 10px } #b { margin-top: 20px; height: 10px }"#, r#"<div id="p"><div id="a"></div><div id="b"></div></div>"#, "b"), "0,50,400,10");
+    }
+
+    /// An inline-block keeps its child's 20px top margin inside. Chromium 158: `0,0,100,30 0,20,100,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_inline_block() {
+        assert_eq!(audit_layout_rects(r#"#p { display: inline-block; width: 100px; vertical-align: top } #c { margin-top: 20px; height: 10px }"#, r#"<div><div id="p"><div id="c"></div></div></div>"#, "p c"), "0,0,100,30 0,20,100,10");
+    }
+
+    /// KNOWN DEFECT: A float's 20px top margin never collapses with its parent: the parent stays 0 tall at y 0. Chromium 158:
+    /// `0,0,400,0 0,20,50,10`. Today: `0,20,400,0 0,20,50,10`. Cause: there is no float layout: the "float approximation"
+    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
+    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
+    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_collapse_prevented_float_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#p { } #f { float: left; margin-top: 20px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p f"), "0,20,400,0 0,20,50,10", "today (Chromium 158: 0,0,400,0 0,20,50,10)");
+    }
+
+    /// `width: 100px; margin: 0 auto` centres the block. Chromium 158: `150,0,100,10`.
+    #[test]
+    fn audit_layout_margin_auto_centre() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; margin: 0 auto; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "150,0,100,10");
+    }
+
+    /// The container idiom `max-width: 200px; margin: 0 auto` centres a 200px column. Chromium 158: `100,0,200,10`.
+    #[test]
+    fn audit_layout_max_width_auto_centre() {
+        assert_eq!(audit_layout_rects(r#"#a { max-width: 200px; margin: 0 auto; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "100,0,200,10");
+    }
+
+    /// `max-width: 600px; margin: 0 auto` in the 400px viewport fills it. Chromium 158: `0,0,400,10`.
+    #[test]
+    fn audit_layout_max_width_wider_than_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { max-width: 600px; margin: 0 auto; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,10");
+    }
+
+    /// The 16:9 box `padding-top: 56.25%` in 320px is 180 tall (percent padding resolves against the width). Chromium 158:
+    /// `0,0,320,180`.
+    #[test]
+    fn audit_layout_padding_ratio_hack() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 320px } #a { padding-top: 56.25% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,320,180");
+    }
+
+    /// A 10% top margin in a 200px-wide, 50px-tall flow-root is 20 (the width, not the height). Chromium 158: `0,20,200,10`.
+    #[test]
+    fn audit_layout_pct_margin_top_vs_width() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px; height: 50px; display: flow-root } #a { margin-top: 10%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,20,200,10");
+    }
+
+    /// A 10% left padding on a 50px box in 200px adds 20. Chromium 158: `0,0,70,10`.
+    #[test]
+    fn audit_layout_pct_padding_left() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { padding-left: 10%; width: 50px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,70,10");
+    }
+
+    /// KNOWN DEFECT: `width: 100%` plus 10px side padding in 200px is 220 wide (content-box). Chromium 158: `0,0,220,10`. Today:
+    /// `0,0,200,10`. Cause: an author `width: 100%` is indistinguishable from the builder's 100% placeholder: `blockwidth::walk`
+    /// turns every child whose width equals `Dimension::percent(1.0)` into `auto` + stretch
+    /// (unaos/libs/web/layout_core/src/blockwidth.rs:37), so the padding no longer adds to it. Owed
+    /// AETHER-LAYOUT-AUTHOR-WIDTH-100.
+    #[test]
+    fn audit_layout_width_100_padding_overflows_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { width: 100%; padding: 0 10px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,200,10", "today (Chromium 158: 0,0,220,10)");
+    }
+
+    /// `width: auto` plus 10px side padding in 200px fills exactly 200. Chromium 158: `0,0,200,10`.
+    #[test]
+    fn audit_layout_width_auto_padding_fits() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { padding: 0 10px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,200,10");
+    }
+
+    /// `box-sizing: border-box; width: 50%` with 20px padding and 5px border in 200px is 100 wide. Chromium 158: `0,0,100,30`.
+    #[test]
+    fn audit_layout_border_box_pct_width() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { box-sizing: border-box; width: 50%; padding: 0 20px; border: 5px solid rgb(0, 0, 0); height: 30px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,100,30");
+    }
+
+    /// `min-width: 200px` beats `max-width: 150px` and `width: 100px`. Chromium 158: `0,0,200,10`.
+    #[test]
+    fn audit_layout_min_width_beats_max_width() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; min-width: 200px; max-width: 150px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "0,0,200,10");
+    }
+
+    /// `max-width: 50%` in 300px caps at 150. Chromium 158: `0,0,150,10`.
+    #[test]
+    fn audit_layout_max_width_pct() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 300px } #a { max-width: 50%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,150,10");
+    }
+
+    /// `min-width: 50%` in 300px lifts a 10px width to 150. Chromium 158: `0,0,150,10`.
+    #[test]
+    fn audit_layout_min_width_pct() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 300px } #a { width: 10px; min-width: 50%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,150,10");
+    }
+
+    /// `max-height: 40px` caps `height: 100px`. Chromium 158: `0,0,400,40`.
+    #[test]
+    fn audit_layout_max_height_caps() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 100px; max-height: 40px }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,40");
+    }
+
+    /// `min-height: 60px` beats `max-height: 40px`. Chromium 158: `0,0,400,60`.
+    #[test]
+    fn audit_layout_min_height_beats_max_height() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 10px; min-height: 60px; max-height: 40px }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,60");
+    }
+
+    /// `min-height: 50%` in an auto-height parent resolves to 0. Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_min_height_pct_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { min-height: 50% }"#, r#"<div id="w"><div id="a"></div><div style="height:40px"></div></div>"#, "a"), "0,0,400,0");
+    }
+
+    /// `min-height: 50%` in a 100px-tall parent is 50. Chromium 158: `0,0,400,50`.
+    #[test]
+    fn audit_layout_min_height_pct_definite_parent() {
+        assert_eq!(audit_layout_rects(r#"#w { height: 100px } #a { min-height: 50% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,400,50");
+    }
+
+    /// `max-height: 50%` in an auto-height parent is none: the 80px height stays. Chromium 158: `0,0,400,80`.
+    #[test]
+    fn audit_layout_max_height_pct_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 80px; max-height: 50% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,400,80");
+    }
+
+    /// `height: 100%` in an auto-height parent computes to auto (0 for an empty box). Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_height_100_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 100% }"#, r#"<div id="w"><div id="a"></div><div style="height:30px"></div></div>"#, "a"), "0,0,400,0");
+    }
+
+    /// `height: 100%` in an 80px-tall parent is 80. Chromium 158: `0,0,400,80`.
+    #[test]
+    fn audit_layout_height_100_definite_parent() {
+        assert_eq!(audit_layout_rects(r#"#w { height: 80px } #a { height: 100% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,400,80");
+    }
+
+    /// KNOWN DEFECT: The `html, body { height: 100% }` idiom gives a `height: 100%` child the viewport height. Chromium 158:
+    /// `0,0,400,200`. Today: `0,0,400,0`. Cause: the root's `height: 100%` chain does not reach the body: the percentage resolves
+    /// against an indefinite height; not traced further (the html box's size in unaos/libs/web/layout_core/src/tree.rs `layout`).
+    /// Owed AETHER-LAYOUT-HTML-BODY-PCT-HEIGHT.
+    #[test]
+    fn audit_layout_html_body_height_100_known_defect() {
+        assert_eq!(audit_layout_rects(r#"html, body { height: 100% } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,0", "today (Chromium 158: 0,0,400,200)");
+    }
+
+    /// A `min-height: 100vh` body leaves a `height: 100%` child at auto (0): min-height is not a definite height. Chromium 158:
+    /// `0,0,400,0`.
+    #[test]
+    fn audit_layout_body_min_height_vh_child_100() {
+        assert_eq!(audit_layout_rects(r#"body { min-height: 100vh } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,0");
+    }
+
+    /// A `height: 100vh` body gives a `height: 100%` child 200. Chromium 158: `0,0,400,200`.
+    #[test]
+    fn audit_layout_body_100vh_child_100() {
+        assert_eq!(audit_layout_rects(r#"body { height: 100vh } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,200");
+    }
+
+    /// A parent of only a float is 0 tall. Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_float_parent_collapses() {
+        assert_eq!(audit_layout_rects(r#"#f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0");
+    }
+
+    /// KNOWN DEFECT: A `display: flow-root` parent grows to its 40px float. Chromium 158: `0,0,400,40`. Today: `0,0,400,0`.
+    /// Cause: `display: flow-root` maps to the plain block box (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and
+    /// establishes no block formatting context. Owed AETHER-LAYOUT-FLOW-ROOT-BFC.
+    #[test]
+    fn audit_layout_flow_root_contains_float_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0", "today (Chromium 158: 0,0,400,40)");
+    }
+
+    /// An `overflow: hidden` parent grows to its 40px float. Chromium 158: `0,0,400,40`.
+    #[test]
+    fn audit_layout_overflow_hidden_contains_float() {
+        assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,40");
+    }
+
+    /// KNOWN DEFECT: The media object: an `overflow: hidden` body beside a 50px left float starts at x 50 and is 350 wide.
+    /// Chromium 158: `50,0,350,20`. Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
+    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
+    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
+    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_media_object_bfc_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 50,0,350,20)");
+    }
+
+    /// KNOWN DEFECT: The media object with a 10px float margin-right: the body starts at x 60. Chromium 158: `60,0,340,20`.
+    /// Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
+    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
+    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
+    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_media_object_float_margin_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px; margin-right: 10px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 60,0,340,20)");
+    }
+
+    /// KNOWN DEFECT: A plain block beside a float still spans the full 400 under it. Chromium 158: `0,0,400,20`. Today:
+    /// `0,50,400,20`. Cause: there is no float layout: the "float approximation" (unaos/libs/web/layout_core/src/css.rs:1100-1142
+    /// `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it takes block space (the next block starts under
+    /// it, its margins act as an in-flow box's) and no block formatting context narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_block_beside_float_no_bfc_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 0,0,400,20)");
+    }
+
+    /// A right float of 60 sits at x 340 beside a left float. Chromium 158: `0,0,50,20 340,0,60,20`.
+    #[test]
+    fn audit_layout_float_right_and_left() {
+        assert_eq!(audit_layout_rects(r#"#l { float: left; width: 50px; height: 20px } #r { float: right; width: 60px; height: 20px }"#, r#"<div id="l"></div><div id="r"></div>"#, "l r"), "0,0,50,20 340,0,60,20");
+    }
+
+    /// A 40x20 SVG image with no size is 40x20. Chromium 158: `0,0,40,20`.
+    #[test]
+    fn audit_layout_img_natural_size() {
+        assert_eq!(audit_layout_framed(r#""#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,40,20");
+    }
+
+    /// A 40x20 image at `width: 80px` keeps its ratio: 80x40. Chromium 158: `0,0,80,40`.
+    #[test]
+    fn audit_layout_img_width_only() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 80px }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,80,40");
+    }
+
+    /// KNOWN DEFECT: A 40x20 image at `height: 10px` keeps its ratio: 20x10. Chromium 158: `0,0,20,10`. Today: `0,0,400,10`.
+    /// Cause: a block-level replaced element with `width: auto` gets the block stretch (the builder's 100% placeholder,
+    /// unaos/libs/web/layout_core/src/blockwidth.rs), not the width its ratio gives from the height (CSS 2.2 §10.3.4 / §10.3.2);
+    /// not traced further. Owed AETHER-LAYOUT-REPLACED-BLOCK-AUTO-WIDTH.
+    #[test]
+    fn audit_layout_img_height_only_known_defect() {
+        assert_eq!(audit_layout_framed(r#"#i { height: 10px; display: block }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,400,10", "today (Chromium 158: 0,0,20,10)");
+    }
+
+    /// A 40x20 image at 30x30 is 30x30. Chromium 158: `0,0,30,30`.
+    #[test]
+    fn audit_layout_img_both_distorts() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 30px; height: 30px }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,30,30");
+    }
+
+    /// A 40x20 image with only `width="80"` is 80x40. Chromium 158: `0,0,80,40`.
+    #[test]
+    fn audit_layout_img_width_attr_only() {
+        assert_eq!(audit_layout_framed(r#""#, r#"<div><img id="i" width="80" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,80,40");
+    }
+
+    /// A 40x20 image at `width: 100%; height: auto` in 100px is 100x50. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_img_width_100_height_auto() {
+        assert_eq!(audit_layout_framed(r#"#w { width: 100px } #i { width: 100%; height: auto; display: block }"#, r#"<div id="w"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,100,50");
+    }
+
+    /// `aspect-ratio: 1 / 1; width: 60px` on a 40x20 image is 60x60. Chromium 158: `0,0,60,60`.
+    #[test]
+    fn audit_layout_img_aspect_ratio_overrides() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 60px; aspect-ratio: 1 / 1 }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,60,60");
+    }
+
+    /// KNOWN DEFECT: `aspect-ratio: auto 1 / 1; width: 60px` on a 40x20 image uses the natural ratio: 60x30. Chromium 158:
+    /// `0,0,60,30`. Today: `0,0,60,60`. Cause: `parse_aspect_ratio` drops the `auto` keyword and keeps the ratio
+    /// (unaos/libs/web/layout_core/src/css.rs:1918-1921), so `auto 1 / 1` on a replaced element overrides its natural 2:1 ratio.
+    /// Owed AETHER-CSS-ASPECT-RATIO-AUTO-KEYWORD.
+    #[test]
+    fn audit_layout_img_aspect_ratio_auto_keyword_known_defect() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 60px; aspect-ratio: auto 1 / 1 }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,60,60", "today (Chromium 158: 0,0,60,30)");
+    }
+
+    /// An 800x400 block image with `max-width: 100%` in 100px is 100x50. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_img_display_block_max_width() {
+        assert_eq!(audit_layout_framed(r#"#w { width: 100px } #i { display: block; max-width: 100% }"#, r#"<div id="w"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='400'><rect width='800' height='400' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,100,50");
+    }
+
+    /// `width: 100px; aspect-ratio: 2 / 1` is 50 tall. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_aspect_ratio_block() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 2 / 1 }"#, r#"<div id="a"></div>"#, "a"), "0,0,100,50");
+    }
+
+    /// KNOWN DEFECT: `aspect-ratio: 4 / 1` on a 100px box holding a 60px child grows to 60 (min-height: auto). Chromium 158:
+    /// `0,0,100,60`. Today: `0,0,100,25`. Cause: the ratio is handed to taffy as `Style::aspect_ratio`
+    /// (unaos/libs/web/layout_core/src/css.rs:875-882), which neither applies css-sizing-4's automatic content-based minimum (the
+    /// box does not grow to its content) nor keeps a definite width when a min-height is transferred through the ratio; not
+    /// traced further. Owed AETHER-LAYOUT-ASPECT-RATIO-MIN-SIZE.
+    #[test]
+    fn audit_layout_aspect_ratio_content_grows_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 4 / 1 }"#, r#"<div id="a"><div style="height:60px"></div></div>"#, "a"), "0,0,100,25", "today (Chromium 158: 0,0,100,60)");
+    }
+
+    /// `aspect-ratio: 4 / 1; min-height: 0` on a 100px box holding a 60px child stays 25. Chromium 158: `0,0,100,25`.
+    #[test]
+    fn audit_layout_aspect_ratio_min_height_zero_overflows() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 4 / 1; min-height: 0 }"#, r#"<div id="a"><div style="height:60px"></div></div>"#, "a"), "0,0,100,25");
+    }
+
+    /// KNOWN DEFECT: `aspect-ratio: 4 / 1; min-height: 40px` on a 100px box is 40 tall. Chromium 158: `0,0,100,40`. Today:
+    /// `0,0,160,40`. Cause: the ratio is handed to taffy as `Style::aspect_ratio`
+    /// (unaos/libs/web/layout_core/src/css.rs:875-882), which neither applies css-sizing-4's automatic content-based minimum (the
+    /// box does not grow to its content) nor keeps a definite width when a min-height is transferred through the ratio; not
+    /// traced further. Owed AETHER-LAYOUT-ASPECT-RATIO-MIN-SIZE.
+    #[test]
+    fn audit_layout_aspect_ratio_min_height_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 4 / 1; min-height: 40px }"#, r#"<div id="a"></div>"#, "a"), "0,0,160,40", "today (Chromium 158: 0,0,100,40)");
+    }
+
+    /// A span's 30px vertical margins move nothing: the next block stays at the 20px line's end. Chromium 158: `0,20,400,10`.
+    #[test]
+    fn audit_layout_inline_vertical_margins_ignored() {
+        assert_eq!(audit_layout_rects(r#"#l { line-height: 20px } #s { margin: 30px 0 } #b { height: 10px }"#, r#"<div id="l"><span id="s">x</span></div><div id="b"></div>"#, "b"), "0,20,400,10");
+    }
+
+    /// A span's 30px left margin moves it 30 right. Chromium 158: `30`.
+    #[test]
+    fn audit_layout_inline_horizontal_margin() {
+        assert_eq!(audit_layout_probe(r#"#s { margin-left: 30px }"#, r#"<div><span id="s">x</span></div>"#, r#"Math.round(document.getElementById('s').getBoundingClientRect().left)"#), "30");
+    }
+
+    /// A 50x30 inline-block with a 10px margin in a 20px line sits at (10, 10). Chromium 158: `10,10,50,30`.
+    #[test]
+    fn audit_layout_inline_block_box() {
+        assert_eq!(audit_layout_rects(r#"#l { line-height: 20px } #ib { display: inline-block; width: 50px; height: 30px; margin: 10px }"#, r#"<div id="l"><div id="ib"></div></div>"#, "ib"), "10,10,50,30");
+    }
+
+    /// Two 100px inline-blocks with no whitespace sit side by side. Chromium 158: `0,0,100,20 100,0,100,20`.
+    #[test]
+    fn audit_layout_inline_blocks_side_by_side() {
+        assert_eq!(audit_layout_rects(r#".ib { display: inline-block; width: 100px; height: 20px; vertical-align: top }"#, r#"<div><div class="ib" id="a"></div><div class="ib" id="b"></div></div>"#, "a b"), "0,0,100,20 100,0,100,20");
+    }
+
+    // -- POSITIONING --
+
+    /// `position: relative; top: 10px; left: 20px` shifts the box by (20, 10). Chromium 158: `20,10,50,10`.
+    #[test]
+    fn audit_layout_rel_top_left() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; top: 10px; left: 20px; width: 50px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "20,10,50,10");
+    }
+
+    /// `top: 10px; bottom: 30px` on a relative box: top wins. Chromium 158: `0,10,50,10`.
+    #[test]
+    fn audit_layout_rel_top_beats_bottom() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; top: 10px; bottom: 30px; width: 50px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "0,10,50,10");
+    }
+
+    /// `left: 10px; right: 30px` on a relative box (ltr): left wins. Chromium 158: `10,0,50,10`.
+    #[test]
+    fn audit_layout_rel_left_beats_right() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; left: 10px; right: 30px; width: 50px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "10,0,50,10");
+    }
+
+    /// `bottom: 10px; right: 20px` alone shift the box up 10, left 20. Chromium 158: `10,20,50,10`.
+    #[test]
+    fn audit_layout_rel_bottom_right_only() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; bottom: 10px; right: 20px; width: 50px; height: 10px; margin: 30px }"#, r#"<div id="a"></div>"#, "a"), "10,20,50,10");
+    }
+
+    /// `left: 10%; top: 10%` in a 200x100 parent shift (20, 10). Chromium 158: `20,10,200,10`.
+    #[test]
+    fn audit_layout_rel_pct_offsets() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px; height: 100px } #a { position: relative; left: 10%; top: 10%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "20,10,200,10");
+    }
+
+    /// KNOWN DEFECT: `top: 50%` on a relative box in an auto-height parent is auto (no shift). Chromium 158: `0,0,400,10`. Today:
+    /// `0,55,400,10`. Cause: the percentage inset reaches taffy as a percentage (unaos/libs/web/layout_core/src/css.rs:836-845
+    /// `top` arm), which resolves it against the parent's laid-out height (110) instead of computing `auto` for an auto-height
+    /// containing block; not traced further. Owed AETHER-LAYOUT-REL-PCT-INSET-AUTO-HEIGHT.
+    #[test]
+    fn audit_layout_rel_pct_top_auto_parent_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; top: 50%; height: 10px }"#, r#"<div id="w"><div id="a"></div><div style="height:100px"></div></div>"#, "a"), "0,55,400,10", "today (Chromium 158: 0,0,400,10)");
+    }
+
+    /// An absolute `top: 0; left: 0` box sits at its positioned parent's padding-box corner (inside a 5px border, at 15, 15).
+    /// Chromium 158: `15,15,10,10`.
+    #[test]
+    fn audit_layout_abs_cb_padding_box() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; margin: 10px; padding: 20px; border: 5px solid rgb(0, 0, 0); width: 100px; height: 50px } #a { position: absolute; top: 0; left: 0; width: 10px; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "15,15,10,10");
+    }
+
+    /// An absolute `width: 50%` resolves against the parent's padding box (100 + 2x20 = 140, so 70). Chromium 158: `0,0,70,10`.
+    #[test]
+    fn audit_layout_abs_pct_of_padding_box() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; padding: 20px; width: 100px; height: 50px } #a { position: absolute; top: 0; left: 0; width: 50%; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "0,0,70,10");
+    }
+
+    /// An absolute box skips a static parent and sits in the positioned grandparent. Chromium 158: `190,120,10,10`.
+    #[test]
+    fn audit_layout_abs_nearest_positioned_ancestor() {
+        assert_eq!(audit_layout_rects(r#"#g { position: relative; width: 200px; height: 100px } #s { margin: 30px; height: 40px } #a { position: absolute; bottom: 0; right: 0; width: 10px; height: 10px }"#, r#"<div id="g"><div id="s"><div id="a"></div></div></div>"#, "a"), "190,120,10,10");
+    }
+
+    /// An absolute `bottom: 0` box with no positioned ancestor sits at the initial containing block's bottom (the viewport, y
+    /// 190). Chromium 158: `0,190,10,10`.
+    #[test]
+    fn audit_layout_abs_no_positioned_ancestor() {
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; bottom: 0; left: 0; width: 10px; height: 10px }"#, r#"<div id="a"></div><div style="height:1000px"></div>"#, "a"), "0,190,10,10");
+    }
+
+    /// An absolute box with no offsets stays at its static place (after a 30px block). Chromium 158: `0,30,10,10`.
+    #[test]
+    fn audit_layout_abs_static_position_block() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative } #a { position: absolute; width: 10px; height: 10px }"#, r#"<div id="p"><div style="height:30px"></div><div id="a"></div></div>"#, "a"), "0,30,10,10");
+    }
+
+    /// KNOWN DEFECT: An absolute box with no offsets takes no space: the next block starts at its static y. Chromium 158:
+    /// `0,30,400,10`. Today: `0,80,400,10`. Cause: `apply_specs` keeps an absolutely positioned box with no inset IN FLOW (taffy
+    /// `Relative`) to give it its static position (unaos/libs/web/layout_core/src/tree.rs:1675-1677), so the box also takes its
+    /// 50px of flow space. Owed AETHER-LAYOUT-ABS-STATIC-TAKES-SPACE.
+    #[test]
+    fn audit_layout_abs_static_position_no_space_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 50px } #b { height: 10px }"#, r#"<div style="height:30px"></div><div id="a"></div><div id="b"></div>"#, "b"), "0,80,400,10", "today (Chromium 158: 0,30,400,10)");
+    }
+
+    /// An absolute child of a `justify-content: center; align-items: center` flex is centred by them (90, 15). Chromium 158:
+    /// `90,15,20,20`.
+    #[test]
+    fn audit_layout_abs_static_position_flex_center() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: center; align-items: center; position: relative; width: 200px; height: 50px } #a { position: absolute; width: 20px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "90,15,20,20");
+    }
+
+    /// An absolute child of a `justify-content: flex-end` flex is placed at the end (180, 0). Chromium 158: `180,0,20,20`.
+    #[test]
+    fn audit_layout_abs_static_position_flex_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: flex-end; position: relative; width: 200px; height: 100px } #a { position: absolute; width: 20px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "180,0,20,20");
+    }
+
+    /// An absolute `right: 10px; top: 5px` box in a 200px parent sits at x 140. Chromium 158: `140,5,50,10`.
+    #[test]
+    fn audit_layout_abs_right_offset() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; width: 200px; height: 50px } #a { position: absolute; right: 10px; top: 5px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "140,5,50,10");
+    }
+
+    /// The modal: `position: fixed; inset: 0; margin: auto` with 200x100 centres in the viewport. Chromium 158: `100,50,200,100`.
+    #[test]
+    fn audit_layout_modal_fixed_inset_auto() {
+        assert_eq!(audit_layout_rects(r#"#m { position: fixed; inset: 0; margin: auto; width: 200px; height: 100px }"#, r#"<div id="m"></div>"#, "m"), "100,50,200,100");
+    }
+
+    /// An absolute 100x50 box with all four offsets 0 and `margin: auto` centres in a 300x150 parent. Chromium 158:
+    /// `100,50,100,50`.
+    #[test]
+    fn audit_layout_abs_centre_margin_auto() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; width: 300px; height: 150px } #a { position: absolute; top: 0; right: 0; bottom: 0; left: 0; margin: auto; width: 100px; height: 50px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "100,50,100,50");
+    }
+
+    /// An absolute box with `top: 10px; bottom: 20px` in a 100px parent is 70 tall. Chromium 158: `0,10,10,70`.
+    #[test]
+    fn audit_layout_abs_top_bottom_height() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; height: 100px } #a { position: absolute; top: 10px; bottom: 20px; width: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "0,10,10,70");
+    }
+
+    /// An absolute `top: 50%` in a positioned auto-height parent (100 tall by content) is 50. Chromium 158: `0,50,10,10`.
+    #[test]
+    fn audit_layout_abs_pct_top_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative } #a { position: absolute; top: 50%; width: 10px; height: 10px }"#, r#"<div id="p"><div style="height:100px"></div><div id="a"></div></div>"#, "a"), "0,50,10,10");
+    }
+
+    /// KNOWN DEFECT: An absolute `top: 0; left: 0` child of a `position: relative` span sits at the span's corner. Chromium 158:
+    /// `0,0,50`. Today: `-50,-1,50`. Cause: a `position: relative` inline is not a containing block: the absolute child resolves
+    /// against the block containing the line (an inline box is no taffy node in unaos/libs/web/layout_core/src/inline.rs); not
+    /// traced further. Owed AETHER-LAYOUT-ABS-INLINE-CB.
+    #[test]
+    fn audit_layout_abs_in_relative_inline_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { position: relative; margin-left: 50px } #a { position: absolute; left: 0; top: 0; width: 10px; height: 10px }"#, r#"<div style="line-height:20px"><span id="s">xx<i id="a"></i></span></div>"#, r#"(function(){var a=document.getElementById('a').getBoundingClientRect(),s=document.getElementById('s').getBoundingClientRect();return Math.round(a.left-s.left)+','+Math.round(a.top-s.top)+','+Math.round(s.left)})()"#), "-50,-1,50", "today (Chromium 158: 0,0,50)");
+    }
+
+    /// Two overlapping positioned siblings: the first one's `z-index: 2` paints above the second's 1 (red at 25, 25). Chromium
+    /// 158: `255,0,0`.
+    #[test]
+    fn audit_layout_zindex_sibling_order() {
+        let e = audit_css_engine(r#".b { position: absolute; top: 0; left: 0; width: 50px; height: 50px } #r { background: rgb(255, 0, 0); z-index: 2 } #g { background: rgb(0, 255, 0); z-index: 1 }"#, r#"<div id="r" class="b"></div><div id="g" class="b"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 0, 0), "(25, 25)");
+    }
+
+    /// Two overlapping positioned siblings with no z-index: the later paints on top (green at 25, 25). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_zindex_later_sibling_wins() {
+        let e = audit_css_engine(r#".b { position: absolute; top: 0; left: 0; width: 50px; height: 50px } #r { background: rgb(255, 0, 0) } #g { background: rgb(0, 255, 0) }"#, r#"<div id="r" class="b"></div><div id="g" class="b"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (0, 255, 0), "(25, 25)");
+    }
+
+    /// A `z-index: -1` absolute child paints behind its non-stacking parent's green background (green at 25, 25). Chromium 158:
+    /// `0,255,0`.
+    #[test]
+    fn audit_layout_zindex_negative_behind_parent() {
+        let e = audit_css_engine(r#"#p { background: rgb(0, 255, 0); height: 60px } #c { position: absolute; top: 0; left: 0; width: 50px; height: 50px; background: rgb(255, 0, 0); z-index: -1 }"#, r#"<div id="p"><div id="c"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (0, 255, 0), "(25, 25)");
+    }
+
+    /// A `z-index: -1` child of a `position: relative; z-index: 0` parent paints above the parent's background (red at 25, 25).
+    /// Chromium 158: `255,0,0`.
+    #[test]
+    fn audit_layout_zindex_negative_in_stacking_parent() {
+        let e = audit_css_engine(r#"#p { position: relative; z-index: 0; background: rgb(0, 255, 0); height: 60px } #c { position: absolute; top: 0; left: 0; width: 50px; height: 50px; background: rgb(255, 0, 0); z-index: -1 }"#, r#"<div id="p"><div id="c"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 0, 0), "(25, 25)");
+    }
+
+    /// A positioned box paints above a later float without z-index (red at 25, 25). Chromium 158: `255,0,0`.
+    #[test]
+    fn audit_layout_zindex_positioned_above_float() {
+        let e = audit_css_engine(r#"#r { position: relative; width: 50px; height: 50px; background: rgb(255, 0, 0) } #g { float: left; margin-top: -50px; width: 50px; height: 50px; background: rgb(0, 255, 0) }"#, r#"<div id="r"></div><div id="g"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 0, 0), "(25, 25)");
+    }
+
+    /// `filter` on the parent makes a stacking context: its z-index 100 child stays under the z-index 1 sibling (SR1255's
+    /// `audit_css_stack_px` page; green). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_stacking_filter() {
+        assert_eq!(audit_css_stack_px(r#"filter:blur(0px)"#), (0, 255, 0));
+    }
+
+    /// KNOWN DEFECT: `will-change: transform` on the parent makes a stacking context: its z-index 100 child stays under the
+    /// z-index 1 sibling (SR1255's `audit_css_stack_px` page; green). Chromium 158: `0,255,0`. Today: `255, 0, 0`. Cause:
+    /// `will-change` is discarded as a hint (unaos/libs/web/layout_core/src/css.rs:925); css-will-change-1 §2 requires a stacking
+    /// context for a property that would make one. Owed AETHER-CSS-WILL-CHANGE-STACKING.
+    #[test]
+    fn audit_layout_stacking_will_change_known_defect() {
+        assert_eq!(audit_css_stack_px(r#"will-change:transform"#), (255, 0, 0), "today (Chromium 158: green)");
+    }
+
+    /// `position: relative; z-index: 0` on the parent makes a stacking context: its z-index 100 child stays under the z-index 1
+    /// sibling (SR1255's `audit_css_stack_px` page; green). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_stacking_zindex() {
+        assert_eq!(audit_css_stack_px(r#"z-index:0"#), (0, 255, 0));
+    }
+
+    /// KNOWN DEFECT: `mix-blend-mode: multiply` on the parent makes a stacking context: its z-index 100 child stays under the
+    /// z-index 1 sibling (SR1255's `audit_css_stack_px` page; green). Chromium 158: `0,255,0`. Today: `255, 0, 0`. Cause:
+    /// layout_core has no `mix-blend-mode` arm (it is only in the CSSOM list, handlers/aether/src/js/cssom.rs:56), so it neither
+    /// blends nor makes a stacking context. Owed AETHER-CSS-MIX-BLEND-MODE.
+    #[test]
+    fn audit_layout_stacking_mix_blend_known_defect() {
+        assert_eq!(audit_css_stack_px(r#"mix-blend-mode:multiply"#), (255, 0, 0), "today (Chromium 158: green)");
+    }
+
+    /// `contain: paint` on the parent makes a stacking context: its z-index 100 child stays under the z-index 1 sibling (SR1255's
+    /// `audit_css_stack_px` page; green). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_stacking_contain_paint() {
+        assert_eq!(audit_css_stack_px(r#"contain:paint"#), (0, 255, 0));
+    }
+
+    /// A `position: fixed; bottom: 0; right: 0` 50x20 box sits at the viewport corner (350, 180). Chromium 158: `350,180,50,20`.
+    #[test]
+    fn audit_layout_fixed_bottom_right() {
+        assert_eq!(audit_layout_rects(r#"#f { position: fixed; bottom: 0; right: 0; width: 50px; height: 20px }"#, r#"<div id="f"></div>"#, "f"), "350,180,50,20");
+    }
+
+    /// After `scrollTo(0, 300)` a fixed `top: 0` box still reads top 0 and a block at y 400 reads 100. Chromium 158: `0,0,50,20
+    /// 0,100,10,10`.
+    #[test]
+    fn audit_layout_fixed_after_window_scroll() {
+        assert_eq!(audit_layout_framed(r#"#f { position: fixed; top: 0; left: 0; width: 50px; height: 20px } #b { position: absolute; top: 400px; height: 10px; width: 10px }"#, r#"<div id="f"></div><div id="b"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 300)"#, r#"['f', 'b'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,50,20 0,100,10,10");
+    }
+
+    /// A `position: sticky; top: 0` header 50 down, after `scrollTo(0, 100)`, reads top 0. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn audit_layout_sticky_top_viewport() {
+        assert_eq!(audit_layout_framed(r#"#h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="h"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,100,20");
+    }
+
+    /// A `position: sticky; top: 10px` header after `scrollTo(0, 100)` reads top 10. Chromium 158: `0,10,100,20`.
+    #[test]
+    fn audit_layout_sticky_top_offset_viewport() {
+        assert_eq!(audit_layout_framed(r#"#h { position: sticky; top: 10px; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="h"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,10,100,20");
+    }
+
+    /// A sticky header in a 150px section, after `scrollTo(0, 200)`, is carried off with the section's end (top -70). Chromium
+    /// 158: `0,-70,100,20`.
+    #[test]
+    fn audit_layout_sticky_stops_at_parent_end() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 150px } #h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div id="s"><div id="h"></div></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 200)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,-70,100,20");
+    }
+
+    /// A sticky `top: 0` header 50 down, after `scrollTo(0, 20)`, is still in flow (top 30). Chromium 158: `0,30,100,20`.
+    #[test]
+    fn audit_layout_sticky_before_threshold() {
+        assert_eq!(audit_layout_framed(r#"#h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="h"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 20)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,30,100,20");
+    }
+
+    /// KNOWN DEFECT: A `position: sticky; top: 0` table header cell, after `scrollTo(0, 100)`, reads top 0. Chromium 158:
+    /// `0,0,100,30`. Today: `0,-50,100,30`. Cause: a sticky table header cell scrolls away with its row; the sticky hold does not
+    /// reach a cell laid by the table pass (unaos/libs/web/layout_core/src/table.rs) — not traced further. Owed
+    /// AETHER-STICKY-TABLE-CELL.
+    #[test]
+    fn audit_layout_sticky_thead_th_known_defect() {
+        assert_eq!(audit_layout_framed(r#"table { border-collapse: separate; border-spacing: 0 } th, td { padding: 0; height: 30px; width: 100px } th { position: sticky; top: 0 }"#, r#"<div style="height:50px"></div><table><thead><tr><th id="h">h</th></tr></thead><tbody><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr></tbody></table>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,-50,100,30", "today (Chromium 158: 0,0,100,30)");
+    }
+
+    /// A sticky `top: 0` header inside an `overflow: hidden` wrapper does not stick to the viewport after `scrollTo(0, 100)` (its
+    /// scroller is the wrapper): top -50. Chromium 158: `-50`.
+    #[test]
+    fn audit_layout_sticky_in_overflow_hidden_ancestor() {
+        assert_eq!(audit_layout_framed(r#"#o { overflow: hidden } #h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="o"><div id="h"></div><div style="height:500px"></div></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 100)"#, r#"Math.round(document.getElementById('h').getBoundingClientRect().top)"#), "-50");
+    }
+
+    // -- FLEX --
+
+    /// Three `flex: 1` items in 300px, the middle holding 80px content, are 100 each. Chromium 158: `0,0,100,10 100,0,100,10
+    /// 200,0,100,10`.
+    #[test]
+    fn audit_layout_flex1_equal_columns() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { flex: 1; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"><div style="width:80px"></div></div><div id="c"></div></div>"#, "a b c"), "0,0,100,10 100,0,100,10 200,0,100,10");
+    }
+
+    /// Three `flex: 1` items in 300px, the middle holding a 200px box: min-width auto keeps it 200, the others 50. Chromium 158:
+    /// `0,0,50,10 50,0,200,10 250,0,50,10`.
+    #[test]
+    fn audit_layout_flex1_min_width_auto_overflow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { flex: 1; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"><div style="width:200px"></div></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,200,10 250,0,50,10");
+    }
+
+    /// The same with `min-width: 0` on the items: 100 each. Chromium 158: `0,0,100,10 100,0,100,10 200,0,100,10`.
+    #[test]
+    fn audit_layout_flex1_min_width_zero_fix() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { flex: 1; min-width: 0; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"><div style="width:200px"></div></div><div id="c"></div></div>"#, "a b c"), "0,0,100,10 100,0,100,10 200,0,100,10");
+    }
+
+    /// `flex-basis: 100px` beats `width: 200px` on a non-growing item. Chromium 158: `0,0,100,10`.
+    #[test]
+    fn audit_layout_flex_basis_beats_width() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #a { flex: 0 0 100px; width: 200px; height: 10px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,100,10");
+    }
+
+    /// `flex: 1 1 auto` items of 50 and 150 in 400 share the 200 free: 150 and 250. Chromium 158: `0,0,150,10 150,0,250,10`.
+    #[test]
+    fn audit_layout_flex_basis_auto_grow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex: 1 1 auto; height: 10px } #a { width: 50px } #b { width: 150px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,150,10 150,0,250,10");
+    }
+
+    /// `flex: 1 1 0` items of 50 and 150 in 400 are 200 each. Chromium 158: `0,0,200,10 200,0,200,10`.
+    #[test]
+    fn audit_layout_flex_basis_zero_grow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex: 1 1 0; height: 10px } #a { width: 50px } #b { width: 150px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,200,10 200,0,200,10");
+    }
+
+    /// `flex-grow` 1 and 3 on zero bases split 400 as 100 and 300. Chromium 158: `0,0,100,10 100,0,300,10`.
+    #[test]
+    fn audit_layout_flex_grow_ratio() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex-basis: 0; height: 10px } #a { flex-grow: 1 } #b { flex-grow: 3 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,10 100,0,300,10");
+    }
+
+    /// Bases 300 and 100 in 200 shrink by base size: 150 and 50. Chromium 158: `0,0,150,10 150,0,50,10`.
+    #[test]
+    fn audit_layout_flex_shrink_weighted() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 200px } #f > div { height: 10px } #a { flex: 0 1 300px } #b { flex: 0 1 100px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,150,10 150,0,50,10");
+    }
+
+    /// Bases 200 and 200 in 300 with shrink 1 and 3: 175 and 125. Chromium 158: `0,0,175,10 175,0,125,10`.
+    #[test]
+    fn audit_layout_flex_shrink_factor() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { height: 10px } #a { flex: 0 1 200px } #b { flex: 0 3 200px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,175,10 175,0,125,10");
+    }
+
+    /// Two `flex: none` 300px items in 400 overflow (the second at x 300). Chromium 158: `0,0,300,10 300,0,300,10`.
+    #[test]
+    fn audit_layout_flex_none_overflows() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex: none; width: 300px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,300,10 300,0,300,10");
+    }
+
+    /// Two 300px items with the default `flex: 0 1 auto` in 400 shrink to 200 each. Chromium 158: `0,0,200,10 200,0,200,10`.
+    #[test]
+    fn audit_layout_flex_default_shrinks() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 300px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,200,10 200,0,200,10");
+    }
+
+    /// `align-content: flex-start` on a 100px wrap of 150x20 items packs the lines at the top. Chromium 158: `0,0,150,20
+    /// 0,20,150,20`.
+    #[test]
+    fn audit_layout_align_content_flex_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: flex-start; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,150,20 0,20,150,20");
+    }
+
+    /// `align-content: center` on a 100px wrap of 150x20 items centres the two lines. Chromium 158: `0,30,150,20 0,50,150,20`.
+    #[test]
+    fn audit_layout_align_content_center() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: center; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,30,150,20 0,50,150,20");
+    }
+
+    /// `align-content: space-between` on a 100px wrap of 150x20 items pushes the lines to the edges. Chromium 158: `0,0,150,20
+    /// 0,80,150,20`.
+    #[test]
+    fn audit_layout_align_content_space_between() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: space-between; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,150,20 0,80,150,20");
+    }
+
+    /// `align-content: flex-end` on a 100px wrap of 150x20 items packs the lines at the bottom. Chromium 158: `0,60,150,20
+    /// 0,80,150,20`.
+    #[test]
+    fn audit_layout_align_content_flex_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: flex-end; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,60,150,20 0,80,150,20");
+    }
+
+    /// `align-content: stretch` on a 100px wrap of 150x20 items splits the free space between the lines (items at their line
+    /// start). Chromium 158: `0,0,150,20 0,50,150,20`.
+    #[test]
+    fn audit_layout_align_content_stretch() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: stretch; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,150,20 0,50,150,20");
+    }
+
+    /// A `flex: 1; min-height: 0; overflow: auto` child of a 100px column under a 20px header is 80 tall at y 20. Chromium 158:
+    /// `0,20,400,80`.
+    #[test]
+    fn audit_layout_flex_column_flex1_scroller() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column; height: 100px } #h { height: 20px; flex: none } #m { flex: 1; min-height: 0; overflow: auto }"#, r#"<div id="f"><div id="h"></div><div id="m"><div style="height:300px"></div></div></div>"#, "m"), "0,20,400,80");
+    }
+
+    /// A `flex: 1; overflow: auto` child (min-height auto resolves to 0 for a scroll container) of a 100px column is 80 tall.
+    /// Chromium 158: `0,20,400,80`.
+    #[test]
+    fn audit_layout_flex_column_overflow_auto_min_height() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column; height: 100px } #h { height: 20px; flex: none } #m { flex: 1; overflow: auto }"#, r#"<div id="f"><div id="h"></div><div id="m"><div style="height:300px"></div></div></div>"#, "m"), "0,20,400,80");
+    }
+
+    /// `margin-left: auto` on the last of three 50px items pushes it to x 350. Chromium 158: `0,0,50,10 50,0,50,10 350,0,50,10`.
+    #[test]
+    fn audit_layout_margin_left_auto_push() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #c { margin-left: auto }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 350,0,50,10");
+    }
+
+    /// `margin-left: auto` on the middle item pushes it and the next right (300, 350). Chromium 158: `300,0,50,10 350,0,50,10`.
+    #[test]
+    fn audit_layout_margin_left_auto_middle() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #b { margin-left: auto }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "b c"), "300,0,50,10 350,0,50,10");
+    }
+
+    /// `margin-top: auto` on an item in a 100px flex row pushes it to the bottom (y 80). Chromium 158: `0,80,50,20`.
+    #[test]
+    fn audit_layout_margin_auto_cross_axis() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { margin-top: auto; width: 50px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,80,50,20");
+    }
+
+    /// `align-self: flex-end` overrides `align-items: flex-start` (y 80 in 100). Chromium 158: `0,0,50,20 50,80,50,20`.
+    #[test]
+    fn audit_layout_align_self_flex_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; align-items: flex-start; height: 100px } #f > div { width: 50px; height: 20px } #b { align-self: flex-end }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,50,20 50,80,50,20");
+    }
+
+    /// `align-self: center` centres a 20px item in a 100px row (y 40). Chromium 158: `0,40,50,20`.
+    #[test]
+    fn audit_layout_align_self_center() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { align-self: center; width: 50px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,40,50,20");
+    }
+
+    /// An item with no height stretches to the 100px row. Chromium 158: `0,0,50,100`.
+    #[test]
+    fn audit_layout_align_items_stretch_default() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { width: 50px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,50,100");
+    }
+
+    /// A stretched item with `max-height: 30px` stops at 30. Chromium 158: `0,0,50,30`.
+    #[test]
+    fn audit_layout_align_stretch_max_height() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { width: 50px; max-height: 30px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,50,30");
+    }
+
+    /// KNOWN DEFECT: `order: 2` on the first of three moves it last (x 100). Chromium 158: `100,0,50,10 0,0,50,10 50,0,50,10`.
+    /// Today: `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: layout_core has no `order` arm (only the CSSOM default,
+    /// handlers/aether/src/js/cssom.rs:1102); items keep source order. Owed AETHER-FLEX-ORDER.
+    #[test]
+    fn audit_layout_order_moves_last_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #a { order: 2 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 100,0,50,10 0,0,50,10 50,0,50,10)");
+    }
+
+    /// KNOWN DEFECT: `order: -1` on the last of three moves it first. Chromium 158: `50,0,50,10 100,0,50,10 0,0,50,10`. Today:
+    /// `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: layout_core has no `order` arm (only the CSSOM default,
+    /// handlers/aether/src/js/cssom.rs:1102); items keep source order. Owed AETHER-FLEX-ORDER.
+    #[test]
+    fn audit_layout_order_negative_first_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #c { order: -1 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 50,0,50,10 100,0,50,10 0,0,50,10)");
+    }
+
+    /// With `align-items: baseline`, items with no text align their bottom edges (synthesized baselines): a 20px item at y 20
+    /// beside a 40px one. Chromium 158: `0,0,50,40 50,20,50,20`.
+    #[test]
+    fn audit_layout_align_baseline_synthesized() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; align-items: baseline } #a { width: 50px; height: 40px } #b { width: 50px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,50,40 50,20,50,20");
+    }
+
+    /// With `align-items: baseline`, a 16px text item sits lower than a 32px one by the ascent difference (font-dependent;
+    /// asserted with a tolerance). Chromium 158: `14`.
+    #[test]
+    fn audit_layout_align_baseline_text_sizes() {
+        let d: i64 = audit_layout_probe(r#"#f { display: flex; align-items: baseline; line-height: 1 } #a { font-size: 32px } #b { font-size: 16px }"#, r#"<div id="f"><div id="a">X</div><div id="b">X</div></div>"#, r#"Math.round(document.getElementById('b').getBoundingClientRect().top - document.getElementById('a').getBoundingClientRect().top)"#).parse().unwrap();
+        assert!((d - 14).abs() <= 3, "{d} vs Chromium's 14 (font-dependent, +-3)");
+    }
+
+    /// `flex-direction: row-reverse` places three 50px items from the right (a at 350, c at 250). Chromium 158: `350,0,50,10
+    /// 300,0,50,10 250,0,50,10`.
+    #[test]
+    fn audit_layout_row_reverse_order() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "350,0,50,10 300,0,50,10 250,0,50,10");
+    }
+
+    /// `flex-direction: column-reverse` in a 100px column places a at the bottom (y 80). Chromium 158: `0,80,400,20 0,60,400,20
+    /// 0,40,400,20`.
+    #[test]
+    fn audit_layout_column_reverse_order() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column-reverse; height: 100px } #f > div { height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,80,400,20 0,60,400,20 0,40,400,20");
+    }
+
+    /// KNOWN DEFECT: `row-reverse; justify-content: flex-end` packs the items at the left (c at 0). Chromium 158: `100,0,50,10
+    /// 0,0,50,10`. Today: `350,0,50,10 250,0,50,10`. Cause: `justify-content: flex-end` is stored as taffy's physical `END`
+    /// (unaos/libs/web/layout_core/src/css.rs:1165), not `FLEX_END`, so under `row-reverse` it packs at the right instead of the
+    /// main-end (left). Owed AETHER-FLEX-REVERSE-FLEX-END.
+    #[test]
+    fn audit_layout_row_reverse_justify_end_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: flex-end } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "350,0,50,10 250,0,50,10", "today (Chromium 158: 100,0,50,10 0,0,50,10)");
+    }
+
+    /// `flex-wrap: wrap-reverse` puts the first line at the bottom of a 100px box. Chromium 158: `0,80,150,20 0,60,150,20`.
+    #[test]
+    fn audit_layout_wrap_reverse() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap-reverse; height: 100px; align-content: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,80,150,20 0,60,150,20");
+    }
+
+    /// A `height: 50%` child of a stretched item (no own height) in a 100px row is 50 (a stretched size is definite). Chromium
+    /// 158: `0,0,50,50`.
+    #[test]
+    fn audit_layout_pct_height_in_stretched_item() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #i { width: 50px } #c { height: 50% }"#, r#"<div id="f"><div id="i"><div id="c"></div></div></div>"#, "c"), "0,0,50,50");
+    }
+
+    /// A `height: 100%` child of a `flex: 1` item in a 100px column under a 20px header is 80. Chromium 158: `0,20,400,80`.
+    #[test]
+    fn audit_layout_pct_height_in_column_flex1_item() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column; height: 100px } #h { height: 20px; flex: none } #i { flex: 1 } #c { height: 100% }"#, r#"<div id="f"><div id="h"></div><div id="i"><div id="c"></div></div></div>"#, "c"), "0,20,400,80");
+    }
+
+    /// `gap: 10px 20px` on a 250px wrap of 100x20 items: b at 120, c on the next line at y 30. Chromium 158: `120,0,100,20
+    /// 0,30,100,20`.
+    #[test]
+    fn audit_layout_flex_gap_wrap_three() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; gap: 10px 20px; width: 250px } #f > div { width: 100px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "b c"), "120,0,100,20 0,30,100,20");
+    }
+
+    /// `gap: 20px` with three `flex: 1` items in 400: 120 each. Chromium 158: `0,0,120,10 140,0,120,10 280,0,120,10`.
+    #[test]
+    fn audit_layout_flex_gap_grow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; gap: 20px } #f > div { flex: 1; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,120,10 140,0,120,10 280,0,120,10");
+    }
+
+    /// A 100px `aspect-ratio: 2 / 1` item under `align-items: flex-start` is 50 tall. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_aspect_ratio_flex_item_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; align-items: flex-start; height: 100px } #a { width: 100px; aspect-ratio: 2 / 1 }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,100,50");
+    }
+
+    /// A 100px `aspect-ratio: 2 / 1` item under the default stretch in a 100px row. Chromium 158: `0,0,100,100`.
+    #[test]
+    fn audit_layout_aspect_ratio_flex_item_stretch() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { width: 100px; aspect-ratio: 2 / 1 }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,100,100");
+    }
+
+    /// A 40x20 image item in a 30px flex row keeps its 40 width (min-width: auto). Chromium 158: `0,0,40,20`.
+    #[test]
+    fn audit_layout_img_flex_item_min_width_auto() {
+        assert_eq!(audit_layout_framed(r#"#f { display: flex; width: 30px; align-items: flex-start }"#, r#"<div id="f"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,40,20");
+    }
+
+    /// A 40x20 image item in a 100px flex row stretches to 100 tall. Chromium 158: `0,0,200,100`.
+    #[test]
+    fn audit_layout_img_flex_item_stretch_distorts() {
+        assert_eq!(audit_layout_framed(r#"#f { display: flex; height: 100px }"#, r#"<div id="f"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,200,100");
+    }
+
+    /// A 40x20 image item under `align-items: flex-start` keeps 40x20. Chromium 158: `0,0,40,20`.
+    #[test]
+    fn audit_layout_img_flex_item_flex_start() {
+        assert_eq!(audit_layout_framed(r#"#f { display: flex; height: 100px; align-items: flex-start }"#, r#"<div id="f"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,40,20");
+    }
+
+    /// A nested flex holding two `flex: none` 80px boxes keeps 160 inside a 100px flex row (min-width: auto). Chromium 158:
+    /// `0,0,160,10`.
+    #[test]
+    fn audit_layout_nested_flex_min_content() {
+        assert_eq!(audit_layout_rects(r#"#o { display: flex; width: 100px } #n { display: flex } #n > div { flex: none; width: 80px; height: 10px }"#, r#"<div id="o"><div id="n"><div></div><div></div></div></div>"#, "n"), "0,0,160,10");
+    }
+
+    /// An `inline-flex` with two 50px items is 100 wide. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn audit_layout_inline_flex_shrink_to_fit() {
+        assert_eq!(audit_layout_rects(r#"#f { display: inline-flex } #f > div { width: 50px; height: 20px }"#, r#"<div><div id="f"><div id="a"></div><div id="b"></div></div></div>"#, "f"), "0,0,100,20");
+    }
+
+    /// `justify-content: space-evenly` puts three 40px items at 70, 180, 290. Chromium 158: `70,0,40,10 180,0,40,10 290,0,40,10`.
+    #[test]
+    fn audit_layout_flex_justify_space_evenly() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: space-evenly } #f > div { width: 40px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "70,0,40,10 180,0,40,10 290,0,40,10");
+    }
+
+    /// `justify-content: space-around` puts two 100px items at 50 and 250. Chromium 158: `50,0,100,10 250,0,100,10`.
+    #[test]
+    fn audit_layout_flex_justify_space_around() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: space-around } #f > div { width: 100px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "50,0,100,10 250,0,100,10");
+    }
+
+    /// The sidebar layout: a 100px `flex: none` aside and a `flex: 1` main in 400 (main at 100, 300 wide). Chromium 158:
+    /// `0,0,100,50 100,0,300,20`.
+    #[test]
+    fn audit_layout_holy_grail_sidebar() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #s { flex: 0 0 100px; height: 50px } #m { flex: 1; height: 20px }"#, r#"<div id="f"><div id="s"></div><div id="m"></div></div>"#, "s m"), "0,0,100,50 100,0,300,20");
+    }
+
+    /// The holy grail: header, a 80 / 1fr / 60 middle row and a footer in a 200px column (main 80..340, footer at 180). Chromium
+    /// 158: `80,20,260,160 340,20,60,160 0,180,400,20`.
+    #[test]
+    fn audit_layout_holy_grail_three_columns() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column; height: 200px } #hd, #ft { height: 20px; flex: none } #mid { flex: 1; display: flex } #l { flex: 0 0 80px } #mn { flex: 1 } #r { flex: 0 0 60px }"#, r#"<div id="p"><div id="hd"></div><div id="mid"><div id="l"></div><div id="mn"></div><div id="r"></div></div><div id="ft"></div></div>"#, "mn r ft"), "80,20,260,160 340,20,60,160 0,180,400,20");
+    }
+
+    /// The sticky footer: a `min-height: 100vh` column with a `flex: 1` main puts the 20px footer at the viewport bottom.
+    /// Chromium 158: `0,180,400,20`.
+    #[test]
+    fn audit_layout_sticky_footer_flex() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column; min-height: 100vh } #m { flex: 1 } #ft { height: 20px }"#, r#"<div id="p"><div id="m"></div><div id="ft"></div></div>"#, "ft"), "0,180,400,20");
+    }
+
+    // -- GRID --
+
+    /// `repeat(auto-fit, minmax(100px, 1fr))` at 250px: two 125px tracks (c wraps). Chromium 158: `125,0,125,20 0,20,125,20`.
+    #[test]
+    fn audit_layout_grid_auto_fit_250() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 250px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c"), "125,0,125,20 0,20,125,20");
+    }
+
+    /// `repeat(auto-fit, minmax(100px, 1fr))` at 320px: three 106.67px tracks. Chromium 158: `107,0,107,20 213,0,107,20` (the
+    /// engine rounds one track 1px narrower: asserted within 1px).
+    #[test]
+    fn audit_layout_grid_auto_fit_320() {
+        let got = audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 320px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c");
+        let near = got.split([' ', ',']).count() == 8 && got.split([' ', ',']).zip("107,0,107,20 213,0,107,20".split([' ', ','])).all(|(a, b)| (a.parse::<f64>().unwrap() - b.parse::<f64>().unwrap()).abs() <= 1.0);
+        assert!(near, "{got} vs Chromium's 107,0,107,20 213,0,107,20 (sub-pixel track rounding, +-1)");
+    }
+
+    /// `repeat(auto-fit, minmax(100px, 1fr))` at 90px: one 100px track overflowing the 90px grid. Chromium 158: `0,20,100,20
+    /// 0,40,100,20`.
+    #[test]
+    fn audit_layout_grid_auto_fit_90() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 90px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c"), "0,20,100,20 0,40,100,20");
+    }
+
+    /// `1fr 1fr` in 200px with a 150px box in the first item: the auto minimum gives 150 and 50. Chromium 158: `0,0,150,10
+    /// 150,0,50,10`.
+    #[test]
+    fn audit_layout_grid_fr_min_content_overflow() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 1fr 1fr; width: 200px } #g > div { height: 10px }"#, r#"<div id="g"><div id="a"><div style="width:150px"></div></div><div id="b"></div></div>"#, "a b"), "0,0,150,10 150,0,50,10");
+    }
+
+    /// `minmax(0, 1fr)` twice with the same 150px box: 100 and 100. Chromium 158: `0,0,100,10 100,0,100,10`.
+    #[test]
+    fn audit_layout_grid_minmax_zero_fr() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 200px } #g > div { height: 10px }"#, r#"<div id="g"><div id="a"><div style="width:150px"></div></div><div id="b"></div></div>"#, "a b"), "0,0,100,10 100,0,100,10");
+    }
+
+    /// `grid-auto-flow: dense` back-fills: c (span 1) moves up beside the span-2 a (200, 0). Chromium 158: `200,0,100,20`.
+    #[test]
+    fn audit_layout_grid_auto_flow_dense() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(3, 100px); grid-auto-flow: dense; grid-auto-rows: 20px } #a, #b { grid-column: span 2 }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "c"), "200,0,100,20");
+    }
+
+    /// The default sparse flow leaves the hole: c lands after b (200, 20). Chromium 158: `200,20,100,20`.
+    #[test]
+    fn audit_layout_grid_auto_flow_sparse() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(3, 100px); grid-auto-rows: 20px } #a, #b { grid-column: span 2 }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "c"), "200,20,100,20");
+    }
+
+    /// An item placed at `grid-column: 4` on a 2-track grid gets an implicit auto column. Chromium 158: `250,0,50,20`.
+    #[test]
+    fn audit_layout_grid_implicit_columns() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; grid-auto-columns: 50px } #g div { height: 20px } #c { grid-column: 4; grid-row: 1 }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "c"), "250,0,50,20");
+    }
+
+    /// `justify-self: end` on a 50px item in a 200px track puts it at x 150. Chromium 158: `150,0,50,20`.
+    #[test]
+    fn audit_layout_grid_justify_self_end() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 200px } #a { justify-self: end; width: 50px; height: 20px }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "150,0,50,20");
+    }
+
+    /// `align-self: center` on a 20px item in a 100px row puts it at y 40. Chromium 158: `0,40,50,20`.
+    #[test]
+    fn audit_layout_grid_align_self_center() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-rows: 100px } #a { align-self: center; width: 50px; height: 20px }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,40,50,20");
+    }
+
+    /// An item with no width stretches across its 150px track. Chromium 158: `0,0,150,20`.
+    #[test]
+    fn audit_layout_grid_justify_self_stretch_default() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 150px 100px } #a { height: 20px }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,0,150,20");
+    }
+
+    /// `place-content: center` puts a 2x100 by 50 grid in the middle of 400x200 (a at 100, 75). Chromium 158: `100,75,100,50
+    /// 200,75,100,50`.
+    #[test]
+    fn audit_layout_grid_place_content_center() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; grid-template-rows: 50px; height: 200px; place-content: center }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "100,75,100,50 200,75,100,50");
+    }
+
+    /// `justify-content: space-between` puts two 100px tracks at 0 and 300. Chromium 158: `0,0,100,20 300,0,100,20`.
+    #[test]
+    fn audit_layout_grid_justify_content_space_between() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; justify-content: space-between } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,20 300,0,100,20");
+    }
+
+    /// `grid-template-columns: 25% 75%` in 400: b at 100, 300 wide. Chromium 158: `0,0,100,20 100,0,300,20`.
+    #[test]
+    fn audit_layout_grid_pct_tracks() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 25% 75% } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,20 100,0,300,20");
+    }
+
+    /// `column-gap: 10%` in 400 between 100px tracks: b at 140. Chromium 158: `140,0,100,20`.
+    #[test]
+    fn audit_layout_grid_pct_gap() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; column-gap: 10% } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "b"), "140,0,100,20");
+    }
+
+    /// An absolute child with `grid-column: 2; grid-row: 2; inset: 0` fills that area (100, 50, 200, 50). Chromium 158:
+    /// `100,50,300,50`.
+    #[test]
+    fn audit_layout_grid_abs_child_in_area() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; position: relative; grid-template-columns: 100px 200px; grid-template-rows: 50px 50px } #a { position: absolute; grid-column: 2; grid-row: 2; inset: 0 }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "100,50,300,50");
+    }
+
+    /// An absolute child with no grid placement and `inset: 0` fills the grid's padding box. Chromium 158: `0,0,400,100`.
+    #[test]
+    fn audit_layout_grid_abs_child_no_placement() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; position: relative; grid-template-columns: 100px 200px; grid-template-rows: 50px 50px } #a { position: absolute; inset: 0 }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,0,400,100");
+    }
+
+    /// KNOWN DEFECT: A `grid-template-columns: subgrid` item spanning 1 / -1 lays its children on the parent's 50 / 100 / 150
+    /// tracks. Chromium 158: `50,0,100,20 150,0,150,20`. Today: `0,20,300,20 0,40,300,20`. Cause: `subgrid` is no track
+    /// `grid_tracks` accepts (unaos/libs/web/layout_core/src/css.rs:5643), so the declaration is refused and the item is a block
+    /// whose children stack. Owed AETHER-GRID-SUBGRID.
+    #[test]
+    fn audit_layout_grid_subgrid_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 50px 100px 150px } #s { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid } #s div { height: 20px }"#, r#"<div id="g"><div id="s"><div id="x"></div><div id="y"></div><div id="z"></div></div></div>"#, "y z"), "0,20,300,20 0,40,300,20", "today (Chromium 158: 50,0,100,20 150,0,150,20)");
+    }
+
+    /// An `aspect-ratio: 2 / 1` item in a 100px track with `align-items: start` is 50 tall. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_grid_aspect_ratio_item() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px; align-items: start } #a { aspect-ratio: 2 / 1 }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,0,100,50");
+    }
+
+    /// KNOWN DEFECT: Named lines `[a] 100px [b] 200px [c]` with `grid-column: b / c`: x 100, 200 wide. Chromium 158:
+    /// `100,0,200,20`. Today: `350,0,50,20`. Cause: `grid_tokens` leaves the `[line names]` groups out and `grid_tracks` stores
+    /// empty `line_names` (unaos/libs/web/layout_core/src/css.rs:5643-5660), so `grid-column: b / c` names no line and the item
+    /// lands in an implicit track. Owed AETHER-GRID-NAMED-LINES.
+    #[test]
+    fn audit_layout_grid_named_lines_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: [a] 100px [b] 200px [c] } #i { grid-column: b / c; height: 20px }"#, r#"<div id="g"><div id="i"></div></div>"#, "i"), "350,0,50,20", "today (Chromium 158: 100,0,200,20)");
+    }
+
+    /// KNOWN DEFECT: The `grid-template` shorthand with areas `"h h" 30px "s m" 50px / 100px 1fr`: m at (100, 30, 300, 50).
+    /// Chromium 158: `100,30,300,50`. Today: `200,0,200,0`. Cause: the `grid-template` arm refuses a row list holding area
+    /// strings (unaos/libs/web/layout_core/src/css.rs:5584, the `!r.contains(['"', '\''])` filter). Owed
+    /// AETHER-GRID-TEMPLATE-AREAS-SHORTHAND.
+    #[test]
+    fn audit_layout_grid_template_with_areas_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template: "h h" 30px "s m" 50px / 100px 1fr } #m { grid-area: m } #h { grid-area: h }"#, r#"<div id="g"><div id="m"></div><div id="h"></div></div>"#, "m"), "200,0,200,0", "today (Chromium 158: 100,30,300,50)");
+    }
+
+    /// The card grid: `repeat(3, 1fr)` with `gap: 16px` in 400: cards of 122.67 at 0 / 138.67 / 277.33, the fourth on row 2.
+    /// Chromium 158: `139,0,123,40 277,0,123,40 0,56,123,40` (the engine rounds one track 1px narrower: asserted within 1px).
+    #[test]
+    fn audit_layout_grid_card_grid() {
+        let got = audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px } #g div { height: 40px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c d");
+        let near = got.split([' ', ',']).count() == 12 && got.split([' ', ',']).zip("139,0,123,40 277,0,123,40 0,56,123,40".split([' ', ','])).all(|(a, b)| (a.parse::<f64>().unwrap() - b.parse::<f64>().unwrap()).abs() <= 1.0);
+        assert!(near, "{got} vs Chromium's 139,0,123,40 277,0,123,40 0,56,123,40 (sub-pixel track rounding, +-1)");
+    }
+
+    /// A row grows to its tallest item: b (60) sets row 1, c starts at 60. Chromium 158: `0,0,100,20 0,60,100,0`.
+    #[test]
+    fn audit_layout_grid_span_row_auto_height() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px } #a { height: 20px } #b { height: 60px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,100,20 0,60,100,0");
+    }
+
+    // -- OVERFLOW AND SCROLL --
+
+    /// An `overflow: auto` 200x100 box with short content has no scrollbar: clientWidth 200. Chromium 158: `200`.
+    #[test]
+    fn audit_layout_scrollbar_absent_when_fits() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: auto }"#, r#"<div id="s"><div style="height:50px"></div></div>"#, r#"document.getElementById('s').clientWidth"#), "200");
+    }
+
+    /// KNOWN DEFECT: An `overflow: auto` 200x100 box with 300px content shows a classic scrollbar: clientWidth is 200 minus
+    /// Chromium's headless scrollbar width. Chromium 158 (classic scrollbars, Playwright's default `--hide-scrollbars` removed):
+    /// `185,185`; with hidden scrollbars `200,200`. Today: `200,200`. Cause: the engine reserves no scrollbar width: every scroll
+    /// container is handed to taffy with `scrollbar_width = 0.0` (unaos/libs/web/layout_core/src/css.rs:400); only
+    /// `scrollbar-gutter: stable` sets one, `scroll::SCROLLBAR` 10 px (unaos/libs/web/layout_core/src/scroll.rs:32, Chromium's
+    /// classic bar is 15), and clientWidth does not reflect even that. Owed AETHER-LAYOUT-SCROLLBAR-WIDTH.
+    #[test]
+    fn audit_layout_scrollbar_width_when_needed_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: auto }"#, r#"<div id="s"><div id="c" style="height:300px"></div></div>"#, r#"document.getElementById('s').clientWidth + ',' + Math.round(document.getElementById('c').getBoundingClientRect().width)"#), "200,200", "today (Chromium 158: 185,185)");
+    }
+
+    /// KNOWN DEFECT: An `overflow: scroll` box with short content still reserves the scrollbar. Chromium 158 (classic scrollbars,
+    /// Playwright's default `--hide-scrollbars` removed): `185`; with hidden scrollbars `200`. Today: `200`. Cause: the engine
+    /// reserves no scrollbar width: every scroll container is handed to taffy with `scrollbar_width = 0.0`
+    /// (unaos/libs/web/layout_core/src/css.rs:400); only `scrollbar-gutter: stable` sets one, `scroll::SCROLLBAR` 10 px
+    /// (unaos/libs/web/layout_core/src/scroll.rs:32, Chromium's classic bar is 15), and clientWidth does not reflect even that.
+    /// Owed AETHER-LAYOUT-SCROLLBAR-WIDTH.
+    #[test]
+    fn audit_layout_overflow_scroll_always_scrollbar_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: scroll }"#, r#"<div id="s"></div>"#, r#"document.getElementById('s').clientWidth"#), "200", "today (Chromium 158: 185)");
+    }
+
+    /// KNOWN DEFECT: `scrollbar-gutter: stable` on an `overflow: auto` box with short content reserves the gutter. Chromium 158:
+    /// `185`. Today: `200`. Cause: the engine reserves no scrollbar width: every scroll container is handed to taffy with
+    /// `scrollbar_width = 0.0` (unaos/libs/web/layout_core/src/css.rs:400); only `scrollbar-gutter: stable` sets one,
+    /// `scroll::SCROLLBAR` 10 px (unaos/libs/web/layout_core/src/scroll.rs:32, Chromium's classic bar is 15), and clientWidth
+    /// does not reflect even that. Owed AETHER-LAYOUT-SCROLLBAR-WIDTH.
+    #[test]
+    fn audit_layout_scrollbar_gutter_stable_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: auto; scrollbar-gutter: stable }"#, r#"<div id="s"></div>"#, r#"document.getElementById('s').clientWidth"#), "200", "today (Chromium 158: 185)");
+    }
+
+    /// KNOWN DEFECT: `overflow-x: hidden` with `overflow-y: visible` computes overflow-y to auto. Chromium 158: `auto`. Today:
+    /// `visible`. Cause: the computed value echoes the specified `overflow-y`: css-overflow-3 §3's pair rule (a `visible` axis
+    /// beside a non-visible one computes to `auto`) is not applied in handlers/aether/src/js/cssom.rs's computed reader; not
+    /// traced further. Owed AETHER-CSSOM-OVERFLOW-COMPUTED-PAIR.
+    #[test]
+    fn audit_layout_overflow_x_hidden_y_auto_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { overflow-x: hidden; overflow-y: visible }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overflowY"#), "visible", "today (Chromium 158: auto)");
+    }
+
+    /// KNOWN DEFECT: `overflow: clip` is no scroll container: a `scrollTop = 50` write reads back 0. Chromium 158: `0`. Today:
+    /// `50`. Cause: the `scrollTop` setter queues a scroll on any element (handlers/aether/src/js/cssom.rs:1436-1441
+    /// `scroll_pos_set` → `layout::request_element_scroll`), never asking whether the box is a scroll container; `clip` is not
+    /// one. Owed AETHER-CSS-OVERFLOW-CLIP-SCROLL.
+    #[test]
+    fn audit_layout_overflow_clip_no_scroll_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: clip }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTop=50;return s.scrollTop})()"#), "50", "today (Chromium 158: 0)");
+    }
+
+    /// `overflow: hidden` is a scroll container: a `scrollTop = 50` write reads back 50. Chromium 158: `50`.
+    #[test]
+    fn audit_layout_overflow_hidden_programmatic_scroll() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: hidden }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTop=50;return s.scrollTop})()"#), "50");
+    }
+
+    /// `overflow: clip` computes to clip. Chromium 158: `clip`.
+    #[test]
+    fn audit_layout_overflow_clip_computed() {
+        assert_eq!(audit_layout_probe(r#"#s { overflow: clip }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overflow"#), "clip");
+    }
+
+    /// KNOWN DEFECT: `overscroll-behavior: contain` is accepted and computes to `contain`. Chromium 158: `contain`. Today:
+    /// `undefined`. Cause: `overscroll-behavior` and its longhands are not in the CSSOM's property list
+    /// (handlers/aether/src/js/cssom.rs:56-67), so `overscrollBehaviorY` is no property of the declaration. Owed
+    /// AETHER-CSSOM-OVERSCROLL-BEHAVIOR.
+    #[test]
+    fn audit_layout_overscroll_behavior_accepted_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { overscroll-behavior: contain }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overscrollBehaviorY"#), "undefined", "today (Chromium 158: contain)");
+    }
+
+    /// `scroll-margin-top: 20px` on a target at y 500: `scrollIntoView()` scrolls the window to 480. Chromium 158: `480`.
+    #[test]
+    fn audit_layout_scroll_margin_into_view() {
+        assert_eq!(audit_layout_framed(r#"#t { scroll-margin-top: 20px; height: 20px }"#, r#"<div style="height:500px"></div><div id="t"></div><div style="height:1000px"></div>"#, r#"document.getElementById('t').scrollIntoView()"#, r#"Math.round(scrollY)"#), "480");
+    }
+
+    /// `html { scroll-padding-top: 30px }`: `scrollIntoView()` on a target at y 500 scrolls to 470. Chromium 158: `470`.
+    #[test]
+    fn audit_layout_scroll_padding_into_view() {
+        assert_eq!(audit_layout_framed(r#"html { scroll-padding-top: 30px } #t { height: 20px }"#, r#"<div style="height:500px"></div><div id="t"></div><div style="height:1000px"></div>"#, r#"document.getElementById('t').scrollIntoView()"#, r#"Math.round(scrollY)"#), "470");
+    }
+
+    /// `scrollIntoView({ block: 'nearest' })` on a target at 250 in a 100px scroller scrolls it to 170. Chromium 158: `170`.
+    #[test]
+    fn audit_layout_scroll_into_view_inner_nearest() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 100px; overflow: auto } #t { height: 20px }"#, r#"<div id="s"><div style="height:250px"></div><div id="t"></div><div style="height:500px"></div></div>"#, r#"document.getElementById('t').scrollIntoView({ block: 'nearest' })"#, r#"document.getElementById('s').scrollTop"#), "170");
+    }
+
+    /// `scrollIntoView({ block: 'end' })` on a target at 250 in a 100px scroller scrolls it to 170. Chromium 158: `170`.
+    #[test]
+    fn audit_layout_scroll_into_view_inner_end() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 100px; overflow: auto } #t { height: 20px }"#, r#"<div id="s"><div style="height:250px"></div><div id="t"></div><div style="height:500px"></div></div>"#, r#"document.getElementById('t').scrollIntoView({ block: 'end' })"#, r#"document.getElementById('s').scrollTop"#), "170");
+    }
+
+    /// `scrollIntoView({ block: 'center' })` on a target at 250 in a 100px scroller scrolls it to 210. Chromium 158: `210`.
+    #[test]
+    fn audit_layout_scroll_into_view_inner_center() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 100px; overflow: auto } #t { height: 20px }"#, r#"<div id="s"><div style="height:250px"></div><div id="t"></div><div style="height:500px"></div></div>"#, r#"document.getElementById('t').scrollIntoView({ block: 'center' })"#, r#"document.getElementById('s').scrollTop"#), "210");
+    }
+
+    /// `scrollTo(0, 999)` on a 100px scroller over 300px content clamps to 200. Chromium 158: `200`.
+    #[test]
+    fn audit_layout_element_scroll_to_clamps() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: auto }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTo(0,999);return s.scrollTop})()"#), "200");
+    }
+
+    /// A `scrollTop = -50` write clamps to 0. Chromium 158: `0`.
+    #[test]
+    fn audit_layout_element_scroll_top_negative_clamps() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: auto }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTop=-50;return s.scrollTop})()"#), "0");
+    }
+
+    /// `window.scrollTo(0, 99999)` on a 1000px page in a 200px viewport clamps scrollY to 800. Chromium 158: `800`.
+    #[test]
+    fn audit_layout_window_scroll_to_clamps() {
+        assert_eq!(audit_layout_probe(r#""#, r#"<div style="height:1000px"></div>"#, r#"(function(){window.scrollTo(0,99999);return Math.round(scrollY)})()"#), "800");
+    }
+
+    /// `document.scrollingElement` is the html element in standards mode. Chromium 158: `HTML`.
+    #[test]
+    fn audit_layout_scrolling_element_is_html() {
+        assert_eq!(audit_layout_probe(r#""#, r#""#, r#"document.scrollingElement.nodeName"#), "HTML");
+    }
+
+    /// `window.scrollTo(0, 120)` reads back from `document.documentElement.scrollTop`. Chromium 158: `120`.
+    #[test]
+    fn audit_layout_window_scroll_moves_html_scroll_top() {
+        assert_eq!(audit_layout_probe(r#""#, r#"<div style="height:1000px"></div>"#, r#"(function(){window.scrollTo(0,120);return document.documentElement.scrollTop})()"#), "120");
+    }
+
+    /// `contain: size` with no explicit size lays out as empty: 0 tall despite a 50px child. Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_contain_size_zero() {
+        assert_eq!(audit_layout_rects(r#"#c { contain: size }"#, r#"<div id="c"><div style="height:50px"></div></div>"#, "c"), "0,0,400,0");
+    }
+
+    /// KNOWN DEFECT: `contain: layout` makes the containing block of an absolute child: it sits at the box's y 50. Chromium 158:
+    /// `0,50,10,10`. Today: `0,0,10,10`. Cause: the `contain` arm knows size / inline-size / strict / content / paint only
+    /// (unaos/libs/web/layout_core/src/css.rs:959-970); `layout` containment makes no containing block. Owed
+    /// AETHER-CSS-CONTAIN-LAYOUT.
+    #[test]
+    fn audit_layout_contain_layout_abs_cb_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#c { contain: layout; margin-top: 50px; height: 20px } #a { position: absolute; top: 0; left: 0; width: 10px; height: 10px }"#, r#"<div id="c"><div id="a"></div></div>"#, "a"), "0,0,10,10", "today (Chromium 158: 0,50,10,10)");
+    }
+
+    /// `contain: paint` clips a child overflowing a 40px box (white at 10, 60; green inside at 10, 20). Chromium 158: `0,255,0
+    /// 255,255,255`.
+    #[test]
+    fn audit_layout_contain_paint_clips() {
+        let e = audit_css_engine(r#"#c { contain: paint; height: 40px; width: 100px } #k { height: 100px; background: rgb(0, 255, 0) }"#, r#"<div id="c"><div id="k"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 10, 20), (0, 255, 0), "(10, 20)");
+        assert_eq!(imgalt_px(&e, 10, 60), (255, 255, 255), "(10, 60)");
+    }
+
+    /// `content-visibility: auto` on an on-screen block keeps its 40px content height. Chromium 158: `0,0,400,40 0,40,400,10`.
+    #[test]
+    fn audit_layout_content_visibility_auto_onscreen() {
+        assert_eq!(audit_layout_rects(r#"#c { content-visibility: auto }"#, r#"<div id="c"><div style="height:40px"></div></div><div id="n" style="height:10px"></div>"#, "c n"), "0,0,400,40 0,40,400,10");
+    }
+
+    // -- TABLES --
+
+    /// An auto table sizes columns from content: 50 and 150 boxes (+1px padding, 2px spacing) give cells of 52 and 152. Chromium
+    /// 158: `2,2,52,12 56,2,152,12`.
+    #[test]
+    fn audit_layout_table_auto_widths_from_content() {
+        assert_eq!(audit_layout_rects(r#"td { padding: 1px }"#, r#"<table><tr><td id="a"><div style="width:50px;height:10px"></div></td><td id="b"><div style="width:150px;height:10px"></div></td></tr></table>"#, "a b"), "2,2,52,12 56,2,152,12");
+    }
+
+    /// A `width: 300px` table with content of 50 and 150 widens both columns in proportion. Chromium 158: `0,0,75,10
+    /// 75,0,225,10`.
+    #[test]
+    fn audit_layout_table_auto_extra_distributed() {
+        assert_eq!(audit_layout_rects(r#"table { width: 300px; border-spacing: 0 } td { padding: 0 }"#, r#"<table><tr><td id="a"><div style="width:50px;height:10px"></div></td><td id="b"><div style="width:150px;height:10px"></div></td></tr></table>"#, "a b"), "0,0,75,10 75,0,225,10");
+    }
+
+    /// KNOWN DEFECT: A 400px table with a 25% cell, a 100px cell and an auto cell. Chromium 158: `0,0,100,10 100,0,100,10
+    /// 200,0,200,10`. Today: `0,0,200,10 200,0,200,10 400,0,0,10`. Cause: the auto layout splits the room in proportion to each
+    /// column's pass-one max-content width (unaos/libs/web/layout_core/src/table.rs:226-240); a cell's specified px or % width is
+    /// no column constraint. Owed AETHER-TABLE-SPECIFIED-COLUMN-WIDTHS.
+    #[test]
+    fn audit_layout_table_pct_and_px_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { width: 400px; border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><tr><td id="a" style="width:25%"></td><td id="b" style="width:100px"></td><td id="c"></td></tr></table>"#, "a b c"), "0,0,200,10 200,0,200,10 400,0,0,10", "today (Chromium 158: 0,0,100,10 100,0,100,10 200,0,200,10)");
+    }
+
+    /// `table-layout: fixed`: the first row's 100px cell sets the column; the second row's 250px is ignored. Chromium 158:
+    /// `0,0,100,10 100,0,200,10`.
+    #[test]
+    fn audit_layout_table_fixed_first_row_wins() {
+        assert_eq!(audit_layout_rects(r#"table { table-layout: fixed; width: 300px; border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><tr><td id="a" style="width:100px"></td><td id="b"></td></tr><tr><td style="width:250px"></td><td></td></tr></table>"#, "a b"), "0,0,100,10 100,0,200,10");
+    }
+
+    /// KNOWN DEFECT: A `width: 100%` table in 100px holding a 200px box grows to 200+. Chromium 158: `0,0,200,10`. Today:
+    /// `0,0,100,10`. Cause: the min-content floor (`target.max(total_min + gaps)`,
+    /// unaos/libs/web/layout_core/src/table.rs:233-235) does not see the cell's 200px block: the host's `min_content` answers
+    /// less for it; not traced further. Owed AETHER-TABLE-MIN-CONTENT-BLOCK.
+    #[test]
+    fn audit_layout_table_100pct_narrow_overflows_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 100px } table { width: 100%; border-spacing: 0 } td { padding: 0 }"#, r#"<div id="w"><table id="t"><tr><td><div style="width:200px;height:10px"></div></td></tr></table></div>"#, "t"), "0,0,100,10", "today (Chromium 158: 0,0,200,10)");
+    }
+
+    /// `border-spacing: 10px` around 50px cells: the second cell at x 70. Chromium 158: `10,10,50,20 70,10,50,20 0,0,130,40`.
+    #[test]
+    fn audit_layout_table_border_spacing() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 10px } td { padding: 0; width: 50px; height: 20px }"#, r#"<table id="t"><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b t"), "10,10,50,20 70,10,50,20 0,0,130,40");
+    }
+
+    /// A caption sits above the rows by default. Chromium 158: `0,0,100,30 0,30,100,20`.
+    #[test]
+    fn audit_layout_table_caption_top() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 20px; width: 100px } caption { height: 30px }"#, r#"<table><caption id="c">c</caption><tr><td id="a"></td></tr></table>"#, "c a"), "0,0,100,30 0,30,100,20");
+    }
+
+    /// `caption-side: bottom` puts the caption under the rows. Chromium 158: `0,20,100,30 0,0,100,20`.
+    #[test]
+    fn audit_layout_table_caption_bottom() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 20px; width: 100px } caption { height: 30px; caption-side: bottom }"#, r#"<table><caption id="c">c</caption><tr><td id="a"></td></tr></table>"#, "c a"), "0,20,100,30 0,0,100,20");
+    }
+
+    /// KNOWN DEFECT: The `display: table-cell; vertical-align: middle` idiom centres a 20px box in a 100px table (y 40). Chromium
+    /// 158: `0,0,200,100 0,40,200,20`. Today: `0,0,200,20 0,0,200,20`. Cause: the table pass runs on `<table>` elements only
+    /// (`tables`, unaos/libs/web/layout_core/src/table.rs:39, keyed on the tag); `display: table` / `table-cell` on divs map to
+    /// plain block boxes (unaos/libs/web/layout_core/src/css.rs:3081-3086), so the cell does not fill the table's height and
+    /// `vertical-align` does nothing. Owed AETHER-CSS-DISPLAY-TABLE-DIVS.
+    #[test]
+    fn audit_layout_display_table_cell_centring_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#t { display: table; height: 100px; width: 200px } #c { display: table-cell; vertical-align: middle } #x { height: 20px }"#, r#"<div id="t"><div id="c"><div id="x"></div></div></div>"#, "c x"), "0,0,200,20 0,0,200,20", "today (Chromium 158: 0,0,200,100 0,40,200,20)");
+    }
+
+    /// KNOWN DEFECT: A 20px box in a `vertical-align: middle` 100px cell sits at y 40. Chromium 158: `0,40,50,20`. Today:
+    /// `0,0,50,20`. Cause: nothing maps a cell's `vertical-align` (the UA's `middle` or an author's) to the cell's content
+    /// placement in the table pass (unaos/libs/web/layout_core/src/table.rs `layout_table` sizes cells only); the content stays
+    /// at the cell's top. Owed AETHER-TABLE-CELL-VERTICAL-ALIGN.
+    #[test]
+    fn audit_layout_td_vertical_align_middle_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px; vertical-align: middle } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,50,20", "today (Chromium 158: 0,40,50,20)");
+    }
+
+    /// KNOWN DEFECT: A table cell centres its content by default (`vertical-align: middle` from the UA sheet). Chromium 158:
+    /// `0,40,50,20`. Today: `0,0,50,20`. Cause: nothing maps a cell's `vertical-align` (the UA's `middle` or an author's) to the
+    /// cell's content placement in the table pass (unaos/libs/web/layout_core/src/table.rs `layout_table` sizes cells only); the
+    /// content stays at the cell's top. Owed AETHER-TABLE-CELL-VERTICAL-ALIGN.
+    #[test]
+    fn audit_layout_td_vertical_align_default_middle_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,50,20", "today (Chromium 158: 0,40,50,20)");
+    }
+
+    /// KNOWN DEFECT: `<col style="width:120px">` sets the first column (an auto table). Chromium 158: `0,0,120,10 120,0,60,10`.
+    /// Today: `0,0,0,10 0,0,0,10`. Cause: the grid builder reads only the `td` / `th` children of rows
+    /// (unaos/libs/web/layout_core/src/table.rs:154); `<col>` widths are never read. Owed AETHER-TABLE-COLGROUP.
+    #[test]
+    fn audit_layout_table_colgroup_widths_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><colgroup><col style="width:120px"><col style="width:60px"></colgroup><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,0,10 0,0,0,10", "today (Chromium 158: 0,0,120,10 120,0,60,10)");
+    }
+
+    /// A 300px table in a 200px `overflow-x: auto` wrapper keeps its width; the wrapper stays 200 wide. Chromium 158: `200,300`.
+    #[test]
+    fn audit_layout_table_in_overflow_x_wrapper() {
+        assert_eq!(audit_layout_probe(r#"#w { width: 200px; overflow-x: auto } table { border-spacing: 0 } td { padding: 0 }"#, r#"<div id="w"><table id="t"><tr><td><div style="width:300px;height:10px"></div></td></tr></table></div>"#, r#"Math.round(document.getElementById('w').getBoundingClientRect().width) + ',' + Math.round(document.getElementById('t').getBoundingClientRect().width)"#), "200,300");
+    }
+
+    /// KNOWN DEFECT: A row is as tall as its tallest cell (60), the next row starts at 60. Chromium 158: `0,0,50,60 0,60,50,10`.
+    /// Today: `0,0,50,20 0,60,50,10`. Cause: cells get `align_self: STRETCH` (unaos/libs/web/layout_core/src/table.rs:357), but
+    /// flex stretch skips a definite cross size, so a `height: 20px` cell stays 20 in its 60px row. Owed
+    /// AETHER-TABLE-CELL-ROW-HEIGHT.
+    #[test]
+    fn audit_layout_table_row_height_tallest_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; width: 50px }"#, r#"<table><tr><td id="a" style="height:20px"></td><td style="height:60px"></td></tr><tr><td id="b" style="height:10px"></td><td></td></tr></table>"#, "a b"), "0,0,50,20 0,60,50,10", "today (Chromium 158: 0,0,50,60 0,60,50,10)");
+    }
+
+    // -- MULTI-COLUMN AND WRITING --
+
+    /// `column-count: 2; column-gap: 20px; column-rule: 4px solid red` in 400 over eight 10px blocks paints the rule centred in
+    /// the gap (red at 200, 10; white at 190, 10). Chromium 158: `255,0,0 255,255,255`.
+    #[test]
+    fn audit_layout_multicol_rule_paint() {
+        let e = audit_css_engine(r#"#m { column-count: 2; column-gap: 20px; column-rule: 4px solid rgb(255, 0, 0); height: 50px }"#, r#"<div id="m"><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 200, 10), (255, 0, 0), "(200, 10)");
+        assert_eq!(imgalt_px(&e, 190, 10), (255, 255, 255), "(190, 10)");
+    }
+
+    /// `column-span: all` on a green heading in a 2-column box spans the full width (green at 390, 5). Chromium 158: `0,255,0
+    /// 0,255,0`.
+    #[test]
+    fn audit_layout_multicol_span_all_paint() {
+        let e = audit_css_engine(r#"#m { column-count: 2; column-gap: 20px } #h { column-span: all; height: 10px; background: rgb(0, 255, 0) }"#, r#"<div id="m"><div id="h"></div><div style="height:40px"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 390, 5), (0, 255, 0), "(390, 5)");
+        assert_eq!(imgalt_px(&e, 10, 5), (0, 255, 0), "(10, 5)");
+    }
+
+    /// KNOWN DEFECT: `direction: rtl` on a flex row places the first 50px item at the right (350). Chromium 158: `350,0,50,10
+    /// 300,0,50,10 250,0,50,10`. Today: `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: `direction` only sets `PaintStyle::rtl`
+    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
+    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    #[test]
+    fn audit_layout_rtl_flex_order_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 350,0,50,10 300,0,50,10 250,0,50,10)");
+    }
+
+    /// KNOWN DEFECT: `direction: rtl` on a 100 / 100 grid places a at x 300. Chromium 158: `300,0,100,20 200,0,100,20`. Today:
+    /// `0,0,100,20 100,0,100,20`. Cause: `direction` only sets `PaintStyle::rtl`
+    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
+    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    #[test]
+    fn audit_layout_rtl_grid_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; direction: rtl; grid-template-columns: 100px 100px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,20 100,0,100,20", "today (Chromium 158: 300,0,100,20 200,0,100,20)");
+    }
+
+    /// KNOWN DEFECT: `direction: rtl` on a table places the first cell on the right. Chromium 158: `100,0,100,10 0,0,100,10`.
+    /// Today: `0,0,100,10 100,0,100,10`. Cause: `direction` only sets `PaintStyle::rtl`
+    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
+    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    #[test]
+    fn audit_layout_rtl_table_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { direction: rtl; border-spacing: 0; width: 200px } td { padding: 0; width: 100px; height: 10px }"#, r#"<table><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,100,10 100,0,100,10", "today (Chromium 158: 100,0,100,10 0,0,100,10)");
+    }
+
+    /// `direction: rtl` with the default `text-align: start` puts a 50px inline-block at the right (350). Chromium 158:
+    /// `350,0,50,10`.
+    #[test]
+    fn audit_layout_rtl_text_align_start() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #ib { display: inline-block; width: 50px; height: 10px; vertical-align: top }"#, r#"<div id="d"><div id="ib"></div></div>"#, "ib"), "350,0,50,10");
+    }
+
+    /// An rtl 100px block with no margins sits at the right edge (over-constrained margins resolve the left one). Chromium 158:
+    /// `300,0,100,10`.
+    #[test]
+    fn audit_layout_rtl_block_width_auto_margin() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #a { width: 100px; height: 10px }"#, r#"<div id="d"><div id="a"></div></div>"#, "a"), "300,0,100,10");
+    }
+
+    /// `margin-inline-start: 20px` on a 100px rtl block is a right margin: x 280. Chromium 158: `280,0,100,10`.
+    #[test]
+    fn audit_layout_rtl_margin_inline_start() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #a { width: 100px; height: 10px; margin-inline-start: 20px }"#, r#"<div id="d"><div id="a"></div></div>"#, "a"), "280,0,100,10");
+    }
+
+    /// `inset-inline-start: 10px` on an absolute 50px box in an rtl parent is `right: 10px`: x 340. Chromium 158: `340,0,50,10`.
+    #[test]
+    fn audit_layout_rtl_inset_inline_start() {
+        assert_eq!(audit_layout_rects(r#"#p { direction: rtl; position: relative; height: 50px } #a { position: absolute; inset-inline-start: 10px; top: 0; width: 50px; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "340,0,50,10");
+    }
+
+    /// `border-inline-end: 10px solid` under rtl is a left border: the child starts at x 10. Chromium 158: `10,0,390,10`.
+    #[test]
+    fn audit_layout_rtl_border_inline_end() {
+        assert_eq!(audit_layout_rects(r#"#p { direction: rtl; border-inline-end: 10px solid rgb(0, 0, 0) } #c { height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "c"), "10,0,390,10");
+    }
+
+    /// `padding-inline: 10px 30px` under rtl: start (right) 10, end (left) 30: the child spans 30..390. Chromium 158:
+    /// `30,0,360,10`.
+    #[test]
+    fn audit_layout_rtl_padding_inline() {
+        assert_eq!(audit_layout_rects(r#"#p { direction: rtl; padding-inline: 10px 30px } #c { height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "c"), "30,0,360,10");
+    }
+
+    /// `padding-block: 10px 20px` puts the child at y 10 and the box 40 tall. Chromium 158: `0,0,400,40 0,10,400,10`.
+    #[test]
+    fn audit_layout_padding_block_logical() {
+        assert_eq!(audit_layout_rects(r#"#p { padding-block: 10px 20px } #c { height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,10,400,10");
+    }
+
+    /// `float: inline-start` under rtl floats right: x 350. Chromium 158: `350,0,50,10`.
+    #[test]
+    fn audit_layout_rtl_float_inline_start() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #f { float: inline-start; width: 50px; height: 10px }"#, r#"<div id="d"><div id="f"></div></div>"#, "f"), "350,0,50,10");
     }
 
     // ---- AETHERSVGINLINEPAINT (LEDGER SR1287): inline <svg> sized on the replaced road and painted through decode_svg (named tail block) ----
