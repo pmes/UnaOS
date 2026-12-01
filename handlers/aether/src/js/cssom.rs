@@ -4179,3 +4179,54 @@ fn transform_computed(el: usize) -> Option<String> {
         Some(live_matrix(f, el, t, true).map_or_else(|| "none".to_string(), |m| format!("matrix({})", m.iter().map(num).collect::<Vec<_>>().join(", "))))
     })
 }
+
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): the svg painter's reads of the page cascade, and the gate that skips them (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): `prop`'s cascaded author value on `node` ([`cascaded_declared`]: every author sheet and the
+/// style attribute, shorthands expanded); None when `node` is not in the page's document.
+pub(crate) fn svg_cascaded(node: &crate::dom::NodeRef, prop: &str) -> Option<String> {
+    page(|p| p.doc.as_ref().is_some_and(|d| d.same_document(node))).then(|| cascaded_declared(node.id().0, prop)).flatten()
+}
+
+thread_local! {
+    /// SR1287: ((DOM version, CSSOM rule edits), whether any page sheet sets an SVG-only presentation property).
+    static SVG_SHEET_GATE: std::cell::Cell<Option<((u64, u64), bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): whether any page sheet (`current_sheets`) declares an SVG-only presentation property
+/// (`fill*`, `stroke*`, `stop-*`, `clip-rule`), computed once per (DOM version, CSSOM rule edits) by a text scan. False (the
+/// common icon page: attributes + currentColor) lets the painter skip every cascade read.
+pub(crate) fn svg_page_css() -> bool {
+    let key = svg_css_key();
+    if !page(|p| p.doc.is_some()) {
+        return false;
+    }
+    if let Some((_, g)) = SVG_SHEET_GATE.with(|c| c.get()).filter(|e| e.0 == key) {
+        return g;
+    }
+    let g = current_sheets().iter().any(|s| svg_sheet_sets(&s.to_ascii_lowercase()));
+    SVG_SHEET_GATE.with(|c| c.set(Some((key, g))));
+    g
+}
+
+/// SR1287: a property name `fill*` / `stroke*` / `stop-*` / `clip-rule` at a token start followed (after `[a-z-]*` and
+/// blanks) by `:` in the lower-cased sheet text `s`. Over-matching only costs the cascade read.
+pub(crate) fn svg_sheet_sets(s: &str) -> bool {
+    let b = s.as_bytes();
+    ["fill", "stroke", "stop-", "clip-rule"].iter().any(|w| {
+        s.match_indices(w).any(|(i, _)| {
+            if i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-') {
+                return false;
+            }
+            let mut j = i + w.len();
+            while j < b.len() && (b[j].is_ascii_lowercase() || b[j] == b'-') { j += 1; }
+            while j < b.len() && b[j].is_ascii_whitespace() { j += 1; }
+            j < b.len() && b[j] == b':'
+        })
+    })
+}
+
+/// SR1287: what the page's styling of an svg can change with: (DOM version, CSSOM rule edits) — the painter's memo key part.
+pub(crate) fn svg_css_key() -> (u64, u64) {
+    (page(|p| p.version), STYLE_OM_RULES.with(|c| c.get()))
+}
