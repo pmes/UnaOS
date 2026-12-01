@@ -388,6 +388,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone"), // STRIALINKSELECTKEY (SR9372): GTK's Ctrl+Alt chords fire the link chain's selection words through the VERBS road (no Meta twin: owed NLE-SELECT-LINKED-KEY-MAC)
+    ("Alt+j", "clip-pick reel"), // STRIACLIPPICKREELKEYS (SR9727): GTK's Alt+j fires the nameless `clip-pick reel` through Face::verb (a bare Alt+letter can be claimed by a GTK menu mnemonic first: read from code, not run; no Mac twin: owed NLE-CLIP-PICK-KEY-MAC)
+    ("Alt+Shift+J", "clip-pick reel-prev"), // STRIACLIPPICKREELKEYS (SR9727): GTK's Alt+Shift+J fires the nameless `clip-pick reel-prev` (a GTK menu mnemonic can claim a bare Alt chord first: read from code, not run)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -497,7 +499,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || clip_pick_key(act) { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2605,6 +2607,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("select-linked", "add the selection's linked clips"), ("alone", "select the clip alone, not its group"), // STRIALINKSELECTKEY (SR9372)
+    ("clip-pick reel", "pick the next clip of the selected clip's reel"), // STRIACLIPPICKREELKEYS (SR9727): Alt+j
+    ("clip-pick reel-prev", "pick the previous clip of the selected clip's reel"), // STRIACLIPPICKREELKEYS (SR9727): Alt+Shift+J
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3570,3 +3574,18 @@ impl ReelPick {
 // primary is that end. Nothing selected on that track, or clips of two reels, refuses `clip-pick: <w> needs a name or a
 // selection of one reel`, selection kept. Named forms are byte-identical. A view word, no commit. Owed NLE-CLIP-PICK-KEY,
 // NLE-CLIP-PICK-KERNEL (the parent's).
+
+// ---- STRIACLIPPICKREELKEYS (LEDGER SR9727): Alt+j / Alt+Shift+J fire the nameless clip-pick reel / reel-prev (named tail block) ----
+// Two KEYS rows (GTK's BrowserKey spelling: `Alt+` then `Shift+`, a shifted letter its capital keysym) name the actions
+// `clip-pick reel` and `clip-pick reel-prev`; `Face::key`'s verb line sends them to `Face::verb`, whose one
+// `clip_pick_word` reads the nameless reel forms (SR9714: the selection's reel). Refusals land in `last_error` by the
+// parent's texts; a view word, no commit, no undo step. A bare Alt+letter can be claimed by a GTK menu mnemonic before the
+// surface sees it: read from code, not run. AppKit sends no Alt chord: owed NLE-CLIP-PICK-KEY-MAC. Still no key for
+// `clip-pick <n>`, first, last, next, prev, here, up, down, reel-first, reel-last, reel-nth and the named reel forms:
+// owed NLE-CLIP-PICK-KEY-MORE. NLE-CLIP-PICK-KERNEL stays owed.
+
+/// STRIACLIPPICKREELKEYS: a KEYS action whose first word is `clip-pick` rides [`Face::verb`] (only `clip-pick`: `mark in`
+/// keeps its own road).
+fn clip_pick_key(act: &str) -> bool {
+    act.split_once(' ').is_some_and(|(w, _)| w == "clip-pick")
+}

@@ -4539,3 +4539,45 @@ fn striaclippickreelsel_refusals() {
     assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 1))), "a named form is unchanged");
     println!("striaclippickreelsel: refusals name the form and the selection of one reel");
 }
+
+// ---- STRIACLIPPICKREELKEYS (LEDGER SR9727): Alt+j / Alt+Shift+J fire the nameless clip-pick reel / reel-prev (named tail block) ----
+
+#[test]
+fn striaclippickreelkeys_rows() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    for (chord, act) in [("Alt+j", "clip-pick reel"), ("Alt+Shift+J", "clip-pick reel-prev")] {
+        let at = KEYS.iter().position(|r| *r == (chord, act)).expect(chord);
+        assert!(at < help_at, "{chord} before ?");
+        assert_eq!(KEYS.iter().find(|(k, _)| *k == chord), Some(&(chord, act)), "{chord}: the first spelling");
+        assert!(!VERBS.contains(&act), "{act} is no VERBS word");
+        assert_ne!(help_phrase(act), act, "{act} has its own phrase");
+        let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase(act)).expect(act);
+        assert!(row.0.split(" / ").any(|k| k == chord), "{chord} not in {:?}", row.0);
+    }
+    println!("striaclippickreelkeys: Alt+j clip-pick reel, Alt+Shift+J clip-pick reel-prev, both before ?");
+}
+
+#[test]
+fn striaclippickreelkeys_chords_pick_the_reel() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    let (depth, dirty, ph) = (face.state.undo_depth(), face.dirty(), face.state.playhead);
+    for (chord, w) in [("Alt+j", "reel"), ("Alt+Shift+J", "reel-prev")] {
+        face.note = None;
+        assert!(face.on(&bandy::SMessage::BrowserKey(chord.into())), "{chord}");
+        assert_eq!((face.last_error.take(), face.state.selection, face.note.as_deref()), (Some(format!("clip-pick: {w} needs a name or a selection of one reel")), None, None), "nothing selected: {chord}");
+    }
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+j".into())), "a chord name as text is not taken");
+    face.state.select(0, 0).unwrap();
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+j".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 2))), "Alt+j: the next clip of the selection's reel A");
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: ") && n.ends_with(", 2 of 2 of A")), "{:?}", face.note);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+J".into())));
+    assert_eq!((face.last_error.take(), face.state.selection), (None, Some((0, 0))), "Alt+Shift+J: the previous A");
+    assert!(face.note.as_deref().is_some_and(|n| n.ends_with(", 1 of 2 of A")), "{:?}", face.note);
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+j".into())));
+    assert_eq!((face.help_shown(), face.state.selection), (false, Some((0, 0))), "while the help shows the chord only dismisses it");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, depth, dirty, ph), "a view word: no edit, no step, the playhead untouched");
+    println!("striaclippickreelkeys: {:?}", face.note);
+}
