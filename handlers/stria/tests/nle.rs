@@ -4773,3 +4773,40 @@ fn striamarkersplitmarksall_face_splits_and_refuses() {
     assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks: B into 3 parts at 00:00:00:09 and 00:00:00:14"), "the marks form unchanged");
     println!("striamarkersplitmarksall: two refusals by name, B and D at the marks into 4 parts, undo; one marker into 3; the marks form unchanged");
 }
+
+// ---- STRIAMARKERSPLITOVERLAP (LEDGER SR9700): marks all skips a cut tick an earlier marker's cut already took (named tail block) ----
+
+/// `marker-split-here marks all` through `Face::verb` with two overlapping range markers sharing a mark tick cuts the
+/// first marker there and skips the tick for the later one (the note says how many cuts were skipped), in ONE undo step;
+/// a marker keeps its other ticks; a marker that stood on the shared tick before the word still refuses by name.
+#[test]
+fn striamarkersplitoverlap_face_skips_shared_tick() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 12).unwrap().colour_marker(5, 2).unwrap().mark(8, "O").unwrap().range_marker(8, 6).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(f.state.set_marks((Some(10), None)), Ok(()));
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-split-here marks all"));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all: 1 marker into 2 parts, 1 cut skipped where a marker already starts"));
+    let got: Vec<(i64, i64, String)> = f.state.timeline.markers.iter().take(3).map(|m| (m.at, m.len, m.name.clone())).collect();
+    assert_eq!(got, vec![(5, 5, String::from("B")), (8, 6, String::from("O")), (10, 7, String::from("M1"))]);
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0);
+    f.state.timeline = f.state.timeline.mark(10, "Q").unwrap();
+    let tl0 = f.state.timeline.clone();
+    assert!(f.verb("marker-split-here marks all"));
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks all: a marker already sits at 00:00:00:10"), "Q stood there before the word");
+    assert_eq!(f.state.timeline, tl0);
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 8).unwrap().mark(8, "O").unwrap().range_marker(8, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(f.state.set_marks((Some(10), Some(15))), Ok(()));
+    assert!(f.verb("marker-split-here marks all"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all: 2 markers into 4 parts, 1 cut skipped where a marker already starts"));
+    let got: Vec<(i64, i64, String)> = f.state.timeline.markers.iter().take(4).map(|m| (m.at, m.len, m.name.clone())).collect();
+    assert_eq!(got, vec![(5, 5, String::from("B")), (8, 7, String::from("O")), (10, 3, String::from("M1")), (15, 3, String::from("M2"))]);
+    println!("striamarkersplitoverlap: B cut at the shared mark, O whole, one cut skipped, undo; a prior marker refuses; O keeps its own tick");
+}

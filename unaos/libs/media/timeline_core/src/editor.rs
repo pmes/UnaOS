@@ -2653,7 +2653,7 @@ mod striamarkersplitmarks_tests {
 // ONE working value: each part is named by `Timeline::marker_name` on that value, which already holds every earlier
 // part, so the new names run M1, M2, ... across all markers and none repeats. ONE `commit`. All-or-nothing: refused
 // `EditError::Marker`, nothing committed, when no range marker has a mark inside, or any cut tick is taken (by a
-// marker already there, or by the part an earlier, overlapping marker's cut just placed).
+// marker already there before the word; STRIAMARKERSPLITOVERLAP (SR9700): a tick an earlier marker's cut took is skipped).
 
 /// STRIAMARKERSPLITMARKSALL (SR9670): THE range markers of `tl` with a mark strictly inside, in marker order, each with
 /// its cut ticks (`marker_split_mark_ticks`); empty when none (the editor and the face both read it).
@@ -2665,7 +2665,7 @@ impl EditorState {
     /// STRIAMARKERSPLITMARKSALL (SR9670): every range marker cut at the marks strictly inside it (ONE commit, all or
     /// nothing). Refused `EditError::Marker`: no range marker has a mark inside, or a cut tick is taken.
     pub fn marker_split_marks_all(&mut self) -> Result<(), EditError> {
-        let cuts = marker_split_marks_all_cuts(&self.timeline);
+        let (cuts, _) = marker_split_marks_all_plan(&self.timeline); // STRIAMARKERSPLITOVERLAP (SR9700): the plan drops ticks an earlier cut took (file tail)
         if cuts.is_empty() {
             return Err(EditError::Marker);
         }
@@ -2740,12 +2740,109 @@ mod striamarkersplitmarksall_tests {
         let mut s = fixture((Some(10), None));
         s.timeline = s.timeline.mark(8, "O").unwrap().range_marker(8, 6).unwrap();
         let depth = s.undo_depth();
-        assert_eq!(s.marker_split_marks_all(), Err(EditError::Marker), "B and O share cut tick 10");
-        assert_eq!(s.undo_depth(), depth);
+        assert_eq!(s.marker_split_marks_all(), Ok(()), "B cuts at 10, O's shared tick skipped, O whole"); // STRIAMARKERSPLITOVERLAP (SR9700): moved in place
+        assert_eq!(s.undo_depth(), depth + 1); // STRIAMARKERSPLITOVERLAP (SR9700): moved in place
         assert_eq!(marker_split_marks_word("marker-split-here marks all"), Some(true));
         assert_eq!(marker_split_marks_word(" marker-split-here  marks  all "), Some(true));
         assert!(marker_split_marks_word("marker-split-here marks all x").is_none());
         assert!(marker_split_marks_word("marker-split-here marks allx").is_none());
         assert_eq!(marker_split_marks_all_cuts(&fixture((Some(9), Some(23))).timeline).iter().map(|(m, t)| (m.at, t.clone())).collect::<Vec<_>>(), alloc::vec![(5, alloc::vec![9]), (18, alloc::vec![23])]);
+    }
+}
+
+// ---- STRIAMARKERSPLITOVERLAP (LEDGER SR9700): marks all skips a cut tick an earlier marker's cut already took (named tail block) ----
+// Two overlapping range markers can hold the same mark tick, and the model keeps ONE marker per tick (`Timeline::mark`),
+// so both cannot be cut there. `marker-split-here marks all` cuts the FIRST marker (marker order) at a shared tick and
+// skips that tick for every later marker; a marker whose every tick is skipped is left whole. A walk only shortens its
+// own marker and inserts at its own ticks, so once those ticks are dropped a later walk can collide only with a marker
+// that stood before the word, which still refuses as SR9670 does. THE plan [`marker_split_marks_all_plan`] is ONE pass
+// over SR9670's selection `marker_split_marks_all_cuts` (kept as it is); the editor and the face both read it.
+
+/// STRIAMARKERSPLITOVERLAP (SR9700): SR9670's selection with every tick an earlier marker's kept cut placed dropped
+/// (a marker left with no tick dropped too), and the count of ticks dropped. Empty iff the selection is empty.
+pub fn marker_split_marks_all_plan(tl: &Timeline) -> (Vec<(crate::Marker, Vec<i64>)>, usize) {
+    let mut placed: Vec<i64> = Vec::new();
+    let mut skipped = 0usize;
+    let cuts = marker_split_marks_all_cuts(tl)
+        .into_iter()
+        .filter_map(|(m, t)| {
+            let (keep, drop): (Vec<i64>, Vec<i64>) = t.into_iter().partition(|x| !placed.contains(x));
+            skipped += drop.len();
+            placed.extend_from_slice(&keep);
+            (!keep.is_empty()).then_some((m, keep))
+        })
+        .collect();
+    (cuts, skipped)
+}
+
+#[cfg(test)]
+mod striamarkersplitoverlap_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn cells(s: &EditorState) -> Vec<(i64, i64, alloc::string::String, u8)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect()
+    }
+
+    fn cell(at: i64, len: i64, name: &str, colour: u8) -> (i64, i64, alloc::string::String, u8) {
+        (at, len, alloc::string::String::from(name), colour)
+    }
+
+    fn plan(s: &EditorState) -> (Vec<(i64, Vec<i64>)>, usize) {
+        let (cuts, skipped) = marker_split_marks_all_plan(&s.timeline);
+        (cuts.iter().map(|(m, t)| (m.at, t.clone())).collect(), skipped)
+    }
+
+    /// A point marker A at 0, B 5..17 colour 3, O 8..8+o_len, D 18..28 colour 1, the marks set.
+    fn fixture(o_len: i64, marks: (Option<i64>, Option<i64>)) -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let mut tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 12).unwrap().colour_marker(5, 3).unwrap().mark(8, "O").unwrap().range_marker(8, o_len).unwrap().mark(18, "D").unwrap().range_marker(18, 10).unwrap().colour_marker(18, 1).unwrap();
+        tl.marks = marks;
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERSPLITOVERLAP M3: B and O share mark 10 -> B cut, O's tick skipped, O whole, ONE undo step, undo
+    /// restores; B and O share marks 10 / 15 -> both skipped for O; B 5..13 and O 8..18 with marks 10 / 15 -> O keeps 15;
+    /// no overlap -> the plan is the selection and nothing is skipped.
+    #[test]
+    fn striamarkersplitoverlap_skips_shared_ticks() {
+        let mut s = fixture(6, (Some(10), None));
+        assert_eq!(plan(&s), (alloc::vec![(5, alloc::vec![10])], 1));
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-split-here marks all"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 5, "B", 3), cell(8, 6, "O", 0), cell(10, 7, "M1", 3), cell(18, 10, "D", 1)]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        let mut s = fixture(10, (Some(10), Some(15)));
+        assert_eq!(plan(&s), (alloc::vec![(5, alloc::vec![10, 15])], 2));
+        assert_eq!(s.verb("marker-split-here marks all"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 5, "B", 3), cell(8, 10, "O", 0), cell(10, 5, "M1", 3), cell(15, 2, "M2", 3), cell(18, 10, "D", 1)]);
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let mut tl = tl.mark(5, "B").unwrap().range_marker(5, 8).unwrap().mark(8, "O").unwrap().range_marker(8, 10).unwrap();
+        tl.marks = (Some(10), Some(15));
+        let mut s = EditorState::new(tl);
+        assert_eq!(plan(&s), (alloc::vec![(5, alloc::vec![10]), (8, alloc::vec![15])], 1));
+        assert_eq!(s.verb("marker-split-here marks all"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(5, 5, "B", 0), cell(8, 7, "O", 0), cell(10, 3, "M1", 0), cell(15, 3, "M2", 0)]);
+        let s = fixture(6, (Some(9), Some(23)));
+        let raw: Vec<(i64, Vec<i64>)> = marker_split_marks_all_cuts(&s.timeline).iter().map(|(m, t)| (m.at, t.clone())).collect();
+        assert_eq!(plan(&s), (raw, 0));
+        assert_eq!(plan(&fixture(6, (None, None))), (alloc::vec![], 0));
+    }
+
+    /// STRIAMARKERSPLITOVERLAP M3: a marker that stood on the shared tick before the word still refuses the whole word
+    /// `Marker`, nothing committed.
+    #[test]
+    fn striamarkersplitoverlap_preexisting_still_refuses() {
+        let mut s = fixture(6, (Some(10), None));
+        s.timeline = s.timeline.mark(10, "Q").unwrap();
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-split-here marks all"), Some(Err(EditError::Marker)));
+        assert_eq!((s.undo_depth(), &s.timeline), (depth, &tl0));
     }
 }

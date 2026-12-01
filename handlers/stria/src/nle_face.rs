@@ -3652,18 +3652,18 @@ impl Face {
 // selection `editor::marker_split_marks_all_cuts` before it to word the result: a success is the face `note`
 // (`marker-split-here marks all: <k> marker[s] into <n> parts`; n is always 2 or more), a refusal is `last_error`
 // (`no mark inside a range marker`, `a marker already sits at <tc>` (the first cut tick, in marker order, on a marker
-// already there or on an earlier marker's cut), `<e>`).
+// already there before the word; STRIAMARKERSPLITOVERLAP (SR9700): an earlier marker's cut tick is skipped, not refused), `<e>`).
 
 impl Face {
     /// The `marker-split-here marks all` word through the one dispatch, with its note or refusal.
     fn marker_split_marks_all_verb(&mut self, v: &str) -> bool {
-        let cuts = timeline_core::editor::marker_split_marks_all_cuts(&self.state.timeline);
+        let (cuts, skipped) = timeline_core::editor::marker_split_marks_all_plan(&self.state.timeline); // STRIAMARKERSPLITOVERLAP (SR9700): THE plan, the skipped count (file tail)
         let ticks: Vec<i64> = cuts.iter().flat_map(|(_, t)| t.iter().copied()).collect();
         let taken = ticks.iter().enumerate().find(|&(i, &t)| self.state.timeline.marker_at(t).is_some() || ticks[..i].contains(&t)).map(|(_, &t)| t);
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let k = cuts.len();
-                self.note = Some(format!("marker-split-here marks all: {k} marker{} into {} parts", if k == 1 { "" } else { "s" }, ticks.len() + k));
+                self.note = Some(format!("marker-split-here marks all: {k} marker{} into {} parts{}", if k == 1 { "" } else { "s" }, ticks.len() + k, marker_split_skipped_note(skipped))); // STRIAMARKERSPLITOVERLAP (SR9700): the skipped clause (file tail)
             }
             Err(EditError::Marker) if cuts.is_empty() => self.last_error = Some(String::from("marker-split-here marks all: no mark inside a range marker")),
             Err(EditError::Marker) if taken.is_some() => self.last_error = Some(format!("marker-split-here marks all: a marker already sits at {}", self.marker_tc(taken.unwrap_or_default()))),
@@ -3671,4 +3671,16 @@ impl Face {
         }
         true
     }
+}
+
+// ---- STRIAMARKERSPLITOVERLAP (LEDGER SR9700): the marks all note's skipped clause (named tail block) ----
+// `marker-split-here marks all` now reads THE plan `editor::marker_split_marks_all_plan` (a tick an earlier marker's cut
+// took is skipped for every later marker, a marker with every tick skipped left whole); the note gains
+// `, <s> cut[s] skipped where a marker already starts` only when s > 0, so every other note is byte-identical. The
+// second half of `marker_split_marks_all_verb`'s `taken` (`ticks[..i].contains(&t)`) no longer fires, since the plan
+// holds no tick twice (a fold cleanup; left as is).
+
+/// The note's skipped clause: empty for 0, else `, <s> cut[s] skipped where a marker already starts`.
+fn marker_split_skipped_note(s: usize) -> String {
+    if s == 0 { String::new() } else { format!(", {s} cut{} skipped where a marker already starts", if s == 1 { "" } else { "s" }) }
 }
