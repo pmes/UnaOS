@@ -1924,7 +1924,7 @@ mod striaundohistory_tests {
     use super::*;
 
     /// The transport row carries `history` right before `help`; `--do ...,history` puts the undo history line on the
-    /// message (the witness's `errors`, THE message road) and commits nothing.
+    /// message (the witness's `note`, SR10051: the face note alone) and commits nothing.
     #[test]
     fn striaundohistory_button_and_line() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
@@ -1932,8 +1932,8 @@ mod striaundohistory_tests {
         assert_eq!(&ids[ids.len() - 2..], &["history", "help"]);
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut f, "at:12:0,split,history");
-        assert_eq!(errors, vec!["history: 1 split".to_string()]);
+        let errors = (drive(&mut f, "at:12:0,split,history"), f.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
+        assert_eq!(errors, (Vec::<String>::new(), Some("history: 1 split".to_string())));
         assert_eq!(f.state.undo_depth(), 1);
     }
 }
@@ -2277,13 +2277,13 @@ mod striaundohistorydrag_tests {
     use super::*;
 
     /// `--do ...,history:<n>` is the face's `history <n>`: the top n undo entries on the message line (the witness's
-    /// `errors`), nothing committed.
+    /// `note`, SR10051; a refused count stays in `errors`), nothing committed.
     #[test]
     fn striaundohistorydrag_count_token() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut f, "at:12:0,split,history:1");
-        assert_eq!(errors, vec!["history: 1 split".to_string()]);
+        let errors = (drive(&mut f, "at:12:0,split,history:1"), f.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
+        assert_eq!(errors, (Vec::<String>::new(), Some("history: 1 split".to_string())));
         assert_eq!(f.state.undo_depth(), 1);
         let errors = drive(&mut f, "history:0");
         assert_eq!(errors, vec!["history: \"0\" is not a count 1..=256".to_string()]);
@@ -2466,16 +2466,14 @@ mod striaundojump_tests {
     use super::*;
 
     /// `--do ...,undo:<n>` / `redo:<n>` are the face's `undo <n>` / `redo <n>`: n steps, the landing named on the message
-    /// line (the witness's `errors`).
+    /// line (the witness's `note`, SR10044).
     #[test]
     fn striaundojump_count_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut f, "at:12:0,split,undo:1");
-        assert_eq!(errors, vec!["undo 1: back to before \"split\"".to_string()]);
+        assert_eq!((drive(&mut f, "at:12:0,split,undo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("undo 1: back to before \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (0, 1));
-        let errors = drive(&mut f, "redo:1");
-        assert_eq!(errors, vec!["redo 1: forward to after \"split\"".to_string()]);
+        assert_eq!((drive(&mut f, "redo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("redo 1: forward to after \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (1, 0));
     }
 }
@@ -8605,5 +8603,41 @@ mod striafacenotejobs_tests {
         assert!(note_json(&face).starts_with(r#","note":"loudness: "#), "{}", note_json(&face));
         assert_eq!(drive(&mut face, "proxy"), vec!["proxy: no clip selected".to_string()]);
         println!("striafacenotejobs witness: loudness -> {}; proxy of nothing -> errors", note_json(&face));
+    }
+}
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenoteundo_tests {
+    use super::*;
+
+    /// `undo:1` that lands leaves no error and the line on the note; `undo:1` on an empty stack is an error, no note.
+    #[test]
+    fn striafacenoteundo_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut f, "at:12:0,split,undo:1"), Vec::<String>::new());
+        assert_eq!(f.note.as_deref(), Some("undo 1: back to before \"split\""));
+        assert_eq!(drive(&mut f, "undo:1"), vec!["undo: nothing to undo".to_string()]);
+        assert_eq!(f.note.as_deref(), None);
+        println!("striafacenoteundo witness: undo:1 landing -> note; undo:1 of nothing -> errors");
+    }
+}
+
+// ---- STRIAFACENOTEHISTORY (LEDGER SR10051): the history line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenotehistory_tests {
+    use super::*;
+
+    /// `history` leaves no error and its line on the note; `history:x` is an error and leaves no note.
+    #[test]
+    fn striafacenotehistory_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut f, "at:12:0,split,history"), Vec::<String>::new());
+        assert_eq!(f.note.as_deref(), Some("history: 1 split"));
+        assert_eq!(drive(&mut f, "history:x"), vec!["history: \"x\" is not a count 1..=256".to_string()]);
+        assert_eq!(f.note.as_deref(), None);
+        println!("striafacenotehistory witness: history -> note; history:x -> errors");
     }
 }

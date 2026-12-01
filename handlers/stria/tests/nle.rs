@@ -7125,7 +7125,7 @@ fn striaautosave_older_autosave_is_not_offered() {
 // ---- STRIAUNDOHISTORY (LEDGER SR876): the face's `history` word on the message line (named tail block) ----
 
 /// `history` is the transport word before `help`; it puts the last undo entries, newest first, on the message line
-/// (`last_error`) and commits nothing (undo depth, timeline and `dirty` unchanged); a face word names its step with the
+/// (the face note alone, SR10051) and commits nothing (undo depth, timeline and `dirty` unchanged); a face word names its step with the
 /// face's word (`slip+`, not the `slip 1` it calls), and so do the face's own commit roads (a selected transition's `]`).
 #[test]
 fn striaundohistory_face_word() {
@@ -7134,7 +7134,7 @@ fn striaundohistory_face_word() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: nothing to undo"));
+    assert_eq!(face.note.take().as_deref(), Some("history: nothing to undo"));
     face.state.select(0, 1).unwrap();
     face.state.seek(15);
     assert!(face.verb("split"));
@@ -7142,13 +7142,13 @@ fn striaundohistory_face_word() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let (tl1, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 2 delete | 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 2 delete | 1 split"));
     assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty()), (true, depth, dirty));
     face.state.select(0, 0).unwrap();
     assert!(face.verb("slip+"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
 
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -7157,7 +7157,7 @@ fn striaundohistory_face_word() {
     assert!(face.verb("]"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("history: 1 transition +1")); // STRIAHISTORYNAMES (SR9106): the face's `]` names what it commits
     println!("striaundohistory: {line:?}");
 }
@@ -8335,20 +8335,20 @@ fn striaundohistorydrag_drag_names_its_step() {
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.verb("history"));
     let mv = format!("drag move {:+}", face.state.selected().unwrap().at - 10); // STRIAHISTORYNAMES (SR9106): the drag's word carries its delta
-    assert_eq!(face.last_error.take(), Some(format!("history: 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 1 {mv}")));
     let l = face.layout();
     let at = face.state.selected().map(|c| c.at).unwrap();
     let (x, y) = l.point(0, at + 2);
     nle3eslipdrag_drag(&mut face, x, y, 40.0, bandy::MOD_CONTROL);
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
     assert!(face.verb("undo"));
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take(), Some(format!("history: 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 1 {mv} || redo: r1 drag slip +5"))); // STRIAFACENOTEHISTORY (SR10051): the note carries the redo entry
     assert!(face.verb("redo"));
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 2 drag slip +5 | 1 {mv}")));
 
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -8368,7 +8368,7 @@ fn striaundohistorydrag_drag_names_its_step() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 5);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("history: 1 drag transition out +1"));
     println!("striaundohistorydrag: {line:?}");
 }
@@ -8388,16 +8388,16 @@ fn striaundohistorydrag_history_count() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let (tl1, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
     assert_eq!(depth, 3);
-    for (v, want) in [
-        ("history 2", "history: 3 slip+ | 2 delete"),
-        ("history 1", "history: 3 slip+"),
-        ("history 99", "history: 3 slip+ | 2 delete | 1 split"),
-        ("history 0", "history: \"0\" is not a count 1..=256"),
-        ("history 257", "history: \"257\" is not a count 1..=256"),
-        ("history x", "history: \"x\" is not a count 1..=256"),
+    for (v, want, ok) in [
+        ("history 2", "history: 3 slip+ | 2 delete", true),
+        ("history 1", "history: 3 slip+", true),
+        ("history 99", "history: 3 slip+ | 2 delete | 1 split", true),
+        ("history 0", "history: \"0\" is not a count 1..=256", false),
+        ("history 257", "history: \"257\" is not a count 1..=256", false),
+        ("history x", "history: \"x\" is not a count 1..=256", false),
     ] {
         assert!(face.verb(v), "{v}");
-        assert_eq!(face.last_error.take().as_deref(), Some(want), "{v}");
+        assert_eq!((face.note.take(), face.last_error.take()), if ok { (Some(want.to_string()), None) } else { (None, Some(want.to_string())) }, "{v}"); // STRIAFACENOTEHISTORY (SR10051): a success on the note, a refusal on last_error
         assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty()), (true, depth, dirty), "{v}");
     }
 }
@@ -9316,17 +9316,17 @@ fn striaundojump_face() -> (Face, Timeline, Timeline) {
 fn striaundojump_steps_and_returns() {
     let (mut face, split, top) = striaundojump_face();
     assert!(face.verb("undo 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("undo 2: back to before \"delete\""));
+    assert_eq!(face.note.take().as_deref(), Some("undo 2: back to before \"delete\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.state.timeline, split);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip+")); // STRIAFACENOTEHISTORY (SR10051): the note carries the redo entries
     assert!(face.verb("redo 2"));
-    assert_eq!(face.last_error.take().as_deref(), Some("redo 2: forward to after \"slip+\""));
+    assert_eq!(face.note.take().as_deref(), Some("redo 2: forward to after \"slip+\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
     assert!(face.verb("undo 3"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("undo 3: back to before \"split\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 3));
     assert!(!face.dirty(), "undo 3 lands on the opened timeline");
@@ -9369,7 +9369,7 @@ fn striaundojump_history_key() {
     let (tl1, dirty) = (face.state.timeline.clone(), face.dirty());
     assert!(!face.on(&bandy::SMessage::BrowserKey("h".into())));
     assert!(face.on(&bandy::SMessage::BrowserText("h".into())));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 1 split"));
     assert_eq!((face.state.timeline == tl1, face.state.undo_depth(), face.dirty()), (true, 1, dirty));
 }
 
@@ -11168,10 +11168,10 @@ fn striaundomore_face(labels: bool) -> (stria::nle_face::Face, Timeline) {
     (face, split)
 }
 
-/// The `history` word through `Face::on`, its `last_error` taken as `serve` takes it: the line it showed.
+/// The `history` word through `Face::on`, its note read (kept for the picks; SR10051: the line rides the note alone): the line it showed.
 fn striaundomore_history(face: &mut stria::nle_face::Face) -> String {
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
-    let line = face.last_error.take().expect("the history line");
+    let line = face.note.clone().expect("the history line");
     assert_eq!(line, "history: 3 slip+ | 2 delete | 1 split");
     line
 }
@@ -11189,8 +11189,8 @@ fn striaundomore_press(face: &mut stria::nle_face::Face, x: f64, y: f64) -> bool
     face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 })
 }
 
-/// Rule: the history line stays on the message row after `last_error` is taken (the note); a move keeps it; a press on
-/// the entry `2 delete` runs SR934's `undo 2`, back to before "delete", named on the message line, and the note is gone.
+/// Rule: the history line stands on the message row (the note, SR10051: no `last_error` to take); a move keeps it; a press on
+/// the entry `2 delete` runs SR934's `undo 2`, back to before "delete", named on the message line, and the history note is gone.
 #[test]
 fn striaundomore_pick_lands_before_the_entry() {
     let (mut face, split) = striaundomore_face(true);
@@ -11200,7 +11200,7 @@ fn striaundomore_pick_lands_before_the_entry() {
     face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
     assert_eq!(face.message_text().as_deref(), Some(line.as_str()), "a move keeps the note");
     assert!(striaundomore_press(&mut face, x, y));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("undo 2: back to before \"delete\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.state.timeline, split);
@@ -12433,8 +12433,8 @@ fn striatrackgainthree_face_track_gain_channel() {
 
 // ---- STRIAUNDOTHREE (LEDGER SR9027): redo entries on the noted history line, picked by pointer (named tail block) ----
 
-/// SR973's face after `undo 2` (the post-split timeline shown), then `history` through `Face::on` with `last_error`
-/// taken as `serve` takes it: (the face, the post-slip+ timeline, the note on the row).
+/// SR973's face after `undo 2` (the post-split timeline shown), then `history` through `Face::on` with no `last_error`
+/// (SR10051: the line rides the note alone): (the face, the post-slip+ timeline, the note on the row).
 fn striaundothree_face() -> (stria::nle_face::Face, Timeline, String) {
     let (mut face, split) = striaundomore_face(true);
     let top = face.state.timeline.clone();
@@ -12442,20 +12442,20 @@ fn striaundothree_face() -> (stria::nle_face::Face, Timeline, String) {
     face.last_error = None;
     assert_eq!(face.state.timeline, split);
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"), "last_error keeps SR876's line");
+    assert_eq!(face.last_error.take(), None, "the history line rides the note alone (SR10051)");
     let note = face.message_text().expect("the note on the row");
     (face, top, note)
 }
 
 /// Rule: with redo entries the note lists them after the undo line, next first; a press on `r2 slip+` runs SR934's
-/// `redo 2`, forward to after "slip+", and the note is gone.
+/// `redo 2`, forward to after "slip+", and the history note is gone.
 #[test]
 fn striaundothree_pick_redo() {
     let (mut face, top, note) = striaundothree_face();
     assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip+");
     let (x, y) = striaundomore_at(&face, &note, note.find("r2 slip+").unwrap());
     assert!(striaundomore_press(&mut face, x, y));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip+\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
@@ -12475,12 +12475,12 @@ fn striaundothree_redo_part_miss_and_undo_pick() {
     assert_eq!(face.message_text().as_deref(), Some(note.as_str()), "the note stands");
     let (x, y) = striaundomore_at(&face, &note, note.find("1 split").unwrap());
     assert!(striaundomore_press(&mut face, x, y));
-    assert_eq!(face.last_error.take().as_deref(), Some("undo 1: back to before \"split\""));
+    assert_eq!(face.note.take().as_deref(), Some("undo 1: back to before \"split\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 3));
 
     let (mut fresh, _split) = striaundomore_face(true);
     assert!(fresh.verb("history"));
-    let line = fresh.last_error.take();
+    let line = fresh.note.clone();
     assert_eq!(line.as_deref(), Some("history: 3 slip+ | 2 delete | 1 split"));
     assert_eq!(fresh.message_text(), line, "no redo entries: the note is the history line");
 }
@@ -13390,7 +13390,7 @@ fn striahistorysplit_pick_undo_on_preview() {
     assert_eq!(face.message_text().as_deref(), Some(line.as_str()));
     let (x, y) = striahistorysplit_at(&face, &line, line.find("2 delete").unwrap());
     assert!(striahistorysplit_press(&mut face, x, y, 0));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("undo 2: back to before \"delete\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert_eq!(face.state.timeline, split);
@@ -13415,7 +13415,7 @@ fn striahistorysplit_pick_redo_and_miss_on_preview() {
     assert!(face.verb("undo 2"));
     face.last_error = None;
     assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 split"));
+    assert_eq!(face.last_error.take(), None, "the history line rides the note alone (SR10051)");
     let note = face.message_text().expect("the note on the row");
     assert_eq!(note, "history: 1 split || redo: r1 delete | r2 slip+");
     let (x, y) = striahistorysplit_at(&face, &note, note.find("|| redo").unwrap() + 4);
@@ -13424,7 +13424,7 @@ fn striahistorysplit_pick_redo_and_miss_on_preview() {
     assert_eq!(face.message_text().as_deref(), Some(note.as_str()), "the note stands");
     let (x, y) = striahistorysplit_at(&face, &note, note.find("r2 slip+").unwrap());
     assert!(striahistorysplit_press(&mut face, x, y, 0));
-    let landed = face.last_error.take();
+    let landed = face.note.take();
     assert_eq!(landed.as_deref(), Some("redo 2: forward to after \"slip+\""));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (3, 0));
     assert_eq!(face.state.timeline, top);
@@ -13998,15 +13998,15 @@ fn striahistoryripple_face_set_drag_and_delete() {
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.verb("history"));
     let mv = format!("drag move {:+} (2 clips)", face.state.selected().unwrap().at - 10); // STRIAHISTORYNAMES (SR9106): the drag's word carries its delta
-    assert_eq!(face.last_error.take(), Some(format!("history: 1 {mv}")));
+    assert_eq!(face.note.take(), Some(format!("history: 1 {mv}")));
     assert_eq!(face.state.set.len(), 2, "the set follows its clips");
     assert!(face.verb("delete"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line, Some(format!("history: 2 delete (2 clips) | 1 {mv}")));
     assert!(face.verb("undo 1"));
-    assert_eq!(face.last_error.take().as_deref(), Some("undo 1: back to before \"delete (2 clips)\""));
+    assert_eq!(face.note.take().as_deref(), Some("undo 1: back to before \"delete (2 clips)\""));
     assert_eq!(face.state.undo_depth(), 1);
     println!("striahistoryripple: {line:?}");
 }
@@ -15658,7 +15658,7 @@ fn striahistorynames_face_words() {
     nle3eslipdrag_drag(&mut face, x, y, 40.0, bandy::MOD_CONTROL);
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    assert_eq!(face.last_error.take().as_deref(), Some("history: 1 drag slip +5"));
+    assert_eq!(face.note.take().as_deref(), Some("history: 1 drag slip +5"));
 
     let (tl, src) = synth_fixture();
     let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
@@ -15669,7 +15669,7 @@ fn striahistorynames_face_words() {
     assert!(face.verb("kind"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take();
     assert_eq!(line.as_deref(), Some("history: 2 kind W001 | 1 transition +1"));
     println!("striahistorynames: {line:?}");
 }
@@ -28913,4 +28913,46 @@ fn striafacenoteproxywords_lines_on_note() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     println!("striafacenoteproxywords: off / purge / purge all / auto-attach completions on the note; refusals and busy on last_error");
+}
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line on the face note (named tail block) ----
+/// `undo <n>` / `redo <n>` that land write their line (text unchanged) on the face note with `last_error` cleared; a
+/// refused count moves nothing and stays on `last_error`, leaving no note.
+#[test]
+fn striafacenoteundo_landing_on_note() {
+    let (mut face, split, top) = striaundojump_face();
+    assert!(face.verb("undo 2"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("undo 2: back to before \"delete\"")));
+    assert_eq!(face.state.timeline, split);
+    assert!(face.verb("undo 9"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("undo: \"9\" is not a count 1..=1"), None));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
+    assert!(face.verb("redo 2"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("redo 2: forward to after \"slip+\"")));
+    assert_eq!(face.state.timeline, top);
+    assert!(face.verb("redo 1"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("redo: nothing to redo"), None));
+    println!("striafacenoteundo: undo 2 / redo 2 landings on the note; undo 9 / redo 1 refusals on last_error");
+}
+
+// ---- STRIAFACENOTEHISTORY (LEDGER SR10051): the history line on the face note alone (named tail block) ----
+/// `history` / `history <n>` write their line (text unchanged, SR9027's redo entries included) on the face note with
+/// `last_error` cleared, so the row shows it at once; the count refusal stays on `last_error` and leaves no note.
+#[test]
+fn striafacenotehistory_line_on_note() {
+    let (mut face, _split, _top) = striaundojump_face();
+    assert!(face.verb("history"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("history: 3 slip+ | 2 delete | 1 split")));
+    assert!(face.verb("undo 2"));
+    face.note = None;
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history".into() }));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("history: 1 split || redo: r1 delete | r2 slip+"));
+    assert_eq!(face.message_text(), face.note.clone(), "the row shows the note with nothing taken");
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "history x".into() }));
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("history: \"x\" is not a count 1..=256"), None));
+    assert!(face.verb("history 1"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("history: 1 split || redo: r1 delete")));
+    assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
+    println!("striafacenotehistory: history / history 1 on the note; history x on last_error");
 }
