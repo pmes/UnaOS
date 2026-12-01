@@ -18366,6 +18366,121 @@ hello!</pre>
         e.js_engine.as_mut().unwrap().eval_string("var m = new Image(); m.onload = function () { L('ml'); }; m.onerror = function () { L('m'); }; m.src = '/missing.gif'; ''").unwrap();
         assert_eq!(live_loop_frames(&mut e, "lz,n,m", 500), "lz,n,m", "a 404 fires error");
     }
+
+    // ---- AETHERIMGCOMPLETEPENDING (LEDGER SR1220): `complete` while a fetch is in flight, the retry after an error, srcset / picture updates, `decode()` (named tail block) ----
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): a 127.0.0.1 server for the off-thread road, one thread per connection: `/cp-slow`
+    /// answers the GIF after 300 ms, `/cp-missing` is a 404, anything else the GIF; `/cp-shared` hits are counted.
+    fn img_complete_pending_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use base64::Engine as _;
+        use std::io::{BufRead, Write};
+        let gif = base64::engine::general_purpose::STANDARD.decode(&IMG_LOAD_GIF["data:image/gif;base64,".len()..]).unwrap();
+        let shared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = shared.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (gif, hits) = (gif.clone(), hits.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    if first.contains("/cp-shared") {
+                        hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    if first.contains("/cp-slow") {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                    }
+                    if first.contains("/cp-missing") {
+                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    } else {
+                        let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", gif.len()).as_bytes());
+                        let _ = c.write_all(&gif);
+                    }
+                });
+            }
+        });
+        (port, shared)
+    }
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): http images on the one road: no src reads `complete` true; a slow image reads false
+    /// right after its set and true in its `load`, and `decode()` resolves after it; a 404 fires `error` with `complete` true
+    /// and naturalWidth 0, and the retry idiom `m.src = m.src` in the handler is pending again and fires a SECOND `error`
+    /// (armed: the road asked each url once per process, the retry never settled); two imgs on one url both load, and a
+    /// third img on the stored url is complete at once with no second request.
+    #[test]
+    fn img_complete_pending_http_road() {
+        let (port, shared) = img_complete_pending_server();
+        let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"></body></html>";
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+        e.render_frame();
+        e.js_engine.as_mut().unwrap().eval_string("L('ns:' + new Image().complete); var s = new Image(); s.onload = function () { L('sl:' + s.complete + ':' + s.naturalWidth); }; s.src = '/cp-slow.gif'; L('c:' + s.complete); s.decode().then(function () { L('sd:' + s.naturalWidth); }); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "ns:true,c:false", "no src is complete; a fetch in flight is not");
+        assert_eq!(live_loop_frames(&mut e, "ns:true,c:false,sl:true:1,sd:1", 500), "ns:true,c:false,sl:true:1,sd:1");
+        e.js_engine.as_mut().unwrap().eval_string("log = []; var m = new Image(); m.onerror = function () { L('me:' + m.complete + ':' + m.naturalWidth); if (!window.r) { window.r = 1; m.src = m.src; L('rc:' + m.complete); } }; m.src = '/cp-missing.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "me:true:0,rc:false,me:true:0", 500), "me:true:0,rc:false,me:true:0", "armed: the retry never settled");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(live_loop_log(&e), "me:true:0,rc:false,me:true:0", "one error per retry, no loop");
+        e.js_engine.as_mut().unwrap().eval_string("log = []; var a = new Image(), b = new Image(); a.onload = function () { L('a'); }; b.onload = function () { L('b'); }; a.src = '/cp-shared.gif'; b.src = '/cp-shared.gif'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "a,b", 500), "a,b", "two imgs on one url both load");
+        e.js_engine.as_mut().unwrap().eval_string("var c = new Image(); c.src = '/cp-shared.gif'; L('cc:' + c.complete); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "a,b,cc:true", "a stored url is complete at once");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(shared.load(std::sync::atomic::Ordering::SeqCst), 1, "a settled and stored url is never refetched");
+    }
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): AETHER-IMG-ROAD-THREAD: two engine threads ask the SAME url (300 ms slow, both in
+    /// flight at once) and each gets its own settle and `load` (armed: the settled queue was process-global and the in-flight
+    /// set keyed by url alone, so one thread's tick could take the other's image, or the second ask was dropped).
+    #[test]
+    fn img_complete_pending_two_threads_one_url() {
+        let (port, _) = img_complete_pending_server();
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let run = move |gate: std::sync::Arc<std::sync::Barrier>| -> String {
+            let html = "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) { log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }</script></head><body style=\"margin:0\"></body></html>";
+            let mut e = crate::AetherEngine::new();
+            e.handle_event(crate::api::events::Event::Resize(400, 300));
+            crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+            e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), html, &[], true);
+            e.render_frame();
+            gate.wait();
+            e.js_engine.as_mut().unwrap().eval_string("var t = new Image(); t.onload = function () { L('l:' + t.naturalWidth); }; t.onerror = function () { L('e'); }; t.src = '/cp-slow-twin.gif'; ''").unwrap();
+            live_loop_frames(&mut e, "l:1", 500)
+        };
+        let g2 = gate.clone();
+        let other = std::thread::spawn(move || run(g2));
+        let mine = run(gate);
+        assert_eq!((mine.as_str(), other.join().unwrap().as_str()), ("l:1", "l:1"), "each engine thread gets its own load");
+    }
+
+    /// AETHERIMGCOMPLETEPENDING (SR1220): a data: image is complete at once; a `srcset` set on a loaded img fires `load`
+    /// again; a `<picture>` `<source>`'s `media` change fires its img's `load`; `decode()` resolves for a data: GIF and
+    /// rejects `EncodingError` for an undecodable data: URL.
+    #[test]
+    fn img_complete_pending_data_srcset_picture_decode() {
+        let png = img_load_png_3x2();
+        let mut e = live_loop_engine(
+            "",
+            &format!("<picture><source id=\"ps\" media=\"(min-width: 5000px)\" srcset=\"{png}\"><img id=\"pi\" src=\"{IMG_LOAD_GIF}\"></picture>"),
+            &format!("var i = new Image(); i.onload = function () {{ L('l'); }}; i.src = '{IMG_LOAD_GIF}'; L('c:' + i.complete)"),
+        );
+        assert_eq!(live_loop_frames(&mut e, "c:true,l", 50), "c:true,l");
+        e.js_engine.as_mut().unwrap().eval_string(&format!("i.setAttribute('srcset', '{png} 1x'); ''")).unwrap();
+        assert_eq!(live_loop_frames(&mut e, "c:true,l,l", 50), "c:true,l,l", "a srcset change runs the update");
+        e.js_engine.as_mut().unwrap().eval_string("log = []; document.getElementById('pi').onload = function () { L('pl'); }; document.getElementById('ps').setAttribute('media', '(min-width: 1px)'); ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "pl", 50), "pl", "a picture source change updates its img");
+        e.js_engine.as_mut().unwrap().eval_string(&format!("log = []; var k = new Image(); k.src = '{IMG_LOAD_GIF}'; k.decode().then(function () {{ L('dk:' + k.naturalWidth); }}); var j = new Image(); j.src = 'data:image/gif;base64,AAAA'; j.decode().catch(function (x) {{ L('de:' + x.name); }}); ''")).unwrap();
+        assert_eq!(live_loop_frames(&mut e, "dk:1,de:EncodingError", 50), "dk:1,de:EncodingError");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
