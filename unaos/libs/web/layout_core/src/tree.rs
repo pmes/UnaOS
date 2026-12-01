@@ -2545,7 +2545,7 @@ fn sync<H: Host>(twin: &mut LayoutTree<H>, kept: &mut LayoutTree<H>, prep: &Prep
     // The twin is a copy of the kept arena plus its own inserts (retarget's new boxes, generated content, the
     // anonymous boxes of `fix_display_contexts`) and no removal: the kept arena makes as many, and they must be the
     // keys the twin's new boxes hold.
-    let Some(made) = twin.taffy.total_node_count().checked_sub(kept.taffy.total_node_count()) else { return false };
+    if frees_hoisted(kept, &used, &known, &used_set) { return false; } let Some(made) = twin.taffy.total_node_count().checked_sub(kept.taffy.total_node_count()) else { return false }; // AETHERINPUTCLICKPATH (SR1295): never free a box a kept box still hoists (tail block)
     let created: BTreeSet<u64> = used_set.iter().copied().filter(|id| !known.contains(id)).collect();
     if created.len() != made {
         return false;
@@ -4754,4 +4754,16 @@ fn select_rows<H: Host>(node: &H::Node) -> f32 {
         None if node.has_attr("multiple") => 4.0,
         None => 1.0,
     }
+}
+
+// ---- AETHERINPUTCLICKPATH (LEDGER SR1295): a kept tree never frees a box its recorded out-of-flow lists still name (named tail block) ----
+/// AETHERINPUTCLICKPATH (SR1295): whether [`sync`] would free a box (in `known`, not in `used_set`) that a box it keeps still
+/// lists among its `hoisted_children` — the absolutely positioned boxes taffy recorded, at the last layout, as laid out
+/// by that containing block. Taffy rewrites that list only when it lays the containing block out as a container
+/// (`compute_oof_layout`); a containing block left with no children is laid out as a leaf and keeps the old list, and its
+/// rounding walks it (removing the pressed absolutely positioned element inside its own mousedown handler freed it:
+/// "invalid SlotMap key used"). Such a relayout is laid out whole on the twin instead, where the box is a live orphan.
+fn frees_hoisted<H: Host>(kept: &LayoutTree<H>, used: &[taffy::NodeId], known: &BTreeSet<u64>, used_set: &BTreeSet<u64>) -> bool {
+    let freed = |k: &taffy::NodeId| known.contains(&u64::from(*k)) && !used_set.contains(&u64::from(*k));
+    used.iter().filter(|id| known.contains(&u64::from(**id))).any(|id| kept.taffy.hoisted_children(*id).is_ok_and(|h| h.iter().any(freed)))
 }
