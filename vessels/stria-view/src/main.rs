@@ -4473,7 +4473,7 @@ const WAIT_TICKS: u32 = 3000;
 
 /// `wait` / `wait:<kind>` (`kind` one of `nle_face::BUSY_KINDS`; bare `wait`: any of them): drive the face clock
 /// ([`Face::clock_tick`], `serve`'s body, one frame of the timeline's rate apart) until `Face::busy(kind)` is false, a
-/// repaint after each tick that asks for one; each tick's message line goes to `errors`. Still busy after
+/// repaint after each tick that asks for one; each tick's `last_error` (a failure, refusal or cancel) goes to `errors`, a progress or success line is the face note and only the last one stands for `"note"` (STRIAFACENOTEWITNESSPROGRESS SR10055). Still busy after
 /// the bound: the named error `<tok>: still running after <n> ticks`. Any other token is `None`
 /// (`wait:x` stays a bad token). Playback and a hover dwell are not waited on.
 /// STRIAWITNESSWAITMORE (SR9237): `wait:<kind>:<ticks>` sets the bound (`<ticks>` ASCII digits, a u32 of at least 1;
