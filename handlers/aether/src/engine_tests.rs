@@ -18573,7 +18573,7 @@ hello!</pre>
     }
 
     /// AETHERANIMATIONEVENTSSAMEFRAME (SR1219): pin, script-turn events: at the 3rd timer a WAAPI `cancel()` fires `cancel`
-    /// synchronously inside the call (`wc`, unchanged) and a running transition's `cancel()` queues `transitioncancel`,
+    /// queued at its call time (`wc`; SR1224: no longer inside the call) and a running transition's `cancel()` queues `transitioncancel`,
     /// sent at THIS frame's send-events step (`tcx` after the timer, before the rAF callback; before SR1219: the next
     /// frame's script turn).
     #[test]
@@ -18820,6 +18820,75 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
         let log = live_loop_frames(&mut e, "e:false", 500);
         assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
+    }
+
+    // ---- AETHERWAAPICANCELEVENTORDER (LEDGER SR1224): the WAAPI `cancel` event is queued; one frame's events by scheduled time (named tail block) ----
+
+    const WAAPI_CANCEL_ANIM: &str = "document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 10000 })";
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): Web Animations 1 §4.4.14: a handler attached right AFTER `cancel()` still gets
+    /// the `cancel` event (currentTime null) at a later send-events step, once (armed: it was dispatched inside the call,
+    /// before the handler existed, and never reached it).
+    #[test]
+    fn waapi_cancel_event_handler_after_cancel_fires() {
+        let mut e = live_loop_engine("", "<div id=\"t\" style=\"height:10px\"></div>", &format!("var a = {WAAPI_CANCEL_ANIM}; a.cancel(); a.oncancel = function (x) {{ L('c:' + x.currentTime); }}"));
+        assert_eq!(live_loop_log(&e), "", "nothing inside the call");
+        assert_eq!(live_loop_frames(&mut e, "c:null", 20), "c:null");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "c:null", "once");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): nothing fires synchronously inside `cancel()`: the script reads `pre,post`,
+    /// the event follows at the frame (armed: `pre,c,post`).
+    #[test]
+    fn waapi_cancel_event_not_synchronous() {
+        let mut e = live_loop_engine("", "<div id=\"t\" style=\"height:10px\"></div>", &format!("var a = {WAAPI_CANCEL_ANIM}; a.oncancel = function () {{ L('c'); }}; L('pre'); a.cancel(); L('post')"));
+        assert_eq!(live_loop_log(&e), "pre,post", "no event inside the call");
+        assert_eq!(live_loop_frames(&mut e, "pre,post,c", 20), "pre,post,c");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): `cancel()` rejects the current `finished` with AbortError (pin) and makes a new
+    /// pending finished promise (§4.4.14; armed: the getter kept the rejected one).
+    #[test]
+    fn waapi_cancel_event_finished_rejects() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"t\" style=\"height:10px\"></div>",
+            &format!("var a = {WAAPI_CANCEL_ANIM}; var p = a.finished; p.catch(function (x) {{ L('rej:' + x.name); }}); a.cancel(); L('new:' + (a.finished !== p))"),
+        );
+        assert_eq!(live_loop_frames(&mut e, "new:true,rej:AbortError", 10), "new:true,rej:AbortError");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): two script animations finishing in ONE frame: `finish` goes out by end time,
+    /// B (20 ms) before A (40 ms) although A was created first (armed: `a,b`, the timeline's creation order).
+    #[test]
+    fn animation_event_order_waapi_finish_by_end_time() {
+        let mut e = live_loop_engine(
+            "",
+            "<div id=\"x\" style=\"height:10px\"></div><div id=\"y\" style=\"height:10px\"></div>",
+            "var kf = [{ opacity: 0 }, { opacity: 1 }]; var a = document.getElementById('x').animate(kf, { duration: 40 }); var b = document.getElementById('y').animate(kf, { duration: 20 }); \
+              a.onfinish = function () { L('a'); }; b.onfinish = function () { L('b'); }",
+        );
+        e.tick();
+        e.render_frame();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(live_loop_frames(&mut e, "b,a", 5), "b,a");
+    }
+
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): two CSS animations ending in ONE frame: `animationend` goes out by scheduled
+    /// time (the timeline's `TimedEvent::at`), #y (20 ms) before #x (40 ms) although #x comes first (armed: `ae:x,ae:y`).
+    #[test]
+    fn animation_event_order_css_end_by_end_time() {
+        let mut e = live_loop_engine(
+            "<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } } .go #x { animation: k 40ms linear } .go #y { animation: k 20ms linear }</style>",
+            "<div id=\"x\" style=\"height:10px\"></div><div id=\"y\" style=\"height:10px\"></div>",
+            "document.addEventListener('animationend', function (x) { L('ae:' + x.target.id); }); document.body.classList.add('go')",
+        );
+        for _ in 0..2 {
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(live_loop_frames(&mut e, "ae:y,ae:x", 5), "ae:y,ae:x");
     }
 }
 
