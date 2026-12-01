@@ -635,14 +635,15 @@ impl VideoEncoder for I420Raw {
 }
 
 /// NLE5-RAW-SIZE-SCALE (SR10139): a frame of `width x height` placed in the latched size `s` by the export's ONE fit
-/// (`timeline_core::view::Canvas::blit_fit`, Letterbox, over `FIELD`, as [`HalfSize`] does). Letterbox because an Adopt
-/// reel in a one-size output fits as Letterbox: this must stay equal to `timeline_core::Timeline::reel_fit`'s rule (Adopt
-/// in a mix is Letterbox); the encoder has no timeline to ask it (owed NLE5-RAW-SIZE-SCALE-ONE: read the rule from there).
+/// (`timeline_core::view::Canvas::blit_policy`, over `FIELD`). NLE5-RAW-SIZE-SCALE-ONE (SR10165): only an Adopt reel's
+/// frame reaches here at a second size (`timeline_core::Timeline::reel_fit` answers Adopt for it alone), so the frame's
+/// own policy, Adopt, is handed on and timeline_core's ONE geometry (`SizePolicy::place`) places Adopt in a one-size box
+/// as Letterbox, the rule `reel_fit` applies in a mix. The encoder states no policy of its own (it has no timeline to ask).
 fn fit_into(s: (u32, u32), width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     use timeline_core::view::{Canvas, FIELD, Order, Still};
     let mut c = Canvas::new(s.0, s.1, Order::Rgba);
     c.rect(0, 0, s.0 as i64, s.1 as i64, FIELD);
-    c.blit_fit(&Still { width, height, rgba: rgba.to_vec() }, 0, 0, s.0, s.1);
+    c.blit_policy(&Still { width, height, rgba: rgba.to_vec() }, 0, 0, s.0, s.1, timeline_core::SizePolicy::Adopt); // NLE5-RAW-SIZE-SCALE-ONE (SR10165): the frame's own policy; timeline_core places Adopt in a box as reel_fit's mix rule does
     c.px
 }
 
