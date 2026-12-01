@@ -3362,12 +3362,12 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some((filter, order, time, find)) = source_list_args(rest.trim()) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, time or find", rest.trim()));
+        let Some((filter, order, time, find, count)) = source_list_args(rest.trim()) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, time, count or find", rest.trim()));
             return Some(true);
         };
         if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
-        let counts = source_list_sorted(self.source_clip_counts(filter, find), order);
+        let counts = source_list_sorted(self.source_clip_counts(filter, find), order); if count { self.note = Some(self.source_list_count_note(&counts, filter, order, time, find)); return Some(true); }
         let n = counts.len();
         if n == 0 {
             self.note = Some(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)));
@@ -3431,14 +3431,14 @@ fn source_list_head(filter: Option<bool>, n: usize) -> String {
 
 /// STRIASOURCELISTSORT: the `source-list` argument as (filter, by-clips): at most one `by-clips` token is lifted out and
 /// the remaining text is read by `source_list_filter`; `None` refuses.
-fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool, Option<&str>)> {
+fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool, Option<&str>, bool)> {
     let (arg, find) = source_list_find_cut(arg); let words: Vec<&str> = arg.split_whitespace().collect();
     let sorts = words.iter().filter(|w| source_list_order(w).is_some()).count();
     if sorts > 1 {
         return None;
     }
-    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w)).collect::<Vec<_>>().join(" ");
-    Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?, find))
+    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w) && !source_list_is_count(w)).collect::<Vec<_>>().join(" ");
+    Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?, find, source_list_count(&words)?))
 }
 
 /// STRIASOURCELISTSORT: the walk's (reel, count) list, most clips first when `by_clips` (stable: ties keep bin order).
@@ -3587,5 +3587,56 @@ impl Face {
         }
         self.last_error = Some("source-list find: no text to find".to_string());
         true
+    }
+}
+
+// ---- STRIASOURCELISTCOUNT (LEDGER SR9689): `source-list count`, only the totals of the listing (named tail block) ----
+// `count` is one more token of the `source-list` argument (at most one, anywhere before `find`; after `find` it is text):
+// the note is then only the totals of what the other tokens select, `source-list count: 3 sources, 2 used, 1 unused,
+// 6 clips`, summed by one fn over the parent's ONE walk's output (`Face::source_clip_counts`, already filtered and found);
+// `time` adds the summed length (through `Face::sources_len_words`) when a clip is counted; the order tokens are taken
+// and change nothing (a total has no order), the head still naming them; the head names `count` after `time` and before
+// `find <text>`; nothing selected notes `<head>: no source`.
+
+/// STRIASOURCELISTCOUNT: whether a `source-list` argument word is the `count` token.
+fn source_list_is_count(w: &str) -> bool {
+    w == "count"
+}
+
+/// STRIASOURCELISTCOUNT: whether the argument asks for the totals (`Some(false)` none, `Some(true)` one); a second `count` refuses.
+fn source_list_count(words: &[&str]) -> Option<bool> {
+    match words.iter().filter(|w| source_list_is_count(w)).count() {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// STRIASOURCELISTCOUNT: the totals note's head: the form (`source_list_head_time` at no count, so no `:`), then ` count`,
+/// then ` find <text>` last when `find`.
+fn source_list_head_count(filter: Option<bool>, order: SourceOrder, time: bool, find: Option<&str>) -> String {
+    let h = format!("{} count", source_list_head_time(filter, 0, order, time));
+    match find {
+        Some(t) => format!("{h} find {t}"),
+        None => h,
+    }
+}
+
+impl Face {
+    /// STRIASOURCELISTCOUNT: `<head>: <n> source(s), <u> used, <n-u> unused, <c> clip(s)[, <len>]` over the walk's output
+    /// (`<len>` only with `time` and at least one clip); `<head>: no source` when nothing passed.
+    fn source_list_count_note(&self, counts: &[(String, usize, i64)], filter: Option<bool>, order: SourceOrder, time: bool, find: Option<&str>) -> String {
+        let head = source_list_head_count(filter, order, time, find);
+        let n = counts.len();
+        if n == 0 {
+            return format!("{head}: no source");
+        }
+        let used = counts.iter().filter(|(_, c, _)| *c > 0).count();
+        let clips: usize = counts.iter().map(|(_, c, _)| *c).sum();
+        let len: i64 = counts.iter().map(|(_, _, l)| *l).sum();
+        let sources = if n == 1 { "1 source".to_string() } else { format!("{n} sources") };
+        let clip_words = if clips == 1 { "1 clip".to_string() } else { format!("{clips} clips") };
+        let time_words = if time && clips > 0 { format!(", {}", self.sources_len_words(len)) } else { String::new() };
+        format!("{head}: {sources}, {used} used, {} unused, {clip_words}{time_words}", n - used)
     }
 }

@@ -1231,3 +1231,30 @@ mod striasourcelistfind_tests {
         println!("striasourcelistfind: --do source-list:find:a / :find:z -> {:?}", face.message_text());
     }
 }
+
+// ---- STRIASOURCELISTCOUNT (LEDGER SR9689): `--do source-list:count` through the existing arms (named tail block) ----
+#[cfg(test)]
+mod striasourcelistcount_tests {
+    use super::*;
+
+    /// On the synthetic cut (A on 4 clips of 10 ticks, B on 2, 25 fps), `--do source-list:count` (the two-part arm) notes
+    /// `source-list count: 2 sources, 2 used, 0 unused, 6 clips`, `--do source-list:time:count` (three-part) adds the summed
+    /// `00:00:02:10` and `--do source-list:count:find:a` (four-part) notes the totals of the matching source; none meets
+    /// an error, pushes an undo step or changes the timeline.
+    #[test]
+    fn striasourcelistcount_do_count() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:count");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list count: 2 sources, 2 used, 0 unused, 6 clips"));
+        let errors = drive(&mut face, "source-list:time:count");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list time count: 2 sources, 2 used, 0 unused, 6 clips, 00:00:02:10"));
+        let errors = drive(&mut face, "source-list:count:find:a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list count find a: 1 source, 1 used, 0 unused, 4 clips"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelistcount: --do source-list:count / :time:count / :count:find:a -> {:?}", face.message_text());
+    }
+}
