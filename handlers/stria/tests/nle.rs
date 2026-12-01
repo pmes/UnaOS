@@ -4124,3 +4124,39 @@ fn striaselectionreelsfind_face_find() {
     assert_eq!(face.last_error.take(), None);
     println!("striaselectionreelsfind: {:?}", face.note);
 }
+
+// ---- STRIASELECTIONREELSKEYS (LEDGER SR9725): GTK's Alt chords for `selection-reels` / `selection-reels by-count` (named tail block) ----
+#[test]
+fn striaselectionreelskeys_chords_drive_the_reels_words() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    let mut phrases: Vec<&str> = Vec::new();
+    for (chord, word) in [("Alt+n", "selection-reels"), ("Alt+Shift+N", "selection-reels by-count")] {
+        let at = KEYS.iter().position(|r| *r == (chord, word)).expect(chord);
+        assert!(at < help_at, "{chord} before ?");
+        assert!(!VERBS.contains(&word) || word == "selection-reels", "{word}: no new VERBS word");
+        let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase(word)).expect(word);
+        assert!(row.0.split(" / ").any(|k| k == chord), "{chord} not in {:?}", row.0);
+        assert_ne!(help_phrase(word), word, "{word} has its own phrase");
+        phrases.push(help_phrase(word));
+    }
+    assert_ne!(phrases[0], phrases[1], "two rows, two phrases");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+N".into())), "the by-count chord is taken");
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("selection-reels by-count: nothing selected"), None), "nothing selected refuses, the word's own text");
+    let c = face.state.timeline.add_source("C", 50);
+    face.state.timeline.tracks[0].clips.push(Clip::new(c, 0, 3, 40));
+    face.state.timeline.tracks[0].clips.push(Clip::new(c, 3, 6, 45));
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(0, 3).unwrap();
+    face.state.select_add(0, 4).unwrap();
+    face.on(&bandy::SMessage::BrowserText("n".into()));
+    assert_eq!(face.note, None, "a bare n is no chord");
+    let (before, ph, marks, depth, set) = (face.state.timeline.clone(), face.state.playhead, face.marks(), face.state.undo_depth(), face.state.set.clone());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+n".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels: B 1 clip 00:00:00:10, C 2 clips 00:00:00:06")), "Alt+n: the bare word, bin order");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+N".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("selection-reels by-count: C 2 clips 00:00:00:06, B 1 clip 00:00:00:10")), "Alt+Shift+N: most clips first");
+    assert_eq!((&face.state.timeline, face.state.playhead, face.marks(), face.state.undo_depth(), &face.state.set), (&before, ph, marks, depth, &set), "view keys: no edit, no undo step");
+    println!("striaselectionreelskeys: Alt+n selection-reels, Alt+Shift+N selection-reels by-count; {:?}", face.note);
+}

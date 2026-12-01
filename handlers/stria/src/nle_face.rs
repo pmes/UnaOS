@@ -388,6 +388,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone"), // STRIALINKSELECTKEY (SR9372): GTK's Ctrl+Alt chords fire the link chain's selection words through the VERBS road (no Meta twin: owed NLE-SELECT-LINKED-KEY-MAC)
+    ("Alt+n", "selection-reels"), // STRIASELECTIONREELSKEYS (SR9725): GTK's Alt chords fire the selection-reels note (the bare word and its by-count form) through Face::verb; a GTK menu mnemonic on n would claim Alt+n first (quartzite's window has none, read from code, not run); no Meta twin: owed NLE-SELECTION-REELS-KEY-MAC
+    ("Alt+Shift+N", "selection-reels by-count"),
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -497,7 +499,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || selection_reels_arg(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIASELECTIONREELSKEYS (SR9725): a selection-reels form with its argument rides it too
             return self.verb(act);
         }
         let r = match act {
@@ -2605,6 +2607,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("select-linked", "add the selection's linked clips"), ("alone", "select the clip alone, not its group"), // STRIALINKSELECTKEY (SR9372)
+    ("selection-reels", "note the reels the selection plays"), // STRIASELECTIONREELSKEYS (SR9725)
+    ("selection-reels by-count", "note the selection's reels, most clips first"),
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
