@@ -499,6 +499,7 @@ pub enum EditError {
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
     OffGrid, // STRIARATEOFFGRIDTEXT (SR9848): a cut, follow or fill that would split a source frame of a speed-changed clip
+    FreezeBase, // STRIAFREEZETBTEXT (SR9864): a freeze / freeze-all on a timeline whose time base is not 1/fps (no whole-frame hold)
 }
 
 impl core::fmt::Display for EditError {
@@ -574,6 +575,7 @@ impl core::fmt::Display for EditError {
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
             EditError::OffGrid => "the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed", // STRIARATEOFFGRIDTEXT (SR9848)
+            EditError::FreezeBase => "a freeze needs a whole-frame time base (1/fps), and this timeline's is not one", // STRIAFREEZETBTEXT (SR9864)
         })
     }
 }
@@ -3199,7 +3201,7 @@ mod striafreezelen_tests {
         assert_eq!(freeze_words("freeze 00:00:01:30", Some(25)), Some(Err(EditError::Hold)), "frames past the rate");
         assert_eq!(freeze_words("freeze x", Some(25)), Some(Err(EditError::Hold)));
         assert_eq!(freeze_words("freeze 1 2", Some(25)), Some(Err(EditError::Hold)));
-        assert_eq!(freeze_words("freeze", None), Some(Err(EditError::Rate)));
+        assert_eq!(freeze_words("freeze", None), Some(Err(EditError::FreezeBase))); // STRIAFREEZETBTEXT (SR9864): was Rate
         assert_eq!(freeze_words("freezer", Some(25)), None);
         assert_eq!(freeze_words("split", Some(25)), None);
     }
@@ -8129,5 +8131,45 @@ mod striarateoffgridtext_tests {
         dwell.tracks[0].clips[1].rate_q16 = 0;
         assert_eq!(dwell.validate(), Err(EditError::Rate), "a rate-0 clip is a bad rate");
         std::println!("striarateoffgridtext: 0.5x split / insert / overwrite / slide / freeze / freeze-all off grid -> {}; rate 0 -> {}", EditError::OffGrid, EditError::Rate);
+    }
+}
+
+// ---- STRIAFREEZETBTEXT (LEDGER SR9864): a freeze on a non-1/fps time base reads its own text (named tail block) ----
+// editor.rs `freeze_words` refuses `freeze` / `freeze-all` [<len>] when `Timeline::fps` is `None` (a time base that is
+// not `1/n`, e.g. 1001/30000): no whole-frame hold length exists there. It returned `Rate`, whose text names a clip
+// speed; it now names `FreezeBase`, whose ONE Display line both faces show through editor.rs `refusal_note`.
+// FOLD NOTE: STRIAFREEZEMIX (SR9852, exec-rmbp-striafreezemix) adds `HoldMix` at the same enum tail and Display tail,
+// after `OffGrid`: keep both lines (union), `FreezeBase` and `HoldMix` in fold order.
+
+#[cfg(test)]
+mod striafreezetbtext_tests {
+    extern crate std;
+    use super::*;
+
+    const BASE: &str = "a freeze needs a whole-frame time base (1/fps), and this timeline's is not one";
+
+    /// The new text, Rate's unchanged, and the row both faces show (`freeze: <text>`).
+    #[test]
+    fn striafreezetbtext_text() {
+        assert_eq!(alloc::format!("{}", EditError::FreezeBase), BASE);
+        assert_eq!(alloc::format!("{}", EditError::Rate), "rate is not a positive speed (a dwell or reverse)");
+        assert_eq!(crate::editor::refusal_note("freeze", &EditError::FreezeBase), alloc::format!("freeze: {BASE}"));
+        std::println!("striafreezetbtext: freeze on 1001/30000 -> {}", EditError::FreezeBase);
+    }
+
+    /// Every freeze form on a 1001/30000 timeline is refused `FreezeBase` and leaves the timeline as it was; 1/25 reads on.
+    #[test]
+    fn striafreezetbtext_words() {
+        let mut st = crate::editor::EditorState::new(Timeline::new(25));
+        st.timeline.tb = Timebase { num: 1001, den: 30000 };
+        assert_eq!(st.timeline.fps(), None);
+        let before = st.timeline.clone();
+        for w in ["freeze", "freeze-all", "freeze 1.5", "freeze-all 00:00:01:05"] {
+            assert_eq!(st.verb(w), Some(Err(EditError::FreezeBase)), "{w}");
+            assert_eq!(st.timeline, before, "{w}: the timeline is unchanged");
+        }
+        assert_eq!(crate::editor::freeze_words("freeze", None), Some(Err(EditError::FreezeBase)));
+        assert_eq!(crate::editor::freeze_words("freeze", Some(25)), Some(Ok((50, false))));
+        assert_eq!(crate::editor::freeze_words("freezer", None), None, "not the word");
     }
 }

@@ -2938,7 +2938,7 @@ impl EditorState {
 // ---- STRIAFREEZELEN (LEDGER SR916): the `freeze` / `freeze-all` words and their length (named tail block) ----
 /// STRIAFREEZELEN: a `freeze [<len>]` or `freeze-all [<len>]` word read at `fps` (the timeline's `Timeline::fps`) as `(ticks,
 /// all)`; `None`: not this word. No length is `FREEZE_SECS`; `<len>` is read by [`hold_ticks`]. Refused by name: a time base
-/// that is not `1/fps` `Rate`; more words, or a length neither reader reads, `Hold`. A 0-tick length is left to the op (`Empty`).
+/// that is not `1/fps` `FreezeBase` (STRIAFREEZETBTEXT SR9864); more words, or a length neither reader reads, `Hold`. A 0-tick length is left to the op (`Empty`).
 pub fn freeze_words(v: &str, fps: Option<u32>) -> Option<Result<(i64, bool), EditError>> {
     let mut w = v.split_ascii_whitespace();
     let all = match w.next()? {
@@ -2946,7 +2946,7 @@ pub fn freeze_words(v: &str, fps: Option<u32>) -> Option<Result<(i64, bool), Edi
         "freeze-all" => true,
         _ => return None,
     };
-    let Some(fps) = fps else { return Some(Err(EditError::Rate)) };
+    let Some(fps) = fps else { return Some(Err(EditError::FreezeBase)) }; // STRIAFREEZETBTEXT (SR9864): the time base, not a clip speed
     let len = w.next();
     if w.next().is_some() {
         return Some(Err(EditError::Hold));
