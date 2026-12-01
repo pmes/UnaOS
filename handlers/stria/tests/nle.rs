@@ -30217,7 +30217,8 @@ fn striabandcursorroll_band_cursor_names_the_roll() {
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the out handle, tool off: the trim");
     assert!(face.verb("roll-tool"));
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("col-resize"), "the tool on: the same spot names the roll");
-    assert!(face.on(&SMessage::BrowserButton { down: true, x: 78.0, y: 90.0, mods: 0, surface: 0 }));
+    face.on(&SMessage::BrowserButton { down: true, x: 78.0, y: 90.0, mods: 0, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.cursor()), Some("col-resize"), "the press begins a drag that names the roll");
     assert_eq!(face.dragging().map(|d| (d.kind, d.idx, d.roll)), Some((timeline_core::view::DragKind::TrimOut, 0, true)));
     face.on(&SMessage::BrowserMouseMove(86.0, 90.0, 0));
     assert_eq!(cur(face.cursor_changed()), None, "the live roll drag keeps `col-resize`");
