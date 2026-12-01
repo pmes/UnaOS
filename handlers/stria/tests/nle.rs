@@ -20379,6 +20379,17 @@ fn striaselectmore_face_words_note_and_never_dirty() {
 }
 // ---- STRIATOPTAILKEYS (LEDGER SR9232): the Alt chords fire top / tail / their ripples / extend, the help names them (named tail block) ----
 
+/// SR10227 (as SR10225's `striaextend_reach` in timeline_core tests/ops.rs): the playhead never passes the timeline's end
+/// (`EditorState::seek` clamps to it since NLE6), and the synth fixture ends at 35, so a playhead at 40 after A[23,33)@25
+/// needs a timeline that long: one more video track holding B 0..50 at 10 (to 60). The tracks before it keep their
+/// indices; B is a loaded source of the fixture.
+fn striaextend_face_reach(mut tl: Timeline) -> Timeline {
+    let b = tl.source_by_reel("B").expect("the fixture's B").id;
+    let t = tl.add_track(Kind::Video);
+    tl.tracks[t].clips = vec![Clip::new(b, 0, 50, 10)];
+    tl
+}
+
 /// Each chord (a named key, BrowserKey only) leaves the face exactly where its typed word does, in one undo step; the same
 /// name as BrowserText is not taken; the keys help has each chord in its action's row with a phrase of its own.
 #[test]
@@ -20397,6 +20408,7 @@ fn striatoptailkeys_keys_fire_the_words_and_help_names_them() {
         assert!(KEYS.contains(&(k, w)), "{k}");
         let face_at = || {
             let (tl0, src) = synth_fixture();
+            let tl0 = if ph > 35 { striaextend_face_reach(tl0) } else { tl0 }; // SR10227: seek stops at the timeline's end (35)
             let mut f = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
             if let Some((t, i)) = pick {
                 f.state.select(t, i).unwrap();
@@ -21413,6 +21425,7 @@ fn striaextendkeys_keys_fire_the_ripple_words_and_help_names_them() {
         assert!(KEYS.contains(&(k, w)), "{k}");
         let face_at = || {
             let (tl0, src) = synth_fixture();
+            let tl0 = if ph > 35 { striaextend_face_reach(tl0) } else { tl0 }; // SR10227: seek stops at the timeline's end (35)
             let mut f = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
             f.state.select(t, i).unwrap();
             f.state.seek(ph);
