@@ -18767,7 +18767,7 @@ hello!</pre>
             &format!("var W = {{ x: '{a}', y: '{b}', p: '{c}' }}; L(['x', 'y', 'p'].map(function (k) {{ var i = document.getElementById(k); return k + ':' + (i.currentSrc === W[k]) + ':' + i.naturalWidth + 'x' + i.naturalHeight + ':' + i.complete; }}).join(';')); \
               document.getElementById('x').decode().then(function () {{ L('dx'); }}, function () {{ L('dx-rej'); }}); document.getElementById('p').decode().then(function () {{ L('dp'); }}, function () {{ L('dp-rej'); }})"),
         );
-        let want = "x:true:3x2:true;y:true:6x4:true;p:true:8x8:true,dx,dp";
+        let want = "x:true:3x2:true;y:true:3x2:true;p:true:8x8:true,dx,dp"; // AETHERIMGDENSITYCORRECTED (SR1229): y selects 1600w at sizes=100vw of 800 = density 2, its 6x4 reads 3x2 (HTML density-corrected)
         assert_eq!(live_loop_frames(&mut e, want, 50), want, "the selected source's url and raw size; decode() resolves");
     }
 
@@ -18820,6 +18820,82 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
         let log = live_loop_frames(&mut e, "e:false", 500);
         assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
+    }
+
+    // ---- AETHERIMGDENSITYCORRECTED (LEDGER SR1229): the selected candidate's density corrects the layout box and naturalWidth / naturalHeight (named tail block) ----
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): `ids`' layout box (getBoundingClientRect) and natural size, `id:WxH:NWxNH` joined by `;`.
+    fn img_density_probe(body: &str, ids: &[&str]) -> String {
+        let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(", ");
+        let e = live_loop_engine(
+            "",
+            body,
+            &format!("L([{list}].map(function (k) {{ var i = document.getElementById(k), r = i.getBoundingClientRect(); return k + ':' + r.width + 'x' + r.height + ':' + i.naturalWidth + 'x' + i.naturalHeight; }}).join(';'))"),
+        );
+        live_loop_log(&e)
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): an unsized img whose only candidate is a `2x` 6x4 PNG lays out 3x2 CSS px and reads
+    /// naturalWidth 3 / naturalHeight 2 (HTML density-corrected; armed: 6x4 and 6x4).
+    #[test]
+    fn img_density_corrected_x2_box_and_natural() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"x\" srcset=\"{b} 2x\">"), &["x"]), "x:3x2:3x2");
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): a width descriptor's density is `w` / the `sizes` slot: `1600w` at `sizes=100vw` of the
+    /// 800 px selection viewport is density 2, so the 6x4 PNG lays out and reads 3x2 (armed: 6x4).
+    #[test]
+    fn img_density_corrected_w_descriptor() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"w\" srcset=\"{b} 1600w\" sizes=\"100vw\">"), &["w"]), "w:3x2:3x2");
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): a `<picture>` `<source srcset="… 2x">` supplies the density as well as the url: the img
+    /// lays out 2 high and reads 3x2, not its own 8x8 `src` (armed: 4 high, 6x4). Its WIDTH is the container's 400 at any
+    /// density, as the `1x` control `q` shows: a picture holding a `<source>` makes its img block-level, which stretches
+    /// (AETHER-IMG-AUTOWIDTH-STRETCH owed).
+    #[test]
+    fn img_density_corrected_picture_source() {
+        let (b, c) = (img_natural_png(6, 4), img_natural_png(8, 8));
+        assert_eq!(
+            img_density_probe(&format!("<picture><source srcset=\"{b} 2x\"><img id=\"p\" src=\"{c}\"></picture><picture><source srcset=\"{b} 1x\"><img id=\"q\" src=\"{c}\"></picture>"), &["p", "q"]),
+            "p:400x2:3x2;q:400x4:6x4"
+        );
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): width AND height attributes keep the box byte-identical (12x8) while the natural size is
+    /// still corrected (3x2); a width attribute ALONE takes its height from the intrinsic height (layout_core tree.rs `img`
+    /// arm), which is now the corrected 2 (before: 4).
+    #[test]
+    fn img_density_corrected_explicit_size() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"e\" width=\"12\" height=\"8\" srcset=\"{b} 2x\"><img id=\"o\" width=\"12\" srcset=\"{b} 2x\">"), &["e", "o"]),
+            "e:12x8:3x2;o:12x2:3x2"
+        );
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): density 1 is byte-identical: a plain `src` and a `1x` candidate lay out and read 6x4.
+    #[test]
+    fn img_density_corrected_density1_unchanged() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"s\" src=\"{b}\"><img id=\"one\" srcset=\"{b} 1x\">"), &["s", "one"]), "s:6x4:6x4;one:6x4:6x4");
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): the painter draws the 6x4 `2x` bitmap scaled into its 3x2 box (render/mod.rs's img
+    /// blit samples the bitmap across the layout box): the PNG's blue pixels of the 400x300 BGRA frame are exactly 6 and their
+    /// bounding box is 3x2, no overflow, no crop (armed: 24, 6x4).
+    #[test]
+    fn img_density_corrected_painted_box() {
+        let b = img_natural_png(6, 4);
+        let mut e = live_loop_engine("", &format!("<img srcset=\"{b} 2x\">"), "");
+        e.render_frame();
+        let px: Vec<(usize, usize)> = (0..300usize).flat_map(|y| (0..400usize).map(move |x| (x, y))).filter(|&(x, y)| { let i = (y * 400 + x) * 4; e.surface()[i..i + 3] == [255, 0, 0] }).collect();
+        let (x0, x1) = (px.iter().map(|p| p.0).min(), px.iter().map(|p| p.0).max());
+        let (y0, y1) = (px.iter().map(|p| p.1).min(), px.iter().map(|p| p.1).max());
+        assert_eq!(px.len(), 6, "the bitmap fills its 3x2 box and nothing else");
+        assert_eq!((x1.unwrap() - x0.unwrap() + 1, y1.unwrap() - y0.unwrap() + 1), (3, 2), "the blue pixels are one 3x2 box");
     }
 }
 

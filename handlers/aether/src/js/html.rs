@@ -1683,8 +1683,8 @@ fn img_complete(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn img_natural(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let which = callee_str(vm, ctx);
-    let src = img_selected_url(el); // AETHERIMGNATURALSRCSET (SR1222): the selected source's image (srcset / sizes / picture), raw size: density correction owed
-    let dims = src.and_then(|u| crate::images::get(&u)).map(|i| (i.width(), i.height()));
+    let (src, d) = (img_selected_url(el), crate::images::img_source_density(&dom::node_ref(el), crate::images::SELECTION_VIEWPORT).map_or(1.0, |(_, d)| d)); // AETHERIMGNATURALSRCSET (SR1222): the selected source's image (srcset / sizes / picture); AETHERIMGDENSITYCORRECTED (SR1229): with its pixel density
+    let dims = src.and_then(|u| crate::images::get(&u)).map(|i| if d.is_finite() && d > 0.0 { ((i.width() as f32 / d).round() as u32, (i.height() as f32 / d).round() as u32) } else { (i.width(), i.height()) }); // AETHERIMGDENSITYCORRECTED (SR1229): HTML density-corrected natural size
     Ok(num(dims.map(|(w, h)| if which == "w" { w } else { h }).unwrap_or(0) as f64))
 }
 
