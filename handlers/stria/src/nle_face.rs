@@ -6622,7 +6622,9 @@ impl Face {
 impl Face {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal; `None` for any other word.
     fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
+        let mark = (self.state.commits(), self.state.undo_depth()); // STRIATRACKDUPMETERSDRAG (SR10181): the step count and undo depth before the jump (file tail)
         self.undo_jump_say(v)?; // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too; STRIAFACENOTEUNDO (SR10044): a landing on the note, a refusal on last_error; STRIAUNDOSTATUSJUMP (SR9934): a jump that moved carries both depths, through `undo_jump_say` (fold line, SR10044) (file tail)
+        self.meters_follow(mark); // STRIATRACKDUPMETERSDRAG (SR10181): the jump's steps move the meters, holds and latches with their tracks (file tail)
         Some(true)
     }
 }
@@ -20746,10 +20748,12 @@ impl Face {
         self.note = None; // STRIATRACKORDERDRAGPAINT (SR10021): the live note goes with the hold; the move or its refusal is on last_error (file tail)
         let to = self.layout().header_at(x, y).filter(|&t| t != from)?;
         let moved = self.track_drag_text(from, to); // STRIATRACKORDERDRAGPAINT (SR10021): the one wording the live note reads too (file tail)
+        let mark = (self.state.commits(), self.state.undo_depth()); // STRIATRACKDUPMETERSDRAG (SR10181): the step count and undo depth before the move (file tail)
         self.last_error = Some(match self.state.move_track_to(from, to) {
             Ok(()) => moved, // STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move
             Err(e) => format!("{TRACK_DRAG}: {e}"),
         });
+        self.meters_follow(mark); // STRIATRACKDUPMETERSDRAG (SR10181): the move's TrackMap::Move takes the meters, holds and latches with their tracks; a refusal commits nothing and moves nothing (file tail)
         Some(true)
     }
 }
@@ -24121,17 +24125,25 @@ pub fn paint_loop_band(px: Vec<u8>, l: Layout, order: PixelOrder, span: Option<(
 // one) while playing left a reading on its old index: painted in another track's row, its own track restarted from silence.
 // `Face::verb` takes `(commits(), undo_depth())` before the word; after it, timeline_core's `EditorState::track_step` names
 // the ONE step's SR955 `TrackMap` and its direction (no field: read from the undo / redo maps), and both remap through
-// it. A word that made no step, a plain edit, or more than one step (`undo-jump`) moves nothing. The header drag (a click
-// road, not `Face::verb`) is not here: NLE-TRACK-DUP-METERS-DRAG owed.
+// it. A word that made no step or a plain edit moves nothing. STRIATRACKDUPMETERSDRAG (SR10181): the steps are read by
+// `EditorState::track_steps` and composed by applying each step's existing `fwd` / `inv` in step order, so a multi-step
+// word (`undo <n>` / `redo <n>` through `undo_jump_verb`; `undo-all`, `redo-all`, `undo-saved`, `redo-saved` through this
+// hook) moves them too; the header drag's release (`release_track_header`, a click road) calls this fn as well. Steps
+// that are not all one direction (a mix of undo and commit) or several commits at UNDO_MAX read `None`: the meters stay
+// as before (NLE-TRACK-DUP-METERS-MAX owed).
 impl Face {
-    /// STRIATRACKDUPMETERS: the meters, holds and latches through the track map of the one step since `mark`.
+    /// STRIATRACKDUPMETERS: the meters, holds and latches through the track maps of the steps since `mark`.
     fn meters_follow(&mut self, mark: (usize, usize)) {
-        let Some((m, fwd)) = self.state.track_step(mark.0, mark.1) else {
+        let Some((s, fwd)) = self.state.track_steps(mark.0, mark.1) else {
             return;
         };
-        let f = move |t: usize| if fwd { m.fwd(t) } else { m.inv(t) };
-        self.meters.retrack(f);
-        self.meter_hold.retrack(f);
+        let maps: Vec<timeline_core::editor::TrackMap> = s.iter().flatten().copied().collect();
+        if maps.is_empty() {
+            return;
+        }
+        let f = |t: usize| maps.iter().try_fold(t, |t, m| if fwd { m.fwd(t) } else { m.inv(t) });
+        self.meters.retrack(&f);
+        self.meter_hold.retrack(&f);
     }
 }
 #[cfg(test)]
@@ -24180,6 +24192,68 @@ mod striatrackdupmeters_tests {
         face.state.seek(15);
         face.verb("split");
         assert_eq!(keys(&face), before);
+    }
+    // ---- STRIATRACKDUPMETERSDRAG (LEDGER SR10181): the header drag and the undo jump move the meters too (tests) ----
+    /// The (peak, rms) reading on key `k`, if a meter stands there.
+    fn reading(face: &Face, k: usize) -> Option<(f64, f64)> {
+        face.meters().levels().iter().find(|l| l.track == Some(k)).map(|l| (l.peak_db, l.rms_db))
+    }
+    /// The held value on key `k`, if a hold stands there.
+    fn hold(face: &Face, k: usize) -> Option<f64> {
+        face.meter_hold.held().iter().find(|h| h.0 == Some(k)).map(|h| h.1)
+    }
+    /// synth_fixture, `headers`, `track+ audio` (A2 empty at 2), A1's first clip selected, playing one tick: A1's meter on
+    /// key 1. A1's header pressed and released on A2's: `move_track_to(1, 2)` tags Move(1, 2, 0b110), move_slot takes 1 to
+    /// 2 (hand-worked), so A1's reading and hold are on key 2 after the release; a plain `undo` takes them back to key 1.
+    /// Written, not run.
+    #[test]
+    fn striatrackdupmetersdrag_header_drag_moves_meters() {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let input = |w: &str| SMessage::Input { target: SURFACE.into(), text: w.into() };
+        let button = |down: bool, x: f64, y: f64| SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+        assert!(face.on(&input("headers")));
+        assert!(face.on(&input("track+ audio")));
+        face.state.select(1, 0).unwrap();
+        face.verb("play");
+        assert!(face.tick());
+        face.meter_hold_tick();
+        let a1 = reading(&face, 1).expect("A1 metered on key 1");
+        let h1 = hold(&face, 1).expect("A1 held on key 1");
+        let l = face.layout();
+        let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+        face.on(&button(true, 5.0, mid(1)));
+        assert!(face.on(&button(false, 5.0, mid(2))));
+        assert_eq!(face.last_error.take().as_deref(), Some("track drag: A1 below A2"));
+        assert_eq!(reading(&face, 2), Some(a1), "A1's meter follows A1 to index 2");
+        assert_eq!(hold(&face, 2), Some(h1), "A1's hold moved with it");
+        assert!(face.verb("undo"));
+        assert_eq!(reading(&face, 1), Some(a1), "undo takes A1's meter back to index 1");
+        assert_eq!(hold(&face, 1), Some(h1));
+        println!("striatrackdupmetersdrag: header drag A1 -> A2's slot moves A1's meter 1 -> 2, undo 2 -> 1");
+    }
+    /// synth_fixture, V1's first clip selected, playing one tick (A1 on key 1). `track-dup` (Insert(1)) moves it to 2;
+    /// `track+ audio` (Insert(3)) leaves it at 2. `undo 2`: inv(3) keeps 2, then inv(1) takes it to 1 (hand-worked), and
+    /// no meter is left past A1; `redo 2`: fwd(1) = 2, fwd(3) keeps 2. Written, not run.
+    #[test]
+    fn striatrackdupmetersdrag_undo_jump_composes() {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let _ = face.state.select(0, 0);
+        face.verb("play");
+        assert!(face.tick());
+        let a1 = reading(&face, 1).expect("A1 metered on key 1");
+        assert!(face.verb("track-dup"));
+        assert!(face.verb("track+ audio"));
+        assert_eq!(face.state.timeline.tracks.len(), 4);
+        assert_eq!(reading(&face, 2), Some(a1));
+        assert!(face.verb("undo 2"));
+        assert_eq!(face.state.timeline.tracks.len(), 2);
+        assert_eq!(reading(&face, 1), Some(a1), "the jump takes A1's meter back to index 1");
+        assert!(keys(&face).iter().all(|k| k.is_none_or(|k| k < 2)), "no meter past the last track");
+        assert!(face.verb("redo 2"));
+        assert_eq!(reading(&face, 2), Some(a1), "the jump forward takes it to index 2 again");
+        println!("striatrackdupmetersdrag: undo 2 composes inv(3), inv(1): A1's meter 2 -> 1; redo 2: 1 -> 2");
     }
 }
 // ---- STRIASNAPSHOTEDLAUTOSAVE (LEDGER SR10090): the autosave carries the kept versions; recover installs them (named tail block) ----

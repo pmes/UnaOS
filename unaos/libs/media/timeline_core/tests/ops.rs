@@ -13112,6 +13112,47 @@ fn striatrackdupmeters_track_step() {
     println!("striatrackdupmeters: dup Insert(1) fwd, undo inv, redo fwd, delete none");
 }
 
+// ---- STRIATRACKDUPMETERSDRAG (LEDGER SR10181): the track maps of several steps, in step order (named tail block) ----
+
+/// V1 + A1 (two clips each), V1's first clip selected: `track-dup` tags Insert(1), then `track+ audio` Insert(3) (the slot
+/// after A1, now at 2; hand-worked). `undo 2` reads both maps undone in step order [Insert(3), Insert(1)]; `redo 2`
+/// forward [Insert(1), Insert(3)]; `walk_all("undo")` from the same depth reads as `undo 2`; an undo then a commit (the
+/// depth back where it was) reads `None`. Written, not run.
+#[test]
+fn striatrackdupmetersdrag_track_steps() {
+    use timeline_core::editor::{EditorState, TrackMap};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    for k in [Kind::Video, Kind::Audio] {
+        let t = tl.add_track(k);
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    }
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    let mark = |s: &EditorState| (s.commits(), s.undo_depth());
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.verb("track+ audio"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks.len(), 4);
+    let undone: &[Option<TrackMap>] = &[Some(TrackMap::Insert(3)), Some(TrackMap::Insert(1))];
+    let redone: &[Option<TrackMap>] = &[Some(TrackMap::Insert(1)), Some(TrackMap::Insert(3))];
+    let m0 = mark(&st);
+    assert!(st.undo_jump_word("undo 2").is_some());
+    assert_eq!(st.track_steps(m0.0, m0.1), Some((undone, false)));
+    assert_eq!(st.track_step(m0.0, m0.1), None, "two steps: the one-step view names none");
+    let m1 = mark(&st);
+    assert!(st.undo_jump_word("redo 2").is_some());
+    assert_eq!(st.track_steps(m1.0, m1.1), Some((redone, true)));
+    let m2 = mark(&st);
+    assert_eq!(st.walk_all("undo"), 2);
+    assert_eq!(st.track_steps(m2.0, m2.1), Some((undone, false)));
+    assert!(st.undo_jump_word("redo 2").is_some());
+    let m3 = mark(&st);
+    assert!(st.undo());
+    assert_eq!(st.add_track(Kind::Video), Ok(()));
+    assert_eq!(st.track_steps(m3.0, m3.1), None, "an undo then a commit: not one direction");
+    println!("striatrackdupmetersdrag: undo 2 [Insert(3), Insert(1)] inv, redo 2 [Insert(1), Insert(3)] fwd, mixed none");
+}
+
 // ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): how many joins a range lift drops and trims (named tail block) ----
 
 /// striaextractxfadetrim_wide() (V1 = A1 = A[0,10)@0 B[20,30)@10, Dissolve V1 at 10 dur 4, explicit audio crossfade A1 at
