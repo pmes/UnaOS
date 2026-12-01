@@ -224,6 +224,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["play-around", pre, post] if !pre.is_empty() && !post.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("play-around {pre} {post}") }, // STRIAPLAYAROUNDTOKEN (SR9427): `play-around:1:3` = `play-around:1 3`, joined by a space onto the one word
         [w @ "track-cut-marks", a, b] if !a.is_empty() && !b.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:1` / `track-cut-marks:1:split` (the face parses the pair; an empty part stays a bad token)
         ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", arg.join(":")) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
+        ["clip-name", rest @ ..] if rest.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("clip-name {}", token_text(rest)) }, // STRIACLIPNAMEQUOTEFOLD (SR9888): `clip-name:a:b` names the clip `a:b` (file tail)
         ["marker-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("marker-every {h}:{m}:{sec}:{fr}") }, // STRIAMARKEREVERYTC (SR9489): `marker-every:00:00:02:12` (the `:` split gives four parts, joined back)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
@@ -8569,5 +8570,45 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+// ---- STRIACLIPNAMEQUOTEFOLD (LEDGER SR9888): a token's free text keeps its `:` (named tail block) ----
+// NLE-CLIP-NAME-TOKEN-QUOTE. `token` splits a `--do` token on `:`, so a free-text tail (a clip name) arrives in parts;
+// this ONE fn joins the parts after the word back into the text as typed. `clip-name:<text>` with one part keeps its own
+// arm (an empty part clears, as before); two or more parts ride this fn. A `,` still ends the token (`drive` splits the
+// script on it): the markers token `mark:<name>` can call this fn too (NLE-MARKERS-TOKEN-QUOTE, owed).
+
+/// STRIACLIPNAMEQUOTEFOLD: the free text of a token's parts after its word, the `:` the split took put back.
+fn token_text(parts: &[&str]) -> String {
+    parts.join(":")
+}
+
+#[cfg(test)]
+mod striaclipnamequotefold_tests {
+    use super::*;
+
+    /// `clip-name:a:b "c" \ d` names the selected clip `a:b "c" \ d` (a colon, a quote, a backslash and a space) as one
+    /// undo step; the EDL writes it as ONE quoted `* UNA NAME` line, and parsing that text back gives the same name and
+    /// writes the same text again.
+    #[test]
+    fn striaclipnamequotefold_token_name_with_colon_round_trips() {
+        let want = r#"a:b "c" \ d"#;
+        let tok = format!("clip-name:{want}");
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut face, &tok).as_deref(), Some([SMessage::Input { text, .. }]) if *text == format!("clip-name {want}")));
+        assert!(matches!(token(&mut face, "clip-name:Intro").as_deref(), Some([SMessage::Input { text, .. }]) if text == "clip-name Intro"), "one part: its own arm, unchanged");
+        face.state.select(0, 0).unwrap();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, &tok);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+        assert_eq!(face.state.timeline.tracks[0].clips[0].name.as_str(), want);
+        let text = edl::write(&face.state.timeline, "X").unwrap();
+        assert!(text.contains("* UNA NAME \"a:b \\\"c\\\" \\\\ d\"\n"), "{text}");
+        let back = edl::parse(&text, face.state.timeline.tb.den as u32).unwrap();
+        assert_eq!(back.tracks[0].clips[0].name, face.state.timeline.tracks[0].clips[0].name);
+        assert_eq!(edl::write(&back, "X").unwrap(), text, "write(parse(write)) byte-identical");
+        println!("striaclipnamequotefold: clip-name token kept the colon: {text:?}");
     }
 }
