@@ -339,7 +339,7 @@ fn main() {
     let mut engine: Option<Box<dyn std::any::Any>> = None; // NLEPLAYAUDIO (SR676): the audio engine, held for the process life
     {
         let rx = synapse.subscribe();
-        let face = play_audio(&c, &mut engine, route(&c, Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, true).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keymap(&window_keys(&c)).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect()))); // STRIAKEYMAPSTORE (SR917): `--keys`, else Principia's `stria.keys` (file tail)
+        let face = play_audio(&c, &mut engine, route(&c, window_binsort(Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, true).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keymap(&window_keys(&c)).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect())))); // STRIAKEYMAPSTORE (SR917): `--keys`, else Principia's `stria.keys` (file tail)
         rt.spawn(nle_face::serve(synapse.clone(), rx, face));
     }
     quartzite::Backend::new_tetra_vessel(
@@ -8570,4 +8570,14 @@ mod striaselectkind_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
+}
+
+// ---- STRIABINSORTPERSIST (LEDGER SR9868): the bin's order from / to Principia's store (named tail block) ----
+
+/// STRIABINSORTPERSIST (SR9868): a window's face opens with the bin's order from Principia's `stria.binsort` row and
+/// writes each later change of the order back through quartzite's host prefs get / set (`chrome_rows::stored_str` /
+/// `store_str`, the SR884 road). The witness never calls it (it reads no person's store).
+fn window_binsort(face: Face) -> Face {
+    use quartzite::widgets::chrome_rows::{store_str, stored_str};
+    face.with_binsort(stored_str(nle_face::BINSORT_NS, nle_face::BINSORT_KEY).as_deref(), |row: &str| store_str(nle_face::BINSORT_NS, nle_face::BINSORT_KEY, row.to_string()))
 }
