@@ -10762,7 +10762,7 @@ fn striaclipspeedmore_face_rspeed_ripples_where_speed_overlaps() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let ats: Vec<(i64, i64, u32)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.end(), c.rate_q16)).collect();
     assert_eq!(ats, vec![(0, 20, 0x8000), (20, 30, 0x1_0000), (35, 45, 0x1_0000)]);
-    assert_eq!(face.state.timeline.tracks[1], tl.tracks[1], "the other track stays (NLE-SPEED-RIPPLE-LINKED owed)");
+    assert_eq!(face.state.timeline.tracks[1], tl.tracks[1], "the other track stays (no link mate here)");
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.state.undo());
     assert_eq!(face.state.timeline, tl, "undo restores");
@@ -28904,4 +28904,61 @@ fn striatcntscnew_from_media_ntsc() {
     let (plain, _) = Sources::from_media("P", &synth_source(0, 50, 25), 25).unwrap().unwrap();
     assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "a 25 fps reel keeps 1/25");
     println!("striatcntscnew: 29.97 reel at fps 25 -> 1001/30000, clip 0..30, FCM: DROP FRAME; 25 fps reel -> 1/25");
+}
+
+// ---- STRIASPEEDRIPPLELINKED (LEDGER SR9975): rspeed on a linked clip carries its mate (named tail block) ----
+
+/// STRIASPEEDRIPPLELINKED: on the synth fixture with V1's and A1's first clips linked (group 1), `rspeed 0.5` (THE editor
+/// verb through the face's fall-through) re-rates and ripples BOTH tracks: each is (0,20),(20,30),(35,45) in one undo
+/// step; the bare `rspeed` button (1x -> 2x) carries the mate the same: each track (0,5),(5,15),(20,30).
+#[test]
+fn striaspeedripplelinked_face_rspeed_linked() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let spans = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| (c.at, c.end())).collect::<Vec<(i64, i64)>>();
+    assert!(face.verb("rspeed 0.5"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 20), (20, 30), (35, 45)], "track {k}");
+        assert_eq!(face.state.timeline.tracks[k].clips[0].rate_q16, 0x8000, "track {k} re-rated");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl, "undo restores both tracks");
+    assert!(face.verb("rspeed"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (5, 15), (20, 30)], "button, track {k}");
+    }
+    println!("striaspeedripplelinked: rspeed 0.5 and the button ripple V1 and A1 together");
+}
+// ---- STRIASPEEDLINKED (LEDGER SR9997): plain speed carries the link mate (named tail block) ----
+
+/// STRIASPEEDLINKED: on the synth fixture with V1's and A1's first clips linked (group 1), `speed 2` (the face's word,
+/// `speed_verb` -> `EditorState::set_speed`) re-rates BOTH first clips to (0,5) (hand-worked) with no ripple, the later
+/// clips staying (10,20),(25,35), in one undo step; the bare `speed` button (1x -> 2x) carries the mate the same.
+#[test]
+fn striaspeedlinked_face_speed_linked() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let spans = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| (c.at, c.end())).collect::<Vec<(i64, i64)>>();
+    assert!(face.verb("speed 2"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (10, 20), (25, 35)], "track {k}");
+        assert_eq!(face.state.timeline.tracks[k].clips[0].rate_q16, 0x2_0000, "track {k} re-rated");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl, "undo restores both tracks");
+    assert!(face.verb("speed"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (10, 20), (25, 35)], "button, track {k}");
+    }
+    println!("striaspeedlinked: speed 2 and the button re-rate V1 and A1 together, no ripple");
 }

@@ -499,6 +499,7 @@ pub enum EditError {
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
     LinkRate, // STRIALINKRATE (SR9866): a link mate of another speed cannot move its edge by those ticks
+    SpeedLink, // STRIASPEEDRIPPLELINKED (SR9975): rspeed / speed (STRIASPEEDLINKED SR9997) on a link mate whose length change at that speed differs from the primary clip's
 }
 
 impl core::fmt::Display for EditError {
@@ -574,6 +575,7 @@ impl core::fmt::Display for EditError {
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
             EditError::LinkRate => "a linked clip at another speed cannot move its edge by that many ticks (trim or slip by a step it can land)", // STRIALINKRATE (SR9866); STRIALINKRATESLIP (SR10016): the slip door too
+            EditError::SpeedLink => "a link mate would change length by another amount at that speed", // STRIASPEEDRIPPLELINKED (SR9975)
         })
     }
 }
