@@ -581,7 +581,7 @@ impl AetherEngine {
                 continue;
             }
             let abs = images::resolve(&base, &src);
-            if !(abs.starts_with("http://") || abs.starts_with("https://")) || images::has(&abs) {
+            if !(abs.starts_with("http://") || abs.starts_with("https://")) || images::has(&abs) || images::failed(&abs) { // AETHERIMGLAZYBROKEN (SR1228): a settled-failed url is not asked again until a new request is decided
                 continue;
             }
             if let Some((_, y, _, h)) = self.box_of(node) {
