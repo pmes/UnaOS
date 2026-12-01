@@ -4860,3 +4860,44 @@ fn striamarkersplitmarksinfo_face_notes_and_refuses() {
     assert_eq!(f.state.timeline, tl0);
     println!("striamarkersplitmarksinfo: the info form notes the plan or the real refusal, commits nothing; the real word still cuts");
 }
+
+// ---- STRIAMARKERSPLITMARKSKEY (LEDGER SR9730): GTK's Ctrl+Alt+| / Alt+| fire marks all and its info form (named tail block) ----
+
+/// STRIAMARKERSPLITMARKSKEY M3: `Alt+Shift+bar` (a `BrowserKey`, never text) notes the plan of `marker-split-here marks
+/// all` changing nothing; `Ctrl+Alt+Shift+bar` cuts as one undo step with the word's own note; the info chord after the cut
+/// takes the word's own refusal; each chord's help row carries its action's phrase.
+#[test]
+fn striamarkersplitmarkskey_chords_fire_marks_all_and_info() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 12).unwrap().mark(18, "D").unwrap().range_marker(18, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(f.state.set_marks((Some(9), Some(23))), Ok(()));
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    let dirty = f.dirty();
+    assert!(!f.on(&bandy::SMessage::BrowserText("Alt+Shift+bar".into())), "a chord is a key name, not text");
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+bar".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all info: 2 markers into 4 parts: B at 00:00:00:09; D at 00:00:00:23"));
+    assert_eq!((f.state.undo_depth(), &f.state.timeline, f.dirty()), (depth, &tl0, dirty), "the info chord changes nothing");
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+bar".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all: 2 markers into 4 parts"));
+    assert_eq!(f.state.undo_depth(), depth + 1, "one undo step");
+    let tl1 = f.state.timeline.clone();
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+bar".into())));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks all: no mark inside a range marker"), "the marks now sit on marker edges");
+    assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth + 1, &tl1));
+    let rows = help_rows();
+    for (k, w) in [("Ctrl+Alt+Shift+bar", "marker-split-here marks all"), ("Alt+Shift+bar", "marker-split-here marks all info")] {
+        assert!(KEYS.contains(&(k, w)), "{k} -> {w}");
+        assert!(!VERBS.contains(&w), "{w} is not a VERBS word");
+        let p = help_phrase(w);
+        assert!(!p.is_empty() && p != w, "{w}: a phrase, not the word");
+        assert!(HELP.iter().any(|(a, _)| *a == w));
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, p);
+    }
+    println!("striamarkersplitmarkskey: Alt+| notes 2 markers into 4 parts, Ctrl+Alt+| cuts them (one undo step); help rows={}", rows.len());
+}

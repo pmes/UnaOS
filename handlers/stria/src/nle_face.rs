@@ -396,6 +396,8 @@ pub const KEYS: &[(&str, &str)] = &[
     (";", "marker-"),
     ("'", "marker+"),
     ("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last"), // STRIAMARKEREDGEKEYS (SR9377): GTK's Ctrl+Alt+Home / Ctrl+Alt+End seek the first / last marker through the VERBS words (SR9354)
+    ("Ctrl+Alt+Shift+bar", "marker-split-here marks all"), // STRIAMARKERSPLITMARKSKEY (SR9730): GTK's Ctrl+Alt+| (Shift+\, keysym `bar`) cuts every range marker at the marks, Alt+| notes what it would cut (file tail)
+    ("Alt+Shift+bar", "marker-split-here marks all info"),
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -505,7 +507,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || marker_split_marks_key(act) { // STRIAMARKERSPLITMARKSKEY (SR9730): the marks all chords (file tail); NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2618,6 +2620,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("cut-", "go to the previous clip edge"),
     ("cut+", "go to the next clip edge"),
     ("marker-first", "go to the first marker"), ("marker-last", "go to the last marker"), // STRIAMARKEREDGEKEYS (SR9377)
+    ("marker-split-here marks all", "cut every range marker at the marks inside it"), // STRIAMARKERSPLITMARKSKEY (SR9730)
+    ("marker-split-here marks all info", "say where marks all would cut, changing nothing"),
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3710,4 +3714,16 @@ impl Face {
         let list = cuts.iter().map(|(m, t)| format!("{} at {}", m.name, t.iter().map(|&x| self.marker_tc(x)).collect::<Vec<String>>().join(", "))).collect::<Vec<String>>().join("; ");
         format!("marker-split-here marks all info: {k} marker{} into {p} part{}{}: {list}", if k == 1 { "" } else { "s" }, if p == 1 { "" } else { "s" }, marker_split_skipped_note(skipped))
     }
+}
+
+// ---- STRIAMARKERSPLITMARKSKEY (LEDGER SR9730): the marks all chords' road (named tail block) ----
+// GTK's `Ctrl+Alt+Shift+bar` (Ctrl+Alt+`|`) sends `marker-split-here marks all` (SR9670) and `Alt+Shift+bar` (Alt+`|`) its
+// info form (SR9715) as KEYS rows. Neither action is a VERBS word, so `Face::key`'s VERBS-road condition admits them by
+// this predicate and hands the action text to `Face::verb`, which routes it through `marker_split_here_verb` to the parent's
+// ONE word fn `marker_split_marks_all_verb`: the notes and refusals are the words' own, byte for byte. The predicate reads
+// the parent's two parsers, never a second copy. Owed: NLE-MARKER-SPLIT-MARKS-KEY-APPKIT (AppKit sends Cmd chords as text).
+
+/// STRIAMARKERSPLITMARKSKEY (SR9730): true for a KEYS action that is `marker-split-here marks all` or its `info` form.
+fn marker_split_marks_key(act: &str) -> bool {
+    marker_split_marks_info_word(act) || timeline_core::editor::marker_split_marks_word(act) == Some(true)
 }
