@@ -9482,3 +9482,84 @@ fn striacommitresult_trackdup_locked_keeps_the_set() {
     assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "refused: the set kept");
 }
+
+// STRIACOMMITRESULT round eleven (LEDGER SR9837): a locked test for each of the 17 words rounds nine and ten gave the `?`
+// with no test yet, the ones whose value can change a locked track. Each: unlocked, the word edits (one more undo step,
+// the timeline differs); locked, the word returns the refusal, the timeline and undo depth are as before, and the session
+// state (selection, set, transition pick, playhead, settled-edit count) is as before.
+
+/// The session state a word may change after its commit: selection, set, transition pick, playhead, `edits`.
+fn striacommitresult_session(st: &timeline_core::editor::EditorState) -> (Option<(usize, usize)>, Vec<(usize, usize)>, Option<(usize, usize)>, i64, u64) {
+    (st.selection, st.set.clone(), st.transition, st.playhead, st.edits())
+}
+
+/// `word` after `prep` on `tl`: unlocked it edits; with track `lock` locked it returns `Locked` and nothing moves.
+fn striacommitresult_locked(tl: &Timeline, lock: usize, word: &str, prep: &dyn Fn(&mut timeline_core::editor::EditorState)) {
+    use timeline_core::editor::EditorState;
+    let mut open = EditorState::new(tl.clone());
+    prep(&mut open);
+    let (before, depth) = (open.timeline.clone(), open.undo_depth());
+    assert_eq!(open.verb(word), Some(Ok(())), "{word} unlocked: the word edits");
+    assert_ne!(open.timeline, before, "{word} unlocked: the timeline changed");
+    assert_eq!(open.undo_depth(), depth + 1, "{word} unlocked: one step");
+    let locked = tl.set_track_lock(lock, true).unwrap();
+    let mut st = EditorState::new(locked);
+    prep(&mut st);
+    let (before, depth, kept) = (st.timeline.clone(), st.undo_depth(), striacommitresult_session(&st));
+    assert_eq!(st.verb(word), Some(Err(EditError::Locked)), "{word} locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&before, depth), "{word} refused: nothing moved");
+    assert_eq!(striacommitresult_session(&st), kept, "{word} refused: the session state kept");
+}
+
+/// `trim-marks` with marks 5..15 and A selected trims A to 5..10 (trim_to_marks).
+#[test]
+fn striacommitresult_trimmarks_locked_refuses() {
+    let (tl, _, _) = base();
+    let tl = tl.set_marks((Some(5), Some(15))).unwrap();
+    striacommitresult_locked(&tl, 0, "trim-marks", &|st| st.select(0, 0).unwrap());
+}
+
+/// `replace` with A selected and B loaded in the source monitor makes A show B (replace_clip).
+#[test]
+fn striacommitresult_replace_locked_refuses() {
+    let (tl, _, _) = base();
+    striacommitresult_locked(&tl, 0, "replace", &|st| {
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+    });
+}
+
+/// `replace all` with A selected and B loaded (replace_linked).
+#[test]
+fn striacommitresult_replaceall_locked_refuses() {
+    let (tl, _, _) = base();
+    striacommitresult_locked(&tl, 0, "replace all", &|st| {
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+    });
+}
+
+/// `gap-close` with the playhead at 12 closes V1's gap 10..15 (gap_close).
+#[test]
+fn striacommitresult_gapclose_locked_refuses() {
+    striacommitresult_locked(&striacommitresult_gap(), 0, "gap-close", &|st| st.seek(12));
+}
+
+/// `gap-close-all` closes every gap on V1 (gap_close_all).
+#[test]
+fn striacommitresult_gapcloseall_locked_refuses() {
+    striacommitresult_locked(&striacommitresult_gap(), 0, "gap-close-all", &|_| ());
+}
+
+/// `gap-close-sync` closes the span 10..15, empty on every track (gap_close_sync).
+#[test]
+fn striacommitresult_gapclosesync_locked_refuses() {
+    striacommitresult_locked(&striacommitresult_gap(), 0, "gap-close-sync", &|_| ());
+}
+
+/// `fill-gap` with A selected grows A's out edge over the gap 10..15 (fill_set).
+#[test]
+fn striacommitresult_fillgap_locked_refuses() {
+    striacommitresult_locked(&striacommitresult_gap(), 0, "fill-gap", &|st| st.select(0, 0).unwrap());
+}
+
