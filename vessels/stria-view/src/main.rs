@@ -1147,3 +1147,31 @@ mod striaplayheadsnapskip_tests {
         println!("striaplayheadsnapskip witness: 29 -> later 2 35 -> earlier 2 edge 20; marker later 2 refused");
     }
 }
+
+// ---- STRIAPLAYHEADSNAPENDS (LEDGER SR9688): `--do playhead-snap:first|last[:<kind>]` reaches the ends (named tail block) ----
+
+#[cfg(test)]
+mod striaplayheadsnapends_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPENDS M3: `playhead-snap:first` (the two-part arm) and `playhead-snap:last:marker` (the rest arm)
+    /// reach THE word with the end: from 29 the playhead lands on the first target (0), then on the last marker (30); the
+    /// same token again is refused `already on a marker`.
+    #[test]
+    fn striaplayheadsnapends_token_ends() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:first");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 0);
+        let errors = drive(&mut face, "playhead-snap:last:marker");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.playhead, 30);
+        let errors = drive(&mut face, "playhead-snap:last:marker");
+        assert_eq!(errors, vec!["playhead-snap: already on a marker".to_string()]);
+        assert_eq!(face.state.playhead, 30, "the playhead kept");
+        println!("striaplayheadsnapends witness: 29 -> first 0 -> last marker 30; again refused already on a marker");
+    }
+}

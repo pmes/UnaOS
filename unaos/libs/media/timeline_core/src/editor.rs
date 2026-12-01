@@ -1759,8 +1759,8 @@ impl EditorState {
     /// STRIAPLAYHEADSNAP (SR9500): the word of [`EditorState::verb`] (always `Ok`: a view word; the playhead stays when
     /// there is no target, or the argument is no kind: the face words it); `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let Some(Ok((kind, way, info, n))) = playhead_snap_parts(v) else { return if playhead_snap_parts(v).is_some() { Some(Ok(())) } else { None } }; // STRIAPLAYHEADSNAPINFO (SR9599): the triple (file tail)
-        if let (Ok(x), None) = (self.playhead_snap_go(kind, way, n), info) { // STRIAPLAYHEADSNAPSKIP (SR9658): the tick is `playhead_snap_go`, the n-th with a count (file tail); STRIAPLAYHEADSNAPINFO (SR9599): `where` names the target, no seek; STRIAPLAYHEADSNAPCOUNT (SR9624): neither look seeks
+        let Some(Ok((kind, way, info, n, end))) = playhead_snap_ends_parts(v) else { return if playhead_snap_ends_parts(v).is_some() { Some(Ok(())) } else { None } }; // STRIAPLAYHEADSNAPENDS (SR9688): the five parts, the end last (file tail); STRIAPLAYHEADSNAPINFO (SR9599): the triple (file tail)
+        if let (Ok(x), None) = (self.playhead_snap_ends_go(kind, way, n, end), info) { // STRIAPLAYHEADSNAPENDS (SR9688): an end goes to the first / last target (file tail); STRIAPLAYHEADSNAPSKIP (SR9658): the tick is `playhead_snap_go`, the n-th with a count (file tail); STRIAPLAYHEADSNAPINFO (SR9599): `where` names the target, no seek; STRIAPLAYHEADSNAPCOUNT (SR9624): neither look seeks
             self.seek(x);
         }
         Some(Ok(()))
@@ -2128,27 +2128,7 @@ mod striaplayheadsnapway_tests {
 /// order (`edge` / `marker` / `marks` / `selection`, `earlier` (`Less`) / `later` (`Greater`), `where` -> true); a repeat or
 /// an unknown word `Err(<the whole argument>)`; `None` for any other word.
 pub fn playhead_snap_parts(v: &str) -> Option<Result<(Option<Snap>, Option<core::cmp::Ordering>, Option<Look>, Option<usize>), &str>> { // STRIAPLAYHEADSNAPSKIP (SR9658): the fourth part is the count (file tail); STRIAPLAYHEADSNAPCOUNT (SR9624): the third part is the look, `where` or `count` (file tail)
-    let (w, arg) = v.trim().split_once(char::is_whitespace).map_or((v.trim(), ""), |(w, a)| (w, a.trim()));
-    if w != "playhead-snap" {
-        return None;
-    }
-    let (mut kind, mut way, mut info, mut n) = (None, None, None, None); // STRIAPLAYHEADSNAPSKIP (SR9658): no count; STRIAPLAYHEADSNAPCOUNT (SR9624): no look
-    for p in arg.split_whitespace() {
-        match p {
-            "edge" if kind.is_none() => kind = Some(Snap::Edge),
-            "marker" if kind.is_none() => kind = Some(Snap::Marker),
-            "marks" if kind.is_none() => kind = Some(Snap::Marks),
-            "selection" if kind.is_none() => kind = Some(Snap::Selection),
-            "earlier" if way.is_none() => way = Some(core::cmp::Ordering::Less),
-            "later" if way.is_none() => way = Some(core::cmp::Ordering::Greater),
-            "where" if info.is_none() => info = Some(Look::Where), // STRIAPLAYHEADSNAPCOUNT (SR9624): `where` and `count` refuse each other
-            "count" if info.is_none() => info = Some(Look::Count), // STRIAPLAYHEADSNAPCOUNT (SR9624): how many targets lie each way (file tail)
-            "list" if info.is_none() => info = Some(Look::List), // STRIAPLAYHEADSNAPLIST (SR9642): the nearest targets each way (file tail)
-            p if n.is_none() && playhead_snap_nth_word(p).is_some() => n = playhead_snap_nth_word(p), // STRIAPLAYHEADSNAPSKIP (SR9658): a count from 1 (file tail)
-            _ => return Some(Err(arg)),
-        }
-    }
-    if n.is_some() && (way.is_none() || matches!(info, Some(Look::Count | Look::List))) { return Some(Err(arg)); } Some(Ok((kind, way, info, n))) // STRIAPLAYHEADSNAPSKIP (SR9658): a count needs a way and is refused beside count / list (file tail)
+    playhead_snap_ends_parts(v).map(|r| r.map(|(kind, way, info, n, _)| (kind, way, info, n))) // STRIAPLAYHEADSNAPENDS (SR9688): the loop moved to `playhead_snap_ends_parts`, the end dropped here (file tail)
 }
 
 impl EditorState {
@@ -2528,5 +2508,141 @@ mod striaplayheadsnapskip_tests {
         assert_eq!(s.playhead, 0);
         assert_eq!(s.timeline, tl);
         assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+    }
+}
+
+// ---- STRIAPLAYHEADSNAPENDS (LEDGER SR9688): playhead-snap first / last moves to the first / last target (named tail block) ----
+// `playhead-snap first` / `playhead-snap last` (alone or with a kind, any order) moves the playhead to the FIRST / LAST
+// distinct target of that kind on the whole timeline within the end (THE distinct list `playhead_snap_distinct`, its first
+// / last element) through the verb's ONE seek. THE parser's loop lives here in `playhead_snap_ends_parts` (five parts, the
+// end last: `first` false, `last` true); `playhead_snap_parts` is its four-part delegate that drops the end, so its callers
+// and asserts are unchanged. An end beside a way, a count or a look, or a second end word, is the whole-argument refusal.
+// `playhead_snap_ends_go` is the tick road the verb and the face's still refusal read: an end through `playhead_snap_end`,
+// otherwise `playhead_snap_go` unchanged. Already there keeps the kind's `already on` text; no target keeps the target
+// fn's own text. Unlike `home` / `end` (ticks 0 / end, whatever lies there) and `marker-first` / `marker-last` (markers
+// only), this takes any kind: the first edge after a leading gap, the marks, the selection, every kind at once.
+
+/// STRIAPLAYHEADSNAPENDS (SR9688): THE `playhead-snap` parser: (kind, way, look, count, end), each at most once, in any
+/// order (`edge` / `marker` / `marks` / `selection`, `earlier` / `later`, `where` / `count` / `list`, a count from 1,
+/// `first` (false) / `last` (true)); a count needs a way and is refused beside `count` / `list`; an end is refused beside a
+/// way, a count or a look; a repeat or an unknown word `Err(<the whole argument>)`; `None` for any other word.
+pub fn playhead_snap_ends_parts(v: &str) -> Option<Result<(Option<Snap>, Option<core::cmp::Ordering>, Option<Look>, Option<usize>, Option<bool>), &str>> {
+    let (w, arg) = v.trim().split_once(char::is_whitespace).map_or((v.trim(), ""), |(w, a)| (w, a.trim()));
+    if w != "playhead-snap" {
+        return None;
+    }
+    let (mut kind, mut way, mut info, mut n, mut end) = (None, None, None, None, None);
+    for p in arg.split_whitespace() {
+        match p {
+            "edge" if kind.is_none() => kind = Some(Snap::Edge),
+            "marker" if kind.is_none() => kind = Some(Snap::Marker),
+            "marks" if kind.is_none() => kind = Some(Snap::Marks),
+            "selection" if kind.is_none() => kind = Some(Snap::Selection),
+            "earlier" if way.is_none() => way = Some(core::cmp::Ordering::Less),
+            "later" if way.is_none() => way = Some(core::cmp::Ordering::Greater),
+            "where" if info.is_none() => info = Some(Look::Where), // STRIAPLAYHEADSNAPCOUNT (SR9624): `where` and `count` refuse each other
+            "count" if info.is_none() => info = Some(Look::Count), // STRIAPLAYHEADSNAPCOUNT (SR9624): how many targets lie each way
+            "list" if info.is_none() => info = Some(Look::List), // STRIAPLAYHEADSNAPLIST (SR9642): the nearest targets each way
+            "first" if end.is_none() => end = Some(false),
+            "last" if end.is_none() => end = Some(true),
+            p if n.is_none() && playhead_snap_nth_word(p).is_some() => n = playhead_snap_nth_word(p), // STRIAPLAYHEADSNAPSKIP (SR9658): a count from 1
+            _ => return Some(Err(arg)),
+        }
+    }
+    if n.is_some() && (way.is_none() || matches!(info, Some(Look::Count | Look::List))) {
+        return Some(Err(arg)); // STRIAPLAYHEADSNAPSKIP (SR9658): a count needs a way and is refused beside count / list
+    }
+    if end.is_some() && (way.is_some() || n.is_some() || info.is_some()) {
+        return Some(Err(arg));
+    }
+    Some(Ok((kind, way, info, n, end)))
+}
+
+impl EditorState {
+    /// STRIAPLAYHEADSNAPENDS (SR9688): the first (`last` false) or last distinct target of `kind` within the timeline
+    /// (`playhead_snap_distinct`). Err: none is `playhead_snap_toward(kind, None)`'s text; the playhead already on it is
+    /// the kind's `already on` text.
+    pub fn playhead_snap_end(&self, kind: Option<Snap>, last: bool) -> Result<i64, alloc::string::String> {
+        let t = self.playhead_snap_distinct(kind);
+        let pick = if last { t.last().copied() } else { t.first().copied() };
+        match pick {
+            None => self.playhead_snap_toward(kind, None).map_err(Into::into),
+            Some(x) if x == self.playhead => Err(self.playhead_snap_texts(kind, None).0.into()),
+            Some(x) => Ok(x),
+        }
+    }
+    /// STRIAPLAYHEADSNAPENDS (SR9688): THE tick a `playhead-snap` word goes to with its end: `Some(last)` the first / last
+    /// target (`playhead_snap_end`), `None` the parent's `playhead_snap_go`.
+    pub fn playhead_snap_ends_go(&self, kind: Option<Snap>, way: Option<core::cmp::Ordering>, n: Option<usize>, end: Option<bool>) -> Result<i64, alloc::string::String> {
+        match end {
+            Some(last) => self.playhead_snap_end(kind, last),
+            None => self.playhead_snap_go(kind, way, n),
+        }
+    }
+}
+
+#[cfg(test)]
+mod striaplayheadsnapends_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+    use core::cmp::Ordering::Greater;
+
+    /// STRIAPLAYHEADSNAPENDS M3: edges 0 / 10 / 35, marker `M2` at 22, marker `Late` at 50 past the end: the end in the
+    /// five-part parser (any order, refused beside a way / count / look, a second end refused), the four-part delegate
+    /// dropping it, the first / last of each kind, a leading gap (the first edge 5, not 0), the marker past the end
+    /// skipped, `already on`, the empty selection and unset marks texts, the verb moving, a refusal keeping the playhead;
+    /// a view word (no undo step, the timeline unchanged).
+    #[test]
+    fn striaplayheadsnapends_moves_to_an_end() {
+        let (e, m) = (Some(Snap::Edge), Some(Snap::Marker));
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 35, 10)];
+        let tl = tl.mark(22, "M2").unwrap().mark(50, "Late").unwrap();
+        assert_eq!(playhead_snap_ends_parts("playhead-snap first"), Some(Ok((None, None, None, None, Some(false)))));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap last marker"), Some(Ok((m, None, None, None, Some(true)))));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap marks first"), Some(Ok((Some(Snap::Marks), None, None, None, Some(false)))));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap later 2"), Some(Ok((None, Some(Greater), None, Some(2), None))), "the parent's forms unchanged");
+        assert_eq!(playhead_snap_ends_parts("playhead-snap first later"), Some(Err("first later")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap last 2"), Some(Err("last 2")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap where first"), Some(Err("where first")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap first count"), Some(Err("first count")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap first last"), Some(Err("first last")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snap last last"), Some(Err("last last")));
+        assert_eq!(playhead_snap_ends_parts("playhead-snapper first"), None);
+        assert_eq!(playhead_snap_parts("playhead-snap last marker"), Some(Ok((m, None, None, None))), "the delegate drops the end");
+        assert_eq!(playhead_snap_parts("playhead-snap first later"), Some(Err("first later")));
+        let mut s = EditorState::new(tl.clone());
+        s.seek(17);
+        assert_eq!(s.playhead_snap_end(None, false), Ok(0));
+        assert_eq!(s.playhead_snap_end(None, true), Ok(35));
+        assert_eq!(s.playhead_snap_end(m, true), Ok(22), "the marker past the end is skipped");
+        assert_eq!(s.playhead_snap_end(e, false), Ok(0));
+        assert_eq!(s.playhead_snap_end(Some(Snap::Selection), false), Err(alloc::string::String::from("no clip is selected")));
+        assert_eq!(s.playhead_snap_end(Some(Snap::Marks), true), Err(alloc::string::String::from("no in or out mark is set")));
+        assert_eq!(s.playhead_snap_ends_go(None, Some(Greater), Some(1), None), s.playhead_snap_go(None, Some(Greater), Some(1)), "no end: the parent's go");
+        assert_eq!(s.verb("playhead-snap last marker"), Some(Ok(())));
+        assert_eq!(s.playhead, 22);
+        assert_eq!(s.playhead_snap_end(m, true), Err(alloc::string::String::from("already on a marker")));
+        assert_eq!(s.playhead_snap_end(m, false), Err(alloc::string::String::from("already on a marker")), "one marker: first is last");
+        assert_eq!(s.verb("playhead-snap first"), Some(Ok(())));
+        assert_eq!(s.playhead, 0);
+        assert_eq!(s.verb("playhead-snap first later"), Some(Ok(())), "a refused argument is still Ok: the face words it");
+        assert_eq!(s.playhead, 0);
+        assert_eq!(s.verb("playhead-snap selection last"), Some(Ok(())));
+        assert_eq!(s.playhead, 0, "no clip is selected: the playhead kept");
+        s.select(0, 1).unwrap();
+        assert_eq!(s.verb("playhead-snap selection first"), Some(Ok(())));
+        assert_eq!(s.playhead, 10);
+        assert_eq!(s.timeline, tl);
+        assert_eq!(s.undo_depth(), 0, "a view word is no undo step");
+        let mut gap = Timeline::new(25);
+        let b = gap.add_source("B", 50);
+        gap.add_track(Kind::Video);
+        gap.tracks[0].clips = alloc::vec![Clip::new(b, 0, 10, 5)];
+        let g = EditorState::new(gap);
+        assert_eq!(g.playhead_snap_end(e, false), Ok(5), "the first edge after a leading gap, not tick 0");
+        assert_eq!(g.playhead_snap_end(m, false), Err(alloc::string::String::from("no marker to snap to")));
     }
 }

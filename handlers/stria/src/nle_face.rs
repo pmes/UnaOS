@@ -3378,7 +3378,7 @@ impl Face {
 impl Face {
     /// The `playhead-snap` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn playhead_snap_verb(&mut self, v: &str) -> Option<bool> {
-        let kind = match timeline_core::editor::playhead_snap_parts(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later")); return Some(true); } }; // STRIAPLAYHEADSNAPSKIP (SR9658): the count named; STRIAPLAYHEADSNAPINFO (SR9599): the triple (kind, way, where) (timeline_core editor.rs tail); STRIAPLAYHEADSNAPCOUNT (SR9624): `count` named; STRIAPLAYHEADSNAPLIST (SR9642): `list` named
+        let kind = match timeline_core::editor::playhead_snap_ends_parts(v) { None => return None, Some(Ok(k)) => k, Some(Err(a)) => { self.last_error = Some(format!("playhead-snap: '{a}' is not edge, marker, marks, selection, earlier, later, where, count or list, or a count with earlier / later, or first / last with at most a kind")); return Some(true); } }; // STRIAPLAYHEADSNAPENDS (SR9688): the five parts, first / last named (timeline_core editor.rs tail); STRIAPLAYHEADSNAPSKIP (SR9658): the count named; STRIAPLAYHEADSNAPINFO (SR9599): the triple (kind, way, where) (timeline_core editor.rs tail); STRIAPLAYHEADSNAPCOUNT (SR9624): `count` named; STRIAPLAYHEADSNAPLIST (SR9642): `list` named
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
             self.last_error = Some(format!("playhead-snap: {e}"));
@@ -3390,7 +3390,7 @@ impl Face {
             let dir = if now < ph { "earlier" } else { "later" };
             self.note = Some(format!("playhead-snap: {}, {} {dir}", timeline_core::editor::jump_tc(tl, now), timeline_core::editor::jump_tc(tl, (now - ph).abs())));
         } else {
-            self.last_error = self.state.playhead_snap_go(kind.0, kind.1, kind.3).err().map(|e| format!("playhead-snap: {e}")); // STRIAPLAYHEADSNAPSKIP (SR9658): the one tick road, the n-th with a count (timeline_core editor.rs tail)
+            self.last_error = self.state.playhead_snap_ends_go(kind.0, kind.1, kind.3, kind.4).err().map(|e| format!("playhead-snap: {e}")); // STRIAPLAYHEADSNAPENDS (SR9688): an end's refusal from the first / last target (timeline_core editor.rs tail); STRIAPLAYHEADSNAPSKIP (SR9658): the one tick road, the n-th with a count (timeline_core editor.rs tail)
         }
         Some(true)
     }
@@ -3452,3 +3452,11 @@ impl Face {
 // <length> later`). Fewer than n that way is `last_error` from the same fn (`playhead-snap: only 1 marker later`, none that
 // way the target fn's text); `where` with a count names the n-th without moving. A count without a way, or beside `count` /
 // `list`, is the bad argument (`..., or a count with earlier / later`). No new fn here.
+
+// ---- STRIAPLAYHEADSNAPENDS (LEDGER SR9688): playhead-snap first / last, worded by the parent's face fn (named tail block) ----
+// `playhead-snap first` / `playhead-snap last marker` (`--do playhead-snap:first`, `--do playhead-snap:last:marker`) is the
+// parent's `Face::playhead_snap_verb`: the parser is timeline_core's five-part `playhead_snap_ends_parts`, the verb seeks
+// to `EditorState::playhead_snap_ends_go` (the first / last distinct target of the kind), and a move is the same note
+// (`playhead-snap: <tc>, <length> earlier|later`). A still playhead is `last_error` from the same fn (`playhead-snap:
+// already on a marker`, `playhead-snap: no clip is selected`, `playhead-snap: no in or out mark is set`). An end beside a
+// way, a count or a look is the bad argument (`..., or first / last with at most a kind`). No new fn here.
