@@ -4194,9 +4194,9 @@ fn striacliplistall_empty_and_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-list foo"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
     assert!(face.verb("clip-list all x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'all x' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
     println!("striacliplistall: refusals name the argument");
 }
 
@@ -4244,7 +4244,7 @@ fn striacliplistreel_refusals() {
     assert!(face.verb("clip-list reel b"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no source named b"), None), "case-sensitive");
     assert!(face.verb("clip-list reelx"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'reelx' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'reelx' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms
     println!("striacliplistreel: refusals name the reel");
 }
 
@@ -4333,7 +4333,7 @@ fn striacliplisthere_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-list here x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'here x' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTMARKS (SR9654): the five forms
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'here x' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"), None)); // STRIACLIPLISTMARKS (SR9654): the five forms
     let (mut tl, src) = synth_fixture();
     tl.tracks.clear();
     let mut face = nlefaceexport_face(tl, src);
@@ -4391,7 +4391,7 @@ fn striacliplistmarks_refusals() {
     }
     face.state.timeline.marks = (Some(0), Some(35));
     assert!(face.verb("clip-list marks x"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'marks x' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'marks x' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"), None));
     let (mut tl, src) = synth_fixture();
     tl.tracks.clear();
     let mut face = nlefaceexport_face(tl, src);
@@ -4435,9 +4435,9 @@ fn striacliplistlong_refusals() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("clip-list long long"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'long' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'long' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"), None));
     assert!(face.verb("clip-list foo long"));
-    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)"), None));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: 'foo' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"), None));
     assert!(face.verb("clip-list reel B long"));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no source named B long"), None), "the reel form takes the whole rest as the name");
     println!("striacliplistlong: refusals name the token");
@@ -4524,4 +4524,81 @@ fn striacliplistkey_alt_shift_p_lists_here() {
     assert!(!face.help_shown(), "the chord only dismisses the help");
     assert_eq!(face.note, None, "not applied while the help shows");
     println!("striacliplistkey: Alt+Shift+P -> clip-list here");
+}
+
+// ---- STRIACLIPLISTAT (LEDGER SR9788): clip-list at <time> lists the clips at a typed time (named tail block) ----
+
+#[test]
+fn striacliplistat_at() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.verb("clip-list at 12"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 00:00:00:12: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10")), "a tick: the clip at tick 12 on every track, unbracketed off the playhead");
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view word: the playhead is not moved");
+    assert!(face.verb("clip-list at 00:00:00:12"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 00:00:00:12: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10")), "a timecode reads the same tick");
+    assert!(face.verb("clip-list at 00:00:01:00"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 00:00:01:00: 2 clips: V1: A 00:00:01:00; A1: A 00:00:01:00")), "tick 25");
+    assert!(face.verb("clip-list at 22"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 00:00:00:22: no clip")), "the gap 20..25");
+    assert!(face.verb("clip-list at 12 long"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 00:00:00:12 long: 2 clips: V1: B 00:00:00:10 +00:00:00:10; A1: B 00:00:00:10 +00:00:00:10, 00:00:00:20 in all")), "long names itself last");
+    face.state.playhead = 12;
+    assert!(face.verb("clip-list at 12"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 00:00:00:12: 2 clips: V1: [B 00:00:00:10]; A1: [B 00:00:00:10]")), "brackets mark the clip under the playhead, here also at the typed time");
+    assert!(face.verb("clip-list here"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list here: 2 clips: V1: [B 00:00:00:10]; A1: [B 00:00:00:10]")), "the here note unchanged");
+    face.state.playhead = 0;
+    assert!(face.verb("clip-list all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list all: 6 clips: V1: [A 00:00:00:00], B 00:00:00:10, A 00:00:01:00; A1: [A 00:00:00:00], B 00:00:00:10 ..")), "the all note unchanged");
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips.clear();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list at 3"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 00:00:00:03: 1 clip: V1: [A 00:00:00:00]")), "one clip, singular");
+    let (mut tl, src) = synth_fixture();
+    tl.tb.num = 1001;
+    tl.tb.den = 30000;
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list at 12"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list at 12: 2 clips: V1: B 10; A1: B 10")), "no integer fps: ticks in and out");
+    println!("striacliplistat: {:?}", face.note);
+}
+
+#[test]
+fn striacliplistat_refusals() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for (word, want) in [
+        ("clip-list at", "clip-list: at needs a time"),
+        ("clip-list at long", "clip-list: at needs a time"),
+        ("clip-list at 00:00:00:25", "clip-list: 00:00:00:25 is not a time: bad timecode"),
+        ("clip-list at 00:00:00;10", "clip-list: 00:00:00;10 is not a time: drop-frame timecode is not supported (non-drop frame only)"),
+        ("clip-list at -5", "clip-list: -5 is not a time: bad timecode"),
+        ("clip-list at x", "clip-list: x is not a time: bad timecode"),
+        ("clip-list at 1 2", "clip-list: 1 2 is not a time: bad timecode"),
+        ("clip-list at 99999999999999999999", "clip-list: 99999999999999999999 is not a time: too many ticks"),
+        ("clip-list foo", "clip-list: 'foo' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)"),
+    ] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some(want), None), "{word}");
+    }
+    assert!(face.verb("clip-list at 12"));
+    let kept = face.note.clone();
+    assert!(face.verb("clip-list at x"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.clone()), (Some("clip-list: x is not a time: bad timecode"), kept), "a refusal keeps the note");
+    assert_eq!(face.state.playhead, 0, "the playhead untouched");
+    let (mut tl, src) = synth_fixture();
+    tl.tb.num = 1001;
+    tl.tb.den = 30000;
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list at 00:00:00:01"));
+    assert_eq!(face.last_error.take().as_deref(), Some("clip-list: 00:00:00:01 is not a tick count (the time base is not an integer fps)"));
+    let (mut tl, src) = synth_fixture();
+    tl.tracks.clear();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("clip-list at 12"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list: no such track"), None), "no track at all");
+    println!("striacliplistat: refusals name every form");
 }

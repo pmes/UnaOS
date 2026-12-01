@@ -3220,7 +3220,7 @@ fn clip_info_reel(tl: &Timeline, c: Clip) -> &str {
 impl Face {
     /// STRIACLIPLIST: the `clip-list` word, the clips around the playhead on the note; `None` for any other word.
     fn clip_list_word(&mut self, v: &str) -> Option<bool> {
-        let (v, long) = clip_list_long(v); let arg: Vec<&str> = v.split_ascii_whitespace().collect(); if arg.len() > 1 && arg[0] == "clip-list" { return Some(match (clip_list_reel_name(v), arg[1]) { (Some(name), _) => self.clip_list_reel(name), (None, "track") => self.clip_list_track_word(&arg[2..], long), (None, "here") if arg.len() == 2 => self.clip_list_all(&[], None, None, Some(self.state.playhead), None, long), (None, "marks") if arg.len() == 2 => self.clip_list_marks_word(long), (None, _) => self.clip_list_all(&arg[1..], None, None, None, None, long) }); } if v != "clip-list" { // STRIACLIPLISTALL (SR9582): `clip-list <arg>` to the all note (file tail); STRIACLIPLISTREEL (SR9595): `clip-list reel <name>` to the reel filter (file tail); STRIACLIPLISTTRACK (SR9622): `clip-list track <label>` to the track filter (file tail); STRIACLIPLISTHERE (SR9638): `clip-list here` to the playhead filter (file tail); STRIACLIPLISTMARKS (SR9654): `clip-list marks` to the marks span filter (file tail); STRIACLIPLISTLONG (SR9672): a trailing `long` stripped into the flag (file tail)
+        let (v, long) = clip_list_long(v); let arg: Vec<&str> = v.split_ascii_whitespace().collect(); if arg.len() > 1 && arg[0] == "clip-list" { return Some(match (clip_list_reel_name(v), arg[1]) { (Some(name), _) => self.clip_list_reel(name), (None, "track") => self.clip_list_track_word(&arg[2..], long), (None, "here") if arg.len() == 2 => self.clip_list_all(&[], None, None, Some(self.state.playhead), None, long), (None, "marks") if arg.len() == 2 => self.clip_list_marks_word(long), (None, "at") => self.clip_list_at_word(&arg[2..], long), (None, _) => self.clip_list_all(&arg[1..], None, None, None, None, long) }); } if v != "clip-list" { // STRIACLIPLISTALL (SR9582): `clip-list <arg>` to the all note (file tail); STRIACLIPLISTREEL (SR9595): `clip-list reel <name>` to the reel filter (file tail); STRIACLIPLISTTRACK (SR9622): `clip-list track <label>` to the track filter (file tail); STRIACLIPLISTHERE (SR9638): `clip-list here` to the playhead filter (file tail); STRIACLIPLISTMARKS (SR9654): `clip-list marks` to the marks span filter (file tail); STRIACLIPLISTLONG (SR9672): a trailing `long` stripped into the flag (file tail); STRIACLIPLISTAT (SR9788): `clip-list at <time>` to the typed-time reader (file tail)
             return None;
         }
         let tl = &self.state.timeline;
@@ -3396,7 +3396,7 @@ impl Face {
 // item fn `clip_list_item` the bare word's window also calls (`<reel> <time>`, in square brackets when under the
 // playhead, `Timeline::clip_at`). ONE cap, `CLIP_LIST_CAP` (the bare word's window reads it too), across all tracks;
 // clips left out end the note with the parent's ` ..`. No clip on any track notes `clip-list all: no clip`; no track
-// refuses `clip-list: no such track`; any other argument refuses `clip-list: '<arg>' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)`. The bare word's notes // STRIACLIPLISTREEL (SR9595): the form named; STRIACLIPLISTTRACK (SR9622): the three forms named; STRIACLIPLISTHERE (SR9638): the four forms named; STRIACLIPLISTMARKS (SR9654): the five forms named; STRIACLIPLISTLONG (SR9672): the optional long named
+// refuses `clip-list: no such track`; any other argument refuses `clip-list: '<arg>' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)`. The bare word's notes // STRIACLIPLISTREEL (SR9595): the form named; STRIACLIPLISTTRACK (SR9622): the three forms named; STRIACLIPLISTHERE (SR9638): the four forms named; STRIACLIPLISTMARKS (SR9654): the five forms named; STRIACLIPLISTLONG (SR9672): the optional long named; STRIACLIPLISTAT (SR9788): at <time> named
 // are unchanged. A view word: no commit, undo, dirty, playhead, selection and marks untouched. Owed NLE-CLIP-LIST-ALL-KERNEL.
 
 /// STRIACLIPLISTALL: the most clips one `clip-list` note names (the bare window and the all note).
@@ -3412,10 +3412,10 @@ impl Face {
     /// STRIACLIPLISTALL: `clip-list <arg>`: `all` notes every track's clips under the one cap; always handled (true).
     fn clip_list_all(&mut self, arg: &[&str], reel: Option<&str>, track: Option<usize>, here: Option<i64>, marks: Option<(i64, i64)>, long: bool) -> bool { // STRIACLIPLISTREEL (SR9595): the optional reel filter (file tail); STRIACLIPLISTTRACK (SR9622): the optional track filter (file tail); STRIACLIPLISTHERE (SR9638): the optional playhead filter (file tail); STRIACLIPLISTMARKS (SR9654): the optional marks span (file tail); STRIACLIPLISTLONG (SR9672): the length flag (file tail)
         if reel.is_none() && track.is_none() && here.is_none() && marks.is_none() && !matches!(arg, ["all"]) { // STRIACLIPLISTREEL (SR9595): a reel skips the argument check (file tail); STRIACLIPLISTTRACK (SR9622): so does a track; STRIACLIPLISTHERE (SR9638): so does the playhead; STRIACLIPLISTMARKS (SR9654): so does the marks span
-            self.last_error = Some(format!("clip-list: '{}' is not all, here, marks, reel <name> or track <label> (any but reel may end in long)", arg.join(" "))); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms; STRIACLIPLISTLONG (SR9672): the optional long
+            self.last_error = Some(format!("clip-list: '{}' is not all, here, at <time>, marks, reel <name> or track <label> (any but reel may end in long)", arg.join(" "))); // STRIACLIPLISTREEL (SR9595): the refusal names the form; STRIACLIPLISTTRACK (SR9622): the three forms; STRIACLIPLISTHERE (SR9638): the four forms; STRIACLIPLISTMARKS (SR9654): the five forms; STRIACLIPLISTLONG (SR9672): the optional long; STRIACLIPLISTAT (SR9788): at <time>
             return true;
         }
-        let tl = &self.state.timeline; let head = match (reel, track, here) { (Some(r), _, _) => format!("clip-list reel {r}"), (None, Some(t), _) => format!("clip-list track {}", clip_info_track(tl, t)), (None, None, Some(_)) => "clip-list here".to_string(), (None, None, None) if marks.is_some() => "clip-list marks".to_string(), (None, None, None) => "clip-list all".to_string() }; let head = if long { format!("{head} long") } else { head }; // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTTRACK (SR9622): the track form too; STRIACLIPLISTHERE (SR9638): the here form too; STRIACLIPLISTMARKS (SR9654): the marks form too; STRIACLIPLISTLONG (SR9672): the head names long last
+        let tl = &self.state.timeline; let head = match (reel, track, here) { (Some(r), _, _) => format!("clip-list reel {r}"), (None, Some(t), _) => format!("clip-list track {}", clip_info_track(tl, t)), (None, None, Some(_)) => CLIP_LIST_HERE.to_string(), (None, None, None) if marks.is_some() => "clip-list marks".to_string(), (None, None, None) => "clip-list all".to_string() }; let head = if long { format!("{head} long") } else { head }; // STRIACLIPLISTREEL (SR9595): the head names the form; STRIACLIPLISTTRACK (SR9622): the track form too; STRIACLIPLISTHERE (SR9638): the here form too; STRIACLIPLISTMARKS (SR9654): the marks form too; STRIACLIPLISTLONG (SR9672): the head names long last; STRIACLIPLISTAT (SR9788): the here head is the one const (file tail)
         if tl.tracks.is_empty() {
             self.last_error = Some("clip-list: no such track".into());
             return true;
@@ -3618,3 +3618,60 @@ fn clip_list_total(tl: &Timeline, sum: i64, long: bool, cut: bool, whole: i64) -
 // `Face::clip_list_all`: `clip-list here: 2 clips: V1: [A 00:00:00:00]; A1: [A 00:00:00:00]`, `clip-list here: no clip`
 // over a gap. While the help shows the chord only dismisses it. A view word: no commit, undo, dirty. HELP phrases it.
 // Owed: NLE-CLIP-LIST-MARKS-KEY (a chord for `clip-list marks`), NLE-CLIP-LIST-HERE-KEY-MAC (AppKit sends no Alt chord).
+
+// ---- STRIACLIPLISTAT (LEDGER SR9788): clip-list at <time> lists the clips at a typed time (named tail block) ----
+// `clip-list at <time>` notes, across every track in track order, only the clip that plays at the typed time, through
+// THE all walk `Face::clip_list_all` given that tick as its one optional tick filter (the here form's filter
+// `clip_list_covers` over `Timeline::clip_at`; same item fn, same cap, same ` ..`, same `long`). The time is a bare tick
+// count (ASCII digits, no sign) or a non-drop `HH:MM:SS:FF` at the timeline's fps read by THE one timecode parser
+// `timeline_core::edl::parse_tc` (made `pub` by fold2's SR9465 line); a time base that is not an integer fps takes
+// ticks only. The head is the here head (`CLIP_LIST_HERE`, the one const the walk also reads) re-worded
+// `clip-list at <time>` through the chain's writer `clip_info_time` (a bare `12` reads `00:00:00:12` at 25 fps):
+// `clip-list at 00:00:00:12: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10`; a gap notes `clip-list at <time>: no clip`.
+// Square brackets keep their ONE meaning, the clip under the PLAYHEAD: a clip at the typed time is bracketed only when
+// the playhead covers it too. Refusals (note kept): `clip-list: at needs a time`, `clip-list: <s> is not a time: <the
+// parser's text>`, `clip-list: <s> is not a time: too many ticks`, `clip-list: <s> is not a tick count (the time base is
+// not an integer fps)`, and the walk's `clip-list: no such track`. A view word: no commit, undo, dirty; the playhead,
+// selection and marks are read, never written. The reader repeats SR9775's `Face::clip_pick_at` texts (a sibling
+// branch); the two become one at the fold: owed NLE-TYPED-TIME-ONE-READER. stria-view rejoins `clip-list:at:<time>`.
+
+/// STRIACLIPLISTAT: the here form's head, read by THE all walk's head line and re-worded by the at form.
+const CLIP_LIST_HERE: &str = "clip-list here";
+
+/// STRIACLIPLISTAT: a typed clip-list time as a tick: digits are ticks, else `HH:MM:SS:FF` at the timeline's fps.
+fn clip_list_at_tick(tl: &Timeline, s: &str) -> Result<i64, String> {
+    if s.bytes().all(|b| b.is_ascii_digit()) {
+        return s.parse::<i64>().map_err(|_| format!("clip-list: {s} is not a time: too many ticks"));
+    }
+    let fps = tl.fps().ok_or_else(|| format!("clip-list: {s} is not a tick count (the time base is not an integer fps)"))?;
+    timeline_core::edl::parse_tc(s, fps, 0).map_err(|e| format!("clip-list: {s} is not a time: {}", e.to_string().trim_start_matches("line 0: ")))
+}
+
+impl Face {
+    /// STRIACLIPLISTAT: `clip-list at <time>`: refuses no time or a bad one, else the tick-filtered all walk under the
+    /// at head; handled (true).
+    fn clip_list_at_word(&mut self, arg: &[&str], long: bool) -> bool {
+        if arg.is_empty() {
+            self.last_error = Some("clip-list: at needs a time".into());
+            return true;
+        }
+        let s = arg.join(" ");
+        let tick = match clip_list_at_tick(&self.state.timeline, &s) {
+            Ok(t) => t,
+            Err(e) => {
+                self.last_error = Some(e);
+                return true;
+            }
+        };
+        self.clip_list_all(&[], None, None, Some(tick), None, long);
+        if self.last_error.is_none() {
+            let when = clip_info_time(&self.state.timeline, tick);
+            if let Some(n) = self.note.as_mut() {
+                if let Some(rest) = n.strip_prefix(CLIP_LIST_HERE) {
+                    *n = format!("clip-list at {when}{rest}");
+                }
+            }
+        }
+        true
+    }
+}
