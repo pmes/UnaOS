@@ -5182,8 +5182,9 @@ impl Face {
         }
         self.autosave.ticks = 0;
         self.autosave.depth = self.state.commits();
-        let quiet = self.last_error.is_none(); match self.write_autosave(&doc) { // STRIAAUTOSAVEKEEPREAD (SR933): a keep note (no error before) repaints
-            Ok(()) => quiet && self.last_error.is_some(),
+        let noted = self.note.clone(); // SR10224: the keep is the note
+        match self.write_autosave(&doc) { // STRIAAUTOSAVEKEEPREAD (SR933): a keep note repaints
+            Ok(()) => self.note != noted,
             Err(e) => {
                 self.last_error = Some(format!("autosave: {e}"));
                 true
@@ -6218,14 +6219,12 @@ pub fn autosave_generation_path(doc: &std::path::Path, generation: usize) -> Res
 }
 
 impl Face {
-    /// STRIAAUTOSAVEKEEPREAD (SR933): name the kept file on the message row (`autosave: kept the older autosave as <name>`)
-    /// only when no message already stands there; a later failed write in the same call replaces it (the real error wins).
+    /// STRIAAUTOSAVEKEEPREAD (SR933): name the kept file (`autosave: kept the older autosave as <name>`). SR10224: the keep
+    /// is a success line, so it rides the face note and never touches `last_error`: a standing message is never replaced
+    /// and a failed write in the same call stands beside it; a `save` joins it to its own note (`save_noted`).
     fn note_keep(&mut self, keep: &std::path::Path) {
-        if self.last_error.is_some() {
-            return;
-        }
         let name = keep.file_name().map_or_else(|| keep.display().to_string(), |n| n.to_string_lossy().into_owned());
-        self.last_error = Some(format!("autosave: kept the older autosave as {name}"));
+        self.set_note(Some(format!("autosave: kept the older autosave as {name}")));
     }
 }
 
@@ -19951,13 +19950,22 @@ mod striaviewtransition_tests {
 
 impl Face {
     /// STRIASAVENOTE: [`Face::save`], and on success the save note (see the block comment); the result unchanged.
+    /// SR10224: a declined autosave kept during the save (`note_keep`) is joined to the save line, so both are said once;
+    /// a message standing on `last_error` is left for the user to read, never wiped by the success.
     fn save_noted(&mut self) -> Result<usize, String> {
         let changed = self.dirty();
+        let before = self.note.take();
         let r = self.save();
-        if r.is_ok() {
-            self.last_error = None;
-            self.note = Some(if changed { format!("save: {}{}", self.doc_info_name(), self.doc_info_holds()) } else { format!("save: {}, nothing changed", self.doc_info_name()) });
+        let keep = self.note.take();
+        if r.is_err() {
+            self.set_note(keep.or(before));
+            return r;
         }
+        let line = if changed { format!("save: {}{}", self.doc_info_name(), self.doc_info_holds()) } else { format!("save: {}, nothing changed", self.doc_info_name()) };
+        self.set_note(Some(match keep {
+            Some(k) => format!("{line}; {k}"),
+            None => line,
+        }));
         r
     }
     /// STRIASAVENOTE: the document's name, the path's last component (lossy), `untitled` without a path; the one name

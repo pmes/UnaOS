@@ -8492,7 +8492,8 @@ fn striaautosavecap_declined_autosave_kept_on_first_write() {
     for t in 1..=AUTOSAVE_EDITS as i64 {
         striaautosave_split(&mut face, t);
     }
-    assert!(face.autosave_tick(), "the keep note repaints"); assert_eq!(face.last_error.take().as_deref(), Some("autosave: kept the older autosave as cut.autosave.1.edl")); // STRIAAUTOSAVEKEEPREAD (SR933): the keep is named once
+    assert!(face.autosave_tick(), "the keep note repaints");
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("autosave: kept the older autosave as cut.autosave.1.edl"))); // STRIAAUTOSAVEKEEPREAD (SR933): the keep is named once; SR10224: a success line, on the note
     assert_eq!(std::fs::read_to_string(&keep).unwrap(), old, "the declined autosave is kept");
     assert_eq!(std::fs::read_to_string(&auto).unwrap(), edl::write(&face.state.timeline, "cut").unwrap());
     std::fs::write(&keep, "unchanged").unwrap();
@@ -8508,7 +8509,8 @@ fn striaautosavecap_declined_autosave_kept_on_save() {
     let (mut face, doc, old) = striaautosavecap_foreign("save");
     striaautosave_split(&mut face, 15);
     assert!(face.verb("save"));
-    assert_eq!(face.last_error.take().as_deref(), Some("autosave: kept the older autosave as cut.autosave.1.edl"), "save refused nothing; the keep is named"); // STRIAAUTOSAVEKEEPREAD (SR933)
+    assert_eq!(face.last_error.take(), None, "save refused nothing"); // SR10224: the keep rides the save's note
+    assert_eq!(face.note.take().as_deref(), Some("save: cut.edl, 7 clips on 2 tracks, ends at 00:00:01:10; autosave: kept the older autosave as cut.autosave.1.edl"), "the save and the keep, each said once"); // STRIAAUTOSAVEKEEPREAD (SR933)
     assert!(!autosave_path(&doc).exists(), "saved: no autosave");
     assert_eq!(std::fs::read_to_string(autosave_keep_path(&doc)).unwrap(), old, "the declined autosave is kept");
 }
@@ -9270,7 +9272,7 @@ fn striaautosavekeepread_recover_1_applies_the_kept_file() {
         striaautosave_split(&mut face, t);
     }
     assert!(face.autosave_tick(), "the keep note repaints");
-    assert_eq!(face.last_error.take().as_deref(), Some("autosave: kept the older autosave as cut.autosave.1.edl"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("autosave: kept the older autosave as cut.autosave.1.edl"))); // SR10224: a success line, on the note
     assert_eq!(std::fs::read_to_string(&keep).unwrap(), old);
     let kept = edl::parse(&old, 25).unwrap();
     let depth = face.state.undo_depth();
@@ -9316,6 +9318,7 @@ fn striaautosavekeepread_keep_note_never_hides_an_error() {
     face.last_error = Some("an earlier message".into());
     assert!(face.verb("save"));
     assert_eq!(face.last_error.take().as_deref(), Some("an earlier message"), "the keep note never replaces a standing message");
+    assert!(face.note.take().is_some_and(|l| l.ends_with("; autosave: kept the older autosave as cut.autosave.1.edl")), "the keep is still said"); // SR10224
     assert_eq!(std::fs::read_to_string(autosave_keep_path(&doc)).unwrap(), old, "kept all the same");
 }
 
