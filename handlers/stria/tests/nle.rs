@@ -29039,3 +29039,80 @@ fn striaseqholescountall_no_hold_no_count() {
     assert!(!synth.seq_count_kept(), "a movie reel on the line: no walk");
     println!("striaseqholescountall: a refuse reel or a movie reel on the line keeps no count");
 }
+// ---- STRIASEQLEASEREFUSAL (LEDGER SR9925): the sequence sites on a served face; the busy refusal reads true (named tail block) ----
+// A served face parks the decode worker's lease at every paint; `seq`, `seq-relink` and the undo that reopens a reel now
+// release it first (`bg_release`), so they land with no job running; a clone really held (a proxy build) still refuses,
+// by `SEQ_SOURCES_BUSY`, and nothing is committed. Written, not run here.
+
+/// Serve `face` as `serve` does, paint once (the lease parked) and settle the worker (no job holds a clone).
+fn striaseqleaserefusal_served(face: &mut Face) {
+    face.decode_off_thread();
+    assert!(face.bg_running());
+    let _ = face.paint();
+    face.bg_settle();
+}
+
+#[test]
+fn striaseqleaserefusal_seq_import_on_a_served_face() {
+    let (mut face, _, pat) = striaseqimport_face("seqlease-import");
+    striaseqleaserefusal_served(&mut face);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None, "the parked lease no longer refuses the import");
+    let s = face.state.timeline.source_by_reel("SHOT").expect("the new reel");
+    assert_eq!((s.id, s.duration), (SourceId(0), 3));
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    println!("striaseqleaserefusal import: served face, seq SHOT <pat> -> reel SHOT 3 ticks, one commit");
+}
+
+#[test]
+fn striaseqleaserefusal_seq_relink_on_a_served_face() {
+    let a = striaimportimagesequence_dir("seqlease-relink-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("seqlease-relink-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("seqlease-relink", &a, None);
+    striaseqleaserefusal_served(&mut face);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None, "the parked lease no longer refuses the relink");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"));
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    println!("striaseqleaserefusal relink: served face, seq-relink SEQ <b> -> `SEQ: seq 1..=3 4x4`");
+}
+
+#[test]
+fn striaseqleaserefusal_seq_follow_on_a_served_face() {
+    let a = striaimportimagesequence_dir("seqlease-follow-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("seqlease-follow-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("seqlease-follow", &a, None);
+    striaseqleaserefusal_served(&mut face);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None);
+    let _ = face.paint();
+    face.bg_settle();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error, None, "the parked lease no longer refuses the reopen");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"), "the picture follows the undone pattern");
+    println!("striaseqleaserefusal follow: served face, relink then undo -> `SEQ: seq 7..=9 4x4`");
+}
+
+/// A proxy build held at frame 3 really holds a clone of the sources: `seq` is refused by the one busy clause with its
+/// own tail, and nothing is committed; once the build ends the same word lands.
+#[test]
+fn striaseqleaserefusal_held_clone_still_refuses() {
+    let (dir, _, _, mut face, _) = striaproxyoff_face("seqlease-held");
+    let pat = striaimportimagesequence_dir("seqlease-held", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    striaseqleaserefusal_served(&mut face);
+    face.hold_proxy_at(Some(3));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("proxy") && face.proxying());
+    face.last_error = None;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error.take(), Some(format!("seq: {}; import after it ends", stria::nle_face::SEQ_SOURCES_BUSY)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "nothing committed");
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    face.last_error = None;
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert_eq!(face.last_error, None, "the build ended: the import lands");
+    assert!(face.state.timeline.source_by_reel("SHOT").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaseqleaserefusal held: proxy build holds a clone -> `seq: {}; import after it ends`", stria::nle_face::SEQ_SOURCES_BUSY);
+}
