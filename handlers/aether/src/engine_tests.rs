@@ -19156,6 +19156,78 @@ hello!</pre>
         }
         assert_eq!(live_loop_frames(&mut e, "ae:y,ae:x", 5), "ae:y,ae:x");
     }
+
+    // ---- AETHERANIMATIONDISPLAYNONESUBTREE (LEDGER SR1230): a display: none ancestor keeps its subtree's CSS animations from running (named tail block) ----
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): runs `js` on the live-loop page.
+    fn animation_display_none_subtree_eval(e: &mut crate::AetherEngine, js: &str) {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; ''")).unwrap();
+    }
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): armed: a hidden container's child ran `start:k,end:k` while hidden (the
+    /// entrance was over before the menu opened); now it logs nothing over 30 frames and `getAnimations()` is empty.
+    #[test]
+    fn animation_display_none_subtree_hidden_container_child_silent() {
+        let mut e = css_animation_restart_engine("#c { display: none } #t { height: 10px; animation: k 30ms linear }", "<div id=\"c\"><div id=\"t\"></div></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "");
+        animation_display_none_subtree_eval(&mut e, "L('n' + t.getAnimations().length)");
+        assert_eq!(live_loop_log(&e), "n0");
+    }
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): showing the container starts the child's animation once, from time 0.
+    #[test]
+    fn animation_display_none_subtree_shown_starts_once() {
+        let mut e = css_animation_restart_engine("#c { display: none } #t { height: 10px; animation: k 30ms linear }", "<div id=\"c\"><div id=\"t\"></div></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "");
+        animation_display_none_subtree_eval(&mut e, "document.getElementById('c').style.display = 'block'");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+    }
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): hiding the container mid-run cancels the child's animation once (no end);
+    /// shown again it restarts once.
+    #[test]
+    fn animation_display_none_subtree_hide_mid_run_cancels_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 10s linear }", "<div id=\"c\"><div id=\"t\"></div></div>");
+        assert_eq!(live_loop_frames(&mut e, "start:k", 60), "start:k");
+        animation_display_none_subtree_eval(&mut e, "document.getElementById('c').style.display = 'none'");
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "start:k,cancel:k");
+        animation_display_none_subtree_eval(&mut e, "document.getElementById('c').style.display = ''");
+        assert_eq!(live_loop_frames(&mut e, "-", 20), "start:k,cancel:k,start:k");
+    }
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): a grandchild three levels under the hidden container is silent; shown, it
+    /// runs once.
+    #[test]
+    fn animation_display_none_subtree_grandchild_depth_three() {
+        let mut e = css_animation_restart_engine("#c { display: none } #t { height: 10px; animation: k 30ms linear }", "<div id=\"c\"><div><section><div id=\"t\"></div></section></div></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "");
+        animation_display_none_subtree_eval(&mut e, "document.getElementById('c').style.display = 'block'");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+    }
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): an animated inline element under a hidden block container is silent.
+    #[test]
+    fn animation_display_none_subtree_inline_child_of_hidden_block() {
+        let mut e = css_animation_restart_engine("#c { display: none } #t { animation: k 30ms linear }", "<div id=\"c\"><span id=\"t\">x</span></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "");
+    }
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): an all-inline path under an inline `display: none` ancestor (`<span
+    /// style=display:none><i>`) is silent while hidden (the walk asked of the inline box itself) and starts once on show.
+    #[test]
+    fn animation_display_none_subtree_inline_path_under_hidden_span() {
+        let mut e = css_animation_restart_engine("#t { animation: k 30ms linear }", "<div id=\"c\"><span id=\"s\" style=\"display:none\"><i id=\"t\">x</i></span></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "");
+        animation_display_none_subtree_eval(&mut e, "document.getElementById('s').style.display = ''");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+    }
+
+    /// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): a `display: contents` container is not hidden: the child runs once.
+    #[test]
+    fn animation_display_none_subtree_display_contents_keeps_running() {
+        let mut e = css_animation_restart_engine("#c { display: contents } #t { height: 10px; animation: k 30ms linear }", "<div id=\"c\"><div id=\"t\"></div></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
