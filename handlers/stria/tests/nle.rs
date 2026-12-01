@@ -29008,3 +29008,41 @@ fn striaextractmarkers_face_no_marker() {
         assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (None, None, 1));
     }
 }
+
+// ---- STRIAINSERTALLAV (LEDGER SR9826): a loaded AV source's insert-all on the face (named tail block) ----
+
+/// B loaded on V1 + A1, `insert-all` at 15 (inside B[0,10)@10 on both tracks): both laid clips at 15, B's tail and the A
+/// after it moved by 50 once on both tracks, V1's laid clip selected, the playhead at 65, one undo restores.
+#[test]
+fn striainsertallav_face_av_insert_all_lays_at_the_playhead() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    face.state.seek(15);
+    assert!(face.verb("insert-all"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let (a, b) = (SourceId(0), SourceId(1));
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 5, 10), Clip::new(b, 0, 50, 15), Clip::new(b, 5, 10, 65), Clip::new(a, 23, 33, 75)];
+    assert_eq!(face.state.timeline.tracks[0].clips, want, "V1");
+    assert_eq!(face.state.timeline.tracks[1].clips, want, "A1, in sync with V1");
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 2)), 65));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl, "one undo");
+    println!("striainsertallav: B 0..50 at 15 on V1 and A1, the rest moved by 50 once");
+}
+// ---- STRIAINSERTALLRATEDROOM (LEDGER SR9841): an off-grid all-track insert refused on the face, the track named (named tail block) ----
+
+/// A1 holds B[0,10)@10 at 0.5x (covering 10..30); V1's B selected, `insert-all` at 13 would cut A1's clip off its frame grid
+/// (head ending at 12): refused whole, the message names A1, nothing changes, no undo step.
+#[test]
+fn striainsertallratedroom_face_names_the_track() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips = vec![Clip::new(SourceId(1), 0, 10, 10).at_rate(0x8000)];
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(13);
+    assert!(face.verb("insert-all"));
+    assert_eq!(face.last_error.as_deref(), Some("insert-all: A1: rate is not a positive speed (a dwell or reverse)"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striainsertallratedroom: {}", face.last_error.as_deref().unwrap_or(""));
+}
