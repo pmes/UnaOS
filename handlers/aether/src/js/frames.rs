@@ -1723,3 +1723,11 @@ pub fn install(vm: &mut Vm) {
         idl::op(vm, i.proto, "getSVGDocument", 0, iframe_content_document);
     }
 }
+
+// ---- AETHERWINDOWLOADWAITSSUBRESOURCES (LEDGER SR1236): the queued-navigation fact the window's load reads (named tail block) ----
+
+/// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): a navigation of a context under the top is queued on `NAVS` and not yet run
+/// by [`service`] (an auxiliary context's never holds the opener's load). Read by `js::loader::load_blocked`.
+pub fn navs_pending() -> bool {
+    NAVS.with(|q| q.borrow().iter().any(|n| tree::ancestors(n.ctx).contains(&TOP)))
+}
