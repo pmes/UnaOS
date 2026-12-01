@@ -2042,3 +2042,11 @@ const FONT_FACE_NET: &str = r#"
     };
 })();
 "#;
+
+// ---- AETHERIMGDENSITYDPR (LEDGER SR1242): the device pixel ratio read outside script (named tail block) ----
+
+/// AETHERIMGDENSITYDPR (SR1242): the ratio `devicePixelRatio` reports (the tab's zoom, [`set_device_pixel_ratio`]), for a
+/// non-script reader (`images::selection_environment`); the same cell, no second store.
+pub fn device_pixel_ratio() -> f64 {
+    DPR.with(|d| d.get())
+}

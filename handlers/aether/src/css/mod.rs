@@ -2396,7 +2396,70 @@ fn script_link_sheets(d: &html_core::Document, root: html_core::NodeId) -> Vec<S
 /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `sheets` with the tree's document's script-link sheets after them (Borrowed, and
 /// no walk, for every document without one).
 fn with_script_links<'a>(tree: &LayoutTree, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
-    let extra = match tree.node_map.get(&tree.root_node) {
+    with_page_links(tree.node_map.get(&tree.root_node), sheets) // AETHERPARSERLINKLIVE (SR1241): the body moved into with_page_links (the engine's other sheet readers share it)
+}
+
+// ---- AETHERPARSERLINKLIVE (LEDGER SR1241): parser <link> sheets on the per-link road: shell identity, LINKED seed, load / error, parser preload (named tail block) ----
+
+thread_local! {
+    /// AETHERPARSERLINKLIVE (SR1241): the shell's parser links of the page being loaded (`net::Page::sheet_urls`), taken by that load's seed.
+    static SHELL_LINKS: std::cell::RefCell<Vec<(String, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERPARSERLINKLIVE (SR1241): `AetherEngine::load_page`'s handoff: (fetched url, arrived) per parser stylesheet link.
+pub fn parser_links_from_shell(links: Vec<(String, bool)>) {
+    SHELL_LINKS.with(|s| *s.borrow_mut() = links);
+}
+
+/// AETHERPARSERLINKLIVE (SR1241): after the document's parse, scripts and load: each shell link pairs with the FIRST unpaired
+/// main-document `<link>` (tree order) whose resolved href is its url; an arrived text enters LINKED as a settled script link
+/// would, and the link queues `load` (arrived) or `error` (failed). Pairing is exact or not at all (the arrived count must equal
+/// `external`'s). Every parser `rel=preload as=style` link is asked through [`script_link_update`]. Answers the texts with no
+/// element (they stay positional) and makes them the page's `external_css`.
+pub fn seed_parser_links(external: &[String]) -> Vec<String> {
+    let shell = SHELL_LINKS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return external.to_vec() };
+    let doc = crate::js::dom::main_doc();
+    let links: Vec<usize> = crate::js::dom::with_doc(|d| d.descendants(html_core::NodeId(doc)).filter(|i| d.element(*i).is_some_and(|e| e.is_html("link"))).map(|i| i.0).collect());
+    let href = |l: usize| crate::js::dom::attr_value(l, "href").and_then(|h| crate::js::dom::resolve_url(crate::js::dom::node_document(l), &h));
+    let mut leftover = Vec::new();
+    if shell.is_empty() || shell.iter().filter(|s| s.1).count() != external.len() {
+        leftover = external.to_vec();
+    } else {
+        let (mut used, mut texts, mut queued) = (vec![false; links.len()], external.iter(), false);
+        for (url, ok) in shell {
+            let text = if ok { texts.next().cloned() } else { None };
+            let Some(i) = (0..links.len()).find(|&i| !used[i] && href(links[i]).as_deref() == Some(url.as_str())) else {
+                leftover.extend(text);
+                continue;
+            };
+            used[i] = true;
+            let el = links[i];
+            if let Some(t) = text {
+                let u = link_target(el).map_or(url, |t| t.0);
+                LINKED.with(|l| l.borrow_mut().push((std::rc::Rc::downgrade(&arena), el, u, t)));
+            }
+            crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+            queued = true;
+        }
+        if queued {
+            crate::js::touch();
+        }
+    }
+    for l in links {
+        if link_target(l).is_some_and(|t| t.1) {
+            script_link_update(l);
+        }
+    }
+    crate::js::page(|p| p.external_css = leftover.clone());
+    leftover
+}
+
+/// AETHERPARSERLINKLIVE (SR1241): `sheets` with `root`'s document's link sheets after them in tree order (Borrowed, and no
+/// walk, for a document without one): the composition (`with_script_links`) and the engine's other sheet readers (the
+/// `:hover` gate, the webfont restore, the kept-tree `@container` check, the `:focus-visible` table) read the same list.
+pub fn with_page_links<'a>(root: Option<&crate::dom::NodeRef>, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
+    let extra = match root {
         Some(root) if !LINKED.with(|l| l.borrow().is_empty()) => root.arena().try_borrow().map(|d| script_link_sheets(&d, root.id())).unwrap_or_default(),
         _ => Vec::new(),
     };
