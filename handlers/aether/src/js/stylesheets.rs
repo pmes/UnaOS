@@ -237,7 +237,7 @@ fn css_adopt(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 pub fn install(vm: &mut Vm) {
     crate::css::set_adopted(None, Vec::new());
     let g = vm.realm().global;
-    for (name, len, f) in [("__css_parse", 2u32, css_parse as NativeFn), ("__css_adopt", 1, css_adopt as NativeFn)] {
+    for (name, len, f) in [("__css_parse", 2u32, css_parse as NativeFn), ("__css_adopt", 1, css_adopt as NativeFn), ("__css_owned", 4, css_owned as NativeFn)] {
         let fo = vm.make_native(name, len, f, false);
         vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(fo), WC));
     }
@@ -255,6 +255,7 @@ const PRELUDE: &str = r#"
     var parse = G.__css_parse, adopt = G.__css_adopt;
     delete G.__css_parse;
     delete G.__css_adopt;
+    var owned = G.__css_owned; delete G.__css_owned; // AETHERDOCUMENTSTYLESHEETS (SR1243): a style element's sheet, published op by op
     var TOKEN = {};
     var iface = function (n, c) { Object.defineProperty(G, n, { value: c, writable: true, enumerable: false, configurable: true }); };
     var str = function (v) {
@@ -312,7 +313,7 @@ const PRELUDE: &str = r#"
     class CSSRuleDeclarations {
         constructor(tok, rule) { if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } DS.set(this, rule); }
         get cssText() { return declText(rs(DS.get(this)).decls); }
-        set cssText(v) { var r = rs(DS.get(this)); r.decls = JSON.parse(parse(str(v), 'decls')); changed(r.sheet); }
+        set cssText(v) { var r = rs(DS.get(this)); r.decls = JSON.parse(parse(str(v), 'decls')); changed(r.sheet, r.self); }
         get length() { return rs(DS.get(this)).decls.length; }
         item(i) { var d = rs(DS.get(this)).decls; i = ulong(i); return i < d.length ? d[i][0] : ''; }
         getPropertyValue(p) { p = str(p); var n = p.indexOf('--') === 0 ? p : p.toLowerCase(); var d = rs(DS.get(this)).decls.filter(function (x) { return x[0] === n; })[0]; return d ? d[1] : ''; }
@@ -328,7 +329,7 @@ const PRELUDE: &str = r#"
             if (parsed.length !== 1) { return; }
             var i = r.decls.findIndex(function (x) { return x[0] === name; });
             if (i >= 0) { r.decls[i] = parsed[0]; } else { r.decls.push(parsed[0]); }
-            changed(r.sheet);
+            changed(r.sheet, r.self);
         }
         removeProperty(p) {
             var r = rs(DS.get(this));
@@ -337,7 +338,7 @@ const PRELUDE: &str = r#"
             if (i < 0) { return ''; }
             var old = r.decls[i][1];
             r.decls.splice(i, 1);
-            changed(r.sheet);
+            changed(r.sheet, r.self);
             return old;
         }
         get parentRule() { return DS.get(this); }
@@ -348,7 +349,7 @@ const PRELUDE: &str = r#"
             var r = rs(this);
             var d = parse(str(v) + ' {}', 'rule');
             var o = d === null ? null : JSON.parse(d);
-            if (o && o.t === 'style') { r.sel = o.sel; changed(r.sheet); }
+            if (o && o.t === 'style') { r.sel = o.sel; changed(r.sheet, r.self); }
         }
         get style() { var r = rs(this); if (!r.styleObj) { r.styleObj = new CSSRuleDeclarations(TOKEN, this); } return r.styleObj; }
         set style(v) { this.style.cssText = v; }
@@ -448,7 +449,7 @@ const PRELUDE: &str = r#"
         var sheet = owner.sheetObj || owner.sheet;
         var rule = make(d, sheet, nested ? owner.self : null);
         owner.rules.splice(index, 0, rule);
-        changed(sheet);
+        changed(sheet, owner.self || { ins: index });
         return index;
     };
     var deleteFrom = function (owner, index) {
@@ -456,7 +457,7 @@ const PRELUDE: &str = r#"
         var r = owner.rules.splice(index, 1)[0];
         var s = RS.get(r);
         if (s) { s.sheet = null; s.parentRule = null; }
-        changed(owner.sheetObj || owner.sheet);
+        changed(owner.sheetObj || owner.sheet, owner.self || { del: index });
     };
 
     // ---- StyleSheet / CSSStyleSheet (CSSOM §6.1) ----------------------------------------------------
@@ -466,7 +467,7 @@ const PRELUDE: &str = r#"
         constructor(tok) { if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } }
         get type() { ss(this); return 'text/css'; }
         get href() { ss(this); return null; }
-        get ownerNode() { ss(this); return null; }
+        get ownerNode() { return ss(this).owner || null; }
         get parentStyleSheet() { ss(this); return null; }
         get title() { ss(this); return null; }
         get media() { return ss(this).media; }
@@ -564,8 +565,9 @@ const PRELUDE: &str = r#"
         var list = AD.get(G.document);
         adopt(list ? list.items.map(sheetText) : []);
     };
-    var changed = function (sheet) {
+    var changed = function (sheet, at) {
         var s = sheet && SS.get(sheet);
+        if (s && s.owner) { publish(s, at); } // AETHERDOCUMENTSTYLESHEETS (SR1243): a style element's sheet: the one op (prelude block)
         if (s && s.adopters.indexOf(G.document) >= 0) { sync(); }
     };
     var check = function (owner, v) {
@@ -655,6 +657,87 @@ const PRELUDE: &str = r#"
     adoptedAccessor(G.Document && G.Document.prototype);
     adoptedAccessor(G.ShadowRoot && G.ShadowRoot.prototype);
 
+    // ---- AETHERDOCUMENTSTYLESHEETS (LEDGER SR1243): a style element's own CSSStyleSheet (LinkStyle `sheet`), `disabled`, document.styleSheets ----
+    // The sheet is an SS record of the one CSSStyleSheet class (`owner` = the element), parsed from the element's text; a
+    // mutation reaches paint through js/cssom.rs's one style-element collector: `publish` sends ONE op per mutation
+    // (`__css_owned`: 'all' / 'ins' / 'del' / 'set' of one top-level rule's serialisation / 'clear'), never the whole sheet again.
+    var OWN = new WeakMap();
+    var cssType = function (el) { var t = el.getAttribute('type'); return t === null || t === '' || t.toLowerCase() === 'text/css'; };
+    var drop = function (el) {
+        var o = OWN.get(el);
+        if (!o) { return; }
+        var s = SS.get(o.sheet);
+        OWN.delete(el);
+        s.owner = null;
+        if (s.published) { owned(el, 'clear', 0, null); }
+    };
+    // HTML §4.2.6 "update a style block": null when not connected or not CSS; a fresh sheet when the text or media changed.
+    var ownedSheet = function (el) {
+        if (!el.isConnected || !cssType(el)) { drop(el); return null; }
+        var text = el.textContent, media = el.getAttribute('media'), o = OWN.get(el);
+        if (o && o.text === text && o.media === media) { return o.sheet; }
+        drop(el);
+        var sh = Object.create(CSSStyleSheet.prototype);
+        var rec = { rules: [], constructed: false, disallow: false, disabled: false, base: String(G.document.baseURI), document: el.ownerDocument, adopters: [], sheetObj: sh, owner: el, published: false };
+        rec.media = new MediaList(TOKEN, sh);
+        ML.get(rec.media).list = media === null ? [] : splitMedia(media);
+        SS.set(sh, rec);
+        rec.rules = JSON.parse(parse(text, 'sheet')).map(function (d) { return make(d, sh, null); });
+        OWN.set(el, { sheet: sh, text: text, media: media });
+        return sh;
+    };
+    var topOf = function (rule) { var r = RS.get(rule); while (r && r.parentRule) { rule = r.parentRule; r = RS.get(rule); } return rule; };
+    var publish = function (s, at) {
+        var el = s.owner, o = OWN.get(el);
+        if (!o || o.sheet !== s.sheetObj || el.textContent !== o.text || el.getAttribute('media') !== o.media) { return; }
+        if (s.disabled) { s.published = 'off'; owned(el, 'all', 0, []); return; }
+        if (s.published !== true || !at) { s.published = true; owned(el, 'all', 0, s.rules.map(serialize)); return; }
+        if (at.ins !== undefined) { owned(el, 'ins', at.ins, serialize(s.rules[at.ins])); return; }
+        if (at.del !== undefined) { owned(el, 'del', at.del, null); return; }
+        var i = s.rules.indexOf(topOf(at));
+        if (i >= 0) { owned(el, 'set', i, serialize(s.rules[i])); }
+    };
+    var sheetAccessor = { get: function () { return ownedSheet(this); }, enumerable: true, configurable: true };
+    [G.HTMLStyleElement, G.SVGStyleElement].forEach(function (c) { if (c) { Object.defineProperty(c.prototype, 'sheet', sheetAccessor); } });
+    if (G.HTMLStyleElement) {
+        Object.defineProperty(G.HTMLStyleElement.prototype, 'disabled', {
+            get: function () { var sh = ownedSheet(this); return sh ? SS.get(sh).disabled : false; },
+            set: function (v) { var sh = ownedSheet(this); if (sh) { sh.disabled = v; } },
+            enumerable: true, configurable: true,
+        });
+    }
+    // CSSOM §6.2 StyleSheetList, live: the document's style elements' sheets in tree order (the collector's filter).
+    var SLS = new WeakMap(), SL = new WeakMap();
+    var sheetsOf = function (doc) { var out = []; doc.querySelectorAll('style').forEach(function (el) { var sh = ownedSheet(el); if (sh) { out.push(sh); } }); return out; };
+    class StyleSheetList {
+        constructor(tok, doc) { if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } SLS.set(this, doc); }
+        get length() { return sheetsOf(SLS.get(this)).length; }
+        item(i) { var l = sheetsOf(SLS.get(this)); i = ulong(i); return i < l.length ? l[i] : null; }
+    }
+    StyleSheetList.prototype[Symbol.iterator] = function () { return sheetsOf(SLS.get(this))[Symbol.iterator](); };
+    Object.defineProperty(StyleSheetList.prototype, Symbol.toStringTag, { value: 'StyleSheetList', configurable: true });
+    iface('StyleSheetList', StyleSheetList);
+    if (G.Document) {
+        Object.defineProperty(G.Document.prototype, 'styleSheets', {
+            get: function () {
+                var doc = this, l = SL.get(doc);
+                if (l) { return l; }
+                l = new Proxy(new StyleSheetList(TOKEN, doc), {
+                    get: function (t, k) {
+                        if (typeof k === 'string' && /^(0|[1-9][0-9]*)$/.test(k)) { return sheetsOf(doc)[+k]; }
+                        var v = Reflect.get(t, k, t);
+                        return typeof v === 'function' ? v.bind(t) : v;
+                    },
+                    has: function (t, k) { return (typeof k === 'string' && /^(0|[1-9][0-9]*)$/.test(k) && +k < sheetsOf(doc).length) || Reflect.has(t, k); },
+                    getPrototypeOf: function () { return StyleSheetList.prototype; },
+                });
+                SL.set(doc, l);
+                return l;
+            },
+            enumerable: true, configurable: true,
+        });
+    }
+
     [StyleSheet, CSSStyleSheet, MediaList, CSSRule, CSSRuleList, CSSStyleRule, CSSGroupingRule, CSSConditionRule, CSSMediaRule,
      CSSSupportsRule, CSSContainerRule, CSSLayerBlockRule, CSSLayerStatementRule, CSSFontFaceRule, CSSKeyframesRule, CSSNamespaceRule,
      CSSImportRule].forEach(function (c) {
@@ -663,3 +746,32 @@ const PRELUDE: &str = r#"
     });
 })();
 "#;
+
+// ---- AETHERDOCUMENTSTYLESHEETS (LEDGER SR1243): the style-element sheet publish native (named tail block) ----
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): `__css_owned(el, op, index, text)`: one change to a style element's CSSOM-mutated sheet
+/// into js/cssom.rs's one collector (`style_om_publish`): 'all' (`text` = the top-level rule texts), 'ins' / 'set' (`text` =
+/// ONE top-level rule's serialisation at `index`), 'del' (at `index`), 'clear'; then the DOM version moves (layout follows).
+fn css_owned(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let el = super::dom::node_of(vm, &arg(vm, ctx, 0));
+    let op = string(vm, &arg(vm, ctx, 1))?;
+    let index = vm.to_number(&arg(vm, ctx, 2))? as usize;
+    let mut texts = Vec::new();
+    match arg(vm, ctx, 3) {
+        Value::Object(o) => {
+            let n = vm.get(o, &PropertyKey::from_str("length"))?;
+            let n = vm.to_number(&n)? as usize;
+            for i in 0..n {
+                let v = vm.get(o, &PropertyKey::Index(i as u32))?;
+                texts.push(string(vm, &v)?);
+            }
+        }
+        Value::Null | Value::Undefined => {}
+        v => texts.push(string(vm, &v)?),
+    }
+    if let Some(el) = el {
+        super::cssom::style_om_publish(el, &op, index, texts);
+        super::touch();
+    }
+    Ok(Value::Undefined)
+}

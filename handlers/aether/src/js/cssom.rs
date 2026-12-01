@@ -3870,12 +3870,13 @@ pub(crate) fn style_element_sheets(root: &crate::dom::NodeRef) -> Vec<String> {
         d.descendants(r)
             .filter_map(|i| d.element(i).filter(|e| e.local == "style").map(|e| (i, e)))
             .filter(|(_, e)| e.attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
-            .map(|(i, e)| (i.0, d.text_content(i), e.attr("media").map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"))))
+            .map(|(i, _)| { let (t, m) = style_source(d, i); (i.0, t, m) }) // AETHERDOCUMENTSTYLESHEETS (SR1243): one source of (text, media) (tail block)
             .collect()
     });
     styles
         .into_iter()
         .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
+        .filter_map(style_om_overlay(root)) // AETHERDOCUMENTSTYLESHEETS (SR1243): a CSSOM-mutated (or disabled) element sheet (tail block)
         .map(|(_, text, media)| match media {
             Some(m) => format!("@media {m} {{\n{text}\n}}"),
             None => text,
@@ -3954,4 +3955,87 @@ pub(crate) fn take_style_dirty_quiet() -> bool {
 #[cfg(test)]
 pub(crate) fn style_recollects() -> u64 {
     RECOLLECTS.with(|c| c.get())
+}
+
+// ---- AETHERDOCUMENTSTYLESHEETS (LEDGER SR1243): CSSOM-mutated style-element sheets in the one collector (named tail block) ----
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): a style element's sheet as CSSOM changed it: its document (`layout::doc_key`), the
+/// element, the (text, media) the sheet was created from (the collector applies it only while they still hold: a text or
+/// media change recreates the sheet, HTML §4.2.6), and its top-level rule texts (empty: disabled, or every rule deleted).
+struct StyleOm {
+    doc: usize,
+    el: usize,
+    src: (String, Option<String>),
+    rules: Vec<String>,
+}
+
+thread_local! {
+    static STYLE_OM: std::cell::RefCell<Vec<StyleOm>> = const { std::cell::RefCell::new(Vec::new()) };
+    static STYLE_OM_RULES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): style element `id`'s (text, media) as the collector reads them: `media` trimmed, None
+/// when empty or `all`.
+fn style_source(d: &html_core::Document, id: NodeId) -> (String, Option<String>) {
+    let media = d.element(id).and_then(|e| e.attr("media")).map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"));
+    (d.text_content(id), media)
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): stylesheets.rs `__css_owned`: ONE op on element `el`'s published sheet in the page's
+/// document — "all" (the rule texts, the source taken now), "ins" / "set" (one rule text at `index`), "del", "clear" — then
+/// SR1240's dirty flag: the next relayout re-collects once however many ops a task sent.
+pub(crate) fn style_om_publish(el: usize, op: &str, index: usize, texts: Vec<String>) {
+    let Some(doc) = style_doc_key() else { return };
+    STYLE_OM_RULES.with(|c| c.set(c.get() + texts.len() as u64));
+    let src = (op == "all").then(|| with_doc(|d| style_source(d, NodeId(el))));
+    STYLE_OM.with(|m| {
+        let mut m = m.borrow_mut();
+        let at = m.iter().position(|o| o.doc == doc && o.el == el);
+        match (op, at, src) {
+            ("all", at, Some(src)) => {
+                let o = StyleOm { doc, el, src, rules: texts };
+                match at {
+                    Some(i) => m[i] = o,
+                    None => m.push(o),
+                }
+            }
+            ("clear", Some(i), _) => {
+                m.swap_remove(i);
+            }
+            (_, Some(i), _) => {
+                let rules = &mut m[i].rules;
+                let text = texts.into_iter().next().unwrap_or_default();
+                match op {
+                    "ins" if index <= rules.len() => rules.insert(index, text),
+                    "del" if index < rules.len() => {
+                        rules.remove(index);
+                    }
+                    "set" if index < rules.len() => rules[index] = text,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    });
+    mark_style_dirty();
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): the collector's overlay for `root`'s document: each element's published rules joined
+/// ONCE per collection; an element whose (text, media) still match its sheet's source paints the sheet (nothing when empty).
+pub(crate) fn style_om_overlay(root: &crate::dom::NodeRef) -> impl FnMut((usize, String, Option<String>)) -> Option<(usize, String, Option<String>)> {
+    let doc = crate::layout::doc_key(root);
+    let mine: Vec<(usize, (String, Option<String>), String)> =
+        STYLE_OM.with(|m| m.borrow().iter().filter(|o| Some(o.doc) == doc).map(|o| (o.el, o.src.clone(), o.rules.join("\n"))).collect());
+    move |(el, text, media)| match mine.iter().find(|(e, (t, m), _)| *e == el && *t == text && *m == media) {
+        Some((_, _, sheet)) if sheet.is_empty() => None,
+        Some((_, _, sheet)) => Some((el, sheet.clone(), media)),
+        None => Some((el, text, media)),
+    }
+}
+
+/// AETHERDOCUMENTSTYLESHEETS (SR1243): the rule texts `__css_owned` received on this thread (each one a rule the prelude
+/// serialised for an op; tests).
+#[cfg(test)]
+pub(crate) fn style_om_rules() -> u64 {
+    STYLE_OM_RULES.with(|c| c.get())
 }
