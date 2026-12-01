@@ -12378,6 +12378,8 @@ struct EntryEd {
     back: Option<(usize, String)>,
     /// While Tab cycles: the typed prefix and the match index shown.
     tab: Option<(String, usize)>,
+    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the line the Seq File press opened, the offered run's index, the run count and its file count.
+    seq_offer: Option<(String, usize, usize, u64)>,
 }
 
 /// AppKit's private-use key characters as the GTK key names the entry reads; `None` for any other char.
@@ -14678,8 +14680,9 @@ fn hint_list<S: AsRef<str>>(m: &[S]) -> Option<String> {
 
 impl Face {
     /// STRIAENTRYHINT (SR9193): what the word under the entry's caret can be (see the block comment); `None` while the
-    /// entry is closed or holds nothing but whitespace, and when nothing is known.
+    /// entry is closed or holds nothing but whitespace, and when nothing is known; first the Seq File offer's run note (STRIASEQFACEDIALOGSCANCOUNT SR10032, file tail).
     pub fn entry_hint(&self) -> Option<String> {
+        if let Some(h) = self.seq_offer_hint() { return Some(h); } // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's place and the press-again cycle while the entry holds the offered line (file tail)
         let e = self.entry.as_deref().filter(|e| !e.trim().is_empty())?;
         let n = e.chars().count();
         let at = self.entry_ed.caret.unwrap_or(n).min(n);
@@ -20143,8 +20146,9 @@ impl Face {
         self.entry_open(&format!("enter seq {reel}"));
         self.entry_ed.caret = None;
         if let Some(d) = folder {
-            self.entry_insert(&format!("{}/{}", d.display(), offer.as_deref().unwrap_or(""))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
+            self.entry_insert(&format!("{}/{}", d.display(), offer.as_ref().map_or("", |o| o.0.as_str()))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
         }
+        self.seq_offer_keep(offer.map(|o| (o.1, o.2, o.3))); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's index and counts for the entry hint, None with no offer (file tail)
         self.last_error = None;
         Some(true)
     }
@@ -20178,8 +20182,8 @@ mod striaseqfacedialog_tests {
 // run (timeline_core `seq::dir_runs`: byte order of the stem, then the suffix; the largest run is not first), so Return
 // imports it as is through SR9122's unchanged `seq`. A press again while the line holds run i's offer offers run i + 1,
 // wrapping. No run, or no document: the line is SR9961's, byte for byte. A view word still: nothing is committed.
-// While a run is offered nothing on the face says how many runs there are or that a press again shows the next: the open
-// entry line wins the message row, so the cycle is not discoverable from the glass (owed NLE-SEQ-FACE-DIALOG-SCAN-COUNT).
+// While a run is offered the open entry line wins the message row; the run's place, the counts and the press-again cycle
+// show on the dim entry hint after it (NLE-SEQ-FACE-DIALOG-SCAN-COUNT, BUILT by STRIASEQFACEDIALOGSCANCOUNT SR10032).
 // The folder reader `dir_names` repeats add_sequence's three steps (owed NLE-SEQ-DIR-NAMES-LIFT). No lock: face-thread fields.
 
 /// STRIASEQFACEDIALOGSCAN (SR10014): the entry names directly in `dir`, in the order `read_dir` gives them. It repeats
@@ -20201,18 +20205,18 @@ fn seq_run_pattern(stem: &str, width: usize, suffix: &str) -> String {
 
 impl Face {
     /// STRIASEQFACEDIALOGSCAN (SR10014): the pattern the Seq File press offers for `dir`: the run after the one the open
-    /// entry line holds as `seq <reel> <dir>/<pattern>` (wrapping), else the first run; `None` when `dir` holds no run.
-    fn seq_scan_offer(&self, dir: &std::path::Path, reel: &str) -> Option<String> {
+    /// entry line holds as `seq <reel> <dir>/<pattern>` (wrapping), else the first run; `None` when `dir` holds no run. With the run's index, the run count and the run's file count (STRIASEQFACEDIALOGSCANCOUNT SR10032).
+    fn seq_scan_offer(&self, dir: &std::path::Path, reel: &str) -> Option<(String, usize, usize, u64)> {
         let names = dir_names(dir);
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let pats: Vec<String> = timeline_core::seq::dir_runs(&refs).iter().map(|r| seq_run_pattern(&r.0, r.1, &r.2)).collect();
+        let pats: Vec<(String, u64)> = timeline_core::seq::dir_runs(&refs).iter().map(|r| (seq_run_pattern(&r.0, r.1, &r.2), r.3)).collect(); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): each pattern with its file count
         if pats.is_empty() {
             return None;
         }
         let base = format!("seq {reel} {}/", dir.display());
-        let shown = self.entry.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q == p));
+        let shown = self.entry.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q.0 == p)); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the pattern of the pair
         let i = shown.map_or(0, |k| (k + 1) % pats.len());
-        Some(pats[i].clone())
+        Some((pats[i].0.clone(), i, pats.len(), pats[i].1)) // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the index, run count and file count for the hint
     }
 }
 
@@ -20226,5 +20230,77 @@ mod striaseqfacedialogscan_tests {
         assert_eq!(seq_run_pattern("frame_", 4, ".png"), "frame_%04d.png");
         assert_eq!(seq_run_pattern("shot", 0, ".jpg"), "shot%d.jpg");
         assert_eq!(seq_run_pattern("", 4, ".PNG"), "%04d.PNG");
+    }
+}
+
+// ---- STRIASEQFACEDIALOGSCANCOUNT (LEDGER SR10032): the offered run's count on the entry hint (named tail block) ----
+// SR10014's row owed showing the run count and the press-again cycle while a run is offered (NLE-SEQ-FACE-DIALOG-SCAN-COUNT,
+// BUILT here). The open entry line wins the message row, and for the offered `seq` line STRIAENTRYHINT's dim hint was empty,
+// so the note paints there, after the typed line on the same row: `run <i> of <n> runs, <f> files; Seq File again: the next`
+// (`1 run, <f> files` for a single run, where a press again re-offers it). The press keeps (the line it opened, the run's
+// index, the run count, the run's file count) in `EntryEd.seq_offer`; the note stands only while the entry holds exactly that
+// line, so a typed char, BackSpace, Tab or a recall falls back to SR9193's hint, and nothing paints with the entry closed:
+// every picture with the entry closed is byte-identical. A view note: no undo step, the document clean, last_error untouched.
+// On a narrow row a long folder path pushes the hint to an ellipsis or off the row, so the count can still be hidden (kept
+// owed NLE-ENTRY-HINT-ELIDE). No lock: face-thread fields.
+
+/// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the cycle phrase of the offered run's note, naming the button the person presses.
+const SEQ_OFFER_AGAIN: &str = "Seq File again: the next";
+
+/// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the note for run `i` (0-based) of `n` runs holding `files` files.
+fn seq_offer_text(i: usize, n: usize, files: u64) -> String {
+    let f = format!("{files} file{}", if files == 1 { "" } else { "s" });
+    if n <= 1 {
+        format!("1 run, {f}")
+    } else {
+        format!("run {} of {n} runs, {f}; {SEQ_OFFER_AGAIN}", i + 1)
+    }
+}
+
+impl Face {
+    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): keep the offer the Seq File press just opened (the entry line as it stands, with
+    /// `at` = (index, run count, file count)); `None` clears it.
+    fn seq_offer_keep(&mut self, at: Option<(usize, usize, u64)>) {
+        let line = self.entry.clone().unwrap_or_default();
+        self.entry_ed.seq_offer = at.map(|(i, n, f)| (line, i, n, f));
+    }
+    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's note while the open entry holds exactly the offered line;
+    /// `None` otherwise.
+    fn seq_offer_hint(&self) -> Option<String> {
+        let (line, i, n, f) = self.entry_ed.seq_offer.as_ref()?;
+        (self.entry.as_deref() == Some(line.as_str())).then(|| seq_offer_text(*i, *n, *f))
+    }
+}
+
+#[cfg(test)]
+mod striaseqfacedialogscancount_tests {
+    use super::*;
+
+    /// The note names the run's place, both counts (pluralised) and the button; one run has no cycle phrase.
+    #[test]
+    fn striaseqfacedialogscancount_text() {
+        assert_eq!(seq_offer_text(0, 2, 3), "run 1 of 2 runs, 3 files; Seq File again: the next");
+        assert_eq!(seq_offer_text(1, 3, 1), "run 2 of 3 runs, 1 file; Seq File again: the next");
+        assert_eq!(seq_offer_text(0, 1, 3), "1 run, 3 files");
+        assert!(seq_offer_text(0, 2, 2).ends_with(SEQ_OFFER_AGAIN));
+    }
+
+    /// The hint shows the note only while the entry holds the kept line: a typed char falls back (None for a seq line),
+    /// closed is None; nothing commits.
+    #[test]
+    fn striaseqfacedialogscancount_hint_only_on_the_offered_line() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.seq_offer_keep(Some((0, 2, 3)));
+        assert_eq!(f.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"));
+        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.pngx"));
+        assert_eq!(f.entry_hint(), None);
+        f.entry = None;
+        assert_eq!(f.entry_hint(), None);
+        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.seq_offer_keep(None);
+        assert_eq!(f.entry_hint(), None);
+        assert_eq!(f.state.undo_depth(), 0);
     }
 }
