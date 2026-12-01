@@ -1136,7 +1136,7 @@ mod striaexportframe_tests {
         assert_eq!(face.frame_message(), Some("frame: reel-00-00-00-00.png"));
         assert_eq!(frame_json(&face), format!(",\"frame\":\"{}\"", png.display()));
         std::fs::remove_file(&png).unwrap();
-        assert_eq!(drive(&mut face, "frame"), vec!["frame: reel-00-00-00-00.png".to_string()]);
+        assert_eq!((drive(&mut face, "frame"), face.note.as_deref()), (Vec::<String>::new(), Some("frame: reel-00-00-00-00.png"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
         assert!(png.exists());
         assert_eq!(frame_json(&face), format!(",\"frame\":\"{}\"", png.display()), "the key outlives the taken message");
         let (tl, src) = nle_face::synth_fixture();
@@ -1176,12 +1176,12 @@ mod striamarkers_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(markers_json(&face), "");
-        assert_eq!(drive(&mut face, "mark"), vec!["marked M1 at 00:00:00:00".to_string()]);
+        assert_eq!((drive(&mut face, "mark"), face.note.as_deref()), (Vec::<String>::new(), Some("marked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"}]"#);
-        assert_eq!(drive(&mut face, "ruler:12,mark"), vec!["marked M2 at 00:00:00:12".to_string()]);
+        assert_eq!((drive(&mut face, "ruler:12,mark"), face.note.as_deref()), (Vec::<String>::new(), Some("marked M2 at 00:00:00:12")));
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":12,"name":"M2"}]"#);
         println!("striamarkers witness: {}", markers_json(&face));
-        assert_eq!(drive(&mut face, "unmark,ruler:0,unmark"), vec!["unmarked M2 at 00:00:00:12".to_string(), "unmarked M1 at 00:00:00:00".to_string()]);
+        assert_eq!((drive(&mut face, "unmark,ruler:0,unmark"), face.note.as_deref()), (Vec::<String>::new(), Some("unmarked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the ruler click clears the first unmark's note (`laid_clear`), the last one stands
         assert_eq!(markers_json(&face), "");
     }
 }
@@ -2747,12 +2747,12 @@ mod striamarkersmore_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut face, "mark").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark"));
-        assert_eq!(drive(&mut face, "mark:Intro"), vec!["marked Intro at 00:00:00:00".to_string()]);
-        assert_eq!(drive(&mut face, "ruler:12,mark:Outro"), vec!["marked Outro at 00:00:00:12".to_string()]);
-        assert_eq!(drive(&mut face, "mark:Opening"), vec!["renamed Outro to Opening at 00:00:00:12".to_string()]);
+        assert_eq!((drive(&mut face, "mark:Intro"), face.note.as_deref()), (Vec::<String>::new(), Some("marked Intro at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
+        assert_eq!((drive(&mut face, "ruler:12,mark:Outro"), face.note.as_deref()), (Vec::<String>::new(), Some("marked Outro at 00:00:00:12")));
+        assert_eq!((drive(&mut face, "mark:Opening"), face.note.as_deref()), (Vec::<String>::new(), Some("renamed Outro to Opening at 00:00:00:12")));
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"Intro"},{"t":12,"name":"Opening"}]"#);
         println!("striamarkersmore witness: {}", markers_json(&face));
-        assert_eq!(drive(&mut face, "unmark all"), vec!["unmarked 2 markers".to_string()]);
+        assert_eq!((drive(&mut face, "unmark all"), face.note.as_deref()), (Vec::<String>::new(), Some("unmarked 2 markers")));
         assert_eq!(markers_json(&face), "");
     }
 }
@@ -8569,5 +8569,23 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIAFACENOTEUSERS (LEDGER SR9938): the marker words' success line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenoteusers_tests {
+    use super::*;
+
+    /// `mark` leaves no error and the line carries `"note":"marked M1 at 00:00:00:00"`; `unmark` with no marker is an error.
+    #[test]
+    fn striafacenoteusers_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "mark"), Vec::<String>::new());
+        assert_eq!(note_json(&face), r#","note":"marked M1 at 00:00:00:00""#);
+        assert_eq!(drive(&mut face, "unmark,unmark"), vec!["unmark: no marker at 00:00:00:00".to_string()]);
+        assert_eq!(note_json(&face), "");
+        println!("striafacenoteusers witness: mark -> note; unmark of nothing -> errors");
     }
 }

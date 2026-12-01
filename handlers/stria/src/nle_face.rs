@@ -3230,7 +3230,7 @@ impl Face {
         match save_frame(&self.state.timeline, &self.sources, ph, &path) {
             Ok(_) => {
                 let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                self.last_error = Some(format!("frame: {name}"));
+                self.track_gain_note(Some(format!("frame: {name}"))); // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
                 self.frame_saved = Some(path);
             }
             Err(e) => {
@@ -3240,9 +3240,9 @@ impl Face {
         }
         Some(true)
     }
-    /// The message while it is a `frame` line (`frame: <name>` or `frame: <why>`).
+    /// The message while it is a `frame` line (`frame: <why>` on `last_error`, `frame: <name>` on the note since SR9938).
     pub fn frame_message(&self) -> Option<&str> {
-        self.last_error.as_deref().filter(|m| m.starts_with("frame: "))
+        self.last_error.as_deref().filter(|m| m.starts_with("frame: ")).or_else(|| self.note.as_deref().filter(|m| m.starts_with("frame: "))) // STRIAFACENOTEUSERS (SR9938): a saved frame's line is the note
     }
     /// The file the last `frame` verb wrote (`None` on a fresh face or after a refused `frame`).
     pub fn frame_saved(&self) -> Option<&std::path::Path> {
@@ -3586,7 +3586,7 @@ pub fn speed_verb(st: &mut EditorState, v: &str) -> Result<(), EditError> {
 
 // ---- STRIAMARKERS (LEDGER SR835): the marker words' message line (named tail block) ----
 // `mark [<name>]` / `unmark` (the Mark / Unmark buttons, the `m` key) are timeline_core's `EditorState::verb` words (ONE commit
-// each); the face only words THE message (`last_error`) around them: `marked <name> at <tc>`, `unmarked <name> at <tc>`,
+// each); the face only words THE message around them (a success on the face note since SR9938, a refusal on `last_error`): `marked <name> at <tc>`, `unmarked <name> at <tc>`,
 // `mark: <name> is already at <tc>`, `unmark: no marker at <tc>` (tc the playhead's `HH:MM:SS:FF`, its tick when the rate is
 // not an integer fps).
 
@@ -3600,7 +3600,8 @@ impl Face {
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone()); let count = self.state.timeline.markers.len(); // STRIAMARKERRENAME (SR895): the count `unmark all` reports
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         let now = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
-        self.last_error = Some(match (word, r, before) {
+        let ok = r.is_ok(); // STRIAFACENOTEUSERS (SR9938): a success goes to the note (file tail)
+        let line = match (word, r, before) {
             (timeline_core::editor::MarkerWord::Mark(Some(_)), Ok(()), Some(b)) => format!("renamed {b} to {} at {tc}", now.clone().unwrap_or_default()), // STRIAMARKERRENAME (SR895)
             (timeline_core::editor::MarkerWord::Mark(_), Ok(()), _) => format!("marked {} at {tc}", now.unwrap_or_default()),
             (timeline_core::editor::MarkerWord::Unmark, Ok(()), b) => format!("unmarked {} at {tc}", b.unwrap_or_default()),
@@ -3609,7 +3610,12 @@ impl Face {
             (timeline_core::editor::MarkerWord::UnmarkAll, Ok(()), _) => format!("unmarked {count} markers"), // STRIAMARKERRENAME (SR895)
             (timeline_core::editor::MarkerWord::UnmarkAll, Err(EditError::Marker), _) => "unmark all: no markers".to_string(), // STRIAMARKERRENAME (SR895)
             (_, Err(e), _) => format!("{}: {e}", v.trim()),
-        });
+        };
+        if ok { // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
+            self.track_gain_note(Some(line));
+        } else {
+            self.last_error = Some(line);
+        }
         Some(true)
     }
 }
@@ -6152,7 +6158,7 @@ impl Face {
 // ---- STRIATRACKORDERKEYS (LEDGER SR922): track-up / track-down name the move on the message row (named tail block) ----
 // `Alt+Up` / `Alt+Down` (KEYS rows, HELP phrases) and the two transport words reach `Face::verb`, whose first line hands them
 // here: the ONE dispatch (`EditorState::verb` -> `move_track`, one commit) runs, a refusal is `<word>: <why>` as before, and a
-// move is named on the message row from the state after it (`EditorState::track_move_line`: `track-up: V2 above V1`).
+// move is named on the message row from the state after it (`EditorState::track_move_line`: `track-up: V2 above V1`; the face note since SR9938).
 impl Face {
     /// The `track-up` / `track-down` words; `None` for any other word.
     fn track_order_word(&mut self, v: &str) -> Option<bool> {
@@ -6162,7 +6168,7 @@ impl Face {
             _ => return None,
         };
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
-            Ok(()) => self.last_error = self.state.track_move_line(up),
+            Ok(()) => self.track_gain_note(self.state.track_move_line(up)), // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
@@ -20110,5 +20116,19 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIAFACENOTEUSERS (LEDGER SR9938): synchronous word successes on the face note (named tail block) ----
+// SR980 owed NLE-FACE-NOTE-USERS: success lines that rode `last_error` (the road `serve` warns on and the witness lists under
+// errors). `track-up` / `track-down` (SR922), the marker words (SR835 / SR895) and `frame` (SR830) now write their success
+// line, its text unchanged, through SR9243's one writer `set_note` with `last_error` cleared; a refusal stays on `last_error`.
+// FOLD NOTE: the fn below is SR9880 / SR9893's `track_gain_note`, same name, signature and body, written here because those
+// branches are not ancestors of this cut; the fold keeps ONE copy.
+impl Face {
+    /// STRIATRACKGAINMSG (SR9880): the success line of a track or clip gain word, built by its caller, on the note.
+    fn track_gain_note(&mut self, line: Option<String>) {
+        self.last_error = None;
+        self.set_note(line);
     }
 }

@@ -3703,7 +3703,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
     let named = dir.join("named frame.png");
     assert!(face.verb(&format!("frame {}", named.display())));
     assert!(named.exists());
-    assert_eq!(face.last_error.take().as_deref(), Some("frame: named frame.png"));
+    assert_eq!(face.note.take().as_deref(), Some("frame: named frame.png"));
     assert!(face.verb("frame /nonexistent-striaexportframe/x.png"));
     let e = face.last_error.take().unwrap_or_default();
     assert!(e.starts_with("frame: /nonexistent-striaexportframe/x.png: "), "{e}");
@@ -4506,7 +4506,7 @@ fn striamarkers_face_words_messages_and_undo() {
     let mut f = striamarkers_face();
     f.state.seek(12);
     assert!(f.verb("mark"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:12"));
+    assert_eq!(f.note.take().as_deref(), Some("marked M1 at 00:00:00:12"));
     assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "M1".into(), colour: 0, len: 0 }]);
     assert_eq!(f.state.undo_depth(), 1);
     assert!(f.dirty(), "a marker dirties the document");
@@ -4515,14 +4515,14 @@ fn striamarkers_face_words_messages_and_undo() {
     assert_eq!((f.state.timeline.markers.len(), f.state.undo_depth()), (1, 1));
     f.state.seek(30);
     assert!(f.verb("mark Intro \"one\""));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked Intro \"one\" at 00:00:01:05"));
+    assert_eq!(f.note.take().as_deref(), Some("marked Intro \"one\" at 00:00:01:05"));
     assert_eq!(f.state.timeline.marker_at(30).map(|m| m.name.as_str()), Some("Intro \"one\""));
     assert!(f.verb("undo"));
     assert!(f.state.timeline.marker_at(30).is_none(), "undo removes the marker");
     assert!(f.verb("redo"));
     assert!(f.state.timeline.marker_at(30).is_some(), "redo restores it");
     assert!(f.verb("unmark"));
-    assert_eq!(f.last_error.take().as_deref(), Some("unmarked Intro \"one\" at 00:00:01:05"));
+    assert_eq!(f.note.take().as_deref(), Some("unmarked Intro \"one\" at 00:00:01:05"));
     assert!(f.verb("unmark"));
     assert_eq!(f.last_error.take().as_deref(), Some("unmark: no marker at 00:00:01:05"));
     f.state.seek(5);
@@ -4539,7 +4539,7 @@ fn striamarkers_face_words_messages_and_undo() {
 fn striamarkers_m_key_and_help_row() {
     let mut f = striamarkers_face();
     assert!(f.on(&bandy::SMessage::BrowserText("m".into())));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:00"));
+    assert_eq!(f.note.take().as_deref(), Some("marked M1 at 00:00:00:00"));
     assert_eq!(f.state.timeline.markers.len(), 1);
     assert!(!f.on(&bandy::SMessage::BrowserText("M".into())));
     assert!(KEYS.contains(&("m", "mark")) && VERBS.contains(&"mark") && VERBS.contains(&"unmark"));
@@ -6030,7 +6030,7 @@ fn striatrackreorder_track_up_is_one_commit_and_the_selection_follows() {
     let (mut face, tl) = striatrackreorder_face();
     let clip = face.state.selected().unwrap();
     assert!(face.verb("track-up"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-up: V2 above V1")); // STRIATRACKORDERKEYS (SR922): the move is named on the message row
+    assert_eq!(face.note.take().as_deref(), Some("track-up: V2 above V1")); // STRIATRACKORDERKEYS (SR922): the move is named on the message row
     assert_eq!(face.state.timeline, tl.swap_track(2, true).unwrap());
     assert_eq!(face.state.selection, Some((0, 0)), "the selection moved with the track");
     assert_eq!(face.state.set, vec![(0, 0)]);
@@ -6425,9 +6425,9 @@ fn striamarkerrename_named_mark_on_a_taken_tick_renames() {
     let mut f = striamarkers_face();
     f.state.seek(12);
     assert!(f.verb("mark"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked M1 at 00:00:00:12"));
+    assert_eq!(f.note.take().as_deref(), Some("marked M1 at 00:00:00:12"));
     assert!(f.verb("mark Intro"));
-    assert_eq!(f.last_error.take().as_deref(), Some("renamed M1 to Intro at 00:00:00:12"));
+    assert_eq!(f.note.take().as_deref(), Some("renamed M1 to Intro at 00:00:00:12"));
     assert_eq!(f.state.timeline.markers, vec![timeline_core::Marker { at: 12, name: "Intro".into(), colour: 0, len: 0 }]);
     assert_eq!(f.state.undo_depth(), 2);
     let edl = edl::write(&f.state.timeline, "T").unwrap();
@@ -6455,7 +6455,7 @@ fn striamarkerrename_unmark_all_in_one_commit() {
     f.last_error = None;
     assert_eq!(f.state.undo_depth(), 2);
     assert!(f.verb("unmark all"));
-    assert_eq!(f.last_error.take().as_deref(), Some("unmarked 2 markers"));
+    assert_eq!(f.note.take().as_deref(), Some("unmarked 2 markers"));
     assert!(f.state.timeline.markers.is_empty());
     assert_eq!(f.state.undo_depth(), 3);
     assert!(f.verb("undo"));
@@ -8530,10 +8530,10 @@ fn striatrackorderkeys_alt_keys_move_and_name_the_move() {
     assert_eq!(face.state.selection, Some((0, 0)));
     assert_eq!(face.state.undo_depth(), 1, "ONE undo step");
     assert_eq!(face.message_text().as_deref(), Some("track-up: V2 above V1"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-up: V2 above V1"));
+    assert_eq!(face.note.take().as_deref(), Some("track-up: V2 above V1"));
     assert!(striatrackorderkeys_key(&mut face, "Alt+Down"));
     assert_eq!(face.state.timeline, tl);
-    assert_eq!(face.last_error.take().as_deref(), Some("track-down: V1 below V2"));
+    assert_eq!(face.note.take().as_deref(), Some("track-down: V1 below V2"));
     assert_eq!(face.state.undo_depth(), 2);
     println!("striatrackorderkeys: Alt+Up -> \"track-up: V2 above V1\", Alt+Down -> \"track-down: V1 below V2\"");
 }
@@ -8791,7 +8791,7 @@ fn striamarkerjumpkeys_message_names_where_it_landed() {
     let mut f = striamarkerjumpkeys_face();
     f.state.seek(30);
     assert!(f.verb("mark Intro"));
-    assert_eq!(f.last_error.take().as_deref(), Some("marked Intro at 00:00:01:05"));
+    assert_eq!(f.note.take().as_deref(), Some("marked Intro at 00:00:01:05"));
     let depth = f.state.undo_depth();
     f.state.seek(0);
     assert!(f.verb("marker+"));
@@ -10818,7 +10818,7 @@ fn striamarkersmore_alt_m_unmarks_all_and_help_row() {
     let depth = f.state.undo_depth();
     assert!(!f.on(&bandy::SMessage::BrowserText("Alt+m".into())), "a named key, not text");
     assert!(f.on(&bandy::SMessage::BrowserKey("Alt+m".into())));
-    assert_eq!(f.last_error.take().as_deref(), Some("unmarked 2 markers"));
+    assert_eq!(f.note.take().as_deref(), Some("unmarked 2 markers"));
     assert!(f.state.timeline.markers.is_empty());
     assert_eq!(f.state.undo_depth(), depth + 1);
     assert!(f.verb("undo"));
@@ -22514,7 +22514,7 @@ fn striajumptcone_face_tc_is_the_core_rule() {
     assert_eq!(tc(&f, 10), "00:00:00:10");
     f.state.seek(12);
     assert!(f.verb("mark"));
-    assert_eq!(f.last_error.take(), Some(format!("marked M1 at {}", tc(&f, 12))));
+    assert_eq!(f.note.take(), Some(format!("marked M1 at {}", tc(&f, 12))));
     assert_eq!(tc(&f, 12), "00:00:00:12");
     println!("striajumptcone: mark / cut+ / marker colour timecodes are editor::jump_tc");
 }
@@ -28815,4 +28815,28 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+
+// ---- STRIAFACENOTEUSERS (LEDGER SR9938): synchronous word successes on the face note (named tail block) ----
+/// `track-up`, the marker words and `frame` write their success line (text unchanged) on the face note with `last_error`
+/// cleared; each refusal stays on `last_error` and leaves no note.
+#[test]
+fn striafacenoteusers_successes_on_note() {
+    let (mut face, _) = striatrackreorder_face();
+    assert!(face.verb("track-up"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("track-up: V2 above V1")));
+    face.state.select_at(0, 5).unwrap();
+    assert!(face.verb("track-up"));
+    assert_eq!((face.last_error.take(), face.note.take()), (Some(format!("track-up: {}", EditError::NoTrack)), None));
+    let mut f = striamarkers_face();
+    f.state.seek(12);
+    assert!(f.verb("mark"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("marked M1 at 00:00:00:12")));
+    assert!(f.verb("unmark"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("unmarked M1 at 00:00:00:12")));
+    assert!(f.verb("unmark"));
+    assert_eq!((f.last_error.take().as_deref(), f.note.take()), (Some("unmark: no marker at 00:00:00:12"), None));
+    assert!(f.verb("frame"));
+    assert_eq!((f.last_error.take().as_deref(), f.note.take()), (Some("frame: no file (no document path)"), None));
+    println!("striafacenoteusers: track-up / mark / unmark successes on the note; their refusals on last_error");
 }
