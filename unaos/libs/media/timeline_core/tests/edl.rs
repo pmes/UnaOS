@@ -1391,7 +1391,7 @@ fn striasnapshotedl_write_parse_kept() {
     assert_eq!(edl::parse_kept(&again, 25), Err(EdlError::Syntax { line: again.lines().count() }), "a name seen again");
     let mut long = Timeline::new(25);
     long.add_source("L", 1500);
-    let lt = edl::write_kept(&main, "D", &[("long".to_string(), long.clone())]).unwrap();
+    let lt = edl::write_kept(&v, "D", &[("long".to_string(), long.clone())]).unwrap(); // `v`: every event inside the first second, so its frames read the same at 30 as at 25 (`main`'s event 005 at 00:00:01:08 does not)
     assert!(lt.contains("* UNA SNAPSHOT \"long\" * UNA SOURCE L 00:01:00:00\n"), "{lt}");
     let dropped = lt.replacen("FCM: NON-DROP FRAME\n* UNA FPS 25\n", "FCM: DROP FRAME\n* UNA FPS 30\n", 1);
     assert!(edl::parse(&dropped, 25).is_ok(), "relabel leaves a version's 00:01:00:00 (a skipped drop label) alone");
