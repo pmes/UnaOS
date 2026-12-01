@@ -520,7 +520,7 @@ pub fn verdicts_selftest() {
 // SMALLFIX7 (rmbp-ledger B501) — TAIL-APPENDED. Flight 27 read `VERDICTS: before_deferred=29 -> FAIL` and the wire
 // had NO `TESTS: deferred=` line: the announce waited on `SRC_DESK`, which `u8x_launcher` signalled, and BOOTVERDICTS
 // moved that chain behind `tests ladder` — so `tally` counted the whole session, the seat's own `tests` runs
-// included. Now `ladder_arm` signals the source, the window also closes at the first `tests` run, `tests verdicts`
+// included. Now `ladder_register` signals the source, the window also closes at the first `tests` run, `tests verdicts`
 // names what it counted, and the six lines the boot itself printed (TPMODE, FIRSTUSER, INPUTSTALL, DESKTOPBUILT,
 // the wifi6 S5i post-check, U5x) print `ok`/`NOT-OK` until the operator's first `tests` run ([`boot_word`]).
 
@@ -534,7 +534,7 @@ const TAGS_MAX: usize = 12;
 static TAGS: crate::sync::Mutex<([[u8; TAG_MAX]; TAGS_MAX], usize)> = crate::sync::Mutex::new(([[0; TAG_MAX]; TAGS_MAX], 0));
 
 /// Has the operator run `tests` this boot? Always under `tests-at-boot`: the QEMU lanes keep their boot verdicts
-/// and the specs that pin them. NOT the announce: `ladder_arm` can print `TESTS: deferred=` before the login, and a
+/// and the specs that pin them. NOT the announce: `ladder_register` can print `TESTS: deferred=` before the login, and a
 /// boot line after it is still the boot's, not a test the operator asked for (R80).
 pub fn boot_over() -> bool {
     cfg!(feature = "tests-at-boot") || BOOT_OVER.load(Ordering::Relaxed)

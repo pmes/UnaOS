@@ -6,7 +6,7 @@
 //! SMALLFIX7 (rmbp-ledger B501) — `tests smallfix7` (R80: behind the `tests` verb, nothing at boot) lists what it
 //! checked, each item read from the live state the fix touches:
 //!
-//! * **deferred** (item 2) — the `TESTS: deferred=` announce printed this boot (`ladder_arm` signals the desktop
+//! * **deferred** (item 2) — the `TESTS: deferred=` announce printed this boot (`ladder_register` signals the desktop
 //!   source BOOTVERDICTS stranded); **verdicts** — verdict lines counted before it, by tag;
 //! * **word** (item 2) — `tests::boot_word` reads PASS/FAIL now that a `tests` run has closed the boot's window;
 //! * **ownrun** (item 3) — `defer_fast` bodies run only for their own fixture (this one is running, `prtscrdir` is not);

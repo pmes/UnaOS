@@ -16337,7 +16337,7 @@ pub fn u6bx_probe_once() {
     // U7x rides the SAME main-loop call sites as this probe (chained here, in-lane, rather than adding a
     // new hook in main.rs): each pass gives the U7x probe its own storage/AP-gated one-shot attempt; the
     // launchers' `U6BX_LAUNCH_DONE` gate orders the demos regardless of which probe fires first.
-    ladder_arm();
+    ladder_register();
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.load(Ordering::Relaxed) || !crate::boot::services_gate("ring3-probes") { // INSTALLBARE (R86): the ring-3 probe ladder (U5x/U7x/U8x/U9x, the SOCK-2/3/4 chain) waits for the Desktop's services. SAME-LINE fold.
         return;
@@ -30600,7 +30600,7 @@ pub fn ring3_owner_live(owner: u64) -> bool {
 pub static LADDER_DONE: AtomicBool = AtomicBool::new(false);
 
 /// The call site's one-shot: register `tests ladder` (R80 — nothing tests at boot).
-fn ladder_arm() {
+fn ladder_register() {
     static ARMED: AtomicBool = AtomicBool::new(false);
     if !ARMED.swap(true, Ordering::AcqRel) {
         crate::tests::register("ladder", ladder_selftest);
