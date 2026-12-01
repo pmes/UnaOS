@@ -3430,7 +3430,7 @@ mod tests {
         key(&mut engine, "Page_Down");
         assert_eq!(engine.scroll_y, 0.0, "a focused field keeps Space and Page Down");
         // blur by clicking the empty page below the field
-        engine.handle_event(crate::api::events::Event::MouseUp(400.0, 300.0));
+        engine.handle_event(crate::api::events::Event::MouseDown(400.0, 300.0)); engine.handle_event(crate::api::events::Event::MouseUp(400.0, 300.0)); // AETHERINPUTCLICKPATH (SR1295): focus moves at the press (Chromium 158: a blank-page click blurs, `blur@i1,BODY`)
         assert!(engine.focused_node.is_none(), "a click outside a control blurs");
         key(&mut engine, "space");
         assert_eq!(engine.scroll_y, 525.0);
@@ -34273,14 +34273,14 @@ hello!</pre>
         live_loop_log(e)
     }
 
-    /// (1) KNOWN DEFECT: the first move then a click at #c: the full pointer / mouse / click sequence. Chromium 158: `pointerover@c,pointerenter@c,mouseover@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c`. Today: `pointerover@c,mouseover@c,pointerenter@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c`. Cause: the boundary events go out per element, pointer then mouse: `pointer_moved` (handlers/aether/src/lib.rs:744) calls `user_mouse` (handlers/aether/src/js/events.rs:1412) once per element entered / left, and it fires that element's pointer boundary event just before its mouse one; Chromium fires every pointer boundary event first, then the mouse ones. Owed AETHER-INPUT-BOUNDARY-ORDER.
+    /// (1) the first move then a click at #c: the full pointer / mouse / click sequence. Chromium 158: `pointerover@c,pointerenter@c,mouseover@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_click_sequence_known_defect() {
+    fn audit_input_click_sequence() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove','pointerdown','mousedown','pointerup','mouseup','click'])"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 40.0);
-        assert_eq!(live_loop_frames(&mut e, r##"pointerover@c,mouseover@c,pointerenter@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c"##, 3), r##"pointerover@c,mouseover@c,pointerenter@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c"##);
+        assert_eq!(live_loop_frames(&mut e, r##"pointerover@c,pointerenter@c,mouseover@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c"##, 3), r##"pointerover@c,pointerenter@c,mouseover@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c"##);
     }
 
     /// (2) a listener on the ancestor #a sees each button event of a click at #c, target #c. Chromium 158: `pointerdown@a:c,mousedown@a:c,pointerup@a:c,mouseup@a:c,click@a:c`.
@@ -34303,38 +34303,38 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:1,mouseup@c:1,click@c:1"##, 3), r##"mousedown@c:1,mouseup@c:1,click@c:1"##);
     }
 
-    /// (4) KNOWN DEFECT: a double click: down/up/click with detail 1, then 2, then dblclick (detail 2). Chromium 158: `mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:2,mouseup@c:2,click@c:2,dblclick@c:2`. Today: `mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:1,mouseup@c:1,click@c:1`. Cause: the compatibility mousedown / mouseup always carry `detail` 1 (`mouse_button`, handlers/aether/src/js/events.rs:1545) and the click `detail` 1 (handlers/aether/src/js/events.rs:1630); the click count `selection_press` keeps (handlers/aether/src/lib.rs:389) never reaches script, and no `dblclick` is dispatched anywhere (the name is only in the handler list, handlers/aether/src/js/events.rs:588). Owed AETHER-INPUT-DBLCLICK.
+    /// (4) a double click: down/up/click with detail 1, then 2, then dblclick (detail 2). Chromium 158: `mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:2,mouseup@c:2,click@c:2,dblclick@c:2`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_dblclick_sequence_known_defect() {
+    fn audit_input_dblclick_sequence() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousedown','mouseup','click','dblclick'], function (e) { return e.detail; })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 40.0);
         audit_input_click(&mut e, 50.0, 40.0);
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:1,mouseup@c:1,click@c:1"##, 3), r##"mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:1,mouseup@c:1,click@c:1"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:2,mouseup@c:2,click@c:2,dblclick@c:2"##, 3), r##"mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:2,mouseup@c:2,click@c:2,dblclick@c:2"##);
     }
 
-    /// (5) KNOWN DEFECT: a triple click: click detail 1, 2, 3. Chromium 158: `click@c:1,click@c:2,click@c:3`. Today: `click@c:1,click@c:1,click@c:1`. Cause: the compatibility mousedown / mouseup always carry `detail` 1 (`mouse_button`, handlers/aether/src/js/events.rs:1545) and the click `detail` 1 (handlers/aether/src/js/events.rs:1630); the click count `selection_press` keeps (handlers/aether/src/lib.rs:389) never reaches script, and no `dblclick` is dispatched anywhere (the name is only in the handler list, handlers/aether/src/js/events.rs:588). Owed AETHER-INPUT-DBLCLICK.
+    /// (5) a triple click: click detail 1, 2, 3. Chromium 158: `click@c:1,click@c:2,click@c:3`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_triple_click_detail_known_defect() {
+    fn audit_input_triple_click_detail() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['click'], function (e) { return e.detail; })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 40.0);
         audit_input_click(&mut e, 50.0, 40.0);
         audit_input_click(&mut e, 50.0, 40.0);
-        assert_eq!(live_loop_frames(&mut e, r##"click@c:1,click@c:1,click@c:1"##, 3), r##"click@c:1,click@c:1,click@c:1"##);
+        assert_eq!(live_loop_frames(&mut e, r##"click@c:1,click@c:2,click@c:3"##, 3), r##"click@c:1,click@c:2,click@c:3"##);
     }
 
-    /// (6) KNOWN DEFECT: an `ondblclick` attribute handler runs on a double click. Chromium 158: `dbl`. Today: ``. Cause: the compatibility mousedown / mouseup always carry `detail` 1 (`mouse_button`, handlers/aether/src/js/events.rs:1545) and the click `detail` 1 (handlers/aether/src/js/events.rs:1630); the click count `selection_press` keeps (handlers/aether/src/lib.rs:389) never reaches script, and no `dblclick` is dispatched anywhere (the name is only in the handler list, handlers/aether/src/js/events.rs:588). Owed AETHER-INPUT-DBLCLICK.
+    /// (6) an `ondblclick` attribute handler runs on a double click. Chromium 158: `dbl`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_dblclick_handler_attribute_known_defect() {
+    fn audit_input_dblclick_handler_attribute() {
         let mut e = audit_input_page(r##""##, r##"<div id="d" ondblclick="L('dbl')" style="width:100px;height:100px"></div>"##, r##""##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 50.0);
         audit_input_click(&mut e, 50.0, 50.0);
-        assert_eq!(live_loop_frames(&mut e, r##""##, 3), r##""##);
+        assert_eq!(live_loop_frames(&mut e, r##"dbl"##, 3), r##"dbl"##);
     }
 
     /// (7) moving outside -> #a -> its grandchild #c: #a hears mouseover twice (the second bubbled from #c) and mouseenter once. Chromium 158: `mouseover@a:a,mouseenter@a:a,mouseover@a:c`.
@@ -34395,26 +34395,26 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"pointerover@a:null,mouseover@a:null"##, 3), r##"pointerover@a:null,mouseover@a:null"##);
     }
 
-    /// (12) KNOWN DEFECT: jumping from outside straight onto #c: enter events run outermost first. Chromium 158: `pointerenter@a,pointerenter@b,pointerenter@c,mouseenter@a,mouseenter@b,mouseenter@c`. Today: `pointerenter@a,mouseenter@a,pointerenter@b,mouseenter@b,pointerenter@c,mouseenter@c`. Cause: the boundary events go out per element, pointer then mouse: `pointer_moved` (handlers/aether/src/lib.rs:744) calls `user_mouse` (handlers/aether/src/js/events.rs:1412) once per element entered / left, and it fires that element's pointer boundary event just before its mouse one; Chromium fires every pointer boundary event first, then the mouse ones. Owed AETHER-INPUT-BOUNDARY-ORDER.
+    /// (12) jumping from outside straight onto #c: enter events run outermost first. Chromium 158: `pointerenter@a,pointerenter@b,pointerenter@c,mouseenter@a,mouseenter@b,mouseenter@c`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_nested_enter_order_known_defect() {
+    fn audit_input_nested_enter_order() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a','b','c'], ['mouseenter','pointerenter'])"##);
         e.tick();
         e.render_frame();
         e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
         e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
-        assert_eq!(live_loop_frames(&mut e, r##"pointerenter@a,mouseenter@a,pointerenter@b,mouseenter@b,pointerenter@c,mouseenter@c"##, 3), r##"pointerenter@a,mouseenter@a,pointerenter@b,mouseenter@b,pointerenter@c,mouseenter@c"##);
+        assert_eq!(live_loop_frames(&mut e, r##"pointerenter@a,pointerenter@b,pointerenter@c,mouseenter@a,mouseenter@b,mouseenter@c"##, 3), r##"pointerenter@a,pointerenter@b,pointerenter@c,mouseenter@a,mouseenter@b,mouseenter@c"##);
     }
 
-    /// (13) KNOWN DEFECT: jumping from #c straight outside: leave events run innermost first. Chromium 158: `pointerleave@c,pointerleave@b,pointerleave@a,mouseleave@c,mouseleave@b,mouseleave@a`. Today: `pointerleave@c,mouseleave@c,pointerleave@b,mouseleave@b,pointerleave@a,mouseleave@a`. Cause: the boundary events go out per element, pointer then mouse: `pointer_moved` (handlers/aether/src/lib.rs:744) calls `user_mouse` (handlers/aether/src/js/events.rs:1412) once per element entered / left, and it fires that element's pointer boundary event just before its mouse one; Chromium fires every pointer boundary event first, then the mouse ones. Owed AETHER-INPUT-BOUNDARY-ORDER.
+    /// (13) jumping from #c straight outside: leave events run innermost first. Chromium 158: `pointerleave@c,pointerleave@b,pointerleave@a,mouseleave@c,mouseleave@b,mouseleave@a`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_nested_leave_order_known_defect() {
+    fn audit_input_nested_leave_order() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a','b','c'], ['mouseleave','pointerleave'])"##);
         e.tick();
         e.render_frame();
         e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
         e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
-        assert_eq!(live_loop_frames(&mut e, r##"pointerleave@c,mouseleave@c,pointerleave@b,mouseleave@b,pointerleave@a,mouseleave@a"##, 3), r##"pointerleave@c,mouseleave@c,pointerleave@b,mouseleave@b,pointerleave@a,mouseleave@a"##);
+        assert_eq!(live_loop_frames(&mut e, r##"pointerleave@c,pointerleave@b,pointerleave@a,mouseleave@c,mouseleave@b,mouseleave@a"##, 3), r##"pointerleave@c,pointerleave@b,pointerleave@a,mouseleave@c,mouseleave@b,mouseleave@a"##);
     }
 
     /// (14) moving from #c to the unrelated #o: out, leaves (inner first), over, enter. Chromium 158: `mouseover@c,mouseover@b,mouseover@a,mouseenter@a,mouseenter@b,mouseenter@c,mouseout@c,mouseout@b,mouseout@a,mouseleave@c,mouseleave@b,mouseleave@a,mouseover@o,mouseenter@o`.
@@ -34499,9 +34499,9 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, r##"Array.prototype.map.call(document.querySelectorAll(':hover'), function (e) { return R(e); }).join('/')"##), r##"h/BODY/a/b/c"##);
     }
 
-    /// (21) KNOWN DEFECT: an element shown under a stationary pointer: does it get mouseover without a move (Chromium dispatches a fake mousemove after layout). Chromium 158: `mouseover@z`. Today: ``. Cause: the hover path is recomputed only by `pointer_moved` (handlers/aether/src/lib.rs:744); a relayout never re-hit-tests the last pointer position (Chromium dispatches a fake mousemove after layout). Owed AETHER-INPUT-HOVER-RELAYOUT.
+    /// (21) an element shown under a stationary pointer: does it get mouseover without a move (Chromium dispatches a fake mousemove after layout). Chromium 158: `mouseover@z`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_hover_after_layout_change_no_move_known_defect() {
+    fn audit_input_hover_after_layout_change_no_move() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div><div id="z" style="display:none;position:absolute;left:250px;top:200px;width:100px;height:100px"></div>"##, r##"W(['z'], ['mouseover'])"##);
         e.tick();
         e.render_frame();
@@ -34513,7 +34513,7 @@ hello!</pre>
         e.render_frame();
         e.tick();
         e.render_frame();
-        assert_eq!(live_loop_frames(&mut e, r##""##, 3), r##""##);
+        assert_eq!(live_loop_frames(&mut e, r##"mouseover@z"##, 3), r##"mouseover@z"##);
     }
 
     /// (22) an element shown under the pointer gets mouseover on the next move. Chromium 158: `mouseover@z`.
@@ -34540,34 +34540,34 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"mousemove@c:45/38"##, 3), r##"mousemove@c:45/38"##);
     }
 
-    /// (24) KNOWN DEFECT: clientX / clientY on mousedown, mouseup and click. Chromium 158: `mousedown@c:45/38,mouseup@c:45/38,click@c:45/38`. Today: `mousedown@c:45/38,mouseup@c:45/38,click@c:0/0`. Cause: the trusted click is built by `click_with_activation` with an init of `detail` only (handlers/aether/src/js/events.rs:1630): no clientX / clientY, so pageX / offsetX read 0-based garbage. Owed AETHER-INPUT-CLICK-COORDS.
+    /// (24) clientX / clientY on mousedown, mouseup and click. Chromium 158: `mousedown@c:45/38,mouseup@c:45/38,click@c:45/38`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_client_xy_button_and_click_known_defect() {
+    fn audit_input_client_xy_button_and_click() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousedown','mouseup','click'], function (e) { return e.clientX + '/' + e.clientY; })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 45.0, 38.0);
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:45/38,mouseup@c:45/38,click@c:0/0"##, 3), r##"mousedown@c:45/38,mouseup@c:45/38,click@c:0/0"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:45/38,mouseup@c:45/38,click@c:45/38"##, 3), r##"mousedown@c:45/38,mouseup@c:45/38,click@c:45/38"##);
     }
 
-    /// (25) KNOWN DEFECT: after scrollTo(0, 50): clientY 100, pageY 150 on mousedown and click. Chromium 158: `mousedown@t2:100/150,click@t2:100/150`. Today: `mousedown@t2:100/150,click@t2:0/50`. Cause: the trusted click is built by `click_with_activation` with an init of `detail` only (handlers/aether/src/js/events.rs:1630): no clientX / clientY, so pageX / offsetX read 0-based garbage. Owed AETHER-INPUT-CLICK-COORDS.
+    /// (25) after scrollTo(0, 50): clientY 100, pageY 150 on mousedown and click. Chromium 158: `mousedown@t2:100/150,click@t2:100/150`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_page_xy_after_scroll_known_defect() {
+    fn audit_input_page_xy_after_scroll() {
         let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div><div id="t2" style="position:absolute;left:0;top:100px;width:100px;height:200px"></div>"##, r##"scrollTo(0, 50); W(['t2'], ['mousedown','click'], function (e) { return e.clientY + '/' + e.pageY; })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 100.0);
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@t2:100/150,click@t2:0/50"##, 3), r##"mousedown@t2:100/150,click@t2:0/50"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@t2:100/150,click@t2:100/150"##, 3), r##"mousedown@t2:100/150,click@t2:100/150"##);
     }
 
-    /// (26) KNOWN DEFECT: offsetX / offsetY are relative to the target padding edge (border 5px at left 20, top 20). Chromium 158: `mousedown@t2:15/20,click@t2:15/20`. Today: `mousedown@t2:20/25,click@t2:-20/-20`. Cause: `ev_offset` subtracts the target's border-box rect (`client_rects`, handlers/aether/src/js/events.rs:2447-2448), not its padding edge; the trusted click is built by `click_with_activation` with an init of `detail` only (handlers/aether/src/js/events.rs:1630): no clientX / clientY, so pageX / offsetX read 0-based garbage. Owed AETHER-INPUT-OFFSET-PADDING-EDGE, AETHER-INPUT-CLICK-COORDS.
+    /// (26) offsetX / offsetY are relative to the target padding edge (border 5px at left 20, top 20). Chromium 158: `mousedown@t2:15/20,click@t2:15/20`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_offset_xy_padding_edge_known_defect() {
+    fn audit_input_offset_xy_padding_edge() {
         let mut e = audit_input_page(r##""##, r##"<div id="t2" style="position:absolute;left:20px;top:20px;width:100px;height:100px;border:5px solid black;padding:10px"></div>"##, r##"W(['t2'], ['mousedown','click'], function (e) { return e.offsetX + '/' + e.offsetY; })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 40.0, 45.0);
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@t2:20/25,click@t2:-20/-20"##, 3), r##"mousedown@t2:20/25,click@t2:-20/-20"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@t2:15/20,click@t2:15/20"##, 3), r##"mousedown@t2:15/20,click@t2:15/20"##);
     }
 
     /// (27) screenX / screenY of a headless page at the window origin. Chromium 158: `mousedown@c:45/38`.
@@ -34580,20 +34580,20 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:45/38"##, 3), r##"mousedown@c:45/38"##);
     }
 
-    /// (28) KNOWN DEFECT: movementX / movementY between two moves. Chromium 158: `mousemove@a:0/0,mousemove@a:7/4`. Today: `mousemove@a:0/0,mousemove@a:0/0`. Cause: `user_mouse`'s init (handlers/aether/src/js/events.rs:1445-1453) carries only clientX / clientY / screenX / screenY / relatedTarget: no `buttons`, no `movementX` / `movementY`. Owed AETHER-INPUT-MOUSEMOVE-MEMBERS.
+    /// (28) movementX / movementY between two moves. Chromium 158: `mousemove@a:0/0,mousemove@a:7/4`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_movement_xy_known_defect() {
+    fn audit_input_movement_xy() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['mousemove'], function (e) { return e.movementX + '/' + e.movementY; })"##);
         e.tick();
         e.render_frame();
         e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
         e.handle_event(crate::api::events::Event::MouseMove(47.0, 39.0));
-        assert_eq!(live_loop_frames(&mut e, r##"mousemove@a:0/0,mousemove@a:0/0"##, 3), r##"mousemove@a:0/0,mousemove@a:0/0"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousemove@a:0/0,mousemove@a:7/4"##, 3), r##"mousemove@a:0/0,mousemove@a:7/4"##);
     }
 
-    /// (29) KNOWN DEFECT: `button` / `buttons` on a move, the press, a held move, the release and a move after. Chromium 158: `mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/1,mouseup@a:0/0,mousemove@a:0/0`. Today: `mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/0,mouseup@a:0/0,mousemove@a:0/0`. Cause: `user_mouse`'s init (handlers/aether/src/js/events.rs:1445-1453) carries only clientX / clientY / screenX / screenY / relatedTarget: no `buttons`, no `movementX` / `movementY`. Owed AETHER-INPUT-MOUSEMOVE-MEMBERS.
+    /// (29) `button` / `buttons` on a move, the press, a held move, the release and a move after. Chromium 158: `mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/1,mouseup@a:0/0,mousemove@a:0/0`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_buttons_during_drag_known_defect() {
+    fn audit_input_buttons_during_drag() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['mousemove','mousedown','mouseup'], function (e) { return e.button + '/' + e.buttons; })"##);
         e.tick();
         e.render_frame();
@@ -34602,7 +34602,7 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::MouseMove(15.0, 15.0));
         e.handle_event(crate::api::events::Event::MouseUp(15.0, 15.0));
         e.handle_event(crate::api::events::Event::MouseMove(20.0, 20.0));
-        assert_eq!(live_loop_frames(&mut e, r##"mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/0,mouseup@a:0/0,mousemove@a:0/0"##, 3), r##"mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/0,mouseup@a:0/0,mousemove@a:0/0"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/1,mouseup@a:0/0,mousemove@a:0/0"##, 3), r##"mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/1,mouseup@a:0/0,mousemove@a:0/0"##);
     }
 
     /// (30) pointerId / pointerType / isPrimary / pressure (0.5 only while pressed) / width / height. Chromium 158: `pointermove@c:1/mouse/true/0/1/1,pointerdown@c:1/mouse/true/0.5/1/1,pointerup@c:1/mouse/true/0/1/1`.
@@ -34630,9 +34630,9 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"pointermove@c:-1/0,pointerdown@c:0/1,pointermove@c:-1/1,pointerup@c:0/0"##, 3), r##"pointermove@c:-1/0,pointerdown@c:0/1,pointermove@c:-1/1,pointerup@c:0/0"##);
     }
 
-    /// (32) KNOWN DEFECT: setPointerCapture in pointerdown: the drag outside still targets #c; got / lost capture order around pointerup. Chromium 158: `pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:c`. Today: `pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:o`. Cause: the MouseUp arm dispatches the click at the release hit (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949, node from `hit_test` at handlers/aether/src/lib.rs:929), not at the nearest common ancestor of the pointerdown and pointerup targets (which under capture are both the captured element). Owed AETHER-INPUT-CLICK-TARGET.
+    /// (32) setPointerCapture in pointerdown: the drag outside still targets #c; got / lost capture order around pointerup. Chromium 158: `pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:c`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_capture_sequence_known_defect() {
+    fn audit_input_capture_sequence() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"var c = $('c'); c.addEventListener('pointerdown', function (e) { c.setPointerCapture(e.pointerId); }); W(['doc'], ['gotpointercapture','pointermove','mousemove','pointerup','mouseup','lostpointercapture','click'], function (e) { return R(e.target); }, true)"##);
         e.tick();
         e.render_frame();
@@ -34640,7 +34640,7 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::MouseDown(50.0, 40.0));
         e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
         e.handle_event(crate::api::events::Event::MouseUp(300.0, 50.0));
-        assert_eq!(live_loop_frames(&mut e, r##"pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:o"##, 3), r##"pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:o"##);
+        assert_eq!(live_loop_frames(&mut e, r##"pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:c"##, 3), r##"pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:c"##);
     }
 
     /// (33) releasePointerCapture mid-drag: the next move goes to the element under the pointer. Chromium 158: `pointermove@doc:c,pointermove@doc:c,lostpointercapture@doc:c,pointermove@doc:o`.
@@ -34680,16 +34680,16 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"pointerdown@doc:c,pointerup@doc:c,click@doc:c"##, 3), r##"pointerdown@doc:c,pointerup@doc:c,click@doc:c"##);
     }
 
-    /// (36) KNOWN DEFECT: preventDefault on mousedown keeps focus off the clicked input. Chromium 158: `BODY`. Today: `i1`. Cause: focus moves in the MouseUp arm after the click (`set_focus`, handlers/aether/src/lib.rs:995) and never in the MouseDown arm (handlers/aether/src/lib.rs:921-925), so it also ignores a canceled mousedown. Owed AETHER-INPUT-FOCUS-ON-MOUSEDOWN.
+    /// (36) preventDefault on mousedown keeps focus off the clicked input. Chromium 158: `BODY`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_mousedown_prevent_default_no_focus_known_defect() {
+    fn audit_input_mousedown_prevent_default_no_focus() {
         let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').addEventListener('mousedown', function (e) { e.preventDefault(); })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 160.0);
         e.tick();
         e.render_frame();
-        assert_eq!(audit_js_probe(&mut e, r##"R(document.activeElement)"##), r##"i1"##);
+        assert_eq!(audit_js_probe(&mut e, r##"R(document.activeElement)"##), r##"BODY"##);
     }
 
     /// (37) preventDefault on mousedown starts no drag selection. Chromium 158: `[]`.
@@ -34708,24 +34708,24 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, r##"'[' + getSelection().toString() + ']'"##), r##"[]"##);
     }
 
-    /// (38) KNOWN DEFECT: a click on an input focuses it between mousedown and mouseup. Chromium 158: `mousedown@doc:i1,focus@i1,mouseup@doc:i1,click@doc:i1`. Today: `mousedown@doc:i1,mouseup@doc:i1,click@doc:i1,focus@i1`. Cause: focus moves in the MouseUp arm after the click (`set_focus`, handlers/aether/src/lib.rs:995) and never in the MouseDown arm (handlers/aether/src/lib.rs:921-925), so it also ignores a canceled mousedown. Owed AETHER-INPUT-FOCUS-ON-MOUSEDOWN.
+    /// (38) a click on an input focuses it between mousedown and mouseup. Chromium 158: `mousedown@doc:i1,focus@i1,mouseup@doc:i1,click@doc:i1`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_focus_at_mousedown_known_defect() {
+    fn audit_input_focus_at_mousedown() {
         let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true); W(['i1'], ['focus'])"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 160.0);
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@doc:i1,mouseup@doc:i1,click@doc:i1,focus@i1"##, 3), r##"mousedown@doc:i1,mouseup@doc:i1,click@doc:i1,focus@i1"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@doc:i1,focus@i1,mouseup@doc:i1,click@doc:i1"##, 3), r##"mousedown@doc:i1,focus@i1,mouseup@doc:i1,click@doc:i1"##);
     }
 
-    /// (39) KNOWN DEFECT: clicking #i2 while #i1 is focused: mousedown, blur / focusout of #i1, focus / focusin of #i2, mouseup, click. Chromium 158: `mousedown@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2,mouseup@win:i2,click@win:i2`. Today: `mousedown@win:i2,mouseup@win:i2,click@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2`. Cause: focus moves in the MouseUp arm after the click (`set_focus`, handlers/aether/src/lib.rs:995) and never in the MouseDown arm (handlers/aether/src/lib.rs:921-925), so it also ignores a canceled mousedown. Owed AETHER-INPUT-FOCUS-ON-MOUSEDOWN.
+    /// (39) clicking #i2 while #i1 is focused: mousedown, blur / focusout of #i1, focus / focusin of #i2, mouseup, click. Chromium 158: `mousedown@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2,mouseup@win:i2,click@win:i2`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_focus_moves_between_inputs_known_defect() {
+    fn audit_input_focus_moves_between_inputs() {
         let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').focus(); W(['win'], ['mousedown','mouseup','click','focus','blur','focusin','focusout'], function (e) { return R(e.target); }, true)"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 200.0, 160.0);
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@win:i2,mouseup@win:i2,click@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2"##, 3), r##"mousedown@win:i2,mouseup@win:i2,click@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2,mouseup@win:i2,click@win:i2"##, 3), r##"mousedown@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2,mouseup@win:i2,click@win:i2"##);
     }
 
     /// (40) a click on blank page space blurs the focused input; activeElement is BODY. Chromium 158: `blur@i1,BODY`.
@@ -34739,9 +34739,9 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"blur@i1,BODY"##, 3), r##"blur@i1,BODY"##);
     }
 
-    /// (41) KNOWN DEFECT: press on #b, release on its child #c: click targets #b (the nearest common ancestor). Chromium 158: `mousedown@doc:b,mouseup@doc:c,click@doc:b`. Today: `mousedown@doc:b,mouseup@doc:c,click@doc:c`. Cause: the MouseUp arm dispatches the click at the release hit (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949, node from `hit_test` at handlers/aether/src/lib.rs:929), not at the nearest common ancestor of the pointerdown and pointerup targets (which under capture are both the captured element). Owed AETHER-INPUT-CLICK-TARGET.
+    /// (41) press on #b, release on its child #c: click targets #b (the nearest common ancestor). Chromium 158: `mousedown@doc:b,mouseup@doc:c,click@doc:b`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_click_target_common_ancestor_known_defect() {
+    fn audit_input_click_target_common_ancestor() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true)"##);
         e.tick();
         e.render_frame();
@@ -34749,12 +34749,12 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::MouseDown(25.0, 25.0));
         e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
         e.handle_event(crate::api::events::Event::MouseUp(50.0, 40.0));
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@doc:b,mouseup@doc:c,click@doc:c"##, 3), r##"mousedown@doc:b,mouseup@doc:c,click@doc:c"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@doc:b,mouseup@doc:c,click@doc:b"##, 3), r##"mousedown@doc:b,mouseup@doc:c,click@doc:b"##);
     }
 
-    /// (42) KNOWN DEFECT: press on #c, release on #o: click targets BODY (the common ancestor). Chromium 158: `mouseup@doc:o,click@doc:BODY`. Today: `mouseup@doc:o,click@doc:o`. Cause: the MouseUp arm dispatches the click at the release hit (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949, node from `hit_test` at handlers/aether/src/lib.rs:929), not at the nearest common ancestor of the pointerdown and pointerup targets (which under capture are both the captured element). Owed AETHER-INPUT-CLICK-TARGET.
+    /// (42) press on #c, release on #o: click targets BODY (the common ancestor). Chromium 158: `mouseup@doc:o,click@doc:BODY`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_click_target_siblings_known_defect() {
+    fn audit_input_click_target_siblings() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['doc'], ['mouseup','click'], function (e) { return R(e.target); }, true)"##);
         e.tick();
         e.render_frame();
@@ -34762,13 +34762,12 @@ hello!</pre>
         e.handle_event(crate::api::events::Event::MouseDown(50.0, 40.0));
         e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
         e.handle_event(crate::api::events::Event::MouseUp(300.0, 50.0));
-        assert_eq!(live_loop_frames(&mut e, r##"mouseup@doc:o,click@doc:o"##, 3), r##"mouseup@doc:o,click@doc:o"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mouseup@doc:o,click@doc:BODY"##, 3), r##"mouseup@doc:o,click@doc:BODY"##);
     }
 
-    /// (43) KNOWN DEFECT: the pressed #c is removed in mousedown; the release lands on #b. Chromium 158: `mouseup@doc:b` (the mouseup at #b, no click: its press target left the document). Today: the engine panics. Cause: removing the pressed element in its mousedown handler panics the next relayout: `handle_event` -> `relayout` -> `css::apply_stylesheets_with` -> `layout::remeasure` -> `layout_core::tree::remeasure_kept` -> taffy `round_layout` on a freed node ("invalid SlotMap key used"); not traced further. Owed AETHER-RELAYOUT-REMOVED-NODE-PANIC.
+    /// (43) the pressed #c is removed in mousedown; the release lands on #b. Chromium 158: `mouseup@doc:b`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    #[should_panic(expected = "invalid SlotMap key used")]
-    fn audit_input_click_target_removed_on_down_known_defect() {
+    fn audit_input_click_target_removed_on_down() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('c').addEventListener('mousedown', function () { $('c').remove(); }); W(['doc'], ['mouseup','click'], function (e) { return R(e.target); }, true)"##);
         e.tick();
         e.render_frame();
@@ -35426,34 +35425,34 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:true,keydown@doc:false"##, 3), r##"keydown@doc:true,keydown@doc:false"##);
     }
 
-    /// (95) KNOWN DEFECT: Enter on a button: click (detail 0) after keypress, before keyup. Chromium 158: `keydown@bt:Enter,keypress@bt:Enter,click@bt:0,keyup@bt:Enter`. Today: `keydown@bt:Enter,click@bt:1,keyup@bt:Enter`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-CLICK-DETAIL-ZERO.
+    /// (95) KNOWN DEFECT: Enter on a button: click (detail 0) after keypress, before keyup. Chromium 158: `keydown@bt:Enter,keypress@bt:Enter,click@bt:0,keyup@bt:Enter`. Today: `keydown@bt:Enter,click@bt:0,keyup@bt:Enter`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. (the click detail 0 is AETHERINPUTCLICKPATH SR1295's.) Owed AETHER-INPUT-KEYPRESS.
     #[test]
     fn audit_input_key_enter_button_click_at_keydown_known_defect() {
         let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['bt'], ['keydown','keypress','click','keyup'], function (e) { return e.type === 'click' ? e.detail : e.key; })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"Enter"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt:Enter,click@bt:1,keyup@bt:Enter"##, 3), r##"keydown@bt:Enter,click@bt:1,keyup@bt:Enter"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt:Enter,click@bt:0,keyup@bt:Enter"##, 3), r##"keydown@bt:Enter,click@bt:0,keyup@bt:Enter"##);
     }
 
-    /// (96) KNOWN DEFECT: Space on a button: click (detail 0) after keyup. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:0`. Today: `keydown@bt: ,click@bt:1,keyup@bt: `. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; the Space default (the button's activation) runs inside the KeyDown arm before its keyup (handlers/aether/src/lib.rs:914-918); Chromium activates a button on the Space keyup; every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-SPACE-ACTIVATE-KEYUP, AETHER-INPUT-CLICK-DETAIL-ZERO.
+    /// (96) KNOWN DEFECT: Space on a button: click (detail 0) after keyup. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:0`. Today: `keydown@bt: ,click@bt:0,keyup@bt: `. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; the Space default (the button's activation) runs inside the KeyDown arm before its keyup (handlers/aether/src/lib.rs:914-918); Chromium activates a button on the Space keyup. (the click detail 0 is AETHERINPUTCLICKPATH SR1295's.) Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-SPACE-ACTIVATE-KEYUP.
     #[test]
     fn audit_input_key_space_button_click_at_keyup_known_defect() {
         let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['bt'], ['keydown','keypress','click','keyup'], function (e) { return e.type === 'click' ? e.detail : e.key; })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"space"##);
-        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,click@bt:1,keyup@bt: "##, 3), r##"keydown@bt: ,click@bt:1,keyup@bt: "##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,click@bt:0,keyup@bt: "##, 3), r##"keydown@bt: ,click@bt:0,keyup@bt: "##);
     }
 
-    /// (97) KNOWN DEFECT: Enter on a focused link fires a trusted click (detail 0). Chromium 158: `click@ln:0/true`. Today: `click@ln:1/true`. Cause: every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-CLICK-DETAIL-ZERO.
+    /// (97) Enter on a focused link fires a trusted click (detail 0). Chromium 158: `click@ln:0/true`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_key_enter_link_click_known_defect() {
+    fn audit_input_key_enter_link_click() {
         let mut e = audit_input_page(r##""##, r##"<a id="ln" href="#n">l</a>"##, r##"$('ln').focus(); W(['ln'], ['click'], function (e) { return e.detail + '/' + e.isTrusted; })"##);
         e.tick();
         e.render_frame();
         audit_input_press(&mut e, r##"Enter"##);
-        assert_eq!(live_loop_frames(&mut e, r##"click@ln:1/true"##, 3), r##"click@ln:1/true"##);
+        assert_eq!(live_loop_frames(&mut e, r##"click@ln:0/true"##, 3), r##"click@ln:0/true"##);
     }
 
     /// (98) Escape on a modal dialog: cancel then close; open false. Chromium 158: `cancel@dl,close@dl,open:false`.
@@ -35759,23 +35758,23 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, r##"click@c:true,click@c:false,click@c:false"##, 3), r##"click@c:true,click@c:false,click@c:false"##);
     }
 
-    /// (123) KNOWN DEFECT: el.click(): a PointerEvent with detail 0 (Chromium dispatches click as PointerEvent). Chromium 158: `click@c:0/0/0/0/PointerEvent`. Today: `click@c:1/0/0/0/MouseEvent`. Cause: `click_with_activation` builds every click as a MouseEvent (handlers/aether/src/js/events.rs:1631); Chromium's click (real, keyboard or el.click()) is a PointerEvent; every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-CLICK-POINTEREVENT, AETHER-INPUT-CLICK-DETAIL-ZERO.
+    /// (123) el.click(): a PointerEvent with detail 0 (Chromium dispatches click as PointerEvent). Chromium 158: `click@c:0/0/0/0/PointerEvent`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_dispatch_el_click_members_known_defect() {
+    fn audit_input_dispatch_el_click_members() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['click'], function (e) { return [e.detail, e.button, e.buttons, e.clientX, e.constructor.name].join('/'); }); $('c').click()"##);
         e.tick();
         e.render_frame();
-        assert_eq!(live_loop_frames(&mut e, r##"click@c:1/0/0/0/MouseEvent"##, 3), r##"click@c:1/0/0/0/MouseEvent"##);
+        assert_eq!(live_loop_frames(&mut e, r##"click@c:0/0/0/0/PointerEvent"##, 3), r##"click@c:0/0/0/0/PointerEvent"##);
     }
 
-    /// (124) KNOWN DEFECT: a real click is a PointerEvent; mousedown a MouseEvent. Chromium 158: `mousedown@c:MouseEvent,click@c:PointerEvent`. Today: `mousedown@c:MouseEvent,click@c:MouseEvent`. Cause: `click_with_activation` builds every click as a MouseEvent (handlers/aether/src/js/events.rs:1631); Chromium's click (real, keyboard or el.click()) is a PointerEvent. Owed AETHER-INPUT-CLICK-POINTEREVENT.
+    /// (124) a real click is a PointerEvent; mousedown a MouseEvent. Chromium 158: `mousedown@c:MouseEvent,click@c:PointerEvent`. AETHERINPUTCLICKPATH (SR1295) built it.
     #[test]
-    fn audit_input_dispatch_real_click_constructor_known_defect() {
+    fn audit_input_dispatch_real_click_constructor() {
         let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['click','mousedown'], function (e) { return e.constructor.name; })"##);
         e.tick();
         e.render_frame();
         audit_input_click(&mut e, 50.0, 40.0);
-        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:MouseEvent,click@c:MouseEvent"##, 3), r##"mousedown@c:MouseEvent,click@c:MouseEvent"##);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:MouseEvent,click@c:PointerEvent"##, 3), r##"mousedown@c:MouseEvent,click@c:PointerEvent"##);
     }
 
     /// (125) KNOWN DEFECT: headless desktop: no touch. Chromium 158: `false/0/function`. Today: `true/0/function`. Cause: the event-handler name list installed on Window includes touchstart / touchend / touchmove / touchcancel (handlers/aether/src/js/events.rs:597), so `'ontouchstart' in window` is true and touch-detection scripts take their touch path. Owed AETHER-INPUT-TOUCH-HANDLERS.
@@ -35881,6 +35880,340 @@ hello!</pre>
         e.tick();
         e.render_frame();
         assert_eq!(audit_js_probe(&mut e, r##"(function () { var e = new KeyboardEvent('keydown', { key: 'q' }); return [e.key, e.code, e.keyCode, e.which, e.location, e.repeat, e.bubbles].join('/'); })()"##), r##"q//0/0/0/false/false"##);
+    }
+    // ---- AETHERINPUTCLICKPATH (LEDGER SR1295): the click path (focus at mousedown, click target, one click init, detail and dblclick, move members, boundary order, hover after relayout, removal in handlers) ----
+    // Every `Chromium 158` value was MEASURED in the container's headless Chromium 158.0.8127.36 with REAL Playwright input
+    // through SR1291's oracle harness (400x300, deviceScaleFactor 1, `setContent`, every non-loopback host refused, the
+    // request log asserted empty of them), on the same page string as each test.
+
+    /// AETHERINPUTCLICKPATH (SR1295): SR1291's three nested boxes #a > #b > #c and the unrelated #o.
+    const ICP_N: &str = r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##;
+    /// AETHERINPUTCLICKPATH (SR1295): SR1291's two inputs.
+    const ICP_IN2: &str = r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##;
+    /// AETHERINPUTCLICKPATH (SR1295): a label for #i1 at the top left.
+    const ICP_LB: &str = r##"<label id="lb" style="position:absolute;left:0;top:0;width:100px;height:30px;display:block" for="i1">L</label>"##;
+
+    /// The pressed #c removes itself in its mouseup handler: no click (it left the document). Chromium 158: `mouseup@doc:c`.
+    #[test]
+    fn input_click_path_removed_on_up() {
+        let mut e = audit_input_page("", ICP_N, "$('c').addEventListener('mouseup', function () { $('c').remove(); }); W(['doc'], ['mouseup','click'], function (e) { return R(e.target); }, true)");
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, "mouseup@doc:c", 3), "mouseup@doc:c");
+    }
+
+    /// #c removes itself in its click handler; a second click lands on #b. Chromium 158: `mousedown@doc:c,click@doc:c,mousedown@doc:b,click@doc:b`.
+    #[test]
+    fn input_click_path_removed_on_click() {
+        let mut e = audit_input_page("", ICP_N, "$('c').addEventListener('click', function () { $('c').remove(); }); W(['doc'], ['click','mousedown'], function (e) { return R(e.target); }, true)");
+        audit_input_click(&mut e, 50.0, 40.0);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, "mousedown@doc:c,click@doc:c,mousedown@doc:b,click@doc:b", 3), "mousedown@doc:c,click@doc:c,mousedown@doc:b,click@doc:b");
+    }
+
+    /// #c removes itself in its mouseover handler as the pointer arrives; the click lands on #b. Chromium 158: `mousedown@doc:b,mouseup@doc:b,click@doc:b`.
+    #[test]
+    fn input_click_path_removed_on_over() {
+        let mut e = audit_input_page("", ICP_N, "$('c').addEventListener('mouseover', function () { $('c').remove(); }); W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true)");
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, "mousedown@doc:b,mouseup@doc:b,click@doc:b", 3), "mousedown@doc:b,mouseup@doc:b,click@doc:b");
+    }
+
+    /// KNOWN DEFECT: the focused button removes itself in its keydown handler; Enter then clicks nothing and keyup goes to the
+    /// body. Chromium 158: `keydown@doc:bt,keyup@doc:BODY|BODY`. Today: `keydown@doc:bt|BODY`. Cause: the KeyDown arm
+    /// (handlers/aether/src/lib.rs `key_event` / `key_default`) keeps routing to the engine's focused node, still the removed
+    /// button: its default activates it and the keyup is dispatched at it (detached, so the document never hears it).
+    /// Owed AETHER-INPUT-REMOVED-FOCUS-KEY.
+    #[test]
+    fn input_click_path_removed_on_keydown_known_defect() {
+        let mut e = audit_input_page("", r##"<button id="bt">b</button>"##, "$('bt').focus(); $('bt').addEventListener('keydown', function () { $('bt').remove(); }); W(['doc'], ['keydown','keyup','click'], function (e) { return R(e.target); }, true)");
+        audit_input_press(&mut e, "Enter");
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "keydown@doc:bt|BODY");
+    }
+
+    /// The hovered #c is removed by script under a still pointer: #b is hovered at the next frame and takes the click.
+    /// Chromium 158: `mouseover@doc:c,mouseover@doc:b,mousedown@doc:b,click@doc:b`.
+    #[test]
+    fn input_click_path_removed_hovered() {
+        let mut e = audit_input_page("", ICP_N, "W(['doc'], ['mouseover','mousedown','click'], function (e) { return R(e.target); }, true)");
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        js_page_eval(&mut e, "$('c').remove(); ''");
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 52.0, 41.0);
+        assert_eq!(live_loop_frames(&mut e, "mouseover@doc:c,mouseover@doc:b,mousedown@doc:b,click@doc:b", 3), "mouseover@doc:c,mouseover@doc:b,mousedown@doc:b,click@doc:b");
+    }
+
+    /// The focused #i1 is removed by script; a click on #i2 focuses it at the mousedown. Chromium 158: `mousedown@doc:i2,focus@doc:i2,click@doc:i2|i2`.
+    #[test]
+    fn input_click_path_removed_focused() {
+        let mut e = audit_input_page("", ICP_IN2, "$('i1').focus(); W(['doc'], ['mousedown','click','focus'], function (e) { return R(e.target); }, true)");
+        js_page_eval(&mut e, "$('i1').remove(); ''");
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 200.0, 160.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "mousedown@doc:i2,focus@doc:i2,click@doc:i2|i2");
+    }
+
+    /// A button focuses between its mousedown and mouseup. Chromium 158: `mousedown@doc:bt,focus@bt,mouseup@doc:bt,click@doc:bt`.
+    #[test]
+    fn input_click_path_focus_button() {
+        let mut e = audit_input_page("", r##"<button id="bt" style="position:absolute;left:0;top:0;width:100px;height:30px">b</button>"##, "W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true); W(['bt'], ['focus'])");
+        audit_input_click(&mut e, 50.0, 15.0);
+        assert_eq!(live_loop_frames(&mut e, "mousedown@doc:bt,focus@bt,mouseup@doc:bt,click@doc:bt", 3), "mousedown@doc:bt,focus@bt,mouseup@doc:bt,click@doc:bt");
+    }
+
+    /// A tabindex div focuses at its mousedown. Chromium 158: `mousedown@doc:td,focus@td,mouseup@doc:td,click@doc:td`.
+    #[test]
+    fn input_click_path_focus_tabindex_div() {
+        let mut e = audit_input_page("", r##"<div id="td" tabindex="0" style="position:absolute;left:0;top:0;width:100px;height:30px"></div>"##, "W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true); W(['td'], ['focus'])");
+        audit_input_click(&mut e, 50.0, 15.0);
+        assert_eq!(live_loop_frames(&mut e, "mousedown@doc:td,focus@td,mouseup@doc:td,click@doc:td", 3), "mousedown@doc:td,focus@td,mouseup@doc:td,click@doc:td");
+    }
+
+    /// A press on a plain div blurs the focused input at the mousedown; activeElement is BODY.
+    /// Chromium 158: `mousedown@doc:pd,blur@i1,mouseup@doc:pd,click@doc:pd|BODY`.
+    #[test]
+    fn input_click_path_focus_plain_div_blurs() {
+        let body = format!("{ICP_IN2}<div id=\"pd\" style=\"position:absolute;left:0;top:0;width:100px;height:30px\"></div>");
+        let mut e = audit_input_page("", &body, "$('i1').focus(); W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true); W(['i1'], ['blur'])");
+        audit_input_click(&mut e, 50.0, 15.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "mousedown@doc:pd,blur@i1,mouseup@doc:pd,click@doc:pd|BODY");
+    }
+
+    /// A press on a button's child span focuses the button (the nearest focusable inclusive ancestor). Chromium 158: `focus@bt|bt`.
+    #[test]
+    fn input_click_path_focus_child_of_button() {
+        let mut e = audit_input_page("", r##"<button id="bt" style="position:absolute;left:0;top:0;width:100px;height:30px"><span id="sp">b</span></button>"##, "W(['bt'], ['focus'])");
+        audit_input_click(&mut e, 10.0, 15.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "focus@bt|bt");
+    }
+
+    /// A press inside the focused editing host (on its child span) moves no focus. Chromium 158: `mousedown@doc:sp|ed`.
+    #[test]
+    fn input_click_path_press_inside_focused_host() {
+        let mut e = audit_input_page("", r##"<div id="ed" contenteditable="true" style="position:absolute;left:0;top:0;width:200px;height:40px;font:20px monospace"><span id="sp">abc</span></div>"##, "$('ed').focus(); W(['doc'], ['focus','blur','mousedown'], function (e) { return R(e.target); }, true)");
+        audit_input_click(&mut e, 15.0, 15.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "mousedown@doc:sp|ed");
+    }
+
+    /// A click on a label: no focus at its mousedown (nothing was focused), the control focuses before the forwarded click.
+    /// Chromium 158: `mousedown@doc:lb,mouseup@doc:lb,click@doc:lb,focus@i1,click@doc:i1|i1`.
+    #[test]
+    fn input_click_path_focus_label() {
+        let body = format!("{ICP_LB}{ICP_IN2}");
+        let mut e = audit_input_page("", &body, "W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true); W(['i1'], ['focus'])");
+        audit_input_click(&mut e, 50.0, 15.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "mousedown@doc:lb,mouseup@doc:lb,click@doc:lb,focus@i1,click@doc:i1|i1");
+    }
+
+    /// The focused #i1's own label: its mousedown blurs #i1, the label's activation focuses it again before the forwarded
+    /// click. Chromium 158: `mousedown@doc:lb,blur@doc:i1,mouseup@doc:lb,click@doc:lb,focus@doc:i1,click@doc:i1|i1`.
+    #[test]
+    fn input_click_path_label_own_focused() {
+        let body = format!("{ICP_LB}{ICP_IN2}");
+        let mut e = audit_input_page("", &body, "$('i1').focus(); W(['doc'], ['mousedown','mouseup','click','focus','blur'], function (e) { return R(e.target); }, true)");
+        audit_input_click(&mut e, 50.0, 15.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "mousedown@doc:lb,blur@doc:i1,mouseup@doc:lb,click@doc:lb,focus@doc:i1,click@doc:i1|i1");
+    }
+
+    /// #i2 focused, a click on #i1's label. Chromium 158: `mousedown@doc:lb,blur@doc:i2,mouseup@doc:lb,click@doc:lb,focus@doc:i1,click@doc:i1|i1`.
+    #[test]
+    fn input_click_path_label_other_focused() {
+        let body = format!("{ICP_LB}{ICP_IN2}");
+        let mut e = audit_input_page("", &body, "$('i2').focus(); W(['doc'], ['mousedown','mouseup','click','focus','blur'], function (e) { return R(e.target); }, true)");
+        audit_input_click(&mut e, 50.0, 15.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, "log.join(',') + '|' + R(document.activeElement)"), "mousedown@doc:lb,blur@doc:i2,mouseup@doc:lb,click@doc:lb,focus@doc:i1,click@doc:i1|i1");
+    }
+
+    /// Press and release on the same element: the click targets it. Chromium 158: `click@doc:c`.
+    #[test]
+    fn input_click_path_target_same() {
+        let mut e = audit_input_page("", ICP_N, "W(['doc'], ['click'], function (e) { return R(e.target); }, true)");
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, "click@doc:c", 3), "click@doc:c");
+    }
+
+    /// A real click's members: detail, button, buttons, clientX/Y, pageY, offsetX, pointerId, pointerType, width, height,
+    /// pressure, isPrimary, the interface. Chromium 158: `click@c:1/0/0/45/38/38/15/1/mouse/1/1/0/false/PointerEvent`.
+    #[test]
+    fn input_click_path_click_members_real() {
+        let mut e = audit_input_page("", ICP_N, "W(['c'], ['click'], function (e) { return [e.detail, e.button, e.buttons, e.clientX, e.clientY, e.pageY, e.offsetX, e.pointerId, e.pointerType, e.width, e.height, e.pressure, e.isPrimary, e.constructor.name].join('/'); })");
+        audit_input_click(&mut e, 45.0, 38.0);
+        assert_eq!(live_loop_frames(&mut e, "click@c:1/0/0/45/38/38/15/1/mouse/1/1/0/false/PointerEvent", 3), "click@c:1/0/0/45/38/38/15/1/mouse/1/1/0/false/PointerEvent");
+    }
+
+    /// After scrollTo(0, 50): the click's clientY, pageY, offsetY. Chromium 158: `click@t2:100/150/50`.
+    #[test]
+    fn input_click_path_click_page_y_scrolled() {
+        let mut e = audit_input_page("", r##"<div style="height:2000px"></div><div id="t2" style="position:absolute;left:0;top:100px;width:100px;height:200px"></div>"##, "scrollTo(0, 50); W(['t2'], ['click'], function (e) { return e.clientY + '/' + e.pageY + '/' + e.offsetY; })");
+        audit_input_click(&mut e, 50.0, 100.0);
+        assert_eq!(live_loop_frames(&mut e, "click@t2:100/150/50", 3), "click@t2:100/150/50");
+    }
+
+    /// offsetX / offsetY from the padding edge (border 5px, padding 10px) on every event of a click.
+    /// Chromium 158: `mousemove@t2:15/20,mousedown@t2:15/20,mouseup@t2:15/20,click@t2:15/20`.
+    #[test]
+    fn input_click_path_offset_border_padding() {
+        let mut e = audit_input_page("", r##"<div id="t2" style="position:absolute;left:20px;top:20px;width:100px;height:100px;border:5px solid black;padding:10px"></div>"##, "W(['t2'], ['mousedown','mouseup','click','mousemove'], function (e) { return e.offsetX + '/' + e.offsetY; })");
+        audit_input_click(&mut e, 40.0, 45.0);
+        assert_eq!(live_loop_frames(&mut e, "mousemove@t2:15/20,mousedown@t2:15/20,mouseup@t2:15/20,click@t2:15/20", 3), "mousemove@t2:15/20,mousedown@t2:15/20,mouseup@t2:15/20,click@t2:15/20");
+    }
+
+    /// el.click(): detail 0, pointerId -1, pointerType "", clientX 0, a PointerEvent, untrusted. Chromium 158: `click@c:0/-1//0/PointerEvent/false`.
+    #[test]
+    fn input_click_path_el_click_members() {
+        let mut e = audit_input_page("", ICP_N, "W(['c'], ['click'], function (e) { return [e.detail, e.pointerId, e.pointerType, e.clientX, e.constructor.name, e.isTrusted].join('/'); }); $('c').click()");
+        assert_eq!(live_loop_frames(&mut e, "click@c:0/-1//0/PointerEvent/false", 3), "click@c:0/-1//0/PointerEvent/false");
+    }
+
+    /// Enter on a focused button: the activation click. Chromium 158: `click@bt:0/-1//0/PointerEvent`.
+    #[test]
+    fn input_click_path_enter_click_members() {
+        let mut e = audit_input_page("", r##"<button id="bt">b</button>"##, "$('bt').focus(); W(['bt'], ['click'], function (e) { return [e.detail, e.pointerId, e.pointerType, e.clientX, e.constructor.name].join('/'); })");
+        audit_input_press(&mut e, "Enter");
+        assert_eq!(live_loop_frames(&mut e, "click@bt:0/-1//0/PointerEvent", 3), "click@bt:0/-1//0/PointerEvent");
+    }
+
+    /// Space on a focused button: the activation click. Chromium 158: `click@bt:0/-1//0/PointerEvent`.
+    #[test]
+    fn input_click_path_space_click_members() {
+        let mut e = audit_input_page("", r##"<button id="bt">b</button>"##, "$('bt').focus(); W(['bt'], ['click'], function (e) { return [e.detail, e.pointerId, e.pointerType, e.clientX, e.constructor.name].join('/'); })");
+        audit_input_press(&mut e, "space");
+        assert_eq!(live_loop_frames(&mut e, "click@bt:0/-1//0/PointerEvent", 3), "click@bt:0/-1//0/PointerEvent");
+    }
+
+    /// Enter on a focused link: the activation click. Chromium 158: `click@ln:0/-1//PointerEvent`.
+    #[test]
+    fn input_click_path_enter_link_members() {
+        let mut e = audit_input_page("", r##"<a id="ln" href="#n">l</a>"##, "$('ln').focus(); W(['ln'], ['click'], function (e) { return [e.detail, e.pointerId, e.pointerType, e.constructor.name].join('/'); })");
+        audit_input_press(&mut e, "Enter");
+        assert_eq!(live_loop_frames(&mut e, "click@ln:0/-1//PointerEvent", 3), "click@ln:0/-1//PointerEvent");
+    }
+
+    /// el.click() inside a real click's handler is not a real click (the click point is taken once).
+    /// Chromium 158: `click@d:0/-1//0,click@c:1/1/mouse/50`.
+    #[test]
+    fn input_click_path_nested_el_click_in_real() {
+        let mut e = audit_input_page("", r##"<div id="c" style="position:absolute;left:0;top:0;width:100px;height:30px"></div><div id="d"></div>"##, "$('c').addEventListener('click', function () { $('d').click(); }); W(['c','d'], ['click'], function (e) { return [e.detail, e.pointerId, e.pointerType, e.clientX].join('/'); })");
+        audit_input_click(&mut e, 50.0, 15.0);
+        assert_eq!(live_loop_frames(&mut e, "click@d:0/-1//0,click@c:1/1/mouse/50", 3), "click@d:0/-1//0,click@c:1/1/mouse/50");
+    }
+
+    /// A double click: click is a PointerEvent (and a MouseEvent), dblclick a MouseEvent only, detail 2, the click's point,
+    /// bubbling, cancelable, composed. Chromium 158: `click@c:true/true/1/45/true/true/true,click@c:true/true/2/45/true/true/true,dblclick@c:false/true/2/45/true/true/true`.
+    #[test]
+    fn input_click_path_instanceof_click_dblclick() {
+        let mut e = audit_input_page("", ICP_N, "W(['c'], ['click','dblclick'], function (e) { return (e instanceof PointerEvent) + '/' + (e instanceof MouseEvent) + '/' + e.detail + '/' + e.clientX + '/' + e.bubbles + '/' + e.cancelable + '/' + e.composed; })");
+        audit_input_click(&mut e, 45.0, 38.0);
+        audit_input_click(&mut e, 45.0, 38.0);
+        let want = "click@c:true/true/1/45/true/true/true,click@c:true/true/2/45/true/true/true,dblclick@c:false/true/2/45/true/true/true";
+        assert_eq!(live_loop_frames(&mut e, want, 3), want);
+    }
+
+    /// Four quick clicks: detail 1, 2, 3, 4 on mousedown and click; one dblclick, after the second. Chromium 158:
+    /// `mousedown@c:1,click@c:1,mousedown@c:2,click@c:2,dblclick@c:2,mousedown@c:3,click@c:3,mousedown@c:4,click@c:4`.
+    #[test]
+    fn input_click_path_quad_click() {
+        let mut e = audit_input_page("", ICP_N, "W(['c'], ['mousedown','click','dblclick'], function (e) { return e.detail; })");
+        for _ in 0..4 {
+            audit_input_click(&mut e, 50.0, 40.0);
+        }
+        let want = "mousedown@c:1,click@c:1,mousedown@c:2,click@c:2,dblclick@c:2,mousedown@c:3,click@c:3,mousedown@c:4,click@c:4";
+        assert_eq!(live_loop_frames(&mut e, want, 3), want);
+    }
+
+    /// A second click 700 ms later starts a new count. Chromium 158: `click@c:1,click@c:1`.
+    #[test]
+    fn input_click_path_slow_second_click() {
+        let mut e = audit_input_page("", ICP_N, "W(['c'], ['click','dblclick'], function (e) { return e.detail; })");
+        audit_input_click(&mut e, 50.0, 40.0);
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, "click@c:1,click@c:1", 3), "click@c:1,click@c:1");
+    }
+
+    /// A second click 10 px away starts a new count. Chromium 158: `click@c:c1,click@b:c1,click@c:c1,click@b:c1`.
+    #[test]
+    fn input_click_path_moved_second_click() {
+        let mut e = audit_input_page("", ICP_N, "W(['b','c'], ['click','dblclick'], function (e) { return R(e.target) + e.detail; })");
+        audit_input_click(&mut e, 50.0, 40.0);
+        audit_input_click(&mut e, 60.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, "click@c:c1,click@b:c1,click@c:c1,click@b:c1", 3), "click@c:c1,click@b:c1,click@c:c1,click@b:c1");
+    }
+
+    /// A canceled click still counts: the dblclick follows. Chromium 158: `click@c:1,click@c:2,dblclick@c:2`.
+    #[test]
+    fn input_click_path_dblclick_after_prevented_click() {
+        let mut e = audit_input_page("", ICP_N, "$('c').addEventListener('click', function (e) { e.preventDefault(); }); W(['c'], ['click','dblclick'], function (e) { return e.detail; })");
+        audit_input_click(&mut e, 50.0, 40.0);
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, "click@c:1,click@c:2,dblclick@c:2", 3), "click@c:1,click@c:2,dblclick@c:2");
+    }
+
+    /// A held drag: pointermove and mousemove carry buttons 1 and the move's delta. Chromium 158:
+    /// `pointermove@a:0/0/0,mousemove@a:0/0/0,pointermove@a:1/7/4,mousemove@a:1/7/4`.
+    #[test]
+    fn input_click_path_drag_move_members() {
+        let mut e = audit_input_page("", ICP_N, "W(['a'], ['pointermove','mousemove'], function (e) { return e.buttons + '/' + e.movementX + '/' + e.movementY; })");
+        e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseDown(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseMove(47.0, 39.0));
+        e.handle_event(crate::api::events::Event::MouseUp(47.0, 39.0));
+        let want = "pointermove@a:0/0/0,mousemove@a:0/0/0,pointermove@a:1/7/4,mousemove@a:1/7/4";
+        assert_eq!(live_loop_frames(&mut e, want, 3), want);
+    }
+
+    /// From #c (three deep) to #o: every pointer boundary event, then every mouse one, on both moves. Chromium 158: see `want`.
+    #[test]
+    fn input_click_path_boundary_order_three_deep() {
+        let mut e = audit_input_page("", ICP_N, "W(['a','b','c','o'], ['pointerout','pointerleave','pointerover','pointerenter','mouseout','mouseleave','mouseover','mouseenter'])");
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
+        let want = "pointerover@c,pointerover@b,pointerover@a,pointerenter@a,pointerenter@b,pointerenter@c,mouseover@c,mouseover@b,mouseover@a,mouseenter@a,mouseenter@b,mouseenter@c,pointerout@c,pointerout@b,pointerout@a,pointerleave@c,pointerleave@b,pointerleave@a,pointerover@o,pointerenter@o,mouseout@c,mouseout@b,mouseout@a,mouseleave@c,mouseleave@b,mouseleave@a,mouseover@o,mouseenter@o";
+        assert_eq!(live_loop_frames(&mut e, want, 3), want);
+    }
+
+    /// An element shown under a still pointer gets the boundary events at the next frame, no move events.
+    /// Chromium 158: `pointerover@z,pointerenter@z,mouseover@z,mouseenter@z`.
+    #[test]
+    fn input_click_path_hover_relayout_events() {
+        let body = format!("{ICP_N}<div id=\"z\" style=\"display:none;position:absolute;left:250px;top:200px;width:100px;height:100px\"></div>");
+        let mut e = audit_input_page("", &body, "W(['z'], ['pointerover','pointerenter','mouseover','mouseenter','mousemove','pointermove'])");
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        js_page_eval(&mut e, "$('z').style.display = 'block'; ''");
+        assert_eq!(live_loop_frames(&mut e, "pointerover@z,pointerenter@z,mouseover@z,mouseenter@z", 3), "pointerover@z,pointerenter@z,mouseover@z,mouseenter@z");
+    }
+
+    /// `:hover` follows the element shown under a still pointer. Chromium 158: `true`.
+    #[test]
+    fn input_click_path_hover_relayout_matches() {
+        let mut e = audit_input_page("", r##"<div id="z" style="display:none;position:absolute;left:250px;top:200px;width:100px;height:100px"></div>"##, "");
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        js_page_eval(&mut e, "$('z').style.display = 'block'; ''");
+        for _ in 0..2 {
+            e.tick();
+            e.render_frame();
+        }
+        assert_eq!(audit_js_probe(&mut e, "$('z').matches(':hover')"), "true");
     }
 }
 

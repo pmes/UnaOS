@@ -70,7 +70,7 @@ pub struct AetherEngine {
     /// selected (a word or block drag keeps it whole on either side).
     sel_drag: Option<SelDrag>,
     /// The last press (when, where, click count) — two presses within 500 ms and 4 px count up.
-    last_press: Option<(std::time::Instant, f64, f64, u8)>,
+    last_press: Option<(std::time::Instant, f64, f64, u8)>, press_detail: u32, hover_epoch: u64, // AETHERINPUTCLICKPATH (SR1295): the press count UI Events `detail` carries (unbounded), the layout epoch the hover path was last hit-tested on
     /// Shift held by the shell's pointer: a press extends the selection instead of starting one.
     pub shift_held: bool,
     /// The selection generation last painted.
@@ -160,7 +160,7 @@ impl AetherEngine {
             pending_cursor: None, pending_save: None,
             button_down: false,
             sel_drag: None,
-            last_press: None,
+            last_press: None, press_detail: 0, hover_epoch: 0,
             shift_held: false,
             sel_gen: selection::generation(),
             layout_epoch: 1, holders: (0, Vec::new()), scroll_seen: (0, Vec::new()),
@@ -389,7 +389,7 @@ impl AetherEngine {
     fn selection_press(&mut self, x: f64, y: f64) {
         let now = std::time::Instant::now();
         let clicks = match self.last_press {
-            Some((t, px, py, n)) if now.duration_since(t) < std::time::Duration::from_millis(500) && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0 => n % 3 + 1,
+            Some((_, _, _, n)) if self.press_streak(x, y, now) => n % 3 + 1, // AETHERINPUTCLICKPATH (SR1295): the ONE streak rule (tail block)
             _ => 1,
         };
         self.last_press = Some((now, x, y, clicks));
@@ -662,7 +662,7 @@ impl AetherEngine {
             self.relayout(); // AETHERMEDIA (SR107): a lazy image arrived — its box takes its size
             self.lazy_images_pass();
         }
-        self.sel_changed();
+        self.rehover(); self.sel_changed(); // AETHERINPUTCLICKPATH (SR1295): the frame's relayouts are done: the pointer re-hits what moved under it
         // The focused field's caret blinks: repaint its box when the phase flips.
         if let Some(node) = self.editing_node() {
             let on = (self.caret_epoch.elapsed().as_millis() / CARET_BLINK_MS) % 2 == 0;
@@ -744,7 +744,7 @@ impl AetherEngine {
     pub fn pointer_moved(&mut self, x: f64, y: f64) {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.selection_pointer_moved(x, y); if self.pdf.is_some() { return self.pdf_hover(x, y); } // AETHERSELECT (SR69): the drag extends while the button is held
-        self.pointer = Some((x, y));
+        js::events::set_movement(self.pointer.map_or((0.0, 0.0), |(px, py)| (x - px, y - py))); self.pointer = Some((x, y)); // AETHERINPUTCLICKPATH (SR1295): movementX/Y = the delta from the previous dispatched move
         let hit = self.hit_test_at(x, y);
         // AETHERFIT (SR189): an inert hit is retargeted (HTML §6.3) BEFORE the hover path, so the boundary events
         // fire once at the modal dialog rather than once per inert element.
@@ -762,7 +762,7 @@ impl AetherEngine {
                 let vm = &mut js_engine.vm;
                 let id = |n: &crate::dom::NodeRef| n.id().0;
                 let (old_t, new_t) = (old_path.first().map(id), new_path.first().map(id));
-                if let Some(o) = old_t {
+                for pass in [1u8, 2] { js::events::set_boundary_pass(pass); if let Some(o) = old_t { // AETHERINPUTCLICKPATH (SR1295): every pointer boundary event, then every mouse one (Chromium's order)
                     js::events::user_mouse(vm, o, "mouseout", client, new_t);
                 }
                 for n in old_path.iter().filter(|n| !new_path.contains(n)) {
@@ -774,7 +774,7 @@ impl AetherEngine {
                 for n in new_path.iter().rev().filter(|n| !old_path.contains(n)) {
                     js::events::user_mouse(vm, id(n), "mouseenter", client, old_t);
                 }
-                mutated = js::take_mutated();
+                } js::events::set_boundary_pass(0); mutated = js::take_mutated(); // AETHERINPUTCLICKPATH (SR1295): the two passes end
             }
             self.apply_hover_chain();
             if mutated || css::with_page_links(self.document.as_ref(), &self.stylesheets).iter().any(|s| s.contains(":hover")) {
@@ -919,15 +919,14 @@ impl AetherEngine {
             api::events::Event::MouseMove(x, y) => self.pointer_moved(x, y),
             api::events::Event::MouseDown(x, y) => {
                 // AETHEREVENTS (SR80): a trusted `mousedown` first; a canceled one starts no selection.
-                if self.button_event("mousedown", x, y) {
-                    self.selection_press(x, y);
+                let pressed = self.press_begin(x, y); if self.button_event("mousedown", x, y) { // AETHERINPUTCLICKPATH (SR1295): the press count and the pressed element before the dispatch
+                    self.press_focus(pressed); self.selection_press(x, y); // AETHERINPUTCLICKPATH (SR1295): an uncanceled mousedown moves focus (UI Events §5.3.3), before the selection starts
                 }
             }
             api::events::Event::MouseUp(x, y) => {
                 self.pointer_released(); if self.pdf.is_some() { return self.pdf_release(x, y); } // AETHERSELECT (SR69): the drag ends before the click is routed
                 css::note_focus_modality(true); // AETHERGEN (SR71): click focus is pointer-modal
                 let Some(node) = self.hit_test(x, y) else {
-                    self.set_focus(None);
                     crate::dom::a11y::focus::set_starting_point(None);
                     return;
                 };
@@ -935,7 +934,7 @@ impl AetherEngine {
                 // walk) run on the RETARGETED hit — a click on a modal dialog's inert document lands on the dialog
                 // (HTML §6.3). The JS dispatch keeps the raw hit: `user_button` / `click_with_activation` retarget
                 // themselves, and light dismiss (`closedby=any`) needs to know the click fell outside the dialog.
-                let def = retargeted(&node);
+                let mut def = retargeted(&node);
                 crate::dom::a11y::focus::set_starting_point(Some(def.clone())); // AETHERA11Y (SR119): HTML §6.6.3
                 // Script click handlers run first (bubbling); a handled
                 // click still follows links, matching default behavior.
@@ -946,7 +945,7 @@ impl AetherEngine {
                 if let Some(js_engine) = &mut self.js_engine {
                     js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
                     js::events::user_button(&mut js_engine.vm, node.id().0, "mouseup", (x, y)); // AETHEREVENTS (SR80)
-                    js_engine.click(&node);
+                    let Some(ct) = js::events::click_target(node.id().0).map(js::dom::node_ref) else { return; }; def = retargeted(&ct); js::events::set_click_point(Some((x, y))); js_engine.click(&ct); if self.press_detail == 2 { js::events::user_dblclick(&mut js_engine.vm, ct.id().0, (x, y)); } // AETHERINPUTCLICKPATH (SR1295): the click at the common ancestor of press and release (none when one left the document), its point and count, then dblclick
                     canceled = js::last_click_canceled();
                     if js::take_mutated() {
                         self.relayout();
@@ -967,7 +966,6 @@ impl AetherEngine {
                     if let Some(el) = n.as_element() {
                         match el.name.local.as_ref() {
                             "a" => {
-                                self.set_focus(None);
                                 if let Some(href) = el.attributes.borrow().get("href") {
                                     // AETHERDEBT SR93: a `javascript:` URL is the page's — the click's
                                     // activation behavior (js/events.rs follow_hyperlink) already
@@ -992,8 +990,7 @@ impl AetherEngine {
                                         ((x + self.scroll_x - bx as f64).max(0.0) as i32, (y + self.scroll_y - by as f64).max(0.0) as i32)
                                     })
                                     .unwrap_or((0, 0));
-                                self.set_focus(Some(n.clone()));
-                                if forms::is_text_editable(&n) {
+                                if forms::is_text_editable(&n) && self.focused_node.as_ref() == Some(&n) { // AETHERINPUTCLICKPATH (SR1295): focus moved at the mousedown; a prevented one places no caret
                                     // The caret goes where the click landed (the nearest grapheme
                                     // boundary on the painted run).
                                     let at = self.caret_from_point(&n, x, y);
@@ -1033,7 +1030,6 @@ impl AetherEngine {
                     }
                     cur = n.parent();
                 }
-                self.set_focus(None);
             }
         }
     }
@@ -3038,3 +3034,50 @@ impl AetherEngine {
     }
 }
 
+
+// ---- AETHERINPUTCLICKPATH (LEDGER SR1295): the press's count and focus, the relayout's hover (named tail block) ----
+impl AetherEngine {
+    /// AETHERINPUTCLICKPATH (SR1295): the ONE click-streak rule (moved here from `selection_press`, which reads it for the
+    /// selection granularity): a press within 500 ms and 4 px of the last one continues its streak.
+    fn press_streak(&self, x: f64, y: f64, now: std::time::Instant) -> bool {
+        self.last_press.is_some_and(|(t, px, py, _)| now.duration_since(t) < std::time::Duration::from_millis(500) && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0)
+    }
+
+    /// AETHERINPUTCLICKPATH (SR1295): a press begins: its count (UI Events `detail`, unbounded: 1, 2, 3, 4 as Chromium) goes
+    /// to the page's mousedown / mouseup / click / dblclick; returns the element under the press (the mousedown target).
+    fn press_begin(&mut self, x: f64, y: f64) -> Option<crate::dom::NodeRef> {
+        self.press_detail = if self.press_streak(x, y, std::time::Instant::now()) { self.press_detail + 1 } else { 1 };
+        js::events::set_press_detail(self.press_detail);
+        self.hit_test(x, y)
+    }
+
+    /// AETHERINPUTCLICKPATH (SR1295): an uncanceled mousedown's default (UI Events §5.3.3, Chromium's order: mousedown,
+    /// focus, mouseup, click): the pressed element, still in its document, focuses its nearest focusable inclusive ancestor,
+    /// else focus goes to the body; a press inside the focused element finds that element and moves nothing.
+    fn press_focus(&mut self, pressed: Option<crate::dom::NodeRef>) {
+        let Some(n) = pressed.map(|n| retargeted(&n)) else { return };
+        if !n.ancestors().last().is_some_and(|d| d.as_document().is_some()) {
+            return;
+        }
+        let r = crate::dom::a11y::tree::Rendering::of(self);
+        let to = std::iter::once(n.clone()).chain(n.ancestors()).find(|a| crate::dom::a11y::focus::is_focusable(a, &r));
+        css::note_focus_modality(true);
+        self.set_focus(to);
+    }
+
+    /// AETHERINPUTCLICKPATH (SR1295): after the frame's relayouts, when the layout moved since the hover path was hit-tested,
+    /// the pointer re-hits its last position through `pointer_moved` with the page's synthetic-move flag: the boundary events
+    /// and `:hover` follow, no mousemove / pointermove fires (Chromium's fake move). Nothing while the pointer is captured or
+    /// before the first move over this document (SR67: a new document is not hovered until the pointer moves).
+    fn rehover(&mut self) {
+        let Some((x, y)) = self.pointer else { return };
+        if self.hover_epoch == self.layout_epoch || self.hover_path.is_empty() || self.pdf.is_some() || js::events::captured() {
+            self.hover_epoch = self.layout_epoch;
+            return;
+        }
+        js::events::set_synthetic_move(true);
+        self.pointer_moved(x, y);
+        js::events::set_synthetic_move(false);
+        self.hover_epoch = self.layout_epoch;
+    }
+}
