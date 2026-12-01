@@ -34964,3 +34964,24 @@ fn striarecentmediapath_open_recent_reads_the_document() {
     assert_eq!(face.watch_reels(), vec!["A".to_string()], "A watched at the document's file");
     println!("striarecentmediapath: open-recent 2 -> {}", face.note.as_deref().unwrap_or_default());
 }
+// ---- STRIASELECTFWDLOCK (LEDGER SR10119): the face's forward-select words skip a locked track (named tail block) ----
+
+/// The synth fixture (V1 and A1 each A[13,23)@0, B[0,10)@10, A[23,33)@25) with A1 locked, hand-worked: `select-back` at
+/// 20 picks V1's two clips only and the note names them; `select-track` on a primary in A1 is refused by name, the set
+/// kept; the document is not dirtied.
+#[test]
+fn striaselectfwdlock_face_skips_a_locked_track() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].locked = true;
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.seek(20);
+    assert!(face.verb("select-back"));
+    assert_eq!(face.state.set, vec![(0, 0), (0, 1)], "A1 is locked");
+    assert_eq!(face.message_text().as_deref(), Some("select-back: 2 clips on V1"));
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("select-track"));
+    assert_eq!(face.last_error.take(), Some(format!("select-track: {}", EditError::Select)));
+    assert_eq!(face.state.set, vec![(1, 0)], "the set kept");
+    assert!(!face.dirty() && face.state.timeline == tl, "a view word: the document is not dirtied");
+    println!("striaselectfwdlock: locked A1 skipped; select-track there -> {}", EditError::Select);
+}
