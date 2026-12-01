@@ -1355,7 +1355,8 @@ mod waveform_tests {
         let (_, y0, _, y1) = body(l);
         let b = clip_colour(0, Kind::Audio);
         let ink = [b[0] + WAVE_LIFT, b[1] + WAVE_LIFT, b[2] + WAVE_LIFT, 255];
-        (y0..y1).filter(|&y| px(buf, l.w, x, y) == ink).count() as i64
+        let rows: Vec<i64> = (y0..y1).filter(|&y| px(buf, l.w, x, y) == ink).collect(); // SR9837 (b): the bar is its span, first..last ink row, so STRIACLIPGAINFACE's (SR838) gain line painted over the peaks costs no row (seat-l1-stria 952c10c8a's text)
+        rows.first().zip(rows.last()).map_or(0, |(a, b)| b - a + 1)
     }
 
     #[test]
