@@ -13078,3 +13078,36 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the track map of one step, read without a field (named tail block) ----
+/// V1 + A1, two clips each, V1's first selected. Hand-worked: `track-dup` is `TrackMap::Insert(1)` forward (depth 0 -> 1);
+/// its `undo` the same map backward (depth 1 -> 0, the map on the redo side); its `redo` forward again; a plain `delete`
+/// carries no map; a mark two steps old names nothing; a dup then undo leaves a state equal in timeline and picks.
+#[test]
+fn striatrackdupmeters_track_step() {
+    use timeline_core::editor::{EditorState, TrackMap};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    for k in [Kind::Video, Kind::Audio] {
+        let t = tl.add_track(k);
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    }
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let mark = |s: &EditorState| (s.commits(), s.undo_depth());
+    let m0 = mark(&st);
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.track_step(m0.0, m0.1), Some((TrackMap::Insert(1), true)));
+    let m1 = mark(&st);
+    assert!(st.undo());
+    assert_eq!(st.track_step(m1.0, m1.1), Some((TrackMap::Insert(1), false)));
+    assert_eq!((&st.timeline, st.selection), (&tl, Some((0, 0))), "dup then undo: the timeline and the pick as before");
+    let m2 = mark(&st);
+    assert!(st.redo());
+    assert_eq!(st.track_step(m2.0, m2.1), Some((TrackMap::Insert(1), true)));
+    let m3 = mark(&st);
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!(st.track_step(m3.0, m3.1), None, "a plain edit moves no track");
+    assert_eq!(st.track_step(m2.0, m2.1), None, "two steps since the mark: nothing named");
+    println!("striatrackdupmeters: dup Insert(1) fwd, undo inv, redo fwd, delete none");
+}

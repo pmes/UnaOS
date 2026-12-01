@@ -15848,3 +15848,24 @@ mod striamarkerrenumberrename_tests {
         assert_eq!(s.undo_depth(), 1);
     }
 }
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the track map of one timeline step, read from what the state holds (named tail block) ----
+// NLE-TRACK-DUP-METERS: a face keys per-track state by track index (Stria's meters, their holds and latches). After a
+// track-list op (`add_track`, `remove_track`, `move_track`, `dup_track`, the header drag's `move_track_to`) or its plain
+// undo / redo, that state must follow SR955's `TrackMap`. No new field: the reader takes the caller's `commits()` mark
+// and `undo_depth()` from before the word. Exactly one change since the mark, else `None`. A falling undo depth is an
+// `undo` (it always pops one): the undone entry's map sits on top of the redo side, read through `inv`. Otherwise a
+// commit or a redo: the newest undo entry's map, read through `fwd` (a commit at UNDO_MAX keeps the depth, a redo raises
+// it; both push their map on the undo side). A plain edit's entry holds `None`.
+impl EditorState {
+    /// STRIATRACKDUPMETERS: `(map, forward)` of the ONE timeline change since `mark` (`commits()`) and `depth`
+    /// (`undo_depth()`), both taken before it; `None` when no track moved or the count since `mark` is not one.
+    pub fn track_step(&self, mark: usize, depth: usize) -> Option<(TrackMap, bool)> {
+        if self.commits.wrapping_sub(mark) != 1 {
+            return None;
+        }
+        let undone = self.undo.len() < depth;
+        let top = if undone { self.track_maps.1.last() } else { self.track_maps.0.last() };
+        top.copied().flatten().map(|m| (m, !undone))
+    }
+}
