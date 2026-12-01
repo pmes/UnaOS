@@ -13078,3 +13078,34 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+// ---- STRIAUNDOHISTTRACKGAINCH (LEDGER SR10099): the channel track gain step names its step and its track (named tail block) ----
+
+/// `track-gain- <ch>` / `track-gain+ <ch>` read the selection step's name word for word, then the channel's track label
+/// (`track-gain+ A` names A1); a channel naming no track, an extra word or a lowercase channel stays the bare word; the
+/// valued form is unchanged. Written, not run; the history line hand-worked.
+#[test]
+fn striaundohisttrackgainch_channel_step_names_track() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    let names = [
+        ("track-gain- A1", "track-gain step -1.0 dB A1"),
+        ("track-gain+ A1", "track-gain step +1.0 dB A1"),
+        ("track-gain+ A", "track-gain step +1.0 dB A1"),
+        ("track-gain- V1", "track-gain step -1.0 dB V1"),
+        ("track-gain- A2", "track-gain- A2"),
+        ("track-gain- A1 1", "track-gain- A1 1"),
+        ("track-gain- a1", "track-gain- a1"),
+        ("track-gain A1 -3", "track-gain A1 -3"),
+        ("track-gain-", "track-gain step -1.0 dB"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("track-gain step +1.0 dB A9".len() <= WORD_MAX, "the longest name reads whole");
+    assert_eq!(st.verb("track-gain- A1"), Some(Ok(())));
+    assert_eq!(st.verb("track-gain+ V1"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (-100, 100, 2));
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain step +1.0 dB V1 | 1 track-gain step -1.0 dB A1");
+}
