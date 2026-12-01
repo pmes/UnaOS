@@ -1760,3 +1760,31 @@ fn strialockguardindex_removing_a_locked_track_refuses() {
     assert!(st.timeline.tracks[1].locked && st.timeline.tracks.len() == 2);
     println!("strialockguardindex: removing a locked track refuses even with an identical neighbour");
 }
+// ---- STRIATRACKOPLOCKPICKS (LEDGER SR9847): a refused track removal keeps the picks (named tail block) ----
+
+/// V1 + A1 + A2 (A2 a `track-dup` of A1 taken before the lock), A1 locked, a clip of A2 selected and the target on A2:
+/// `track- A` is refused `Locked` and the timeline, the undo depth, the selection, the set, the transition and the target
+/// are all as before (before SR9847 the selection had moved down onto A1's clip and the target was gone); bare `track-` on
+/// an A1 clip is refused the same; `track- A2` then passes with today's result (its picks dropped with it).
+#[test]
+fn striatrackoplockpicks_track_remove_refusal_keeps_the_picks() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(striacommitresult_tl());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+    st.select(2, 1).unwrap();
+    st.target = Some(2);
+    let picks = |st: &EditorState| (st.timeline.clone(), st.undo_depth(), st.selection, st.set.clone(), st.transition, st.target);
+    let before = picks(&st);
+    assert_eq!(st.verb("track- A"), Some(Err(EditError::Locked)));
+    assert_eq!(picks(&st), before, "refused: the picks stay on A2");
+    st.select(1, 0).unwrap();
+    let before = picks(&st);
+    assert_eq!(st.verb("track-"), Some(Err(EditError::Locked)));
+    assert_eq!(picks(&st), before, "bare track- on the locked A1: nothing moved");
+    st.select(2, 1).unwrap();
+    assert_eq!(st.verb("track- A2"), Some(Ok(())), "the unlocked twin goes");
+    assert_eq!((st.selection, st.target, st.timeline.tracks.len()), (None, None, 2));
+    println!("striatrackoplockpicks: a refused track- keeps the selection, the set and the target");
+}

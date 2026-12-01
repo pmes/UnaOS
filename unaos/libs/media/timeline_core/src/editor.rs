@@ -1508,19 +1508,21 @@ impl EditorState {
     pub fn add_track(&mut self, kind: crate::Kind) -> Result<(), EditError> {
         let slot = self.timeline.track_slot(kind);
         let tl = self.timeline.insert_track(kind)?;
+        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
         self.retrack(|t| Some(if t >= slot { t + 1 } else { t }));
-        self.commit_mapped(tl, Some(TrackMap::Insert(slot)))?; self.tag_map(TrackMap::Insert(slot)); // STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the insert (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        self.commit_held(tl, Some(TrackMap::Insert(slot)), held)?; self.tag_map(TrackMap::Insert(slot)); // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the insert (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
         Ok(())
     }
     /// Remove track `track` with its clips (one commit); its selected entries go, later ones move down one track.
     pub fn remove_track(&mut self, track: usize) -> Result<(), EditError> {
         let tl = self.timeline.remove_track(track)?;
+        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
         self.retrack(|t| match t {
             t if t == track => None,
             t if t > track => Some(t - 1),
             t => Some(t),
         });
-        self.commit_mapped(tl, Some(TrackMap::Remove(track)))?; self.tag_map(TrackMap::Remove(track)); // STRIALOCKGUARDINDEX (SR9835): a removed locked track is refused (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
+        self.commit_held(tl, Some(TrackMap::Remove(track)), held)?; self.tag_map(TrackMap::Remove(track)); // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): a removed locked track is refused (file tail); STRIATRACKSMORE (SR955): undo / redo remap the selection (file tail)
         Ok(())
     }
     /// The track `track-` words name: `Some(Ok(index))`, `Some(Err(NoTrack))` for none, `None` when `v` is no `track-` word.
@@ -1830,8 +1832,9 @@ impl EditorState {
         let (track, _) = self.selection.ok_or(EditError::NoClip)?;
         let j = self.timeline.track_neighbour(track, up)?;
         let tl = self.timeline.swap_track(track, up)?;
+        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
         self.retrack_swap(track, j);
-        self.commit_mapped(tl, Some(TrackMap::Swap(track, j)))?; // STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the swap (file tail)
+        self.commit_held(tl, Some(TrackMap::Swap(track, j)), held)?; // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIALOCKGUARDINDEX (SR9835): the guard pairs tracks through the swap (file tail)
         Ok(())
     }
     /// STRIATRACKREORDER: the selection, the set and the selected transition after tracks `a` and `b` swap.
@@ -10560,11 +10563,12 @@ impl EditorState {
     pub fn dup_track(&mut self) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::TrackDup)?;
         let tl = self.timeline.dup_track(track)?;
+        let held = self.held_picks(); // STRIATRACKOPLOCKPICKS (SR9847): the picks before the remap, put back if the commit refuses (file tail)
         let up = |p: (usize, usize)| if p.0 > track { (p.0 + 1, p.1) } else { p };
         self.selection = self.selection.map(up);
         self.set = self.set.iter().map(|&p| up(p)).collect();
         self.transition = self.transition.map(up);
-        self.commit_mapped(tl, Some(TrackMap::Insert(track + 1)))?; // STRIACOMMITRESULT (SR9825): the lock refusal returned; STRIALOCKGUARDINDEX (SR9835): the copy is an insert after its original (file tail)
+        self.commit_held(tl, Some(TrackMap::Insert(track + 1)), held)?; // STRIATRACKOPLOCKPICKS (SR9847): a refusal puts the picks back (file tail); STRIACOMMITRESULT (SR9825): the lock refusal returned; STRIALOCKGUARDINDEX (SR9835): the copy is an insert after its original (file tail)
         Ok(())
     }
     /// STRIATRACKDUP: the `track-dup` word of [`EditorState::verb`]; `None` for any other word.
@@ -13487,5 +13491,66 @@ impl EditorState {
         self.map_commit();
         self.settle();
         Ok(())
+    }
+}
+// ---- STRIATRACKOPLOCKPICKS (LEDGER SR9847): a refused track-list commit puts the picks back (named tail block) ----
+// The four track-list ops (`add_track`, `remove_track`, `move_track`, `dup_track`) remap the held picks (selection, set,
+// selected transition, insert target) BEFORE their commit, because `commit_mapped`'s `settle` must see them in the new
+// track order (moved below the commit, `settle` keeps or drops unshifted picks against the wrong tracks). When the commit
+// refuses (`lock_guard_by`: a locked track removed is `Locked`), the timeline is unchanged but the picks had already
+// moved onto other tracks' clips. Each op now takes `held_picks` before its remap and commits through `commit_held`,
+// which puts them back on a refusal; on success it is `commit_mapped` unchanged. FOLD NOTES: exec-rmbp-striatrackpick (a
+// held track pick) and SR9831 striaclipboardstaletrack (`clip_from`, remapped by `retrack` / `retrack_swap` / the dup shift)
+// each join `HeldPicks` at the fold, or a refused track op leaves that state moved.
+
+/// STRIATRACKOPLOCKPICKS: the held picks a track-list op remaps: (selection, set, transition, target).
+type HeldPicks = (Option<(usize, usize)>, Vec<(usize, usize)>, Option<(usize, usize)>, Option<usize>);
+
+impl EditorState {
+    /// STRIATRACKOPLOCKPICKS: the picks as they stand, before a track-list op remaps them.
+    fn held_picks(&self) -> HeldPicks {
+        (self.selection, self.set.clone(), self.transition, self.target)
+    }
+    /// STRIATRACKOPLOCKPICKS: `commit_mapped`, and on its refusal the picks `held` before the remap go back.
+    #[must_use] fn commit_held(&mut self, tl: Timeline, map: Option<TrackMap>, held: HeldPicks) -> Result<(), EditError> {
+        let r = self.commit_mapped(tl, map);
+        if r.is_err() {
+            (self.selection, self.set, self.transition, self.target) = held;
+        }
+        r
+    }
+}
+
+#[cfg(test)]
+mod striatrackoplockpicks_tests {
+    use super::*;
+    use crate::{Clip, Kind};
+
+    /// For each track map, a remap then a refused `commit_held` (A1 locked, its clips changed in the value) leaves the
+    /// picks, the timeline and the undo depth as they were.
+    #[test]
+    fn striatrackoplockpicks_refused_commit_puts_every_pick_back() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+        }
+        tl.tracks[1].locked = true;
+        for m in [TrackMap::Insert(1), TrackMap::Remove(1), TrackMap::Swap(0, 1), TrackMap::Insert(2)] {
+            let mut st = EditorState::new(tl.clone());
+            st.selection = Some((1, 0));
+            st.set = vec![(0, 0), (1, 0)];
+            st.target = Some(1);
+            let before = (st.held_picks(), st.timeline.clone(), st.undo_depth());
+            let held = st.held_picks();
+            st.retrack(|t| m.fwd(t));
+            let mut changed = st.timeline.clone();
+            changed.tracks[1].clips.pop();
+            assert_eq!(st.commit_held(changed, Some(m), held), Err(EditError::Locked), "{m:?} refused");
+            assert_eq!((st.held_picks(), st.timeline.clone(), st.undo_depth()), before, "{m:?}: the picks go back");
+        }
+        println!("striatrackoplockpicks: a refused commit puts the picks back under all four track maps");
     }
 }
