@@ -5581,7 +5581,7 @@ mod striaplayaroundmore_tests {
         assert_eq!(face.around(), Some((35, 20)));
         let errors = drive(&mut face, "play-around:0");
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].contains("is not whole seconds 1 to 30"), "{errors:?}");
+        assert!(errors[0].contains("play-around: 0 is not 0.1 to 30 seconds (tenths at most)"), "{errors:?}"); // SR9837 (b): the refusal text SR9426 rewrote; was: "is not whole seconds 1 to 30"
         assert!(drive(&mut face, "tick:100").is_empty());
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 20, None));
         assert!(drive(&mut face, "key:Alt+a").is_empty());
@@ -7303,11 +7303,11 @@ mod striaplayaroundtoken_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "ruler:30").is_empty());
         for tok in ["play-around:1:", "play-around:1:2:3"] {
-            assert_eq!(drive(&mut face, tok), vec![format!("bad token {tok}")]);
+            { let e = drive(&mut face, tok); assert!(e.len() == 1 && e[0].starts_with("play-around: ") && e[0].contains("is not 0.1 to 30 seconds"), "{e:?}"); } // SR9837 (b): SR9465 STRIAPLAYAROUNDTC joins every part back, so the face refuses it by name; was: assert_eq!(drive(&mut face, tok), vec![format!("bad token {tok}")]);
             assert_eq!((face.playing, face.around()), (false, None));
         }
         let errors = drive(&mut face, "play-around:31:0");
-        assert_eq!(errors, vec!["play-around: 31 0 is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]);
+        assert_eq!(errors, vec!["play-around: 31 0 is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)".to_string()]); // SR9837 (b): the refusal text SR9426 / SR9445 / SR9465 rewrote; was: "play-around: 31 0 is not 1 to 30 seconds, or a pre-roll and post-roll of 0 to 30 (not both 0)"
         assert_eq!((face.playing, face.state.playhead, face.around()), (false, 30, None));
         println!("striaplayaroundtoken: play-around:1: and play-around:1:2:3 bad tokens; play-around:31:0 refused by the face");
     }

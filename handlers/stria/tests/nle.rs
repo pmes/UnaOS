@@ -3722,7 +3722,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
 /// `frame` is a transport word, before `help` (still the last).
 #[test]
 fn striaexportframe_frame_is_a_verb_before_help() {
-    assert!(VERBS.len() >= 27 && VERBS.last() == Some(&"help")); // SR9837 (b): a count pin; later arcs added words on the fold; was: assert_eq!(VERBS.len(), 27);
+    assert_eq!(VERBS.len(), 329); // SR9837 (b): the exact count on the fold (329 words, SR9075's export marker restored); was: assert_eq!(VERBS.len(), 27);
     assert!(VERBS.contains(&"frame"));
     assert_eq!(VERBS.last(), Some(&"help"));
 }
@@ -5895,7 +5895,7 @@ fn striahelpsearch_bare_help_toggles_off_a_filtered_help() {
 /// help; the filtered frame differs only below the ruler; labels off stays byte-identical; `help` is still the last of 26.
 #[test]
 fn striahelpsearch_bare_help_unchanged() {
-    assert!(VERBS.len() >= 26 && VERBS.last() == Some(&"help")); // SR9837 (b): a count pin; later arcs added words on the fold; was: assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
+    assert_eq!((VERBS.len(), VERBS.last()), (329, Some(&"help"))); // SR9837 (b): the exact count on the fold (329 words); was: assert_eq!((VERBS.len(), VERBS.last()), (26, Some(&"help")));
     let mut fresh = nle5dkeyshelp_face(640, 480, true);
     assert!(fresh.verb("help"));
     let bare = fresh.paint();
@@ -21980,11 +21980,12 @@ fn striaplayaroundmore_bad_length_is_refused_by_name() {
     let mut f = striaplayaround_face(20);
     assert!(f.verb("play-around"));
     let (ph, bound) = (f.state.playhead, f.around());
-    for (v, rest) in [("play-around 0", "0"), ("play-around 31", "31"), ("play-around -1", "-1"), ("play-around +5", "+5"), ("play-around x", "x"), ("play-around 2 3", "2 3")] {
+    for (v, rest) in [("play-around 0", "0"), ("play-around 31", "31"), ("play-around -1", "-1"), ("play-around +5", "+5"), ("play-around x", "x")] { // SR9837 (b): `play-around 2 3` left this list: SR9414 STRIAPLAYAROUNDASYM made it a pre / post pair (asserted below)
         assert!(f.verb(v), "{v}");
-        assert_eq!(f.last_error.take(), Some(format!("play-around: length '{rest}' is not whole seconds 1 to 30")), "{v}");
+        assert_eq!(f.last_error.take(), Some(format!("play-around: {rest} is not 0.1 to 30 seconds (tenths at most), 1f to 750f or a timecode 00:00:00:01 to 00:00:30:00 at 25 fps, or a pre-roll and post-roll of 0 to 30 (not both 0)")), "{v}"); // SR9837 (b): the refusal text SR9426 / SR9414 / SR9445 / the timecode arc rewrote (their own tests read it so); was: assert_eq!(f.last_error.take(), Some(format!("play-around: length '{rest}' is not whole seconds 1 to 30")), "{v}");
         assert_eq!((f.state.playhead, f.around(), f.playing), (ph, bound, true), "{v}");
     }
+    assert!(f.verb("play-around 2 3")); assert_eq!(f.last_error.take(), None, "SR9414: a pre-roll and a post-roll"); // SR9837 (b): was refused before SR9414
     assert!(f.verb("play-around 30"));
     assert_eq!(f.last_error.take(), None);
     assert!(!f.verb("play-arounds"));
