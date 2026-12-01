@@ -1787,7 +1787,7 @@ mod snd {
 
     /// `k` frames of slot `sl` into its pending bytes (PCM16 LE): its decoder's, silence past the reel's end or in a gap.
     fn make(sl: &mut Slot, k: u64) {
-        if make_rated(sl, k) { return; } let ch = sl.ch.max(1) as usize; // STRIAKSPEED (SR9012): a rated layer through its converter (the tail of this module)
+        if sl.rev.is_none() && make_rated(sl, k) { return; } let ch = sl.ch.max(1) as usize; // STRIAKSPEED (SR9012): a rated layer through its converter (the tail of this module); keeper fold SR10233: a REVERSED rated layer takes its read-ahead (rev_take), played reversed at 1x (owed NLE-REVERSE-RATED-SOUND-KERNEL: the read-ahead at the layer's speed)
         let mut buf = alloc::vec![0i32; k as usize * ch];
         if let (true, Some(a), false) = (sl.play, sl.aud.as_mut(), rev_take(sl.play, &mut sl.rev, &mut buf, ch)) { // STRIAKREVERSE (SR9095): a reversed run serves its read-ahead, reversed (section tail)
             let got = a.dec.next_i32(&mut buf).unwrap_or(0);
