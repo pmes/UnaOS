@@ -4876,7 +4876,7 @@ fn striarevertinfodiff_counts_per_track() {
     println!("striarevertinfodiff: {note}");
 }
 
-/// A track count difference says how many tracks more or fewer the file holds, instead of the per-track deltas.
+/// A track count difference says how many tracks more or fewer the file holds, then the clip total, instead of the per-track deltas.
 #[test]
 fn striarevertinfodiff_track_count() {
     let more = striarevertinfodiff_note("revertinfodifftrackmore", |tl| {
@@ -4884,9 +4884,9 @@ fn striarevertinfodiff_track_count() {
         let c = tl.tracks[0].clips[0];
         tl.tracks[v2].clips.push(c);
     });
-    assert!(more.ends_with(", no unsaved edits would be dropped; 1 track more on disk"), "{more}");
+    assert!(more.ends_with(", no unsaved edits would be dropped; 1 track more on disk, +1 clip"), "{more}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows
     let fewer = striarevertinfodiff_note("revertinfodifftrackfewer", |tl| tl.tracks.truncate(1));
-    assert!(fewer.ends_with(", no unsaved edits would be dropped; 1 track fewer on disk"), "{fewer}");
+    assert!(fewer.ends_with(", no unsaved edits would be dropped; 1 track fewer on disk, -3 clips"), "{fewer}"); // STRIAREVERTINFOTRACKS (SR9690): the clip total follows
     println!("striarevertinfodiff: {more} / {fewer}");
 }
 
@@ -4981,4 +4981,44 @@ fn striarevertinfoother_kinds_sources() {
     let policy = striarevertinfoother_note("revertinfootherpolicy", |_| {}, |tl| tl.sources[0].size_policy = timeline_core::SizePolicy::Fill);
     assert!(policy.ends_with(", no unsaved edits would be dropped; sources changed"), "{policy}");
     println!("striarevertinfoother: {kinds} / {dur} / {policy}");
+}
+
+// ---- STRIAREVERTINFOTRACKS (LEDGER SR9690): revert info names totals with a track count difference (named tail block) ----
+
+/// A track more on disk: the clip total, the transition total and the marks follow the track count, in that order.
+#[test]
+fn striarevertinfotracks_totals() {
+    let note = striarevertinfoother_note("revertinfotrackstotals", |_| {}, |tl| {
+        striarevertinfoother_dissolve(tl);
+        let v2 = tl.add_track(Kind::Video);
+        let c = tl.tracks[0].clips[0];
+        tl.tracks[v2].clips.push(c);
+        tl.marks = (Some(5), Some(30));
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 track more on disk, +1 clip, +1 transition, marks changed"), "{note}");
+    println!("striarevertinfotracks: {note}");
+}
+
+/// A track fewer on disk: no per-track part (no `track kinds changed`), the whole-timeline sources part still named.
+#[test]
+fn striarevertinfotracks_no_per_track() {
+    let note = striarevertinfoother_note("revertinfotracksnoper", |_| {}, |tl| {
+        tl.tracks.truncate(1);
+        tl.tracks[0].kind = Kind::Audio;
+        tl.sources[1].duration = 60;
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 track fewer on disk, -3 clips, sources changed"), "{note}");
+    println!("striarevertinfotracks: {note}");
+}
+
+/// Equal totals name nothing after the track count: V1's last clip moved to a new V2.
+#[test]
+fn striarevertinfotracks_equal_totals() {
+    let note = striarevertinfoother_note("revertinfotracksequal", |_| {}, |tl| {
+        let c = tl.tracks[0].clips.pop().unwrap();
+        let v2 = tl.add_track(Kind::Video);
+        tl.tracks[v2].clips.push(c);
+    });
+    assert!(note.ends_with(", no unsaved edits would be dropped; 1 track more on disk"), "{note}");
+    println!("striarevertinfotracks: {note}");
 }

@@ -3553,7 +3553,7 @@ fn doc_info_holds_of(tl: &Timeline) -> String {
 
 // ---- STRIAREVERTINFODIFF (LEDGER SR9636): revert info names what differs per track (named tail block) ----
 // NLE-REVERT-INFO-DIFF. STRIAREVERTINFO's differing note gains a tail naming how the timeline on disk (the parent's ONE
-// `revert_judge`) differs from the open one: `; <n> track(s) more|fewer on disk` when the track counts differ; else the
+// `revert_judge`) differs from the open one: `; <n> track(s) more|fewer on disk` then the totals when the track counts differ; else the
 // clip count delta (disk minus open) per track in track order, equal-count tracks left out (`; V1 +1 clip, A1 -2 clips`);
 // every count equal but some track's clips differ: `; clips changed`; every track's clips equal (only transitions,
 // crossfades, marks, track kinds or sources differ): STRIAREVERTINFOOTHER's tail names them (SR9656, below). A view word: no undo step, not dirty. Owed: NLE-REVERT-INFO-DIFF-CLIPS (which
@@ -3565,7 +3565,7 @@ fn revert_info_diff(disk: &Timeline, open: &Timeline) -> String {
     let (nd, no) = (disk.tracks.len(), open.tracks.len());
     if nd != no {
         let n = nd.abs_diff(no);
-        return format!("; {n} {} {} on disk", if n == 1 { "track" } else { "tracks" }, if nd > no { "more" } else { "fewer" });
+        return format!("; {n} {} {} on disk{}", if n == 1 { "track" } else { "tracks" }, if nd > no { "more" } else { "fewer" }, revert_info_more(disk, open, true)); // STRIAREVERTINFOTRACKS (SR9690): the totals and the whole-timeline parts after the track count (file tail)
     }
     let deltas: Vec<String> = disk
         .tracks
@@ -3579,9 +3579,9 @@ fn revert_info_diff(disk: &Timeline, open: &Timeline) -> String {
         })
         .collect();
     if !deltas.is_empty() {
-        format!("; {}{}", deltas.join(", "), revert_info_more(disk, open)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after the clip deltas (file tail)
+        format!("; {}{}", deltas.join(", "), revert_info_more(disk, open, false)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after the clip deltas (file tail)
     } else if disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.clips != o.clips) {
-        format!("; clips changed{}", revert_info_more(disk, open)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after `clips changed` (file tail)
+        format!("; clips changed{}", revert_info_more(disk, open, false)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after `clips changed` (file tail)
     } else {
         revert_info_other(disk, open) // STRIAREVERTINFOOTHER (SR9656): only outside the clips: name it, never an empty tail (file tail)
     }
@@ -3604,12 +3604,12 @@ fn revert_info_label(tl: &Timeline, ti: usize) -> String {
 // `marks changed`; `track kinds changed`; `sources changed` (a reel's duration or size policy: the judge refuses a
 // changed time base or reel list first). Alone they open the tail with `; `; after the clip tail they follow it. A
 // differing pair never leaves an empty tail (`; changed`, a guard nothing past `revert_judge` reaches). With a track
-// count difference the parent's lone tail stands (owed: NLE-REVERT-INFO-DIFF-TRACKS-OTHER). A view word: no undo step,
+// count difference the per-track parts give way to totals (NLE-REVERT-INFO-DIFF-TRACKS-OTHER BUILT by SR9690, below). A view word: no undo step,
 // not dirty.
 
-/// STRIAREVERTINFOOTHER: the parts outside the clips where `disk` and `open` (equal track counts) differ, each prefixed
+/// STRIAREVERTINFOOTHER: the parts outside the clips where `disk` and `open` (`totals`: the track counts differ) differ, each prefixed
 /// `, ` (empty when none differ).
-fn revert_info_more(disk: &Timeline, open: &Timeline) -> String {
+fn revert_info_more(disk: &Timeline, open: &Timeline, totals: bool) -> String {
     let mut parts: Vec<String> = disk
         .tracks
         .iter()
@@ -3621,7 +3621,7 @@ fn revert_info_more(disk: &Timeline, open: &Timeline) -> String {
             format!("{} {}{n} {}", revert_info_label(disk, ti), if d.transitions.len() > o.transitions.len() { "+" } else { "-" }, if n == 1 { "transition" } else { "transitions" })
         })
         .collect();
-    if parts.is_empty() && disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.transitions != o.transitions) {
+    if totals { parts = revert_info_totals(disk, open); } else if parts.is_empty() && disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.transitions != o.transitions) {
         parts.push("transitions changed".to_string());
     }
     let (xd, xo) = (disk.audio_xfades.len(), open.audio_xfades.len());
@@ -3634,7 +3634,7 @@ fn revert_info_more(disk: &Timeline, open: &Timeline) -> String {
     if disk.marks != open.marks {
         parts.push("marks changed".to_string());
     }
-    if disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.kind != o.kind) {
+    if !totals && disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.kind != o.kind) {
         parts.push("track kinds changed".to_string());
     }
     if disk.sources != open.sources {
@@ -3646,10 +3646,32 @@ fn revert_info_more(disk: &Timeline, open: &Timeline) -> String {
 /// STRIAREVERTINFOOTHER: the whole tail when every track's clips are equal: the parts outside the clips after `; `,
 /// `; changed` for a difference none of them names, empty only for equal timelines.
 fn revert_info_other(disk: &Timeline, open: &Timeline) -> String {
-    let more = revert_info_more(disk, open);
+    let more = revert_info_more(disk, open, false);
     match more.strip_prefix(", ") {
         Some(rest) => format!("; {rest}"),
         None if disk != open => "; changed".to_string(),
         None => String::new(),
     }
+}
+
+// ---- STRIAREVERTINFOTRACKS (LEDGER SR9690): revert info names totals with a track count difference (named tail block) ----
+// NLE-REVERT-INFO-DIFF-TRACKS-OTHER. When the file on disk and the open timeline hold a different track count, the
+// per-track labels do not line up, so STRIAREVERTINFOOTHER's ONE word fn (given `totals`) leaves out its per-track parts
+// (transitions per track, track kinds) and opens with these totals, disk minus open over all tracks: the clip total
+// (`+3 clips`), then the transition total (`-1 transition`), each only when not zero; the crossfades, marks and sources
+// parts follow as worded there. Equal totals name nothing (the track count already says the file differs). Owed:
+// NLE-REVERT-INFO-DIFF-TRACKS-WHICH (which tracks were added or removed, by label). A view word: no undo step, not dirty.
+
+/// STRIAREVERTINFOTRACKS: the clip and transition totals, disk minus open over all tracks, each only when not zero.
+fn revert_info_totals(disk: &Timeline, open: &Timeline) -> Vec<String> {
+    let mut parts = Vec::new();
+    let clips = |tl: &Timeline| tl.tracks.iter().map(|t| t.clips.len()).sum::<usize>();
+    let trans = |tl: &Timeline| tl.tracks.iter().map(|t| t.transitions.len()).sum::<usize>();
+    for (d, o, one, many) in [(clips(disk), clips(open), "clip", "clips"), (trans(disk), trans(open), "transition", "transitions")] {
+        if d != o {
+            let n = d.abs_diff(o);
+            parts.push(format!("{}{n} {}", if d > o { "+" } else { "-" }, if n == 1 { one } else { many }));
+        }
+    }
+    parts
 }
