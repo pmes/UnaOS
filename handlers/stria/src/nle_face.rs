@@ -3824,7 +3824,7 @@ impl Face {
 // `Timeline::track_end`, through THE marks road `EditorState::set_marks` (ONE commit, one undo step, dirty). The label
 // by the chain's one reader `gap_info_track`; the note by the chain's writers `gaps_note_label` / `gaps_at` /
 // `gaps_len`: `track-marks V1: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10`. The playhead does not move. Refused in
-// `last_error`: `track-marks: usage: track-marks <track>`, `track-marks: no such track V9`, `track-marks: V1 has no
+// `last_error`: `track-marks: usage: track-marks <track|sel>`, `track-marks: no such track V9`, `track-marks: V1 has no
 // clip` (marks unchanged), `track-marks: marks already span V1` (the road would commit nothing: no undo step), and the
 // road's own `track-marks: <EditError>` (not reachable on a valid timeline: a clip's `at >= 0` and its length is
 // positive, so the start is below the end). Fold note: fold2-rmbp-stria's SR9353 `mark-track` marks the SELECTION's
@@ -3835,10 +3835,10 @@ impl Face {
     /// STRIATRACKSPANMARKS: `track-marks <label>` (`arg`, trimmed): the export marks to that track's span in one commit, or the refusal.
     fn track_marks_word(&mut self, arg: &str) -> bool {
         if arg.is_empty() {
-            self.last_error = Some(String::from("track-marks: usage: track-marks <track>"));
+            self.last_error = Some(String::from("track-marks: usage: track-marks <track|sel>"));
             return true;
         }
-        let t = match self.gap_info_track(Some(arg)) {
+        let t = match self.track_marks_track(arg) {
             Ok(t) => t,
             Err(e) => {
                 self.last_error = Some(format!("track-marks: {e}"));
@@ -3866,5 +3866,31 @@ impl Face {
             Err(e) => self.last_error = Some(format!("track-marks: {e}")),
         }
         true
+    }
+}
+
+// ---- STRIATRACKMARKSSEL (LEDGER SR9755): track-marks sel, the selected clip's track (named tail block) ----
+// NLE-TRACK-MARKS-SEL. `track-marks sel` sets the in / out marks to the span of the track that holds the PRIMARY selection
+// (`EditorState.selection`'s track; the multiselect `set` is not read). The parent's `track_marks_word` reads its track
+// through `track_marks_track` (one in-place call swap): `sel` (exact, case-sensitive) is answered here, every other
+// argument goes to the chain's ONE label reader `gap_info_track`. `sel` can never be a track label: `gaps_note_label`
+// writes only `V<n>` / `A<n>`. The note and the parent's refusals word the track's real label (`track-marks A1: marks ..`,
+// `track-marks: marks already span A1`); a selected clip's track always has a clip (`EditorState::select` refuses a
+// missing clip), so `has no clip` cannot follow `sel`. Nothing selected: `track-marks: sel needs a selected clip`, marks
+// unchanged, nothing committed. The usage line is `track-marks: usage: track-marks <track|sel>`. One commit through the
+// one marks road `set_marks`, as the parent. Fold notes: the sibling STRIATRACKENDSEL (SR9742) builds the same reading as
+// `track_end_track` on its own branch; the fold keeps ONE such reader and swaps this fn's body for it. fold2-rmbp-stria's
+// SR9353 `mark-track` already marks the selection's track span but falls back to the highest video track when nothing is
+// selected; `track-marks sel` refuses instead: the fold keeps ONE word for the job.
+// Owed: NLE-TRACK-MARKS-SEL-KEY, NLE-TRACK-MARKS-SEL-KERNEL.
+
+impl Face {
+    /// STRIATRACKMARKSSEL: the track `track-marks` works on: the primary selection's track for `sel`, else the track whose
+    /// label is `arg` (`gap_info_track`); `Err` carries the refusal text after `track-marks: `.
+    fn track_marks_track(&self, arg: &str) -> Result<usize, String> {
+        if arg == "sel" {
+            return self.state.selection.map(|p| p.0).ok_or_else(|| String::from("sel needs a selected clip"));
+        }
+        self.gap_info_track(Some(arg))
     }
 }
