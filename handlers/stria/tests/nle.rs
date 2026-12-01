@@ -19209,7 +19209,7 @@ fn striaseqrelinkundo_undo_to_lost_names_it() {
     assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"));
     assert!(face.verb("undo"));
     let e = face.last_error.take().expect("the refused reopen is named");
-    assert!(e.starts_with("undo: SEQ: image sequence ") && e.contains(&gone), "{e}");
+    assert!(e.starts_with("undo: SEQ: demux: image sequence ") && e.contains(&gone), "{e}"); // fold3 r7 (R7b): the code's established refusal form `<reel>: demux: image sequence <path>: <why>` (the `seq` word's own pins); was: "undo: SEQ: image sequence "
     assert_eq!(face.reel_line(), None, "the reel reads lost, as at load");
     assert!(!face.dirty(), "the undo stands");
     assert!(face.verb("redo"));
@@ -32300,7 +32300,7 @@ fn striasequndoexport_refused_follow_is_named_after_the_line() {
     assert!(face.cancel_export() && face.wait_export());
     let line = face.last_error.take().expect("the export's line and the follow's refusal");
     assert!(line.starts_with("export: cancelled"), "the export's own line first: {line}");
-    let tag = format!("; {}: SEQ: image sequence ", stria::nle_face::SEQ_FOLLOW_TAG);
+    let tag = format!("; {}: SEQ: demux: image sequence ", stria::nle_face::SEQ_FOLLOW_TAG); // fold3 r7 (R7b): the code's established refusal form `<reel>: demux: image sequence <path>: <why>` (the `seq` word's own pins); was: "; {}: SEQ: image sequence "
     assert!(line.contains(&tag) && line.contains(&gone), "{line}");
     assert_eq!(face.reel_line(), None, "the reel reads lost, as at load");
     println!("striasequndoexport: undo to a lost pattern under an export -> `{line}`");
