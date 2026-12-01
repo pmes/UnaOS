@@ -4935,7 +4935,7 @@ impl Layout {
         if self.left == 0 || x < 0.0 || x >= self.left as f64 || y < self.tracks_y as f64 || y >= self.h as f64 {
             return None;
         }
-        let row = ((y - self.tracks_y as f64) / self.row_h as f64) as usize;
+        let row = self.row0 + ((y - self.tracks_y as f64) / self.row_h as f64) as usize; // STRIATRACKORDERDRAG (SR9988): the first shown row, as `hit` reads it (a scrolled header click named the wrong track)
         (row < self.rows).then_some(row)
     }
 }

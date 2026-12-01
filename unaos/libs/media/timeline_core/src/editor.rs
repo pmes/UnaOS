@@ -13485,3 +13485,43 @@ impl EditorState {
         }
     }
 }
+
+// ---- STRIATRACKORDERDRAG (LEDGER SR9988): move a track to a same-kind slot in one commit (named tail block) ----
+// NLE-TRACK-ORDER-DRAG: the face's header drag (a header pressed, released on another header) lands here. No second
+// reorder op: SR877's `Timeline::swap_track` runs once per same-kind neighbour step from `from` to `to` on ONE Timeline
+// value (other-kind tracks skipped, so every slot keeps its kind; each step keeps SR922's implied-fade refusal), then ONE
+// `commit` (one undo step). The picks (selection, set, transition, target) follow through `retrack` with the composed
+// `track_swapped` permutation; a refused commit (`EditError::Locked`) puts them back. No `TrackMap` is tagged (as SR877's
+// `move_track`): after an undo the picks are NOT remapped (owed NLE-TRACK-ORDER-DRAG-UNDOMAP). Refused by name: no such
+// track `EditError::NoTrack`; tracks of different kinds `EditError::Kind`. `from == to` commits nothing.
+impl EditorState {
+    /// STRIATRACKORDERDRAG: track `from` moved to track `to`'s slot (same kind) by same-kind swaps, one commit.
+    pub fn move_track_to(&mut self, from: usize, to: usize) -> Result<(), EditError> {
+        let k = self.timeline.tracks.get(from).ok_or(EditError::NoTrack)?.kind;
+        if self.timeline.tracks.get(to).ok_or(EditError::NoTrack)?.kind != k {
+            return Err(EditError::Kind);
+        }
+        if from == to {
+            return Ok(());
+        }
+        let up = to < from;
+        let mut tl = self.timeline.clone();
+        let mut pos: alloc::vec::Vec<usize> = (0..tl.tracks.len()).collect();
+        let mut t = from;
+        while t != to {
+            let j = tl.track_neighbour(t, up)?;
+            tl = tl.swap_track(t, up)?;
+            for p in pos.iter_mut() {
+                *p = crate::track_swapped(*p, t, j);
+            }
+            t = j;
+        }
+        let held = (self.selection, self.set.clone(), self.transition, self.target);
+        self.retrack(|i| pos.get(i).copied());
+        if let Err(e) = self.commit(tl) {
+            (self.selection, self.set, self.transition, self.target) = held;
+            return Err(e);
+        }
+        Ok(())
+    }
+}

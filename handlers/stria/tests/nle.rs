@@ -29008,3 +29008,92 @@ fn striabinlostrangepaint_unused_lost_row_drag_paints_nothing() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
     println!("striabinlostrangepaint: a range drag on an unused lost SEQ row paints no bar; SEQ: lost: {why}");
 }
+
+// ---- STRIATRACKORDERDRAG (LEDGER SR9988): a header pressed and released on another header moves the track (named tail block) ----
+
+/// Headers on, `track+ audio` (A2 empty at row 2): A1's header pressed and released on A2's moves A1 there, its clips and
+/// the selection with it, ONE undo step, `track drag: A1 below A2` on the message row; V's header onto an audio header is
+/// refused by name with the timeline, the undo depth and the selection unchanged; a still press / release on a header
+/// is still the click that sets the insert target.
+#[test]
+fn striatrackorderdrag_header_drag_moves_track() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.state.select(1, 0).unwrap();
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.on(&button(false, 5.0, mid(2))));
+    assert_eq!(face.last_error.take().as_deref(), Some("track drag: A1 below A2"));
+    assert_eq!((&face.state.timeline.tracks[2].clips, face.state.timeline.tracks[1].clips.is_empty()), (&tl0.tracks[1].clips, true));
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((2, 0)), undo1 + 1), "the selection follows; one undo step");
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl1, "one undo restores");
+    face.state.select(1, 0).unwrap();
+    face.on(&button(true, 5.0, mid(0)));
+    assert!(face.on(&button(false, 5.0, mid(2))));
+    assert_eq!(face.last_error.take().as_deref(), Some("track drag: video and audio tracks do not mix"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.selection), (&tl1, undo1, Some((1, 0))), "refused: nothing committed, the selection kept");
+    face.on(&button(true, 5.0, mid(1)));
+    face.on(&button(false, 5.0, mid(1)));
+    assert_eq!(face.state.target, Some(1), "a still header press is the target click");
+    println!("striatrackorderdrag: A1's header onto A2's -> track drag: A1 below A2, one undo; V onto A refused; a still press targets A1");
+}
+
+// ---- STRIATRACKORDERDRAGESC (LEDGER SR10005): Escape drops a held header; every press clears a stale hold (named tail block) ----
+
+/// Headers on, `track+ audio`: A1's header pressed, then Escape drops the hold (taken, a repaint); the release over A2's
+/// header moves nothing (timeline and undo depth unchanged, no `track drag` line) and is the click it always was (the
+/// target goes to A2); a second Escape with nothing held or running is not taken.
+#[test]
+fn striatrackorderdragesc_escape_drops_the_held_header() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.on(&esc()), "Escape drops the held header");
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    assert!(!face.on(&esc()), "nothing held, nothing running: Escape is not taken");
+    println!("striatrackorderdragesc: A1's header held, Escape, released on A2 -> nothing moved, the click targets A2");
+}
+
+/// Headers on, `track+ audio`: A1's header pressed and its release never sent; snap off, a press on the snap badge
+/// returns early (snap on) and still clears the hold, so its release over A2's header moves nothing.
+#[test]
+fn striatrackorderdragesc_early_press_clears_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.verb("snap"));
+    assert!(!face.snap_on());
+    let (x0, y0, x1, y1) = timeline_core::view::snap_badge_rect(&face.layout());
+    assert!(face.on(&button(true, (x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0)));
+    assert!(face.snap_on(), "the badge press returned early: snap on");
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the stale hold was cleared: nothing moved");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    println!("striatrackorderdragesc: a header hold with its release lost, then a badge press -> the release on A2 moves nothing");
+}
