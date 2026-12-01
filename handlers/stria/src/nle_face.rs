@@ -3313,9 +3313,9 @@ impl Face {
             return None;
         }
         let rest = v.trim().strip_prefix("undo-list").unwrap_or("").trim().to_string(); // STRIAUNDOLISTFIND (SR9626): the raw rest, inner spaces kept; STRIAUNDOLISTREDO (SR9546): empty = undo, `redo` = redo
-        let note = match undo_list_args(&rest) { Ok((_, max, _, true, _)) => self.undo_list_unsaved(max), // STRIAUNDOLISTSAVE (SR9639): the steps since the save; STRIAUNDOLISTCOUNT (SR9600): redo and a count in either order
-            Ok((false, max, find, _, oldest)) => undo_list_note(&self.state.timeline, self.state.undo_entries(), false, max, find.as_deref(), oldest), // STRIAUNDOLISTFIND (SR9626): the find text
-            Ok((true, max, find, _, oldest)) => undo_list_note(&self.state.timeline, self.state.redo_entries(), true, max, find.as_deref(), oldest), // STRIAUNDOLISTFIND (SR9626): the find text
+        let note = match undo_list_args(&rest) { Ok((_, max, _, true, _, _)) => self.undo_list_unsaved(max), // STRIAUNDOLISTSAVE (SR9639): the steps since the save; STRIAUNDOLISTCOUNT (SR9600): redo and a count in either order
+            Ok((false, max, find, _, oldest, from)) => undo_list_note(&self.state.timeline, self.state.undo_entries(), false, max, find.as_deref(), oldest, from), // STRIAUNDOLISTFROM (SR9686): the start step; STRIAUNDOLISTFIND (SR9626): the find text
+            Ok((true, max, find, _, oldest, from)) => undo_list_note(&self.state.timeline, self.state.redo_entries(), true, max, find.as_deref(), oldest, from), // STRIAUNDOLISTFROM (SR9686): the start step; STRIAUNDOLISTFIND (SR9626): the find text
             Err(e) => {
                 self.last_error = Some(e);
                 return Some(true);
@@ -3361,19 +3361,19 @@ fn undo_list_time(tl: &Timeline, t: i64) -> String {
 /// steps of `stack` from its top (the last entry), each worded by [`undo_list_step`] from its two neighbouring timelines
 /// (`cur` beside the top). An undo step reads from the older entry to the newer one; a redo step from the timeline the
 /// redo starts at to the one it restores, so each reads as what that undo or redo did / would do.
-fn undo_list_note(cur: &Timeline, stack: &[Timeline], redo: bool, max: usize, find: Option<&str>, oldest: bool) -> String { // STRIAUNDOLISTOLDEST (SR9660): `oldest` walks from the far end; STRIAUNDOLISTFIND (SR9626): `find` keeps only the steps whose label holds it
-    let (head, verb, more) = if redo { ("undo-list redo", "redo", "later") } else { ("undo-list", "undo", "older") }; let head = undo_list_find_head(head, find); let (head, more) = if oldest { (format!("{head} oldest"), if redo { "earlier" } else { "newer" }) } else { (head, more) }; // STRIAUNDOLISTOLDEST (SR9660): the oldest head and tail word; STRIAUNDOLISTFIND (SR9626): `undo-list [redo] find <text>`
+fn undo_list_note(cur: &Timeline, stack: &[Timeline], redo: bool, max: usize, find: Option<&str>, oldest: bool, from: Option<usize>) -> String { // STRIAUNDOLISTFROM (SR9686): `from` starts the range at that step; STRIAUNDOLISTOLDEST (SR9660): `oldest` walks from the far end; STRIAUNDOLISTFIND (SR9626): `find` keeps only the steps whose label holds it
+    let (head, verb, more) = if redo { ("undo-list redo", "redo", "later") } else { ("undo-list", "undo", "older") }; let head = undo_list_find_head(head, find); let (head, more) = if oldest { (format!("{head} oldest"), if redo { "earlier" } else { "newer" }) } else { (head, more) }; let head = match from { Some(f) => format!("{head} from {f}"), None => head }; // STRIAUNDOLISTFROM (SR9686): the from head; STRIAUNDOLISTOLDEST (SR9660): the oldest head and tail word; STRIAUNDOLISTFIND (SR9626): `undo-list [redo] find <text>`
     let n = stack.len();
     if n == 0 {
         return format!("{head}: nothing to {verb}");
     }
-    let steps: Vec<String> = (1..=if find.is_some() { n } else { n.min(max) }).map(|i| if oldest { n + 1 - i } else { i }) // STRIAUNDOLISTOLDEST (SR9660): the far end first; STRIAUNDOLISTFIND (SR9626): find walks the whole stack
+    if let Some(f) = from.filter(|&f| f > n) { return format!("{head}: only {n} {}", if n == 1 { "step" } else { "steps" }); } let skip = from.map_or(0, |f| f - 1); let steps: Vec<String> = (skip + 1..=if find.is_some() { n } else { n.min(skip + max) }).map(|i| if oldest { n + 1 - i } else { i }) // STRIAUNDOLISTFROM (SR9686): a start past the end is said, the range starts at the from step; STRIAUNDOLISTOLDEST (SR9660): the far end first; STRIAUNDOLISTFIND (SR9626): find walks the whole stack
         .filter_map(|k| { // STRIAUNDOLISTFIND (SR9626): a find drops the steps that miss
             let (far, near) = (&stack[n - k], if k == 1 { cur } else { &stack[n - k + 1] });
             undo_list_hit(k, redo, find, if redo { undo_list_step(near, far) } else { undo_list_step(far, near) }) // STRIAUNDOLISTFIND (SR9626): the hit with its distance
         })
         .collect(); let n = if find.is_some() { steps.len() } else { n }; if n == 0 { return format!("{head}: no step"); } let steps: Vec<String> = steps.into_iter().take(max).collect(); // STRIAUNDOLISTFIND (SR9626): hits counted, at most max worded
-    let tail = if n > max { format!(", and {} {more}", n - max) } else { String::new() };
+    let tail = if n > skip + max { format!(", and {} {more}", n - skip - max) } else { String::new() }; // STRIAUNDOLISTFROM (SR9686): the tail counts what lies beyond the page
     format!("{head}: {n} {}: {}{tail}", if n == 1 { "step" } else { "steps" }, steps.join(", "))
 }
 
@@ -3387,9 +3387,9 @@ const UNDO_LIST_MAX: usize = 24;
 
 /// STRIAUNDOLISTCOUNT (SR9600): `undo-list`'s argument text as (redo, how many steps): one `redo` and one number in
 /// either order, each optional (no number = [`UNDO_LIST_N`]); `Err` is the refusal the message row shows.
-fn undo_list_args(rest: &str) -> Result<(bool, usize, Option<String>, bool, bool), String> { // STRIAUNDOLISTOLDEST (SR9660): and the oldest flag; STRIAUNDOLISTSAVE (SR9639): and the unsaved flag; STRIAUNDOLISTFIND (SR9626): and the find text
-    let (mut redo, mut max, mut unsaved, mut oldest) = (false, None, false, false); // STRIAUNDOLISTOLDEST (SR9660): oldest beside a count and redo; STRIAUNDOLISTSAVE (SR9639): unsaved beside a count
-    for t in rest.split_whitespace() { if t == "find" && !unsaved && !oldest { return undo_list_find_args(rest, redo, max); } if t == "unsaved" && !unsaved && !redo && !oldest { unsaved = true; continue; } if t == "oldest" && !oldest && !unsaved { oldest = true; continue; } // STRIAUNDOLISTOLDEST (SR9660): oldest, refused beside unsaved and find; STRIAUNDOLISTSAVE (SR9639): unsaved, refused beside redo and find; STRIAUNDOLISTFIND (SR9626): find takes the raw rest
+fn undo_list_args(rest: &str) -> Result<(bool, usize, Option<String>, bool, bool, Option<usize>), String> { // STRIAUNDOLISTFROM (SR9686): and the from step; STRIAUNDOLISTOLDEST (SR9660): and the oldest flag; STRIAUNDOLISTSAVE (SR9639): and the unsaved flag; STRIAUNDOLISTFIND (SR9626): and the find text
+    let (mut redo, mut max, mut unsaved, mut oldest, mut from, mut want) = (false, None, false, false, None::<usize>, false); // STRIAUNDOLISTFROM (SR9686): from and its awaited number; STRIAUNDOLISTOLDEST (SR9660): oldest beside a count and redo; STRIAUNDOLISTSAVE (SR9639): unsaved beside a count
+    for t in rest.split_whitespace() { if want { want = false; from = Some(undo_list_from_arg(t)?); continue; } if t == "find" && !unsaved && !oldest && from.is_none() { return undo_list_find_args(rest, redo, max); } if t == "unsaved" && !unsaved && !redo && !oldest && from.is_none() { unsaved = true; continue; } if t == "oldest" && !oldest && !unsaved { oldest = true; continue; } if t == "from" && from.is_none() && !unsaved { want = true; continue; } // STRIAUNDOLISTFROM (SR9686): from <k>, refused beside unsaved and find; STRIAUNDOLISTOLDEST (SR9660): oldest, refused beside unsaved and find; STRIAUNDOLISTSAVE (SR9639): unsaved, refused beside redo and find; STRIAUNDOLISTFIND (SR9626): find takes the raw rest
         if t == "redo" && !redo && !unsaved { // STRIAUNDOLISTSAVE (SR9639): not beside unsaved
             redo = true;
         } else if let (None, Ok(k)) = (max, t.parse::<i64>()) {
@@ -3398,10 +3398,10 @@ fn undo_list_args(rest: &str) -> Result<(bool, usize, Option<String>, bool, bool
             }
             max = Some(k as usize);
         } else {
-            return Err(format!("undo-list: '{}' is not redo, a number of steps, oldest, unsaved or find <text>", rest.split_whitespace().collect::<Vec<&str>>().join(" "))); // STRIAUNDOLISTOLDEST (SR9660): names the oldest form; STRIAUNDOLISTSAVE (SR9639): names the unsaved form; STRIAUNDOLISTFIND (SR9626): names the find form
+            return Err(format!("undo-list: '{}' is not redo, a number of steps, oldest, from <k>, unsaved or find <text>", rest.split_whitespace().collect::<Vec<&str>>().join(" "))); // STRIAUNDOLISTFROM (SR9686): names the from form; STRIAUNDOLISTOLDEST (SR9660): names the oldest form; STRIAUNDOLISTSAVE (SR9639): names the unsaved form; STRIAUNDOLISTFIND (SR9626): names the find form
         }
     }
-    Ok((redo, max.unwrap_or(UNDO_LIST_N), None, unsaved, oldest)) // STRIAUNDOLISTOLDEST (SR9660): the oldest flag; STRIAUNDOLISTSAVE (SR9639): the unsaved flag; STRIAUNDOLISTFIND (SR9626): no find
+    if want { return Err("undo-list from: name how many steps back to start".to_string()); } Ok((redo, max.unwrap_or(UNDO_LIST_N), None, unsaved, oldest, from)) // STRIAUNDOLISTFROM (SR9686): a bare from refuses, the from step; STRIAUNDOLISTOLDEST (SR9660): the oldest flag; STRIAUNDOLISTSAVE (SR9639): the unsaved flag; STRIAUNDOLISTFIND (SR9626): no find
 }
 
 // ---- STRIAUNDOLISTFIND (LEDGER SR9626): undo-list find <text> lists only the steps whose label holds the text (named tail block) ----
@@ -3431,12 +3431,12 @@ fn undo_list_hit(k: usize, redo: bool, find: Option<&str>, label: String) -> Opt
 
 /// STRIAUNDOLISTFIND (SR9626): the find form of [`undo_list_args`]: the text is the raw rest after the first `find`
 /// (the tokens before it are only `redo` and a number), trimmed; an empty text refuses.
-fn undo_list_find_args(rest: &str, redo: bool, max: Option<usize>) -> Result<(bool, usize, Option<String>, bool, bool), String> { // STRIAUNDOLISTOLDEST (SR9660): never oldest; STRIAUNDOLISTSAVE (SR9639): never unsaved
+fn undo_list_find_args(rest: &str, redo: bool, max: Option<usize>) -> Result<(bool, usize, Option<String>, bool, bool, Option<usize>), String> { // STRIAUNDOLISTFROM (SR9686): never from; STRIAUNDOLISTOLDEST (SR9660): never oldest; STRIAUNDOLISTSAVE (SR9639): never unsaved
     let text = rest.split_once("find").map_or("", |(_, t)| t).trim();
     if text.is_empty() {
         return Err("undo-list find: name the text to find".to_string());
     }
-    Ok((redo, max.unwrap_or(UNDO_LIST_N), Some(text.to_string()), false, false)) // STRIAUNDOLISTOLDEST (SR9660): never oldest; STRIAUNDOLISTSAVE (SR9639): never unsaved
+    Ok((redo, max.unwrap_or(UNDO_LIST_N), Some(text.to_string()), false, false, None)) // STRIAUNDOLISTFROM (SR9686): never from; STRIAUNDOLISTOLDEST (SR9660): never oldest; STRIAUNDOLISTSAVE (SR9639): never unsaved
 }
 
 // ---- STRIAUNDOLISTSAVE (LEDGER SR9639): undo-list unsaved lists the steps since the save (named tail block) ----
@@ -3455,7 +3455,7 @@ impl Face {
         }
         let e = self.state.undo_entries();
         match self.state.undo_holds(&self.clean) {
-            Some(k) => undo_list_note(&self.state.timeline, &e[e.len() - k..], false, max, None, false).replacen("undo-list", "undo-list unsaved", 1), // STRIAUNDOLISTOLDEST (SR9660): top first
+            Some(k) => undo_list_note(&self.state.timeline, &e[e.len() - k..], false, max, None, false, None).replacen("undo-list", "undo-list unsaved", 1), // STRIAUNDOLISTFROM (SR9686): from the top; STRIAUNDOLISTOLDEST (SR9660): top first
             None => "undo-list unsaved: the saved state is not on the undo stack".to_string(),
         }
     }
@@ -3469,3 +3469,21 @@ impl Face {
 // count, the cap and the plural are the parent's; every existing form stays byte-identical. `oldest` beside `unsaved`,
 // before `find`, or twice refuses by the bad-argument text, which names the form; `find oldest` stays a find for that
 // text. A view word: nothing walks, nothing commits, no undo step, not dirty. No new fn: the walk and the parse fn carry it.
+
+// ---- STRIAUNDOLISTFROM (LEDGER SR9686): undo-list from <k> pages the listing (named tail block) ----
+// NLE-UNDO-LIST-FROM. `undo-list [redo] [oldest] from <k> [<n>]` (the parts in any order) lists n steps (default six)
+// starting at the k-th step from the top (with `oldest`, from the far end) through the ONE walk `undo_list_note` given
+// the start: its head reads `<head> from <k>`, its count is the whole stack, its tail counts what lies beyond the page
+// (`undo-list from 7: 12 steps: <the 7th to 12th>`; none beyond, no tail). A start past the end notes
+// `undo-list from <k>: only <n> step(s)`; an empty stack the parent's `nothing to undo`. `from` beside `unsaved`, before
+// `find` or twice refuses by the bad-argument text, which names the form; `find from 2` stays a find. A view word:
+// nothing walks, nothing commits, no undo step, not dirty.
+
+/// STRIAUNDOLISTFROM (SR9686): the number after `from`: a step 1 or more back, else the refusal the message row shows.
+fn undo_list_from_arg(t: &str) -> Result<usize, String> {
+    match t.parse::<i64>() {
+        Ok(k) if k >= 1 => Ok(k as usize),
+        Ok(_) => Err(format!("undo-list from: {t} is not 1 or more")),
+        Err(_) => Err(format!("undo-list from: '{t}' is not a number of steps back")),
+    }
+}

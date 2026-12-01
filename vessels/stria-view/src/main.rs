@@ -1130,7 +1130,7 @@ mod striaundolistredo_tests {
         assert!(drive(&mut face, "at:12:0,split,undo,undo-list:redo").is_empty());
         assert_eq!(face.message_text().as_deref(), Some("undo-list redo: 1 step: +1 clip"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
-        assert_eq!(drive(&mut face, "undo-list:foo"), vec!["undo-list: 'foo' is not redo, a number of steps, oldest, unsaved or find <text>".to_string()]);
+        assert_eq!(drive(&mut face, "undo-list:foo"), vec!["undo-list: 'foo' is not redo, a number of steps, oldest, from <k>, unsaved or find <text>".to_string()]);
         println!("striaundolistredo: undo-list:redo worded the one redo step");
     }
 }
@@ -1226,5 +1226,29 @@ mod striaundolistoldest_tests {
         assert_eq!(face.message_text().as_deref(), Some("undo-list redo oldest: 1 step: +1 clip"));
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
         println!("striaundolistoldest: undo-list:oldest and undo-list:redo:oldest:1 carried");
+    }
+}
+
+// ---- STRIAUNDOLISTFROM (LEDGER SR9686): the `undo-list:from:<k>` tokens (named tail block) ----
+#[cfg(test)]
+mod striaundolistfrom_tests {
+    use super::*;
+
+    /// `--do undo-list:from:1` rides the three-part arm, `undo-list:redo:from:1` the four-part one; a start past the end
+    /// is said; nothing moves.
+    #[test]
+    fn striaundolistfrom_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "undo-list:from:1").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list from 1: nothing to undo"));
+        assert!(drive(&mut face, "at:12:0,split,undo-list:from:1").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list from 1: 1 step: +1 clip"));
+        assert!(drive(&mut face, "undo-list:from:2").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list from 2: only 1 step"));
+        assert!(drive(&mut face, "undo,undo-list:redo:from:1").is_empty());
+        assert_eq!(face.message_text().as_deref(), Some("undo-list redo from 1: 1 step: +1 clip"));
+        assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
+        println!("striaundolistfrom: undo-list:from:1 and undo-list:redo:from:1 carried");
     }
 }
