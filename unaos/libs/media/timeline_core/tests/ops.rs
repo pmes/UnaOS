@@ -13769,3 +13769,267 @@ fn striacopypastetrans_a_new_copy_drops_old_joins() {
     assert_eq!(striacopypastetrans_cuts(&st), vec![10]);
     println!("striacopypastetrans: a new copy drops the old joins");
 }
+// ---- STRIATOPTAILRATE (LEDGER SR10130): top / tail / extend on a 2x clip, forward and reversed (named tail block) ----
+
+/// The STRIATOPTAIL fixture with clip `idx` of V1 played forward at `rate_q16`.
+fn striatoptailrate_state(idx: usize, rate_q16: u32) -> timeline_core::editor::EditorState {
+    let mut st = striatoptail_state(false);
+    let c = st.timeline.tracks[0].clips[idx];
+    st.timeline.tracks[0].clips[idx] = c.at_rate(rate_q16);
+    timeline_core::editor::EditorState::new(st.timeline)
+}
+
+/// Forward B at 2x (B[0,10)@10 spans 10..15), playhead 12 (shows 4). Hand-worked: `top` is `trim_in` at 4 (B[4,10)@12, still
+/// 4 at 12), `tail` `trim_out` at 4 (B[0,4)@10..12), `top-ripple` `ripple_trim_in` at 4 (B 10..13, A2 25 -> 23),
+/// `tail-ripple` `ripple_trim_out` at 4 (B 10..12, A2 -> 22); one undo step each, selection and playhead kept.
+#[test]
+fn striatoptailrate_forward_top_tail() {
+    let tl0 = striatoptailrate_state(1, 0x2_0000).timeline;
+    assert_eq!(tl0.tracks[0].clips[1].end(), 15);
+    assert_eq!(tl0.tracks[0].clips[1].src_at(12), 4);
+    let want = [
+        ("top", tl0.trim_in(0, 1, 4).unwrap()),
+        ("tail", tl0.trim_out(0, 1, 4).unwrap()),
+        ("top-ripple", tl0.ripple_trim_in(0, 1, 4).unwrap()),
+        ("tail-ripple", tl0.ripple_trim_out(0, 1, 4).unwrap()),
+    ];
+    for (w, tl) in want {
+        let mut st = striatoptailrate_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, tl, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 12, Some((0, 1))), "{w}");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "{w}: one undo step");
+    }
+    let c = |w: &str, i: usize| {
+        let mut st = striatoptailrate_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        st.timeline.tracks[0].clips[i]
+    };
+    assert_eq!((c("top", 1).src_in, c("top", 1).at, c("top", 1).end()), (4, 12, 15));
+    assert_eq!(c("top", 1).src_at(12), 4);
+    assert_eq!((c("tail", 1).src_out, c("tail", 1).at, c("tail", 1).end()), (4, 10, 12));
+    assert_eq!(c("tail", 2).at, 25);
+    assert_eq!((c("top-ripple", 1).at, c("top-ripple", 1).end(), c("top-ripple", 2).at), (10, 13, 23));
+    assert_eq!((c("tail-ripple", 1).end(), c("tail-ripple", 2).at), (12, 22));
+    println!("striatoptailrate: 2x B at 12 -> top B[4,10)@12, tail B[0,4)@10, top-ripple A2@23, tail-ripple A2@22");
+}
+
+/// Forward 2x, hand-worked: B selected, `extend-out` at 18 is `trim_out` at 16 (B[0,16)@10..18, 14 at 17, 8 at 14 as before)
+/// and `extend-out-ripple` `ripple_trim_out` at 16 (A2 25 -> 28); A2 at 2x (25..30) selected, `extend-in` at 22 is `trim_in`
+/// at 17 (A[17,33)@22, 17 at 22, 23 at 25 as before).
+#[test]
+fn striatoptailrate_forward_extend() {
+    let tl0 = striatoptailrate_state(1, 0x2_0000).timeline;
+    for (w, want) in [("extend-out", tl0.trim_out(0, 1, 16).unwrap()), ("extend-out-ripple", tl0.ripple_trim_out(0, 1, 16).unwrap())] {
+        let mut st = striatoptailrate_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(18);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 18, Some((0, 1))), "{w}");
+    }
+    let b = tl0.trim_out(0, 1, 16).unwrap().tracks[0].clips[1];
+    assert_eq!((b.at, b.end(), b.src_at(17), b.src_at(14)), (10, 18, 14, 8));
+    assert_eq!(tl0.ripple_trim_out(0, 1, 16).unwrap().tracks[0].clips[2].at, 28);
+    let tl2 = striatoptailrate_state(2, 0x2_0000).timeline;
+    assert_eq!(tl2.tracks[0].clips[2].end(), 30);
+    let mut st = striatoptailrate_state(2, 0x2_0000);
+    st.select(0, 2).unwrap();
+    st.seek(22);
+    assert_eq!(st.verb("extend-in"), Some(Ok(())));
+    assert_eq!(st.timeline, tl2.trim_in(0, 2, 17).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+    let a = st.timeline.tracks[0].clips[2];
+    assert_eq!((a.src_in, a.at, a.end(), a.src_at(22), a.src_at(25)), (17, 22, 30, 17, 23));
+    println!("striatoptailrate: 2x extend-out at 18 -> B[0,16)@10, ripple A2@28; extend-in at 22 -> A[17,33)@22");
+}
+
+/// Reversed 2x, hand-worked. B (10..15, shows 5 at 12) selected at 12: `top-ripple` is `ripple_trim_out` at 6 (B[0,6)@10..13,
+/// 5 at 10, A2 25 -> 23), `tail-ripple` `ripple_trim_in` at 6 (B[6,10)@10..12, 7 at 11 as before, A2 -> 22). A (0..5,
+/// shows 22 at 0) selected: `extend-out` at 8 is `trim_in` at 7 (A[7,23)@0..8, 22 at 0, 14 at 4 as before, 8 at 7). A2
+/// (25..30, shows 32 at 25) selected: `extend-in` at 22 is `trim_out` at 39 (A[23,39)@22..30, 38 at 22, 32 at 25 as before).
+/// (`seek` clamps to the timeline's end, so an extend-out past the LAST clip cannot be driven: A, the first clip, carries it.)
+#[test]
+fn striatoptailrate_reversed_ripples_and_extend() {
+    let tl0 = striatoptailreverse_state(1, 0x2_0000).timeline;
+    assert_eq!(tl0.tracks[0].clips[1].src_at(12), 5);
+    for (w, want) in [("top-ripple", tl0.ripple_trim_out(0, 1, 6).unwrap()), ("tail-ripple", tl0.ripple_trim_in(0, 1, 6).unwrap())] {
+        let mut st = striatoptailreverse_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 12, Some((0, 1))), "{w}");
+    }
+    let top = tl0.ripple_trim_out(0, 1, 6).unwrap();
+    assert_eq!((top.tracks[0].clips[1].at, top.tracks[0].clips[1].end(), top.tracks[0].clips[1].src_at(10)), (10, 13, 5));
+    assert_eq!(top.tracks[0].clips[2].at, 23);
+    let tail = tl0.ripple_trim_in(0, 1, 6).unwrap();
+    assert_eq!((tail.tracks[0].clips[1].at, tail.tracks[0].clips[1].end(), tail.tracks[0].clips[1].src_at(11)), (10, 12, 7));
+    assert_eq!(tail.tracks[0].clips[2].at, 22);
+    let tl1 = striatoptailreverse_state(0, 0x2_0000).timeline;
+    assert_eq!((tl1.tracks[0].clips[0].end(), tl1.tracks[0].clips[0].src_at(0)), (5, 22));
+    let tl2 = striatoptailreverse_state(2, 0x2_0000).timeline;
+    assert_eq!((tl2.tracks[0].clips[2].end(), tl2.tracks[0].clips[2].src_at(25)), (30, 32));
+    for (idx, w, ph, want) in [(0, "extend-out", 8, tl1.trim_in(0, 0, 7).unwrap()), (2, "extend-in", 22, tl2.trim_out(0, 2, 39).unwrap())] {
+        let mut st = striatoptailreverse_state(idx, 0x2_0000);
+        st.select(0, idx).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, ph, Some((0, idx))), "{w}");
+    }
+    let out = tl1.trim_in(0, 0, 7).unwrap().tracks[0].clips[0];
+    assert_eq!((out.at, out.end(), out.src_at(0), out.src_at(4), out.src_at(7)), (0, 8, 22, 14, 8));
+    let inn = tl2.trim_out(0, 2, 39).unwrap().tracks[0].clips[2];
+    assert_eq!((inn.at, inn.end(), inn.src_at(22), inn.src_at(25)), (22, 30, 38, 32));
+    println!("striatoptailrate: reversed 2x top-ripple A2@23, tail-ripple A2@22; extend-out at 8 A[7,23)@0, extend-in at 22 A[23,39)@22");
+}
+// ---- STRIAROLLRATE (LEDGER SR10131): a roll with a rated or reversed clip on either side (named tail block) ----
+
+/// base()'s sources (A 100, B 60) with V1 laid as `clips`.
+fn striarollrate_tl(clips: Vec<Clip>) -> Timeline {
+    let (mut tl, _a, _b) = base();
+    tl.tracks[0].clips = clips;
+    tl.validate().unwrap();
+    tl
+}
+
+/// A 2x src 0..20 at 0 (len 10), B 1x src 20..30 at 10, C 1x src 50..60 at 20.
+fn striarollrate_fast_out() -> Timeline {
+    let (a, b) = (SourceId(0), SourceId(1));
+    striarollrate_tl(vec![Clip::new(a, 0, 20, 0).at_rate(0x2_0000), Clip::new(b, 20, 30, 10), Clip::new(a, 50, 60, 20)])
+}
+
+/// Hand-worked: +2 moves the cut 10 -> 12 (A src_out 0 + 2 * 12 = 24), B's in 22 at 12, C stays at 20.
+#[test]
+fn striarollrate_rated_out_side() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let tl = striarollrate_fast_out();
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 0, 24, 0).at_rate(0x2_0000), Clip::new(b, 22, 30, 12), Clip::new(a, 50, 60, 20)]);
+    assert_eq!(s.end(), tl.end(), "the track's length stays");
+    assert_eq!(s.roll(0, 0, -2), Ok(tl.clone()), "rolled back: the original");
+}
+
+/// Hand-worked: B 2x src 20..40 at 10 (len 10). +2: B src_in 20 + 2 * 2 = 24 at 12 (len 8); -2: 20 - 4 = 16 at 8 (len 12).
+#[test]
+fn striarollrate_rated_in_side() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let tl = striarollrate_tl(vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 40, 10).at_rate(0x2_0000), Clip::new(a, 50, 60, 20)]);
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 0, 12, 0), Clip::new(b, 24, 40, 12).at_rate(0x2_0000), Clip::new(a, 50, 60, 20)]);
+    let m = tl.roll(0, 0, -2).unwrap();
+    assert_eq!(m.tracks[0].clips, vec![Clip::new(a, 0, 8, 0), Clip::new(b, 16, 40, 8).at_rate(0x2_0000), Clip::new(a, 50, 60, 20)]);
+    assert_eq!((s.end(), m.end()), (tl.end(), tl.end()));
+}
+
+/// Hand-worked: A 0.5x src 0..10 (len 20). +1 would end A at floor(21 / 2) * 2 = 20, not 21: `OffGrid`. +2: A 0..11 (len 22).
+#[test]
+fn striarollrate_half_speed_frame_grid() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let tl = striarollrate_tl(vec![Clip::new(a, 0, 10, 0).at_rate(0x8000), Clip::new(b, 20, 30, 20)]);
+    assert_eq!(tl.roll(0, 0, 1), Err(EditError::OffGrid));
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 0, 11, 0).at_rate(0x8000), Clip::new(b, 22, 30, 22)]);
+    assert_eq!(s.end(), tl.end());
+}
+
+/// Hand-worked: A reversed 1x src 5..15 (its head shows 14, its end shows 5). +2: A's src_in 15 - 12 = 3, the head still 14.
+#[test]
+fn striarollrate_reversed_out_side() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let rev = Clip { reverse: true, ..Clip::new(a, 5, 15, 0) };
+    let tl = striarollrate_tl(vec![rev, Clip::new(b, 20, 30, 10)]);
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip { src_in: 3, ..rev }, Clip::new(b, 22, 30, 12)]);
+    assert_eq!((tl.tracks[0].clips[0].src_at(0), s.tracks[0].clips[0].src_at(0)), (14, 14), "the frame at A's head stays");
+}
+
+/// The editor's `roll <d>` word takes the same road: one undo step.
+#[test]
+fn striarollrate_editor_word() {
+    use timeline_core::editor::EditorState;
+    let tl = striarollrate_fast_out();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let depth = st.undo_depth();
+    assert_eq!(st.verb("roll 2"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.roll(0, 0, 2).unwrap(), depth + 1));
+    println!("striarollrate: 2x out side +2 -> cut at 12, C at 20; 0.5x +1 -> {}", EditError::OffGrid);
+}
+// ---- STRIATRACKCLEARLINK (LEDGER SR10138): a cleared clip's partner left alone is unlinked (named tail block) ----
+
+/// Hand-worked on `striacliplink_linked` (V1 A[0,10)@0 g1 + B@10 g0; A1 the same): `clear_track(0)` empties V1 and A1's A,
+/// now alone in group 1, goes to group 0 (every other field kept); `clear_track_span(1, MIN, 10)` removes A1's A (end 10)
+/// and V1's A goes to group 0, V1's B untouched.
+#[test]
+fn striatrackclearlink_lone_partner_unlinked() {
+    let tl = striacliplink_linked();
+    let v = tl.clear_track(0).unwrap();
+    assert!(v.tracks[0].clips.is_empty());
+    assert_eq!(v.tracks[1].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![0, 0], "the lone partner is unlinked");
+    assert_eq!(v.tracks[1].clips[0], Clip { group: 0, ..tl.tracks[1].clips[0] }, "only the group changes");
+    assert_eq!(v.tracks[1].clips[1], tl.tracks[1].clips[1]);
+    let a = tl.clear_track_span(1, i64::MIN, 10).unwrap();
+    assert_eq!(a.tracks[1].clips, vec![tl.tracks[1].clips[1]]);
+    assert_eq!(a.tracks[0].clips[0], Clip { group: 0, ..tl.tracks[0].clips[0] }, "V1's A was A1's A's partner");
+    assert_eq!(a.tracks[0].clips[1], tl.tracks[0].clips[1]);
+    println!("striatrackclearlink: V1 cleared unlinks A1's lone partner; A1's A cleared unlinks V1's");
+}
+
+/// Hand-worked: with a third member A2 A[0,10)@0 in group 1, `clear_track(0)` leaves A1's A and A2's A, two survivors,
+/// still linked to each other.
+#[test]
+fn striatrackclearlink_two_survivors_stay_linked() {
+    let mut tl = striacliplink_linked();
+    let a2 = tl.add_track(Kind::Audio);
+    let c = tl.tracks[1].clips[0];
+    tl.tracks[a2].clips = vec![c];
+    tl.validate().unwrap();
+    let v = tl.clear_track(0).unwrap();
+    assert_eq!((v.tracks[1].clips[0].group, v.tracks[a2].clips[0].group), (1, 1));
+    assert_eq!(v.mates(1, 0), vec![(1, 0), (a2, 0)]);
+    println!("striatrackclearlink: two survivors keep their group");
+}
+
+/// Hand-worked: with A1 locked, `clear_track(0)` leaves A1 byte-identical (its A keeps a lone group 1: owed
+/// NLE-TRACK-CLEAR-LINK-LOCKED), so the word passes the lock guard as one undo step.
+#[test]
+fn striatrackclearlink_locked_partner_keeps_group() {
+    let lk = striacliplink_linked().set_track_lock(1, true).unwrap();
+    assert_eq!(lk.clear_track(0).unwrap().tracks[1], lk.tracks[1]);
+    let mut st = EditorState::new(lk.clone());
+    assert_eq!(st.verb("track-clear 0"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.timeline.tracks[0].clips.is_empty());
+    assert_eq!(st.timeline.tracks[1], lk.tracks[1]);
+    println!("striatrackclearlink: a locked partner keeps its group; the clear passes");
+}
+
+/// The word: the unlink rides the clear's one commit; undo puts group 1 back on both clips.
+#[test]
+fn striatrackclearlink_one_undo_step() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("track-clear 0"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.timeline.tracks[1].clips[0].group), (1, 0));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striatrackclearlink: clear and unlink are one undo step");
+}
+
+/// An unlinked timeline clears exactly as before: SR9321's fixture holds no group, so A1 stays byte-identical.
+#[test]
+fn striatrackclearlink_unlinked_unchanged() {
+    let tl = striatrackclear_tl();
+    let v = tl.clear_track(0).unwrap();
+    assert_eq!((&v.tracks[1], &v.audio_xfades), (&tl.tracks[1], &tl.audio_xfades));
+    assert!(v.tracks.iter().flat_map(|t| t.clips.iter()).all(|c| c.group == 0));
+    println!("striatrackclearlink: no group, nothing unlinked");
+}

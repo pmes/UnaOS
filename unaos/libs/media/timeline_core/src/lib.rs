@@ -2128,18 +2128,27 @@ mod striamarkers_tests {
 // B shrinks (or the reverse) and the track's length and every other clip stay. It is the two ripple trims composed, with
 // no arithmetic of its own: `ripple_trim_out(A, src_out + d)` grows A and carries B, the cut's transition and everything
 // later on the track by +d; `ripple_trim_in(B, src_in + d)` shrinks B at its kept (moved) start and carries everything
-// past B's end back by -d. Each op fits the cut's transition to its room (`fit_trimmed`, NLE3ETRIMGROW's `fit_want`), as
+// past B's end back by -d (1x; at any rate or reversed, A's head and B's tail through `cut_halves`, STRIAROLLRATE SR10131). Each op fits the cut's transition to its room (`fit_trimmed`, NLE3ETRIMGROW's `fit_want`), as
 // `slide` does on its two cuts, so a roll and its roll-back give the original Timeline. The plain trims cannot compose
 // it (an `Overlap` or a gap between them, and `retarget_transitions` refuses a cut whose source edges moved). Refused by
-// the two ops' names (`OutOfSource`, `Empty`, `Negative`, `Handle`), and `NoClip` when no clip is butted at A's end.
+// the two ops' names (`OutOfSource`, `Empty`, `Negative`, `Handle`), and `NoClip` when no clip is butted at A's end; `OffGrid` when a rated side cannot land exactly (STRIAROLLRATE SR10131).
 impl Timeline {
     /// STRIAROLLEDIT: roll the cut at the out edge of clip `idx` of `track` by `d` ticks: A's `src_out` and the butted
-    /// next clip's `at` and `src_in` all move by `d`; nothing else on the timeline moves.
+    /// next clip's `at` and `src_in` all move by `d` at 1x (STRIAROLLRATE SR10131: the cut moves `d` timeline ticks, each side's source edge through `cut_halves`); nothing else on the timeline moves.
     pub fn roll(&self, track: usize, idx: usize, d: i64) -> Result<Timeline, EditError> {
         let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
         let a = *t.clips.get(idx).ok_or(EditError::NoClip)?;
         let b = *t.clips.get(idx + 1).filter(|b| b.at == a.end()).ok_or(EditError::NoClip)?;
-        self.ripple_trim_out(track, idx, a.src_out.saturating_add(d))?.ripple_trim_in(track, idx + 1, b.src_in.saturating_add(d))
+        if d == 0 { // STRIAROLLRATE (SR10131): today's identity (a head re-cut at d 0 would round an inexactly laid rated A's src_out)
+            return self.ripple_trim(track, idx, a);
+        }
+        let cut = a.end().saturating_add(d); // STRIAROLLRATE (SR10131): the moved cut, in timeline ticks
+        let now_a = cut_halves(&a, cut).0; // STRIAROLLRATE (SR10131): A's head at the moved cut, any rate, either direction
+        let now_b = cut_halves(&b, cut).1; // STRIAROLLRATE (SR10131): B's tail from the moved cut (its `at` is the cut)
+        if (!now_a.is_empty() && now_a.end() != cut) || (!now_b.is_empty() && now_b.end() != b.end()) { // STRIAROLLRATE (SR10131): a rated side that cannot land exactly (slide's word); an empty side is `validate`'s `Empty`
+            return Err(EditError::OffGrid);
+        }
+        self.ripple_trim(track, idx, now_a)?.ripple_trim(track, idx + 1, now_b) // STRIAROLLRATE (SR10131): SR851's two ripple steps through the one body (1x: the same two clips as `src_out + d` / `src_in + d`)
     }
 }
 
@@ -7586,7 +7595,7 @@ impl Timeline {
 // It does not go through `lift_many`: `retarget_transitions` refuses there when a transition's cut disappears, which on a
 // cleared track is every cut. A derived audio crossfade a cleared video transition implied ends with it, as
 // `remove_transition` already does. `validate` stays the one gate. Owed: NLE-TRACK-CLEAR-LOCK (no track lock on this
-// cut), NLE-TRACK-CLEAR-LINK (no clip link on this cut).
+// cut), NLE-TRACK-CLEAR-LINK (BUILT by SR10138: a removed clip's partner left alone is unlinked, file tail `unlink_lone`).
 impl Timeline {
     /// STRIATRACKCLEAR: `track` with no clips, no transitions and no audio crossfade records; `EditError::NoTrack` past the end.
     pub fn clear_track(&self, track: usize) -> Result<Timeline, EditError> {
@@ -7610,11 +7619,13 @@ impl Timeline {
         let tr = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
         let goes = |c: &Clip| lo <= c.at && c.end() <= hi;
         let gone: Vec<Clip> = tr.clips.iter().copied().filter(|c| goes(c)).collect();
+        let groups: Vec<u32> = gone.iter().map(|c| c.group).collect(); // STRIATRACKCLEARLINK (SR10138): the link groups the removed clips held (file tail)
         let hit = |at: i64| gone.iter().any(|c| c.at == at || c.end() == at);
         tr.transitions.retain(|x| !hit(x.at));
         tr.clips.retain(|c| !goes(c));
         tl.audio_xfades.retain(|x| x.track != track || !hit(x.at));
         tl.validate()?;
+        let tl = tl.unlink_lone(&groups)?; // STRIATRACKCLEARLINK (SR10138): a partner left alone in its group unlinked (file tail)
         Ok(tl)
     }
 }
@@ -10544,5 +10555,30 @@ mod striawitnessjsonescface_tests {
         assert!(j.contains(r#""reels":[{"reel":"A\u0001","clips":0}]"#), "{j}");
         assert!(j.contains(r#""unused":["A\u0001"]"#), "{j}");
         assert!(!j.bytes().any(|b| b < 0x20), "{j}");
+    }
+}
+// ---- STRIATRACKCLEARLINK (LEDGER SR10138): a removed clip's partner left alone unlinked (named tail block) ----
+// NLE-TRACK-CLEAR-LINK. `clear_track_span` (and so every track-clear and track-cut word) removes clips from one track; a
+// link group (SR863 `Clip::group`) one of them held may then have ONE member left, on another track or outside the span:
+// a group nobody else holds (its chain mark, ", linked" and `* UNA GROUP` line stayed, and `link_av` skipped it).
+// `unlink_lone` gives that lone member group 0 through THE group setter [`Timeline::set_group`], in the same value, so the
+// same commit and one undo step. Two or more survivors stay linked to each other (seat's reading of the rows). A lone
+// member on a locked track keeps its group (the lock guard compares `group`; multi-track ops skip a locked track, SR9820,
+// SR9827): owed NLE-TRACK-CLEAR-LINK-LOCKED. Groups no removed clip held are not touched.
+impl Timeline {
+    /// STRIATRACKCLEARLINK: each clip that is now the ONLY member of a nonzero group in `groups`, on an unlocked track,
+    /// unlinked (group 0); the timeline as it is when there is none.
+    fn unlink_lone(&self, groups: &[u32]) -> Result<Timeline, EditError> {
+        let mut lone: Vec<(usize, usize)> = Vec::new();
+        for &g in groups.iter().filter(|&&g| g != 0) {
+            let held: Vec<(usize, usize)> = self.tracks.iter().enumerate().flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(move |(_, c)| c.group == g).map(move |(i, _)| (k, i))).collect();
+            if held.len() == 1 && !self.tracks[held[0].0].locked {
+                lone.push(held[0]);
+            }
+        }
+        if lone.is_empty() {
+            return Ok(self.clone());
+        }
+        self.set_group(&lone, 0)
     }
 }
