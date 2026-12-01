@@ -5035,3 +5035,57 @@ fn striagapinfototal_refused() {
     assert_eq!(face.last_error.take(), Some(format!("gap-info total: {}", timeline_core::EditError::NoTrack)));
     println!("striagapinfototal: refused, no gap, one gap");
 }
+
+// ---- STRIATRACKENDSEEK (LEDGER SR9710): track-end <label>, the playhead to a track's end (named tail block) ----
+
+/// `track-end` is a VERBS word before `help` (position-based: survives later words before help).
+#[test]
+fn striatrackendseek_verbs() {
+    use stria::nle_face::VERBS;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("track-end").is_some_and(|i| Some(i) < pos("help")) && VERBS.last() == Some(&"help"));
+    println!("striatrackendseek: VERBS[{}] = track-end", pos("track-end").unwrap_or(0));
+}
+
+/// With V1 cut to its first two clips (V1 ending at 20, A1 at 35; synth fixture, fps 25): from 30 `track-end V1` lands on
+/// 20 (earlier), a second press is refused as already there, `track-end A1` lands on 35 (later); a padded label is
+/// trimmed. No step pushes an undo step or dirties the document.
+#[test]
+fn striatrackendseek_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.truncate(2);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(30);
+    assert!(face.verb("track-end V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("track-end V1: 00:00:00:20, 00:00:00:10 earlier"), 20));
+    assert!(face.verb("track-end V1"));
+    assert_eq!((face.last_error.take().as_deref(), face.state.playhead), (Some("track-end: already at the end of V1"), 20));
+    assert!(face.verb("track-end   A1 "));
+    assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.playhead), (None, Some("track-end A1: 00:00:01:10, 00:00:00:15 later"), 35));
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.timeline == tl0), (0, false, true));
+    println!("striatrackendseek: earlier, already, later");
+}
+
+/// The refusals, in `last_error`, each leaving the playhead: no label (bare and with a trailing space), a label naming
+/// no track, a track with no clip (no seek to 0).
+#[test]
+fn striatrackendseek_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.clear();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    for (word, want) in [
+        ("track-end", "track-end: usage: track-end <track>"),
+        ("track-end ", "track-end: usage: track-end <track>"),
+        ("track-end V9", "track-end: no such track V9"),
+        ("track-end V1", "track-end: V1 has no clip"),
+    ] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{word}");
+        assert_eq!(face.state.playhead, 5, "{word}");
+    }
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striatrackendseek: usage, no such track, no clip");
+}

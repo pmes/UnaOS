@@ -187,6 +187,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [w @ ("kind" | "ease" | "opacity" | "opacity-key" | "gaps" | "gap-list" | "gap-info"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIAGAPINFOTRACK (SR9619): `gap-info:A1`; STRIAGAPLISTALL (SR9536): `gap-list:all`; STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIAOPACITYFACE (SR898): `opacity:50`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["gap-info", e @ ("longest" | "shortest" | "total"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("gap-info {e} {arg}") }, // STRIAGAPINFOTOTAL (SR9685): `gap-info:total:all`; STRIAGAPINFOEXTREMETRACK (SR9667): `gap-info:longest:V2`, `gap-info:shortest:all`
+        ["track-end", arg] => SMessage::Input { target: SURFACE.into(), text: format!("track-end {arg}") }, // STRIATRACKENDSEEK (SR9710): `track-end:V1`
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
@@ -525,6 +526,7 @@ fn transport() -> TetraNode {
         button("gap-shortest", "Shortest Gap"), // STRIAGAPSHORTEST (SR9499): the playhead to the shortest gap's start (THE `gap-shortest` verb)
         button("gap-list", "Gaps List"), // STRIAGAPLIST (SR9515): notes the gap words' track's gaps in time order (THE `gap-list` verb)
         button("gap-info", "Gap ?"), // STRIAGAPINFO (SR9601): notes the gap under the playhead and the reels either side (THE `gap-info` verb)
+        button("track-end", "Track End"), // STRIATRACKENDSEEK (SR9710): the bare word shows its usage line; `track-end <label>` moves the playhead to that track's end (THE `track-end` verb)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1352,5 +1354,44 @@ mod striagapinfototal_tests {
         assert_eq!(face.message_text().as_deref(), Some("gap-info total all: 2 gaps on 2 tracks, 00:00:00:10"));
         assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (7, 0, true));
         println!("striagapinfototal: {:?}", face.message_text());
+    }
+}
+
+// ---- STRIATRACKENDSEEK (LEDGER SR9710): the track-end:<label> token and the Track End button (named tail block) ----
+#[cfg(test)]
+mod striatrackendseek_tests {
+    use super::*;
+
+    /// `track-end:V1` rides its own arm to `track-end V1`: on the synth fixture (each track ending at 35) from tick 0 the
+    /// playhead lands on 35 and the message words the time and the distance; the undo depth and the timeline unchanged.
+    #[test]
+    fn striatrackendseek_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "track-end:V1");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("track-end V1: 00:00:01:10, 00:00:01:10 later"));
+        assert_eq!((face.state.playhead, face.state.undo_depth(), face.state.timeline == tl), (35, 0, true));
+        println!("striatrackendseek: {:?}", face.message_text());
+    }
+
+    /// The transport carries a `Track End` button before help firing the bare `track-end`, which shows the usage line and
+    /// leaves the playhead; help stays the last button.
+    #[test]
+    fn striatrackendseek_button() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();
+        let pos = |w: &str| ids.iter().position(|v| v == w);
+        assert!(pos("track-end").is_some_and(|i| Some(i) < pos("help")) && ids.last().map(String::as_str) == Some("help"));
+        let hit = row.iter().find_map(|b| match b { TetraNode::Button { id, label, action: SMessage::Input { target, text } } if id == "track-end" => Some((label.as_str(), target.as_str(), text.as_str())), _ => None });
+        assert_eq!(hit, Some(("Track End", SURFACE, "track-end")));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.seek(7);
+        let errors = drive(&mut face, "track-end");
+        assert_eq!(errors, vec![String::from("track-end: usage: track-end <track>")]);
+        assert_eq!(face.state.playhead, 7);
+        println!("striatrackendseek: button {hit:?}");
     }
 }
