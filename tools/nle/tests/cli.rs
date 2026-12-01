@@ -786,3 +786,33 @@ fn striawitnessjsonescface_marks_names_escaped() {
     assert!(stdout.contains(r#"{"t":25,"tc":"00:00:01:00","name":"x\ny"}"#), "{stdout}");
     println!("striawitnessjsonescface: {stdout}");
 }
+
+// ---- STRIAEXPORTFRAMEFORMATCLITEST (LEDGER SR10115): `nle frame` refuses a non-png path at the binary (named tail block) ----
+/// `nle frame <edl> 7 <out>`: a `.jpg` / `.jpeg` / `.webp` / `.JPG` out is refused through `save_frame`'s `frame_format`
+/// as `nle: frame: <out>: <FRAME_FORMATS>`, exit 1, nothing on stdout, no file; `.png` and `.PNG` write the 64x48 frame.
+#[test]
+fn striaexportframeformatclitest_frame_refuses_non_png() {
+    use stria::nle_face::FRAME_FORMATS;
+    let (dir, edl, srcs) = fixture("striaexportframeformatclitest");
+    let frame = |out: &Path| {
+        let o = s(out);
+        let mut args: Vec<&str> = vec!["frame", edl.as_str(), "7", o.as_str()];
+        args.extend(srcs.iter().map(String::as_str));
+        nle(&args)
+    };
+    for name in ["x.jpg", "x.jpeg", "x.webp", "x.JPG"] {
+        let out = dir.join(name);
+        let (code, stdout, err) = frame(&out);
+        let want = format!("nle: frame: {}: {FRAME_FORMATS}\n", out.display());
+        assert_eq!((code, err.as_str(), stdout.as_str()), (1, want.as_str(), ""), "{name}");
+        assert!(!out.exists(), "{name}: nothing written");
+    }
+    for name in ["x.png", "x.PNG"] {
+        let out = dir.join(name);
+        let (code, stdout, err) = frame(&out);
+        let want = format!("nle: frame 7 {W}x{H} -> {}\n", out.display());
+        assert_eq!((code, err.as_str(), stdout.as_str()), (0, "", want.as_str()), "{name}");
+        assert!(std::fs::read(&out).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"), "{name}: a PNG");
+    }
+    println!("striaexportframeformatclitest: jpg jpeg webp JPG refused exit 1, png PNG written 64x48");
+}
