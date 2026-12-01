@@ -28816,3 +28816,30 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAVIEWSTATEAUTOSAVE (LEDGER SR9927): the autosave carries the face's view state, recover applies it ----
+
+/// Through-marks on, then enough splits for an autosave: the autosave text carries `* UNA THROUGHMARKS`, and a face opened
+/// on the document that recovers it paints the through-edit ticks as the autosaving face does.
+#[test]
+fn striaviewstateautosave_recover_keeps_through_marks() {
+    let (mut face, doc, tl0) = striaautosave_face("viewstate");
+    assert!(face.verb("through-marks"));
+    for t in 1..=AUTOSAVE_EDITS as i64 {
+        striaautosave_split(&mut face, t);
+    }
+    assert!(!face.autosave_tick());
+    let text = std::fs::read_to_string(autosave_path(&doc)).unwrap();
+    assert!(text.contains("* UNA THROUGHMARKS\n"), "{text}");
+    assert!(!face.state.timeline.through_marks, "the live timeline is not touched by the autosave");
+    let (_, src) = synth_fixture();
+    let mut g = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    assert!(g.verb("recover"));
+    assert_eq!(g.state.timeline.tracks, face.state.timeline.tracks, "the autosave's clips");
+    for f in [&mut face, &mut g] {
+        f.state.deselect();
+        f.state.seek(0);
+        f.last_error = None;
+    }
+    assert_eq!(g.paint_role(Role::Whole), face.paint_role(Role::Whole), "the recovered face marks the through edits");
+}

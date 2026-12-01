@@ -7152,7 +7152,7 @@ impl EditorState {
 impl EditorState {
     /// The document's saved monitor set from the loaded one: `(reel, source playhead)`, or none when nothing is loaded.
     pub fn keep_source_mon(&mut self) {
-        let mon = self.source.as_ref().and_then(|m| self.timeline.source(m.src).map(|s| (s.reel.clone(), m.at)));
+        let mon = self.source_mon_kept(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the pair read by the one `&self` fn (file tail)
         self.timeline.source_mon = mon;
     }
     /// The document's saved monitor loaded (no saved monitor: nothing, `Ok`). An unknown reel: `EditError::NoSource`; a
@@ -13483,5 +13483,16 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+
+// ---- STRIAVIEWSTATEAUTOSAVE (LEDGER SR9927): the kept source monitor read without writing (named tail block) ----
+// The pair [`EditorState::keep_source_mon`] writes onto the document, read through `&self`, so the host face can build the
+// timeline AS SAVED as a clone (its autosave text) without touching the live timeline, `dirty` or the undo stack.
+
+impl EditorState {
+    /// The loaded monitor as the document keeps it: `(reel, source playhead)`, or none when nothing is loaded.
+    pub fn source_mon_kept(&self) -> Option<(alloc::string::String, i64)> {
+        self.source.as_ref().and_then(|m| self.timeline.source(m.src).map(|s| (s.reel.clone(), m.at)))
     }
 }

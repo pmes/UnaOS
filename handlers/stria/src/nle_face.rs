@@ -1872,7 +1872,7 @@ impl Face {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
         self.keep_through_marks(); // STRIACLIPTHROUGHMARKSAVE (SR9913): the face's through-marks flag rides the document (file tail)
-        self.state.keep_source_mon(); let text = timeline_core::edl::write(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.state.timeline), &path), title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
+        self.state.keep_source_mon(); let text = timeline_core::edl::write(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.doc_timeline()), &path), title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, the autosave's one fn, equal to the live one after the two keep lines (file tail); STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone(); self.drop_autosave();
         Ok(text.len())
@@ -5139,7 +5139,7 @@ impl Face {
     /// STRIAAUTOSAVE (SR883): `save`'s text for `doc` (the ONE writer, titled by the document's stem).
     fn doc_text(&self, doc: &std::path::Path) -> Result<String, String> {
         let title = doc.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        timeline_core::edl::write(&self.state.timeline, title).map_err(|e| format!("{}: {e}", doc.display()))
+        timeline_core::edl::write(&self.doc_timeline(), title).map_err(|e| format!("{}: {e}", doc.display())) // STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
     }
     /// STRIAAUTOSAVE (SR883): write the autosave atomically (the `.tmp` sibling, then rename over the autosave).
     fn write_autosave(&mut self, doc: &std::path::Path) -> Result<(), String> {
@@ -5198,6 +5198,7 @@ impl Face {
             return Err("the autosave matches the timeline".into());
         }
         self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0 };
+        self.view_state_recovered(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the recovered through-marks flag and source monitor applied to the face (file tail)
         Ok(())
     }
 }
@@ -14857,7 +14858,7 @@ impl Face {
     /// The face with the document's saved source monitor loaded; a refusal is `last_error`.
     fn source_mon_opened(mut self) -> Face {
         if let Err(e) = self.state.open_source_mon() {
-            self.last_error = Some(format!("sourcemon: {e}"));
+            self.last_error = Some(format!("{SOURCEMON_REFUSED}{e}")); // STRIAVIEWSTATEAUTOSAVE (SR9927): the one refusal text, shared with recover (file tail)
         }
         self
     }
@@ -20119,7 +20120,7 @@ impl Face {
 // (`Timeline::through_marks`, timeline_core's `* UNA THROUGHMARKS`) just before the one EDL writer, and every face open
 // (`Face::new`) reads it back. The toggle word itself still touches no timeline: no undo step, `dirty` unchanged; a
 // flag-only change is kept by an explicit save. The ticks are derived from `Timeline::through`, so nothing per cut is kept.
-// Owed NLE-CLIP-THROUGH-MARK-SAVE-AUTO: `doc_text` (the autosave text) writes the timeline without this copy.
+// NLE-CLIP-THROUGH-MARK-SAVE-AUTO BUILT by STRIAVIEWSTATEAUTOSAVE (SR9927): `doc_text` (the autosave text) writes `doc_timeline`, a clone carrying this copy.
 
 impl Face {
     /// STRIACLIPTHROUGHMARKSAVE (SR9913): the document's flag set from the face's (called by `save` before it writes).
@@ -20178,5 +20179,82 @@ mod striaclipthroughmarksave_tests {
         let (_, src) = synth_fixture();
         let g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
         assert!(!g.through_marks);
+    }
+}
+// ---- STRIAVIEWSTATEAUTOSAVE (LEDGER SR9927): the timeline as saved, one fn for save and the autosave (named tail block) ----
+// `doc_timeline` is the document AS SAVED: a clone of the live timeline carrying the face's view state kept on the document
+// (SR9913's through-marks flag, SR9206's source monitor). `save` and the autosave text (`doc_text`) both write it, so the two
+// roads cannot disagree. In `save` it runs after the two keep lines, which have already copied both onto the live timeline,
+// so the clone equals the live timeline there and the saved bytes are unchanged. `doc_text` takes `&self`: the clone moves
+// nothing on the face (`dirty` still compares the live timeline with `clean`; no undo step; the autosave counts untouched).
+// `recover` applies the recovered flag and monitor to the face, as an open does. A view-only change after the last
+// autosave is not rewritten until the next edit (`autosave.written` compares the live timeline).
+
+/// STRIAVIEWSTATEAUTOSAVE (SR9927): the prefix of the refusal when a document's saved source monitor cannot load (open, recover).
+const SOURCEMON_REFUSED: &str = "sourcemon: ";
+
+impl Face {
+    /// STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved (a clone; the live timeline is not touched).
+    fn doc_timeline(&self) -> Timeline {
+        let mut tl = self.state.timeline.clone();
+        tl.through_marks = self.through_marks;
+        tl.source_mon = self.state.source_mon_kept();
+        tl
+    }
+    /// STRIAVIEWSTATEAUTOSAVE (SR9927): after `recover`, the face's through-marks flag and source monitor from the recovered
+    /// timeline; a monitor refusal is `last_error`.
+    fn view_state_recovered(&mut self) {
+        self.through_marks = self.state.timeline.through_marks;
+        if let Err(e) = self.state.open_source_mon() {
+            self.last_error = Some(format!("{SOURCEMON_REFUSED}{e}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod striaviewstateautosave_tests {
+    use super::*;
+
+    /// The synth fixture with B split at 15, deselected, the playhead at 0.
+    fn split() -> Face {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 1).unwrap();
+        f.state.seek(15);
+        assert!(f.verb("split"));
+        f.state.deselect();
+        f.state.seek(0);
+        f
+    }
+
+    /// The autosave text carries the through-marks flag and the loaded monitor; the live face is not moved (no undo step,
+    /// dirty unchanged, the live timeline unchanged); a face opened on the text has both, clean.
+    #[test]
+    fn striaviewstateautosave_autosave_text_keeps_view_state() {
+        let mut f = split();
+        assert!(f.verb("through-marks"));
+        assert!(f.verb("source B") && f.verb("src-next"));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        let (depth, dirty, live) = (f.state.undo_depth(), f.dirty(), f.state.timeline.clone());
+        let text = f.doc_text(std::path::Path::new("cut.edl")).unwrap();
+        assert!(text.contains("* UNA THROUGHMARKS\n"), "{text}");
+        assert!(text.contains("* UNA SOURCEMON B 1\n"), "{text}");
+        assert_eq!(text, timeline_core::edl::write(&f.doc_timeline(), "cut").unwrap());
+        assert_eq!((f.state.undo_depth(), f.dirty()), (depth, dirty), "the autosave text is not an edit");
+        assert_eq!(f.state.timeline, live, "the live timeline is not touched");
+        assert_eq!((f.state.timeline.through_marks, f.state.timeline.source_mon.clone()), (false, None));
+        let (_, src) = synth_fixture();
+        let g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(g.through_marks && g.last_error.is_none(), "{:?}", g.last_error);
+        assert_eq!(g.state.source_line().as_deref(), Some("source B 00:00:00:01  in --  out --"));
+        assert_eq!((g.state.undo_depth(), g.dirty()), (0, false), "opened: clean");
+    }
+
+    /// The flag off and nothing loaded: the autosave text is the live timeline's bytes (the existing autosave tests' text).
+    #[test]
+    fn striaviewstateautosave_plain_text_is_the_live_bytes() {
+        let f = split();
+        let text = f.doc_text(std::path::Path::new("cut.edl")).unwrap();
+        assert_eq!(text, timeline_core::edl::write(&f.state.timeline, "cut").unwrap());
     }
 }
