@@ -17660,10 +17660,9 @@ fn move_note(word: &str, tl: &Timeline, set: &[(usize, usize)]) -> String {
 }
 
 /// STRIAMOVEHOPNOTE: track `t`'s label in the `clips-to` grammar, always numbered (`V1`, `A2`); `None` for no such track.
-/// The fold swap: a `Timeline::track_label` beside `Timeline::track_number` replaces this (owed NLE-TRACK-LABEL-CORE).
+/// STRIATRACKLABELONE (SR10172): a delegate of SR9248's `Timeline::track_label`, the one label rule (NLE-TRACK-LABEL-CORE).
 fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
-    let k = if tl.tracks.get(t)?.kind == Kind::Video { "V" } else { "A" };
-    Some(format!("{k}{}", tl.track_number(t)?))
+    tl.tracks.get(t).map(|_| tl.track_label(t))
 }
 // ---- STRIAPLAYAROUNDFRAC (LEDGER SR9426): play-around in tenths of a second (named tail block) ----
 // `play-around 0.5` / `play-around 1.5 0`: the parent `around_len` reads `<digits>` or `<digits>.<one digit>` as tenths
