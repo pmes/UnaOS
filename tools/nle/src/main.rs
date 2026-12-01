@@ -55,7 +55,7 @@ use timeline_core::schedule::schedule;
 use timeline_core::{Kind, Timeline, edl};
 
 fn usage() -> ! {
-    usage_to(&mut std::io::stderr(), 2) // NLECLIREFUSALSBYNAME (SR801): the five lines in `usage_to` (file tail): stderr, exit 2
+    usage_to(&mut std::io::stderr(), 2) // NLECLIREFUSALSBYNAME (SR801): the lines in `usage_to` (file tail): stderr, exit 2
 }
 
 fn die(msg: String) -> ! {
@@ -413,6 +413,7 @@ fn usage_to(w: &mut dyn Write, code: i32) -> ! {
     let _ = writeln!(w, "       nle stats <edl> [--fps N]"); // STRIATIMELINEINFO (SR9228)
     let _ = writeln!(w, "       nle completions bash|zsh|fish");
     let _ = writeln!(w, "       nle marks <edl> [--fps N]"); // STRIACLIRANGETC (SR9186): the marks print
+    let _ = writeln!(w, "       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]"); // STRIAEXPORTFRAMEUSAGE (SR10160): the frame verb's line, the words of `frame_verb`'s doc
     let _ = w.flush();
     std::process::exit(code)
 }
@@ -523,8 +524,8 @@ fn completions(shell: &str) -> Option<String> {
 /// `nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]`: the frame tick `<tick>` shows, saved by
 /// `stria::nle_face::save_frame` (the editor face's `frame` verb's own fn: the preview road and pixel_core's PNG writer) to
 /// `<out.png>`, else `stria::nle_face::frame_path` beside the EDL (`<stem>-<HH-MM-SS-FF>.png`). Prints
-/// `nle: frame <tick> <w>x<h> -> <path>`; a refusal is `nle: frame: <why>`, exit 1. Not in the usage text (owed
-/// NLE-EXPORT-FRAME-USAGE). STRIAEXPORTFRAMETC (SR10117): a word holding ':' is a timecode, read after the load at the
+/// `nle: frame <tick> <w>x<h> -> <path>`; a refusal is `nle: frame: <why>`, exit 1. The usage's last line (STRIAEXPORTFRAMEUSAGE
+/// SR10160). STRIAEXPORTFRAMETC (SR10117): a word holding ':' is a timecode, read after the load at the
 /// timeline's fps through `tc_word` (`--range`'s one rule; refused as `nle: frame: <why>`); any other word is a tick,
 /// refused before the load as before.
 fn frame_verb(args: &[String]) {

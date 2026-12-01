@@ -35516,3 +35516,95 @@ fn striaundohisttrackgainunity_face_history() {
     assert_eq!(line.as_deref(), Some("history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1"));
     println!("striaundohisttrackgainunity: {line:?}");
 }
+
+// ---- STRIABINRANGEMINMOVE (LEDGER SR10150): a range move under BIN_RANGE_MIN asks no repaint (named tail block) ----
+// SR9025's `Face::bin_move` asks `Face::bin_bar`, the one bar rule `bin_range_paint` reads: a move that leaves the bar as
+// it was (none under `view::BIN_RANGE_MIN`) returns false. Written, not run; hand-worked: press at x 100 on live row B, spans
+// 2, 3 (no bar), 4 (the bar), 1 (the bar goes), 3 (no bar) against BIN_RANGE_MIN 4; the strip starts at x 2*4+12 = 20.
+
+#[test]
+fn striabinrangeminmove_short_move_asks_no_repaint() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.deselect();
+    face.state.seek(15);
+    let y = timeline_core::view::bin_point(1).1;
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 100.0, y, mods: 0, surface: 2 });
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(102.0, y, 2)), "span 2: no bar, no repaint");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(103.0, y, 2)), "span 3: still no bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "the pixels equal rest");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(104.0, y, 2)), "span 4: the bar paints");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) != rest, "the bar shows");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(101.0, y, 2)), "span 1: the bar goes");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "back to rest");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(97.0, y, 2)), "span 3 to the left: no bar");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 97.0, y, mods: 0, surface: 2 }), "the release is the click");
+    assert_eq!(face.state.undo_depth(), 1, "the click's one lay");
+    println!("striabinrangeminmove: moves of span 2, 3 on live row B ask no repaint; 4 paints the bar; 1 takes it away");
+}
+
+// ---- STRIAFACEUSAGEEXACT (LEDGER SR10158): the face's `export` usage is the tables, exactly (named tail block) ----
+/// NLE5D-FACE-USAGE-EXACT (owed by SR10118): the usage refusal is byte-equal to the line built from `VIDEO_NAMES`,
+/// `AUDIO_NAMES` (`aac` shown `aac[:KBPS]`) and `preset_words`, and each group is its table in order. Hand-worked with
+/// today's tables: `export: usage: export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy]`.
+#[test]
+fn striafaceusageexact_export_usage_is_the_tables() {
+    use stria::nle_export::{AUDIO_NAMES, VIDEO_NAMES, preset_words};
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("export a b c d"));
+    let u = face.last_error.take().expect("the usage refusal");
+    let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
+    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
+    assert_eq!(u, want, "the usage is the tables, exactly");
+    let groups: Vec<&str> = u.split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
+    assert_eq!(groups.len(), 5, "{u}");
+    let video: Vec<&str> = groups[2].split('|').collect();
+    assert_eq!(video, VIDEO_NAMES.to_vec(), "the video group is VIDEO_NAMES in order: {u}");
+    let heard: Vec<&str> = groups[3].split('|').map(|w| if w == "aac[:KBPS]" { "aac" } else { w }).collect();
+    assert_eq!(heard, AUDIO_NAMES.to_vec(), "the audio group is AUDIO_NAMES in order: {u}");
+    assert!(video.iter().all(|w| !heard.contains(w)), "no word in both groups: {u}");
+    assert!(!face.exporting());
+    assert!(face.verb("export a png flac"));
+    let e = face.last_error.take().expect("the unknown-audio refusal");
+    assert_eq!(e, format!("export: unknown audio flac; the words are {}", &want["export: usage: ".len()..]), "the other refusal names the same exact usage");
+    assert!(!face.exporting());
+    println!("striafaceusageexact: {u}");
+}
+
+// ---- STRIASEQAUTOSAVE (LEDGER SR10161): the autosave carries a sequence reel as save writes it (named tail block) ----
+// `doc_text` writes `save`'s text (`seq_rated` / `seq_doc_rel`), so a reel imported in a lost session keeps its pattern
+// through `recover` and the next save. Written, not run here; the numbers are hand-worked.
+
+#[test]
+fn striaseqautosave_imported_reel_survives_recover() {
+    let (face, tl, pat) = striaseqimport_face("seqautosave");
+    let doc = common::fresh_dir("striaseqautosave", "doc").join("seq.edl");
+    std::fs::write(&doc, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(doc.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    let auto = autosave_path(&doc);
+    for _ in 0..AUTOSAVE_SECS * 25 {
+        let _ = face.autosave_tick();
+    }
+    assert!(auto.exists(), "tick 1500 (60 s at 25 fps) writes");
+    let text = std::fs::read_to_string(&auto).unwrap();
+    assert!(text.contains(&format!("* UNA SEQRATE SHOT 12\n* UNA SEQPATH SHOT \"{pat}\" 4x4\n")), "the pattern outside the document's folder, absolute: {text}");
+    assert_eq!(face.state.timeline.source_by_reel("SHOT").expect("the reel").seq_path, None, "the live model is not rewritten");
+    let mut g = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    assert!(g.verb("recover"));
+    assert_eq!(g.last_error, None);
+    assert_eq!(g.state.undo_depth(), 1, "one undo step");
+    let s = g.state.timeline.source_by_reel("SHOT").expect("the recovered reel").clone();
+    assert_eq!((s.seq_path.as_deref(), s.seq_rate, s.seq_size), (Some(pat.as_str()), Some((12, 1)), Some((4, 4))));
+    g.save().unwrap();
+    let saved = std::fs::read_to_string(&doc).unwrap();
+    assert_eq!(saved, text, "the recovered document saves the autosave's bytes");
+    let opened = edl::parse(&saved, 25).unwrap();
+    let r = opened.source_by_reel("SHOT").expect("the saved reel").clone();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&r), Some(true), "the saved document opens the reel with no --src");
+    println!("striaseqautosave: seq SHOT <pat>@12 -> autosave SEQPATH; recover + save -> the same bytes; reopen opens SHOT");
+}

@@ -114,9 +114,9 @@ fn cli_no_verb_prints_usage() {
         assert_eq!(code, 2, "{road:?}: usage exits 2");
         assert_eq!(out, "", "{road:?}: nothing on stdout");
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 7, "{road:?}: seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`
+        assert_eq!(lines.len(), 9, "{road:?}: nine usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`; STRIAEXPORTFRAMEUSAGE (SR10160): + `nle frame`
         assert_eq!(lines[0], USAGE_FIRST, "{road:?}");
-        for (l, head) in lines[1..].iter().zip(["       nle render ", "       nle export ", "       nle --make-src ", "       nle size ", "       nle stats ", "       nle completions "]) { // STRIATIMELINEINFO (SR9228): `nle stats`
+        for (l, head) in lines[1..].iter().zip(["       nle render ", "       nle export ", "       nle --make-src ", "       nle size ", "       nle stats ", "       nle completions ", "       nle marks ", "       nle frame "]) { // STRIATIMELINEINFO (SR9228): `nle stats`; STRIAEXPORTFRAMEUSAGE (SR10160): + `nle frame`
             assert!(l.starts_with(head), "{road:?}: {l:?} starts {head:?}");
         }
     }
@@ -246,7 +246,7 @@ fn cli_help_exits_zero_on_stdout() {
         let (code, out, err) = nle(road);
         assert_eq!(code, 0, "{road:?}: a person asked for it, exit 0");
         assert_eq!(err, "", "{road:?}: nothing on stderr");
-        assert_eq!(out.lines().count(), 7, "{road:?}: seven usage lines: {out}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`
+        assert_eq!(out.lines().count(), 9, "{road:?}: nine usage lines: {out}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`; STRIAEXPORTFRAMEUSAGE (SR10160): + `nle frame`
         assert_eq!(out.lines().next(), Some(USAGE_FIRST), "{road:?}");
         assert_eq!(out, usage, "{road:?}: stdout carries the same usage `nle` prints on stderr");
     }
@@ -308,7 +308,7 @@ fn cli_unknown_word_did_you_mean() {
         let (code, stdout, err) = nle(road);
         assert_eq!((code, stdout.as_str()), (2, ""), "{road:?}");
         let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 8, "{road:?}: the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`
+        assert_eq!(lines.len(), 10, "{road:?}: the hint and nine usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; NLECLIPASS2VALUE (SR821): + `nle completions`; STRIATIMELINEINFO (SR9228): + `nle stats`; STRIAEXPORTFRAMEUSAGE (SR10160): + `nle frame`
         assert_eq!(lines[0], "nle: exprot: unknown verb; did you mean export?", "{road:?}");
         assert_eq!(lines[1], USAGE_FIRST, "{road:?}");
         assert!(!out.exists(), "{road:?}: nothing written");
@@ -368,7 +368,7 @@ fn cli_completions_scripts() {
     let (code, out, err) = nle(&["completoins", "bash"]);
     assert_eq!((code, out.as_str()), (2, ""));
     let lines: Vec<&str> = err.lines().collect();
-    assert_eq!(lines.len(), 8, "the hint and seven usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; STRIATIMELINEINFO (SR9228): + `nle stats`
+    assert_eq!(lines.len(), 10, "the hint and nine usage lines: {err}"); // STRIACLIRANGETC (SR9186): + `nle marks`; STRIATIMELINEINFO (SR9228): + `nle stats`; STRIAEXPORTFRAMEUSAGE (SR10160): + `nle frame`
     assert_eq!(lines[0], "nle: completoins: unknown verb; did you mean completions?");
     assert_eq!(lines[1], USAGE_FIRST);
     assert_eq!(lines[7], "       nle completions bash|zsh|fish"); // STRIATIMELINEINFO (SR9228): `nle stats` sits before it
@@ -762,7 +762,7 @@ fn striaclirangetc_marks_prints_json() {
     assert!(stdout.contains("\"range\":{\"in\":40,\"out\":40,\"in_tc\":\"00:00:01:15\",\"out_tc\":\"00:00:01:15\",\"whole\":false,\"refused\":\"the marks 40..50 are past the timeline's end 35\"}"), "{stdout}");
     let (code, out, err) = nle(&["marks", &edl, "--fps", "x"]);
     assert_eq!((code, err.as_str(), out.as_str()), (1, "nle: --fps x: not a whole number within 0..=4294967295\n", ""));
-    assert_eq!(usage_text().lines().last(), Some("       nle marks <edl> [--fps N]"));
+    assert_eq!(usage_text().lines().nth(7), Some("       nle marks <edl> [--fps N]")); // STRIAEXPORTFRAMEUSAGE (SR10160): the eighth line; `nle frame` is last
     let (code, _, err) = nle(&["mark", &edl]);
     assert_eq!(code, 2);
     assert_eq!(err.lines().next(), Some("nle: mark: unknown verb; did you mean marks?"), "{err}");
@@ -827,4 +827,84 @@ fn striatcntscnewcli_fps_doc_names_ntsc() {
     let doc: String = src.lines().filter(|l| l.starts_with("//!")).collect::<Vec<_>>().join("\n");
     assert!(doc.contains("unless its video runs at 29.97 / 59.94"), "the --fps doc names the NTSC override");
     println!("striatcntscnewcli: the --fps doc names 29.97 / 59.94 media");
+}
+
+// ---- STRIAEXPORTFRAMETCCLITEST (LEDGER SR10159): `nle frame` takes HH:MM:SS:FF at the binary (named tail block) ----
+/// `nle frame <edl> 00:00:00:07 <out>` saves the same frame as `nle frame <edl> 7 <out>` (SR10117's `tc_word` at the
+/// fixture's 25 fps): both print `nle: frame 7 64x48 -> <out>`, exit 0, and the two files hold the same bytes. With no out,
+/// `00:00:01:05` is tick 30 (hand-worked: 1 s * 25 + 5) and lands beside the EDL as `cut-00-00-01-05.png` (`frame_path`).
+#[test]
+fn striaexportframetcclitest_timecode_is_its_tick() {
+    let (dir, edl, srcs) = fixture("striaexportframetcclitest-tc");
+    let frame = |at: &str, out: Option<&Path>| {
+        let o = out.map(s);
+        let mut args: Vec<&str> = vec!["frame", edl.as_str(), at];
+        args.extend(o.as_deref());
+        args.extend(srcs.iter().map(String::as_str));
+        nle(&args)
+    };
+    let (tick, tc) = (dir.join("tick.png"), dir.join("tc.png"));
+    for (at, out) in [("7", &tick), ("00:00:00:07", &tc)] {
+        let (code, stdout, err) = frame(at, Some(out.as_path()));
+        let want = format!("nle: frame 7 {W}x{H} -> {}\n", out.display());
+        assert_eq!((code, err.as_str(), stdout.as_str()), (0, "", want.as_str()), "{at}");
+    }
+    assert_eq!(std::fs::read(&tc).unwrap(), std::fs::read(&tick).unwrap(), "the timecode's frame is the tick's frame");
+    let named = dir.join("cut-00-00-01-05.png");
+    let (code, stdout, err) = frame("00:00:01:05", None);
+    let want = format!("nle: frame 30 {W}x{H} -> {}\n", named.display());
+    assert_eq!((code, err.as_str(), stdout.as_str()), (0, "", want.as_str()));
+    assert!(std::fs::read(&named).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"), "the default name holds a PNG");
+    println!("striaexportframetcclitest: 00:00:00:07 = tick 7 byte for byte; 00:00:01:05 = tick 30 -> cut-00-00-01-05.png");
+}
+
+/// A bad timecode is refused by name after the load, exit 1, nothing on stdout, no file: a frame field at the fps
+/// (`00:00:00:30` at 25), a drop-frame word, a three-field word, and a timeline with no integer fps (a header-only
+/// `* UNA FPS 24` + `* UNA NTSC` document, 1001/24000). A word with no ':' is a tick word (SR10117's detection rule), so
+/// the all-';' `00;00;00;07` is `not a whole tick`, refused before the load.
+#[test]
+fn striaexportframetcclitest_timecode_refused_by_name() {
+    let (dir, edl, srcs) = fixture("striaexportframetcclitest-refused");
+    let refusals: [(&str, &str); 4] = [
+        ("00:00:00:30", "nle: frame: 00:00:00:30: not HH:MM:SS:FF at 25 fps"),
+        ("00:00:00;07", "nle: frame: 00:00:00;07: drop-frame timecode is not supported"),
+        ("00:00:07", "nle: frame: 00:00:07: not HH:MM:SS:FF at 25 fps"),
+        ("00;00;00;07", "nle: frame 00;00;00;07: not a whole tick"),
+    ];
+    for (i, (at, want)) in refusals.into_iter().enumerate() {
+        let out = dir.join(format!("r{i}.png"));
+        let o = s(&out);
+        let mut args: Vec<&str> = vec!["frame", edl.as_str(), at, o.as_str()];
+        args.extend(srcs.iter().map(String::as_str));
+        let (code, stdout, err) = nle(&args);
+        assert_eq!((code, err.as_str(), stdout.as_str()), (1, format!("{want}\n").as_str(), ""), "{at}");
+        assert!(!out.exists(), "{at}: nothing written");
+    }
+    let ntsc = dir.join("ntsc.edl");
+    std::fs::write(&ntsc, "* UNA FPS 24\n* UNA NTSC\n").unwrap();
+    let out = dir.join("n.png");
+    let (n, o) = (s(&ntsc), s(&out));
+    let (code, stdout, err) = nle(&["frame", n.as_str(), "00:00:00:07", o.as_str()]);
+    assert_eq!((code, err.as_str(), stdout.as_str()), (1, "nle: frame: a timecode needs an integer-fps timeline\n", ""));
+    assert!(!out.exists(), "ntsc: nothing written");
+    println!("striaexportframetcclitest: four timecode refusals and the no-integer-fps refusal, exit 1, nothing written");
+}
+
+// ---- STRIAEXPORTFRAMEUSAGE (LEDGER SR10160): the usage names `nle frame` (named tail block) ----
+/// `nle frame`'s usage line, byte-exact (main.rs `usage_to`'s last writeln).
+const FRAME_LINE: &str = "       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]";
+
+/// The usage (stderr of `nle`, stdout of `nle help`) ends with [`FRAME_LINE`], nine lines in all (hand-worked: schedule,
+/// render, export, --make-src, size, stats, completions, marks, frame); `frame_verb`'s doc carries the same words.
+#[test]
+fn striaexportframeusage_usage_names_frame() {
+    let usage = usage_text();
+    assert_eq!(usage.lines().count(), 9, "{usage}");
+    assert_eq!(usage.lines().last(), Some(FRAME_LINE), "{usage}");
+    let (code, out, err) = nle(&["help"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(out.lines().last(), Some(FRAME_LINE), "{out}");
+    let src = include_str!("../src/main.rs");
+    assert!(src.lines().any(|l| l.starts_with("///") && l.contains(FRAME_LINE.trim_start())), "frame_verb's doc spells the usage line");
+    println!("striaexportframeusage: nine usage lines, the last {FRAME_LINE:?}");
 }
