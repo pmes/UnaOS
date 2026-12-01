@@ -28885,3 +28885,36 @@ fn striadragshownsqueeze_face_squeeze_replays() {
     assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
     println!("striadragshownsqueeze: a squeeze step at equal zoom = 1 replay, kept == fresh");
 }
+
+// ---- STRIADRAGSHOWNSOURCE (LEDGER SR10027): a source change during a source drag replays the drag preview (named tail block) ----
+
+/// synth_fixture with reel 1 loaded for video and audio: an Alt-press in the preview band begins a source drag, a move onto
+/// V1 at tick 15 and a paint replay it once; the Alt+u key (KEYS `unload`, through `Face::key`, no drag gate) unloads the
+/// source with the drag still live, and the next paint replays once more (timeline_core view.rs `DragShown::get` keys the
+/// loaded source for a Source drag); the release lays nothing and words the refusal. Written, not run.
+#[test]
+fn striadragshownsource_face_unload_key_replays() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    let tl0 = face.state.timeline.clone();
+    let l = face.layout();
+    assert!(10 < l.ruler_y, "the press is in the preview band");
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 20.0, y: 10.0, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the preview band press drags the source");
+    let (x, y) = l.point(0, 15);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    face.paint();
+    assert_eq!(face.drag_replays(), 1, "the moved source drag's one replay");
+    face.on(&bandy::SMessage::BrowserKey("Alt+u".into()));
+    assert!(face.state.source.is_none(), "Alt+u unloads mid-drag");
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Source), "the drag stays live");
+    face.paint();
+    assert_eq!(face.drag_replays(), 2, "a source change during a source drag replays");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing loaded: nothing laid");
+    assert!(face.last_error.is_some(), "the release words the refusal");
+    println!("striadragshownsource: an unload mid-drag = 1 replay, the release refused");
+}

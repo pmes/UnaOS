@@ -2886,12 +2886,12 @@ fn link_exclude(st: &EditorState, kind: DragKind, track: usize, idx: usize, excl
 // ---- STRIAPERFDRAGSHOWN (LEDGER SR936): the drag preview kept until the drag or the state it reads changes (named tail block) ----
 
 /// STRIAPERFDRAGSHOWN (SR936): [`Drag::shown`] kept across paints. The key is the drag and the five fields of the state
-/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom` with `squeeze`, as [`EditorState::scale`]); while they are equal the kept preview is handed out
+/// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom` with `squeeze`, as [`EditorState::scale`]), and for a Source drag the loaded `source` too ([`shown_source`], STRIADRAGSHOWNSOURCE SR10027); while they are equal the kept preview is handed out
 /// (a refcount bump), else `Drag::shown` replays ONCE and the result (a refusal's `None` too) is kept. `replays` counts
 /// the replays (the tests' witness, not a wall time). STRIADRAGSHOWNSCRUB (SR9985): a scrub keys on whether it moved, not its step or the playhead ([`shown_key`]).
 #[derive(Debug, Default)]
 pub struct DragShown {
-    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, (u32, u32))>, // STRIADRAGSHOWNSQUEEZE (SR10011): the scale, zoom and squeeze (file tail)
+    key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, (u32, u32), Option<crate::editor::SourceMon>)>, // STRIADRAGSHOWNSQUEEZE (SR10011): the scale, zoom and squeeze (file tail); STRIADRAGSHOWNSOURCE (SR10027): a Source drag's loaded source (file tail)
     shown: Option<alloc::sync::Arc<EditorState>>,
     pub replays: u64,
 }
@@ -2903,14 +2903,14 @@ impl DragShown {
             self.clear();
             return None;
         };
-        if let Some((kd, tl, sel, set, ph, zoom)) = &self.key {
-            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.scale() && *set == st.set && *tl == st.timeline { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): a squeeze step at equal zoom misses (file tail)
+        if let Some((kd, tl, sel, set, ph, zoom, src)) = &self.key {
+            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.scale() && *set == st.set && *tl == st.timeline && *src == shown_source(d, st) { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): a squeeze step at equal zoom misses (file tail); STRIADRAGSHOWNSOURCE (SR10027): a source change during a source drag misses (file tail)
                 return self.kept(d, st); // STRIADRAGSHOWNSCRUB (SR9985): a scrub hit takes the playhead (file tail)
             }
         }
         self.replays += 1;
         self.shown = d.shown(st).map(alloc::sync::Arc::new);
-        self.key = Some((shown_key(d), st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.scale())); // STRIADRAGSHOWNSCRUB (SR9985): the normalised drag (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): the scale kept (file tail)
+        self.key = Some((shown_key(d), st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.scale(), shown_source(d, st))); // STRIADRAGSHOWNSCRUB (SR9985): the normalised drag (file tail); STRIADRAGSHOWNSQUEEZE (SR10011): the scale kept (file tail); STRIADRAGSHOWNSOURCE (SR10027): the source kept (file tail)
         self.shown.clone()
     }
     /// Forget the kept preview (the next [`DragShown::get`] replays); `replays` is kept.
@@ -11061,5 +11061,91 @@ mod striadragshownsqueeze_tests {
         assert_eq!(kept.squeeze, 2, "the kept state carries the new squeeze");
         assert!(c.get(Some(&d), &st).is_some());
         assert_eq!(c.replays, 2, "an unchanged scale is a hit");
+    }
+}
+// ---- STRIADRAGSHOWNSOURCE (LEDGER SR10027): a source change during a source drag replays the drag preview (named tail block) ----
+// `Drag::shown` copies `st.source` for a Source drag, but the slot's key held no source: a key bound to `unload` (Alt+u),
+// `source` (Alt+s) or `match` (Alt+f) reaches the face while a source drag is live (nle_face.rs `key`, no drag gate) and
+// changes the loaded source with every other key field equal, so `DragShown::get` handed back a preview of a drop the release
+// would not make. The key's seventh field is the loaded source as `shown` copies it ([`shown_source`]); a moved source
+// playhead during a source drag replays once per step, since the whole `SourceMon` is keyed.
+
+/// STRIADRAGSHOWNSOURCE (SR10027): the loaded source [`Drag::shown`] copies into its scratch state: `st.source` for a Source
+/// drag, `None` for every other drag (whose preview does not read it).
+fn shown_source(d: &Drag, st: &EditorState) -> Option<crate::editor::SourceMon> {
+    if d.kind != DragKind::Source {
+        return None;
+    }
+    st.source.clone()
+}
+
+#[cfg(test)]
+mod striadragshownsource_tests {
+    use super::*;
+    use crate::{Clip, Mode, SourceId};
+
+    /// A 0..20 at 0 on V1 and A1; B (50 ticks) on no track, loaded for video and audio, marked 1..3 (striasourcedrag's).
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 40);
+        tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]).unwrap();
+        st.source.as_mut().unwrap().marks = (Some(1), Some(3));
+        st
+    }
+
+    /// STRIADRAGSHOWNSOURCE (SR10027) M3: a source drag onto V1 at tick 15 replays once; loading A in place of B (the
+    /// timeline equal) replays once more and hands out a fresh `Drag::shown` (A's whole 0..40 laid); a further `get` is a
+    /// hit; `unload` replays a third time and the preview is `None`. Written, not run.
+    #[test]
+    fn striadragshownsource_unload_and_reload_replay() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        let l = Layout::of_role(Role::Whole, 400, 200, &st);
+        let mut d = Drag::begin_source(&st, l, 10.0, 5.0, false, true).unwrap();
+        let (x, y) = l.point(0, 15);
+        d.update(&st, x, y);
+        assert_eq!(d.kind, DragKind::Source);
+        let mut c = DragShown::default();
+        assert_eq!(c.get(Some(&d), &st).as_deref(), d.shown(&st).as_ref(), "B's drop previews");
+        assert_eq!(c.replays, 1);
+        assert_eq!(st.load_source(SourceId(0), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.timeline, tl0, "a load leaves the timeline");
+        let kept = c.get(Some(&d), &st).expect("A's drop previews");
+        assert_eq!(c.replays, 2, "a source change during a source drag replays");
+        assert_eq!(*kept, d.shown(&st).expect("A's drop previews"), "the kept state is a fresh shown");
+        let a = Clip::new(SourceId(0), 0, 40, 15);
+        assert_eq!(kept.timeline, tl0.place(0, a, Mode::Overwrite).unwrap().place(1, a, Mode::Overwrite).unwrap(), "A's whole reel laid");
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 2, "an unchanged source is a hit");
+        assert_eq!(st.verb("unload"), Some(Ok(())));
+        assert!(c.get(Some(&d), &st).is_none(), "nothing loaded: no drop to preview");
+        assert_eq!(c.replays, 3, "the unload replays");
+    }
+
+    /// A Move drag keys no source: loading one during it is a hit (no replay).
+    #[test]
+    fn striadragshownsource_other_drag_keys_no_source() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(a, 20, 30, 20)];
+        let mut st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(25) as f64 + z / 2.0;
+        let mut d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+        assert_eq!(d.kind, DragKind::Move);
+        d.update(&st, x + 3.0 * z, y);
+        let mut c = DragShown::default();
+        assert!(c.get(Some(&d), &st).is_some(), "the move previews");
+        assert_eq!(st.load_source(a, &[Kind::Video]), Ok(()));
+        assert!(c.get(Some(&d), &st).is_some());
+        assert_eq!(c.replays, 1, "a Move drag's key holds no source");
     }
 }
