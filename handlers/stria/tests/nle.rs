@@ -33730,7 +33730,7 @@ fn striainsertallratedroom_face_names_the_track() {
     face.state.select(0, 1).unwrap();
     face.state.seek(13);
     assert!(face.verb("insert-all"));
-    assert_eq!(face.last_error.as_deref(), Some("insert-all: A1: rate is not a positive speed (a dwell or reverse)"));
+    assert_eq!(face.last_error.as_deref(), Some("insert-all: A1: the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed"));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striainsertallratedroom: {}", face.last_error.as_deref().unwrap_or(""));
 }

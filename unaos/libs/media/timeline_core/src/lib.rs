@@ -3766,7 +3766,7 @@ impl Timeline {
             if k == track {
                 continue;
             }
-            if !cut_clean(t, at) { return Err(EditError::Rate); } // STRIAINSERTALLRATEDROOM (SR9841): the Insert arm's own check, THE one cut_clean
+            if !cut_clean(t, at) { return Err(EditError::OffGrid); } // STRIAINSERTALLRATEDROOM (SR9841): the Insert arm's own check, THE one cut_clean; `OffGrid` since SR9848's fold note
             split_at(t, at);
             for c in t.clips.iter_mut().filter(|c| c.at >= at) {
                 c.at += len;
@@ -9229,10 +9229,10 @@ impl Timeline {
 // `ripple_others` (SR985's walk) split the clip spanning `at` on every OTHER track with no `cut_clean`, so a rated clip there
 // could be cut off its frame grid: a 0.5x A[0,10)@0 cut at 3 gave a head A[0,1) ending at 2 (a one-tick hole before the room)
 // and a tail one tick long, every later frame of that track one tick late. The single-track Insert arm refuses that cut
-// `EditError::Rate` by name; the walk now makes THE same check (`cut_clean`) on its own line above its split and returns
+// `EditError::OffGrid` by name (SR9848; `Rate` when this arc was written); the walk now makes THE same check (`cut_clean`) on its own line above its split and returns
 // the refusal, so `place` (on its clone) refuses the WHOLE insert before anything changes. A 1x / reversed-1x track always
-// cuts clean, so every unrated result is unchanged. The text `rate is not a positive speed` reads false for an off-grid cut
-// (owed NLE-RATE-OFFGRID-TEXT, SR9845's, for every `cut_clean` site); the face names the refusing track
+// cuts clean, so every unrated result is unchanged. The off-grid text is SR9848's `OffGrid` (NLE-RATE-OFFGRID-TEXT, applied
+// here by SR9848's fold note); the face names the refusing track
 // (editor.rs `insert_all_refusal_note`).
 
 #[cfg(test)]
@@ -9252,14 +9252,14 @@ mod striainsertallratedroom_tests {
         (tl, a, b)
     }
 
-    /// B[0,5) at 3 on V1 in InsertAll: A1's 0.5x clip would cut off its grid at 3, so the whole insert is `Rate`, the same
+    /// B[0,5) at 3 on V1 in InsertAll: A1's 0.5x clip would cut off its grid at 3, so the whole insert is `OffGrid` (SR9848), the same
     /// error the single-track Insert on A1 gives.
     #[test]
     fn striainsertallratedroom_place_refuses_off_grid() {
         let (tl, _, b) = fixture(0x8000);
-        assert_eq!(tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll), Err(EditError::Rate));
-        assert_eq!(tl.place(1, Clip::new(b, 0, 5, 3), Mode::Insert), Err(EditError::Rate), "the Insert arm's own refusal");
-        std::println!("striainsertallratedroom: InsertAll at 3 over a 0.5x A1 clip -> {}", EditError::Rate);
+        assert_eq!(tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll), Err(EditError::OffGrid));
+        assert_eq!(tl.place(1, Clip::new(b, 0, 5, 3), Mode::Insert), Err(EditError::OffGrid), "the Insert arm's own refusal");
+        std::println!("striainsertallratedroom: InsertAll at 3 over a 0.5x A1 clip -> {}", EditError::OffGrid);
     }
 
     /// At 4 the 0.5x clip cuts on its grid (head A[0,2) ends at 4, tail ends at 20): laid, A1 split and moved by 5.
@@ -9579,7 +9579,7 @@ mod striafreezetbtext_tests {
 // (`scale_q16(want)`, `rated_len(n) != want` refused `Rate`); at the fold its two lines become
 // `let n = crate::rated_span(&c, want)?;`, one conversion for fill and duration.
 
-/// STRIACLIPDURATIONRATE: the source span whose timeline length at `c`'s rate is exactly `want`; `Rate` when none.
+/// STRIACLIPDURATIONRATE: the source span whose timeline length at `c`'s rate is exactly `want`; `OffGrid` when none (SR9848).
 pub(crate) fn rated_span(c: &Clip, want: i64) -> Result<i64, EditError> {
     let n = scale_q16(want, eff_rate(c.rate_q16));
     if rated_len(n, c.rate_q16) != want {

@@ -23282,7 +23282,7 @@ fn striaexportloneaudio_audio_word(w: &str) -> bool {
 // track whose content the autosave changes, `commit`'s guard refuses it and the face says which tracks
 // (`recover: A1 is locked; unlock it first`, `recover: V1, A1 are locked; unlock them first`). The refusal returns before
 // the face's autosave state is reset, and the file is never removed here, so nothing is lost: unlock, then `recover`.
-// Each named track is found by THE guard itself (`Timeline::lock_guard`) on a probe with only that track locked; the
+// Each named track is found by THE guard itself (`Timeline::lock_guard_replace`, SR9855) on a probe with only that track locked; the
 // guard's rule is not restated here.
 
 /// STRIARESTORELOCK: the text of a refused recover of `after` over `cur`; for `Locked`, every locked track the guard
