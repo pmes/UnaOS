@@ -1307,3 +1307,24 @@ mod striaclippickat_tests {
         assert_eq!((f.state.selection, f.state.playhead), (Some((0, 1)), 0));
     }
 }
+
+// ---- STRIACLIPPICKMARK (LEDGER SR9783): `clip-pick:in` / `clip-pick:out` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickmark_tests {
+    use super::*;
+
+    /// `--do clip-pick:in` / `clip-pick:out` (two parts) reach the word through the existing `clip-pick` arm (no new arm):
+    /// with the marks 12..27, V1's second clip, then V1's third (the out mark exclusive: tick 26); no error, no undo step.
+    #[test]
+    fn striaclippickmark_do_in_out() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.marks = (Some(12), Some(27));
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:in");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty(), f.state.playhead), (Some((0, 1)), 0, false, 0), "a view word");
+        let errors = drive(&mut f, "clip-pick:out");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.playhead), (Some((0, 2)), 0));
+    }
+}
