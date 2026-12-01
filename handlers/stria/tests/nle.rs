@@ -28816,3 +28816,37 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIADRAGSHOWNSCRUB (LEDGER SR9985): a scrub's preview kept across its steps (named tail block) ----
+
+/// synth_fixture: an Alt-press (no snap) on the ruler at tick 5 scrubs; three steps (ticks 9, 13, 17) each seek the
+/// playhead to the step's tick, and a paint after each replays the live drag's preview ONCE for the whole scrub (SR936's
+/// slot keys a scrub on whether it moved, timeline_core view.rs `shown_key`). The last paint's bytes equal a paint after
+/// `drag_shown_reset` (a fresh replay of the same scrub). Written, not run.
+#[test]
+fn striadragshownscrub_face_scrub_one_replay() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let l = face.layout();
+    let y = l.ruler_y as f64 + 2.0;
+    let x_at = |t: i64| l.x_of(t) as f64 + l.zoom as f64 / 2.0;
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: x_at(5), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::Scrub), "the ruler press scrubs");
+    let mut last = Vec::new();
+    for t in [9i64, 13, 17] {
+        face.on(&bandy::SMessage::BrowserMouseMove(x_at(t), y, 0));
+        let d = *face.dragging().expect("the scrub is live");
+        assert!(d.moved(), "tick {t}: the scrub moved");
+        assert_eq!(Some(face.state.playhead), d.scrub_tick(), "tick {t}: the step seeked the playhead");
+        last = face.paint();
+        assert_eq!(face.drag_replays(), 1, "tick {t}: one replay per scrub, not per step");
+    }
+    face.drag_shown_reset();
+    assert!(face.paint() == last, "the kept preview paints a fresh replay's bytes");
+    assert_eq!(face.drag_replays(), 2, "the reset's one replay");
+    face.on(&bandy::SMessage::BrowserButton { down: false, x: x_at(17), y, mods: bandy::MOD_ALT, surface: 0 });
+    assert!(face.dragging().is_none());
+    assert_eq!(face.state.undo_depth(), 0, "a scrub commits nothing");
+    println!("striadragshownscrub: 3 scrub steps = 1 replay, kept == fresh");
+}

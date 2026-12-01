@@ -2888,7 +2888,7 @@ fn link_exclude(st: &EditorState, kind: DragKind, track: usize, idx: usize, excl
 /// STRIAPERFDRAGSHOWN (SR936): [`Drag::shown`] kept across paints. The key is the drag and the five fields of the state
 /// `shown` reads (`timeline`, `selection`, `set`, `playhead`, `zoom`); while they are equal the kept preview is handed out
 /// (a refcount bump), else `Drag::shown` replays ONCE and the result (a refusal's `None` too) is kept. `replays` counts
-/// the replays (the tests' witness, not a wall time).
+/// the replays (the tests' witness, not a wall time). STRIADRAGSHOWNSCRUB (SR9985): a scrub keys on whether it moved, not its step or the playhead ([`shown_key`]).
 #[derive(Debug, Default)]
 pub struct DragShown {
     key: Option<(Drag, Timeline, Option<(usize, usize)>, Vec<(usize, usize)>, i64, u32)>,
@@ -2904,13 +2904,13 @@ impl DragShown {
             return None;
         };
         if let Some((kd, tl, sel, set, ph, zoom)) = &self.key {
-            if kd == d && *sel == st.selection && *ph == st.playhead && *zoom == st.zoom && *set == st.set && *tl == st.timeline {
-                return self.shown.clone();
+            if *kd == shown_key(d) && *sel == st.selection && (*ph == st.playhead || d.scrub_tick().is_some()) && *zoom == st.zoom && *set == st.set && *tl == st.timeline { // STRIADRAGSHOWNSCRUB (SR9985): a scrub's step and playhead are not key fields (file tail)
+                return self.kept(d, st); // STRIADRAGSHOWNSCRUB (SR9985): a scrub hit takes the playhead (file tail)
             }
         }
         self.replays += 1;
         self.shown = d.shown(st).map(alloc::sync::Arc::new);
-        self.key = Some((*d, st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.zoom));
+        self.key = Some((shown_key(d), st.timeline.clone(), st.selection, st.set.clone(), st.playhead, st.zoom)); // STRIADRAGSHOWNSCRUB (SR9985): the normalised drag (file tail)
         self.shown.clone()
     }
     /// Forget the kept preview (the next [`DragShown::get`] replays); `replays` is kept.
@@ -10944,5 +10944,79 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIADRAGSHOWNSCRUB (LEDGER SR9985): a scrub's preview kept across its steps (named tail block) ----
+// A ruler scrub commits nothing (`finish_unnamed`: `DragKind::Scrub => return Ok(())`, no word armed), so its moved
+// preview is the state itself: `Drag::shown`'s timeline / selection / set / zoom / squeeze copies, playhead copied
+// exactly (no settle, no clamp). Each step moved the drag's delta / at / guide and the face's seek moved the playhead,
+// so SR936's slot missed on every step and cloned the whole timeline. A scrub now keys on whether it moved only; a hit
+// copies the playhead into the kept state. Every other drag keys and hits exactly as before.
+
+/// The drag as [`DragShown`] keys it: a scrub reduced to what its preview reads (whether it moved: [`Drag::moved`] is
+/// kept by `delta` 1 or 0 with `to_track` at `track`); every other drag unchanged.
+fn shown_key(d: &Drag) -> Drag {
+    if d.scrub_tick().is_none() {
+        return *d;
+    }
+    Drag { delta: d.moved() as i64, to_track: d.track, at: d.origin, guide: None, ..*d }
+}
+
+impl DragShown {
+    /// A key hit: the kept preview; a scrub's with `st`'s playhead copied in (what `Drag::shown` copies). The Arc is
+    /// unique here when the one caller (the host face's `paint_role`, whose `shown` is a local dropped at the paint's
+    /// end) holds none; otherwise `make_mut` clones it first.
+    fn kept(&mut self, d: &Drag, st: &EditorState) -> Option<alloc::sync::Arc<EditorState>> {
+        if d.scrub_tick().is_some() {
+            if let Some(s) = self.shown.as_mut() {
+                alloc::sync::Arc::make_mut(s).playhead = st.playhead;
+            }
+        }
+        self.shown.clone()
+    }
+}
+
+#[cfg(test)]
+mod striadragshownscrub_tests {
+    use super::*;
+    use crate::Clip;
+
+    /// NLEFXA 0..20 at 0 and NLEFXA 20..30 at 20 (butted), a 40-tick source, the view band `Role::Tracks` 320x56.
+    fn fixture() -> (EditorState, Layout, f64) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(a, 20, 30, 20)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let z = l.zoom as f64;
+        (st, l, z)
+    }
+
+    /// STRIADRAGSHOWNSCRUB (SR9985) M3: a scrub replays its preview once; at two later steps (the playhead seeked to
+    /// each step's tick, as the face's `hover` does) the kept state equals a fresh `Drag::shown`, every field (the
+    /// playhead included); a step back to the press (nothing moved) is `None` and the one further replay.
+    #[test]
+    fn striadragshownscrub_scrub_replays_once() {
+        let (mut st, l, z) = fixture();
+        let y = l.ruler_y as f64 + 1.0;
+        let x = l.x_of(5) as f64 + z / 2.0;
+        let mut d = Drag::begin(&mut st, l, x, y).expect("a ruler press scrubs");
+        assert_eq!(d.kind, DragKind::Scrub);
+        let mut c = DragShown::default();
+        for (i, t) in [9i64, 13].into_iter().enumerate() {
+            d.update(&st, l.x_of(t) as f64 + z / 2.0, y);
+            assert!(d.moved(), "step {i} moved");
+            st.seek(d.scrub_tick().expect("a scrub's tick"));
+            let kept = c.get(Some(&d), &st).expect("a moved scrub previews");
+            let fresh = d.shown(&st).expect("a moved scrub previews");
+            assert_eq!(*kept, fresh, "step {i}: the kept state is a fresh shown, field by field");
+            assert_eq!(kept.playhead, st.playhead, "step {i}: the playhead followed the step");
+            assert_eq!(c.replays, 1, "step {i}: one replay per scrub");
+        }
+        d.update(&st, x, y);
+        assert_eq!(d.delta, 0, "back at the press");
+        assert!(c.get(Some(&d), &st).is_none(), "nothing moved: no preview");
+        assert_eq!(c.replays, 2, "the moved state changed: one replay");
     }
 }
