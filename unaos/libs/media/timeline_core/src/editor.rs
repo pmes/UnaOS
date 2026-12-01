@@ -9540,8 +9540,8 @@ impl EditorState {
 // mirror keeps its own offset from the selected clip (read from `a + (o.src_in - c.src_in)`), so the pair stays in
 // sync on the new reel. Every clip is built by the ONE body `replace_pick` (the parent's literal, lifted), on one working
 // value, ONE `validate`, ONE commit (one undo step); any refusal refuses the whole word, nothing committed. A mirror on a
-// kind the source does not lay is left alone. The bare word `replace` is unchanged. Owed: NLE-CLIP-REPLACE-LINK-SR863
-// (follow clip links when SR863 lands), NLE-CLIP-REPLACE-LINKED-KEY (no chord / button).
+// kind the source does not lay is left alone. The bare word `replace` is unchanged. A linked clip follows its link instead
+// (STRIACLIPREPLACELINK SR10144, `replace_mates`, file tail). Owed: NLE-CLIP-REPLACE-LINKED-KEY (no chord / button).
 
 /// STRIACLIPREPLACE / STRIAREPLACELINKED: the clip `c` at `(track, idx)` in `tl` shows source `src` from source tick `a`,
 /// its length and every other field kept, its opacity points shifted to keep their timeline ticks (`replace_keys`).
@@ -9563,7 +9563,7 @@ fn replace_mirrors(tl: &Timeline, track: usize, c: &Clip, kinds: &[crate::Kind])
 }
 
 impl EditorState {
-    /// STRIAREPLACELINKED: `replace` on the selected clip and on each mirror on a track the source lays, ONE commit.
+    /// STRIAREPLACELINKED: `replace` on the selected clip and on each mirror (a linked clip: each same-reel mate, SR10144) on a track the source lays, ONE commit.
     pub fn replace_linked(&mut self) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let c = self.selected().ok_or(EditError::NoClip)?;
@@ -9575,7 +9575,7 @@ impl EditorState {
         let a = m.marks.0.unwrap_or(m.at);
         let mut tl = self.timeline.clone();
         replace_pick(&mut tl, (track, idx), &c, m.src, a)?;
-        for (pick, o) in replace_mirrors(&self.timeline, track, &c, &m.kinds) {
+        for (pick, o) in replace_mates(&self.timeline, (track, idx), &c, &m.kinds) { // STRIACLIPREPLACELINK (SR10144): a linked clip's mates, else the mirrors (file tail)
             replace_pick(&mut tl, pick, &o, m.src, a + (o.src_in - c.src_in))?;
         }
         tl.validate()?;
@@ -16085,4 +16085,26 @@ impl EditorState {
         }
         format!("snapshot-restore {name}")
     }
+}
+// ---- STRIACLIPREPLACELINK (LEDGER SR10144): `replace all` follows the clip link (named tail block) ----
+// NLE-CLIP-REPLACE-LINK-SR863. A selected clip with a nonzero `Clip::group` takes its link mates (`Timeline::mates`, SR863's
+// linked-set road) INSTEAD of the mirror rule: an unlinked mirror beside it is left alone. A mate on a track whose kind the
+// loaded source does not lay is left alone (SR9298's rule). A mate whose old reel is not the selected clip's old reel is
+// left alone too (seat narrowing at the gate; owed NLE-CLIP-REPLACE-LINK-OTHERREEL). Each kept mate is built by the parent's
+// one body `replace_pick` from `a + (o.src_in - c.src_in)`, its own length kept; one refusal refuses the whole word. A
+// mate on the selected clip's own track is included. Group 0: `replace_mirrors`, unchanged.
+
+/// STRIACLIPREPLACELINK: the clips `replace all` swaps beside the selected clip `c` at `(track, idx)`: for a linked clip its
+/// mates on a laid kind from the same old reel, else the mirrors (`replace_mirrors`), each with its pick.
+fn replace_mates(tl: &Timeline, (track, idx): (usize, usize), c: &Clip, kinds: &[crate::Kind]) -> Vec<((usize, usize), Clip)> {
+    if c.group == 0 {
+        return replace_mirrors(tl, track, c, kinds);
+    }
+    tl.mates(track, idx)
+        .into_iter()
+        .filter(|&p| p != (track, idx))
+        .filter(|&(t, _)| kinds.contains(&tl.tracks[t].kind))
+        .map(|(t, i)| ((t, i), tl.tracks[t].clips[i]))
+        .filter(|(_, o)| o.src == c.src)
+        .collect()
 }

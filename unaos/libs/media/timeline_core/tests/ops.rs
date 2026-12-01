@@ -13545,3 +13545,103 @@ fn striasnapshothistory_put_back_names_the_version() {
     assert_eq!(st.history(1), vec![(4, Some("snapshot-restore snap-1"))], "a typed name, trimmed");
     println!("striasnapshothistory: bare snapshot-restore -> 'snapshot-restore snap-2'; spaced name trimmed; empty store names nothing");
 }
+// ---- STRIACLIPREPLACELINK (LEDGER SR10144): `replace all` follows the clip link (named tail block) ----
+
+/// A, B, C 50 ticks; V1, A1, A2. V1: A 13..23 at 2 (group 7), B 0..10 at 20. A1: A 11..21 at 0 (group 7: the sound leads
+/// by 2 and ends 2 early, in sync), B 0..10 at 20. A2: A 13..23 at 2 (an UNLINKED mirror of V1's clip 0). B lays video and
+/// audio; C is on no track.
+fn striaclipreplacelink_state() -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_source("C", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip { group: 7, ..Clip::new(a, 13, 23, 2) }, Clip::new(b, 0, 10, 20)];
+    tl.tracks[1].clips = vec![Clip { group: 7, ..Clip::new(a, 11, 21, 0) }, Clip::new(b, 0, 10, 20)];
+    tl.tracks[2].clips = vec![Clip::new(a, 13, 23, 2)];
+    tl.validate().unwrap();
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// Hand-worked. B at 30, V1's clip selected: V1 0 -> B 30..40 at 2; its linked A1 mate (another start and length, no
+/// mirror) -> B 28..38 at 0 (30 + (11 - 13)); both keep group 7; A2's unlinked mirror is left alone (the link, instead of
+/// the mirror rule); ONE undo step, undo restores. With the sound selected and B at 28 the picture follows: V1 0 -> B
+/// 30..40 (28 + (13 - 11)).
+#[test]
+fn striaclipreplacelink_replace_all_follows_the_link() {
+    let mut st = striaclipreplacelink_state();
+    let tl0 = st.timeline.clone();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("source B"), Some(Ok(())));
+    st.source_seek(30).unwrap();
+    let depth = st.undo_depth();
+    assert_eq!(st.verb("replace all"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips[0], Clip { src: SourceId(1), src_in: 30, src_out: 40, ..tl0.tracks[0].clips[0] });
+    assert_eq!(st.timeline.tracks[1].clips[0], Clip { src: SourceId(1), src_in: 28, src_out: 38, ..tl0.tracks[1].clips[0] });
+    assert_eq!((st.timeline.tracks[0].clips[0].group, st.timeline.tracks[1].clips[0].group), (7, 7));
+    assert_eq!(st.timeline.tracks[2], tl0.tracks[2], "A2: an unlinked mirror beside a linked clip is left alone");
+    assert_eq!(st.timeline.tracks[0].clips[1], tl0.tracks[0].clips[1]);
+    assert_eq!(st.timeline.tracks[1].clips[1], tl0.tracks[1].clips[1]);
+    assert_eq!(st.undo_depth(), depth + 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline.tracks, tl0.tracks);
+    let mut st = striaclipreplacelink_state();
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("source B"), Some(Ok(())));
+    st.source_seek(28).unwrap();
+    assert_eq!(st.verb("replace all"), Some(Ok(())));
+    let (v, s) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[1].clips[0]);
+    assert_eq!((v.src, v.src_in, v.src_out, v.at), (SourceId(1), 30, 40, 2));
+    assert_eq!((s.src, s.src_in, s.src_out, s.at), (SourceId(1), 28, 38, 0));
+    assert_eq!(st.timeline.tracks[2], tl0.tracks[2]);
+    println!("striaclipreplacelink: B at 30 -> V1 B 30..40 at 2, linked A1 B 28..38 at 0, unlinked A2 kept");
+}
+
+/// Hand-worked. C laid on V1 only (kinds [Video]): V1 0 -> C 30..40 at 2; the linked A1 mate (a kind C does not lay) is
+/// left alone.
+#[test]
+fn striaclipreplacelink_mate_on_an_unlaid_kind_is_left_alone() {
+    let mut st = striaclipreplacelink_state();
+    st.timeline.tracks[0].clips.push(Clip::new(SourceId(2), 0, 10, 40));
+    let tl0 = st.timeline.clone();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("source C"), Some(Ok(())));
+    st.source_seek(30).unwrap();
+    assert_eq!(st.verb("replace all"), Some(Ok(())));
+    let v = st.timeline.tracks[0].clips[0];
+    assert_eq!((v.src, v.src_in, v.src_out, v.at), (SourceId(2), 30, 40, 2));
+    assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "audio: C lays no audio");
+}
+
+/// Hand-worked. The linked A1 mate plays reel C, not V1's reel A (another recording): with B at 30, V1 0 -> B 30..40 and
+/// the mate is left alone (seat narrowing; owed NLE-CLIP-REPLACE-LINK-OTHERREEL).
+#[test]
+fn striaclipreplacelink_mate_from_another_reel_is_left_alone() {
+    let mut st = striaclipreplacelink_state();
+    st.timeline.tracks[1].clips[0].src = SourceId(2);
+    let tl0 = st.timeline.clone();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("source B"), Some(Ok(())));
+    st.source_seek(30).unwrap();
+    assert_eq!(st.verb("replace all"), Some(Ok(())));
+    let v = st.timeline.tracks[0].clips[0];
+    assert_eq!((v.src, v.src_in, v.src_out, v.at), (SourceId(1), 30, 40, 2));
+    assert_eq!(st.timeline.tracks[1], tl0.tracks[1], "A1: the mate's old reel is C, not A");
+    assert_eq!(st.timeline.tracks[2], tl0.tracks[2]);
+}
+
+/// Hand-worked. B at 1: V1 0 fits (1..11) but the linked A1 mate would start at 1 + (11 - 13) = -1: the whole word is
+/// refused `Negative`, nothing committed.
+#[test]
+fn striaclipreplacelink_a_refused_mate_refuses_the_word() {
+    let mut st = striaclipreplacelink_state();
+    let tl0 = st.timeline.clone();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("source B"), Some(Ok(())));
+    st.source_seek(1).unwrap();
+    let depth = st.undo_depth();
+    assert_eq!(st.verb("replace all"), Some(Err(EditError::Negative)));
+    assert_eq!((st.timeline.tracks.clone(), st.undo_depth()), (tl0.tracks.clone(), depth));
+}
