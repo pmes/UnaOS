@@ -234,13 +234,14 @@ pub struct Face {
     row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
     drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
+    seq_owed: Vec<timeline_core::SourceId>, // STRIASEQUNDOEXPORT (SR9936): the reels whose undo / redo follow a held clone refused, run by `seq_follow_owed` (file tail)
 }
 
 impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+        let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false, seq_owed: Vec::new() }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -249,6 +250,7 @@ impl Face {
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
         if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); self.note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
+        if acting(msg) { self.seq_follow_owed(); } // STRIASEQUNDOEXPORT (SR9936): an acting input runs a follow a held clone refused (file tail)
         let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
@@ -2351,6 +2353,7 @@ impl Face {
             _ => "export: the export thread panicked".to_string(),
         };
         self.last_error = Some(marker_line(line, j.marker.as_deref())); self.watch_seen.export = Some(Vec::new()); self.export_stale(j.sgen, j.used.as_deref()); self.remember_export(&j); // STRIAPROXYSCAN (SR9116): an export cloned before a reload says so (file tail); STRIAEXPORTNAMES (SR9124): a marker entry's line names its marker (file tail); STRIAPROXYWORKERSCAN (SR9132): only the range's reels; STRIAEXPORTAGAIN (SR9183): the ended request kept for export-again (file tail)
+        self.seq_follow_owed(); // STRIASEQUNDOEXPORT (SR9936): a follow the export refused runs now, before a queued export takes the sources (file tail)
     }
 }
 
@@ -14813,7 +14816,7 @@ impl Face {
 // the open files are not in the snapshot. So the face compares each reel's `seq_path` before and after, and reopens a
 // reel whose pattern changed from the model through THE document open road (nle.rs `Sources::seq_reopen` ->
 // `add_doc_sequence`). A refusal leaves the reel lost and rides `last_error` as `<undo|redo>: <reel>: <why>`; the undo
-// stands either way. While an export holds the sources nothing reopens (named; owed NLE-SEQ-UNDO-EXPORT).
+// stands either way. While an export holds the sources nothing reopens then (named); the follow is kept (`seq_owed`) and runs when the export ends or at the next acting input (SR9936).
 impl Face {
     /// STRIASEQRELINKUNDO (SR9196): the `undo` / `redo` words (taken as `Some(true)`); `None` for any other word.
     fn sequndo_verb(&mut self, v: &str) -> Option<bool> {
@@ -14835,6 +14838,7 @@ impl Face {
             return;
         }
         let Some(sources) = std::sync::Arc::get_mut(&mut self.sources) else {
+            self.seq_owe(&moved); // STRIASEQUNDOEXPORT (SR9936): the refused follow is kept, run when the holder lets go (file tail)
             self.last_error = Some(format!("{v}: an export holds the sources; the reel follows after it ends"));
             return;
         };
@@ -20110,5 +20114,52 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIASEQUNDOEXPORT (LEDGER SR9936): an undo's sequence follow waits out the export (named tail block) ----
+// SR9196's `seq_follow` reopens each reel whose pattern an undo or redo changed; while another clone of the face's
+// sources lived (an export, a proxy build, a scan, a worker job) it named the refusal and dropped the moved reels, so the
+// open files never followed. The refused reels are now kept in `seq_owed` (`seq_owe`, each once) and `seq_follow_owed`
+// reopens them through the SAME `Sources::seq_reopen` at the model's pattern when it runs: at the end of an export
+// (`finish_export`, before a queued export takes the sources) and at the next acting input (`Face::on`). A second undo
+// or redo of a reel already owed leaves it owed once: it is reopened once, at the pattern the model holds when the
+// follow runs. A clone still held leaves the list owed, silent (the busy refusal was already named). A refused reopen is
+// appended to the message row after the export's own line as `follow: <reel>: <why>`. The idle clock does not run it.
+// Face thread only, no lock; no generation moves.
+
+/// STRIASEQUNDOEXPORT (SR9936): the prefix of a refused owed follow on the message row.
+pub const SEQ_FOLLOW_TAG: &str = "follow";
+
+impl Face {
+    /// STRIASEQUNDOEXPORT (SR9936): keep each of `moved`'s ids not already owed.
+    fn seq_owe(&mut self, moved: &[timeline_core::Source]) {
+        for s in moved {
+            if !self.seq_owed.contains(&s.id) {
+                self.seq_owed.push(s.id);
+            }
+        }
+    }
+    /// STRIASEQUNDOEXPORT (SR9936): reopen every owed untitled reel at the model's pattern through `Sources::seq_reopen`
+    /// once no other clone of the sources lives; nothing while an export runs or a clone is held (still owed). Refusals
+    /// joined `; ` after `<SEQ_FOLLOW_TAG>: ` and appended to `last_error` after `; ` (alone when none stands).
+    fn seq_follow_owed(&mut self) {
+        if self.seq_owed.is_empty() || self.export.is_some() {
+            return;
+        }
+        self.bg_release();
+        let Some(sources) = std::sync::Arc::get_mut(&mut self.sources) else {
+            return;
+        };
+        let owed = std::mem::take(&mut self.seq_owed);
+        let errs: Vec<String> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && owed.contains(&s.id)).filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
+        if errs.is_empty() {
+            return;
+        }
+        let tail = format!("{SEQ_FOLLOW_TAG}: {}", errs.join("; "));
+        self.last_error = Some(match self.last_error.take() {
+            Some(l) => format!("{l}; {tail}"),
+            None => tail,
+        });
     }
 }

@@ -28816,3 +28816,101 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIASEQUNDOEXPORT (LEDGER SR9936): an undo's sequence follow waits out the export (named tail block) ----
+// An undo or redo that changes a sequence reel's pattern while an export (or a proxy build) holds the sources names the
+// busy refusal and keeps the reel owed; the export's end, or the next acting input after the build ends, reopens it at
+// the model's pattern through the same `Sources::seq_reopen`; a refused reopen is appended after the export's own line
+// as `follow: <reel>: <why>`. Written, not run here.
+
+const STRIASEQUNDOEXPORT_BUSY: &str = "undo: an export holds the sources; the reel follows after it ends";
+
+/// The (track, index) of the first clip of reel `reel` in `face`'s timeline.
+fn striasequndoexport_clip_of(face: &Face, reel: &str) -> (usize, usize) {
+    let id = face.state.timeline.source_by_reel(reel).expect("the reel").id;
+    face.state.timeline.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.src == id).map(|i| (t, i))).expect("a clip of the reel")
+}
+
+#[test]
+fn striasequndoexport_follows_when_the_export_ends() {
+    let a = striaimportimagesequence_dir("undoexp-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("undoexp-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("undoexp-ends", &a, None);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"));
+    let out = common::fresh_dir("striasequndoexport", "ends-out");
+    face.export_paused_at(&out, "png", 1).unwrap();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(a.as_str()), "the undo stands");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"), "the files wait for the export");
+    assert!(face.cancel_export() && face.wait_export());
+    let line = face.last_error.take().expect("the export's line");
+    assert!(line.starts_with("export: cancelled") && !line.contains("follow:"), "{line}");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"), "the export's end runs the follow");
+    println!("striasequndoexport: undo under an export -> busy; export ends -> `{line}`, reel 7..=9");
+}
+
+#[test]
+fn striasequndoexport_undo_redo_inside_owes_once() {
+    let a = striaimportimagesequence_dir("undoexp-twice-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("undoexp-twice-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("undoexp-twice", &a, None);
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    let out = common::fresh_dir("striasequndoexport", "twice-out");
+    face.export_paused_at(&out, "png", 1).unwrap();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    assert!(face.verb("redo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("redo: an export holds the sources; the reel follows after it ends"));
+    assert!(face.cancel_export() && face.wait_export());
+    let line = face.last_error.take().expect("the export's line");
+    assert!(!line.contains("follow:"), "{line}");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"), "reopened once, at the model's pattern when it ran");
+    println!("striasequndoexport: undo + redo under an export -> reel 1..=3 after the end");
+}
+
+#[test]
+fn striasequndoexport_refused_follow_is_named_after_the_line() {
+    let (mut face, _, gone) = striaseqrelink_lost_face("undoexp-lost");
+    let pat = striaimportimagesequence_dir("undoexp-lost-new", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    assert!(face.verb(&format!("seq-relink SEQ {pat}")));
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"));
+    let out = common::fresh_dir("striasequndoexport", "lost-out");
+    face.export_paused_at(&out, "png", 1).unwrap();
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    assert!(face.cancel_export() && face.wait_export());
+    let line = face.last_error.take().expect("the export's line and the follow's refusal");
+    assert!(line.starts_with("export: cancelled"), "the export's own line first: {line}");
+    let tag = format!("; {}: SEQ: image sequence ", stria::nle_face::SEQ_FOLLOW_TAG);
+    assert!(line.contains(&tag) && line.contains(&gone), "{line}");
+    assert_eq!(face.reel_line(), None, "the reel reads lost, as at load");
+    println!("striasequndoexport: undo to a lost pattern under an export -> `{line}`");
+}
+
+#[test]
+fn striasequndoexport_next_input_retries_after_a_held_build() {
+    let (dir, _, _, mut face, _) = striaproxyoff_face("undoexp-held");
+    let pat = striaimportimagesequence_dir("undoexp-held-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("undoexp-held-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    assert!(face.verb(&format!("seq SHOT {pat}")));
+    assert!(face.verb(&format!("seq-relink SHOT {b}")));
+    face.last_error = None;
+    let (t, i) = striasequndoexport_clip_of(&face, "A");
+    face.state.select(t, i).unwrap();
+    face.hold_proxy_at(Some(3));
+    assert!(face.verb("proxy") && face.proxying());
+    face.last_error = None;
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some(STRIASEQUNDOEXPORT_BUSY));
+    let (t, i) = striasequndoexport_clip_of(&face, "SHOT");
+    face.state.select(t, i).unwrap();
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 1..=3 4x4"), "held behind the build");
+    assert!(face.cancel_proxy() && face.wait_proxy());
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 1..=3 4x4"), "the build's end is not an acting input");
+    face.last_error = None;
+    let _ = face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "tc".into() });
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4"), "one acting input lands the follow");
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striasequndoexport: undo behind a held proxy build -> busy; build ends; one input -> SHOT 7..=9");
+}
