@@ -633,30 +633,14 @@ fn focus_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     if !dom::is_connected(el) || super::toplayer::is_inert(el) {
         return Ok(Value::Undefined);
     }
-    let old = page(|p| p.focused);
-    if old == Some(el) {
-        return Ok(Value::Undefined);
-    }
-    // HTML §6.6.4 "focus update steps" (AETHERDEBT SR93): FocusEvents whose relatedTarget is the
-    // other side of the move — blur/focusout at the old element name the new one, focus/focusin at the
-    // new element name the old one.
-    if let Some(o) = old {
-        page(|p| p.focused = None);
-        super::events::fire_focus(vm, o, "blur", Some(el));
-        super::events::fire_focus(vm, o, "focusout", Some(el));
-    }
-    page(|p| p.focused = Some(el));
-    super::events::fire_focus(vm, el, "focus", old);
-    super::events::fire_focus(vm, el, "focusin", old);
+    focus_update(vm, Some(el)); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
     Ok(Value::Undefined)
 }
 
 fn blur_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_html(vm, ctx)?;
     if page(|p| p.focused) == Some(el) {
-        page(|p| p.focused = None);
-        super::events::fire_focus(vm, el, "blur", None);
-        super::events::fire_focus(vm, el, "focusout", None);
+        focus_update(vm, None); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): commit, then blur / focusout (tail block)
     }
     Ok(Value::Undefined)
 }
@@ -2394,4 +2378,66 @@ pub fn img_environment_change(near: &dyn Fn(&crate::dom::NodeRef) -> bool) -> us
 /// AETHERIMGENVIRONMENTCHANGE (SR1246): how many environment scans this thread ran.
 pub fn img_environment_passes() -> usize {
     ENV_PASSES.with(|n| n.get())
+}
+
+// ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): the ONE owner of the focus update steps, with a text control's change commit (named tail block) ----
+
+/// AETHERTEXTCHANGEFOCUSSYNC (SR1261): HTML §6.6.4 "focus update steps" for every road (script `focus()` / `blur()`,
+/// the engine's click / Tab / autofocus `set_focus`): the old element commits its `change` (§4.10.5.5), then hears
+/// blur / focusout naming the new one; the new one hears focus / focusin naming the old one, and a text control
+/// takes its value as the commit baseline. A listener that moves focus again (or removes the target) wins: the
+/// remaining steps of this move are dropped, so no event fires twice. Returns whether `page.focused` moved.
+pub(crate) fn focus_update(vm: &mut Vm, new: Option<usize>) -> bool {
+    let old = page(|p| p.focused);
+    if old == new {
+        return false;
+    }
+    if let Some(o) = old {
+        commit_change(vm, o);
+        if page(|p| p.focused) != Some(o) {
+            return true; // a change listener moved focus: its move stands
+        }
+        page(|p| {
+            p.focused = None;
+            p.change_base = None;
+        });
+        super::events::fire_focus(vm, o, "blur", new);
+        let shifted = page(|p| p.focused).is_some(); // a blur listener moved focus: focusout still fires, naming no target (Blink)
+        super::events::fire_focus(vm, o, "focusout", new.filter(|_| !shifted));
+        if shifted || page(|p| p.focused).is_some() {
+            return true; // the listener's move stands; this one is dropped
+        }
+    }
+    let Some(n) = new.filter(|&n| dom::is_connected(n)) else { return true };
+    let el = dom::node_ref(n);
+    let base = crate::forms::is_text_editable(&el).then(|| crate::forms::control_value(&el));
+    page(|p| {
+        p.focused = Some(n);
+        p.change_base = base.map(|v| (n, v.clone(), v));
+    });
+    super::events::fire_focus(vm, n, "focus", old);
+    if page(|p| p.focused) == Some(n) {
+        super::events::fire_focus(vm, n, "focusin", old);
+    }
+    true
+}
+
+/// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the commit of a focused text control (blur, Enter): one `change` (bubbles, not
+/// cancelable) when the USER's last write is the value and it differs from the value at focus / the last change; a
+/// script `value =` (the value is no longer the user's) and an edit back to the baseline fire none. The baseline moves
+/// to the value either way.
+pub(crate) fn commit_change(vm: &mut Vm, el: usize) {
+    let cur = crate::forms::control_value(&dom::node_ref(el));
+    let fire = page(|p| match p.change_base.as_mut() {
+        Some(b) if b.0 == el => {
+            let fire = cur == b.2 && cur != b.1;
+            b.1 = cur.clone();
+            b.2 = cur.clone();
+            fire
+        }
+        _ => false,
+    });
+    if fire {
+        super::events::fire_simple(vm, super::TargetKey::Node(el), "change", true, false);
+    }
 }
