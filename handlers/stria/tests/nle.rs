@@ -15853,7 +15853,7 @@ fn striachaptersrange_export_reimports_ranges() {
 // ---- STRIAPANDRAGPT (LEDGER SR9112): the face drags a pan point (named tail block) ----
 
 /// On a keyed audio clip a press on its point's plus mark begins a `PanPoint` drag; a y-only move repaints (the hover reports
-/// a change); the release moves the point's pan in ONE undo step and the note reads the pan at the playhead with its keys.
+/// a change); the release moves the point's pan in ONE undo step and the note reads the landed point with its keys (SR9955).
 #[test]
 fn striapandragpt_face_point_drag_one_undo_step() {
     use timeline_core::view::pan_curve_y;
@@ -15875,7 +15875,7 @@ fn striapandragpt_face_point_drag_one_undo_step() {
     let k = face.state.selected().unwrap();
     assert_eq!((k.pan_keys.points().to_vec(), face.state.undo_depth()), (vec![(c.src_in, 63i8)], d0 + 1));
     let note = face.note.clone().unwrap_or_default();
-    assert!(note.starts_with("pan: R ") && note.ends_with(" keys 1"), "{note}");
+    assert_eq!(note, format!("pan: R 50 keys 1 at {}", c.at), "{note}"); // STRIAPANAUTOPTNOTE (SR9955): the note names the landed point (moved in place)
     assert_eq!(face.last_error, None);
     println!("striapandragpt face: point drag -> {note}");
 }
@@ -28872,4 +28872,35 @@ fn striaclipgainmsg_info_line_wins_the_row() {
     assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("gain -3.0 dB")));
     assert_eq!(face.message_text(), Some(info));
     println!("striaclipgainmsg: info standing, gain -3 -> note set, row shows the info line");
+}
+
+// ---- STRIAPANAUTOPTNOTE (LEDGER SR9955): the face's pan point drag note reads the dragged point (named tail block) ----
+
+/// Two points on the selected audio clip (hard right at its start, hard left 3 ticks on) and the playhead on the second:
+/// dragging the FIRST point 7 px up lands it at pan 63 in ONE undo step and the note reads that point,
+/// `pan: R 50 keys 2 at <its tick>`, not the playhead's `pan: L 100 keys 2`.
+#[test]
+fn striapanautoptnote_face_note_reads_the_dragged_point() {
+    use timeline_core::view::pan_curve_y;
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |f: &mut Face, v: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: v.into() });
+    face.state.select(1, 1).unwrap();
+    let c = face.state.selected().unwrap();
+    face.state.seek(c.at);
+    assert!(input(&mut face, "pan-key 1"));
+    face.state.seek(c.at + 3);
+    assert!(input(&mut face, "pan-key -1"));
+    assert_eq!((face.last_error.take(), face.state.pan_note()), (None, "pan: L 100 keys 2".to_string()));
+    let l = face.layout();
+    let (x, y) = (l.x_of(c.at) as f64, pan_curve_y(&l, 1, 127) as f64);
+    let d0 = face.state.undo_depth();
+    face.on(&bandy::SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::PanPoint));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 7.0, 0));
+    face.on(&bandy::SMessage::BrowserButton { down: false, x, y: y - 7.0, mods: 0, surface: 0 });
+    let k = face.state.selected().unwrap();
+    assert_eq!((k.pan_keys.points().to_vec(), face.state.undo_depth()), (vec![(c.src_in, 63i8), (c.src_in + 3, -127)], d0 + 1));
+    assert_eq!((face.note.clone(), face.last_error.clone()), (Some(format!("pan: R 50 keys 2 at {}", c.at)), None));
+    println!("striapanautoptnote face: {}", face.note.clone().unwrap_or_default());
 }
