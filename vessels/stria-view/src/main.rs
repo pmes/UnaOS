@@ -188,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         [w @ "selection-reels", arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // STRIASELECTIONREELSTRACK (SR9618): `selection-reels:tracks` (the grouping argument)
         [w @ "selection-reels", a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIASELECTIONREELSTIME (SR9659): `selection-reels:tracks:by-time` (the two-argument form)
+        [w @ "selection-reels", rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", rest.join(" ")) }, // STRIASELECTIONREELSFINDTOKEN (SR9713): four parts and more (`selection-reels:tracks:by-count:find:v`), joined by single spaces
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1162,5 +1163,45 @@ mod striaselectionreelsfind_tests {
         assert_eq!(f.state, before, "a view word: no edit, no step");
         assert_eq!(drive(&mut f, "selection-reels:find"), vec![String::from("selection-reels: find needs a text")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
+    }
+}
+
+// ---- STRIASELECTIONREELSFINDTOKEN (LEDGER SR9713): the `selection-reels:...` tokens past three parts (named tail block) ----
+#[cfg(test)]
+mod striaselectionreelsfindtoken_tests {
+    use super::*;
+
+    /// `--do selection-reels:<a>:<b>:...` of four parts and more joins its parts by single spaces into the one face word:
+    /// the note is the face's, a `:` inside the find text becomes a kept space, the refusals are the face's, and the
+    /// state never changes (a view word).
+    #[test]
+    fn striaselectionreelsfindtoken_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(0, 2).unwrap();
+        f.state.select_add(1, 1).unwrap();
+        let before = f.state.clone();
+        for tok in ["selection-reels:tracks:by-count:find:v", "selection-reels:by-count:tracks:find:v"] {
+            let errors = drive(&mut f, tok);
+            assert!(errors.is_empty(), "{tok}: {errors:?}");
+            assert_eq!(f.note.as_deref(), Some("selection-reels tracks by-count find v: V1 2 clips 00:00:00:20"), "{tok}: five parts, find named last");
+        }
+        let errors = drive(&mut f, "selection-reels:tracks:find:a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("selection-reels tracks find a: A1 1 clip 00:00:00:10"), "four parts");
+        assert_eq!(drive(&mut f, "selection-reels:tracks:find:"), vec![String::from("selection-reels: find needs a text")]);
+        assert_eq!(f.note, None, "a refusal: no note");
+        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus:x"), vec![String::from("selection-reels: 'by-time bogus x' is not tracks, by-time, by-count or find <text>")]);
+        assert_eq!(f.note, None, "a refusal: no note");
+        assert_eq!(f.state, before, "a view word: no edit, no step");
+        let c = f.state.timeline.add_source("CAM A", 50);
+        f.state.timeline.tracks[0].clips.push(timeline_core::Clip::new(c, 0, 3, 40));
+        f.state.select_add(0, 3).unwrap();
+        let before = f.state.clone();
+        let errors = drive(&mut f, "selection-reels:find:cam:a");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("selection-reels find cam a: CAM A 1 clip 00:00:00:03"), "the `:` joins to a kept space");
+        assert_eq!(f.state, before, "a view word: no edit, no step");
     }
 }
