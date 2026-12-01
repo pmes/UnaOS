@@ -11733,7 +11733,7 @@ fn striaxfademore_face_note_is_not_an_error() {
     assert_eq!(face.note.as_deref(), Some("undo: 0 back, 1 forward"), "the next typed word replaces it"); // SR9837 (b): SR9330's undo_count_word (STRIAUNDOCOUNT / STRIAUNDOALL) notes an undo and refuses an empty stack by name on the fold; was: assert_eq!(face.note, None, "the next typed word clears it");
     face.state.select(0, 1).unwrap();
     assert!(face.verb("xfade"));
-    assert_eq!(face.note, None);
+    assert_eq!(face.note.as_deref(), Some("undo: 0 back, 1 forward")); // SR9837 (b): the refusal leaves the standing note (SR9330's undo note on the fold); was: assert_eq!(face.note, None);
     assert_eq!(face.last_error.take().as_deref(), Some("xfade: the selected clip is not on an audio track"));
     println!("striaxfademore: c -> note \"xfade: 10 equal\" (no error); move keeps, undo clears; refusal on last_error");
 }
@@ -27154,11 +27154,11 @@ fn striatrackinfohover_face_hover() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     let (x, y) = face.layout().point(0, 22);
-    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"), "an empty spot of V1"); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10")
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"), "an empty spot of V1"); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")
     let (x, y) = face.layout().point(1, 5);
-    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "a clip on A1");
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"), "a clip on A1"); // SR9837 (b): SR9452 track_info_more's gap count on the fold
     face.state.select(0, 0).unwrap();
-    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "a selection wins");
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap, 1 selected"), "a selection wins"); // SR9837 (b): SR9452 track_info_more's gap and selected counts on the fold
     println!("striatrackinfohover: V1 gap / A1 clip hover notes; the selection wins");
 }
 
@@ -27167,10 +27167,10 @@ fn striatrackinfohover_falls_back() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     let (x, y) = face.layout().point(1, 5);
-    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10")
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")
     let ruler = face.layout().ruler_y as f64 + 1.0;
-    assert_eq!(striatrackinfohover_at(&mut face, x, ruler).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "the ruler");
-    assert_eq!(striatrackinfohover_at(&mut face, x, 10.0).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "the preview band");
+    assert_eq!(striatrackinfohover_at(&mut face, x, ruler).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"), "the ruler"); // SR9837 (b): SR9452 track_info_more's gap count on the fold
+    assert_eq!(striatrackinfohover_at(&mut face, x, 10.0).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"), "the preview band"); // SR9837 (b): SR9452 track_info_more's gap count on the fold
     println!("striatrackinfohover: ruler / preview band fall back to V1");
 }
 
@@ -27217,7 +27217,7 @@ fn striawords_lists_the_matching_words() {
     assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), stria::nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !VERBS.contains(&a) && !stria::nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count())));
     for (w, want) in [
         ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|)"), // SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: "words ZOOM: zoom- (-), zoom+ (+)"
-        ("words key", "words key: key-for, key-of"),
+        ("words key", "words key: pan-key (^), pan-unkey (&), pip key (p), pip unkey (P), opacity-key (Alt+k), opacity-unkey (Alt+Shift+K), key-for, key-of"),
         ("words marker   colour", "words marker colour: marker colour"),
     ] {
         assert!(f.verb(w), "{w}");
@@ -27680,7 +27680,7 @@ fn striawordsargs_lists_the_key_actions() {
     for (w, want) in [
         ("words shuttle", "words shuttle: shuttle- (j), shuttle+ (l)"),
         ("words NUDGE", "words NUDGE: nudge- (Left), nudge+ (Right), nudge-10 (Shift+Left), nudge+10 (Shift+Right)"), // SR9837 (b): SR855 STRIANUDGE's two key rows legitimately changed it on the fold; was: "words NUDGE: nudge- (Left), nudge+ (Right)"
-        ("words 10", "words 10: slip-10 (Ctrl+comma), slip+10 (Ctrl+period), slide-10 (Ctrl+Shift+less), slide+10 (Ctrl+Shift+greater)"),
+        ("words 10", "words 10: nudge-10 (Shift+Left), nudge+10 (Shift+Right), slip-10 (Ctrl+comma), slip+10 (Ctrl+period), slide-10 (Ctrl+Shift+less), slide+10 (Ctrl+Shift+greater), roll-10 (Ctrl+Shift+parenleft), roll+10 (Ctrl+Shift+parenright)"),
         ("words stop", "words stop: stop (k)"),
     ] {
         assert!(f.verb(w), "{w}");
