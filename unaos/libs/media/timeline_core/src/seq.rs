@@ -193,7 +193,7 @@ pub fn rerate(now: Option<(u64, u64)>, want: Option<(u64, u64)>, files: u64, tb:
 // ---- STRIAKSEQHOLD (LEDGER SR9176): the hole pick (named tail block) ----
 // Which file a sequence reel shows for file number `n` under its hole policy (STRIASEQHOLES SR9137 / STRIASEQHOLESMORE
 // SR9159's walk, lifted): ONE rule the kernel Player's `seq_frame` calls with its stat probe and Stria's `Seq::present` calls
-// at the fold (NLE-SEQ-HOLES-LIFT). Pure: no I/O, no lock; the caller's `present` probes.
+// too (STRIASEQHOLESLIFT SR9875). Pure: no I/O, no lock; the caller's `present` probes.
 
 /// The file number shown for `n` of a reel holding numbers `first..=last`: refuse (`!hold`) is `n` itself, `present` never
 /// called; hold is `n` when present, else the nearest present at or below `n` (down to `first`), else the nearest present
@@ -209,7 +209,7 @@ pub fn hold_pick(n: u64, first: u64, last: u64, hold: bool, mut present: impl Fn
 // Under hold a present file that will not read or decode is a hole too (STRIASEQHOLESMORE SR9159's retry, lifted): after
 // each failure the caller records the file in its own `bad` set and asks again; the next try is [`hold_pick`] over files
 // present and not bad, bounded by [`HOLD_TRIES`] failures, then give up (the caller refuses its last failure by name). ONE
-// rule the kernel Player's `seq_frame` loops on and Stria's `seq_frame_hold` calls at the fold (NLE-SEQ-HOLES-LIFT). Pure.
+// rule the kernel Player's `seq_frame` loops on and Stria's `seq_frame_hold` calls too (STRIASEQHOLESLIFT SR9875). Pure.
 
 /// At most this many unreadable files one frame pick walks past before it refuses (Stria's `SEQ_HOLD_TRIES`).
 pub const HOLD_TRIES: usize = 8;

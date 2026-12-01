@@ -127,11 +127,8 @@ fn load(c: &Cli) -> (Timeline, Sources) {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let tl = edl::parse(&text, c.fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let mut sources = Sources::new(&tl); if c.peak_cache { if let Some(d) = stria::nle::peak_user_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME")) { stria::nle::prune_peak_dir(&d, stria::nle::PEAK_DIR_BUDGET); } } // STRIAWAVECACHEPRUNE (SR9123): the per-user peak dir pruned once at start (nle.rs file tail)
-    for s in tl.sources.iter().filter(|s| s.title.is_none()) { // STRIATITLECLIP (SR828): a title source has no file
-        let Some((_, p)) = c.srcs.iter().find(|(r, _)| *r == s.reel) else { if sources.add_doc_sequence(&stria::nle::seq_doc_resolve(s, std::path::Path::new(path))).is_some() { continue; } die(format!("no --src for reel {}", s.reel)) }; // STRIASEQRELINK (SR9174): a relative pattern read against the EDL's folder; STRIASEQPATH (SR9144): no --src: the document's `* UNA SEQPATH` (a failure is the face's named refusal, the document still loads)
-        if stria::nle::seq_pattern(p).is_some() { sources.add_sequence(s.id, p).unwrap_or_else(|e| die(format!("{p}: {e}"))); continue; } let bytes = std::fs::read(p).unwrap_or_else(|e| die(format!("{p}: {e}"))); // STRIAIMPORTIMAGESEQUENCE (SR888): a `%04d` path is a PNG sequence reel
-        sources.add(s.id, bytes).unwrap_or_else(|e| die(format!("{p}: {e}"))); if c.peak_cache { sources.note_path(s.id, std::path::Path::new(p)); sources.note_peak_dir(stria::nle::peak_user_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"))); } // STRIAWAVEMULTI (SR9071): opt-in peak cache beside the media (nle.rs file tail)
-    }
+    let doc_srcs = stria::nle::media_doc_paths(&tl, std::path::Path::new(path)); // STRIAWATCHRELINKSAVE (SR9931): a relinked reel's `* UNA MEDIAPATH` file, after every `--src` (nle.rs file tail)
+    nle_face::add_doc_reels(&mut sources, &tl, std::path::Path::new(path), &c.srcs.iter().chain(doc_srcs.iter()).map(|(r, p)| (r.clone(), p.into())).collect::<Vec<(String, std::path::PathBuf)>>(), c.peak_cache.then(|| stria::nle::peak_user_dir(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME")))).unwrap_or_else(|e| die(e)); // STRIAWATCHRELINKSAVE (SR9931): `--src` first, then the document's `* UNA MEDIAPATH` files; STRIARECENTOPEN (SR9816): THE reel walk, lifted into nle_face so `open-recent` walks it too (its texts are the ones this fn died with: --src by reel, a `%0Nd` sequence, the document's `* UNA SEQPATH`, else `no --src for reel <reel>`)
     (tl, sources)
 }
 
@@ -201,10 +198,15 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
+        ["select-here", k, "alone"] => SMessage::Input { target: SURFACE.into(), text: format!("select-here {k} alone") }, // STRIASELECTHEREKINDALONE (SR9828): `select-here:video:alone` (the arg arm takes one arg only)
         [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out" | "extend-in-ripple" | "extend-out-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAEXTENDRIPPLE (SR9249): and the ripple extend words; STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
-        [w @ ("kind" | "ease" | "clip-pick" | "transition-pick" | "select-here" | "marker-every" | "key-for" | "words" | "key-of" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "doc-info" | "gaps" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both" | "snapshot" | "snapshot-restore" | "snapshot-drop" | "split-every" | "split-count" | "swap-next" | "swap-prev" | "move-here" | "duration" | "play-around" | "replace" | "select-short" | "select-gaps-short" | "used" | "copy-here" | "track-clear" | "track-clear-after" | "track-clear-before" | "clips-to" | "attrs-paste" | "marker-move" | "track-clear-marks" | "play-around" | "track-cut-marks" | "fill-gap" | "fill-gap-before" | "select-same-attrs" | "source-select" | "marker-pick" | "grade-slider"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words; STRIASNAPSHOTFACE (SR9258): `snapshot:a`, `snapshot-restore:a`, `snapshot-drop:a`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIASPLITCOUNT (SR9277): `split-count:3`; STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIACLIPDURATION (SR9286): `duration:15`; STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAREPLACELINKED (SR9298): `replace:all`; STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIASOURCEUSED (SR9316): `used:all`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAMARKERMOVE (SR9385): `marker-move:20`; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIAPLAYAROUNDLEN (SR9395): `play-around:5`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAGRADESLIDER (SR9986): `grade-slider:bright`
+        [w @ ("kind" | "ease" | "clip-pick" | "transition-pick" | "select-here" | "marker-every" | "key-for" | "words" | "key-of" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "doc-info" | "gaps" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both" | "snapshot" | "snapshot-restore" | "snapshot-drop" | "split-every" | "split-count" | "swap-next" | "swap-prev" | "move-here" | "duration" | "play-around" | "replace" | "select-short" | "select-gaps-short" | "used" | "copy-here" | "track-clear" | "track-clear-after" | "track-clear-before" | "clips-to" | "attrs-paste" | "marker-move" | "track-clear-marks" | "play-around" | "track-cut-marks" | "fill-gap" | "fill-gap-before" | "select-same-attrs" | "source-select" | "marker-pick" | "grade-slider" | "open-recent"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words; STRIASNAPSHOTFACE (SR9258): `snapshot:a`, `snapshot-restore:a`, `snapshot-drop:a`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIASPLITCOUNT (SR9277): `split-count:3`; STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIACLIPDURATION (SR9286): `duration:15`; STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAREPLACELINKED (SR9298): `replace:all`; STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIASOURCEUSED (SR9316): `used:all`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAMARKERMOVE (SR9385): `marker-move:20`; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIAPLAYAROUNDLEN (SR9395): `play-around:5`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAGRADESLIDER (SR9986): `grade-slider:bright`; STRIARECENTOPEN (SR9816): `open-recent:2`
+        ["close-gaps", "keep", s @ ("all" | "sync")] => SMessage::Input { target: SURFACE.into(), text: format!("close-gaps keep {s}") }, // STRIAGAPSKEEPALL (SR9829): `close-gaps:keep:all` / `close-gaps:keep:sync`
+        ["export-again", form] => SMessage::Input { target: SURFACE.into(), text: format!("export-again {form}") }, // STRIAEXPORTAGAINSNAPSHOT (SR9887): `export-again:as-exported` replays the timeline the last export rendered (any other form: the face's usage line)
+        [w @ ("duration-" | "duration+"), "ripple"] => SMessage::Input { target: SURFACE.into(), text: format!("{w} ripple") }, // STRIACLIPDURSTEPRIPPLE (SR9878): `duration+:ripple` / `duration-:ripple`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
+        ["gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("gain {db}") }, // STRIACLIPGAINSET (SR9815): `gain:-6` / `gain:-3.5` the selection's gain (a dB holds no `:`, so the part passes verbatim)
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
         [w] if w.starts_with("crop-") => SMessage::Input { target: SURFACE.into(), text: w.to_string() }, // STRIACROPFACE (SR900): `crop-l+` ... `crop-b-`, one side of the selection's crop by a step
         ["pip", x, y] => SMessage::Input { target: SURFACE.into(), text: format!("pip {x} {y}") }, ["pip", "off"] => SMessage::Input { target: SURFACE.into(), text: "pip off".into() }, ["scale", n] => SMessage::Input { target: SURFACE.into(), text: format!("scale {n}") }, ["pip", c @ ("tl" | "tr" | "bl" | "br" | "left" | "right" | "up" | "down" | "key" | "unkey" | "prev" | "next" | "ease")] => SMessage::Input { target: SURFACE.into(), text: format!("pip {c}") }, // STRIAXFORMPRESETS (SR938): `pip:tl` ... the corner presets; STRIAPOSITIONSCALE (SR879): `pip:725:725` / `pip:off` / `scale:250`, the selected clip's placement (bare `pip` is a VERBS word); STRIATCSET (SR908): `tc:frames` sets the readout; STRIAUNDOHISTORYDRAG (SR912): `history:<n>`; STRIAGAPSALLTRACKS (SR929): `close-gaps:all`; STRIAUNDOJUMP (SR934): `undo:<n>` / `redo:<n>`; STRIAXFORMMORE (SR975): `pip:left` ... the nudge words; STRIAXFORMKEYSEASE (SR9070): `pip:ease` cycles, `pip:ease:inout` sets (the x y arm)
@@ -215,16 +217,19 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["track-gain", ch, db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {ch} {db}") }, // STRIATRACKGAINTHREE (SR9024): `track-gain:A2:-6` the named track
         [w @ ("track-gain-" | "track-gain+"), ch] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {ch}") }, // STRIATRACKGAINTHREE (SR9024): `track-gain-:A2` / `track-gain+:V1`
         ["env", db] => SMessage::Input { target: SURFACE.into(), text: format!("env {db}") }, // STRIAGAINENVELOPE (SR9047): `env:-6` a gain point at the playhead
-        ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", pat.join(":")) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
-        ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", pat.join(":")) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
+        ["seq", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq {reel} {}", token_text(pat)) }, // STRIASEQIMPORT (SR9122): `seq:SHOT:<dir>/f_%04d.png@12` (a `:` in the path survives)
+        ["seq-relink", reel, pat @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("seq-relink {reel} {}", token_text(pat)) }, // STRIASEQRELINK (SR9174): `seq-relink:SHOT:<dir>/f_%04d.png` (a `:` in the path survives)
         [w @ ("transition-all" | "transition-none"), args @ ..] => SMessage::Input { target: SURFACE.into(), text: std::iter::once(*w).chain(args.iter().copied()).collect::<Vec<&str>>().join(" ") }, // STRIATRANSITIONALL (SR9217): `transition-all:W001:6`, `transition-none`
-        [w @ ("bin-sort" | "bin-filter"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", rest.join(":")).trim_end().to_string() }, // STRIABINSORT (SR9214): `bin-sort:dur`, `bin-filter:shot` (bare: cycle / clear)
+        [w @ ("bin-sort" | "bin-filter"), rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", token_text(rest)).trim_end().to_string() }, // STRIABINSORT (SR9214): `bin-sort:dur`, `bin-filter:shot` (bare: cycle / clear)
         [v @ ("gap-select" | "gap-close" | "gap-next" | "gap-prev")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAGAPWORDS (SR9289): the gap words, no button
         ["duration", n, "ripple"] => SMessage::Input { target: SURFACE.into(), text: format!("duration {n} ripple") }, // STRIADURATIONFACE (SR9302): `duration:15:ripple`
         ["play-around", pre, post] if !pre.is_empty() && !post.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("play-around {pre} {post}") }, // STRIAPLAYAROUNDTOKEN (SR9427): `play-around:1:3` = `play-around:1 3`, joined by a space onto the one word
         [w @ "track-cut-marks", a, b] if !a.is_empty() && !b.is_empty() => SMessage::Input { target: SURFACE.into(), text: format!("{w} {a} {b}") }, // STRIATRACKCUTSPLITDO (SR9456): `track-cut-marks:split:1` / `track-cut-marks:1:split` (the face parses the pair; an empty part stays a bad token)
-        ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", arg.join(":")) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
+        ["play-around", arg @ ..] if arg.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("play-around {}", token_text(arg)) }, // STRIAPLAYAROUNDTC (SR9465): `play-around:00:00:00:12` (the token splits on `:`: the parts join back)
+        ["clip-name", rest @ ..] if rest.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("clip-name {}", token_text(rest)) }, // STRIACLIPNAMEQUOTEFOLD (SR9888): `clip-name:a:b` names the clip `a:b` (file tail)
+        ["mark", rest @ ..] if rest.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("mark {}", token_text(rest)) }, // STRIAMARKERSTOKENQUOTE (SR9894): `mark:a:b` names / renames the marker `a:b` (file tail)
         ["marker-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("marker-every {h}:{m}:{sec}:{fr}") }, // STRIAMARKEREVERYTC (SR9489): `marker-every:00:00:02:12` (the `:` split gives four parts, joined back)
+        ["split-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("split-every {h}:{m}:{sec}:{fr}") }, // STRIASPLITEVERYTCWITNESS (SR9923): `split-every:00:00:00:04` (the `:` split gives four parts, joined back)
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
@@ -243,7 +248,7 @@ fn drive_on(face: &mut Face, script: &str, surfaces: Option<(u32, u32)>, presses
     let mut errors = Vec::new(); let mut clip_empty = false; // STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail)
     for tok in script.split(',').filter(|t| !t.is_empty()) {
         let (tok, aux) = match tok.strip_prefix("aux:") { Some(rest) => (rest, true), None => (tok, false) };
-        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { striawitnesscliptext_token(face, tok, &mut clip_empty).or_else(|| tick_token(face, tok)).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| watch_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail); STRIAWITNESSWATCH (SR9255): `watch` runs one idle reel-watch pass now (file tail); STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail)
+        match if tok == "meters" { face.feed_meters(face.state.playhead, 1); Some(Vec::new()) } else { striawitnesscliptext_token(face, tok, &mut clip_empty).or_else(|| tick_token(face, tok)).or_else(|| recent_token(tok)).or_else(|| bin_token(face, tok)).or_else(|| nudge_token(tok)).or_else(|| binmore_token(face, tok)).or_else(|| binthree_token(face, tok)).or_else(|| source_token(face, tok)).or_else(|| striasourceselectbin_token(face, tok)).or_else(|| wait_token(face, tok, &mut errors)).or_else(|| watch_token(face, tok, &mut errors)).or_else(|| token(face, tok)).or_else(|| word_token(tok)) } { // STRIAINFOREELHOVERDELAY (SR789): `tick:<n>` steps the face clock n times (file tail); STRIAPROJECTBIN (SR885): `bin:<row>` clicks the bin (file tail); STRIANUDGEMORE (SR944): the nudge words (file tail); STRIAFREEZEMORE (SR970): `freeze:<len>` / `title:<text>` ... (file tail); STRIABINMORE (SR976): `binsize:<w>:<h>` / `binwheel:<n>` (file tail); STRIABINTHREE (SR9025): `binpress` / `binmove` / `binrelease` (file tail); STRIASOURCEVIEWER (SR9045): `source:<reel>` / `binload:<row>` (file tail); STRIAWITNESSWAIT (SR9222): `wait[:<kind>]` drives the face clock until that work ends (file tail); STRIAWITNESSWATCH (SR9255): `watch` runs one idle reel-watch pass now (file tail); STRIAWITNESSCLIPTEXT (SR9444): clip:empty / clip:text (file tail); STRIASOURCESELECTBIN (SR9903): `binselect:<row>` (file tail)
             Some(ms) => {
                 for mut m in ms {
                     if let (Some((editor, other)), Some(s)) = (surfaces, m.surface_mut()) {
@@ -292,7 +297,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let clip = st.selected().map(|c| format!("\"{}:{}:{}{}\"", c.at, c.src_in, c.src_out, if c.rate_q16 == 0x1_0000 { String::new() } else { format!(":{}", c.rate_q16) })).unwrap_or_else(|| "null".into()); // STRIACLIPSPEED (SR829): `:<rate_q16>` only at a rate other than 1x
     let err = json_str(&errors.join("; ")); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
     let meters = meters_json(c, &face) + &help_json(&face) + &snap_json(&face) + &tc_json(&face) + &help_search_json(&face) + &info_json(&face) + &clipped_json(&face) + &autosaved_json(&face) + &held_json(&face) + &slip_json(&face) + &note_json(&face) + &reverse_json(&face) + &stats_json(&face) + &loop_json(&face) + &snapshots_json(&face) + &rows_json(&face); // STRIAAUTOSAVECAP (SR913): `"autosaved":true` while this session's autosave stands (file tail); NLE5DKEYSHELP (SR744): `"help":true` while the keys help shows (file tail); STRIASNAPMORE (SR952): `"snap":false` while the drag snap default is off (file tail); STRIASLIPVIEWMORE (SR946): `"slip":"WxH"` while a slip / slide pair shows (file tail); STRIAPANNEXT (SR994): `"note":"<text>"` while a note stands (file tail); STRIASPEEDREVERSE (SR9067): `"reverse":true` only for a reversed selected clip (file tail); STRIASTATSMORE (SR9252): the `"stats"` object, always (file tail); STRIAPLAYLOOP (SR9253): `"loop":true` while the loop is on (file tail); STRIASNAPSHOTFACE (SR9258): `"snapshots":[...]` while the store is not empty (file tail); STRIATRACKHEIGHT (SR9290): `"rows":<px>` off the default row height (file tail); STRIALOOPMARKSPAINT (SR9349): `"loop":true` while loop-marks repeats (file tail); SR9837 COMPOSED: SR9253 STRIAPLAYLOOP and SR9349 STRIALOOPMARKSPAINT each appended loop_json, one call kept (the key was doubled); SR9268 STRIAWITNESSNOTE's second note_json dropped from the export line below, SR994's call kept
-    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail)
+    let presses = presses_json(c, &presses); let export = export_json(&face) + &range_json(&face) + &reel_json(&face) + &bin_json(c, &face) + &recent_json(c) + &frame_json(&face) + &markers_json(&face) + &color_json(&face) + &paint + &proxy_json(&face) + &queued_json(&face) + &queue_json(&face) + &bin_top_json(c, &face) + &source_json(&face) + &watch_json(&face) + &scan_json(&face) + &presets_json(&face) + &label_json(&face) + &bin_header_json(c, &face) + &clips_json(c.clips, &face); // STRIACOLORLIFT (SR869): the selected clip's grade (file tail); STRIAPROXYBUTTONS (SR930): the reels with an attached proxy (file tail); NLEFACEEXPORT (SR694): the running export's reading (file tail); NLE5DEXPORTRANGE (SR717): the marks' range (file tail); STRIAINFOREEL (SR743): the selected reel (file tail); STRIAEXPORTFRAME (SR830): the saved frame (file tail); STRIAMARKERS (SR835): the markers (file tail); STRIAPROJECTBIN (SR885): the bin's rows with --bin (file tail); STRIAEXPORTQUEUEMORE (SR971): the waiting count (file tail); STRIASOURCEVIEWER (SR9045): the loaded source (file tail); STRIASTALEWITNESS (SR9209): the last ended scan's stale verdict (file tail); STRIAEXPORTPRESETDIR (SR9218): the document's export presets (file tail); STRIACLIPLABELMORE (SR9227): the primary clip's label (file tail); STRIAWITNESSNOTE (SR9268): the face note while one stands (file tail); STRIABINHEADERTOKEN (SR9269): `"header":true` while the bin's header shows (file tail); STRIAWITNESSTIMELINE (SR9292): the timeline object under `--clips` (file tail); STRIAEXPORTQUEUEREORDER (SR9922): the waiting entries in order (file tail)
     println!(
         "{{\"playhead\":{},\"tracks\":{},\"clips\":{},\"selection\":{sel},\"clip\":{clip},\"playing\":{},\"rate\":{},\"undo\":{},\"redo\":{},\"zoom\":{},\"w\":{width},\"h\":{height},\"fnv\":\"{:016x}\",\"errors\":\"{err}\",\"set\":{},\"transition\":{},\"dirty\":{}{meters}{presses}{fnvs}{export}{}}}",
         st.playhead,
@@ -339,7 +344,7 @@ fn main() {
     let mut engine: Option<Box<dyn std::any::Any>> = None; // NLEPLAYAUDIO (SR676): the audio engine, held for the process life
     {
         let rx = synapse.subscribe();
-        let face = play_audio(&c, &mut engine, route(&c, Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, true).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keymap(&window_keys(&c)).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect()))); // STRIAKEYMAPSTORE (SR917): `--keys`, else Principia's `stria.keys` (file tail)
+        let face = play_audio(&c, &mut engine, route(&c, window_binsort(Face::new(EditorState::new(tl), sources, c.size, PixelOrder::Rgba, true).with_doc(c.edl.as_deref().map(std::path::Path::new)).with_keymap(&window_keys(&c)).with_reel_paths(c.srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect()).with_recent(nle_face::recent_docs(quartzite::widgets::chrome_rows::stored_str(nle_face::RECENT_NS, nle_face::RECENT_KEY).as_deref()))))); // STRIARECENTOPEN (SR9816): the stored recent list, read after `remember_recent` so entry 1 is this window's document (file tail); STRIAKEYMAPSTORE (SR917): `--keys`, else Principia's `stria.keys` (file tail)
         rt.spawn(nle_face::serve(synapse.clone(), rx, face));
     }
     quartzite::Backend::new_tetra_vessel(
@@ -505,10 +510,7 @@ mod tests {
 /// NLE3d (SR302): the witness's `transition` value: the selected transition and its thumbnail's size, or `null`.
 fn transition_json(face: &Face) -> String {
     let (Some((t, i)), Some(x)) = (face.state.transition, face.state.selected_transition()) else { return "null".into() };
-    let kind = match x.kind {
-        timeline_core::TransitionKind::Dissolve => "D".to_string(),
-        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-    };
+    let kind = edl::kind_code(x.kind); // STRIATRANSKINDWORDSWAP (SR9883): the one kind code (file tail)
     let kind = json_str(&kind); // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
     let still = face.transition_still().map(|s| format!("\"{}x{}\"", s.width, s.height)).unwrap_or_else(|| "null".into());
     format!(
@@ -626,6 +628,7 @@ fn transport() -> TetraNode {
         button("transition-prev", "Trans <"), button("transition-next", "Trans >"), // STRIASELECTTRANSITIONS (SR9291): step the transition selection in (tick, track) order, the playhead at its cut
         button("match-attrs", "Match Attrs"), // STRIAMATCHATTRS (SR9295): the primary clip's gain / fades / opacity onto the other selected clips (THE `match-attrs` verb)
         button("duration-", "Dur -"), button("duration+", "Dur +"), // STRIADURATIONFACE (SR9302): every selected clip one frame shorter / longer (THE `duration-` / `duration+` verbs)
+        button("duration-ripple", "Dur - Ripple"), button("duration+ripple", "Dur + Ripple"), // STRIACLIPDURSTEPRIPPLEBUTTONS (SR9897): the same steps with ripple, what follows on each clip's track moves with it (THE VERBS words `duration-ripple` / `duration+ripple`, read as `duration- ripple` / `duration+ ripple`)
         button("align-start", "Align Start"), button("align-end", "Align End"), // STRIAALIGNCLIPS (SR9306): the selection aligned to the primary clip's start / end
         button("play-marks", "Play Marks"), // STRIAPLAYMARKS (SR9313): the marked range once, stopping at the out mark (THE `play-marks` verb)
         button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), button("gap-close-all", "Close Gaps"), button("gap-close-tracks", "Close All Gaps"), button("gap-close-sync", "Close Sync Gaps"), button("gaps", "Gaps ?"), // STRIAGAPSNOTE (SR9416): the gaps note, read-only (THE `gaps` verb); STRIAGAPCLOSETRACKS (SR9351): every gap on every track (THE `gap-close-tracks` verb); STRIAGAPCLOSEALL (SR9329): every gap of the track (THE `gap-close-all` verb); STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
@@ -658,7 +661,7 @@ fn transport() -> TetraNode {
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("fill-gaps", "Fill Gaps"), // STRIAFILLGAPSALL (SR9420): every gap on the selection's track filled, one undo step (THE `fill-gaps` verb)
         button("clip-info", "Clip ?"), // STRIACLIPINFO (SR9422): notes the primary selected clip (reel, track, place, length, source range)
-        button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
+        button(nle_face::TRACK_INFO_BUTTON, "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note; STRIATRACKINFOHOVERBTN (SR9950): the press reads no pointer (`track-info button`)
         button("marks-info", "Marks ?"), // STRIAMARKSINFO (SR9425): the export marks described on the note (THE `marks-info` verb)
         button("undo-info", "Undo ?"), // STRIAUNDOINFO (SR9434): the history note, both depths and where the save sits (THE `undo-info` verb)
         button("transition-info", "Transition ?"), // STRIATRANSITIONINFO (SR9439): the selected transition's note (THE `transition-info` word)
@@ -700,6 +703,11 @@ fn transport() -> TetraNode {
         TetraNode::Button { id: "marker-pick".into(), label: "Pick Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-pick 1".into() } }, // STRIAMARKERPICK (SR9511): the playhead to the first marker, the marker-info note (a view word; a literal: the helper would make the id `marker-pick 1`)
         button("select-video", "Select Video"), // STRIASELECTKIND (SR9505): every clip on the video tracks
         button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
+        button("pitch", "Pitch"), // STRIASPEEDPITCHPRESERVE (SR9921): the selected clip keeps its pitch at its speed / back to tape pitch (THE `pitch` verb)
+        button("close-gaps keep", "Close Keep"), // STRIAGAPSKEEPBUTTON (SR9857): closes the selected clip's track's gaps but a faded gap stays open (THE `close-gaps keep` word, one undo step)
+        TetraNode::Button { id: "open-recent".into(), label: "Open Previous".into(), action: SMessage::Input { target: SURFACE.into(), text: "open-recent 2".into() } }, // STRIARECENTOPEN (SR9816): the previous document of the recent list in this window (entry 1 is this one; a literal: the helper would make the id `open-recent 2`)
+        button("retitle-edit", "Retitle"), // STRIATITLEEDITBUTTON (SR9881): the entry line opens holding `retitle <the selected title's text>`; Return retypes it in one undo step
+        button("relink-edit", "Relink Reel"), // STRIAWATCHRELINKBUTTON (SR9941): the entry line opens holding `relink <the first lost reel, else the selected clip's reel> <its file>`; Return relinks it
         button("swap-prev-sync", "Swap < Sync"), // STRIACLIPSWAPSYNCBUTTON (SR9968): the selection and its mirrored tracks swapped with the clip before it (THE VERBS word `swap-prev-sync`, read as `swap-prev sync`)
         button("swap-next-sync", "Swap > Sync"), // STRIACLIPSWAPSYNCBUTTON (SR9968): the selection and its mirrored tracks swapped with the clip after it (THE VERBS word `swap-next-sync`, read as `swap-next sync`)
         button("title-ink-edit", "Ink Field"), // STRIATITLEINKFIELD (SR9976): the entry line opens holding `title-style ink=<the selected title's RRGGBB>`; Return restyles it in one undo step
@@ -1400,10 +1408,10 @@ mod striatrackgain_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:1,track-gain:-6");
-        assert_eq!(errors, vec!["track-gain: A1 -6.0 dB".to_string()], "STRIATRACKGAINSTEP (SR901): the success line");
+        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")), "STRIATRACKGAINMSG (SR9880): the success line is the note");
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.timeline.tracks[0].gain_cdb, face.state.undo_depth()), (-600, 0, 1));
         assert!(face.state.timeline.tracks[1].clips.iter().all(|c| c.gain_cdb == 0));
-        assert_eq!(drive(&mut face, "track-gain"), vec!["track-gain: A1 0.0 dB".to_string()]); // STRIATRACKGAINSTEP (SR901): the success line
+        assert_eq!((drive(&mut face, "track-gain"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB"))); // STRIATRACKGAINSTEP (SR901): the success line
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 2));
         let (tl, src) = nle_face::synth_fixture();
         let mut none = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -2200,9 +2208,9 @@ mod striatrackgainstep_tests {
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(drive(&mut face, "at:12:1,track-gain-"), vec!["track-gain: A1 -1.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "at:12:1,track-gain-"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-100, 1));
-        assert_eq!(drive(&mut face, "track-gain+"), vec!["track-gain: A1 0.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "track-gain+"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 2));
         println!("striatrackgainstep witness: track-gain- -> A1 -1.0 dB; track-gain+ -> 0.0 dB");
     }
@@ -2348,8 +2356,8 @@ mod striatrackgainkeys_tests {
     fn striatrackgainkeys_witness_key_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(drive(&mut face, "at:12:1,key:v"), vec!["gain -1.0 dB".to_string()]);
-        assert_eq!(drive(&mut face, "key::"), vec!["track-gain: A1 -1.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "at:12:1,key:v"), face.note.as_deref()), (Vec::<String>::new(), Some("gain -1.0 dB"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
+        assert_eq!((drive(&mut face, "key::"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
         assert!(drive(&mut face, "key:Q").is_empty());
         assert_eq!((face.state.timeline.tracks[1].muted, face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (true, -100, 3));
         println!("striatrackgainkeys witness: key:v -> gain -1.0 dB; key:: -> A1 -1.0 dB; key:Q mutes A1");
@@ -2478,9 +2486,9 @@ mod striaundojump_tests {
     fn striaundojump_count_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!((drive(&mut f, "at:12:0,split,undo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("undo 1: back to before \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
+        assert_eq!((drive(&mut f, "at:12:0,split,undo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("undo 1: back to before \"split\" (0 back, 1 forward)"))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note; STRIAUNDOSTATUSJUMP (SR9934): both depths on the landing
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (0, 1));
-        assert_eq!((drive(&mut f, "redo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("redo 1: forward to after \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
+        assert_eq!((drive(&mut f, "redo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("redo 1: forward to after \"split\" (1 back, 0 forward)"))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note; STRIAUNDOSTATUSJUMP (SR9934): both depths on the landing
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (1, 0));
     }
 }
@@ -2553,10 +2561,10 @@ mod striasourceinfokey_tests {
 // ---- STRIANUDGEMORE (LEDGER SR944): the witness's nudge words (named tail block) ----
 /// `nudge:<d>` -> the face word `nudge <d>` (timeline_core's `editor::nudge_words` takes the count: signed, nonzero); a bare
 /// `nudge…` word that is a KEYS action (`nudge-`, `nudge+`, `nudge-10`, `nudge+10`) -> itself; each as the surface's
-/// `Input`. Any other token is `None` (so `nudge:0`, `nudge:x`, `nudge+7` stay bad tokens).
+/// `Input`; `nudge:<tc>` (a text with `:` / `;`, STRIATCENTRYNUDGE SR9902) -> `nudge <tc>`. Any other token is `None` (so `nudge:0`, `nudge:x`, `nudge+7` stay bad tokens).
 fn nudge_token(tok: &str) -> Option<Vec<SMessage>> {
     let text = match tok.strip_prefix("nudge:") {
-        Some(d) => timeline_core::editor::nudge_words(&format!("nudge {d}")).map(|d| format!("nudge {d}"))?,
+        Some(d) => timeline_core::editor::nudge_words(&format!("nudge {d}")).map(|d| format!("nudge {d}")).or_else(|| d.contains([':', ';']).then(|| format!("nudge {d}")))?, // STRIATCENTRYNUDGE (SR9902): `nudge:<tc>` -> the face word `nudge <tc>` (file tail)
         None if tok.starts_with("nudge") && nle_face::KEYS.iter().any(|&(_, a)| a == tok) => tok.to_string(),
         None => return None,
     };
@@ -2734,7 +2742,7 @@ mod striaslipviewmore_tests {
     }
 }
 // ---- STRIAMARKERSMORE (LEDGER SR966): the Unmark All button and the `mark:<name>` token (named tail block) ----
-// The button fires THE `unmark all` word; `mark:<name>` is the witness's spelling of `mark <name>` (a name holding `:` or
+// The button fires THE `unmark all` word; `mark:<name>` is the witness's spelling of `mark <name>` (`mark:a:b` names `a:b`, SR9894; a name holding
 // `,` cannot ride a token). Both land on SR835 / SR895's words through `Face::verb`.
 
 #[cfg(test)]
@@ -3309,10 +3317,10 @@ mod striatrackgainthree_tests {
     fn striatrackgainthree_witness_track_gain_channel() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(drive(&mut face, "track-gain:A1:-6"), vec!["track-gain: A1 -6.0 dB".to_string()]);
-        assert_eq!(drive(&mut face, "track-gain+:A1"), vec!["track-gain: A1 -5.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "track-gain:A1:-6"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain+:A1"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -5.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth(), face.state.selection), (-500, 2, None));
-        assert_eq!(drive(&mut face, "track-gain:A1"), vec!["track-gain: A1 0.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "track-gain:A1"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
         assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(face.state.undo_depth(), 3);
         println!("striatrackgainthree witness: track-gain:A1:-6 -> A1 -6.0 dB, +1 step, unity; A9 -> {}", timeline_core::EditError::NoTrack);
@@ -3494,7 +3502,7 @@ mod striasourceviewer_tests {
         let errors = drive_on(&mut face, "binload:1,src-next,src-in,src-next,src-next,src-out,ruler:15,insert", Some((1, 0)), &mut presses);
         assert!(errors.is_empty(), "{errors:?}");
         let b = Clip::new(SourceId(1), 1, 3, 15);
-        assert_eq!(face.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, b, Mode::Insert).unwrap().place(1, b, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
+        assert_eq!(face.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, b, Mode::Insert).unwrap().place(1, b, Mode::Insert).unwrap().link_laid(&[0, 1], b)); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
         assert_eq!(face.state.undo_depth(), 1);
         assert_eq!(source_json(&face), r#","source":{"reel":"B","at":3,"in":1,"out":3}"#);
         assert!(drive_on(&mut face, "unload", Some((1, 0)), &mut presses).is_empty());
@@ -3717,7 +3725,7 @@ mod striasourcedrag_tests {
         let errors = drive_on(&mut face, &script, Some((s.tracks, s.preview)), &mut presses);
         assert!(errors.is_empty(), "{errors:?}");
         let b = Clip::new(SourceId(1), 1, 3, 15);
-        assert_eq!(face.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, b, Mode::Overwrite).unwrap().place(1, b, Mode::Overwrite).unwrap()); // SR9837 (b): STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
+        assert_eq!(face.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, b, Mode::Overwrite).unwrap().place(1, b, Mode::Overwrite).unwrap().link_laid(&[0, 1], b)); // SR9837 (b): STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document; STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(face.state.undo_depth(), 1);
         println!("striasourcedrag witness: --split --bin --do binload:1,src-next,src-in,src-next,src-next,src-out,aux:alt:press:20:10,aux:move:{x}:{y},aux:release -> B 1..3 at 15 on V1 + A1, undo 1");
     }
@@ -4416,7 +4424,7 @@ mod striaexportpresetdir_tests {
     use super::*;
 
     fn preset(name: &str, dir: &str, range: timeline_core::PresetRange) -> timeline_core::ExportPreset {
-        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range }
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range, knob: None }
     }
 
     /// STRIAEXPORTPRESETDIR M3: no `"presets"` on a fresh face; two presets (a relative directory, a marker range) listed
@@ -4745,11 +4753,11 @@ mod striafadeboth_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:15:0,fade-both:2");
-        assert_eq!(errors, vec![String::from("fade-in 2, fade-out 2")]);
+        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("fade-in 2, fade-out 2"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
         let c = face.state.selected().expect("a clip selected");
         assert_eq!((c.fade_in, c.fade_out), (2, 2));
         let errors = drive(&mut face, "fade-both");
-        assert_eq!(errors, vec![String::from("fade-in 0, fade-out 0")]);
+        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("fade-in 0, fade-out 0"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
         let c = face.state.selected().expect("a clip selected");
         assert_eq!((c.fade_in, c.fade_out), (0, 0));
         println!("striafadeboth witness: fade-both:2 -> (2, 2), bare -> (0, 0)");
@@ -4839,7 +4847,7 @@ mod striaexportpresetwitness_tests {
     use super::*;
 
     fn preset(name: &str, dir: &str) -> timeline_core::ExportPreset {
-        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range: timeline_core::PresetRange::Whole }
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range: timeline_core::PresetRange::Whole, knob: None }
     }
 
     /// STRIAEXPORTPRESETWITNESS M3: `export-preset-save:<name>` / `export-preset-drop:<name>` carry the name to the face's
@@ -5905,15 +5913,12 @@ mod striagotoedit_tests {
 // ---- STRIAWITNESSKIND (LEDGER SR9315): the witness's one kind word and a fit's ask (named tail block) ----
 // The joins field (SR9304) spells a transition's kind through ONE fn, the EDL word D / Wnnn, and carries `"want"` (the
 // length a trim's fit is below) under the EDL writer's own predicate (edl.rs `want_line`: `want != dur`), so the key is
-// present exactly when the EDL carries `* UNA WANT`. Owed: NLE-WITNESS-KIND-WORD-SELECTED (the NLE3d `transition_json`
-// still spells its own word), NLE-WITNESS-TRANSITION-WANT (the selected field does not print `want`).
+// present exactly when the EDL carries `* UNA WANT`. NLE-WITNESS-KIND-WORD-SELECTED BUILT by SR9883 (`transition_json`
+// reads `edl::kind_code`); owed NLE-WITNESS-TRANSITION-WANT (the selected field does not print `want`).
 
-/// The EDL kind word of a transition: `D` for a dissolve, `Wnnn` for a wipe (its SMPTE code).
+/// The EDL kind word of a transition: `D` for a dissolve, `Wnnn` for a wipe (its SMPTE code), through `edl::kind_code`.
 fn transition_kind_word(k: timeline_core::TransitionKind) -> String {
-    match k {
-        timeline_core::TransitionKind::Dissolve => "D".to_string(),
-        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-    }
+    edl::kind_code(k) // STRIATRANSKINDWORDSWAP (SR9883): the one kind code (file tail)
 }
 
 /// A join's `"want"` field: the asked length while a trim's fit holds `dur` below it; empty otherwise.
@@ -9540,5 +9545,700 @@ mod striaclipswapsyncbutton_tests {
         assert_eq!(tracks[0].clips, tracks[1].clips, "the audio mirror swapped with the video");
         assert_eq!((tracks[0].clips[2].src, tracks[0].clips[2].at), (b, 25));
         println!("striaclipswapsyncbutton: swap-next-sync moved B to 25 on V1 and A1");
+    }
+}
+
+// ---- STRIAGAPSKEEPALL (LEDGER SR9829): the witness's `close-gaps:keep:all` / `close-gaps:keep:sync` tokens (named tail block) ----
+#[cfg(test)]
+mod striagapskeepall_tests {
+    use super::*;
+
+    /// `close-gaps:keep:all` and `close-gaps:keep:sync` are the words `close-gaps keep all` / `close-gaps keep sync`; on the
+    /// synth fixture (no fades) each is its plain close, the timeline_core ops by hand; neither leaves an error.
+    #[test]
+    fn striagapskeepall_keep_tokens() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "close-gaps:keep:all").is_empty());
+        assert_eq!(face.state.timeline, tl0.close_gaps_all().unwrap());
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "close-gaps:keep:sync").is_empty());
+        assert_eq!(face.state.timeline, tl0.close_gaps_sync().unwrap());
+        println!("striagapskeepall witness: close-gaps:keep:sync -> {:?}", face.state.timeline.tracks[0].clips);
+    }
+}
+
+// ---- STRIAGAPTRACKSLINK (LEDGER SR9813): the Close All Gaps button names the linked clip it would part (named tail block) ----
+#[cfg(test)]
+mod striagaptrackslink_tests {
+    use super::*;
+
+    /// The `Close All Gaps` button's word on the synth fixture with clip 3 of V1 and A1 linked and A1's at 27: the one
+    /// error names A1 clip 3 around the Display text, nothing committed.
+    #[test]
+    fn striagaptrackslink_button() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[0].clips[2].group = 1;
+        tl.tracks[1].clips[2].group = 1;
+        tl.tracks[1].clips[2].at = 27;
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "gap-close-tracks");
+        assert_eq!(errors, vec!["gap-close-tracks: A1 clip 3: a linked clip would come apart: the tracks close by different amounts; use gap-close-sync".to_string()]);
+        assert_eq!(face.state.undo_depth(), 0);
+        println!("striagaptrackslink: Close All Gaps refused, A1 clip 3 named");
+    }
+}
+
+// ---- STRIABINSORTPERSIST (LEDGER SR9868): the bin's order from / to Principia's store (named tail block) ----
+
+/// STRIABINSORTPERSIST (SR9868): a window's face opens with the bin's order from Principia's `stria.binsort` row and
+/// writes each later change of the order back through quartzite's host prefs get / set (`chrome_rows::stored_str` /
+/// `store_str`, the SR884 road). The witness never calls it (it reads no person's store).
+fn window_binsort(face: Face) -> Face {
+    use quartzite::widgets::chrome_rows::{store_str, stored_str};
+    face.with_binsort(stored_str(nle_face::BINSORT_NS, nle_face::BINSORT_KEY).as_deref(), |row: &str| store_str(nle_face::BINSORT_NS, nle_face::BINSORT_KEY, row.to_string()))
+}
+
+// ---- STRIAGAPSKEEPBUTTON (LEDGER SR9857): the Close Keep button (named tail block) ----
+#[cfg(test)]
+mod striagapskeepbutton_tests {
+    use super::*;
+
+    /// The Close Keep button fires the VERBS word `close-gaps keep` and sits before the help button (anchored on its own
+    /// position, so a later word before help does not flip it); `--do "close-gaps keep"` on V1 (no fades) is the plain
+    /// close, the timeline_core op by hand, and leaves no error.
+    #[test]
+    fn striagapskeepbutton_close_keep_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pairs: Vec<(String, String)> = row.iter().filter_map(|b| if let TetraNode::Button { id, action: SMessage::Input { text, .. }, .. } = b { Some((id.clone(), text.clone())) } else { None }).collect();
+        let i = pairs.iter().position(|(id, _)| id == "close-gaps keep").expect("close-gaps keep button");
+        assert_eq!(pairs[i].1, "close-gaps keep");
+        assert!(pairs.iter().position(|(id, _)| id == "help").is_some_and(|h| i < h));
+        assert!(nle_face::VERBS.contains(&"close-gaps keep"));
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:0,close-gaps keep").is_empty());
+        assert_eq!(face.state.timeline, tl0.close_gaps_keep(0).unwrap());
+        println!("striagapskeepbutton witness: Close Keep -> {:?}", face.state.timeline.tracks[0].clips);
+    }
+}
+
+// ---- STRIARECENTOPEN (LEDGER SR9816): the Open Previous button and the `open-recent:<n>` token (named tail block) ----
+#[cfg(test)]
+mod striarecentopen_tests {
+    use super::*;
+
+    /// The row carries id `open-recent` labelled `Open Previous`, sending `open-recent 2`, before the help button;
+    /// `open-recent:2` is the face's `open-recent 2`; the witness never reads the person's store, so its face has no list
+    /// and the word is refused by name, the face unchanged.
+    #[test]
+    fn striarecentopen_button_and_token() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (open, help) = (pos("open-recent 2").expect("an open-recent button"), pos("help").expect("a help button"));
+        assert!(open < help);
+        assert!(matches!(&row[open], TetraNode::Button { id, label, .. } if id == "open-recent" && label == "Open Previous"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut face, "open-recent:2").as_deref(), Some([SMessage::Input { text, .. }]) if text == "open-recent 2"));
+        let was = face.state.timeline.clone();
+        let errors = drive(&mut face, "open-recent:1");
+        assert_eq!(errors, vec!["open-recent: no recent document".to_string()]);
+        assert_eq!((&face.state.timeline, face.recent().len(), face.doc_path()), (&was, 0, None));
+        println!("striarecentopen witness: {errors:?}");
+    }
+}
+
+// ---- STRIATITLEEDITBUTTON (LEDGER SR9881): the Retitle button and `--do retitle-edit` (named tail block) ----
+#[cfg(test)]
+mod striatitleeditbutton_tests {
+    use super::*;
+
+    /// The row carries `retitle-edit` / `Retitle` before the help button; `--do title:Hello,retitle-edit` opens the entry
+    /// line holding `retitle Hello ` with nothing committed by the press.
+    #[test]
+    fn striatitleeditbutton_button_opens_entry() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (at, help) = (pos("retitle-edit").expect("a retitle-edit button"), pos("help").expect("a help button"));
+        assert!(at < help);
+        assert!(matches!(&row[at], TetraNode::Button { id, label, .. } if id == "retitle-edit" && label == "Retitle"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "title:Hello");
+        assert!(errors.is_empty(), "{errors:?}");
+        let depth = f.state.undo_depth();
+        let errors = drive(&mut f, "retitle-edit");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.entry(), Some("retitle Hello "));
+        assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
+    }
+}
+
+// ---- STRIAWATCHRELINKBUTTON (LEDGER SR9941): the Relink Reel button and `--do relink-edit` (named tail block) ----
+#[cfg(test)]
+mod striawatchrelinkbutton_tests {
+    use super::*;
+
+    /// The row carries `relink-edit` / `Relink Reel` before the help button; `--do relink-edit` on the synth face (no reel
+    /// files) says the refusal on the message row and opens no entry line.
+    #[test]
+    fn striawatchrelinkbutton_button_before_help() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (at, help) = (pos("relink-edit").expect("a relink-edit button"), pos("help").expect("a help button"));
+        assert!(at < help);
+        assert!(matches!(&row[at], TetraNode::Button { id, label, .. } if id == "relink-edit" && label == "Relink Reel"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut f, "relink-edit"), vec![nle_face::RELINK_EDIT_REFUSAL.to_string()]);
+        assert_eq!(f.entry(), None);
+    }
+}
+
+// ---- STRIACLIPINFOHOVERLEAVE (LEDGER SR9909): `aux:move` clears the editor's pointer, so `clip-info` refuses (named tail block) ----
+#[cfg(test)]
+mod striaclipinfohoverleave_tests {
+    use super::*;
+
+    /// On the two-Surface tree (editor Surface 1, aux 0), `move:<x>:<y>` over B then `aux:move:5:5` leaves no pointer, so
+    /// `clip-info` with nothing selected refuses `clip-info: no clip selected`. Written, not run.
+    #[test]
+    fn striaclipinfohoverleave_aux_move_clears_the_pointer() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surface(1);
+        let l = f.layout();
+        let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut f, &format!("move:{x}:{y},aux:move:5:5,clip-info"), Some((1, 0)), &mut presses);
+        assert!(errors.iter().any(|e| e.contains("clip-info: no clip selected")), "{errors:?}");
+        assert!(f.pointer().is_none(), "the aux Surface's move cleared the editor's pointer");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}
+
+// ---- STRIASOURCESELECTBIN (LEDGER SR9903): the `binselect:<row>` token, a Ctrl release on a bin row (named tail block) ----
+
+/// `binselect:<row>`: a Ctrl release on that bin row (`binload`'s shape with `MOD_CONTROL`), stamped with the bin's
+/// Surface number into `Face::on`: the face selects every clip of the row's source through its `source-select` word.
+/// `None` for any other token, and with no bin (a bad token).
+fn striasourceselectbin_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
+    let row = tok.strip_prefix("binselect:")?.parse::<usize>().ok()?;
+    let b = face.bin()?;
+    let (x, y) = timeline_core::view::bin_point(row);
+    face.on(&SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_CONTROL, surface: b.n });
+    Some(Vec::new())
+}
+
+#[cfg(test)]
+mod striasourceselectbin_tests {
+    use super::*;
+
+    /// `binselect:0` on a split face with its bin selects A's four clips with the `source-select` note and no error;
+    /// `binselect:1` selects B's two; no undo step; without a bin the token is bad. Written, not run.
+    #[test]
+    fn striasourceselectbin_binselect_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+        assert!(drive(&mut face, "binselect:0").is_empty());
+        assert_eq!(face.note.take().as_deref(), Some("source-select A: 4 clips selected"));
+        assert_eq!(face.state.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
+        assert!(drive(&mut face, "binselect:1").is_empty());
+        assert_eq!((face.state.set.clone(), face.state.undo_depth()), (vec![(0, 1), (1, 1)], 0));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut plain, "binselect:0"), vec!["bad token binselect:0".to_string()]);
+    }
+}
+// ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button fires `track-info button`, which reads no pointer (named tail block) ----
+#[cfg(test)]
+mod striatrackinfohoverbtn_tests {
+    use super::*;
+
+    /// The `Track ?` button sits before `help` and fires `nle_face::TRACK_INFO_BUTTON`; with the pointer left on an A1 clip
+    /// and nothing selected, its action notes V1 (the highest video track), not the hovered row. Written, not run.
+    #[test]
+    fn striatrackinfohoverbtn_button_reads_no_pointer() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { label, .. } if label == "Track ?")).expect("a Track ? button");
+        assert!(at < help, "Track ? before help");
+        let TetraNode::Button { id, action, .. } = &row[at] else { panic!("not a button") };
+        assert_eq!(id, nle_face::TRACK_INFO_BUTTON);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = f.layout().point(1, 5);
+        let errors = drive(&mut f, &format!("move:{x}:{y}"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.on(action));
+        assert_eq!(f.last_error, None);
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("track-info: V1,")), "{:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
+    }
+}
+
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): `load` opens a relinked reel from the document's `* UNA MEDIAPATH` (named tail block) ----
+#[cfg(test)]
+mod striawatchrelinksave_tests {
+    use super::*;
+
+    /// An EDL whose reel A names its relinked file (relative, under the EDL's folder) loads with NO `--src` for A, and
+    /// the face watches A at that file; B's `--src` wins over B's MEDIAPATH (a missing file the loader never reads).
+    #[test]
+    fn striawatchrelinksave_load_reads_mediapath() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striawatchrelinksave-{}", std::process::id())); // beside the test binary, inside the target dir
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        std::fs::write(dir.join("moved/A2.mp4"), stria::nle::synth_source(0, 50, 25)).unwrap();
+        let pb = dir.join("B.mp4");
+        std::fs::write(&pb, stria::nle::synth_source(1000, 50, 25)).unwrap();
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(a, 0, 10, 0), timeline_core::Clip::new(b, 0, 10, 10)];
+        tl.sources[0].media_path = Some("moved/A2.mp4".into());
+        tl.sources[1].media_path = Some(format!("{}/gone/B.mp4", dir.display()));
+        let edl_path = dir.join("cut.edl");
+        let text = edl::write(&tl, "cut").unwrap();
+        assert!(text.contains("* UNA MEDIAPATH A \"moved/A2.mp4\"\n"), "{text}");
+        std::fs::write(&edl_path, text).unwrap();
+        let srcs = vec![("B".to_string(), pb.display().to_string())];
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: srcs.clone(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, served: false, clips: false, keymap: None, bin: false, peak_cache: false };
+        let (opened, sources) = load(&c);
+        assert_eq!(opened, tl, "the document loaded whole");
+        let f = Face::new(EditorState::new(opened), sources, (320, 160), PixelOrder::Rgba, false).with_doc(Some(edl_path.as_path())).with_reel_paths(srcs.iter().map(|(r, p)| (r.clone(), p.into())).collect());
+        assert_eq!(f.watch_reels(), vec!["B".to_string(), "A".to_string()], "B by its --src, A by the document");
+        assert!(!f.dirty());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawatchrelinksave witness: A opened from {}/moved/A2.mp4 with no --src", dir.display());
+    }
+}
+
+// ---- STRIAEXPORTQUEUEREORDER (LEDGER SR9922): the waiting entries in order (named tail block) ----
+/// The witness's `"queue"` field, only while export requests wait: every waiting entry front first as
+/// `{"name":"<name>","fmt":"<fmt>"}` (`Face::export_queue_entries`; the name through `json_str`). Absent while nothing
+/// waits, so the default line is unchanged. The existing `export-up:<n>` / `export-down:<n>` / `export-drop:<n>` tokens
+/// reorder what it shows.
+fn queue_json(face: &Face) -> String {
+    let entries = face.export_queue_entries();
+    if entries.is_empty() {
+        return String::new();
+    }
+    let items: Vec<String> = entries.iter().map(|(name, fmt)| format!("{{\"name\":\"{}\",\"fmt\":\"{}\"}}", json_str(name), json_str(fmt))).collect();
+    format!(",\"queue\":[{}]", items.join(","))
+}
+
+#[cfg(test)]
+mod striaexportqueuereorder_tests {
+    use super::*;
+
+    /// STRIAEXPORTQUEUEREORDER (SR9922): no field while nothing waits (idle, and a running job alone); three queued entries
+    /// read front first; the existing `export-up:3` / `export-down:1` / `export-drop:2` tokens reorder and drop what the
+    /// field shows (each token's one message the renumbered export-list line); `export-clear` empties it again.
+    #[test]
+    fn striaexportqueuereorder_witness_queue_field_follows_tokens() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let at = |s: &str| exe.parent().expect("its directory").join(format!("striaexportqueuereorder-witness-{s}"));
+        let (a, b, c, d) = (at("a"), at("b"), at("c"), at("d"));
+        let _ = std::fs::remove_dir_all(&a);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(queue_json(&face), "", "idle: the default line is unchanged");
+        face.export_paused_at(&a, "png", 3).unwrap();
+        assert_eq!(queue_json(&face), "", "a running job alone: the line is unchanged");
+        for x in [&b, &c, &d] {
+            assert!(face.verb(&format!("export {} png", x.display())));
+        }
+        let _ = face.last_error.take();
+        let field = |names: [&str; 3]| format!(",\"queue\":[{}]", names.iter().map(|n| format!("{{\"name\":\"striaexportqueuereorder-witness-{n}\",\"fmt\":\"png\"}}")).collect::<Vec<_>>().join(","));
+        let list = |names: [&str; 3]| format!("export: 3 waiting: {}", names.iter().enumerate().map(|(i, n)| format!("#{} striaexportqueuereorder-witness-{n} png", i + 1)).collect::<Vec<_>>().join(", "));
+        assert_eq!(queue_json(&face), field(["b", "c", "d"]));
+        let ms = token(&mut face, "export-up:2").expect("the existing token");
+        assert!(matches!(ms.as_slice(), [SMessage::Input { text, .. }] if text == "export-up 2"), "{ms:?}");
+        assert_eq!(drive(&mut face, "export-up:3"), vec![list(["b", "d", "c"])]);
+        assert_eq!(queue_json(&face), field(["b", "d", "c"]));
+        assert_eq!(drive(&mut face, "export-down:1"), vec![list(["d", "b", "c"])]);
+        assert_eq!(queue_json(&face), field(["d", "b", "c"]));
+        assert_eq!(drive(&mut face, "export-drop:2"), vec!["export: 2 waiting: #1 striaexportqueuereorder-witness-d png, #2 striaexportqueuereorder-witness-c png".to_string()]);
+        assert_eq!(queue_json(&face), r#","queue":[{"name":"striaexportqueuereorder-witness-d","fmt":"png"},{"name":"striaexportqueuereorder-witness-c","fmt":"png"}]"#);
+        assert_eq!(queued_json(&face), r#","queued":2"#);
+        assert!(face.verb("export-clear"));
+        assert_eq!((queue_json(&face), queued_json(&face)), (String::new(), String::new()));
+        assert!(face.cancel_export());
+        assert!(face.wait_export());
+        for x in [&b, &c, &d] {
+            assert!(!x.exists(), "a dropped request made nothing");
+        }
+        let _ = std::fs::remove_dir_all(&a);
+        println!("striaexportqueuereorder witness: b,c,d -> b,d,c -> d,b,c -> d,c -> cleared");
+    }
+}
+
+// ---- STRIACLIPDURSTEPRIPPLE (LEDGER SR9878): `--do duration+:ripple` (named tail block) ----
+#[cfg(test)]
+mod striaclipdurstepripple_tests {
+    use super::*;
+
+    /// `--do at:12:0,duration+:ripple` grows the clicked B[0,10)@10 one tick and A[23,33)@25 follows to 26, no error;
+    /// `duration-:ripple` puts A back at 25.
+    #[test]
+    fn striaclipdurstepripple_do_step_ripple() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,duration+:ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+        let errors = drive(&mut face, "duration-:ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 25);
+        println!("striaclipdurstepripple: duration+:ripple then duration-:ripple -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIACLIPDURSTEPRIPPLEBUTTONS (LEDGER SR9897): the Dur - Ripple / Dur + Ripple buttons (named tail block) ----
+#[cfg(test)]
+mod striaclipdurstepripplebuttons_tests {
+    use super::*;
+
+    /// The two ripple step buttons sit right after the plain step buttons, each firing its own VERBS word (the row still
+    /// one button per VERBS word plus the help field, `help` still last); `--do at:12:0,duration+ripple` grows the clicked
+    /// B[0,10)@10 one tick and A[23,33)@25 follows to 26, no error; `duration-ripple` puts A back at 25.
+    #[test]
+    fn striaclipdurstepripplebuttons_row_buttons() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        assert_eq!(row.len(), nle_face::VERBS.len() + 1);
+        let ids: Vec<&str> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.as_str()) } else { None }).collect();
+        assert!(ids.windows(4).any(|w| w == ["duration-", "duration+", "duration-ripple", "duration+ripple"]), "beside the step buttons");
+        assert_eq!(ids.last(), Some(&"help"));
+        for (want, want_label) in [("duration-ripple", "Dur - Ripple"), ("duration+ripple", "Dur + Ripple")] {
+            assert!(nle_face::VERBS.contains(&want), "{want} is a VERBS word");
+            let b = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == want)).expect("the button");
+            let TetraNode::Button { label, action: SMessage::Input { target, text }, .. } = b else { panic!("not an Input button") };
+            assert_eq!((label.as_str(), target.as_str(), text.as_str()), (want_label, SURFACE, want));
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,duration+ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+        let errors = drive(&mut face, "duration-ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 25);
+        println!("striaclipdurstepripplebuttons: duration+ripple then duration-ripple -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASELECTHEREKINDALONE (LEDGER SR9828): `select-here:video|audio:alone` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectherekindalone_tests {
+    use super::*;
+
+    /// `--do select-here:audio:alone` names no error, adds no undo step and selects only the A1 clip under the playhead;
+    /// `select-here:up:alone` words the refusal with both forms.
+    #[test]
+    fn striaselectherekindalone_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-here:audio:alone");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-here audio alone: 1 clip selected"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
+        assert_eq!(drive(&mut f, "select-here:up:alone"), vec![String::from("select-here: 'up' is not video or audio (select-here video alone | select-here audio alone)")]);
+    }
+}
+
+// ---- STRIATRACKGAINMSG (LEDGER SR9880): the track gain success line on the witness's note (named tail block) ----
+#[cfg(test)]
+mod striatrackgainmsg_tests {
+    use super::*;
+
+    /// M3: `track-gain:A1:-6` lists no error and the witness line carries `"note":"track-gain: A1 -6.0 dB"`; a refusal is
+    /// listed under errors, and its input clears the note (`laid_clear`), so the field goes.
+    #[test]
+    fn striatrackgainmsg_witness_note_json() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "track-gain:A1:-6").is_empty());
+        assert_eq!(note_json(&face), r#","note":"track-gain: A1 -6.0 dB""#);
+        assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
+        assert_eq!(note_json(&face), "");
+        println!("striatrackgainmsg witness: track-gain:A1:-6 -> note track-gain: A1 -6.0 dB, no errors");
+    }
+}
+
+// ---- STRIACLIPGAINMSG (LEDGER SR9893): the clip gain / fade success line on the witness's note (named tail block) ----
+#[cfg(test)]
+mod striaclipgainmsg_tests {
+    use super::*;
+
+    /// M3: `at:12:1,key:v` lists no error and the witness line carries `"note":"gain -1.0 dB"`; with the clip deselected
+    /// `key:v` is listed under errors, and its input clears the note (`laid_clear`), so the field goes.
+    #[test]
+    fn striaclipgainmsg_witness_note_json() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:1,key:v").is_empty());
+        assert_eq!(note_json(&face), r#","note":"gain -1.0 dB""#);
+        face.state.deselect();
+        assert_eq!(drive(&mut face, "key:v"), vec![format!("gain-: {}", timeline_core::EditError::NoClip)]);
+        assert_eq!(note_json(&face), "");
+        println!("striaclipgainmsg witness: key:v -> note gain -1.0 dB, no errors");
+    }
+}
+
+// ---- STRIACLIPGAINSET (LEDGER SR9815): the `gain:<dB>` witness token (named tail block) ----
+#[cfg(test)]
+mod striaclipgainset_tests {
+    use super::*;
+
+    /// `--do at:12:1,gain:-6` selects A1's clip B and sets its gain through SR838's `gain <dB>` word: the message row reads
+    /// `gain -6.0 dB`, one undo step; `gain:-3.5` passes the fraction and the minus through the `:` split verbatim.
+    #[test]
+    fn striaclipgainset_do_gain_db() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut f, "gain:-6").as_deref(), Some([SMessage::Input { text, .. }]) if text == "gain -6"));
+        assert_eq!((drive(&mut f, "at:12:1,gain:-6"), f.note.as_deref()), (Vec::<String>::new(), Some("gain -6.0 dB")));
+        assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-600), 1));
+        assert_eq!((drive(&mut f, "gain:-3.5"), f.note.as_deref()), (Vec::<String>::new(), Some("gain -3.5 dB")));
+        assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-350), 2));
+        println!("striaclipgainset witness: gain:-6 -> -6.0 dB, gain:-3.5 -> -3.5 dB, 2 undo steps");
+    }
+
+    /// `gain:30` is past `GAIN_MAX_CDB` (+24 dB): the message row is the refusal `gain: gain out of range`, the clip's gain
+    /// and the undo depth stay; `gain:loud` is the same refusal (not a number).
+    #[test]
+    fn striaclipgainset_do_gain_out_of_range_refused() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!((drive(&mut f, "at:12:1,gain:-6"), f.note.as_deref()), (Vec::<String>::new(), Some("gain -6.0 dB")));
+        let refusal = format!("gain: {}", timeline_core::EditError::Gain);
+        assert_eq!(refusal, "gain: gain out of range");
+        assert_eq!(drive(&mut f, "gain:30"), vec![refusal.clone()]);
+        assert_eq!(drive(&mut f, "gain:loud"), vec![refusal]);
+        assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-600), 1));
+        println!("striaclipgainset witness: gain:30 -> {}", timeline_core::EditError::Gain);
+    }
+}
+
+// ---- STRIATCENTRYNUDGE (LEDGER SR9902): `--do nudge:<tc>` through the face's timecode amount (named tail block) ----
+#[cfg(test)]
+mod striatcentrynudge_tests {
+    use super::*;
+
+    /// STRIATCENTRYNUDGE M3: `nudge:00:00:00:02` moves the selected clip two frames (at 27), `nudge:-00:00:00:02` back (at 25),
+    /// one commit each with the message line's `at`; `nudge:00:00:00;01` is refused by `tc_entry`'s text with the usage tail,
+    /// `nudge:00:00:00:00` reads the usage; neither commits. `nudge:0` / `nudge:x` stay bad tokens.
+    #[test]
+    fn striatcentrynudge_do_nudge_timecode() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:30:0").is_empty());
+        assert_eq!(face.state.selection, Some((0, 2)));
+        assert_eq!(drive(&mut face, "nudge:00:00:00:02"), vec!["nudge: at 27 (00:00:01:02)".to_string()]);
+        assert_eq!(drive(&mut face, "nudge:-00:00:00:02"), vec!["nudge: at 25 (00:00:01:00)".to_string()]);
+        assert_eq!(face.state.undo_depth(), 2);
+        let e = drive(&mut face, "nudge:00:00:00;01");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].starts_with("nudge: 00:00:00;01: `;` is drop-frame timecode"), "{e:?}");
+        assert!(e[0].ends_with("; usage: nudge <delta>"), "{e:?}");
+        assert_eq!(drive(&mut face, "nudge:00:00:00:00"), vec!["nudge: usage: nudge <delta>".to_string()]);
+        assert_eq!((face.state.undo_depth(), face.state.selected().map(|c| c.at)), (2, Some(25)));
+        for t in ["nudge:0", "nudge:x"] {
+            assert_eq!(drive(&mut face, t), vec![format!("bad token {t}")]);
+        }
+        println!("stria-view striatcentrynudge witness: nudge:00:00:00:02 -> at 27, nudge:-00:00:00:02 -> at 25, two commits");
+    }
+}
+
+// ---- STRIATRANSKINDWORDSWAP (LEDGER SR9883): the witness's kind words read edl::kind_code (named tail block) ----
+#[cfg(test)]
+mod striatranskindwordswap_tests {
+    use super::*;
+    use timeline_core::{TransitionKind, WipeDir};
+
+    /// Every kind `kind <code>` takes spells the same in the joins field's word as in `edl::kind_code`, and the selected
+    /// transition's `"kind"` is that code.
+    #[test]
+    fn striatranskindwordswap_witness_words() {
+        let codes = edl::kind_codes();
+        for c in &codes {
+            let k = match c.strip_prefix(edl::WIPE_PREFIX) {
+                Some(n) => TransitionKind::Wipe(WipeDir::from_code(n.parse().unwrap()).expect("a wipe code")),
+                None => TransitionKind::Dissolve,
+            };
+            assert_eq!(transition_kind_word(k), edl::kind_code(k));
+            assert_eq!(&edl::kind_code(k), c);
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition(0, 10, TransitionKind::Wipe(WipeDir::LeftToRight), 4).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "transition:0:0");
+        assert!(errors.is_empty(), "{errors:?}");
+        let json = transition_json(&face);
+        assert!(json.contains(r#""kind":"W001""#), "{json}");
+        println!("striatranskindwordswap: {} codes, selected {json}", codes.len());
+    }
+}
+// ---- STRIACLIPNAMEQUOTEFOLD (LEDGER SR9888): a token's free text keeps its `:` (named tail block) ----
+// NLE-CLIP-NAME-TOKEN-QUOTE. `token` splits a `--do` token on `:`, so a free-text tail (a clip name) arrives in parts;
+// this ONE fn joins the parts after the word back into the text as typed. `clip-name:<text>` with one part keeps its own
+// arm (an empty part clears, as before); two or more parts ride this fn. A `,` still ends the token (`drive` splits the
+// script on it): the markers token `mark:<name>` calls this fn too (NLE-MARKERS-TOKEN-QUOTE, BUILT by SR9894).
+
+/// STRIACLIPNAMEQUOTEFOLD: the free text of a token's parts after its word, the `:` the split took put back.
+fn token_text(parts: &[&str]) -> String {
+    parts.join(":")
+}
+
+#[cfg(test)]
+mod striaclipnamequotefold_tests {
+    use super::*;
+
+    /// `clip-name:a:b "c" \ d` names the selected clip `a:b "c" \ d` (a colon, a quote, a backslash and a space) as one
+    /// undo step; the EDL writes it as ONE quoted `* UNA NAME` line, and parsing that text back gives the same name and
+    /// writes the same text again.
+    #[test]
+    fn striaclipnamequotefold_token_name_with_colon_round_trips() {
+        let want = r#"a:b "c" \ d"#;
+        let tok = format!("clip-name:{want}");
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut face, &tok).as_deref(), Some([SMessage::Input { text, .. }]) if *text == format!("clip-name {want}")));
+        assert!(matches!(token(&mut face, "clip-name:Intro").as_deref(), Some([SMessage::Input { text, .. }]) if text == "clip-name Intro"), "one part: its own arm, unchanged");
+        face.state.select(0, 0).unwrap();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, &tok);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+        assert_eq!(face.state.timeline.tracks[0].clips[0].name.as_str(), want);
+        let text = edl::write(&face.state.timeline, "X").unwrap();
+        assert!(text.contains("* UNA NAME \"a:b \\\"c\\\" \\\\ d\"\n"), "{text}");
+        let back = edl::parse(&text, face.state.timeline.tb.den as u32).unwrap();
+        assert_eq!(back.tracks[0].clips[0].name, face.state.timeline.tracks[0].clips[0].name);
+        assert_eq!(edl::write(&back, "X").unwrap(), text, "write(parse(write)) byte-identical");
+        println!("striaclipnamequotefold: clip-name token kept the colon: {text:?}");
+    }
+}
+// ---- STRIAMARKERSTOKENQUOTE (LEDGER SR9894): `mark:<name>` keeps a `:` (named tail block) ----
+// NLE-MARKERS-TOKEN-QUOTE. `mark:<name>` with two or more `:` parts rides its own arm through SR9888's ONE `token_text`,
+// so `mark:a:b` names (or, on a taken tick, renames) the marker `a:b`; one part keeps SR966's arm. A `,` still ends the
+// token (NLE-MARKERS-TOKEN-COMMA, owed).
+
+#[cfg(test)]
+mod striamarkerstokenquote_tests {
+    use super::*;
+
+    /// `mark:a:b "c" \ d` lays the marker `a:b "c" \ d` at the playhead as one undo step; the EDL writes it as ONE quoted
+    /// `* UNA MARKER` line, parsing that text back gives the same markers and writes the same text again; `mark:e:f` on the
+    /// taken tick renames it to `e:f` as one more undo step.
+    #[test]
+    fn striamarkerstokenquote_mark_name_with_colon_round_trips() {
+        let want = r#"a:b "c" \ d"#;
+        let tok = format!("mark:{want}");
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&mut face, &tok).as_deref(), Some([SMessage::Input { text, .. }]) if *text == format!("mark {want}")));
+        assert!(matches!(token(&mut face, "mark:Intro").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark Intro"), "one part: its own arm, unchanged");
+        let depth = face.state.undo_depth();
+        let msgs = drive(&mut face, &tok);
+        assert!(msgs.len() == 1 && msgs[0].starts_with("marked "), "{msgs:?}");
+        assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+        assert_eq!(face.state.timeline.markers.len(), 1);
+        assert_eq!(face.state.timeline.markers[0].name.as_str(), want);
+        let text = edl::write(&face.state.timeline, "X").unwrap();
+        assert!(text.contains("* UNA MARKER 00:00:00:00 \"a:b \\\"c\\\" \\\\ d\"\n"), "{text}");
+        let back = edl::parse(&text, face.state.timeline.tb.den as u32).unwrap();
+        assert_eq!(back.markers, face.state.timeline.markers);
+        assert_eq!(edl::write(&back, "X").unwrap(), text, "write(parse(write)) byte-identical");
+        let msgs = drive(&mut face, "mark:e:f");
+        assert!(msgs.len() == 1 && msgs[0].starts_with("renamed "), "{msgs:?}");
+        assert_eq!(face.state.undo_depth(), depth + 2, "the rename is one more undo step");
+        assert_eq!(face.state.timeline.markers[0].name.as_str(), "e:f");
+        println!("striamarkerstokenquote: mark token kept the colon: {text:?}");
+    }
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): `--do find-clip:@<marker text>` rides the find-clip arm (named tail block) ----
+#[cfg(test)]
+mod striaclipfindmarker_tests {
+    use super::*;
+
+    /// On the synth fixture with a marker 5 "Intro", `--do find-clip:@intro` selects the two clips under it with no
+    /// error, the playhead at 0, and the note names the count.
+    #[test]
+    fn striaclipfindmarker_do_find_clip_marker() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.mark(5, "Intro").unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "find-clip:@intro");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("find-clip: 2 clips of @intro"));
+        assert_eq!((face.state.selection, face.state.playhead), (Some((0, 0)), 0));
+        println!("striaclipfindmarker: --do find-clip:@intro -> {:?}", face.message_text());
+    }
+}
+// ---- STRIASPLITERRORWORD (LEDGER SR9932): a refused `--do split-count:<n>` words split-count (named tail block) ----
+#[cfg(test)]
+mod striaspliterrorword_tests {
+    use super::*;
+
+    /// `--do at:12:0,split-count:1` is refused with split-count's own text (never split-every's) and changes nothing.
+    #[test]
+    fn striaspliterrorword_do_split_count_refusal() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,split-count:1");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("split-count: one whole number n of 2 or more"), "{errors:?}");
+        assert!(!errors[0].contains("split-every"), "{errors:?}");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+        println!("striaspliterrorword: {}", errors[0]);
+    }
+}
+
+// ---- STRIASPLITEVERYTCWITNESS (LEDGER SR9923): `--do split-every:HH:MM:SS:FF` (named tail block) ----
+#[cfg(test)]
+mod striaspliteverytcwitness_tests {
+    use super::*;
+
+    /// `--do at:12:0,split-every:00:00:00:04` (the token splits on `:`; the arm joins the four parts back) cuts the clicked
+    /// B[0,10)@10 into 4 + 4 + 2 exactly as `split-every:4` does, the three pieces selected, ONE undo step.
+    #[test]
+    fn striaspliteverytcwitness_do_split_every_timecode() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "at:12:0,split-every:00:00:00:04");
+        assert!(errors.is_empty(), "{errors:?}");
+        let ats: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        assert_eq!(ats, vec![(0, 10), (10, 4), (14, 4), (18, 2), (25, 10)]);
+        assert_eq!(face.state.set, vec![(0, 1), (0, 2), (0, 3)]);
+        assert_eq!(face.state.selection, Some((0, 1)));
+        assert_eq!(face.state.undo_depth(), depth + 1);
+        println!("striaspliteverytcwitness: track 0 {ats:?}, set {:?}", face.state.set);
+    }
+
+    /// `--do at:12:0,split-every:00:00:00:30` (frame 30 at 25 fps is no timecode) is refused by the word's own text;
+    /// the clips and the undo depth are unchanged.
+    #[test]
+    fn striaspliteverytcwitness_bad_timecode_refused() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:0").is_empty());
+        let before: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "split-every:00:00:00:30");
+        assert!(errors.iter().any(|e| e.contains("split-every:")), "{errors:?}");
+        let after: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
+        assert_eq!(after, before);
+        assert_eq!(face.state.undo_depth(), depth);
     }
 }

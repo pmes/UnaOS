@@ -204,6 +204,8 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
                     tl.add_source(w[0], d);
                 }
             }
+            thrumarks_comment(l, line, &mut tl)?; // STRIACLIPTHROUGHMARKSAVE (SR9913): `* UNA THROUGHMARKS` (file tail)
+            mediapath_comment(l, line, &mut tl)?; // STRIAWATCHRELINKSAVE (SR9931): `* UNA MEDIAPATH` (file tail)
             title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; seqholes_comment(l, line, &mut tl)?; seqpath_comment(l, line, &mut tl)?; sourcemon_comment(l, line, &mut tl)?; srcmark_comment(l, line, &mut srcmarks)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") { // STRIASOURCEMARKSDOC (SR9180): `* UNA SRCMARK` (file tail); STRIASOURCEKEPT (SR9206): `* UNA SOURCEMON` (file tail)
                 sizes.push(size_comment(r, line)?);
             }
@@ -213,6 +215,8 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
             xease_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xkey_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; xform_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; crop_comment(l, line, cur.and_then(|i| events.get_mut(i)).filter(|e| e.1 == Kind::Video).map(|e| &mut e.3))?; group_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pan_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; pankeys_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA GAIN ") || l.starts_with("* UNA FADE ") { // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail) // STRIAPAN (SR861): the `* UNA PAN` line (file tail)
                 audio_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?;
             }
+            pitch_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; // STRIASPEEDPITCHPRESERVE (SR9921): `* UNA PITCH` (file tail)
+            export_knob_comment(l, line, &mut tl)?; // STRIAEXPORTPRESETOPTS (SR9917): `* UNA EXPORTKNOB` after its preset's `* UNA EXPORT` line (file tail)
             marker_comment(l, fps, line, &mut tl)?; marker_style_comment(l, fps, line, &mut tl)?; off_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; label_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; grade_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; alpha_keys_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; genv_comment(l, fps, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; export_comment(l, line, &mut tl)?; name_comment(l, line, cur.and_then(|i| events.get_mut(i)).map(|e| &mut e.3))?; if l.starts_with("* UNA XFADE") { // STRIACOLORLIFT (SR869): `* UNA COLOR` (file tail); STRIAMARKERJUMPKEYSNEXT (SR984): `* UNA MCOLOUR` / `* UNA MRANGE` (file tail); STRIAEXPORTPRESET (SR9198): `* UNA EXPORT` (file tail)
                 xfade_comment(l, line, xq.map(|k| trans[k].5), &mut eq)?; // NLEXFADEPOWER (SR678)
             }
@@ -396,8 +400,10 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
             s.push_str(&format!("* UNA SIZE {} {}\n", src.reel, src.size_policy.name())); // NLESIZEPOLICY (SR394)
         }
         s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); s.push_str(&seqpath_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line; STRIASEQPATH (SR9144): a sequence reel's `* UNA SEQPATH` line after SEQRATE (file tail)
+        s.push_str(&mediapath_line(src)); // STRIAWATCHRELINKSAVE (SR9931): a relinked movie reel's `* UNA MEDIAPATH` line after its SEQPATH line (file tail)
     }
     s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push_str(&export_lines(tl)); s.push_str(&sourcemon_line(tl)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); s.insert_str(s.len() - 1, &lock_lines(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail); STRIAEXPORTPRESET (SR9198): one `* UNA EXPORT` line per preset after the marker lines (file tail); STRIASOURCEKEPT (SR9206): then the `* UNA SOURCEMON` line (file tail); STRIATRACKLOCK (SR9200): the locked tracks' `* UNA LOCK` lines before the header's blank line (file tail)
+    s.insert_str(s.len() - 1, &thrumarks_line(tl)); // STRIACLIPTHROUGHMARKSAVE (SR9913): the `* UNA THROUGHMARKS` line before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "SOLO", |t| t.solo)); // STRIATRACKMUTESOLO (SR837): the soloed tracks' `* UNA SOLO` lines (file tail); STRIAMARKERS (SR835): one `* UNA MARKER` line per marker after it (file tail); STRIATRACKADDREMOVE (SR856): `* UNA TRACKS` when a kind has an empty trailing track (file tail)
     s.insert_str(s.len() - 1, &tgain_lines(tl)); // STRIATRACKGAIN (SR864): the gained tracks' `* UNA TGAIN` lines, last in the header (file tail)
@@ -448,6 +454,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
             s.push_str(&format!("* UNA FADE {} {}\n", timecode(c.fade_in, fps), timecode(c.fade_out, fps)));
         }
         s.push_str(&grade_line(c)); s.push_str(&pan_line(c)); s.push_str(&pankeys_line(c, fps)); s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&group_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(&genv_line(c, fps)); s.push_str(off_line(c)); s.push_str(&label_line(c)); s.push_str(&name_line(c)); // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail); STRIACOLORLIFT (SR869): the clip's `* UNA COLOR` line (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAPAN (SR861): `* UNA PAN` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail); STRIAGAINENVELOPE (SR9047): the clip's `* UNA GENV` line (file tail); STRIACLIPDISABLE (SR9199): `* UNA OFF` (file tail); STRIACLIPLABEL (SR9203): `* UNA LABEL` (file tail); STRIACLIPNAME (SR9221): `* UNA NAME` (file tail)
+        s.push_str(pitch_line(c)); // STRIASPEEDPITCHPRESERVE (SR9921): `* UNA PITCH` (file tail)
     }
     Ok(ntsc_write(drop_write(s, tl), tl)) // STRIATCTHREE (SR9030): an NTSC 30 / 60 timeline's labels become drop-frame (file tail); STRIATCNTSC24EDL (SR9966): any other NTSC base gains `* UNA NTSC` (file tail)
 }
@@ -750,7 +757,7 @@ mod striatitleclip_tests {
 // event channel word (`V`, `V2`..`V9`, `A`, `A2`..`A9`; `V1` / `A1` read too). One line per flagged track, MUTE lines then
 // SOLO lines, written last in the header (after `* UNA MARK`, before the blank line) and only when a flag is set, so an
 // EDL with no flag writes as before. A flag is written only for a track the EDL carries (a track of its kind at or after it
-// holds a clip: the reader makes tracks up to the highest channel an event names), so `write(parse(write(tl)))` stays
+// holds a clip, or any track once `* UNA TRACKS` is written: SR9946's `recreated`), so `write(parse(write(tl)))` stays
 // byte-identical. Read once the tracks exist; refused as a syntax error: not exactly one word, an unknown channel, a channel
 // naming no track, the same word twice for one track.
 
@@ -767,10 +774,10 @@ fn flag_lines(tl: &Timeline, word: &str, pick: fn(&crate::Track) -> bool) -> Str
 
 /// STRIATRACKMUTESOLO / STRIATRACKGAIN (SR864, lifted here so both header writers share it): track `ti`'s event channel
 /// word (`V`, `V2`, `A`, `A2` ...) when the EDL carries the track (a track of its kind at or after it holds a clip: the
-/// reader makes tracks up to the highest channel an event names); `None` for a track the reader would not re-create.
+/// reader makes tracks up to the highest channel an event names, and every track once `* UNA TRACKS` is written: [`recreated`]); `None` for a track the reader would not re-create.
 fn carried_ch(tl: &Timeline, ti: usize) -> Option<String> {
     let t = tl.tracks.get(ti)?;
-    if !tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty()) {
+    if !recreated(tl, ti) { // STRIATRACKLOCKEMPTY (SR9946): NLE-TRACKS-FLAGS, an empty trailing track's MUTE / SOLO / TGAIN is written (file tail)
         return None;
     }
     let num = tl.track_number(ti).unwrap_or(1);
@@ -834,7 +841,7 @@ mod striatrackmutesolo_tests {
         assert_eq!(plain.replace("\n\n001", "\n* UNA MUTE A2\n* UNA SOLO V\n\n001"), text, "only the two lines differ");
     }
 
-    /// M3: each refusal names its line; an empty trailing track's flag is not written (the reader would not make it).
+    /// M3: each refusal names its line; an empty trailing track's flag is written after `* UNA TRACKS` (SR9946: the reader re-creates it).
     #[test]
     fn striatrackmutesolo_edl_refusals() {
         let text = write(&tl(), "T").unwrap();
@@ -849,7 +856,7 @@ mod striatrackmutesolo_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_flags(t, true, false).unwrap();
-        { let body = |s: String| s.lines().filter(|l| !l.starts_with("* UNA TRACKS")).map(alloc::string::String::from).collect::<Vec<_>>(); assert_eq!(body(write(&empty, "T").unwrap()), body(write(&tl(), "T").unwrap())); } // SR9837 (b): the fold's writer names the empty track's layout on `* UNA TRACKS` (SR856 STRIATRACKADDREMOVE); the flags / gain are still not written; was: assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        { let body = |s: String| s.lines().filter(|l| !l.starts_with("* UNA TRACKS")).map(alloc::string::String::from).collect::<Vec<_>>(); assert_eq!(body(write(&empty, "T").unwrap()), body(write(&tl(), "T").unwrap().replace("\n\n001", "\n* UNA TRACKS 2 3\n* UNA MUTE A3\n\n001"))); } // SR9837 (b): the fold's writer names the empty track's layout on `* UNA TRACKS` (SR856 STRIATRACKADDREMOVE); the flags / gain are still not written; was: assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap()); // STRIATRACKLOCKEMPTY (SR9946): moved in place, the empty A3's MUTE is now written
     }
 }
 
@@ -1253,7 +1260,7 @@ mod striatrackgain_tests {
         assert_eq!(plain.replace("\n\n001", "\n* UNA TGAIN A2 -602\n\n001"), write(&only, "T").unwrap(), "only the one line differs");
     }
 
-    /// M3: each refusal names its line; an empty trailing track's gain is not written (the reader would not make it).
+    /// M3: each refusal names its line; an empty trailing track's gain is written after `* UNA TRACKS` (SR9946: the reader re-creates it).
     #[test]
     fn striatrackgain_edl_refusals() {
         let text = write(&tl(), "T").unwrap();
@@ -1271,7 +1278,7 @@ mod striatrackgain_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_gain(t, -600).unwrap();
-        { let body = |s: String| s.lines().filter(|l| !l.starts_with("* UNA TRACKS")).map(alloc::string::String::from).collect::<Vec<_>>(); assert_eq!(body(write(&empty, "T").unwrap()), body(write(&tl(), "T").unwrap())); } // SR9837 (b): the fold's writer names the empty track's layout on `* UNA TRACKS` (SR856 STRIATRACKADDREMOVE); the flags / gain are still not written; was: assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        { let body = |s: String| s.lines().filter(|l| !l.starts_with("* UNA TRACKS")).map(alloc::string::String::from).collect::<Vec<_>>(); assert_eq!(body(write(&empty, "T").unwrap()), body(write(&tl(), "T").unwrap().replace("\n\n001", "\n* UNA TRACKS 1 3\n* UNA TGAIN A3 -600\n\n001"))); } // SR9837 (b): the fold's writer names the empty track's layout on `* UNA TRACKS` (SR856 STRIATRACKADDREMOVE); the flags / gain are still not written; was: assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap()); // STRIATRACKLOCKEMPTY (SR9946): moved in place, the empty A3's TGAIN is now written
     }
 }
 
@@ -1503,7 +1510,7 @@ fn relabel(text: &str, fcm: &str, mut f: impl FnMut(&str, usize) -> Result<Strin
             out.push_str(fcm);
             continue;
         }
-        if t.starts_with("TITLE:") {
+        if t.starts_with("TITLE:") || t.starts_with(SNAPSHOT_LINE) { // STRIASNAPSHOTEDL (SR9918): a kept version's line is its own text, never relabelled (file tail)
             out.push_str(l);
             continue;
         }
@@ -2103,7 +2110,7 @@ fn seqpath_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlErr
     let Some(r) = l.strip_prefix("* UNA SEQPATH ") else { return Ok(()) };
     let (reel, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
     let (pattern, size) = seqpath_words(q.trim()).ok_or(EdlError::Syntax { line })?; // STRIASEQRELINKUNDO (SR9196): the quoted pattern and an optional `WxH` (file tail)
-    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.seq_path.is_none() && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.seq_path.is_none() && s.title.is_none() && s.media_path.is_none()).ok_or(EdlError::Syntax { line })?;
     src.seq_path = Some(pattern); src.seq_size = size; // STRIASEQRELINKUNDO (SR9196): the frame size the line carries, `None` without one
     Ok(())
 }
@@ -2323,7 +2330,7 @@ fn export_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlErro
     if name.is_empty() || fmt.is_empty() || audio.is_empty() || dir.is_empty() || tl.export_preset(&name).is_some() {
         return Err(bad());
     }
-    let p = crate::ExportPreset { name, dir, fmt: String::from(fmt), audio: String::from(audio), range };
+    let p = crate::ExportPreset { name, dir, fmt: String::from(fmt), audio: String::from(audio), range, knob: None }; // STRIAEXPORTPRESETOPTS (SR9917): the word arrives on its own `* UNA EXPORTKNOB` line
     *tl = tl.put_export_preset(p).ok_or_else(bad)?;
     Ok(())
 }
@@ -2339,6 +2346,7 @@ fn export_lines(tl: &Timeline) -> String {
                 crate::PresetRange::Marker(m) => format!("marker {}", quote(m)),
             };
             format!("* UNA EXPORT {} {} {} {range} {}\n", quote(&p.name), p.fmt, p.audio, quote(&p.dir))
+                + &export_knob_line(p) // STRIAEXPORTPRESETOPTS (SR9917): the preset's `* UNA EXPORTKNOB` line, empty with no word (file tail)
         })
         .collect()
 }
@@ -2357,7 +2365,7 @@ mod striaexportpreset_tests {
     }
 
     fn preset(name: &str, range: PresetRange) -> ExportPreset {
-        ExportPreset { name: String::from(name), dir: String::from("/out/say \"x\""), fmt: String::from("png"), audio: String::from("aac:96"), range }
+        ExportPreset { name: String::from(name), dir: String::from("/out/say \"x\""), fmt: String::from("png"), audio: String::from("aac:96"), range, knob: None }
     }
 
     /// STRIAEXPORTPRESET M3: no preset writes no EXPORT line; three presets (one per range kind, quotes in the names and
@@ -2463,7 +2471,7 @@ fn sourcemon_line(tl: &Timeline) -> String {
 // `* UNA LOCK <ch>` sets a track's [`crate::Track::locked`]; `<ch>` is the event channel word (`V`, `V2`..`V9`, `A`,
 // `A2`..`A9`; `V1` / `A1` read too). One line per locked track, written last in the header (after `* UNA MARK`, before
 // the blank line) and only when a track is locked, so an EDL with no lock writes as before. A lock is written only for a
-// track the EDL carries (a track of its kind at or after it holds a clip: the reader makes tracks up to the highest channel
+// track the EDL carries (a track of its kind at or after it holds a clip, or any track once `* UNA TRACKS` is written: SR9946's `recreated`; the reader makes tracks up to the highest channel
 // an event names), so `write(parse(write(tl)))` stays byte-identical. Read once the tracks exist; a syntax error: not
 // exactly one word, an unknown channel, a channel naming no track, the same track twice. [`track_of`] is the editor's
 // `track-lock <label>` resolver too (one channel parser).
@@ -2478,7 +2486,7 @@ pub(crate) fn track_of(tl: &Timeline, word: &str) -> Option<usize> {
 fn lock_lines(tl: &Timeline) -> String {
     let mut s = String::new();
     for (ti, t) in tl.tracks.iter().enumerate() {
-        let carried = tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty());
+        let carried = recreated(tl, ti); // STRIATRACKLOCKEMPTY (SR9946): NLE-TRACK-LOCK-EMPTY, an empty trailing track's lock is written (file tail)
         if !t.locked || !carried {
             continue;
         }
@@ -2538,8 +2546,7 @@ fn label_line(c: &Clip) -> String {
 // `* UNA NAME "<text>"` is the event line just above's own name ([`crate::Clip::name`]), quoted, ONE line written after its
 // `* UNA ALPHAKEYS` line and only when the clip is named (every other EDL writes what it always wrote). A syntax error:
 // no event above, a second line on one event, a malformed quote, an empty name, a name `crate::ClipName::new` refuses.
-// `quote` / `unquote` below are STRIATITLECLIP (SR828)'s, written here under the SAME names and bodies (SR828 is not on
-// this cut): the fold keeps ONE copy (NLE-CLIP-NAME-QUOTE-FOLD).
+// The quote is STRIATITLECLIP (SR828)'s one `quote` / `unquote` pair above (the fold kept ONE: NLE-CLIP-NAME-QUOTE-FOLD).
 
 /// STRIACLIPNAME: a `* UNA NAME` line applied to the event above (`None`: no event); any other line is left alone.
 fn name_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
@@ -2635,5 +2642,290 @@ mod striaexportpresetedlcolon_tests {
         let back = parse(&text, 25).unwrap();
         assert_eq!(back.export_presets, tl.export_presets);
         assert!(crate::preset_name_unreachable(&back.export_presets[0].name));
+    }
+}
+
+// ---- STRIASPEEDPITCHPRESERVE (LEDGER SR9921): the `* UNA PITCH` line (named tail block) ----
+// `* UNA PITCH` (no words) is the event line just above's kept pitch ([`crate::Clip::keep_pitch`]), written after its
+// `* UNA NAME` line and only when the clip keeps its pitch (every other EDL writes what it always wrote). A syntax error: no
+// event above, a second line on one event, any word after it. A kept pitch on a reversed or out-of-range clip is refused
+// by `validate` (`EditError::Pitch`).
+
+/// STRIASPEEDPITCHPRESERVE: a `* UNA PITCH` line applied to the event above (`None`: no event); any other line is left alone.
+fn pitch_comment(l: &str, line: usize, clip: Option<&mut Clip>) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA PITCH") else { return Ok(()) };
+    if !r.is_empty() && !r.starts_with(char::is_whitespace) {
+        return Ok(()); // another word that begins with PITCH
+    }
+    let c = clip.ok_or(EdlError::Syntax { line })?;
+    if !r.trim().is_empty() || c.keep_pitch {
+        return Err(EdlError::Syntax { line });
+    }
+    c.keep_pitch = true;
+    Ok(())
+}
+
+/// STRIASPEEDPITCHPRESERVE: the event's `* UNA PITCH` line (empty for a clip at tape pitch).
+fn pitch_line(c: &Clip) -> &'static str {
+    if c.keep_pitch { "* UNA PITCH\n" } else { "" }
+}
+
+// ---- STRIACLIPTHROUGHMARKSAVE (LEDGER SR9913): the `* UNA THROUGHMARKS` line, the face's through-marks flag (named tail block) ----
+// `* UNA THROUGHMARKS` (a bare line) says the host face had its `through-marks` view word on at its last save
+// ([`crate::Timeline::through_marks`]). The ticks themselves are derived from [`crate::Timeline::through`] and never
+// stored. Written after `* UNA SOURCEMON` (and any `* UNA TRACKS` / `* UNA LOCK` line), before the header's blank line, and
+// only when on, so an EDL without it writes as before and a CMX reader skips it as a comment. The kernel Player keeps it
+// across its own save (parse then write). A trailing word or a second line is a syntax error at that line.
+
+/// STRIACLIPTHROUGHMARKSAVE: a `* UNA THROUGHMARKS` line read onto `tl.through_marks`; any other line is left alone.
+fn thrumarks_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA THROUGHMARKS") else { return Ok(()) };
+    if !r.trim().is_empty() || tl.through_marks {
+        return Err(EdlError::Syntax { line });
+    }
+    tl.through_marks = true;
+    Ok(())
+}
+
+/// STRIACLIPTHROUGHMARKSAVE: the `* UNA THROUGHMARKS` line (empty when the flag is off).
+fn thrumarks_line(tl: &Timeline) -> String {
+    if tl.through_marks {
+        String::from("* UNA THROUGHMARKS\n")
+    } else {
+        String::new()
+    }
+}
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): the * UNA MEDIAPATH line (named tail block) ----
+// `* UNA MEDIAPATH <reel> "<path>"` is a movie reel's file after the host face's `relink` ([`crate::Source::media_path`],
+// quoted by [`quote`]), written right after that reel's SOURCE (SIZE, TITLE, SEQRATE, SEQHOLES, SEQPATH) lines and only
+// when set, so an EDL with no relinked reel writes as before; the host opens the reel from it when no `--src` names it (a
+// relative path against the EDL's folder). A build without this block skips the line as an unknown `*` comment. A reel no
+// SOURCE line above it declared, a second MEDIAPATH for one reel, a titled reel, a sequence reel (SEQPATH) or a path that
+// is not one quoted non-empty word is a syntax error.
+
+/// STRIAWATCHRELINKSAVE: a `* UNA MEDIAPATH` line applied to its (already declared) source; any other line is left alone.
+fn mediapath_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA MEDIAPATH ") else { return Ok(()) };
+    let (reel, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
+    let path = unquote(q.trim()).filter(|p| !p.is_empty()).ok_or(EdlError::Syntax { line })?;
+    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.media_path.is_none() && s.seq_path.is_none() && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    src.media_path = Some(path);
+    Ok(())
+}
+
+/// STRIAWATCHRELINKSAVE: a source's `* UNA MEDIAPATH` line (empty when unset).
+fn mediapath_line(src: &crate::Source) -> String {
+    match &src.media_path {
+        Some(p) => format!("* UNA MEDIAPATH {} {}\n", src.reel, quote(p)),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod striawatchrelinksave_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// A (a movie reel) and B on V1.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl
+    }
+
+    /// No path: the text carries no MEDIAPATH line. A's path (a space and a `"` in it) writes ONE line right after A's
+    /// SOURCE line and reads back to the same timeline.
+    #[test]
+    fn striawatchrelinksave_mediapath_round_trip() {
+        let plain = tl();
+        assert!(!write(&plain, "t").unwrap().contains("MEDIAPATH"));
+        let mut moved = tl();
+        moved.sources[0].media_path = Some(String::from("/media/new dir/A \"take 2\".mp4"));
+        let text = write(&moved, "t").unwrap();
+        assert_eq!(text.matches("* UNA MEDIAPATH ").count(), 1);
+        assert!(text.contains("* UNA MEDIAPATH A \"/media/new dir/A \\\"take 2\\\".mp4\"\n"), "{text}");
+        assert_eq!(parse(&text, 25).unwrap(), moved);
+        moved.sources[1].media_path = Some(String::from("B.mov"));
+        assert_eq!(parse(&write(&moved, "t").unwrap(), 25).unwrap(), moved, "a relative path is the document's text");
+    }
+
+    /// Refused as syntax: an undeclared reel, a second line for one reel, an unquoted or empty path, a titled reel, a
+    /// sequence reel, and a SEQPATH after a MEDIAPATH.
+    #[test]
+    fn striawatchrelinksave_mediapath_refusals() {
+        let mut moved = tl();
+        moved.sources[0].media_path = Some(String::from("/m/A.mp4"));
+        let text = write(&moved, "t").unwrap();
+        let line = "* UNA MEDIAPATH A \"/m/A.mp4\"\n";
+        let n = text.lines().position(|l| l == line.trim_end()).unwrap() + 1;
+        let with = |extra: &str| text.replacen(line, &format!("{line}{extra}"), 1);
+        assert_eq!(parse(&with("* UNA MEDIAPATH A \"/m/B.mp4\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "a second line");
+        assert_eq!(parse(&with("* UNA MEDIAPATH Z \"/m/Z.mp4\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "no such reel");
+        assert_eq!(parse(&with("* UNA MEDIAPATH B /m/B.mp4\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "unquoted");
+        assert_eq!(parse(&with("* UNA MEDIAPATH B \"\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "empty");
+        assert_eq!(parse(&with("* UNA SEQPATH A \"/m/a_%04d.png\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "SEQPATH on a MEDIAPATH reel");
+        let mut seq = tl();
+        seq.sources[1].seq_path = Some(String::from("/m/b_%04d.png"));
+        let st = write(&seq, "t").unwrap();
+        let sl = "* UNA SEQPATH B \"/m/b_%04d.png\"\n";
+        let sn = st.lines().position(|l| l == sl.trim_end()).unwrap() + 1;
+        assert_eq!(parse(&st.replacen(sl, &format!("{sl}* UNA MEDIAPATH B \"/m/B.mp4\"\n"), 1), 25), Err(EdlError::Syntax { line: sn + 1 }), "a sequence reel");
+        let mut titled = tl();
+        titled.sources[1].title = Some(String::from("Hello"));
+        let tt = write(&titled, "t").unwrap();
+        let tn = tt.lines().position(|l| l.starts_with("* UNA TITLE B ")).unwrap() + 1;
+        let tline = tt.lines().nth(tn - 1).unwrap();
+        assert_eq!(parse(&tt.replacen(&format!("{tline}\n"), &format!("{tline}\n* UNA MEDIAPATH B \"/m/B.mp4\"\n"), 1), 25), Err(EdlError::Syntax { line: tn + 1 }), "a titled reel");
+    }
+}
+
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the `* UNA SNAPSHOT` lines (named tail block) ----
+// The editor's kept versions (`EditorState::snapshots_kept`) ride the document: after THE writer's own text, each version's
+// own `write(t, "snapshot")` text, every non-empty line prefixed `* UNA SNAPSHOT "<name>" `, oldest first. Reading
+// collects each name's lines and hands the body to THE parser. `parse` skips the lines (every `* UNA` arm matches its own
+// prefix) and `relabel` leaves them (a drop-frame document never rewrites a version's own timecodes). `write` never emits
+// the prefix itself (every comment it writes starts with its own word), so a version's body never holds a version.
+
+/// STRIASNAPSHOTEDL: the prefix of every line of a kept version carried in the document.
+pub const SNAPSHOT_LINE: &str = "* UNA SNAPSHOT ";
+
+/// STRIASNAPSHOTEDL: `write(tl, title)` followed by each kept version's own text (see the block comment); with nothing kept,
+/// `write`'s bytes.
+pub fn write_kept(tl: &Timeline, title: &str, kept: &[(String, Timeline)]) -> Result<String, EdlError> {
+    let mut s = write(tl, title)?;
+    for (name, t) in kept {
+        let q = quote(name);
+        for l in write(t, "snapshot")?.lines().filter(|l| !l.trim().is_empty()) {
+            s.push_str(SNAPSHOT_LINE);
+            s.push_str(&q);
+            s.push(' ');
+            s.push_str(l);
+            s.push('\n');
+        }
+    }
+    Ok(s)
+}
+
+/// STRIASNAPSHOTEDL: the kept versions a document carries, in file order, each body read by [`parse`]. A malformed quoted
+/// name, no text after it, or a name seen again after another version's lines is `Syntax` at that line; a body's own error
+/// passes through, its line counted inside that version's text.
+pub fn parse_kept(text: &str, fps_if_absent: u32) -> Result<Vec<(String, Timeline)>, EdlError> {
+    let mut groups: Vec<(String, String)> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let Some(r) = raw.trim().strip_prefix(SNAPSHOT_LINE) else { continue };
+        let bad = || EdlError::Syntax { line };
+        let (name, rest) = unquote_head(r).ok_or_else(bad)?;
+        let rest = rest.strip_prefix(' ').filter(|x| !x.trim().is_empty()).ok_or_else(bad)?;
+        if groups.last().is_some_and(|(n, _)| *n == name) {
+            if let Some((_, body)) = groups.last_mut() {
+                body.push_str(rest);
+                body.push('\n');
+            }
+        } else if groups.iter().any(|(n, _)| *n == name) {
+            return Err(bad());
+        } else {
+            groups.push((name, format!("{rest}\n")));
+        }
+    }
+    groups.into_iter().map(|(n, body)| parse(&body, fps_if_absent).map(|t| (n, t))).collect()
+}
+// ---- STRIATRACKLOCKEMPTY (LEDGER SR9946): an empty trailing track's LOCK / MUTE / SOLO / TGAIN lines are written (named tail block) ----
+// The header writers (SR9200's `lock_lines`, SR837 / SR864's `carried_ch`) wrote a track's line only when a track of its
+// kind at or after it holds a clip, because the reader once made tracks only up to the highest channel an event names.
+// Since SR856 the `* UNA TRACKS` line is written exactly when a kind has an empty trailing track and the reader takes it as
+// a floor, so EVERY track is re-created; this is the one predicate both writers read (NLE-TRACK-LOCK-EMPTY,
+// NLE-TRACKS-FLAGS). `tracks_line` is SR856's own test, called, not copied.
+
+/// STRIATRACKLOCKEMPTY: the reader re-creates track `ti` (a track of its kind at or after it holds a clip, or the header
+/// carries `* UNA TRACKS`); `false` for no such track.
+fn recreated(tl: &Timeline, ti: usize) -> bool {
+    let Some(t) = tl.tracks.get(ti) else { return false };
+    tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty()) || !tracks_line(tl).is_empty()
+}
+
+// ---- STRIAEXPORTPRESETOPTS (LEDGER SR9917): the knob preset's word on its own `* UNA EXPORTKNOB` line (named tail block) ----
+// `* UNA EXPORTKNOB "<name>" <word>` is the knob preset's word ([`crate::ExportPreset::knob`], a name of
+// [`crate::export_presets::PRESETS`]) the saved export ran with, written directly after that preset's `* UNA EXPORT` line
+// and only when a word is kept, so every document without one writes byte for byte as before (the `* UNA EXPORT` line and
+// its parser are unchanged). The name is read by the one quote reader [`unquote_head`], the word by the one lookup
+// [`crate::export_presets::preset_named`]. A syntax error: a name no `* UNA EXPORT` line has named yet, an unknown or
+// missing word, trailing text, or a second knob line for one name. An older build skips the line as an unknown comment
+// and runs the preset at the default encoder settings.
+
+/// STRIAEXPORTPRESETOPTS: a `* UNA EXPORTKNOB` line applied to the preset of its name; any other line is left alone.
+fn export_knob_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA EXPORTKNOB ") else { return Ok(()) };
+    let bad = || EdlError::Syntax { line };
+    let (name, rest) = unquote_head(r).ok_or_else(bad)?;
+    let word = rest.strip_prefix(' ').ok_or_else(bad)?;
+    let knob = crate::export_presets::preset_named(word).ok_or_else(bad)?;
+    let p = tl.export_presets.iter_mut().find(|p| p.name == name).ok_or_else(bad)?;
+    if p.knob.is_some() {
+        return Err(bad());
+    }
+    p.knob = Some(String::from(knob.name));
+    Ok(())
+}
+
+/// STRIAEXPORTPRESETOPTS: the preset's `* UNA EXPORTKNOB` line (empty with no word kept).
+fn export_knob_line(p: &crate::ExportPreset) -> String {
+    p.knob.as_ref().map(|w| format!("* UNA EXPORTKNOB {} {w}\n", quote(&p.name))).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod striaexportpresetopts_tests {
+    use super::*;
+    use crate::{Clip, ExportPreset, Kind, PresetRange, Timeline};
+
+    fn cut() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl
+    }
+
+    fn preset(name: &str, knob: Option<&str>) -> ExportPreset {
+        ExportPreset { name: String::from(name), dir: String::from("/d"), fmt: String::from("h264"), audio: String::from("aac:64"), range: PresetRange::Whole, knob: knob.map(String::from) }
+    }
+
+    /// STRIAEXPORTPRESETOPTS M3: two presets, one with a knob word and one without: the knob line follows its own preset's
+    /// EXPORT line only, the document parses back equal and rewrites byte-equal; with no word kept no knob line is written
+    /// and the text is the same as the plain preset's (byte-identical to the documents before this line existed).
+    #[test]
+    fn striaexportpresetopts_knob_round_trip() {
+        let tl = cut().put_export_preset(preset("P \"x\"", Some("proxy"))).unwrap().put_export_preset(preset("Q", None)).unwrap();
+        let s = write(&tl, "T").unwrap();
+        let want = "* UNA EXPORT \"P \\\"x\\\"\" h264 aac:64 all \"/d\"\n* UNA EXPORTKNOB \"P \\\"x\\\"\" proxy\n* UNA EXPORT \"Q\" h264 aac:64 all \"/d\"\n";
+        assert!(s.contains(want), "{s}");
+        let back = parse(&s, 25).unwrap();
+        assert_eq!(back, tl);
+        assert_eq!(write(&back, "T").unwrap(), s);
+        let plain = cut().put_export_preset(preset("Q", None)).unwrap();
+        let p = write(&plain, "T").unwrap();
+        assert!(!p.contains("EXPORTKNOB"), "{p}");
+        assert!(p.contains("* UNA EXPORT \"Q\" h264 aac:64 all \"/d\"\n"), "{p}");
+        assert_eq!(parse(&p, 25).unwrap(), plain);
+    }
+
+    /// STRIAEXPORTPRESETOPTS M3: a malformed knob line is refused by name at its own line.
+    #[test]
+    fn striaexportpresetopts_bad_knob_lines_refused() {
+        let head = write(&cut(), "T").unwrap();
+        let with = |l: &str| head.replacen("* UNA FPS 25\n", &format!("* UNA FPS 25\n* UNA EXPORT \"A\" png wav all \"/d\"\n{l}\n"), 1);
+        for bad in ["* UNA EXPORTKNOB \"B\" proxy", "* UNA EXPORTKNOB \"A\" fast", "* UNA EXPORTKNOB \"A\" proxy x", "* UNA EXPORTKNOB \"A\" ",
+                    "* UNA EXPORTKNOB \"A\"", "* UNA EXPORTKNOB A proxy"] {
+            assert_eq!(parse(&with(bad), 25), Err(EdlError::Syntax { line: 5 }), "{bad}");
+        }
+        let twice = with("* UNA EXPORTKNOB \"A\" web\n* UNA EXPORTKNOB \"A\" proxy");
+        assert_eq!(parse(&twice, 25), Err(EdlError::Syntax { line: 6 }));
+        let before = head.replacen("* UNA FPS 25\n", "* UNA FPS 25\n* UNA EXPORTKNOB \"A\" web\n* UNA EXPORT \"A\" png wav all \"/d\"\n", 1);
+        assert_eq!(parse(&before, 25), Err(EdlError::Syntax { line: 4 }), "a name no EXPORT line has named yet");
+        let ok = parse(&with("* UNA EXPORTKNOB \"A\" web"), 25).unwrap();
+        assert_eq!(ok.export_preset("A").and_then(|p| p.knob.as_deref()), Some("web"));
     }
 }

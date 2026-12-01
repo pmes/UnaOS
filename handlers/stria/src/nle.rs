@@ -106,7 +106,7 @@ pub enum RenderError {
     NoStream(SourceId, Kind),
     Demux(String),
     Decode(String),
-    /// A frame's size differs from the project's.
+    /// A frame's size differs from the project's (no longer raised by the render: SR9926 fits such a reel).
     Size { src: SourceId, width: u32, height: u32 },
     /// An audio stream's channel count differs from the project's (NLE4: a rate is resampled).
     Format { src: SourceId, rate: u32, channels: u16 },
@@ -406,6 +406,7 @@ struct Aud {
     done: bool,
     /// NLE4B: the windowed-sinc converter (its table) for the last output rate asked of `take_at`.
     rs: Option<resample::Sinc>,
+    kept: Option<Kept>, // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch clip's stretch stream on this slot (file tail)
 }
 
 impl Aud {
@@ -421,7 +422,7 @@ impl Aud {
         let mut cursor = m.demux.share();
         cursor.seek_track(i, origin + key_ns);
         let ch = channels.max(1) as usize;
-        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None })
+        Ok(Aud { src, origin, track_id: track.id, rate, ch, cursor, dec, buf: Vec::new(), buf_at: 0, started: false, done: false, rs: None, kept: None })
     }
     /// Source samples `start..start + n`, interleaved (sample-exact; a hole in the stream is silence).
     fn take(&mut self, start: i64, n: i64) -> Result<Vec<f32>, RenderError> {
@@ -494,31 +495,9 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
     let on = tl.playing(); let tl: &Timeline = &on; let steps = schedule(tl, range.clone(), &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the length check reads each sequence reel's effective rate (file tail); STRIACLIPOFFMORE (SR9219): ONE playing view per render (timeline_core `Timeline::playing`): the schedule, the audio runs and the render's own reads
     let runs = audio_runs(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?; // STRIASEQFACE (SR9088): the same length check (file tail)
     let mut r = RenderReport::default();
-    let mut afmt: Option<(u32, u16)> = None;
-    for s in &steps {
-        let Some(src) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue }; // NLE3cBLACK: a to-black step sizes by its outgoing
-        if titled(tl, src) || seq_size(sources, src, s.kind, &mut r) { continue; } let m = sources.get(src)?; // STRIATITLECLIP (SR828): a title sizes no frame (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence sizes by its first file's header (file tail)
-        match s.kind {
-            Kind::Video if r.width == 0 => {
-                if let Some(i) = m.video {
-                    let t = &m.demux.tracks()[i];
-                    (r.width, r.height) = (t.width, t.height);
-                }
-            }
-            Kind::Audio if afmt.is_none() => {
-                if let Some(i) = m.audio {
-                    let t = &m.demux.tracks()[i];
-                    afmt = Some((t.sample_rate, t.channels.max(1)));
-                }
-            }
-            _ => {}
-        }
-    }
+    let afmt = format_walk(tl, &steps, sources, &mut r)?; // STRIAAACRATECAPFACE (SR9871): the format walk, ONE fn the face's export check asks too (file tail)
     title_size(tl, sources, &steps, &mut r); if r.width == 0 && steps.iter().find(|s| s.kind == Kind::Video).is_some_and(|s| sink.frame_wanted(s.out_t)) { // STRIATITLECLIP (SR828): a title-only range's size (file tail); STRIALOUDNESSNEXT (SR995): only a sink that wants the first video frame is refused (file tail)
         return Err(RenderError::NoSize);
-    }
-    if sources.audio_rate > 0 {
-        afmt = afmt.map(|(_, ch)| (sources.audio_rate, ch));
     }
     if let Some((rate, ch)) = afmt {
         (r.rate, r.channels) = (rate, ch);
@@ -630,7 +609,8 @@ fn mix_run(
             *seeks += 1;
         }
         let start = samples(tl.tb.to_ns(l.src_t), rate);
-        let pcm = match take_reversed(tl, run, li, sources, slot, rate, ch, n, seeks)? { Some(p) => p, None => take_rated(tl, run, li, slot.as_mut().expect("opened above"), start, n, rate)? }; // STRIASPEEDREVERSE (SR9067): a reversed layer read forward and reversed (file tail); STRIACLIPSPEED (SR829): a rated clip's layer through the same Sinc at the effective rate (file tail)
+        let kept = take_kept(tl, run, li, sources, slot, rate, ch, n, seeks)?; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer re-opens its slot before the run's own tick and is stretched (file tail)
+        let pcm = match kept { Some(p) => p, None => match take_reversed(tl, run, li, sources, slot, rate, ch, n, seeks)? { Some(p) => p, None => take_rated(tl, run, li, slot.as_mut().expect("opened above"), start, n, rate)? } }; // STRIASPEEDPITCHPRESERVE (SR9921): a kept-pitch layer first (file tail); STRIASPEEDREVERSE (SR9067): a reversed layer read forward and reversed (file tail); STRIACLIPSPEED (SR829): a rated clip's layer through the same Sinc at the effective rate (file tail)
         mix_into(&mut acc, &pcm, l, n, ch.max(1) as usize);
         if let Some(t) = taps.as_mut() {
             mix_into(&mut t[l.track], &pcm, l, n, ch.max(1) as usize); // NLE4C: the same terms, the master acc untouched
@@ -903,7 +883,7 @@ fn src_rgba(sources: &Sources, src: SourceId, f: &Frame, run: Option<&Track>) ->
 /// the reel's first size, the size the project takes) is LETTERBOXED into the reel's size by the editor's ONE fit,
 /// `timeline_core::view::Canvas::blit_fit` (aspect kept, centred, over the preview band's black `FIELD`), with one
 /// `[STRIA] :: nle size switch reel=<id> <W>x<H>-><w>x<h> scaled` line each time the run `run` sees its frame size change to
-/// a size other than the reel's. A reel whose own size is not the project's stays [`RenderError::Size`].
+/// a size other than the reel's. A reel whose own size is not the project's is fitted into the project's size by the same fit (STRIAFITHOSTREEL SR9926, `timeline_core::reel_box`; line `nle size fit`).
 /// NLESIZEPOLICY (LEDGER SR394): `fit` is the reel's [`SizePolicy`] ([`reel_fit`]): Letterbox as above, Fill / Stretch
 /// through the same painter's `Canvas::blit_policy` (` fit=<name>` appended to the line), Adopt hands the frame on at its own
 /// size (`[STRIA] :: nle size switch reel=<id> <W>x<H> adopted`); returns the RGBA and its size.
@@ -915,25 +895,23 @@ fn reel_rgba(sources: &Sources, src: SourceId, f: &Frame, run: &mut Option<Vid>,
     if now == (w, h) {
         return Ok((graded(g, src_rgba(sources, src, f, rt)), w, h));
     }
-    if reel != (w, h) {
-        return Err(RenderError::Size { src, width: now.0, height: now.1 });
-    }
+    let bx = timeline_core::reel_box(reel, (w, h)); // STRIAFITHOSTREEL (SR9926): a reel whose first size is not the project's is placed in the project's box, not refused (file tail of timeline_core lib.rs)
     let rgba = graded(g, src_rgba(sources, src, f, rt)); let fit = proxy_fit(fit, rt, reel); // STRIAPROXYMORE (SR979): a proxied run's frame up-fits to the reel under Adopt (file tail)
     if fit == SizePolicy::Adopt {
         if last != Some(now) {
-            log::info!("[STRIA] :: nle size switch reel={} {}x{} adopted", src.0, now.0, now.1);
+            log::info!("[STRIA] :: nle size {} reel={} {}x{} adopted", if reel == bx { "switch" } else { "fit" }, src.0, now.0, now.1);
         }
         return Ok((rgba, now.0, now.1));
     }
     if last != Some(now) {
         let tok = if fit == SizePolicy::Letterbox { String::new() } else { format!(" fit={}", fit.name()) };
-        log::info!("[STRIA] :: nle size switch reel={} {}x{}->{}x{} scaled{}", src.0, now.0, now.1, reel.0, reel.1, tok);
+        log::info!("[STRIA] :: nle size {} reel={} {}x{}->{}x{} scaled{}", if reel == bx { "switch" } else { "fit" }, src.0, now.0, now.1, bx.0, bx.1, tok);
     }
     use timeline_core::view::{Canvas, FIELD, Order, Still};
-    let mut c = Canvas::new(reel.0, reel.1, Order::Rgba);
-    c.rect(0, 0, reel.0 as i64, reel.1 as i64, FIELD);
-    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, reel.0, reel.1, fit);
-    Ok((c.px, reel.0, reel.1))
+    let mut c = Canvas::new(bx.0, bx.1, Order::Rgba);
+    c.rect(0, 0, bx.0 as i64, bx.1 as i64, FIELD);
+    c.blit_policy(&Still { width: now.0, height: now.1, rgba }, 0, 0, bx.0, bx.1, fit);
+    Ok((c.px, bx.0, bx.1))
 }
 
 /// NLESIZEPOLICY (LEDGER SR394): source `src`'s size policy on `tl` (absent: Letterbox). `alone` is false inside a
@@ -1195,7 +1173,7 @@ impl Sources {
 // The run's start is the layer's exact `src_t` at `eff`, so the < 1 Hz rounding of `eff` never accumulates past a run. A
 // crossfade's UNDER layer and a fade-to-silence tail play the outgoing's rate at its rate (STRIACLIPSPEEDTHREESTRIAREVERSERATE SR9031:SR9152src_atpast its end). The video needs no
 // arm: the schedule names `src_at(t)` and `Vid::show` decodes and drops forward (rate > 1) or holds the last frame (rate < 1).
-// A pitch-preserving stretch is owed (NLE-SPEED-PITCH-PRESERVE).
+// A clip with `keep_pitch` is read at 1x and time-stretched instead (STRIASPEEDPITCHPRESERVE SR9921, file tail).
 /// STRIACLIPSPEED: layer `li`'s `n` output samples at `rate`: exactly `take_at(start, n, rate)` at 1x, else `take_at` at the
 /// effective rate from the layer's `src_t`.
 #[allow(clippy::too_many_arguments)]
@@ -2444,7 +2422,7 @@ impl Seq {
         if !hold {
             return n;
         }
-        (self.first..=n).rev().chain(n.saturating_add(1)..=self.last).find(|&m| self.usable(m)).unwrap_or(n) // STRIASEQHOLESMORE (SR9159): down, then up, over usable files (file tail)
+        timeline_core::seq::hold_pick(n, self.first, self.last, true, |m| self.usable(m)) // STRIASEQHOLESLIFT (SR9875): THE walk is timeline_core's, the Player's too (file tail); STRIASEQHOLESMORE (SR9159): down, then up, over usable files (file tail)
     }
 }
 
@@ -2492,10 +2470,11 @@ impl Seq {
 impl Sources {
     /// STRIASEQPATH: open source `s` from the document's pattern (`* UNA SEQPATH`) through [`Sources::add_sequence`]:
     /// `None` when the document names none; `Some(true)` opened; `Some(false)` refused, the refusal `<reel>: <why>` kept for
-    /// [`Sources::seq_lost`] and the reel left empty (the document still loads).
+    /// [`Sources::seq_lost`] and the reel left empty (the document still loads); files whose frame size is not the
+    /// document's `seq_size` are refused too ([`Sources::seq_doc_size`], STRIASEQSIZELOAD SR9953).
     pub fn add_doc_sequence(&mut self, s: &timeline_core::Source) -> Option<bool> {
         let p = s.seq_path.clone()?;
-        match self.add_sequence(s.id, &p) {
+        match self.add_sequence(s.id, &p).map_err(|e| e.to_string()).and_then(|()| self.seq_doc_size(s)) { // STRIASEQSIZELOAD (SR9953): the opened files against the document's size (file tail)
             Ok(()) => Some(true),
             Err(e) => {
                 log::warn!("[STRIA] :: nle seq reel={} lost: {e}", s.reel);
@@ -2525,7 +2504,7 @@ type SeqSkipped = std::sync::Mutex<Vec<(u64, SeqStamp)>>;
 /// STRIASEQHOLESMORE: at most this many skipped files recorded per sequence reel.
 const SEQ_SKIPPED: usize = 16;
 /// STRIASEQHOLESMORE: at most this many unreadable files one frame pick walks past before it refuses.
-const SEQ_HOLD_TRIES: usize = 8;
+#[allow(dead_code)] const SEQ_HOLD_TRIES: usize = timeline_core::seq::HOLD_TRIES; // STRIASEQHOLESLIFT (SR9875): the bound is timeline_core's, the Player's too (`seq::hold_next` applies it; the name stays for the docs and the fold)
 
 /// STRIASEQHOLESMORE: the file number sequence reel `q` (source `src`) shows at source tick `src_t`: the tick at the reel's
 /// effective rate, [`RenderError::Short`] past the last file, then [`Seq::present`] under the model's hole policy. THE pick
@@ -2544,9 +2523,9 @@ fn seq_frame_hold(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: 
     let mut tries = 0;
     loop {
         match seq_frame(tl, sources, run, src, src_t) {
-            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if tries < SEQ_HOLD_TRIES => {
+            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if seq_hold_more(tl, sources, q, src, src_t, tries) => { // STRIASEQHOLESLIFT (SR9875): timeline_core's `seq::hold_next` decides the next try, bound `SEQ_HOLD_TRIES` (file tail)
                 let n = seq_file(tl, sources, q, src, src_t)?;
-                if !q.skip(src, n, &e) {
+                if let Err(e) = q.hold_step(src, n, e) { // STRIASEQHOLESUPFAIL (SR9858): a missing pick is not recorded; no file left names the range (file tail)
                     return Err(e);
                 }
                 tries += 1;
@@ -2563,8 +2542,7 @@ impl Seq {
         if std::fs::metadata(&p).is_err() {
             return false;
         }
-        let st = seq_stamp(&p);
-        !self.skipped.lock().is_ok_and(|g| g.contains(&(m, st)))
+        !self.skipped_at(m) // STRIASEQHOLESLIFT (SR9875): the one recorded test (file tail)
     }
     /// STRIASEQHOLESMORE: record file number `n` (reel `src`) as skipped at its current stamp after failure `e`; `true` when newly
     /// recorded (logged once), `false` when it already was (no progress).
@@ -2632,7 +2610,7 @@ impl Sources {
             for c in &tr.clips {
                 let Some(q) = self.seq(c.src).filter(|_| tl.source(c.src).is_some_and(|s| s.seq_holes)) else { continue };
                 let r = self.seq_rate_in(tl, c.src);
-                let mut last: Option<(u64, Option<timeline_core::view::TickMark>)> = None; let mut serve: Option<u64> = None; // STRIASEQHOLESALL (SR9194): the kind per file and the file the last hold pick showed (file tail)
+                let mut last: Option<(u64, Option<timeline_core::view::TickMark>)> = None; let mut serve: Option<Option<u64>> = None; // STRIASEQHOLESUPFAIL (SR9858): `Some(None)` once the walk found no usable file; STRIASEQHOLESALL (SR9194): the kind per file and the file the last hold pick showed (file tail)
                 for t in c.at.max(ticks.start)..c.end().min(ticks.end) {
                     let Some(n) = q.own_file(c.src_in + (t - c.at), r) else { continue };
                     let hole = match last {
@@ -2675,10 +2653,11 @@ pub fn seq_doc_rel_path(p: &str, doc: &std::path::Path) -> String {
     }
 }
 
-/// STRIASEQRELINK: `tl` with every source's `seq_path` through [`seq_doc_rel_path`] (what the face's save writes, after
+/// STRIASEQRELINK: `tl` with every source's `seq_path` (and STRIAWATCHRELINKSAVE: `media_path`) through [`seq_doc_rel_path`] (what the face's save writes, after
 /// [`Sources::seq_rated`]); lost reels too.
 pub fn seq_doc_rel(mut tl: Timeline, doc: &std::path::Path) -> Timeline {
     for s in tl.sources.iter_mut() {
+        s.media_path = s.media_path.take().map(|p| seq_doc_rel_path(&p, doc)); // STRIAWATCHRELINKSAVE (SR9931): a relinked movie reel's file by the same rule (file tail)
         if let Some(p) = s.seq_path.take() {
             s.seq_path = Some(seq_doc_rel_path(&p, doc));
         }
@@ -2691,7 +2670,7 @@ pub fn seq_doc_rel(mut tl: Timeline, doc: &std::path::Path) -> Timeline {
 pub fn seq_doc_resolve(s: &timeline_core::Source, doc: &std::path::Path) -> timeline_core::Source {
     let mut out = s.clone();
     if let Some(p) = out.seq_path.as_deref().filter(|p| !p.starts_with('/')) {
-        out.seq_path = Some(format!("{}/{p}", seq_doc_dir(doc)));
+        out.seq_path = Some(seq_doc_join(p, doc)); // STRIASEQRELINKDOCREL (SR9942): the one join, shared with the face's `seq` / `seq-relink` words (file tail)
     }
     out
 }
@@ -2717,7 +2696,7 @@ impl Sources {
                 if len != s.duration {
                     Some(format!("{len} ticks of files, the reel is {}", s.duration))
                 } else {
-                    old.as_ref().map(|o| (o.1.w, o.1.h)).or(s.seq_size).filter(|&o| o != (q.w, q.h)).map(|(ow, oh)| format!("{}x{} frames, the reel is {ow}x{oh}", q.w, q.h)) // STRIASEQRELINKUNDO (SR9196): a lost reel against the document's size
+                    old.as_ref().map(|o| (o.1.w, o.1.h)).or(s.seq_size).and_then(|o| seq_size_why((q.w, q.h), o)) // STRIASEQRELINKUNDO (SR9196): a lost reel against the document's size; STRIASEQSIZELOAD (SR9953): the one text (file tail)
                 }
             }
         };
@@ -2843,13 +2822,13 @@ impl Seq {
     /// STRIASEQHOLESALL: own file `n`'s mark under hold (`None`: usable, and `serve` becomes `n`). `serve` is the file the clip's
     /// last pick showed, at a lower own file: above `n`, the tick is served forward; below, a usable file lies under `n`; none
     /// yet, [`Seq::present`] walks once and `serve` keeps its answer.
-    fn tick_mark(&self, n: u64, serve: &mut Option<u64>) -> Option<timeline_core::view::TickMark> {
+    fn tick_mark(&self, n: u64, serve: &mut Option<Option<u64>>) -> Option<timeline_core::view::TickMark> { // STRIASEQHOLESUPFAIL (SR9858): the memo tells a failed walk (file tail)
         let Some(skipped) = self.hole(n) else {
-            *serve = Some(n);
+            *serve = Some(Some(n)); // STRIASEQHOLESUPFAIL (SR9858): a usable own file serves itself (file tail)
             return None;
         };
-        let m = *serve.get_or_insert_with(|| self.present(n, true));
-        Some(timeline_core::view::TickMark { skipped, forward: m > n })
+        let m = *serve.get_or_insert_with(|| self.served(n)); // STRIASEQHOLESUPFAIL (SR9858): THE walk's answer, `None` when no file serves (file tail)
+        Some(timeline_core::view::TickMark { skipped, forward: m.is_some_and(|m| m > n), unserved: m.is_none() }) // STRIASEQHOLESUPFAIL (SR9858): an unserved tick named (file tail)
     }
 }
 
@@ -2908,7 +2887,7 @@ impl Sources {
 // `export-preset save` stores its directory made absolute and, when the face has a document, relative to the document's
 // folder when under it ([`preset_store_dir`]); `export-preset run` reads a relative one back against that folder
 // ([`preset_doc_resolve`]), so a project folder can move and its presets still export beside it. ONE path rule: these
-// fns have the SAME behaviour as STRIASEQRELINK's `seq_doc_dir` / `seq_doc_rel_path` / `seq_doc_resolve` (branch
+// fns have the SAME behaviour (but the folder itself, stored `.`, which a sequence pattern never is: STRIAEXPORTPRESETDIRSELF SR9882) as STRIASEQRELINK's `seq_doc_dir` / `seq_doc_rel_path` / `seq_doc_resolve` (branch
 // exec-rmbp-striaseqrelink); the fold keeps one.
 
 /// STRIAEXPORTPRESETDIR: the absolute folder of the document `doc` (its parent joined onto the current directory when
@@ -2921,11 +2900,12 @@ fn preset_doc_dir(doc: &std::path::Path) -> String {
 }
 
 /// STRIAEXPORTPRESETDIR: directory `p` as the document `doc` writes it: the remainder when `p` lies under the document's
-/// folder, else `p` unchanged (a relative `p` is the document's text already).
+/// folder, the folder itself `.` (STRIAEXPORTPRESETDIRSELF SR9882), else `p` unchanged (a relative `p` is the document's text already).
 pub fn preset_doc_rel_path(p: &str, doc: &std::path::Path) -> String {
     let dir = format!("{}/", preset_doc_dir(doc));
     match p.strip_prefix(dir.as_str()) {
         Some(rest) if !rest.is_empty() => String::from(rest),
+        _ if p.trim_end_matches('/') == dir.trim_end_matches('/') => String::from("."), // STRIAEXPORTPRESETDIRSELF (SR9882): the document's own folder is `.`, so a moved project runs into its new folder
         _ => String::from(p),
     }
 }
@@ -2942,9 +2922,10 @@ pub fn preset_store_dir(dir: &std::path::Path, doc: Option<&std::path::Path>) ->
 }
 
 /// STRIAEXPORTPRESETDIR: a preset's stored directory `p` as the run takes it: a relative one joined onto the document
-/// `doc`'s folder; an absolute one, or any with no document, as stored.
+/// `doc`'s folder (`.` is the folder itself, STRIAEXPORTPRESETDIRSELF SR9882); an absolute one, or any with no document, as stored.
 pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
+        Some(doc) if p == "." => Some(preset_doc_dir(doc)).filter(|d| !d.is_empty()).unwrap_or_else(|| String::from("/")), // STRIAEXPORTPRESETDIRSELF (SR9882): `.` reads back as the document's folder (`/` for a document at the root)
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
     }
@@ -2978,4 +2959,271 @@ impl Sources {
         self.tb = tb;
         tl.tb = tb;
     }
+}
+
+// ---- STRIASPEEDPITCHPRESERVE (LEDGER SR9921): a kept-pitch clip read at 1x and time-stretched, beside take_reversed (named tail block) ----
+// A layer whose covering clip (`AudioRun::layer_clip`) has `keep_pitch` at a speed other than 1x is read at 1x and the
+// project rate through THE `Aud::take_at` and stretched by audio_core's ONE time stretch (`stretch::Wsola`, a time-domain
+// WSOLA, through the import Stria already uses), so it covers the clip's source span at its speed with its pitch kept.
+// THE MAP: output sample x of the clip is source sample s_in + round((x - oc) * q / 0x1_0000) (oc / s_in: the clip's `at` /
+// `src_in` in project samples). A run that continues the slot's stream (same clip, same speed, starting where the last run
+// ended) pulls on. Any other run starts a FRESH stream anchored on a 1 s output grid from the clip's start, primed 40 ms of
+// output before the anchor (never before `src_in`), the output before the run's own first sample discarded: so the face's
+// one-tick play renders recompute the same stream inside each second (one join a second, NLE-SPEED-PITCH-LIVE owed). The
+// fresh stream needs source before the run's own tick, so the slot is RE-OPENED here at the keyframe at or before the
+// primed start (+1 seek), which is why the kept read lives in `mix_run` beside `take_reversed`, not in `take_rated`.
+// Seeks: a fresh stream adds one to the render's count (a one-tick play render of a kept clip: one more than at tape
+// pitch; an export: one for the first run, none while it continues). The source is read in `KEPT_CHUNK` frames, real up to
+// `src_out`, zeros past it. A slot that last served a kept stream holds a read-ahead position (up to a chunk past what was
+// heard) that a plain run must not read from: the next non-kept layer on that slot re-opens it at its own keyframe (+1
+// seek), exactly as `mix_run` opens one. An under layer or a handle past the clip's end has no covering clip (`layer_clip`
+// is None) and is heard at tape pitch (NLE-SPEED-PITCH-HANDLE owed).
+use gneiss_pal::dsp::audio::stretch::Wsola;
+
+/// STRIASPEEDPITCHPRESERVE: the source frames a kept stream reads at a time.
+const KEPT_CHUNK: i64 = 4096;
+
+/// STRIASPEEDPITCHPRESERVE: one slot's kept-pitch stream: the stretch, the clip it plays (speed, `at` and `src_in` in
+/// project samples), the next 1x source sample to read, the output sample the next run must start at, and stretched
+/// frames pulled but not yet heard.
+struct Kept {
+    w: Wsola,
+    q: u32,
+    oc: i64,
+    s_in: i64,
+    next: i64,
+    out_next: i64,
+    out: Vec<f32>,
+}
+
+/// STRIASPEEDPITCHPRESERVE: `v / 0x1_0000`, rounded half away from zero.
+fn kept_q16(v: i128) -> i64 {
+    (if v >= 0 { (v + 0x8000) >> 16 } else { -((-v + 0x8000) >> 16) }) as i64
+}
+
+/// STRIASPEEDPITCHPRESERVE: THE MAP: the source sample output sample `x` of the clip at `oc` / `s_in` hears at speed `q`.
+fn kept_map(x: i64, oc: i64, s_in: i64, q: u32) -> i64 {
+    s_in + kept_q16((x - oc) as i128 * q as i128)
+}
+
+/// STRIASPEEDPITCHPRESERVE: layer `li`'s `n` output samples when its covering clip keeps its pitch at a speed other than 1x
+/// (see the block comment); `None` otherwise, after re-opening a slot that last served a kept stream at the layer's own
+/// keyframe so the plain read that follows starts clean.
+#[allow(clippy::too_many_arguments)]
+fn take_kept(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: &mut Option<Aud>, rate: u32, ch: u16, n: i64, seeks: &mut u64) -> Result<Option<Vec<f32>>, RenderError> {
+    let l = run.layers[li];
+    let q = run.layer_rate(tl, li);
+    let Some(c) = run.layer_clip(tl, li).filter(|c| c.keep_pitch && q != 0x1_0000 && q != 0) else {
+        if slot.as_ref().is_some_and(|a| a.kept.is_some()) {
+            let key = sources.keyframe_ns(l.src, Kind::Audio, tl.tb.to_ns(l.src_t)).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
+            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
+            *seeks += 1;
+        }
+        return Ok(None);
+    };
+    let chn = ch.max(1) as usize;
+    let n = n.max(0);
+    let oc = samples(tl.tb.to_ns(c.at), rate);
+    let s_in = samples(tl.tb.to_ns(c.src_in), rate);
+    let s_out = samples(tl.tb.to_ns(c.src_out), rate);
+    let o = samples(tl.tb.to_ns(run.out_t), rate);
+    let live = slot.as_mut().and_then(|a| a.kept.take()).filter(|k| k.q == q && k.oc == oc && k.s_in == s_in && k.out_next == o);
+    let (mut k, skip) = match live {
+        Some(k) => (k, 0usize),
+        None => {
+            let g = rate.max(1) as i64;
+            let anchor = oc + (o - oc).max(0) / g * g;
+            let s_anchor = kept_map(anchor, oc, s_in, q);
+            let pre = kept_q16((rate / 25) as i128 * q as i128);
+            let in_start = (s_anchor - pre).max(s_in);
+            let back = (((s_anchor - in_start) as i128 * 0x1_0000 + q as i128 / 2) / q as i128) as i64;
+            let at_ns = (in_start as i128 * 1_000_000_000 / rate.max(1) as i128) as i64;
+            let key = sources.keyframe_ns(l.src, Kind::Audio, at_ns).ok_or(RenderError::NoStream(l.src, Kind::Audio))?;
+            *slot = Some(Aud::open(sources.get(l.src)?, l.src, key, ch)?);
+            *seeks += 1;
+            let mut w = Wsola::new(rate, chn as u16);
+            w.set_rate(q as f64 / 65536.0);
+            (Kept { w, q, oc, s_in, next: in_start, out_next: o, out: Vec::new() }, ((o - anchor) + back).max(0) as usize)
+        }
+    };
+    let a = slot.as_mut().expect("opened above or by mix_run");
+    let want = (skip + n as usize) * chn;
+    while k.out.len() < want {
+        let real = (s_out - k.next).clamp(0, KEPT_CHUNK);
+        let mut pcm = if real > 0 { a.take_at(k.next, real, rate)? } else { Vec::new() };
+        pcm.resize(KEPT_CHUNK as usize * chn, 0.0);
+        k.w.push(&pcm);
+        k.next += KEPT_CHUNK;
+        k.w.pull(&mut k.out);
+    }
+    k.out.drain(..skip * chn);
+    let pcm: Vec<f32> = k.out.drain(..n as usize * chn).collect();
+    k.out_next = o + n;
+    a.kept = Some(k);
+    Ok(Some(pcm))
+}
+
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked movie reel's file read back from the document (named tail block) ----
+// The face's `relink` keeps a movie reel's new file on the document (timeline_core `Source::media_path`, `* UNA MEDIAPATH`);
+// the save writes it through STRIASEQRELINK's ONE path rule ([`seq_doc_rel`]: relative when under the document's folder,
+// else absolute) and the loaders read it back here against that folder ([`seq_doc_dir`]), stria-view's `load` as a
+// `--src` it was not given and the face's watch as a reel path.
+
+/// STRIAWATCHRELINKSAVE: each source of `tl` with a document file, as (reel, path): a relative path joined onto the
+/// document `doc`'s folder, an absolute one as written.
+pub fn media_doc_paths(tl: &Timeline, doc: &std::path::Path) -> Vec<(String, String)> {
+    tl.sources.iter().filter_map(|s| {
+        let p = s.media_path.as_deref()?;
+        let abs = if p.starts_with('/') { String::from(p) } else { format!("{}/{p}", seq_doc_dir(doc)) };
+        Some((s.reel.clone(), abs))
+    }).collect()
+}
+// ---- STRIASEQHOLESUPFAIL (LEDGER SR9858): a hold no file serves (named tail block) ----
+// NLE-SEQ-HOLES-UPFAIL. When THE hold walk ([`Seq::present`]) finds no usable file down AND up it hands the hole's own number
+// back; [`Seq::served`] reads that answer as `None` (no second walk), so the strip's mark carries
+// `timeline_core::view::TickMark::unserved` and the clip's memo keeps the failure (no later hole reads as served from below).
+// The render's retry ([`seq_frame_hold`]) goes through [`Seq::hold_step`]: a MISSING pick is never recorded as skipped (the
+// reel line no longer says ` skipped <n>` for a file that is not there), and when no file is left the refusal keeps its
+// variant and own-file text and names the range: `...; hold: no usable file in <first>..=<last>`. Every case with a usable
+// file is unchanged.
+// Fold note (kernel): the Player's `seq_hold_pick` (vplay.rs) gives up with `None` through timeline_core `seq::hold_next`;
+// once the model's hold field reaches it (NLE-SEQ-KERNEL-HOLDFIELD) its refusal should name the range the same way.
+// Fold note (one walk): [`Seq::present`] is the host's own walk beside timeline_core's pure `seq::hold_pick`; folding the host
+// onto the one rule keeps `served` as it is (it reads only the walk's answer).
+
+impl Seq {
+    /// STRIASEQHOLESUPFAIL (LEDGER SR9858): the file THE hold walk serves hole `n` from, `None` when no usable file lies anywhere
+    /// in the reel (the walk hands `n` itself back). Called for a hole only (a usable `n` serves itself).
+    fn served(&self, n: u64) -> Option<u64> {
+        Some(self.present(n, true)).filter(|&m| m != n)
+    }
+    /// STRIASEQHOLESUPFAIL: one retry step of [`seq_frame_hold`] after failure `e` on picked file `n` (reel `src`): a missing pick
+    /// (the walk found nothing usable) is not recorded and refuses through [`Seq::upfail`]; a pick already recorded (no
+    /// progress) refuses the same way; a newly recorded pick is `Ok` (pick again).
+    fn hold_step(&self, src: SourceId, n: u64, e: RenderError) -> Result<(), RenderError> {
+        if std::fs::metadata(self.path(n)).is_err() || !self.skip(src, n, &e) {
+            return Err(self.upfail(e));
+        }
+        Ok(())
+    }
+    /// STRIASEQHOLESUPFAIL: refusal `e` naming the reel's range: a read or decode failure gains
+    /// `; hold: no usable file in <first>..=<last>` (same variant); any other error is handed back unchanged.
+    fn upfail(&self, e: RenderError) -> RenderError {
+        let tail = format!("; hold: no usable file in {}..={}", self.first, self.last);
+        match e {
+            RenderError::Demux(s) => RenderError::Demux(s + &tail),
+            RenderError::Decode(s) => RenderError::Decode(s + &tail),
+            e => e,
+        }
+    }
+}
+// ---- STRIASEQHOLESLIFT (LEDGER SR9875): the hold walk and its bound are timeline_core's (named tail block) ----
+// NLE-SEQ-HOLES-LIFT. [`Seq::present`] walks by timeline_core's `seq::hold_pick`, [`SEQ_HOLD_TRIES`] is `seq::HOLD_TRIES`,
+// and [`seq_frame_hold`] retries a failed pick only while `seq::hold_next` names a next file ([`seq_hold_more`]): the same
+// rule the kernel Player's `seq_hold_pick` loops on. The decision is the old guard's (`tries < SEQ_HOLD_TRIES`) plus the old
+// no-progress refusal (`Seq::skip` false: the pick is the fallback own file, already recorded), taken one step earlier,
+// before the record: the same refusal text, the same skipped record, the same log lines.
+// Fold note (SR9858 striaseqholesupfail, owed NLE-SEQ-HOLES-LIFT-UPFAIL): once both fold, the all-UNDECODABLE reel is refused
+// by this guard (the recorded fallback is the core's bad pick) before `Seq::hold_step`, so it loses SR9858's
+// `; hold: no usable file in <first>..=<last>` tail; the one line that restores it is the fall-through arm of
+// `seq_frame_hold`'s match: `r => return r.map_err(|e| if tries < SEQ_HOLD_TRIES { q.upfail(e) } else { e }),`.
+// Kernel: no line (the Player already calls `seq::hold_next`).
+
+/// STRIASEQHOLESLIFT (LEDGER SR9875): after a read or decode failure with `tries` failures already recorded, `true` when
+/// timeline_core's `seq::hold_next` names a next file for sequence reel `q` (source `src`) at source tick `src_t`: within
+/// [`SEQ_HOLD_TRIES`] and the pick over usable files is not a recorded one. `false` (refuse the failure): past the bound,
+/// nothing usable left, or no own file.
+fn seq_hold_more(tl: &Timeline, sources: &Sources, q: &Seq, src: SourceId, src_t: i64, tries: usize) -> bool {
+    let Some(own) = q.own_file(src_t, sources.seq_rate_in(tl, src)) else { return false };
+    timeline_core::seq::hold_next(own, q.first, q.last, true, tries + 1, |m| q.usable(m), |m| q.skipped_at(m)).is_some()
+}
+
+impl Seq {
+    /// STRIASEQHOLESLIFT (LEDGER SR9875): file number `m` is recorded skipped at its current stamp. The record's own lock, held
+    /// for the lookup only.
+    fn skipped_at(&self, m: u64) -> bool {
+        let st = seq_stamp(&self.path(m));
+        self.skipped.lock().is_ok_and(|g| g.contains(&(m, st)))
+    }
+}
+
+// ---- STRIASEQRELINKDOCREL (LEDGER SR9942): the one join of a relative pattern onto the document's folder (named tail block) ----
+// The loaders ([`seq_doc_resolve`]) and the face's `seq` / `seq-relink` words read a relative sequence pattern against the
+// document's folder through this ONE join, so a word and a load cannot disagree about where a relative pattern lives. With
+// no document the face hands the pattern on as typed (read against the working directory, as before).
+
+/// STRIASEQRELINKDOCREL (SR9942): pattern `p` read against the document `doc`'s folder: an absolute `p` unchanged, a
+/// relative one joined onto [`seq_doc_dir`] (a trailing `@R` rides along in the suffix).
+pub fn seq_doc_join(p: &str, doc: &std::path::Path) -> String {
+    if p.starts_with('/') {
+        String::from(p)
+    } else {
+        format!("{}/{p}", seq_doc_dir(doc))
+    }
+}
+// ---- STRIASEQSIZELOAD (LEDGER SR9953): the document's frame size is checked at load (named tail block) ----
+// THE document open road ([`Sources::add_doc_sequence`]: the loaders and the undo / redo follow `seq_reopen`) compares the
+// opened files' frame size with the size the document's `* UNA SEQPATH` line recorded (`Source.seq_size`), as the relink
+// does; a mismatch drops the just-opened reel, so it reads lost (`seq_lost`, the message row) by the relink's own text
+// ([`seq_size_why`]). A line with no size (an older document, `--src`, the `seq` word) opens as before. Kernel: no line.
+
+/// STRIASEQSIZELOAD: files of frame size `open` against the reel's recorded size `reel`: `None` when equal, else
+/// `<w>x<h> frames, the reel is <ow>x<oh>` (THE one text: [`Sources::seq_relink`] and [`Sources::seq_doc_size`]).
+fn seq_size_why(open: (u32, u32), reel: (u32, u32)) -> Option<String> {
+    (open != reel).then(|| format!("{}x{} frames, the reel is {}x{}", open.0, open.1, reel.0, reel.1))
+}
+
+impl Sources {
+    /// STRIASEQSIZELOAD: source `s`'s opened sequence against the document's `seq_size`: `Ok` with no size on the line or
+    /// no open reel; a mismatch drops the open reel and returns [`seq_size_why`]'s text.
+    fn seq_doc_size(&mut self, s: &timeline_core::Source) -> Result<(), String> {
+        let why = self.seq(s.id).zip(s.seq_size).and_then(|(q, o)| seq_size_why((q.w, q.h), o));
+        match why {
+            None => Ok(()),
+            Some(why) => {
+                self.seqs.retain(|q| q.0 != s.id);
+                Err(why)
+            }
+        }
+    }
+}
+
+// ---- STRIAAACRATECAPFACE (LEDGER SR9871): render's format walk, ONE fn the face asks too (named tail block) ----
+/// [`render`]'s format walk over its `steps`: the first video reel's track sizes `r` (a sequence reel by its first file,
+/// a title sizes nothing), the first audio reel's track gives the mix `(rate, channels)`, then a non-zero
+/// [`Sources::set_audio_rate`] overrides the rate. `None`: no audio step in the range (render then sends no pcm).
+fn format_walk(tl: &Timeline, steps: &[timeline_core::schedule::Step], sources: &Sources, r: &mut RenderReport) -> Result<Option<(u32, u16)>, RenderError> {
+    let mut afmt: Option<(u32, u16)> = None;
+    for s in steps {
+        let Some(src) = s.src.or(s.vmix.and_then(|m| m.src)) else { continue }; // NLE3cBLACK: a to-black step sizes by its outgoing
+        if titled(tl, src) || seq_size(sources, src, s.kind, r) { continue; } let m = sources.get(src)?; // STRIATITLECLIP (SR828): a title sizes no frame (file tail); STRIAIMPORTIMAGESEQUENCE (SR888): a sequence sizes by its first file's header (file tail)
+        match s.kind {
+            Kind::Video if r.width == 0 => {
+                if let Some(i) = m.video {
+                    let t = &m.demux.tracks()[i];
+                    (r.width, r.height) = (t.width, t.height);
+                }
+            }
+            Kind::Audio if afmt.is_none() => {
+                if let Some(i) = m.audio {
+                    let t = &m.demux.tracks()[i];
+                    afmt = Some((t.sample_rate, t.channels.max(1)));
+                }
+            }
+            _ => {}
+        }
+    }
+    if sources.audio_rate > 0 {
+        afmt = afmt.map(|(_, ch)| (sources.audio_rate, ch));
+    }
+    Ok(afmt)
+}
+
+/// The mix format [`render`] would give ticks `range` of `tl`: the same playing view and schedule, then [`format_walk`]
+/// over a scratch report. The face's export verb asks it before any job (`nle_face` STRIAAACRATECAPFACE tail).
+pub fn mix_format(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources) -> Result<Option<(u32, u16)>, RenderError> {
+    let on = tl.playing();
+    let tl: &Timeline = &on;
+    let steps = schedule(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?;
+    format_walk(tl, &steps, sources, &mut RenderReport::default())
 }

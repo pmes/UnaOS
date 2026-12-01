@@ -382,8 +382,8 @@ fn nle5drangesave_the_editors_mark_words_commit_and_write() {
     assert_eq!(st.verb("mark out"), Some(Ok(())));
     assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(15)), 2));
     assert_eq!(edl::write(&st.timeline, "CUT ONE").unwrap(), nle5drangesave_at("* UNA MARK 5 15"));
-    assert_eq!(st.verb("mark out"), Some(Ok(())), "the same marks again");
-    assert_eq!(st.undo_depth(), 2, "commit nothing");
+    assert_eq!(st.verb("mark out"), Some(Ok(())), "STRIAMARKWORDTOGGLE (SR9807): the word at its mark clears it"); assert_eq!(st.timeline.marks, (Some(5), None)); assert!(st.undo());
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(15)), 2), "undo puts the out mark back");
     st.seek(2);
     assert_eq!(st.verb("mark out"), Some(Err(EditError::Marks)));
     assert_eq!(st.timeline.marks, (Some(5), Some(15)), "a refused mark leaves the marks");
@@ -1334,4 +1334,129 @@ fn striatcntsc24edl_reads_and_refuses() {
     let mut df = Timeline::new(30);
     df.tb = ntsc30;
     assert!(!edl::write(&df, "X").expect("30000/1001 writes").contains("UNA NTSC"));
+}
+
+// ---- STRIACLIPTHROUGHMARKSAVE (LEDGER SR9913): the `* UNA THROUGHMARKS` line (named tail block) ----
+
+/// The bare line after `* UNA SOURCEMON` parses onto `through_marks` and writes back byte for byte; CUT reads off and writes
+/// no line; a trailing word and a second line are syntax errors at their lines.
+#[test]
+fn striaclipthroughmarksave_line_round_trips() {
+    let text = nle5drangesave_at("* UNA SOURCEMON B 7\n* UNA THROUGHMARKS");
+    let tl = edl::parse(&text, 25).unwrap();
+    let mut want = cut();
+    want.source_mon = Some((String::from("B"), 7));
+    want.through_marks = true;
+    assert_eq!(tl, want);
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "after the SOURCEMON line, before the blank line");
+    assert!(!edl::parse(CUT, 25).unwrap().through_marks);
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "off: as before");
+    assert_eq!(edl::parse(&nle5drangesave_at("* UNA THROUGHMARKS x"), 25), Err(EdlError::Syntax { line: 6 }), "a trailing word");
+    assert_eq!(edl::parse(&nle5drangesave_at("* UNA THROUGHMARKS\n* UNA THROUGHMARKS"), 25), Err(EdlError::Syntax { line: 7 }), "a second line");
+}
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the kept versions ride the document (named tail block) ----
+
+/// Nothing kept writes `write`'s bytes; kept versions follow the document as `* UNA SNAPSHOT "<name>" ` lines that
+/// `parse` skips and `parse_kept` reads back in order (sixteen, the store's bound); `write` of a version never emits the
+/// prefix, and a version line that itself holds the prefix is carried inert inside that version; a bad quote and a name seen
+/// again after another version are `Syntax` at their line; a drop-frame document keeps a 25 fps version's own timecodes.
+/// Written, not run.
+#[test]
+fn striasnapshotedl_write_parse_kept() {
+    use timeline_core::edl::SNAPSHOT_LINE;
+    let main = cut();
+    let mut v = main.clone();
+    v.tracks[0].clips.pop();
+    v.validate().unwrap();
+    assert_eq!(edl::write_kept(&main, "CUT ONE", &[]).unwrap(), CUT, "nothing kept: write's bytes");
+    let kept: Vec<(String, Timeline)> = (0..16).map(|i| (format!("v {i}"), if i % 2 == 0 { v.clone() } else { main.clone() })).collect();
+    let text = edl::write_kept(&main, "CUT ONE", &kept).unwrap();
+    assert!(text.starts_with(CUT), "the document's own text first");
+    assert!(text[CUT.len()..].lines().all(|l| l.starts_with("* UNA SNAPSHOT \"v ")), "{text}");
+    assert_eq!(edl::parse(&text, 25).unwrap(), main, "parse skips the kept lines");
+    assert_eq!(edl::parse_kept(&text, 25).unwrap(), kept, "sixteen back, in order");
+    assert!(edl::parse_kept(CUT, 25).unwrap().is_empty(), "a plain document keeps none");
+    for (_, t) in &kept {
+        assert!(!edl::write(t, "snapshot").unwrap().lines().any(|l| l.trim().starts_with(SNAPSHOT_LINE)), "write never emits the prefix");
+    }
+    let one = edl::write_kept(&main, "T", &[("a".to_string(), v.clone())]).unwrap();
+    let nested = format!("{one}* UNA SNAPSHOT \"a\" * UNA SNAPSHOT \"b\" * UNA FPS 30\n");
+    assert_eq!(edl::parse_kept(&nested, 25).unwrap(), vec![("a".to_string(), v.clone())], "a nested line is inert inside its version");
+    let quote = format!("{one}* UNA SNAPSHOT \"x 001\n");
+    assert_eq!(edl::parse_kept(&quote, 25), Err(EdlError::Syntax { line: quote.lines().count() }));
+    let bare = format!("{one}* UNA SNAPSHOT \"a\"\n");
+    assert_eq!(edl::parse_kept(&bare, 25), Err(EdlError::Syntax { line: bare.lines().count() }), "no text after the name");
+    let two = edl::write_kept(&main, "T", &[("a".to_string(), v.clone()), ("b".to_string(), v.clone())]).unwrap();
+    let again = format!("{two}* UNA SNAPSHOT \"a\" * UNA FPS 25\n");
+    assert_eq!(edl::parse_kept(&again, 25), Err(EdlError::Syntax { line: again.lines().count() }), "a name seen again");
+    let mut long = Timeline::new(25);
+    long.add_source("L", 1500);
+    let lt = edl::write_kept(&main, "D", &[("long".to_string(), long.clone())]).unwrap();
+    assert!(lt.contains("* UNA SNAPSHOT \"long\" * UNA SOURCE L 00:01:00:00\n"), "{lt}");
+    let dropped = lt.replacen("FCM: NON-DROP FRAME\n* UNA FPS 25\n", "FCM: DROP FRAME\n* UNA FPS 30\n", 1);
+    assert!(edl::parse(&dropped, 25).is_ok(), "relabel leaves a version's 00:01:00:00 (a skipped drop label) alone");
+    assert_eq!(edl::parse_kept(&dropped, 25).unwrap()[0].1.sources[0].duration, 1500);
+    println!("striasnapshotedl: empty -> write's bytes; 16 versions round-trip; nested inert; bad quote / bare / repeat -> Syntax; drop-frame document opens");
+}
+// ---- STRIAFITHOSTREEL (LEDGER SR9926): the box a reel's frame is placed in (named tail block) ----
+
+#[test]
+fn striafithostreel_reel_box_is_the_project() {
+    assert_eq!(timeline_core::reel_box((64, 48), (64, 48)), (64, 48), "a reel of the project's size: its own box");
+    assert_eq!(timeline_core::reel_box((32, 24), (64, 48)), (64, 48), "a reel of another size: the project's box");
+    assert_eq!(timeline_core::reel_box((32, 24), (0, 0)), (32, 24), "an unsized project: the reel's own box");
+    println!("striafithostreel: reel_box 32x24 on 64x48 -> 64x48, on 0x0 -> 32x24");
+}
+// ---- STRIATRACKLOCKEMPTY (LEDGER SR9946): an empty trailing track keeps its lock, mute, solo and gain across save and reopen (named tail block) ----
+
+/// An empty trailing A2 locked writes `* UNA TRACKS 2 2` then `* UNA LOCK A2` last in the header, reads back equal and
+/// rewrites byte-identical; the same timeline unlocked writes the TRACKS line and no lock line.
+#[test]
+fn striatracklockempty_trailing_lock_round_trips() {
+    let mut tl = cut();
+    let a2 = tl.add_track(Kind::Audio);
+    let unlocked = edl::write(&tl, "CUT ONE").unwrap();
+    assert!(unlocked.contains("* UNA TRACKS 2 2\n\n001") && !unlocked.contains("UNA LOCK"), "{unlocked}");
+    let locked = tl.set_track_lock(a2, true).unwrap();
+    let text = edl::write(&locked, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA TRACKS 2 2\n* UNA LOCK A2\n\n001"), "{text}");
+    assert_eq!(unlocked.replace("\n\n001", "\n* UNA LOCK A2\n\n001"), text, "only the one line differs");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, locked);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    println!("striatracklockempty: empty A2 locked -> * UNA TRACKS 2 2 + * UNA LOCK A2, round trip");
+}
+
+/// An empty trailing A2 muted, soloed and at -6 dB writes its MUTE, SOLO and TGAIN lines after `* UNA TRACKS` (with the
+/// lock line when locked) and reads back equal, byte-identical on rewrite.
+#[test]
+fn striatracklockempty_trailing_flags_round_trip() {
+    let mut tl = cut();
+    let a2 = tl.add_track(Kind::Audio);
+    let f = tl.set_track_flags(a2, true, true).unwrap().set_track_gain(a2, -600).unwrap().set_track_lock(a2, true).unwrap();
+    let text = edl::write(&f, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA TRACKS 2 2\n* UNA LOCK A2\n* UNA MUTE A2\n* UNA SOLO A2\n* UNA TGAIN A2 -600\n\n001"), "{text}");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, f);
+    assert_eq!((back.tracks[a2].muted, back.tracks[a2].solo, back.tracks[a2].gain_cdb, back.tracks[a2].locked), (true, true, -600, true));
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    println!("striatracklockempty: empty A2 muted, soloed, -6 dB, locked -> four lines, round trip");
+}
+
+/// The words: `track+ audio` then `track-lock A2` are two undo steps; the written document reopens with A2 locked; undo of
+/// the lock writes no lock line.
+#[test]
+fn striatracklockempty_word_saves() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(cut());
+    assert_eq!(st.verb("track+ audio"), Some(Ok(())));
+    assert_eq!(st.verb("track-lock A2"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2, "two steps");
+    let text = edl::write(&st.timeline, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA LOCK A2\n"), "{text}");
+    assert!(edl::parse(&text, 25).unwrap().tracks[3].locked, "the reopened A2 is locked");
+    assert!(st.undo());
+    let text = edl::write(&st.timeline, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA TRACKS 2 2\n") && !text.contains("UNA LOCK"), "{text}");
+    println!("striatracklockempty: track+ audio, track-lock A2 -> saved and reopened locked; undo -> no lock line");
 }
